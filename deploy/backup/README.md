@@ -302,8 +302,9 @@ Releases are tagged images (`ghcr.io/viplavxpz/xperienz-{api,web,worker,render}:
 commit SHA CI published). On the server, as the deploy user:
 
 ```sh
-deploy/release.sh <tag>              # pull, migrate, replace api, web, workers, render in order
-deploy/release.sh <tag> --build      # build from the checkout instead (before CI publishes)
+deploy/release.sh <tag>              # pull, migrate, replace api, web, workers, render in order;
+                                     # then only this and the previous release's images stay on disk
+# Images are built in CI, never on the server (2 vCPU, 8 GB): --build is refused.
 deploy/rollback.sh                   # back to the previous tag in deploy/releases.log
 deploy/rollback.sh <tag>             # back to a given tag
 ```

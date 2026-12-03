@@ -631,6 +631,40 @@ case_early_probe() {
 	pass release_probes_the_api_through_caddy_right_after_rolling_it
 }
 
+# release_never_builds_on_the_server and release_keeps_two_images (small-server S3)
+case_small_server() {
+	local d name
+	name=release_never_builds_on_the_server
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123 --build
+	if ((status == 0)); then fail $name "--build was accepted"; return; fi
+	grep -q "built in CI" <<<"$out" || { fail $name "no explanation: $out"; return; }
+	if grep -qE "^(build|pull|up|run) " <<<"$log"; then fail $name "docker was called: $log"; return; fi
+	pass $name
+
+	name=release_keeps_the_current_and_the_previous_images
+	d="$(new_dir)"
+	run_in "$d" release.sh prev111
+	((status == 0)) || { fail $name "first release failed: $out"; return; }
+	answers "$d/answers" "image ls	ghcr.io/o/xperienz-api:abc123\nghcr.io/o/xperienz-api:prev111\nghcr.io/o/xperienz-api:old000\nghcr.io/o/xperienz-web:old000\nghcr.io/o/xperienz-worker:older1\nghcr.io/o/xperienz-postgres:main\ncaddy:2.11\nxperienz-render:abc123"
+	FAKE_ANSWERS="$d/answers" run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	for gone in xperienz-api:old000 xperienz-web:old000 xperienz-worker:older1; do
+		grep -qF "image rm ghcr.io/o/$gone" <<<"$log" || { fail $name "$gone was not removed: $(grep -F image <<<"$log")"; return; }
+	done
+	for kept in xperienz-api:abc123 xperienz-api:prev111 xperienz-postgres:main caddy:2.11 xperienz-render:abc123; do
+		if grep -qF "image rm ${kept}" <<<"$log" || grep -qF "image rm ghcr.io/o/${kept}" <<<"$log"; then fail $name "$kept was removed"; return; fi
+	done
+	grep -q "^docker image prune" <<<"$log" || { fail $name "dangling layers were not pruned"; return; }
+	# A failing removal never fails the release.
+	d="$(new_dir)"
+	answers "$d/answers" "image ls	ghcr.io/o/xperienz-api:old000"
+	FAKE_FAIL="image rm" FAKE_ANSWERS="$d/answers" run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "a failed image rm failed the release: $out"; return; }
+	pass $name
+}
+
+case_small_server
 case_failed_migrate
 case_order
 case_roll_all_api_image_services
