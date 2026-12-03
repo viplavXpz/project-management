@@ -4,6 +4,7 @@
 # is touched. The build cache is reused.  Usage: deploy/load/build-images.sh [postgres web render worker api]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+if [ -n "${DOCKER_HOST:-}${DOCKER_CONTEXT:-}" ]; then echo "DOCKER_HOST or DOCKER_CONTEXT is set: unset it first" >&2; exit 1; fi
 want=("$@"); [ ${#want[@]} -eq 0 ] && want=(postgres web render worker api)
 for n in "${want[@]}"; do
   case "$n" in

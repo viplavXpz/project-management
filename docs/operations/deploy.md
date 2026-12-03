@@ -261,12 +261,15 @@ version in `deploy/postgres.Dockerfile`, let CI publish it, set `XP_POSTGRES_TAG
 Postgres **major** upgrades are a project of their own (dump and restore), not a release.
 
 **"The team runs itself" (migrations 0048 to 0050): deploy the notifier together with the api.**
-`release.sh` replaces it a moment after the api; to lose no message in that moment, stop the notifier
-before the release (`xp stop notifier`). By hand, never leave the old notifier running beside the new api: it does not
-know the new events (`comments.handed_over`, `qc.requested`, `qc.answered`, `qc.reset`,
-`qc.withdrawn`, `version.share_failed`), and what it takes from the outbox without knowing it is said
-to nobody. Start the new notifier first, or stop the old one before the api is replaced; what waits in
-the outbox is not lost.
+`release.sh` does it: it stops the notifier before the migration and starts the new one after the api.
+By hand, do the same; never leave the old notifier running beside the new api: it does not
+know the new events (`comments.handed_over`, `round_assigned`, `qc.requested`, `qc.answered`,
+`qc.reset`, `qc.withdrawn`, `version.share_failed`), and what it takes from the outbox without knowing
+it is said to nobody. What waits in the outbox is not lost.
+
+**Shares that wait for their 5 minutes** (`app.pending_shares`): `rollback.sh` and `restore.sh` end them
+and print the versions; somebody shares those again. The api itself refuses a share that is more than
+60 minutes overdue ("It was not sent in time. Share it again."), for example after a long outage.
 
 **The small-server release changes the database image** (`conf.d/tuning.conf`: `max_connections`
 100 to 40, `shared_buffers`, `max_wal_size`), so it follows the paragraph above: base backup,
