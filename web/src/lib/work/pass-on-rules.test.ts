@@ -18,6 +18,7 @@ const c = (o: Partial<Colleague>): Colleague => ({
 	free_from: today,
 	busy_days: 0,
 	suggested: true,
+	checked_last: false,
 	...o
 });
 

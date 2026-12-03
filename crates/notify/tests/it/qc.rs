@@ -148,7 +148,8 @@ async fn a_request_that_ended_at_once_tells_nobody(pool: PgPool) {
     assert!(notices(&w).await.is_empty(), "{:?}", notices(&w).await);
     assert!(sends(&w).await.is_empty());
 
-    // Told, and then replaced before the email went: the email stays, the app says so.
+    // Told in the app, and replaced before the messages went: they stay, and what is no longer true
+    // leaves the bell (QA-4). What is left says so.
     asked(&w, v, w.admin, at(300)).await;
     fanout(&w, at(330)).await;
     replaced(&w, v, "seven.mp4", at(340)).await;
@@ -156,9 +157,9 @@ async fn a_request_that_ended_at_once_tells_nobody(pool: PgPool) {
     deliver(&w, at(341)).await;
     assert!(w.email.sent().is_empty() && w.wa.sent().is_empty());
     let hers = notices_of(&notices(&w).await, w.admin);
-    assert_eq!(hers.len(), 2);
+    assert_eq!(hers.len(), 1, "{hers:?}");
     assert_eq!(
-        hers[1].3,
+        hers[0].3,
         "Kestrel film: Lighting, Draft 5 no longer waits for your check"
     );
 }
