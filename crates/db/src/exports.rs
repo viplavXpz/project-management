@@ -79,7 +79,7 @@ pub async fn create_pdf(
     .execute(&mut *conn)
     .await?;
     let kind = JobKind::DecisionExportPdf;
-    sqlx::query("select app.job_enqueue($1, $2, $3, $4, $5, 100::smallint, $6, $7, $6)")
+    sqlx::query("select app.job_enqueue($1, $2, $3, $4, $5, $8, $6, $7, $6)")
         .bind(Uuid::now_v7())
         .bind(e.studio.as_uuid())
         .bind(kind.key())
@@ -88,6 +88,7 @@ pub async fn create_pdf(
         .bind(format!("export:{}", e.id))
         .bind(now)
         .bind(i32::try_from(kind.max_attempts()).unwrap_or(i32::MAX))
+        .bind(domain::media::job_priority(kind, 0))
         .execute(&mut *conn)
         .await?;
     Ok(())

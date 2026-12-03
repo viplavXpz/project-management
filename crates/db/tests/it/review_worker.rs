@@ -705,11 +705,13 @@ async fn video_snapshot_uses_the_current_copy_whatever_its_size(pool: PgPool) {
             .await
             .unwrap(),
     );
-    sqlx::query("update app.comments set frame_index = 10, fps_num = 24, fps_den = 1 where id = $1")
-        .bind(c.as_uuid())
-        .execute(&w.db.admin)
-        .await
-        .unwrap();
+    sqlx::query(
+        "update app.comments set frame_index = 10, fps_num = 24, fps_den = 1 where id = $1",
+    )
+    .bind(c.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
     let reset = async || {
         sqlx::query("delete from app.renditions where file_id = $1 and kind like 'video_%'")
             .bind(file)
@@ -722,7 +724,10 @@ async fn video_snapshot_uses_the_current_copy_whatever_its_size(pool: PgPool) {
             .await
             .unwrap()
             .expect("a video with a copy has a snapshot source");
-        assert!(got.source_key.contains(got.source_rendition.key()), "{got:?}");
+        assert!(
+            got.source_key.contains(got.source_rendition.key()),
+            "{got:?}"
+        );
         got.source_rendition
     };
 

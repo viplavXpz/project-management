@@ -348,7 +348,7 @@ export function failureSentence(
 // ---- Plan 3 gate fixes, worker side (failure codes and flags the media worker sets) ----
 Object.assign(FILE_FAILURE_TEXT, {
 	too_large_for_scratch:
-		'This file needs more working space than the server has to prepare it. Upload a shorter or smaller file, or ask an Admin to raise the limit.',
+		'This file needs more working space than this server has to prepare it. Upload a shorter or smaller 1080p preview of it, or add the full file as a final file.',
 	model_too_large:
 		'This 3D model is too large to prepare: over 1 GB, or too many polygons (more than 6 million triangles). Reduce it (fewer polygons, smaller textures) and upload it again.',
 	image_too_large:

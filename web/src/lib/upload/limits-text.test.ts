@@ -11,6 +11,12 @@ describe('small-server upload words', () => {
 		expect(FINAL_TOO_LARGE_TEXT).not.toContain('1080p');
 	});
 
+	it('offers a way out when a file needs too much working space', () => {
+		const text = FILE_FAILURE_TEXT.too_large_for_scratch;
+		expect(text).toContain('1080p preview');
+		expect(text).toContain('final file');
+	});
+
 	it('names a way out of an image with too many pixels', () => {
 		const text = FILE_FAILURE_TEXT.image_too_large;
 		expect(text).toContain('Save a smaller copy');

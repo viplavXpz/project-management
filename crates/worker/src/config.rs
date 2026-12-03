@@ -22,9 +22,10 @@ use std::path::PathBuf;
 use domain::media::Pool;
 use storage::S3Config;
 
-/// The default `SCRATCH_MAX_BYTES`: a 2 GiB review original needs `2.5 x size + 2 GiB` = 7 GiB
-/// (`domain::media::scratch_needed`), and a 12 GiB budget leaves room for its outputs (small-server
-/// plan S3: two workers share an 80 GB disk).
+/// The default `SCRATCH_MAX_BYTES` per worker: a 2 GiB, 60 minute film needs its original, about
+/// 3.6 GB of proxy, the stills and a margin (`scratch::estimate`, about 6 GiB), and a 3D model
+/// four times its size; 12 GiB leaves room for that (small-server plan S3: two workers share an
+/// 80 GB disk).
 pub const DEFAULT_SCRATCH_MAX_BYTES: u64 = 12 * 1024 * 1024 * 1024;
 /// The default `SCRATCH_MIN_FREE_BYTES`: the last 10 GiB of the disk stay for Postgres and its WAL.
 pub const DEFAULT_SCRATCH_MIN_FREE_BYTES: u64 = 10 * 1024 * 1024 * 1024;

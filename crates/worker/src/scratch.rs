@@ -475,9 +475,9 @@ pub mod estimate {
     const MIB: u64 = 1024 * 1024;
     /// Headroom on top of every estimate (tool temporaries, logs).
     pub const MARGIN: u64 = 512 * MIB;
-    /// Bytes per millisecond of all proxies together at their peak rates (40 + 12 + 6 Mbit/s,
-    /// audio and container overhead on top): about 8 MB per second of video.
-    const VIDEO_BYTES_PER_MS: u64 = 8_000;
+    /// Bytes per millisecond of the one proxy at its peak rate (5 Mbit/s is about 625 bytes, the
+    /// 160 kbit/s audio and the container about 25 more): about 1 MB per second of video.
+    const VIDEO_BYTES_PER_MS: u64 = 1_000;
     /// Sprite and poster.
     const VIDEO_STILLS: u64 = 64 * MIB;
     /// Bytes per pixel of the 16-bit RGBA intermediate TIFF of an EXR or PSD.
@@ -593,9 +593,17 @@ mod tests {
         };
         assert_eq!(headroom(10, capped, &[(2, 2, true)]), 3);
         // The cap counts this pool's reservations only; the floor counts every pool's.
-        assert_eq!(headroom(100, capped, &[(4, 0, false)]), 5, "other pool, own cap");
+        assert_eq!(
+            headroom(100, capped, &[(4, 0, false)]),
+            5,
+            "other pool, own cap"
+        );
         assert_eq!(headroom(100, capped, &[(4, 0, false), (2, 0, true)]), 3);
-        assert_eq!(headroom(10, floor, &[(4, 0, false)]), 2, "floor 4 + other pool's 4 of 10");
+        assert_eq!(
+            headroom(10, floor, &[(4, 0, false)]),
+            2,
+            "floor 4 + other pool's 4 of 10"
+        );
     }
 
     #[test]
@@ -667,9 +675,21 @@ mod tests {
             estimate::needed(K::ProcessImage, M::Image, F::Exr, 100, None, 1000),
             100 + 8000 + m
         );
-        // A one-minute video: about 480 MB of proxies on top of the original.
+        // A one-minute video: about 60 MB of proxy (one 1080p copy) on top of the original.
         let one_minute = estimate::needed(K::ProcessVideo, M::Video, F::Mov, gib, Some(60_000), 0);
-        assert_eq!(one_minute, gib + 480_000_000 + 64 * 1024 * 1024 + m);
+        assert_eq!(one_minute, gib + 60_000_000 + 64 * 1024 * 1024 + m);
+        // Small-server I3: a 2 GiB, 60 minute film fits a worker's 12 GiB of scratch (2 GiB
+        // original + 3.6 GB of proxy + stills + margin is about 6 GiB).
+        let film = estimate::needed(
+            K::ProcessVideo,
+            M::Video,
+            F::Mov,
+            2 * gib,
+            Some(3_600_000),
+            0,
+        );
+        assert!(film < 12 * gib, "{film}");
+        assert!(film > 5 * gib, "the estimate is not a token amount: {film}");
         assert_eq!(
             estimate::needed(K::ProcessVideo, M::Video, F::Mov, gib, None, 0),
             gib + m

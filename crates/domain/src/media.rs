@@ -73,8 +73,11 @@ key_enum!(
 /// 10 GiB, the binding per-file limit of finals (D5): they are only streamed and hashed.
 pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 /// 2 GiB, the per-file limit of review originals (small-server S2): video, image and model files
-/// that the small server converts. Briefs have the same limit (`brief_too_large`, as before).
+/// that the small server converts.
 pub const MAX_REVIEW_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// 2 GiB, the per-file limit of briefs (`brief_too_large`, S-6): reference material, not masters.
+/// The one place it is defined; the upload route and `classify` both read it.
+pub const MAX_BRIEF_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Every upload part except the last is exactly this size (D5).
 pub const PART_BYTES: u64 = 16 * 1024 * 1024;
 /// At most this many part URLs are presigned per request (D5).
@@ -126,7 +129,7 @@ pub fn classify(
     match purpose {
         FilePurpose::Review if size > MAX_REVIEW_FILE_BYTES => return Err("file_too_large"),
         FilePurpose::Final if size > MAX_FILE_BYTES => return Err("file_too_large"),
-        FilePurpose::Brief if size > MAX_REVIEW_FILE_BYTES => return Err("brief_too_large"),
+        FilePurpose::Brief if size > MAX_BRIEF_FILE_BYTES => return Err("brief_too_large"),
         _ => {}
     }
     let ext = match filename.rsplit_once('.') {
@@ -701,7 +704,9 @@ pub fn pipeline_job(purpose: FilePurpose, kind: MediaKind) -> Option<JobKind> {
 /// Queue priority of a file's processing job (lower runs first). The video pool runs one job
 /// at a time, so a 12-minute clip would hold every short one behind it for as long as it takes
 /// (MEDIA-4): the smaller the video, the sooner it runs; first come first served within a
-/// class. Everything else keeps the default.
+/// class. The general pool also runs one job at a time (small-server M6): what a person waits
+/// for comes first (comment snapshots and decision PDFs), then finals, briefs, images, and 3D
+/// models last. Maintenance keeps the default.
 pub fn job_priority(kind: JobKind, size: u64) -> i16 {
     const MIB: u64 = 1024 * 1024;
     match kind {
@@ -711,6 +716,10 @@ pub fn job_priority(kind: JobKind, size: u64) -> i16 {
             s if s <= 4 * 1024 * MIB => 110,
             _ => 120,
         },
+        JobKind::CommentSnapshot | JobKind::DecisionExportPdf => 60,
+        JobKind::ProcessFinal => 80,
+        JobKind::ProcessBrief => 85,
+        JobKind::ProcessModel | JobKind::RenderModelPoster => 110,
         _ => 100,
     }
 }
@@ -796,13 +805,6 @@ pub fn tool_timeout(
         // Plan 8 H3: the whole job (fetch, print at most 60 s, upload).
         JobKind::DecisionExportPdf => Duration::from_secs(3 * MINUTE),
     }
-}
-
-/// Free scratch space needed before claiming a job: `size × 2.5 + 2 GiB` (D13).
-pub fn scratch_needed(size: u64) -> u64 {
-    const TWO_GIB: u64 = 2 * 1024 * 1024 * 1024;
-    let scaled = u128::from(size) * 5 / 2 + u128::from(TWO_GIB);
-    u64::try_from(scaled).unwrap_or(u64::MAX)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -981,9 +983,9 @@ mod tests {
             );
         }
         assert!(classify(Review, "a.mp4", 1).is_ok());
-        assert!(classify(Brief, "a.pdf", MAX_REVIEW_FILE_BYTES).is_ok());
+        assert!(classify(Brief, "a.pdf", MAX_BRIEF_FILE_BYTES).is_ok());
         assert_eq!(
-            classify(Brief, "a.pdf", MAX_REVIEW_FILE_BYTES + 1),
+            classify(Brief, "a.pdf", MAX_BRIEF_FILE_BYTES + 1),
             Err("brief_too_large")
         );
         assert_eq!(MAX_FILE_BYTES, 10_737_418_240);
@@ -1772,14 +1774,6 @@ mod tests {
     }
 
     #[test]
-    fn scratch_needed_formula() {
-        assert_eq!(scratch_needed(0), 2 * GIB);
-        assert_eq!(scratch_needed(2), 5 + 2 * GIB);
-        assert_eq!(scratch_needed(10 * GIB), 25 * GIB + 2 * GIB);
-        assert_eq!(scratch_needed(u64::MAX), u64::MAX);
-    }
-
-    #[test]
     fn decision_export_pdf_policy() {
         // Plan 8 H3 (D6): general pool, the first run and two retries, 3 minutes for the job.
         let k = JobKind::DecisionExportPdf;
@@ -1943,5 +1937,18 @@ mod tests {
         );
         assert_eq!(job_priority(JobKind::ProcessImage, 9_000_000_000), 100);
         assert_eq!(job_priority(JobKind::ProcessVideo, 500_000_000), 100);
+    }
+
+    #[test]
+    fn the_general_pool_runs_quick_things_first() {
+        // Small-server M6: one general worker, one job at a time. The comments people wait for
+        // come first (snapshots, decision PDFs), then finals, then images, then 3D models.
+        use JobKind::*;
+        let p = |k| job_priority(k, 1_000_000);
+        assert!(p(CommentSnapshot) < p(ProcessFinal));
+        assert!(p(DecisionExportPdf) < p(ProcessFinal));
+        assert!(p(ProcessFinal) < p(ProcessImage));
+        assert!(p(ProcessImage) < p(ProcessModel));
+        assert!(p(ProcessImage) < p(RenderModelPoster));
     }
 }
