@@ -224,21 +224,27 @@ test('a_draft_waits_for_a_file_another_browser_still_sends', async ({ page, brow
 	await artist.context().close();
 });
 
-test('artist_uploads_internal_version_cannot_share', async ({ page }) => {
+test('artist_shares_only_a_version_they_made', async ({ page }) => {
+	// The team runs itself (D11): an artist may share a review version they made, never one of a colleague's.
+	await signInAs(page, seed.lead_email);
+	const theirs = await newVersion(page.request);
+	await fixtureItem(page.request, theirs.id, 'image', 'Still 06');
 	await signInAs(page, seed.artist_email);
+	const others = await openDetails(page, theirs.id);
+	await expect(others.getByTestId('share-button')).toHaveCount(0);
+	// The API refuses too (uniform 404 without the right).
+	expect((await page.request.post(`${projectApi()}/versions/${theirs.id}/share`)).status()).toBe(404);
+
 	const v = await newVersion(page.request);
 	await fixtureItem(page.request, v.id, 'image', 'Still 07');
 	const detail = await openDetails(page, v.id);
 	await expect(detail.getByTestId('replace-file')).toBeVisible();
-	await expect(detail.getByTestId('share-button')).toHaveCount(0);
+	await expect(detail.getByTestId('share-button')).toHaveCount(1);
 	await expect(detail.getByTestId('unshare-button')).toHaveCount(0);
 	// P-7: the artist made this version, so they may delete it while it was never shared.
 	await expect(detail.getByTestId('delete-version')).toHaveCount(1);
 	await expect(detail.getByTestId('version-watermark')).toHaveCount(0);
 	await expect(page.getByTestId('project-watermark')).toHaveCount(0);
-	// The API refuses too (uniform 404 without version.share).
-	const res = await page.request.post(`${projectApi()}/versions/${v.id}/share`);
-	expect(res.status()).toBe(404);
 });
 
 test('carry_over_item_shows_carried_badge', async ({ page }) => {
@@ -268,7 +274,8 @@ test('client_sees_version_1_not_v3_and_no_filenames_or_artist_names', async ({ p
 	expect((await page.request.post(`${projectApi()}/plan/send`)).status()).toBe(200);
 	const shared = await page.request.post(`${projectApi()}/versions/${v3.id}/share`);
 	expect(shared.ok()).toBeTruthy();
-	expect((await shared.json()).client_number).toBe(1);
+	// A share waits 5 minutes; the test runs the waiting shares now.
+	expect((await page.request.post(`${API}/api/test/run-shares`)).ok()).toBeTruthy();
 
 	const client = await browser.newPage();
 	await signInAs(client, seed.client_email);
