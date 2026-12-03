@@ -63,7 +63,7 @@
 		display: block;
 		overflow: hidden;
 		aspect-ratio: 16 / 9;
-		max-height: 360px;
+		max-height: 405px;
 		width: 100%;
 		background: var(--stage);
 		border-radius: var(--radius-card);
@@ -79,6 +79,6 @@
 		display: block;
 		width: 100%;
 		height: 100%;
-		object-fit: contain;
+		object-fit: cover;
 	}
 </style>

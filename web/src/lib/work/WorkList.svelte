@@ -125,7 +125,7 @@
 	const fixTotal = $derived(fixGroups.reduce((n, g) => n + g.fixes.length, 0));
 	// A fix in a draft is out of the person's hands: it is listed, but it is not work to fix.
 	const openFixes = $derived(
-		fixGroups.reduce((n, g) => n + g.fixes.filter((f) => !f.in_draft && (stateOfFix(f) !== 'done' || !hideFinished)).length, 0)
+		fixGroups.reduce((n, g) => n + g.fixes.filter((f) => !f.in_draft && stateOfFix(f) !== 'done').length, 0)
 	);
 	const finishedFix = (f: WorkFixData) => !!f.in_draft || stateOfFix(f) === 'done';
 	const toDo = (g: FixGroup) => g.fixes.some((f) => !f.in_draft);
