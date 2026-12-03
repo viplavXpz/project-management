@@ -26,7 +26,7 @@
 ## Task S3: the containers
 **Files:** `deploy/docker-compose.yml`, `.env.example` style files, `deploy/vps/*`, `deploy/postgres/*`, `docs/operations/deploy.md`, `launch-checklist.md`, deploy tests.
 - [ ] Memory: postgres 1280m, api 512m, web 512m, worker-video 1536m, worker-general 1536m, render 1g, notifier 192m, watchdog 128m, caddy 256m. Both workers concurrency 1, 1 tool thread, at most 1 CPU each; render at most 1 CPU.
-- [ ] CPU priority: `cpu_shares` so that with both CPUs busy with media the site still gets its time (postgres, api, caddy 1024; web 1024; notifier 512; workers and render 64), and low I/O priority for the workers where Docker allows (`blkio_config.weight`), verified to be accepted by the target Docker version.
+- [ ] CPU priority: `cpu_shares` so that with both CPUs busy with media the site still gets its time (postgres, api, caddy 1024; web 1024; notifier 512; workers and render 64), and a low I/O priority for the workers as an optional extra (`deploy/docker-compose.ioweight.yml`, off by default, used only after the host preflight in deploy.md).
 - [ ] Never build images on the server: confirm that release uses images built elsewhere; say so in the docs.
 - [ ] Disk: `SCRATCH_MAX_BYTES` 12 GiB per worker, `SCRATCH_MIN_FREE_BYTES` 10 GiB, log rotation, at most the current and previous images kept by the release script, alert at 80 % used. Write the 80 GB budget as a table in `deploy.md`.
 - [ ] Postgres tuned for 1280m and SSD with few connections (`shared_buffers` 320MB, `effective_cache_size` 2GB, `work_mem` 8MB, `maintenance_work_mem` 96MB, `max_wal_size` 2GB; keep what is already safer); connection pools of api, workers, notifier sum below `max_connections` with room for backup.

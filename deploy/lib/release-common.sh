@@ -11,6 +11,11 @@ env_file="$deploy/.env"
 releases_log="$deploy/releases.log"
 docker_bin="${XP_DOCKER:-docker}"
 compose=("$docker_bin" compose -f "$deploy/docker-compose.yml" --env-file "$env_file")
+# Optional low disk priority for the media containers: only when XP_IO_WEIGHT=1 in deploy/.env (after
+# the preflight in docs/operations/deploy.md); a kernel without cgroup io.weight would not start them.
+if [[ "$(grep -E '^XP_IO_WEIGHT=' "$env_file" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d ' "')" == 1 ]]; then
+	compose=("$docker_bin" compose -f "$deploy/docker-compose.yml" -f "$deploy/docker-compose.ioweight.yml" --env-file "$env_file")
+fi
 
 say() { printf '[%s] %s\n' "$(date -u +%FT%TZ)" "$*"; }
 

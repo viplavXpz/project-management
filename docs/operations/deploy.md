@@ -32,9 +32,9 @@ memory ceilings add up to more than 7.2 GiB, if a pool of database connections n
 | caddy | 256m | all | 1024 | |
 | notifier | 192m | all | 512 | |
 | watchdog | 128m | all | 512 | |
-| worker-video | 1536m | at most 1 CPU, 1 tool thread, 1 job | 64 | low disk priority |
-| worker-general | 1536m | at most 1 CPU, 1 tool thread, 1 job | 64 | low disk priority |
-| render | 1g | at most 1 CPU | 64 | low disk priority |
+| worker-video | 1536m | at most 1 CPU, 1 tool thread, 1 job | 64 | optional disk priority |
+| worker-general | 1536m | at most 1 CPU, 1 tool thread, 1 job | 64 | optional disk priority |
+| render | 1g | at most 1 CPU | 64 | optional disk priority |
 | **Total** | **6976 MiB (6.8 GiB)** | | | the host keeps about 1.2 GB for the system and its page cache |
 
 "At most 7.2 GB" in the plan is read as 7.2 GiB (7373 MiB): the plan's own numbers add up to
@@ -42,13 +42,23 @@ memory ceilings add up to more than 7.2 GiB, if a pool of database connections n
 
 - **The site first.** CPU shares are relative weights: with both CPUs busy with media, Postgres,
   the API, the web app and Caddy get about sixteen times the time of a worker, so pages and
-  comments stay quick while a film is converted. The workers and the render service also have a
-  low disk priority (`blkio_config.weight` 100 against the default 500). Docker 28 accepts both
-  settings in a compose file; whether the disk weight does anything depends on the host's disk
-  scheduler, so read it back once on the server:
-  `docker inspect -f '{{.HostConfig.CpuShares}} {{.HostConfig.BlkioWeight}}' xperienz-worker-video-1`
-  (expect `64 100`). If Docker prints a warning that the kernel has no block I/O weight, the CPU
-  priority still holds and the disk priority is simply not applied.
+  comments stay quick while a film is converted. A low disk priority for the workers and the
+  render service is **optional and off by default** (see "Disk priority" below): the CPU priority
+  is what keeps the site quick, and the workers keep their scratch on a volume, not the database's.
+- **Disk priority (optional preflight).** `deploy/docker-compose.ioweight.yml` gives the workers
+  and render `blkio_config.weight` 100 (default 500). It is not in the main compose file because
+  a kernel without the cgroup file `io.weight` makes Docker refuse to start such a container (seen
+  on Docker Desktop's WSL2 kernel). Check the server before using it, as root:
+  1. `ls /sys/fs/cgroup/cgroup.controllers` must exist (cgroup v2) and list `io`;
+  2. `cat /sys/fs/cgroup/system.slice/io.weight` (or any slice below the root) must exist, and
+     `docker run --rm --blkio-weight 100 alpine true` must start without an error;
+  3. the disk scheduler must honour weights: `cat /sys/block/<disk>/queue/scheduler` shows
+     `bfq` (use io.bfq.weight) or the kernel has iocost (`io.cost.qos` exists); with `none` or
+     `mq-deadline` the file may exist but the weight does nothing.
+  Only if 1 and 2 pass, put `XP_IO_WEIGHT=1` in `deploy/.env`: `release.sh` and `rollback.sh`
+  then add the file, and `docker inspect -f '{{.HostConfig.BlkioWeight}}' xperienz-worker-video-1`
+  must print `100`. If it does nothing (step 3), it is harmless but useless: leave it off.
+  `scripts/check-compose.ps1` checks both forms (the default has no `blkio_config`).
 - **No swap for containers** (`memswap_limit` equals `mem_limit`). The host keeps its 4 GB swap
   file (`provision.sh`) for the system itself. A worker that runs out of memory is killed first
   (`oom_score_adj`), and its job runs again later.

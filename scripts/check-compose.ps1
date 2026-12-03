@@ -44,7 +44,8 @@ function Add-Failure([string]$m) { $failures.Add($m) }
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("xp-check-compose-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 
-function Invoke-Config([System.Collections.IDictionary]$vars, [string[]]$extra) {
+function Invoke-Config([System.Collections.IDictionary]$vars, [string[]]$extra, [string[]]$files = @($composeFile)) {
+  $fileArgs = @(foreach ($f in $files) { "-f"; $f })
   $envFile = Join-Path $tmp "check.env"
   $lines = foreach ($k in $vars.Keys) { "$k=$($vars[$k])" }
   [System.IO.File]::WriteAllLines($envFile, [string[]]$lines)
@@ -61,9 +62,9 @@ function Invoke-Config([System.Collections.IDictionary]$vars, [string[]]$extra) 
       # .NET on Linux/macOS passes a variable set to $null on as an EMPTY value, which compose
       # prefers over the env file; `env -u` really removes them.
       $unset = foreach ($k in $placeholders.Keys) { "-u"; $k }
-      $out = & env @unset docker compose -f $composeFile --env-file $envFile config @extra 2>&1 | Out-String
+      $out = & env @unset docker compose @fileArgs --env-file $envFile config @extra 2>&1 | Out-String
     } else {
-      $out = & docker compose -f $composeFile --env-file $envFile config @extra 2>&1 | Out-String
+      $out = & docker compose @fileArgs --env-file $envFile config @extra 2>&1 | Out-String
     }
     return @{ Exit = $LASTEXITCODE; Out = $out }
   } finally {
@@ -313,7 +314,7 @@ try {
     foreach ($n in @("worker-video", "worker-general", "render")) {
       $sv = $cfg.services.$n
       if ([double]$sv.cpus -gt 1) { Add-Failure "$n may use at most 1 CPU (has $($sv.cpus))" }
-      if (-not $sv.blkio_config -or [int]$sv.blkio_config.weight -gt 100) { Add-Failure "$n needs a low disk priority (blkio_config.weight 100 or less)" }
+      if ($sv.blkio_config) { Add-Failure "$n must not set blkio_config in docker-compose.yml (a kernel without io.weight would refuse to start it): the disk weight belongs in docker-compose.ioweight.yml" }
     }
     foreach ($n in $workers) {
       $e = $cfg.services.$n.environment

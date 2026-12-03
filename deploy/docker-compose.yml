@@ -10,7 +10,9 @@
 # ceilings below add up to 6976 MiB (at most 7.2 GiB, checked by scripts/check-compose.ps1), so
 # the host and its page cache keep about 1.2 GB. Under CPU pressure the site wins: cpu_shares
 # give Postgres, the API, the web app and Caddy 1024, the notifier 512, the media workers and
-# the render service 64, and the workers get a low disk priority (blkio_config.weight).
+# the render service 64. A low disk priority for the workers is optional and OFF by default
+# (deploy/docker-compose.ioweight.yml; preflight in docs/operations/deploy.md): a kernel without
+# the cgroup file io.weight refuses to start a container that asks for it.
 #
 # Every required secret is guarded with `${VAR:?...}`: a half-filled .env stops `docker compose`
 # with a message instead of deploying a stack that crash-loops. Backups and updates:
@@ -57,12 +59,10 @@ x-worker: &worker
   stop_grace_period: 30s
   oom_score_adj: 500
   pids_limit: 256
-  # Lowest CPU and disk priority: with both CPUs busy with media the site still gets its time
-  # (small-server S3). Weights are relative: 64 against the default 1024; disk weight 100 against
-  # the default 500 (accepted by Docker 28; only has an effect where the disk scheduler honours it).
+  # Lowest CPU priority: with both CPUs busy with media the site still gets its time (small-server
+  # S3). Weights are relative: 64 against the default 1024. The disk weight is not here (see the
+  # top of this file).
   cpu_shares: 64
-  blkio_config:
-    weight: 100
   read_only: true
   tmpfs:
     - /tmp:size=256m
@@ -478,10 +478,8 @@ services:
     mem_limit: ${RENDER_MEM:-1g}
     memswap_limit: ${RENDER_MEM:-1g}
     cpus: ${RENDER_CPUS:-1}
-    # Same low priority as the workers: a 3D poster may be slow, the site may not be.
+    # Same low CPU priority as the workers: a 3D poster may be slow, the site may not be.
     cpu_shares: 64
-    blkio_config:
-      weight: 100
     pids_limit: 256
     oom_score_adj: 500
     read_only: true
