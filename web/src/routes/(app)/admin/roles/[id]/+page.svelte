@@ -100,6 +100,13 @@
 			offered here.
 		</p>
 	{/if}
+	{#if data.side === 'studio'}
+		<p class="muted" data-testid="share-role-note">
+			"Share versions" lets a person share any version, share without QC with a written reason, and take a shared version back.
+			Artists without it can still share their own versions when the project's setting says the artist shares.
+			<a href="/help/sharing-and-qc">What the project setting allows</a>
+		</p>
+	{/if}
 	<CapabilityGroups groups={data.groups} bind:selected={caps} disabled={capsFixed} />
 	{#if !capsFixed && caps.length === 0}
 		<p class="muted" data-testid="no-permissions">No permissions are ticked: people with this role will not be able to do anything.</p>

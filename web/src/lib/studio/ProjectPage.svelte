@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
 	import { addYears, formatInstant, rowDay } from '$lib/format';
 	import ProjectMedia from '$lib/admin/ProjectMedia.svelte';
@@ -37,6 +37,7 @@
 	import DelaysPanel from './DelaysPanel.svelte';
 	import DetailsPanel from './DetailsPanel.svelte';
 	import MediaPanel from './MediaPanel.svelte';
+	import SharingSettings from './SharingSettings.svelte';
 	import MilestonePanel from './MilestonePanel.svelte';
 	import NewDateDialog, { type NewDate } from './NewDateDialog.svelte';
 	import NoteDialog from './NoteDialog.svelte';
@@ -81,6 +82,7 @@
 		people: 'People',
 		details: 'Project details',
 		media: 'Watermark',
+		sharing: 'Sharing and QC',
 		delays: 'Client delays',
 		rounds: 'Review rounds',
 		new: 'New milestone'
@@ -89,6 +91,7 @@
 		people: !!(data.projectPeople || data.studioPeople || data.contact),
 		details: has('project.edit'),
 		media: has('watermark.manage'),
+		sharing: has('version.share'),
 		delays: has('delay_flag.view'),
 		rounds: true,
 		new: canEdit
@@ -358,6 +361,7 @@
 	}
 	const menu = $derived<MenuEntry[]>([
 		...(allowed.details ? [{ label: 'Project details', onselect: () => panel.open('details') }] : []),
+		...(allowed.sharing ? [{ label: 'Sharing and QC', onselect: () => panel.open('sharing') }] : []),
 		...(allowed.media ? [{ label: 'Watermark', onselect: () => panel.open('media') }] : []),
 		...(allowed.delays ? [{ label: 'Client delays', onselect: () => panel.open('delays') }] : []),
 		{ label: 'Review rounds', onselect: () => panel.open('rounds') },
@@ -575,6 +579,8 @@
 		/>
 	{:else if key === 'details'}
 		<DetailsPanel {project} formId={FORM} offerCompany={!plan.ever_sent} bind:dirty={panelDirty} onsaved={panel.close} />
+	{:else if key === 'sharing'}
+		<SharingSettings projectId={id} shareBy={project.share_by} qcRequired={project.qc_required} archived={project.archived} onsaved={() => void invalidateAll()} />
 	{:else if key === 'media'}
 		<MediaPanel projectId={id} can={data.can} />
 	{:else if key === 'delays'}
