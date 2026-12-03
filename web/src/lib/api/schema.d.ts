@@ -7206,6 +7206,8 @@ export interface components {
              */
             auto: boolean;
             body: string;
+            /** @description The caller may pass it on: they hold it and may work on or give out comments here. */
+            can_pass_on: boolean;
             /** Format: uuid */
             comment_id: string;
             /** @description The client people who disagree with it. */

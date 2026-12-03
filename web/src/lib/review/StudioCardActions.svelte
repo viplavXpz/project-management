@@ -50,6 +50,8 @@
 	let hadIt = $state(false);
 	$effect(() => {
 		if (isMine) hadIt = true;
+		// It came back to me: nothing to say any more.
+		else if (!comment.assignee) hadIt = false;
 	});
 	const movedTo = $derived(hadIt && !isMine && comment.assignee ? comment.assignee.name : null);
 	const rounds = $derived(ctx ? [...ctx.waitingRounds].map((id) => ({ id, extra_status: 'pending' as const })) : []);
@@ -59,6 +61,10 @@
 	const sent = $derived(comment.status !== 'logged' && comment.status !== 'pending');
 	const client = $derived(comment.side === 'client');
 	const workable = $derived(client && (comment.status === 'open' || comment.status === 'in_progress' || comment.status === 'reopened'));
+	// Pass on: the holder with `comment.resolve_own`, or whoever gives out comments, on work in hand.
+	// Who has it when the dialog opens is where Undo sends it back.
+	let passFrom = $state('');
+	const mayPass = $derived(!!ctx && workable && !!assigneeId && (ctx.mayAssign || (isMine && ctx.mayResolveOwn)));
 	const step = $derived(comment.done ? 'done' : comment.status === 'in_progress' ? 'in_progress' : 'not_started');
 	const STEPS = [
 		['not_started', 'Not started'],
@@ -162,8 +168,8 @@
 				<p role="status" data-testid="moved-away">{firstName(movedTo)} has this now</p>
 			{/if}
 			{#if handedOver}<p data-testid="handed-over">{handedOverLine(handedOver)}</p>{/if}
-			{#if isMine && workable}
-				<button type="button" class="btn text who" data-testid="pass-on" onclick={() => (passOpen = true)}>Pass on…<span class="sr-only"> {what}</span></button>
+			{#if mayPass && !comment.done}
+				<button type="button" class="btn text who" data-testid="pass-on" onclick={() => ((passFrom = assigneeId ?? ''), (passOpen = true))}>Pass on…<span class="sr-only"> {what}</span></button>
 			{/if}
 			{#if isMine && mayAct && workable}
 				<div class="steps" role="group" aria-label="State of {what}" data-testid="work-strip">
@@ -201,13 +207,14 @@
 		{/if}
 		<FormMessage {message} />
 	</div>
-	{#if isMine && workable}
+	<!-- Stays while it is open, even when the comment is no longer this person's: the refusal and what was typed stay. -->
+	{#if mayPass || passOpen}
 		<PassOnDialog
 			bind:open={passOpen}
 			projectId={ctx.projectId}
 			commentIds={[comment.id]}
 			about={comment.number != null ? `Comment ${comment.number}` : 'This note'}
-			undoTo={ctx.me}
+			undoTo={passFrom}
 			onchanged={() => ctx.changed()}
 		/>
 	{/if}

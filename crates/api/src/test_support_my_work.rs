@@ -16,7 +16,8 @@
 //! With `{"fixes": true}` it also adds the review state S5 needs: a review milestone "Hero
 //! review" on SCH-A (ends in 3 days) with one shared version, and a client fix that the studio
 //! logged and recorded on a call yesterday (comment #4, "Make the cap darker"), assigned to
-//! Meera. Answers its ids under `fix`.
+//! Meera. Answers its ids under `fix`, and `emails` (name to email of the studio's people). With `"second_fix": true` too, a second comment (#5, "Hold
+//! the last frame a little longer") of the same round for Meera, its id under `second`.
 //!
 //! Answers the ids and Meera's email.
 
@@ -40,7 +41,11 @@ async fn my_work_fixture(
     State(state): State<AppState>,
     body: Option<Json<Value>>,
 ) -> Result<Json<Value>, ApiError> {
-    let with_fixes = body.is_some_and(|Json(b)| b["fixes"] == json!(true));
+    let with_fixes = body
+        .as_ref()
+        .is_some_and(|Json(b)| b["fixes"] == json!(true));
+    // `{"fixes": true, "second_fix": true}`: a second comment of the same round for Meera too.
+    let with_second = body.is_some_and(|Json(b)| b["second_fix"] == json!(true));
     if !crate::test_support::allowed_origin(&state.config.app_origin)
         || state.config.migrator_database_url.is_empty()
     {
@@ -194,20 +199,52 @@ async fn my_work_fixture(
                 ..NewComment::draft(item, lena)
             })
             .await?;
-        sqlx::query(
-            "insert into app.comment_assignments              (comment_id, studio_id, project_id, assignee_id, assigned_by, assigned_at)              select id, studio_id, project_id, $2, $3, now() from app.comments where id = $1",
-        )
-        .bind(comment)
-        .bind(meera.as_uuid())
-        .bind(lena.as_uuid())
-        .execute(&admin)
-        .await?;
-        json!({ "comment": comment, "version": version, "file": file, "milestone": review })
+        // A second comment of the same round, so "Pass all on" has two to give.
+        let comment2 = if with_second {
+            Some(
+                s.comment(NewComment {
+                    status: "open",
+                    round: Some(round),
+                    number: Some(5),
+                    logged_by: Some(lena),
+                    body: "Hold the last frame a little longer",
+                    ..NewComment::draft(item, lena)
+                })
+                .await?,
+            )
+        } else {
+            None
+        };
+        let given: Vec<Uuid> = std::iter::once(comment).chain(comment2).collect();
+        for c in given {
+            sqlx::query(
+                "insert into app.comment_assignments              (comment_id, studio_id, project_id, assignee_id, assigned_by, assigned_at)              select id, studio_id, project_id, $2, $3, now() from app.comments where id = $1",
+            )
+            .bind(c)
+            .bind(meera.as_uuid())
+            .bind(lena.as_uuid())
+            .execute(&admin)
+            .await?;
+        }
+        json!({ "comment": comment, "second": comment2, "version": version, "file": file, "milestone": review })
     } else {
         Value::Null
     };
 
+    // Who signs in as what: display name to email, for tests that pass work on.
+    let people: Vec<(String, String)> = sqlx::query_as(
+        "select display_name, email from app.users where studio_id = $1 and side = 'studio'",
+    )
+    .bind(studio)
+    .fetch_all(&admin)
+    .await?;
+    let emails: serde_json::Map<String, Value> = people
+        .into_iter()
+        .map(|(name, email)| (name, json!(email)))
+        .collect();
+
     Ok(Json(json!({
+        "emails": emails,
         "fix": fix,
         "today": today,
         "artist_email": "meera@xperie.nz",

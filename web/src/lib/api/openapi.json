@@ -23282,6 +23282,7 @@
           "status",
           "done",
           "auto",
+          "can_pass_on",
           "disputed_by",
           "no_text",
           "body",
@@ -23299,6 +23300,10 @@
           },
           "body": {
             "type": "string"
+          },
+          "can_pass_on": {
+            "type": "boolean",
+            "description": "The caller may pass it on: they hold it and may work on or give out comments here."
           },
           "comment_id": {
             "type": "string",

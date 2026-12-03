@@ -61,6 +61,8 @@ export interface MutateOptions<T> {
 	/** Puts an Undo in the toast: the call that makes the opposite change. Only for changes that
 	 *  nobody at the client is told about and that can be reversed (docs/ui-components.md). */
 	undo?: () => Promise<Response>;
+	/** How long the toast stays, in ms (default 8 s with Undo, 4 s without). */
+	toastMs?: number;
 	/** Per-screen wording for error codes. */
 	messages?: Record<string, string>;
 	/** Reload the page's data after success (default true). */
@@ -224,7 +226,7 @@ export function createMutator(): Mutator {
 			}
 			const done = typeof options.done === 'function' ? options.done(data) : options.done;
 			const undo = options.undo;
-			if (done) toast(done, undo ? { undo: () => void runUndo(undo, options.messages) } : {});
+			if (done) toast(done, { ...(undo ? { undo: () => void runUndo(undo, options.messages) } : {}), ...(options.toastMs ? { ms: options.toastMs } : {}) });
 			if (options.invalidate !== false) await reload();
 			return { status: 'ok', data, res };
 		}

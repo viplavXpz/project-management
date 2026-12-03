@@ -136,9 +136,10 @@
 		};
 		passOpen = true;
 	}
-	const passable = (g: FixGroup) => g.fixes.filter((f) => !f.in_draft && stateOfFix(f) !== 'done');
+	const toFix = (g: FixGroup) => g.fixes.filter((f) => !f.in_draft && stateOfFix(f) !== 'done');
+	const passable = (g: FixGroup) => toFix(g).filter((f) => f.can_pass_on);
 	// "They came straight to you": only when the portal gave every one of them to the one who made the film.
-	const straight = (g: FixGroup) => passable(g).length > 0 && passable(g).every((f) => f.auto);
+	const straight = (g: FixGroup) => toFix(g).length > 0 && toFix(g).every((f) => f.auto);
 	const fixTotal = $derived(fixGroups.reduce((n, g) => n + g.fixes.length, 0));
 	// A fix in a draft is out of the person's hands: it is listed, but it is not work to fix.
 	const openFixes = $derived(

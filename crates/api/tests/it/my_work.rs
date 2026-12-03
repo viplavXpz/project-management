@@ -903,6 +903,8 @@ async fn fixes_join_my_work_groups(pool: PgPool) {
         ))
     );
     assert!(f["recorded"].is_null());
+    // The one who holds it may pass it on.
+    assert_eq!(f["can_pass_on"], json!(true), "{f}");
     // Someone else's fix is theirs alone.
     let (_, body) = w.get(w.ravi).await;
     assert_eq!(fixes(&body, "today")[0]["comment_id"], json!(theirs));

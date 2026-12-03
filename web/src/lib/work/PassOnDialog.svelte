@@ -34,7 +34,7 @@
 		commentIds: string[];
 		/** What is passed on, in words: the comment, or "3 comments on Orrin One film". */
 		about: string;
-		/** Whoever has them now: not listed, and where Undo sends them back. */
+		/** Whoever has them when the dialog opens: not listed, and where Undo sends them back. */
 		undoTo: string;
 		/** After the hand-over or its undo: the page loads its data again. */
 		onchanged: () => void;
@@ -47,7 +47,8 @@
 	let chosen = $state('');
 	let reason = $state('');
 	let message = $state('');
-	let askedFor = '';
+	// Each opening asks again (who is free changes); an answer from an earlier opening is dropped.
+	let asked = 0;
 
 	const people = $derived<PickPerson[]>(
 		colleagues ? toPickPeople(colleagues.filter((c) => c.user_id !== undoTo), todayIst()) : []
@@ -60,17 +61,19 @@
 			chosen = '';
 			reason = '';
 			message = '';
-			if (askedFor === projectId && colleagues) return;
 			failed = false;
 			colleagues = null;
 			const key = projectId;
+			const seq = ++asked;
 			void api(fetch, `/api/projects/${encodeURIComponent(key)}/colleagues?for=hand_over`)
 				.then(async (res) => {
 					if (!res.ok) throw new Error('no');
-					colleagues = (await res.json()) as Colleague[];
-					askedFor = key;
+					const list = (await res.json()) as Colleague[];
+					if (seq === asked) colleagues = list;
 				})
-				.catch(() => (failed = true));
+				.catch(() => {
+					if (seq === asked) failed = true;
+				});
 		});
 	});
 
@@ -94,9 +97,11 @@
 			invalidate: false,
 			messages: PASS_ON_MESSAGES,
 			done: passedOnLine(commentIds.length, chosenName),
+			// The server takes it back for 30 seconds.
+			toastMs: 30_000,
 			undo: async () => {
 				const res = await call(undoTo)();
-				onchanged();
+				if (res.ok) onchanged();
 				return res;
 			}
 		});

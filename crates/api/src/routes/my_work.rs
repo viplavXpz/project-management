@@ -178,6 +178,8 @@ pub struct WorkFix {
     /// It came to you by itself, because you made the film it is on. Not said of one a person gave
     /// or passed on, nor of one that came as the milestone's only artist.
     pub auto: bool,
+    /// The caller may pass it on: they hold it and may work on or give out comments here.
+    pub can_pass_on: bool,
     /// The client people who disagree with it.
     pub disputed_by: Vec<String>,
     /// Files for it are in a draft that is not shared yet: not the artist's work to fix any more.
@@ -300,6 +302,7 @@ fn item(
 }
 
 fn fix(
+    p: &domain::principal::Principal,
     cal: &Calendar<'_>,
     today: NaiveDate,
     due: NaiveDate,
@@ -331,6 +334,8 @@ fn fix(
         status: r.status,
         done: r.done,
         auto: r.auto,
+        can_pass_on: can(p, Cap::CommentAssign, Some(r.project_id))
+            || can(p, Cap::CommentResolveOwn, Some(r.project_id)),
         disputed_by: r.disputed_by,
         in_draft: r.in_draft.map(|number| WorkFixDraft {
             number,
@@ -415,7 +420,7 @@ async fn read(
         let due = row.due.unwrap_or(today);
         let g = group_of(due, today, row.due_is_placeholder);
         let at = WorkGroup::ALL.iter().position(|x| *x == g).unwrap_or(3);
-        groups[at].fixes.push(fix(&cal, today, due, row));
+        groups[at].fixes.push(fix(&p, &cal, today, due, row));
     }
     for g in &mut groups {
         g.fixes.sort_by_key(|f| (f.is_placeholder, f.due));

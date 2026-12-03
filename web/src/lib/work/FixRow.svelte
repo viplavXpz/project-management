@@ -56,7 +56,7 @@
 		{/if}
 		<div class="controls">
 			{#if inDraft}<p class="hint" data-testid="fix-in-draft">{inDraftLabel(inDraft)}</p>{:else}<StatusStrip label={`Status of ${place}`} options={FIX_OPTIONS} value={state} {busy} onselect={(v) => onstate(v as FixState)} />{/if}
-			{#if !inDraft}<button type="button" class="btn text" data-testid="fix-pass-on" onclick={onpass}>Pass on…<span class="sr-only"> {place}</span></button>{/if}
+			{#if !inDraft && !done && fix.can_pass_on}<button type="button" class="btn text" data-testid="fix-pass-on" onclick={onpass}>Pass on…<span class="sr-only"> {place}</span></button>{/if}
 			<a class="open" href={fix.link} data-testid="fix-link">Open frame<span class="sr-only"> for {place}</span></a>
 		</div>
 		{#if done && !inDraft}<p class="hint" data-testid="fix-done-hint">Done, waiting for the next version</p>{/if}
