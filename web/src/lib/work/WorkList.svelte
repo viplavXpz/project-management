@@ -148,7 +148,9 @@
 	const finishedFix = (f: WorkFixData) => !!f.in_draft || stateOfFix(f) === 'done';
 	const toDo = (g: FixGroup) => g.fixes.some((f) => !f.in_draft);
 	const mainGroup = $derived(fixGroups.findIndex(toDo));
-	const total = $derived(groups.reduce((n, g) => n + g.items.length, 0) + fixTotal);
+	// Drafts a colleague waits for the person to check (QC), oldest first.
+	const checks = $derived(view.checks ?? []);
+	const total = $derived(groups.reduce((n, g) => n + g.items.length, 0) + fixTotal + checks.length);
 
 	async function change(key: GroupKey, item: WorkItemData, status: WorkStatusValue): Promise<boolean> {
 		errors[item.id] = '';
@@ -285,6 +287,24 @@
 	</section>
 {/if}
 
+{#if checks.length}
+	<section class="block" aria-labelledby="g-checks" data-testid="work-checks">
+		<h2 id="g-checks">To check <span class="count num">{checks.length}</span></h2>
+		{#each checks as c, ci (c.request_id)}
+			<div class="check" data-testid="work-check">
+				<div class="gtext">
+					<h3>{c.milestone_name}, Draft {c.draft}</h3>
+					<p>{c.project.name}. Asked by {c.asked_by}.</p>
+					{#if c.look_at}<p>Look at: {c.look_at}</p>{/if}
+				</div>
+				<a class="btn" class:quiet={ci > 0 || mainGroup >= 0} href={c.link} data-testid="check-open">
+					Check<span class="sr-only"> {c.milestone_name}, Draft {c.draft}</span>
+				</a>
+			</div>
+		{/each}
+	</section>
+{/if}
+
 {#if passing}
 	<PassOnDialog
 		bind:open={passOpen}
@@ -374,6 +394,15 @@
 		margin: 0;
 		font: var(--t-label);
 		font-weight: 400;
+	}
+	.check {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		padding: var(--space-3) 0;
+		border-top: 1px solid var(--border);
 	}
 	.pass-all {
 		margin-top: var(--space-2);

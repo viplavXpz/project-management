@@ -9,6 +9,7 @@ import { firstName } from '$lib/project/contact';
 import type { components } from '$lib/api/schema';
 import { uploaderNames } from '$lib/project/versions';
 import type { RoundPanelClient, RoundPanelStudio } from './dialogs';
+import { draftButtons, qcStatus, type DraftButton, type QcView } from './qc-rules';
 import { isStudioComment, isUnsent, type Comment } from './types';
 
 type ApprovalHow = components['schemas']['ApprovalHow'];
@@ -159,6 +160,10 @@ export type BarKey =
 	| 'record'
 	| 'write'
 	| 'stop'
+	| 'ask'
+	| 'withdraw'
+	| 'share_without'
+	| 'undo'
 	| 'upload'
 	| 'delivery';
 
@@ -366,6 +371,15 @@ export interface StudioBarInput {
 	shareBlocked: string;
 	/** Who still sends a file to this draft. */
 	uploading: string[];
+	/** QC and who shares, once the project's settings are known; without it the bar offers Share as before. */
+	qcFacts?: {
+		qc: QcView | null;
+		required: boolean;
+		shareBy: 'artist' | 'lead';
+		role: 'artist' | 'lead';
+		/** The share waits for its time ("waiting") or went ("sent"): from the version's own fields. */
+		shared?: 'no' | 'waiting' | 'sent';
+	};
 	fixed: { made: number; total: number } | null;
 	mayAssign: boolean;
 	mayUpload: boolean;
@@ -400,6 +414,30 @@ export function studioBar(i: StudioBarInput): Bar {
 		return { note, menu: [] };
 	}
 	if (p.archived) return { note: ['This project is archived: comments can be read, not added.'], menu: [] };
+	if (!i.shared && i.qcFacts) {
+		const f = i.qcFacts;
+		const d = draftButtons({
+			qc: f.qc?.state ?? null,
+			qcRequired: f.required,
+			shareBy: f.shareBy,
+			role: f.role,
+			mayUpload: i.mayUpload,
+			shared: f.shared ?? 'no'
+		});
+		const note = [`From ${i.madeBy}, ${i.madeOn}`, qcStatus(f.qc).text];
+		if (i.shareBlocked) note.push(i.shareBlocked);
+		else if (d.note) note.push(d.note);
+		const asBar = (b: DraftButton): BarButton => ({ key: b.key, label: b.label });
+		// A share the files block is not offered; asking a colleague to check is.
+		const offered = (b: DraftButton) => !i.shareBlocked || (b.key !== 'share' && b.key !== 'share_without');
+		const asked = [...(d.main ? [d.main] : []), ...d.others].filter(offered).map(asBar);
+		const main = d.main && offered(d.main) ? asBar(d.main) : undefined;
+		const rest = asked.filter((b) => b.key !== main?.key);
+		const files: BarButton[] = i.mayUpload && !rest.some((b) => b.key === 'upload') && main?.key !== 'upload' ? [{ key: 'upload', label: 'Add files' }] : [];
+		const stop: BarButton[] = i.mayShare && i.uploading.length > 0 ? [{ key: 'stop', label: `Stop waiting for ${uploaderNames(i.uploading)}` }] : [];
+		const [second, ...more] = [...rest, ...files];
+		return { note, main, second, menu: [...more, ...stop] };
+	}
 	if (!i.shared) {
 		const note = [`From ${i.madeBy}, ${i.madeOn}`];
 		if (i.shareBlocked) note.push(i.shareBlocked);

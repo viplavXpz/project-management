@@ -14,7 +14,7 @@
 -->
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { flagSentences } from '$lib/admin/errors';
 	import { api, sendJson } from '$lib/api/client';
@@ -46,6 +46,7 @@
 	import ItemStrip from '$lib/review/ItemStrip.svelte';
 	import MarkerLayer from '$lib/review/MarkerLayer.svelte';
 	import RequestCard from '$lib/review/RequestCard.svelte';
+	import QcBar from '$lib/review/QcBar.svelte';
 	import ReviewActions from '$lib/review/ReviewActions.svelte';
 	import RoundsDialog from '$lib/review/RoundsDialog.svelte';
 	import { type ContentBox } from '$lib/review/anchors';
@@ -914,12 +915,37 @@
 					fixed: fixedCount,
 					mayAssign: writable && can.has('comment.assign'),
 					uploading: sv.uploading ?? [],
+					qcFacts: {
+						qc: sv.qc ?? null,
+						required: !!(data.project as { qc_required?: boolean }).qc_required,
+						shareBy: (data.project as { share_by?: string }).share_by === 'lead' ? ('lead' as const) : ('artist' as const),
+						role: can.has('version.share') ? ('lead' as const) : ('artist' as const)
+					},
 					mayUpload: writable && can.has('version.upload'),
 					givenOn: sv.shared_at ? rowDay(instantDay(sv.shared_at)) : ''
 				}
 			: null
 	);
 	let choosing = $state(false);
+
+	// ---- QC: the checker's box ----------------------------------------------------------------
+
+	const qc = $derived(sv?.qc ?? null);
+	const qcMine = $derived(!!qc?.checker_is_me);
+	/** Words wait in the checker's box: the box stays after the request ended, with a line saying why. */
+	let qcHolding = $state(false);
+	const checking = $derived(qcMine && !!qc && (qc.state === 'asked' || qcHolding));
+	/** The checker already wrote a studio comment here since being asked ("Needs work" wants words). */
+	const qcWrote = $derived(
+		!!qc && rows.some((c) => isStudioComment(c) && c.side === 'studio' && c.version_id === data.version.id && c.author.user_id === me && c.created_at >= qc.asked_at)
+	);
+	/** Post the checker's comment on the whole draft; '' when saved, else the refusal in words. */
+	async function qcSave(body: string): Promise<string> {
+		const first = items[0];
+		if (!first) return 'This draft has no files to comment on.';
+		const result = await store.create(mutator, { item_id: first.id, body, anchor: { kind: 'whole', frame: null } }, false);
+		return result.status === 'ok' ? '' : messageOf(result);
+	}
 
 	// ---- Small things around it -------------------------------------------------------------
 
@@ -1183,6 +1209,24 @@
 					/>
 				{/if}
 			</div>
+			{#if qcMine && qc}
+				{#key data.version.id}
+					<QcBar
+						projectId={data.id}
+						versionId={data.version.id}
+						{qc}
+						hasComment={qcWrote}
+						bind:holding={qcHolding}
+						onsave={qcSave}
+						onanswered={() => {
+							void store.refresh();
+							void actions?.refresh();
+							void invalidate('app:versions');
+						}}
+					/>
+				{/key}
+			{/if}
+			{#if !checking}
 			{#key data.version.id}
 				<ReviewActions
 					bind:this={actions}
@@ -1216,6 +1260,7 @@
 					onrequests={(rs) => (requests = rs)}
 				/>
 			{/key}
+			{/if}
 		</aside>
 
 		{#snippet composer()}

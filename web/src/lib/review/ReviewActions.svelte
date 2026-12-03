@@ -29,7 +29,9 @@
 	import ApproveDialog from './ApproveDialog.svelte';
 	import AssigneePicker from './AssigneePicker.svelte';
 	import SendDialog from './SendDialog.svelte';
+	import QcDialog from './QcDialog.svelte';
 	import ShareDialog from './ShareDialog.svelte';
+	import { QC_MESSAGES } from './qc-rules';
 	import { isStudioPanel, type ListedComment, type ListedItem, type RoundPanel, type RoundPanelClient, type RoundPanelStudio } from './dialogs';
 	import { approveLabel, clientBar, count, notMadeText, startTicked, studioBar, type Bar, type BarButton, type Change, type StudioBarInput } from './room-rules';
 	import { isStudioComment, type Comment } from './types';
@@ -115,6 +117,7 @@
 	let approveOpen = $state(false);
 	let shareOpen = $state(false);
 	let giveOpen = $state(false);
+	let qcOpen = $state(false);
 	let message = $state('');
 	let due = $state('');
 	/** The client's bar for this version (the progress page's item): its words replace the due line. */
@@ -179,7 +182,7 @@
 		return next;
 	}
 
-	const busyDialog = $derived(sendOpen || approveOpen || said);
+	const busyDialog = $derived(sendOpen || approveOpen || said || qcOpen);
 	const changedBy = $derived(
 		`${versionId}|${currentVersion?.id}|${signature}|${comments.map((c) => `${c.id}:${c.label}`).join('|')}|${changes.map((c) => c.answer).join()}`
 	);
@@ -309,6 +312,18 @@
 		await changed();
 	}
 
+	async function withdrawQc() {
+		const q = studioFacts?.qcFacts?.qc;
+		if (!q) return;
+		const result = await mutator.run(() => sendJson(fetch, 'POST', `${url}/qc/${encodeURIComponent(q.id)}/withdraw`), {
+			invalidate: false,
+			messages: QC_MESSAGES,
+			done: 'Taken back from the check'
+		});
+		if (result.status === 'error') message = messageOf(result);
+		await changed();
+	}
+
 	function run(key: BarButton['key']) {
 		message = '';
 		switch (key) {
@@ -321,9 +336,15 @@
 			case 'add':
 				return onadd();
 			case 'share':
+			case 'share_without':
 				if (studioFacts?.shareBlocked) message = studioFacts.shareBlocked;
 				else shareOpen = true;
 				return;
+			case 'ask':
+				qcOpen = true;
+				return;
+			case 'withdraw':
+				return void withdrawQc();
 			case 'give_all':
 				if (person) return void giveAll(person);
 				giveOpen = true;
@@ -348,6 +369,9 @@
 		ready: 'ready',
 		add: 'add-something',
 		share: 'share',
+		share_without: 'share-without-qc',
+		ask: 'ask-qc',
+		withdraw: 'withdraw-qc',
 		give_all: 'give-all',
 		said: 'client-said',
 		record: 'record-round'
@@ -359,7 +383,7 @@
 		return undefined;
 	}
 	const action = (b: BarButton | undefined): Action | undefined =>
-		b && { label: b.label, name: b.name, href: href(b.key), onclick: () => run(b.key), busy: mutator.busy && (b.key === 'ready' || b.key === 'give_all'), testid: TESTID[b.key] };
+		b && { label: b.label, name: b.name, href: href(b.key), onclick: () => run(b.key), busy: mutator.busy && (b.key === 'ready' || b.key === 'give_all' || b.key === 'withdraw'), testid: TESTID[b.key] };
 	const menu = $derived<MenuEntry[]>((bar?.menu ?? []).map((b) => ({ label: b.label, onselect: () => run(b.key) })));
 	const note = $derived((bar?.note ?? []).join('\n'));
 </script>

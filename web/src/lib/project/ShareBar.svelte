@@ -14,6 +14,8 @@
 	import { messageOf, useMutator, type MutateResult } from '$lib/ui/mutate.svelte';
 	import { uploadActivity } from '$lib/upload/activity.svelte';
 	import ShareDialog from '$lib/review/ShareDialog.svelte';
+	import QcDialog from '$lib/review/QcDialog.svelte';
+	import { draftButtons, qcStatus, QC_MESSAGES } from '$lib/review/qc-rules';
 	import { stopUploads } from './stop-uploads';
 	import { listTitle, uploaderNames, type VersionActions } from './versions';
 
@@ -23,7 +25,8 @@
 		actions,
 		projectWatermark,
 		milestoneName,
-		company
+		company,
+		sharing = null
 	}: {
 		projectId: string;
 		version: VersionStudio;
@@ -33,6 +36,8 @@
 		actions: VersionActions;
 		/** The project's watermark switch (what `inherit` follows), when known. */
 		projectWatermark: boolean | null;
+		/** The project's QC and sharing settings, once known: then the draft's buttons follow `draftButtons`. */
+		sharing?: { qcRequired: boolean; shareBy: 'artist' | 'lead' } | null;
 	} = $props();
 
 	const mutator = useMutator();
@@ -69,6 +74,36 @@
 		if (result.status === 'error' && result.code && STALE.has(result.code)) {
 			await invalidate('app:versions').catch(() => {});
 		}
+	}
+
+	// QC: a draft not yet with the client shows where its check stands and offers Send for QC / Withdraw;
+	// one main button at a time, chosen by `draftButtons`.
+	let qcOpen = $state(false);
+	const draft = $derived(
+		sharing && version.kind === 'review' && version.visibility !== 'shared'
+			? draftButtons({
+					qc: version.qc?.state ?? null,
+					qcRequired: sharing.qcRequired,
+					shareBy: sharing.shareBy,
+					role: actions.share ? 'lead' : 'artist',
+					mayUpload: actions.edit,
+					shared: 'no'
+				})
+			: null
+	);
+	const has = (key: string) => !draft || draft.main?.key === key || draft.others.some((o) => o.key === key);
+	const isMain = (key?: string) => !!key && draft?.main?.key === key;
+	const shareBtn = $derived(draft ? ([draft.main, ...draft.others].find((b) => b?.key === 'share' || b?.key === 'share_without') ?? null) : null);
+	const status = $derived(draft ? qcStatus(version.qc) : null);
+	async function withdraw() {
+		const q = version.qc;
+		if (!q) return;
+		message = '';
+		const result = await mutator.run(() => sendJson(fetch, 'POST', `${base}/qc/${encodeURIComponent(q.id)}/withdraw`), {
+			messages: QC_MESSAGES,
+			done: 'Taken back from the check'
+		});
+		await settle(result, false);
 	}
 
 	let shareOpen = $state(false);
@@ -160,16 +195,28 @@
 
 <div class="share-bar" data-testid="share-bar">
 	<div class="buttons">
-		{#if actions.share}
+		{#if draft && has('ask')}
+			<button type="button" class="btn" class:quiet={!isMain('ask')} aria-disabled={waiting} onclick={() => (qcOpen = true)} data-testid="ask-qc">
+				Send for QC<span class="sr-only"> ({listTitle(version)})</span>
+			</button>
+		{/if}
+		{#if draft && has('withdraw')}
+			<button type="button" class="btn quiet" aria-disabled={waiting} onclick={withdraw} data-testid="withdraw-qc">
+				Withdraw<span class="sr-only"> {listTitle(version)} from QC</span>
+			</button>
+		{/if}
+		{#if actions.share && (!draft || has('share') || has('share_without'))}
 			<button
 				type="button"
 				class="btn"
+				class:quiet={!!draft && !isMain(shareBtn?.key)}
+				class:text={shareBtn?.key === 'share_without'}
 				aria-disabled={blocked ? 'true' : waiting}
 				aria-describedby={blocked ? `${uid}-why` : undefined}
 				onclick={share}
 				data-testid="share-button"
 			>
-				Share with client<span class="sr-only"> ({listTitle(version)})</span>
+				{shareBtn?.label ?? 'Share with client'}<span class="sr-only"> ({listTitle(version)})</span>
 			</button>
 		{/if}
 		{#if actions.unshare}
@@ -206,6 +253,10 @@
 			{#if copyStatus}<p class="hint" aria-hidden="true">{copyStatus}</p>{/if}
 		</div>
 	{/if}
+	{#if status}
+		<p class={status.kind === 'ok' ? 'hint ok' : 'hint'} data-testid="qc-status">{status.text}</p>
+		{#if draft?.note}<p class="hint">{draft.note}</p>{/if}
+	{/if}
 	{#if actions.share && blocked}
 		<p class="hint" id="{uid}-why" class:emphasis={shareTried} data-testid="share-blocked">
 			{blocked}
@@ -219,6 +270,13 @@
 	<FormMessage {message} />
 </div>
 
+<QcDialog
+	bind:open={qcOpen}
+	{projectId}
+	versionId={version.id}
+	about={`${milestoneName}, ${listTitle(version)}`}
+	onasked={() => void invalidate('app:versions').catch(() => {})}
+/>
 <ShareDialog
 	bind:open={shareOpen}
 	{projectId}
