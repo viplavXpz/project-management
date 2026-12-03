@@ -148,10 +148,7 @@ async fn reshare_after_unshare_resets_due(pool: PgPool) {
     let v = w.internal_version;
     let share = format!("/api/projects/{}/versions/{v}/share", w.p1);
     let unshare = format!("/api/projects/{}/versions/{v}/unshare", w.p1);
-    assert_eq!(
-        w.h.share(&share, &w.lead_s).await.0,
-        StatusCode::OK
-    );
+    assert_eq!(w.h.share(&share, &w.lead_s).await.0, StatusCode::OK);
     let due = || async {
         sqlx::query_as::<
             _,
@@ -175,10 +172,7 @@ async fn reshare_after_unshare_resets_due(pool: PgPool) {
     );
     assert_eq!(due().await, (None, None));
     w.h.clock.set(t0() + Duration::days(20));
-    assert_eq!(
-        w.h.share(&share, &w.lead_s).await.0,
-        StatusCode::OK
-    );
+    assert_eq!(w.h.share(&share, &w.lead_s).await.0, StatusCode::OK);
     let (again, _) = due().await;
     assert!(
         again.unwrap() > first_due.unwrap(),

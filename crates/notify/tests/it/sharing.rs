@@ -103,11 +103,13 @@ async fn who_pressed_hears_why_it_was_not_shared(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_leads_hear_it_when_who_pressed_is_gone(pool: PgPool) {
     let w = world(pool).await;
-    sqlx::query("update app.users set status = 'deactivated', deactivated_at = now() where id = $1")
-        .bind(w.artist.as_uuid())
-        .execute(&w.db.admin)
-        .await
-        .unwrap();
+    sqlx::query(
+        "update app.users set status = 'deactivated', deactivated_at = now() where id = $1",
+    )
+    .bind(w.artist.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
     fail(&w, "not_allowed").await;
     fanout(&w, t0()).await;
     let all = notices(&w).await;
@@ -115,7 +117,9 @@ async fn the_leads_hear_it_when_who_pressed_is_gone(pool: PgPool) {
     let lead = notices_of(&all, w.lead);
     assert_eq!(lead.len(), 1, "{all:?}");
     assert!(
-        lead[0].4.contains("pressed share. They can no longer share on this project."),
+        lead[0]
+            .4
+            .contains("pressed share. They can no longer share on this project."),
         "{lead:?}"
     );
     assert!(notices_of(&all, w.riya).is_empty(), "never the client");

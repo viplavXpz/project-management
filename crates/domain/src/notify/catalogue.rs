@@ -653,7 +653,10 @@ mod tests {
     #[test]
     fn route_table() {
         use EventKey as E;
-        assert_eq!(audit("version.shared", json!({})), vec![E::ReviewReady, E::ArtistShared]);
+        assert_eq!(
+            audit("version.shared", json!({})),
+            vec![E::ReviewReady, E::ArtistShared]
+        );
         assert_eq!(audit("plan.sent", json!({"version": 2})), vec![E::PlanSent]);
         assert_eq!(
             audit("date_change.requested", json!({})),

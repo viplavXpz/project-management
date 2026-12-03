@@ -7196,6 +7196,55 @@
         ]
       }
     },
+    "/api/projects/{id}/sharing": {
+      "put": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "project_sharing",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SharingBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "project_archived, invalid_share_by"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/studio-people": {
       "get": {
         "tags": [
@@ -8952,13 +9001,30 @@
             }
           }
         ],
+        "requestBody": {
+          "description": "Needed only to share without the QC the project wants",
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ShareBody"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Shared"
+                  "$ref": "#/components/schemas/ShareAsked"
                 }
               }
             }
@@ -8967,7 +9033,51 @@
             "description": ""
           },
           "422": {
+            "description": "share_pending, qc_required, share_reason_too_long, client_drafting and the other refusals"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "undo_share",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
             "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "already_shared: the client has it"
           }
         },
         "security": [
@@ -13915,6 +14025,8 @@
           "dates_changed",
           "no_longer_yours",
           "handed_over",
+          "artist_shared",
+          "share_failed",
           "access_ending",
           "client_late",
           "recorded_by_colleague",
@@ -18526,6 +18638,8 @@
           "rounds_used",
           "extra_rounds",
           "feedback_send_mode",
+          "share_by",
+          "qc_required",
           "plan_status",
           "archived",
           "stage",
@@ -18616,6 +18730,10 @@
               }
             ]
           },
+          "qc_required": {
+            "type": "boolean",
+            "description": "Sharing waits for a colleague's QC."
+          },
           "round_limit": {
             "type": "integer",
             "format": "int32"
@@ -18624,6 +18742,10 @@
             "type": "integer",
             "format": "int32",
             "description": "Counted rounds (D4): approved extra rounds included, declined and \"not counted\" ones not."
+          },
+          "share_by": {
+            "type": "string",
+            "description": "Who shares review versions with the client: `artist` or `lead` (`PUT …/sharing`)."
           },
           "stage": {
             "$ref": "#/components/schemas/Stage"
@@ -21227,6 +21349,32 @@
           }
         }
       },
+      "ShareAsked": {
+        "type": "object",
+        "required": [
+          "due_at"
+        ],
+        "properties": {
+          "due_at": {
+            "type": "string",
+            "description": "When the client gets it. Until then it can be undone, and they see nothing."
+          }
+        }
+      },
+      "ShareBody": {
+        "type": "object",
+        "description": "Why it goes without QC.",
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "1 to 300 characters; read only where the project wants QC, nobody passed it, and the caller\nholds `version.share`.",
+            "default": null
+          }
+        }
+      },
       "ShareCheck": {
         "type": "object",
         "description": "What to check before sharing a version.",
@@ -21272,16 +21420,41 @@
           }
         }
       },
-      "Shared": {
+      "SharePending": {
         "type": "object",
+        "description": "A share that waits for its time.",
         "required": [
-          "client_number"
+          "due_at",
+          "asked_by",
+          "asked_by_me"
         ],
         "properties": {
-          "client_number": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The number the client knows this version by (kept across unshare and share)."
+          "asked_by": {
+            "type": "string",
+            "description": "The name with `people.view_artist_names`, otherwise `\"Studio\"`."
+          },
+          "asked_by_me": {
+            "type": "boolean"
+          },
+          "due_at": {
+            "type": "string"
+          }
+        }
+      },
+      "SharingBody": {
+        "type": "object",
+        "required": [
+          "share_by",
+          "qc_required"
+        ],
+        "properties": {
+          "qc_required": {
+            "type": "boolean",
+            "description": "Sharing waits for a colleague's QC."
+          },
+          "share_by": {
+            "type": "string",
+            "description": "`artist`: artists share their own review versions. `lead`: holders of `version.share` do."
           }
         }
       },
@@ -22978,6 +23151,7 @@
           "created_by",
           "created_by_me",
           "created_at",
+          "may_share",
           "items"
         ],
         "properties": {
@@ -23022,6 +23196,10 @@
               "null"
             ]
           },
+          "may_share": {
+            "type": "boolean",
+            "description": "Whether the caller may share this review version with the client (D11, D12). What sharing\nneeds besides (ready files, QC) is checked when they press."
+          },
           "milestone_id": {
             "type": "string",
             "format": "uuid"
@@ -23041,6 +23219,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "share_pending": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SharePending",
+                "description": "Shared, and not yet with the client: who pressed and when it goes. Until then it can be\nundone (`DELETE …/share`) and the version does not change."
+              }
             ]
           },
           "shared_at": {

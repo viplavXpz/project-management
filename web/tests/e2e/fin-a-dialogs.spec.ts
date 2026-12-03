@@ -142,7 +142,7 @@ test('discard_drafts_is_asked_before_sharing_a_newer_version', async ({ page, re
 
 	await share();
 	await ask.getByRole('button', { name: 'Share and discard their comments' }).click();
-	await expect(toast(page, /has Version 2/)).toBeVisible();
+	await expect(toast(page, /has it now/)).toBeVisible();
 	expect(await shared()).toBe('shared');
 	// The client's draft is gone, and the new version is the one to review.
 	await signInAs(page, f.client_lead!.email);

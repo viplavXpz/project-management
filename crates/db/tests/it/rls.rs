@@ -111,7 +111,6 @@ const NO_DIRECT_ACCESS: &[&str] = &[
     "ops_samples",
     "ops_sign_in_alerts",
     "otp_send_log",
-    "pending_shares",
     "sessions",
 ];
 
@@ -2469,6 +2468,13 @@ async fn pending_shares_are_the_studios_and_follow_the_rule(pool: PgPool) {
         w.s.milestone(w.p1, 1, "Layout review", MilestoneKind::Review, d(1), d(5))
             .await
             .unwrap();
+    sqlx::query(
+        "insert into app.role_capabilities (role_id, studio_id, cap_key)          select role_id, studio_id, 'version.upload' from app.studio_memberships where user_id = $1",
+    )
+    .bind(w.artist.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
     let by_admin = db::testing::NewVersion::internal(ms, 1, w.admin);
     let by_artist = db::testing::NewVersion::internal(ms, 2, w.artist);
     let by_admin = w.s.version(by_admin).await.unwrap();
@@ -2492,8 +2498,14 @@ async fn pending_shares_are_the_studios_and_follow_the_rule(pool: PgPool) {
         .await
     };
     for (what, got) in [
-        ("another's", insert(w.artist, by_admin, w.artist, false).await),
-        ("for somebody", insert(w.artist, by_artist, w.admin, false).await),
+        (
+            "another's",
+            insert(w.artist, by_admin, w.artist, false).await,
+        ),
+        (
+            "for somebody",
+            insert(w.artist, by_artist, w.admin, false).await,
+        ),
         ("discard", insert(w.artist, by_artist, w.artist, true).await),
         ("a client", insert(w.riya, by_artist, w.riya, false).await),
     ] {

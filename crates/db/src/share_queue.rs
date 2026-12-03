@@ -416,15 +416,14 @@ async fn share_claimed(
     now: DateTime<Utc>,
 ) -> Result<Result<i32, &'static str>, sqlx::Error> {
     let (project, version) = (ProjectId(c.project_id), VersionId(c.version_id));
-    let may: bool = sqlx::query_scalar(
-        "select app.can_have_work($1, $2, $3) and app.may_share_review($4)",
-    )
-    .bind(c.project_id)
-    .bind(c.asked_by)
-    .bind(domain::planning::today_ist(now))
-    .bind(c.version_id)
-    .fetch_one(&mut *conn)
-    .await?;
+    let may: bool =
+        sqlx::query_scalar("select app.can_have_work($1, $2, $3) and app.may_share_review($4)")
+            .bind(c.project_id)
+            .bind(c.asked_by)
+            .bind(domain::planning::today_ist(now))
+            .bind(c.version_id)
+            .fetch_one(&mut *conn)
+            .await?;
     if !may {
         return Ok(Err("not_allowed"));
     }

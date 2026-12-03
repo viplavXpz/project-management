@@ -169,7 +169,7 @@ impl S {
             format!("/api/projects/{p}/progress"),
             format!("/api/projects/{p}/history"),
             format!("/api/projects/{p}/milestones"),
-            "/api/notices".to_string(),
+            "/api/me/notices".to_string(),
             self.w.manifest_uri(p, self.w.internal_file),
         ] {
             let (status, body) = self.call(Method::GET, &uri, &self.w.client_s, None).await;
@@ -197,7 +197,9 @@ async fn who_may_share_table(pool: PgPool) {
     let fay_s = h.session_for(fay).await;
 
     let by_arjun = t.version(11, t.w.artist, Some(t.file(cleo).await)).await;
-    let uploaded = t.version(12, t.w.lead, Some(t.file(t.w.artist).await)).await;
+    let uploaded = t
+        .version(12, t.w.lead, Some(t.file(t.w.artist).await))
+        .await;
     let by_cleo = t.version(13, cleo, Some(t.file(cleo).await)).await;
     let by_fay = t.version(14, fay, Some(t.file(fay).await)).await;
     // Made by Lena from a version with Arjun's file: he uploaded nothing to this one.
@@ -348,7 +350,11 @@ async fn the_client_sees_nothing_before_the_time_and_the_deadline_counts_from_it
     t.w.h.clock.set(press);
     let before = t.client_reads().await;
     let ok = before.iter().filter(|(u, _)| u.ends_with("200 OK")).count();
-    assert_eq!(ok, before.len() - 2, "all but the version itself: {before:?}");
+    assert_eq!(
+        ok,
+        before.len() - 2,
+        "all but the version itself: {before:?}"
+    );
     let hints = "select count(*) from app.live_events where audience <> 'studio'";
     let live: i64 = t.one(hints).await;
     t.pressed(&t.w.artist_s).await;
@@ -379,7 +385,11 @@ async fn the_client_sees_nothing_before_the_time_and_the_deadline_counts_from_it
     .unwrap();
     assert_eq!(by, t.w.artist.as_uuid(), "as the one who pressed");
     assert_eq!(at, carried_out, "not the press");
-    assert_eq!(due.to_string(), "2026-12-16", "the working day after Tuesday");
+    assert_eq!(
+        due.to_string(),
+        "2026-12-16",
+        "the working day after Tuesday"
+    );
     let actor: Uuid = t
         .one("select actor_user_id from app.audit_events where action = 'version.shared'")
         .await;
@@ -412,7 +422,10 @@ async fn undo_leaves_no_trace_and_is_for_the_sharer_and_the_lead(pool: PgPool) {
     assert_eq!(t.undo(&t.w.artist_s).await.0, StatusCode::NO_CONTENT);
     let again = t.undo(&t.w.artist_s).await;
     assert_eq!(again.0, StatusCode::NO_CONTENT, "again");
-    assert!(t.w.h.five_minutes_later().await.is_empty(), "nothing is due");
+    assert!(
+        t.w.h.five_minutes_later().await.is_empty(),
+        "nothing is due"
+    );
     assert_eq!(t.client_reads().await, before);
 
     // The Lead may undo an artist's; on a project archived meanwhile too.
@@ -443,12 +456,7 @@ async fn a_version_whose_share_waits_does_not_change(pool: PgPool) {
     let begin = json!({ "purpose": "review", "filename": "b.mp4", "size": 10,
                         "version_id": t.v, "slot_name": "Second" });
     for (m, uri, who, body) in [
-        (
-            Method::PATCH,
-            t.uri(""),
-            a,
-            Some(json!({ "label": "x" })),
-        ),
+        (Method::PATCH, t.uri(""), a, Some(json!({ "label": "x" }))),
         (
             Method::PUT,
             item.clone(),
@@ -744,11 +752,17 @@ async fn the_two_choices_per_project(pool: PgPool) {
     let project = format!("/api/projects/{}", t.w.p1);
     let uri = format!("{project}/sharing");
     let (_, p) = t.call(Method::GET, &project, &t.w.lead_s, None).await;
-    assert_eq!((&p["share_by"], &p["qc_required"]), (&json!("artist"), &json!(false)));
+    assert_eq!(
+        (&p["share_by"], &p["qc_required"]),
+        (&json!("artist"), &json!(false))
+    );
     t.settings("lead", true).await;
     t.settings("lead", true).await;
     let (_, p) = t.call(Method::GET, &project, &t.w.artist_s, None).await;
-    assert_eq!((&p["share_by"], &p["qc_required"]), (&json!("lead"), &json!(true)));
+    assert_eq!(
+        (&p["share_by"], &p["qc_required"]),
+        (&json!("lead"), &json!(true))
+    );
     let changes = t.w.audit("project.sharing_changed").await;
     assert_eq!(changes.len(), 1, "no entry for no change");
     let artist = json!({ "share_by": "artist", "qc_required": false });
