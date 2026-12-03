@@ -903,7 +903,7 @@ async fn enqueue_poster_in_tx(
                 jsonb_build_object('file_id', f.id), \
                 'poster:' || f.id || ':' || coalesce( \
                     substring(j.idempotency_key from '^process:[^:]+:([0-9]{1,18})$'), '1'), \
-                100, 'queued', $3, 0, $4, $3, $3 \
+                $5, 'queued', $3, 0, $4, $3, $3 \
          from app.files f, app.jobs j \
          where f.id = $1 and j.id = $2 and f.media_kind = 'model' \
          on conflict (studio_id, idempotency_key) do nothing",
@@ -912,6 +912,10 @@ async fn enqueue_poster_in_tx(
     .bind(job.id.as_uuid())
     .bind(now)
     .bind(i32::try_from(domain::media::JobKind::RenderModelPoster.max_attempts()).unwrap_or(3))
+    .bind(domain::media::job_priority(
+        domain::media::JobKind::RenderModelPoster,
+        0,
+    ))
     .execute(conn)
     .await?;
     Ok(())
@@ -995,7 +999,10 @@ pub async fn comment_for_snapshot(
         .and_then(Value::as_str)
         .and_then(|s| Uuid::parse_str(s).ok());
     let found: Option<(String, String)> = sqlx::query_as(
-        "select kind, object_key from app.renditions          where file_id = $1 and kind = any($2) and ($3::uuid is null or id = $3)          order by (superseded_at is null) desc,                   array_position($2::text[], kind), created_at desc limit 1",
+        "select kind, object_key from app.renditions \
+         where file_id = $1 and kind = any($2) and ($3::uuid is null or id = $3) \
+         order by (superseded_at is null) desc, \
+                  array_position($2::text[], kind), created_at desc limit 1",
     )
     .bind(file)
     .bind(&kinds)

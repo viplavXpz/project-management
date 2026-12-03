@@ -64,6 +64,9 @@ fi
 check_env
 
 previous="$(field "$(last_release)" tag)"
+# The same tag released again is not its own previous release: the rollback target and the
+# images kept for it are the last DIFFERENT release.
+if [[ "$previous" == "$tag" ]]; then previous="$(last_other_release "$tag")"; fi
 previous="${previous:-none}"
 export XP_IMAGE_TAG="$tag"
 app_services=(api web worker-video worker-general render notifier watchdog)

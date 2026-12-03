@@ -535,6 +535,16 @@ async fn poster_job_follows_a_committed_model_run(pool: PgPool) {
             format!("poster:{}:2", file.as_uuid())
         )]
     );
+    // It runs with the priority of its kind (small-server M6), not a hard-coded 100.
+    let priority: i16 =
+        sqlx::query_scalar("select priority from app.jobs where kind = 'render_model_poster'")
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        priority,
+        domain::media::job_priority(JobKind::RenderModelPoster, 0)
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

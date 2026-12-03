@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { POLL_CAP_MS, POLL_INTERVAL_MS, pollExport, type ExportStatusView } from './poll';
+import { POLL_CAP_MS, POLL_INTERVAL_MS, SLOW_AFTER_MS, SLOW_TEXT, pollExport, type ExportStatusView } from './poll';
 
 /** A fake clock: `sleep` moves time on at once and records each wait. */
 function fakeTime() {
@@ -41,7 +41,32 @@ describe('pollExport', () => {
 		}
 	});
 
-	it('gives up after 2 minutes', async () => {
+	it('keeps asking past 2 minutes, through the end of the job, and says it is slow once', async () => {
+		// The print may take 3 minutes and the job 8: a slow PDF is not a failed one.
+		expect(POLL_CAP_MS).toBeGreaterThanOrEqual(8 * 60_000);
+		expect(SLOW_AFTER_MS).toBe(120_000);
+		expect(SLOW_TEXT).toBe('Still preparing. This can take a few minutes.');
+		const t = fakeTime();
+		let slow = 0;
+		const ready = status('ready', 'https://example.com/x.pdf');
+		const got = await pollExport(async () => (t.now() < 5 * 60_000 ? status('queued') : ready), {
+			now: t.now,
+			sleep: t.sleep,
+			onSlow: () => slow++
+		});
+		expect(got).toEqual({ kind: 'ready', status: ready });
+		expect(slow).toBe(1);
+		expect(t.now()).toBeGreaterThanOrEqual(5 * 60_000);
+	});
+
+	it('only a failed job is failed: a quick answer never says slow', async () => {
+		const t = fakeTime();
+		let slow = 0;
+		await pollExport(async () => status('ready', 'u'), { now: t.now, sleep: t.sleep, onSlow: () => slow++ });
+		expect(slow).toBe(0);
+	});
+
+	it('gives up at the cap', async () => {
 		const t = fakeTime();
 		let asked = 0;
 		const got = await pollExport(
@@ -52,7 +77,6 @@ describe('pollExport', () => {
 			{ now: t.now, sleep: t.sleep }
 		);
 		expect(got).toEqual({ kind: 'timeout' });
-		expect(POLL_CAP_MS).toBe(120_000);
 		expect(t.now()).toBeLessThanOrEqual(POLL_CAP_MS);
 		expect(asked).toBe(POLL_CAP_MS / POLL_INTERVAL_MS + 1);
 	});

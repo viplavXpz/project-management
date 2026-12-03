@@ -258,7 +258,7 @@ async function printPdf(real) {
       if (r.url() === docUrl) r.continue();
       else r.abort();
     });
-    const res = await page.goto(docUrl, { waitUntil: 'load' });
+    const res = await page.goto(docUrl, { waitUntil: 'load', timeout: REQUEST_LIMIT_MS });
     if (!res || !res.ok()) {
       throw Object.assign(new Error('document not served'), { status: 422, code: 'not_printed' });
     }
@@ -294,7 +294,7 @@ async function render(body, real, format) {
       if (r.url().startsWith(PAGE_ORIGIN + '/') || r.url().startsWith('blob:') || r.url().startsWith('data:')) r.continue();
       else r.abort();
     });
-    await page.goto(`${PAGE_ORIGIN}/viewer.html`, { waitUntil: 'load' });
+    await page.goto(`${PAGE_ORIGIN}/viewer.html`, { waitUntil: 'load', timeout: REQUEST_LIMIT_MS });
     const args = {
       glbUrl: `${PAGE_ORIGIN}/glb/${token}`,
       view: body.view ?? null,

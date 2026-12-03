@@ -1776,7 +1776,7 @@ mod tests {
 
     #[test]
     fn decision_export_pdf_policy() {
-        // Plan 8 H3 (D6): general pool, the first run and two retries, 3 minutes for the job.
+        // Plan 8 H3 (D6): general pool, the first run and two retries, 8 minutes for the job.
         let k = JobKind::DecisionExportPdf;
         assert_eq!(JobKind::from_key("decision_export_pdf"), Some(k));
         assert_eq!(k.pool(), Pool::General);

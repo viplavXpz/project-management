@@ -19,6 +19,27 @@ use uuid::Uuid;
 /// How long an export (its row and its objects) lives (D6).
 pub const EXPORT_TTL: chrono::Duration = chrono::Duration::hours(24);
 
+/// How long a queued export counts as "still being made" (the job's own limit is 8 minutes).
+pub const OPEN_FOR: chrono::Duration = chrono::Duration::minutes(10);
+
+/// The caller's own PDF export of `project` that is still being made (queued, made less than
+/// [`OPEN_FOR`] ago, not expired), newest first: a second press joins it instead of queuing
+/// another print. Row-level security shows the requester their own exports only.
+pub async fn open_pdf(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    now: DateTime<Utc>,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select id from app.decision_exports          where project_id = $1 and format = 'pdf' and status = 'queued'            and created_at > $2 and expires_at > $3          order by created_at desc limit 1",
+    )
+    .bind(project.as_uuid())
+    .bind(now - OPEN_FOR)
+    .bind(now)
+    .fetch_optional(conn)
+    .await
+}
+
 /// Where the API writes the HTML the worker prints.
 pub fn source_key(studio: StudioId, export: Uuid) -> String {
     format!("exports/{}/{export}/source.html", studio.as_uuid())

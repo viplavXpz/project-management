@@ -38,7 +38,7 @@ pub const SNAPSHOT_HEIGHT: u32 = 270;
 const LEAD_FRAMES: u64 = 24;
 /// JPEG quality scale (ffmpeg `-q:v`, 2 best to 31 worst).
 const JPEG_Q: &str = "3";
-/// A snapshot tool run may take this long (the job's own limit is 2 minutes).
+/// A snapshot tool run may take this long (the job's own limit is 10 minutes).
 const TOOL_BUDGET: Duration = Duration::from_secs(90);
 
 /// `s/{studio}/p/{project}/c/{comment}/{run}/snapshot.jpg` (keys never contain user text). Each

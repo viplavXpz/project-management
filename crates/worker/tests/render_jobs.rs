@@ -284,6 +284,17 @@ fn render_limits_agree_and_the_jobs_outlast_them() {
         mjs.contains("const REQUEST_LIMIT_MS = 180_000;"),
         "the render service's limit"
     );
+    // Every page navigation waits as long as the request may take (Playwright's own default is
+    // 30 s, which a slow CPU can miss while the 180 s request is still fine).
+    let gotos: Vec<&str> = mjs
+        .match_indices("page.goto(")
+        .map(|(i, _)| &mjs[i..])
+        .collect();
+    assert_eq!(gotos.len(), 2, "printPdf and render navigate once each");
+    for g in gotos {
+        let call = &g[..g.find(");").unwrap()];
+        assert!(call.contains("timeout: REQUEST_LIMIT_MS"), "{call}");
+    }
     assert_eq!(
         worker::pipelines::model_render::RENDER_TIMEOUT,
         Duration::from_secs(195)

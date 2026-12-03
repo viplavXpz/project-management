@@ -177,6 +177,36 @@ case_rollback() {
 	pass rollback_uses_previous_tag
 }
 
+# --- the same tag released again never becomes its own rollback target --------------------------
+case_rollback_after_a_repeat() {
+	local d name=rollback_after_the_same_tag_released_twice
+	d="$(new_dir)"
+	run_in "$d" release.sh aaa111
+	run_in "$d" release.sh bbb222
+	run_in "$d" release.sh bbb222
+	tail -n 1 "$d/releases.log" | grep -q "tag=bbb222 previous=aaa111 .*action=release" || { fail $name "the repeat recorded the wrong previous: $(tail -n 1 "$d/releases.log")"; return; }
+	run_in "$d" rollback.sh
+	if ((status != 0)); then fail $name "rollback failed: $out"; return; fi
+	grep -F 'up -d --no-deps api' <<<"$log" | grep -q "tag=aaa111" || { fail $name "did not go back to aaa111: $log"; return; }
+	# An old log that already holds previous=<itself> is read the same way.
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+		echo "2026-12-02T11:00:00Z tag=bbb222 previous=bbb222 migrations=expand action=release"
+	} >"$d/releases.log"
+	run_in "$d" rollback.sh
+	if ((status != 0)); then fail $name "rollback of the old log failed: $out"; return; fi
+	grep -F 'up -d --no-deps api' <<<"$log" | grep -q "tag=aaa111" || { fail $name "old log: did not go back to aaa111: $log"; return; }
+	# The failure hint of a repeated release names the real previous release.
+	d="$(new_dir)"
+	run_in "$d" release.sh aaa111
+	run_in "$d" release.sh bbb222
+	FAKE_UNHEALTHY=web run_in "$d" release.sh bbb222
+	grep -q "rollback.sh aaa111" <<<"$out" || { fail $name "the hint does not name aaa111: $out"; return; }
+	pass $name
+}
+
 # --- rollback_refuses_contract_release --------------------------------------------------------
 case_rollback_contract() {
 	local d
@@ -691,6 +721,7 @@ case_failed_migrate
 case_order
 case_roll_all_api_image_services
 case_rollback
+case_rollback_after_a_repeat
 case_rollback_contract
 case_rollback_contract_order
 case_bad_env

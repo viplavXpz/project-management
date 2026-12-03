@@ -73,8 +73,9 @@ the default in the production compose file.
 - **Site down:** `docker compose ps`, then the logs of `api`, `web`, `caddy`. If the database is
   down too, see `deploy/backup/README.md` (restore). `deploy/rollback.sh <tag>` goes back to the
   previous release.
-- **Disk:** `docker system df`; prune old images (`docker image prune -a` after a release is
-  healthy); check the scratch volumes (`worker-*`) for stuck jobs; the render scratch. A full disk
+- **Disk:** `docker system df`; old images are removed by `release.sh` itself (it keeps the running release and the last
+  different one; never run `docker image prune -a`, which would remove other images and the
+  rollback image too); check the scratch volumes (`worker-*`) for stuck jobs; the render scratch. A full disk
   also stops Postgres. The watchdog measures the path in `WATCHDOG_DISK_PATH` (default `/`, the
   disk Docker's data is on); the compose file passes it through.
   **To test the disk alert** without filling the real disk: set `WATCHDOG_DISK_PATH` to a small
