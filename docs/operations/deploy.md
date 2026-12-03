@@ -92,6 +92,69 @@ is its original plus about 1 MB per second of film for the one 1080p copy, 64 Mi
 0.5 GiB of margin (a 2 GiB, 60 minute film: about 5.9 GiB); a 3D model needs four times its size
 plus the margin. Both fit a worker's 12 GiB.
 
+**Proof run on a laptop (S4, 3 Dec 2026).** The production containers, with their limits, ran as a
+separate Compose project (`deploy/load/`), held together to 2 CPUs (cpuset 0,1, so the CPU shares
+compete as on the server), 20 people at work for 10 minutes, and during the first minutes the
+uploads of a 4K ProRes film (30 s, 587 MB), an 8K EXR (201 MB), 12 JPG photographs of 6000 x 4000,
+a 33 MB GLB (720k triangles, three 4096 textures) and a decision PDF, so both workers and the render
+service were busy. Reproduce: `node deploy/load/start.mjs`, `seed.mjs`, then
+`node deploy/load/load.mjs --minutes 10 --drain 45` (add `--no-media` for the baseline).
+
+| Milliseconds | with media: p50 / p95 / p99 | baseline, no media: p50 / p95 / p99 | errors |
+|---|---|---|---|
+| Pages (HTML, 1663 / 1585 requests) | 23 / 105 / 145 | 20 / 128 / 158 | 0 |
+| API reads (2259 / 2273) | 9 / 47 / 68 | 8 / 54 / 85 | 0 |
+| Comments written (436 / 420) | 14 / 30 / 54 | 13 / 20 / 32 | 0 |
+| Video ranges of 1 MiB from the store (1785 / 1868) | 8 / 12 / 28 | 8 / 11 / 13 | 0 |
+
+20 live-update streams stayed open for the whole run (about 11,000 events) in both runs. Target
+(pages and API p95 under 500 ms): met with a wide margin. No container was killed or restarted (the
+kernel's `oom_kill` counter is 0 for all nine), no job failed or was retried (13 image jobs, 1 video,
+1 model, 1 poster, 1 brief, all done), no file was rejected.
+
+| Container | Limit MiB | Idle MiB | Peak MiB with media | Peak MiB baseline |
+|---|---|---|---|---|
+| postgres | 1280 | 270 | 471 | 392 |
+| api | 512 | 12 | 17 | 17 |
+| web | 512 | 31 | 110 | 119 |
+| worker-video | 1536 | 81 | 1108 | 210 |
+| worker-general | 1536 | 112 | 1088 | 168 |
+| render | 1024 | 257 | 472 | 211 |
+| notifier | 192 | 6 | 5 | 5 |
+| watchdog | 128 | 6 | 5 | 7 |
+| caddy | 256 | 26 | 33 | 40 |
+| **Sum of the peaks** | 6976 | about 0.8 GiB | 3.3 GiB (3.5 GiB if every peak came at once; the highest total seen in one 5 s sample of the earlier run was 2.5 GiB) | 1.1 GiB |
+
+Idle figures are right after a fresh start (page cache counts towards them and grows to roughly
+1.3 GiB over hours). Memory limits are therefore not close for any container; the closest are the
+workers at about 72 % (a 4K ProRes film and an 8K EXR) and render at 46 % (Chromium drawing a 720k
+triangle model). **Disk, measured** (compare with the table above): worker scratch peaked at 0.86 GiB
+for both workers together (12 GiB each allowed) and was empty again after the jobs; Postgres 94 MB
+after the seed and four runs (1,263 comments); its WAL directory 49 MB; Caddy's log 17 MB and the API's
+6.5 MB for about 20,000 requests (rotation keeps each at 50 MB); the five images 3.4 GB of
+application images per release plus Postgres 0.75 GB and Caddy 0.09 GB (so the "this release and the
+last" figure of 8 GiB holds, about 7.6 GiB). The movie, EXR and photo originals live in the object
+store, not on this disk.
+
+What this does **not** prove, plainly:
+- **It is not the real server.** The laptop's cores are several times faster than a 2 vCPU VPS: the 4K
+  ProRes film took 58 s here and will take many minutes there (the limit is 15 min + 25 x the length);
+  the 8K EXR 81 s of image jobs in total. The site stayed quick because the workers were held to one CPU
+  each at weight 64 against 1024, which is the same on the server, but the absolute timings are not.
+- **Disk priority is not proven.** Docker Desktop has no cgroup `io.weight`, so the run was without
+  it (that is why it is optional, see "Disk priority"). A real SSD under heavy writes (several GB of
+  uploaded media landing in scratch while Postgres commits) was not tested.
+- **The object store was Garage on the same laptop**, not Backblaze B2: no internet latency or B2 rate
+  limits; uploads of 587 MB took 3 s here. People's video ranges were fast for the same reason.
+- No browser ran JavaScript: pages are the server-rendered HTML plus the scripts of the first visit;
+  the clients' own rendering is not measured. Email and WhatsApp were captured, not sent; WAL archiving
+  to the backup bucket was off; TLS was Caddy's local certificate.
+- Media ended within 2.5 minutes of the 10, so the last 7 minutes are the quiet baseline with
+  streams open. A second film or a longer queue on the real server would keep the workers busy much
+  longer, which the CPU shares are made for but this run did not hold for 10 minutes.
+- Twenty people is the size of the studio plus a few clients; it is not a stress test (the API used
+  at most 7 % of a CPU).
+
 **Images are never built on the server.** A Rust and Node build would use both CPUs and most of
 the memory for many minutes and starve the site. CI builds and publishes the images
 (section 3); `release.sh <tag>` only pulls them and refuses `--build`

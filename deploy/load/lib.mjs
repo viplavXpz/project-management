@@ -123,19 +123,19 @@ export async function upload(p, project, file, { version, slot_name, purpose = '
 	const t0 = performance.now();
 	const u = await p.post(`/api/projects/${project}/uploads`, { filename: contentName ?? path.basename(full), size, purpose, ...(version ? { version_id: version } : {}), ...(slot_name ? { slot_name } : {}), ...(note ? { note } : {}) });
 	const { parts } = await p.post(`/api/uploads/${u.upload_id}/parts`, { parts: Array.from({ length: u.parts }, (_, i) => i + 1) });
-	const fd = fs.openSync(full, 'r');
+	const fh = await fs.promises.open(full, 'r');
 	try {
 		let next = 0;
 		await Promise.all(Array.from({ length: Math.min(4, parts.length) }, async () => {
 			for (let x; (x = parts[next++]); ) {
 				const len = Math.min(u.part_bytes, size - (x.number - 1) * u.part_bytes), buf = Buffer.alloc(len);
-				fs.readSync(fd, buf, 0, len, (x.number - 1) * u.part_bytes);
+				await fh.read(buf, 0, len, (x.number - 1) * u.part_bytes); // async: a synchronous read of a 100 MB part froze the generator for seconds
 				const r = await fetch(x.url, { method: 'PUT', body: buf });
 				if (!r.ok) throw new Error(`upload ${file} part ${x.number}: ${r.status} ${(await r.text()).slice(0, 200)}`);
 				await r.arrayBuffer();
 			}
 		}));
-	} finally { fs.closeSync(fd); }
+	} finally { await fh.close(); }
 	await p.post(`/api/uploads/${u.upload_id}/complete`, {});
 	return { ...u, file, size, upload_ms: performance.now() - t0 };
 }
