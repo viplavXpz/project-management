@@ -8,6 +8,7 @@
 	import { page } from '$app/state';
 	import type { ClientHome } from '$lib/home/types';
 	import type { ClientProject } from '$lib/project/types';
+	import DayBar from '$lib/ui/DayBar.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import Status from '$lib/ui/Status.svelte';
@@ -50,6 +51,7 @@
 						<div class="what">
 							<strong>{t.title}</strong>
 							<span>{t.detail}</span>
+							{#if t.urgency}<DayBar urgency={t.urgency} today={home.today} size="mini" />{/if}
 						</div>
 						<a class="btn" class:quiet={i > 0} href={t.href} aria-label={t.name}>{t.button}</a>
 					</li>

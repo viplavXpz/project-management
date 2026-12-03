@@ -10,6 +10,7 @@ import { dayText, viaPhrase } from '$lib/project/history';
 import type { ClientProject, DateChange, OnBehalfClient } from '$lib/project/types';
 import type { StatusKind } from '$lib/ui/icons';
 import type { components } from '$lib/api/schema';
+import type { Urgency } from '$lib/urgency';
 
 type S = components['schemas'];
 export type Timeline = ClientProgress['timeline'][number];
@@ -55,7 +56,8 @@ export function changeAnswers(c: Pick<DateChange, 'kind' | 'from_date'>, today: 
 export function turnSentence(n: NeedItem, today: string): string {
 	switch (n.kind) {
 		case 'confirm_plan': {
-			const by = byDay(n.due_on, today);
+			// The bar says when; without one the day stays in the sentence.
+			const by = n.urgency ? '' : byDay(n.due_on, today);
 			const what = n.plan_update ? 'confirm the changed dates' : 'confirm the dates';
 			return `Your turn: ${what}${by ? (by.startsWith('by') ? ` ${by}` : `, ${by}`) : ''}`;
 		}
@@ -66,9 +68,10 @@ export function turnSentence(n: NeedItem, today: string): string {
 	}
 }
 
-/** The line under a review: by when it is answered. The time is said where one acts. */
+/** The line under a review: by when it is answered. The time is said where one acts. The bar
+ *  (`DayBar`) replaces it when the item has one. */
 export function reviewDue(n: NeedItem, today: string): string {
-	if (!n.due_on) return '';
+	if (!n.due_on || n.urgency) return '';
 	const day = rowDay(n.due_on, today);
 	return n.due_on < today ? `Your answer was due ${day}` : `Your answer by ${day}, ${IST_DEADLINE}`;
 }
@@ -124,6 +127,8 @@ export interface Thing {
 	button: string;
 	/** The button's full name. */
 	name: string;
+	/** The bar of the day it is due (`DayBar`), when there is a due day. */
+	urgency?: Urgency;
 	/** Final files: the day they were released (the row goes once this device started them all). */
 	files?: string;
 }
@@ -134,7 +139,8 @@ export function things(home: ClientHome, projects: readonly { id: string; name: 
 	const out: Thing[] = [];
 	for (const n of home.needs_you) {
 		if (!n.can_act || !n.can_open) continue;
-		const by = byDay(n.due_on, today);
+		// The row's bar says when; without one the day stays in the line.
+		const by = n.urgency ? '' : byDay(n.due_on, today);
 		const detail = by ? `${n.project_name}, ${by}` : n.project_name;
 		if (n.kind === 'confirm_plan') {
 			const more = home.needs_you.filter((c) => c.project_id === n.project_id && c.blocked_by_plan && c.can_act);
@@ -144,16 +150,16 @@ export function things(home: ClientHome, projects: readonly { id: string; name: 
 					: more.length > 1
 						? `Confirm the dates, and ${more.length} changes`
 						: 'Confirm the dates';
-			out.push({ key: n.key, title, detail, href: n.href, button: 'Open', name: `Open ${n.project_name}: ${title}` });
+			out.push({ key: n.key, title, detail, href: n.href, button: 'Open', name: `Open ${n.project_name}: ${title}`, urgency: n.urgency ?? undefined });
 		} else if (n.kind === 'decide_date_change') {
 			const plan = home.needs_you.some((p) => p.project_id === n.project_id && p.kind === 'confirm_plan' && p.can_act);
 			if (n.blocked_by_plan && plan) continue;
 			const q = changeQuestion(n, today);
 			const title = q[0].toUpperCase() + q.slice(1);
-			out.push({ key: n.key, title, detail, href: n.href, button: 'Answer', name: `Answer ${n.project_name}: ${title}` });
+			out.push({ key: n.key, title, detail, href: n.href, button: 'Answer', name: `Answer ${n.project_name}: ${title}`, urgency: n.urgency ?? undefined });
 		} else {
 			const title = `Review ${versionName(n)}`;
-			out.push({ key: n.key, title, detail, href: n.href, button: 'Review', name: `Review ${n.project_name}: ${versionName(n)}` });
+			out.push({ key: n.key, title, detail, href: n.href, button: 'Review', name: `Review ${n.project_name}: ${versionName(n)}`, urgency: n.urgency ?? undefined });
 		}
 	}
 	for (const v of home.projects) {

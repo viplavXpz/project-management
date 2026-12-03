@@ -11,6 +11,7 @@
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { istToday } from '$lib/format';
 	import { versionDueLine } from '$lib/project/review-summary';
+	import { urgencyWords, type Urgency } from '$lib/urgency';
 	import { contactMailto, firstName } from '$lib/project/contact';
 	import type { ClientContact } from '$lib/project/types';
 	import { api, sendJson } from '$lib/api/client';
@@ -116,6 +117,8 @@
 	let giveOpen = $state(false);
 	let message = $state('');
 	let due = $state('');
+	/** The client's bar for this version (the progress page's item): its words replace the due line. */
+	let barWords = $state('');
 	let adder: AddFiles | undefined = $state();
 	let said = $state(false);
 	let saidAbout = $state<Subject | null>(null);
@@ -142,7 +145,11 @@
 		if (!studioFacts) {
 			void api(fetch, `/api/projects/${projectId}/progress`)
 				.then(async (r) => {
-					if (r.ok) contact = ((await r.json()) as { contact?: ClientContact | null }).contact ?? null;
+					if (!r.ok) return;
+					const body = (await r.json()) as { contact?: ClientContact | null; needs_you?: { kind: string; version_id?: string | null; urgency?: Urgency | null }[] };
+					contact = body.contact ?? null;
+					const mine = body.needs_you?.find((n) => n.kind === 'review' && n.version_id === versionId && n.urgency);
+					if (mine?.urgency) barWords = urgencyWords(mine.urgency);
 				})
 				.catch(() => {});
 		}
@@ -220,7 +227,8 @@
 				itemTicks: ticked.length,
 				itemsLeft: listed.filter((i) => !i.approved).length - ticked.length,
 				currentNumber: currentVersion?.client_number ?? null,
-				due
+				// The bar's words replace the due line while the client is asked.
+				due: barWords || due
 			});
 		}
 		if (!studio || !studioFacts) return null;

@@ -14,6 +14,7 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
+	import DayBar from '$lib/ui/DayBar.svelte';
 	import AssignDialog from './AssignDialog.svelte';
 	import ExtraRoundDialog from './ExtraRoundDialog.svelte';
 	import NewDateDialog, { type NewDate } from './NewDateDialog.svelte';
@@ -192,6 +193,7 @@
 					>
 					{#if late}<Status kind="late" text={late} />{/if}
 				</p>
+				{#if t.urgency}<p class="bar"><DayBar urgency={t.urgency} {today} size="mini" cost={false} /></p>{/if}
 			</div>
 			{#if !readOnly && t.actions.length > 0}
 				<div class="acts">
@@ -255,6 +257,9 @@
 	.facts {
 		margin: 0;
 		color: var(--text-2);
+	}
+	.bar {
+		margin: var(--space-1) 0 0;
 	}
 	.project {
 		color: var(--text);

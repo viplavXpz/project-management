@@ -37,6 +37,12 @@ describe('the words of the rows', () => {
 		);
 	});
 
+	it('a_row_with_a_bar_leaves_the_day_and_the_late_word_to_it', () => {
+		const urgency = { day: 6, total: 6, left: 0, late: 2, state: 'late' };
+		expect(line({ kind: 'review', client_number: 1, due_on: '2026-11-30', overdue_days: 2, urgency })).toBe('Kestrel: review Hero film, Version 1 |  | ');
+		expect(line({ kind: 'confirm_plan', due_on: '2026-12-03', urgency: { ...urgency, late: 0, state: 'on_time', left: 1, day: 5 } })).toBe('Kestrel: confirm the plan |  | ');
+	});
+
 	it('an_invited_person_who_could_answer_is_waited_for', () => {
 		expect(line({ kind: 'confirm_plan', due_on: '2026-12-03', client_can_answer: false, waiting_for: ['Ines Weber'] })).toBe('Kestrel: confirm the plan | due tomorrow, waiting for Ines Weber to sign in | ');
 	});

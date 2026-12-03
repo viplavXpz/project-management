@@ -92,6 +92,15 @@ describe('the turn', () => {
 			expect(`${turnSentence(n, TODAY)} ${reviewDue(n, TODAY)}`).not.toMatch(/overdue|\blate\b/i);
 	});
 
+	it('leaves the due day to the bar when the item has one, never both', () => {
+		const urgency = { day: 3, total: 6, left: 3, late: 0, state: 'on_time' as const };
+		expect(reviewDue(need({ urgency }), TODAY)).toBe('');
+		expect(turnSentence({ ...plan, urgency }, TODAY)).toBe('Your turn: confirm the dates');
+		const rows = things(home([{ ...plan, urgency }, need({ key: 'r', urgency })]), [{ id: 'p1', name: 'Alpha' }]);
+		expect(rows.map((r) => r.detail)).toEqual(['Alpha', 'Alpha']);
+		expect(rows[1].urgency).toEqual(urgency);
+	});
+
 	it('names the colleague, not a role', () => {
 		expect(orNames(['Riya Shah', 'Kim', 'Asha Rao'])).toBe('Riya, Kim or Asha');
 		const dev = { can_act: false, can_finish: false, waits_for: ['Riya Shah'] };
