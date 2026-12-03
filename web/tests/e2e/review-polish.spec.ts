@@ -214,7 +214,8 @@ test('approve_dialog_explains_what_approving_does_and_the_due_line_shows', async
 	const f = await reviewFixture(request, { state: 'shared', kind: 'image' });
 	await signInAs(page, f.client_lead!.email);
 	await openReview(page, f);
-	await expect(page.getByTestId('review-actions')).toContainText(/Feedback (was )?due/);
+	// The client reads how far the wait is in words (the deadline bar), not a due date.
+	await expect(page.getByTestId('review-actions')).toContainText(/Day \d+ of \d+, \d+ working days? left|Last day, until 18:00 IST|\d+ working days? late/);
 	await page.getByTestId('approve').click();
 	const dialog = page.getByRole('dialog', { name: /Approve Version 1/ });
 	await expect(dialog).toContainText('sign-off for delivery');

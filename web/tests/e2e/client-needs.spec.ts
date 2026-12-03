@@ -56,7 +56,11 @@ test('lead_sees_plan_with_the_date_question_then_the_review', async ({ page }) =
 	await signInAs(page, fx.client_lead_email);
 	await open(page, `/projects/${fx.projects.alpha}`);
 	const box = action(page);
-	await expect(box.getByRole('heading', { level: 2 })).toHaveText(/^Your turn: confirm the changed dates( by|, was due) \w{3} \d{1,2} \w{3}$/);
+	await expect(box.getByRole('heading', { level: 2 })).toHaveText('Your turn: confirm the changed dates');
+	// The date moved into the bar: the words say how many working days are left.
+	await expect(box.getByTestId('day-bar-words').first()).toHaveText(
+		/^(Day \d+ of \d+, \d+ working days? left|Last day, until 18:00 IST|\d+ working days? late)$/
+	);
 	const plan = box.getByTestId('action-plan');
 	await expect(plan.getByRole('button', { name: 'Confirm these dates' })).toBeVisible();
 	// One date per step: the one the studio wants to move stands as a question, with equal answers.

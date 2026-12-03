@@ -15,9 +15,11 @@ interface Fixture {
 interface Colleague {
 	user_id: string;
 	name: string;
+	on_project: boolean;
 }
 let fx: Fixture;
 let draft: string;
+let milestone: string;
 
 test.beforeEach(async ({ page, request }) => {
 	expect((await request.post(`${API}/api/test/seed`)).ok()).toBeTruthy();
@@ -30,6 +32,7 @@ test.beforeEach(async ({ page, request }) => {
 	const shared = (await (await page.request.get(`/api/projects/${fx.project}/versions/${fx.fix.version}`)).json()) as { milestone_id: string };
 	const made = await page.request.post(`/api/projects/${fx.project}/versions`, { data: { milestone_id: shared.milestone_id, kind: 'review' } });
 	expect(made.status(), await made.text()).toBe(201);
+	milestone = shared.milestone_id;
 	draft = ((await made.json()) as { id: string }).id;
 	const file = await page.request.post('/api/test/media-fixture', {
 		data: { project_id: fx.project, version_id: draft, fixture: 'image', slot_name: 'Still 07' }
@@ -56,9 +59,9 @@ const today = () =>
 	new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }).replace(',', '');
 
 /** Meera asks the first colleague the picker lists; returns who. */
-async function ask(page: Page, look = 'The logo size, and the last second'): Promise<Colleague> {
+async function ask(page: Page, look = 'The logo size, and the last second', onProject = false): Promise<Colleague> {
 	const list = (await (await page.request.get(`/api/projects/${fx.project}/colleagues?for=qc&version=${draft}`)).json()) as Colleague[];
-	const who = list[0];
+	const who = onProject ? list.find((c) => c.on_project)! : list[0];
 	await page.getByTestId('ask-qc').click();
 	const dialog = page.getByRole('dialog', { name: 'Send for QC' });
 	await dialog.locator(`[data-person="${who.user_id}"]`).click();
@@ -69,13 +72,13 @@ async function ask(page: Page, look = 'The logo size, and the last second'): Pro
 	return who;
 }
 
-test('ask_then_the_checker_comments_needs_work_and_a_new_file_starts_not_checked_again', async ({ page, browser }) => {
+test('ask_then_the_checker_comments_needs_work_and_a_new_draft_starts_not_checked_yet', async ({ page, browser }) => {
 	await openRoom(page);
-	await expect(page.getByText('Not checked yet')).toBeVisible();
+	await expect(page.getByTestId('review-actions').getByText('Not checked yet')).toBeVisible();
 	// One main button: Send for QC, with Share beside it, quiet.
-	await expect(page.locator('[data-testid="review-actions"] .btn:not(.quiet)')).toHaveCount(1);
+	await expect(page.locator('[data-testid="review-actions"] .btn:not(.quiet):not(.icon)')).toHaveCount(1);
 	const who = await ask(page);
-	await expect(page.getByText(`With ${first(who.name)} for QC`)).toBeVisible();
+	await expect(page.getByTestId('review-actions').getByText(`With ${first(who.name)} for QC`)).toBeVisible();
 
 	const check = await windowOf(browser, fx.emails[who.name]);
 	await openRoom(check.page);
@@ -91,15 +94,19 @@ test('ask_then_the_checker_comments_needs_work_and_a_new_file_starts_not_checked
 
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(page.getByText(`Needs work, says ${first(who.name)}`)).toBeVisible();
-	// The next files make it a fresh draft for the checker: not checked yet.
+	await expect(page.getByTestId('review-actions').getByText(`Needs work, says ${first(who.name)}`)).toBeVisible();
+	// A new draft has not been checked yet (the plan's wording). New files in this same draft after
+	// "Needs work" keep the answer: only a pass or an open request is reset by changed files.
+	const next = await page.request.post(`/api/projects/${fx.project}/versions`, { data: { milestone_id: milestone, kind: 'review' } });
+	expect(next.status(), await next.text()).toBe(201);
+	const nextId = ((await next.json()) as { id: string }).id;
 	const more = await page.request.post('/api/test/media-fixture', {
-		data: { project_id: fx.project, version_id: draft, fixture: 'image', slot_name: 'Still 08' }
+		data: { project_id: fx.project, version_id: nextId, fixture: 'image', slot_name: 'Still 08' }
 	});
 	expect(more.ok()).toBeTruthy();
-	await page.reload();
+	await page.goto(`/projects/${fx.project}/versions/${nextId}`);
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(page.getByText('Not checked yet')).toBeVisible();
+	await expect(page.getByTestId('review-actions').getByText('Not checked yet')).toBeVisible();
 });
 
 test('passed_reads_qc_passed_by_the_checker_with_the_day', async ({ page, browser }) => {
@@ -112,18 +119,20 @@ test('passed_reads_qc_passed_by_the_checker_with_the_day', async ({ page, browse
 	await check.ctx.close();
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(page.getByText(`QC passed by ${first(who.name)}, ${today()}`)).toBeVisible();
+	await expect(page.getByTestId('review-actions').getByText(`QC passed by ${first(who.name)}, ${today()}`)).toBeVisible();
 });
 
 test('a_comment_typed_by_the_checker_is_kept_when_the_request_is_taken_back_and_the_box_says_why', async ({ page, browser }) => {
 	await openRoom(page);
-	const who = await ask(page);
+	// Somebody on the project keeps the room open when the request is taken back (a guest from outside
+	// loses it: the next test).
+	const who = await ask(page, undefined, true);
 	const check = await windowOf(browser, fx.emails[who.name]);
 	await openRoom(check.page);
 	await check.page.getByTestId('qc-text').fill('Half a sentence about the logo');
 	// The asker takes it back while the checker types.
 	await page.getByTestId('withdraw-qc').click();
-	await expect(page.getByText('Not checked yet')).toBeVisible();
+	await expect(page.getByTestId('review-actions').getByText('Not checked yet')).toBeVisible();
 	await expect(check.page.getByTestId('qc-ended')).toContainText('taken back', { timeout: 30_000 });
 	await expect(check.page.getByTestId('qc-text')).toHaveValue('Half a sentence about the logo');
 	await check.ctx.close();

@@ -23,7 +23,10 @@ test('a_draft_takes_files_in_the_review_room_and_asks_what_they_fix', async ({ p
 	await page.goto(`/projects/${f.project_id}/versions/${(await made.json()).id}`);
 	await ready(page);
 	const chooser = page.waitForEvent('filechooser');
-	await page.getByTestId('review-actions').getByRole('button', { name: 'Add files' }).click();
+	// A draft's bar has Send for QC and Share (one main button at a time); "Add files" is in "...".
+	const bar = page.getByTestId('review-actions');
+	await bar.getByRole('button', { name: 'More for Review' }).click();
+	await page.getByRole('menuitem', { name: 'Add files' }).click();
 	await (await chooser).setFiles({ name: 'still_by_arjun.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('x') });
 	const sheet = page.getByTestId('add-files-sheet');
 	await expect(sheet.getByRole('group', { name: 'Which comments does this fix?' }).getByRole('checkbox')).toHaveCount(3);

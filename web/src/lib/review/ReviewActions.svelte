@@ -446,6 +446,7 @@
 		items={items.map((i) => i.name)}
 		onshared={() => void changed()}
 	/>
+	<QcDialog bind:open={qcOpen} {projectId} {versionId} about={`${milestoneName}, ${versionLabel}`} onasked={() => void changed()} />
 	<Dialog bind:open={giveOpen} title="Give the comments to" size="sm">
 		<div class="give">
 			<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => giveAll({ user_id: me, name: 'me' })}>Give them to me</button>
