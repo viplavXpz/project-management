@@ -176,13 +176,23 @@ persist_tag() {
 # The value of key=... on a releases.log line.
 field() { local l="$1" k="$2"; sed -n "s/.*[ ]$k=\\([^ ]*\\).*/\\1/p" <<<"$l"; }
 
-# Disk: keep at most the images of the release that runs ($1) and of the one before it ($2, or
-# "none"), small-server plan S3. Removes every other tag of xperienz-api, -web, -worker and
-# -render (the database image has its own deliberate tag and is never touched here), then the
-# untagged layers nothing uses. An image a container still uses is refused by Docker and kept.
-# A failure here never fails a release: the disk alert is the backstop.
+# The tag of the most recent release or rollback in releases.log that is NOT tag $1 (the image
+# a rollback would need), or nothing. Releasing the same tag twice must not make it its own
+# "previous": the real rollback image would then be pruned.
+last_other_release() {
+	[[ -s "$releases_log" ]] || return 0
+	grep -E ' action=(release|rollback)( |$)' "$releases_log" | grep -o ' tag=[^ ]*' | cut -d= -f2 | grep -vxF -- "$1" | tail -n 1 || true
+}
+
+# Disk: keep at most the images of the release that runs ($1) and of the last different one ($2),
+# small-server plan S3. With no known $2 nothing is removed: a rollback target must never be
+# guessed. Removes every other tag of xperienz-api, -web, -worker and -render (the database image
+# has its own deliberate tag and is never touched here, nor is any other project's image). An
+# image a container still uses is refused by Docker and kept. A failure here never fails a
+# release: the disk alert is the backstop.
 prune_old_images() {
-	local keep_a="$1" keep_b="${2:-none}" ref repo tag name
+	local keep_a="$1" keep_b="${2:-}" ref repo tag name
+	[[ -n "$keep_b" ]] || { say "no earlier release on record: no old images removed"; return 0; }
 	while IFS= read -r ref; do
 		[[ -n "$ref" ]] || continue
 		repo="${ref%:*}"
@@ -193,5 +203,4 @@ prune_old_images() {
 		say "removing the old image $ref"
 		"$docker_bin" image rm "$ref" >/dev/null 2>&1 || true
 	done < <("$docker_bin" image ls --format '{{.Repository}}:{{.Tag}}' 2>/dev/null || true)
-	"$docker_bin" image prune -f >/dev/null 2>&1 || true
 }

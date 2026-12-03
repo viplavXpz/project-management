@@ -121,5 +121,5 @@ roll_services
 printf '%s tag=%s previous=%s migrations=%s action=release\n' "$(date -u +%FT%TZ)" "$tag" "$previous" "$mig" >>"$releases_log"
 persist_tag "$tag"
 stage="(finished)"
-prune_old_images "$tag" "$previous"
+prune_old_images "$tag" "$(last_other_release "$tag")"
 say "release $tag done"

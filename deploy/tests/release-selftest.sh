@@ -655,12 +655,34 @@ case_small_server() {
 	for kept in xperienz-api:abc123 xperienz-api:prev111 xperienz-postgres:main caddy:2.11 xperienz-render:abc123; do
 		if grep -qF "image rm ${kept}" <<<"$log" || grep -qF "image rm ghcr.io/o/${kept}" <<<"$log"; then fail $name "$kept was removed"; return; fi
 	done
-	grep -q "^docker image prune" <<<"$log" || { fail $name "dangling layers were not pruned"; return; }
+	# Never a host-wide prune: other projects' images are not ours to remove.
+	if grep -q "image prune" <<<"$log"; then fail $name "a host-wide image prune ran"; return; fi
 	# A failing removal never fails the release.
 	d="$(new_dir)"
 	answers "$d/answers" "image ls	ghcr.io/o/xperienz-api:old000"
 	FAKE_FAIL="image rm" FAKE_ANSWERS="$d/answers" run_in "$d" release.sh abc123
 	((status == 0)) || { fail $name "a failed image rm failed the release: $out"; return; }
+	pass $name
+
+	# Releasing the same tag again must not turn it into its own "previous": the real rollback
+	# image (the last different release) stays.
+	name=release_again_keeps_the_real_rollback_images
+	d="$(new_dir)"
+	run_in "$d" release.sh aaa111
+	run_in "$d" release.sh bbb222
+	answers "$d/answers" "image ls	ghcr.io/o/xperienz-api:bbb222\nghcr.io/o/xperienz-api:aaa111\nghcr.io/o/xperienz-api:ccc333"
+	FAKE_ANSWERS="$d/answers" run_in "$d" release.sh bbb222
+	((status == 0)) || { fail $name "re-release failed: $out"; return; }
+	if grep -qF "image rm ghcr.io/o/xperienz-api:aaa111" <<<"$log" || grep -qF "image rm ghcr.io/o/xperienz-api:bbb222" <<<"$log"; then
+		fail $name "the rollback image or the current one was removed: $(grep -F 'image rm' <<<"$log")"
+		return
+	fi
+	grep -qF "image rm ghcr.io/o/xperienz-api:ccc333" <<<"$log" || { fail $name "the old image ccc333 was not removed"; return; }
+	# With no other release on record, nothing is pruned at all.
+	d="$(new_dir)"
+	run_in "$d" release.sh aaa111
+	FAKE_ANSWERS="$d/answers" run_in "$d" release.sh aaa111
+	if grep -qF "image rm" <<<"$log"; then fail $name "pruned with no known rollback release: $(grep -F 'image rm' <<<"$log")"; return; fi
 	pass $name
 }
 
