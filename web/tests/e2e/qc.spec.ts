@@ -103,6 +103,12 @@ test('ask_then_the_checker_comments_needs_work_and_new_files_start_the_check_ove
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(page.getByTestId('review-actions').getByText(`Needs work, says ${first(who.name)}`)).toBeVisible();
 	await expect(page.getByTestId('ask-qc')).toHaveCount(0);
+	// My work lists it, and leads back to the room.
+	await page.goto('/my-work');
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByTestId('work-draft')).toContainText(`Needs work, says ${first(who.name)}`);
+	await page.getByTestId('draft-open').click();
+	await expect(page).toHaveURL(new RegExp(`/versions/${draft}`));
 	// New files end a "needs work" too: the draft is not checked yet, and Meera asks again.
 	const more = await page.request.post('/api/test/media-fixture', {
 		data: { project_id: fx.project, version_id: draft, fixture: 'image', slot_name: 'Still 08' }
