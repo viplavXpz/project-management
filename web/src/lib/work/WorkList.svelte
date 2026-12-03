@@ -8,6 +8,7 @@
 	 * by choosing another status). "Hide finished" hides the folded ones (remembered per browser).
 	 */
 	import { onMount } from 'svelte';
+	import { invalidate } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
 	import AddFiles from '$lib/upload/AddFiles.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
@@ -25,9 +26,10 @@
 	} from './labels';
 	import type { WorkFixData, WorkItemData, WorkView } from './types';
 	import FixRow from './FixRow.svelte';
+	import PassOnDialog from './PassOnDialog.svelte';
 	import WorkRow from './WorkRow.svelte';
 
-	let { view }: { view: WorkView } = $props();
+	let { view, me }: { view: WorkView; /** The signed-in person: where Undo sends passed work back. */ me: string } = $props();
 
 	const mutator = useMutator();
 
@@ -122,6 +124,21 @@
 			.map((g) => ({ ...g, fixes: g.fixes.sort((a, b) => (a.number ?? 0) - (b.number ?? 0)) }))
 			.sort((a, b) => a.due.localeCompare(b.due) || a.projectName.localeCompare(b.projectName));
 	});
+	// Pass on: the comments being passed (one or all of a group), and the dialog's state.
+	let passing = $state<{ projectId: string; ids: string[]; about: string } | null>(null);
+	let passOpen = $state(false);
+	function pass(g: FixGroup, fixes: WorkFixData[]) {
+		const one = fixes.length === 1 ? fixes[0] : null;
+		passing = {
+			projectId: g.projectId,
+			ids: fixes.map((f) => f.comment_id),
+			about: one ? (one.no_text ? 'A comment with no text' : one.body) : `${fixes.length} comments on ${g.projectName}, ${g.milestone}`
+		};
+		passOpen = true;
+	}
+	const passable = (g: FixGroup) => g.fixes.filter((f) => !f.in_draft && stateOfFix(f) !== 'done');
+	// "They came straight to you": only when the portal gave every one of them to the one who made the film.
+	const straight = (g: FixGroup) => passable(g).length > 0 && passable(g).every((f) => f.auto);
 	const fixTotal = $derived(fixGroups.reduce((n, g) => n + g.fixes.length, 0));
 	// A fix in a draft is out of the person's hands: it is listed, but it is not work to fix.
 	const openFixes = $derived(
@@ -233,7 +250,15 @@
 					<div class="group-head">
 						<div class="gtext">
 							<h3>{g.projectName}, {g.milestone}</h3>
-							<p class="muted">{toDo(g) ? nextVersionLabel(g.due, g.placeholder) : 'All in the draft'}</p>
+							<p class="muted">
+								{toDo(g) ? nextVersionLabel(g.due, g.placeholder) + '.' : 'All in the draft'}
+								{#if straight(g)}<span data-testid="fix-straight">They came straight to you, because you made this film.</span>{/if}
+							</p>
+							{#if passable(g).length > 1}
+								<button type="button" class="btn quiet pass-all" data-testid="pass-all" onclick={() => pass(g, passable(g))}>
+									Pass all on…
+								</button>
+							{/if}
 						</div>
 						<AddFiles
 							project={g.projectId}
@@ -250,12 +275,24 @@
 							busy={busyId === f.comment_id || mutator.busy}
 							error={fixErrors[f.comment_id] ?? ''}
 							onstate={(to) => void moveFix(f, to)}
+							onpass={() => pass(g, [f])}
 						/>
 					{/each}
 				</div>
 			{/if}
 		{/each}
 	</section>
+{/if}
+
+{#if passing}
+	<PassOnDialog
+		bind:open={passOpen}
+		projectId={passing.projectId}
+		commentIds={passing.ids}
+		about={passing.about}
+		undoTo={me}
+		onchanged={() => void invalidate('app:work')}
+	/>
 {/if}
 
 {#each groups as g (g.key)}
@@ -336,6 +373,9 @@
 		margin: 0;
 		font: var(--t-label);
 		font-weight: 400;
+	}
+	.pass-all {
+		margin-top: var(--space-2);
 	}
 	.hide {
 		display: inline-flex;

@@ -19,6 +19,8 @@
 	import type { MenuEntry } from '$lib/ui/types';
 	import { firstName } from '$lib/project/contact';
 	import AssigneePicker from './AssigneePicker.svelte';
+	import PassOnDialog from '$lib/work/PassOnDialog.svelte';
+	import { handedOverLine, type HandedOver } from '$lib/work/pass-on-rules';
 	import { allowedActions, reopenLabel } from './board';
 	import { getStudioContext } from './studio-context';
 	import type { CommentStudio } from './types';
@@ -36,10 +38,20 @@
 	let reason = $state('');
 	let message = $state('');
 	let people = $state<{ user_id: string; name: string }[] | null>(null);
+	let passOpen = $state(false);
 
 	const what = $derived(comment.number != null ? `comment ${comment.number}` : 'note');
 	const assigneeId = $derived(comment.assignee?.user_id ?? null);
 	const isMine = $derived(!!ctx && assigneeId === ctx.me);
+	// Who gave it over and why, as the server says it (studio only).
+	const handedOver = $derived((comment.assignee as { handed_over?: HandedOver | null } | null)?.handed_over ?? null);
+	// This page showed the comment as mine and someone else has it now: say who, and keep what
+	// was typed (the reason of "Not changing") so it is not lost.
+	let hadIt = $state(false);
+	$effect(() => {
+		if (isMine) hadIt = true;
+	});
+	const movedTo = $derived(hadIt && !isMine && comment.assignee ? comment.assignee.name : null);
 	const rounds = $derived(ctx ? [...ctx.waitingRounds].map((id) => ({ id, extra_status: 'pending' as const })) : []);
 	const actions = $derived(allowedActions(comment, !!ctx?.mayAssign, rounds));
 	/** `comment.resolve_any`, or `comment.resolve_own` on a comment given to me. */
@@ -146,6 +158,13 @@
 				{/if}
 				{#if menu.length > 0}<OverflowMenu label="Work on {what}" items={menu} testid="work-menu" />{/if}
 			</div>
+			{#if movedTo}
+				<p role="status" data-testid="moved-away">{firstName(movedTo)} has this now</p>
+			{/if}
+			{#if handedOver}<p data-testid="handed-over">{handedOverLine(handedOver)}</p>{/if}
+			{#if isMine && workable}
+				<button type="button" class="btn text who" data-testid="pass-on" onclick={() => (passOpen = true)}>Pass on…<span class="sr-only"> {what}</span></button>
+			{/if}
 			{#if isMine && mayAct && workable}
 				<div class="steps" role="group" aria-label="State of {what}" data-testid="work-strip">
 					{#each STEPS as [key, word] (key)}
@@ -172,7 +191,7 @@
 					<label for="reason-{comment.id}">Why isn't this changing? The client reads it.</label>
 					<textarea id="reason-{comment.id}" class="input" rows="2" maxlength="600" bind:value={reason}></textarea>
 					<div class="row">
-						<button type="button" class="btn quiet" aria-disabled={mutator.busy || reason.trim() === '' ? 'true' : undefined} onclick={notChanging}>
+						<button type="button" class="btn quiet" aria-disabled={mutator.busy || reason.trim() === '' || movedTo ? 'true' : undefined} onclick={() => !movedTo && notChanging()}>
 							Not changing it
 						</button>
 						<button type="button" class="btn text" onclick={() => ((reasoning = false), (reason = ''))}>Cancel</button>
@@ -182,6 +201,16 @@
 		{/if}
 		<FormMessage {message} />
 	</div>
+	{#if isMine && workable}
+		<PassOnDialog
+			bind:open={passOpen}
+			projectId={ctx.projectId}
+			commentIds={[comment.id]}
+			about={comment.number != null ? `Comment ${comment.number}` : 'This note'}
+			undoTo={ctx.me}
+			onchanged={() => ctx.changed()}
+		/>
+	{/if}
 {/if}
 
 <style>

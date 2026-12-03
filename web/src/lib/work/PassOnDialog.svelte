@@ -1,0 +1,162 @@
+<!--
+	Pass on: give one comment or several to a colleague, with a reason if you like (the studio
+	reads it, a client never does). Used from My work and from the card in the review room. The
+	toast offers Undo for 30 seconds: the same call back to the first person. What was typed stays
+	when the server refuses, so a refusal never costs the reason.
+-->
+<script lang="ts">
+	import { untrack } from 'svelte';
+	import { api, sendJson } from '$lib/api/client';
+	import Dialog from '$lib/ui/Dialog.svelte';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import PersonPicker from './PersonPicker.svelte';
+	import {
+		firstWord,
+		passedOnLine,
+		PASS_ON_MESSAGES,
+		toPickPeople,
+		todayIst,
+		type Colleague,
+		type PickPerson
+	} from './pass-on-rules';
+
+	let {
+		open = $bindable(false),
+		projectId,
+		commentIds,
+		about,
+		undoTo,
+		onchanged
+	}: {
+		open?: boolean;
+		projectId: string;
+		commentIds: string[];
+		/** What is passed on, in words: the comment, or "3 comments on Orrin One film". */
+		about: string;
+		/** Whoever has them now: not listed, and where Undo sends them back. */
+		undoTo: string;
+		/** After the hand-over or its undo: the page loads its data again. */
+		onchanged: () => void;
+	} = $props();
+
+	const mutator = useMutator();
+	const MAX_REASON = 300;
+	let colleagues = $state<Colleague[] | null>(null);
+	let failed = $state(false);
+	let chosen = $state('');
+	let reason = $state('');
+	let message = $state('');
+	let askedFor = '';
+
+	const people = $derived<PickPerson[]>(
+		colleagues ? toPickPeople(colleagues.filter((c) => c.user_id !== undoTo), todayIst()) : []
+	);
+	const chosenName = $derived(people.find((p) => p.id === chosen)?.name ?? '');
+
+	$effect(() => {
+		if (!open) return;
+		untrack(() => {
+			chosen = '';
+			reason = '';
+			message = '';
+			if (askedFor === projectId && colleagues) return;
+			failed = false;
+			colleagues = null;
+			const key = projectId;
+			void api(fetch, `/api/projects/${encodeURIComponent(key)}/colleagues?for=hand_over`)
+				.then(async (res) => {
+					if (!res.ok) throw new Error('no');
+					colleagues = (await res.json()) as Colleague[];
+					askedFor = key;
+				})
+				.catch(() => (failed = true));
+		});
+	});
+
+	const call = (to: string, why?: string) => () =>
+		sendJson(fetch, 'POST', `/api/projects/${encodeURIComponent(projectId)}/hand-over`, {
+			comment_ids: commentIds,
+			to,
+			...(why ? { reason: why } : {})
+		});
+
+	async function submit() {
+		if (mutator.busy) return;
+		if (!chosen) {
+			message = 'Choose who to pass it on to.';
+			return;
+		}
+		message = '';
+		const to = chosen;
+		const why = reason.trim();
+		const result = await mutator.run(call(to, why || undefined), {
+			invalidate: false,
+			messages: PASS_ON_MESSAGES,
+			done: passedOnLine(commentIds.length, chosenName),
+			undo: async () => {
+				const res = await call(undoTo)();
+				onchanged();
+				return res;
+			}
+		});
+		if (result.status === 'ok') {
+			open = false;
+			onchanged();
+		} else if (result.status === 'error') {
+			message = messageOf(result);
+		}
+	}
+</script>
+
+<Dialog bind:open title="Pass on" description={about} size="md" class="pass-on">
+	<div class="body">
+		{#if failed}
+			<p role="alert">We could not load your colleagues. Close this and try again.</p>
+		{:else if !colleagues}
+			<p role="status">Loading colleagues</p>
+		{:else}
+			<PersonPicker {people} bind:value={chosen} id="pass-on-{commentIds[0]}" />
+		{/if}
+		<div class="why">
+			<label for="pass-on-why-{commentIds[0]}">Reason, if you like</label>
+			<textarea
+				id="pass-on-why-{commentIds[0]}"
+				class="input"
+				rows="2"
+				maxlength={MAX_REASON}
+				placeholder="Booked on Halden until Friday"
+				bind:value={reason}
+			></textarea>
+		</div>
+		<FormMessage {message} />
+	</div>
+	<div class="ui-dialog__actions">
+		<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
+		<button type="button" class="btn" data-testid="pass-on-submit" aria-disabled={mutator.busy ? 'true' : undefined} onclick={submit}>
+			{chosenName ? `Pass on to ${firstWord(chosenName)}` : 'Pass on'}
+		</button>
+	</div>
+</Dialog>
+
+<style>
+	.body {
+		display: grid;
+		gap: var(--space-4);
+	}
+	.body p {
+		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	.why {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.why label {
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+</style>
