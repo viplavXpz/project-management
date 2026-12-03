@@ -26,6 +26,7 @@ use domain::needs_you::{needs, powers_of, sort_needs};
 use domain::planning::today_ist;
 use domain::principal::Side;
 use domain::progress::{ProgressStep, progress_steps};
+use domain::schedule::Calendar;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -33,7 +34,7 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
-    routes::client_progress::{NeedItem, need_item, read_timeout},
+    routes::client_progress::{BarCtx, NeedItem, agreed_delivery, need_item, read_timeout},
     routes::history::{HistoryEntryClient, client_entry},
 };
 
@@ -106,7 +107,7 @@ async fn home(
         return Err(ApiError::NotFound);
     }
     let today = today_ist(state.clock.now());
-    let (name, loaded, contacts, colleagues, finals) =
+    let (name, loaded, contacts, colleagues, finals, working) =
         with_user_read_only(&state.db, p.user_id, async |c| {
             read_timeout(c).await?;
             let name = db::users::display_name(c, p.user_id)
@@ -124,13 +125,19 @@ async fn home(
             let shown: Vec<_> = loaded.detailed.iter().map(|h| h.id).collect();
             let colleagues = db::client_progress::colleagues_many(c, &shown).await?;
             let finals = db::client_progress::finals_released_many(c, &shown).await?;
-            Ok::<_, sqlx::Error>((name, loaded, contacts, colleagues, finals))
+            // One studio per caller: the first project's calendar is everyone's.
+            let working = match loaded.detailed.first() {
+                Some(first) => db::client_progress::studio_working_days(c, first.id).await?,
+                None => (Vec::new(), Vec::new()),
+            };
+            Ok::<_, sqlx::Error>((name, loaded, contacts, colleagues, finals, working))
         })
         .await?;
     let truncated = loaded.truncated();
 
     let mut waiting = Vec::new();
     let mut modes = HashMap::new();
+    let mut deliveries = HashMap::new();
     let mut projects = Vec::new();
     let mut recent = Vec::new();
     for h in loaded.detailed {
@@ -147,6 +154,10 @@ async fn home(
                 .filter(|_| can(&p, Cap::FinalDownload, Some(h.id))),
         });
         modes.insert(h.id, h.needs.send_mode);
+        deliveries.insert(
+            h.id,
+            agreed_delivery(h.milestones.iter().map(|m| (m.kind, m.agreed, m.due_date))),
+        );
         waiting.extend(items);
         for row in h.recent {
             recent.push((h.id, h.name.clone(), row));
@@ -181,6 +192,10 @@ async fn home(
             files_ready_on: None,
         });
     }
+    let cal = Calendar {
+        weekdays: &working.0,
+        holidays: &working.1,
+    };
     Ok(Json(ClientHome {
         today,
         first_name: first_name(&name),
@@ -189,7 +204,12 @@ async fn home(
             .map(|n| {
                 let mode = modes.get(&n.project).copied().unwrap_or_default();
                 let people = colleagues.get(&n.project.as_uuid());
-                need_item(n, &p, mode, people.map_or(&[], Vec::as_slice))
+                let bar = BarCtx {
+                    today,
+                    cal,
+                    delivery: deliveries.get(&n.project).copied().flatten(),
+                };
+                need_item(n, &p, mode, people.map_or(&[], Vec::as_slice), &bar)
             })
             .collect(),
         truncated,

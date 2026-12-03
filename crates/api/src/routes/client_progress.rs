@@ -13,8 +13,9 @@
 //!   recorder) and `history_more`.
 //! - UX redesign S2 adds `your_turn` (the first need the caller can do something about),
 //!   `timeline` (one row per step, with its latest shared version) and `files_ready`.
-//! - Lateness is never a field of an item: items carry `due_on` only (D21; SPEC-3: a plan or date change
-//!   two working days after it was sent, a review its feedback day).
+//! - `due_on` is the due day (SPEC-3: a plan or date change two working days after it was sent, a
+//!   review its feedback day). `urgency` is the same day as a count of working days
+//!   (`domain::urgency`): day, total, left or late, and the agreed delivery date when there is one.
 //! - One read-only transaction per response (`statement_timeout` 5 s).
 
 use axum::{
@@ -37,6 +38,8 @@ use domain::progress::{
     ProgressStep, TimelineState, latest_seen, next_from_us, progress_steps, timeline_state,
 };
 use domain::review::{ReviewState, SendMode};
+use domain::schedule::Calendar;
+use domain::urgency::{Urgency, urgency};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -70,9 +73,12 @@ pub struct NeedItem {
     /// The IST day it started waiting.
     pub since_on: NaiveDate,
     /// When it is due (SPEC-3: a review's feedback day; a plan or date change two working days
-    /// after it was sent). Never a lateness count.
+    /// after it was sent).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_on: Option<NaiveDate>,
+    /// The bar: where `due_on` stands in working days. Present with `due_on`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub urgency: Option<Urgency>,
     /// The caller can do something about it here.
     pub can_act: bool,
     /// The caller can finish it here; otherwise a client lead does, or the studio records it.
@@ -280,6 +286,24 @@ fn waits_for(n: &Need, mode: SendMode, me: UserId, colleagues: &[Colleague]) -> 
         .collect()
 }
 
+/// What the bar needs besides the item: the day, the studio's calendar and the delivery date the
+/// client agreed to (never a planned one).
+pub(crate) struct BarCtx<'a> {
+    pub today: NaiveDate,
+    pub cal: Calendar<'a>,
+    pub delivery: Option<NaiveDate>,
+}
+
+/// The agreed delivery date among a project's client-visible milestones.
+pub(crate) fn agreed_delivery<I>(rows: I) -> Option<NaiveDate>
+where
+    I: IntoIterator<Item = (MilestoneKind, bool, Option<NaiveDate>)>,
+{
+    rows.into_iter()
+        .find(|(kind, agreed, _)| *kind == MilestoneKind::Delivery && *agreed)
+        .and_then(|(_, _, due)| due)
+}
+
 /// The API shape of an item for `p`. A preview never receives draft counts. `colleagues`: the
 /// project's client people (`colleagues_many`).
 pub(crate) fn need_item(
@@ -287,6 +311,7 @@ pub(crate) fn need_item(
     p: &Principal,
     mode: SendMode,
     colleagues: &[Colleague],
+    bar: &BarCtx<'_>,
 ) -> NeedItem {
     let preview = p.preview_of.is_some();
     let waits_for = waits_for(&n, mode, p.user_id, colleagues);
@@ -299,6 +324,9 @@ pub(crate) fn need_item(
         subject_id: n.subject,
         since_on: n.since_on,
         due_on: n.due_on,
+        urgency: n
+            .due_on
+            .map(|due| urgency(n.since_on, due, bar.today, bar.delivery, &bar.cal)),
         can_act: n.can_act,
         can_finish: n.can_finish,
         blocked_by_plan: n.blocked_by_plan,
@@ -374,11 +402,18 @@ async fn progress(
     require_in(&p, Cap::ProjectView, project)?;
     let today = today_ist(state.clock.now());
     // C-7: the project, its review states and its milestones are read once for the whole page.
-    let (found, contact, how, recorder, colleagues) =
+    let (found, contact, how, recorder, colleagues, working) =
         with_user_read_only(&state.db, p.user_id, async |c| {
             read_timeout(c).await?;
             let Some(page) = db::client_progress::project_page(c, project).await? else {
-                return Ok::<_, sqlx::Error>((None, None, None, None, Vec::new()));
+                return Ok::<_, sqlx::Error>((
+                    None,
+                    None,
+                    None,
+                    None,
+                    Vec::new(),
+                    (Vec::new(), Vec::new()),
+                ));
             };
             let contact = db::contact::for_client(c, project).await?;
             let approved = latest_seen(&page.1.seen)
@@ -395,12 +430,21 @@ async fn progress(
                 .await?
                 .remove(&project.as_uuid())
                 .unwrap_or_default();
-            Ok((Some(page), contact, how, recorder, colleagues))
+            let working = db::client_progress::studio_working_days(c, project).await?;
+            Ok((Some(page), contact, how, recorder, colleagues, working))
         })
         .await?;
     let (facts, standing) = found.ok_or(ApiError::NotFound)?;
     let steps = progress_steps(standing.lines.iter().map(|m| (m.name.as_str(), m.status)));
     let powers = powers_of(&p, project, facts.send_mode);
+    let bar = BarCtx {
+        today,
+        cal: Calendar {
+            weekdays: &working.0,
+            holidays: &working.1,
+        },
+        delivery: agreed_delivery(standing.lines.iter().map(|l| (l.kind, l.agreed, l.due_on))),
+    };
     let next = next_from_us(&standing.lines).map(|n| NextFromUsView {
         milestone_name: n.milestone_name,
         kind: n.kind,
@@ -470,7 +514,7 @@ async fn progress(
         .iter()
         .find(|n| n.can_act && n.can_open && !n.blocked_by_plan)
         .cloned()
-        .map(|n| need_item(n, &p, facts.send_mode, &colleagues));
+        .map(|n| need_item(n, &p, facts.send_mode, &colleagues, &bar));
     let withdrawn_finals = standing
         .withdrawn
         .into_iter()
@@ -492,7 +536,7 @@ async fn progress(
         today,
         needs_you: waiting
             .into_iter()
-            .map(|n| need_item(n, &p, facts.send_mode, &colleagues))
+            .map(|n| need_item(n, &p, facts.send_mode, &colleagues, &bar))
             .collect(),
         your_turn,
         timeline,

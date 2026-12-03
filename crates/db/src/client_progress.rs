@@ -75,17 +75,8 @@ pub(crate) async fn needs_facts_loaded(
         .collect();
     let mut send_modes = rounds::send_modes(conn, &visible_ids).await?;
     // SPEC-3: due days on the studio's live calendar (one studio per caller).
-    let studio: Option<Uuid> = match visible_ids.first() {
-        Some(first) => {
-            sqlx::query_scalar("select studio_id from app.projects where id = $1")
-                .bind(first.as_uuid())
-                .fetch_optional(&mut *conn)
-                .await?
-        }
-        None => None,
-    };
-    let (weekdays, holidays) = match studio {
-        Some(studio) => crate::calendar::working_days(conn, studio).await?,
+    let (weekdays, holidays) = match visible_ids.first() {
+        Some(first) => studio_working_days(conn, *first).await?,
         None => (Vec::new(), Vec::new()),
     };
     let cal = Calendar {
@@ -174,6 +165,23 @@ pub(crate) async fn needs_facts_loaded(
         });
     }
     Ok(out)
+}
+
+/// The working weekdays and holidays of the studio that owns `project` (the calendar the due
+/// days and the bar count on).
+pub async fn studio_working_days(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<(Vec<chrono::Weekday>, Vec<chrono::NaiveDate>), sqlx::Error> {
+    let studio: Option<Uuid> =
+        sqlx::query_scalar("select studio_id from app.projects where id = $1")
+            .bind(project.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+    match studio {
+        Some(studio) => crate::calendar::working_days(conn, studio).await,
+        None => Ok((Vec::new(), Vec::new())),
+    }
 }
 
 /// Every capability some active client member of each project holds through their project

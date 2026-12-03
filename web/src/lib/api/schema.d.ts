@@ -4880,7 +4880,7 @@ export interface components {
             /**
              * Format: date
              * @description When it is due (SPEC-3: a review's feedback day; a plan or date change two working days
-             *     after it was sent). Never a lateness count.
+             *     after it was sent).
              */
             due_on?: string | null;
             /** Format: date */
@@ -4913,6 +4913,7 @@ export interface components {
             subject_id: string;
             /** Format: date */
             to?: string | null;
+            urgency?: null | components["schemas"]["Urgency"];
             /** Format: uuid */
             version_id?: string | null;
             /**
@@ -6616,6 +6617,7 @@ export interface components {
              * @description A date change: the date asked for; a double-booking: its last day.
              */
             to?: string | null;
+            urgency?: null | components["schemas"]["Urgency"];
             /** Format: uuid */
             version_id?: string | null;
             /**
@@ -6929,6 +6931,39 @@ export interface components {
             /** Format: int32 */
             stopped: number;
         };
+        Urgency: {
+            /**
+             * Format: int32
+             * @description Working day number, 1 to `total` (the last one while late).
+             */
+            day: number;
+            /**
+             * Format: date
+             * @description The agreed delivery date, when there is one.
+             */
+            delivery_on?: string | null;
+            /**
+             * Format: int32
+             * @description Working days past the due day.
+             */
+            late: number;
+            /**
+             * Format: int32
+             * @description Working days after today up to the due day; 0 on the last day and when late.
+             */
+            left: number;
+            state: components["schemas"]["UrgencyState"];
+            /**
+             * Format: int32
+             * @description Working days from the start to the due day, both included; at least 1.
+             */
+            total: number;
+        };
+        /**
+         * @description Where the item stands against its due day.
+         * @enum {string}
+         */
+        UrgencyState: "on_time" | "last_day" | "late";
         /** Format: uuid */
         UserId: string;
         UserUpdateBody: {

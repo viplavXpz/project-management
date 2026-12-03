@@ -553,6 +553,12 @@ fn one_project(
         });
     }
 
+    // The date the client agreed for the delivery (a planned one promises nothing).
+    let agreed_delivery = plan
+        .milestones
+        .iter()
+        .find(|m| m.kind == MilestoneKind::Delivery && !m.dates_placeholder)
+        .and_then(|m| m.agreed_date);
     for w in waits {
         // Invited people with a live link who could answer this once they signed in.
         let waiting_for: Vec<String> = match facts {
@@ -576,6 +582,9 @@ fn one_project(
             ..item(w.kind.into(), w.key)
         }
         .due(w.due_on, day.today);
+        row.urgency = w.due_on.map(|due| {
+            domain::urgency::urgency(w.since_on, due, day.today, agreed_delivery, &day.cal)
+        });
         match w.detail {
             NeedDetail::Plan { version, update } => {
                 row.plan_version = Some(version);

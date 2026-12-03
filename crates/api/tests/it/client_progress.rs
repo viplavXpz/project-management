@@ -285,8 +285,17 @@ async fn no_overdue_wording_in_api(pool: PgPool) {
     w.h.clock.set(w.h.clock.now() + chrono::Duration::days(7));
     let (status, body) = w.progress(&w.riya, w.w.alpha).await;
     assert_eq!(status, StatusCode::OK);
-    // S3's field `latest_seen` holds "late" in its name; the rule is about wording.
-    let text = body.to_string().to_lowercase().replace("latest_seen", "");
+    // S3's field `latest_seen` holds "late" in its name; the rule is about wording. The bar
+    // (`urgency`) is where the client is told how many working days late, so it is read apart.
+    let mut plain = body.clone();
+    for item in plain["needs_you"].as_array_mut().unwrap() {
+        item.as_object_mut().unwrap().remove("urgency");
+    }
+    plain["your_turn"]
+        .as_object_mut()
+        .unwrap()
+        .remove("urgency");
+    let text = plain.to_string().to_lowercase().replace("latest_seen", "");
     for word in ["overdue", "late", "penalty"] {
         assert!(!text.contains(word), "{word} in {text}");
     }
@@ -317,10 +326,12 @@ async fn no_overdue_wording_in_api(pool: PgPool) {
             "project_name",
             "since_on",
             "subject_id",
+            "urgency",
             "version_id",
         ]
     );
-    // SPEC-3: the plan item has its due day too, and still no lateness.
+    assert_eq!(review["urgency"]["state"], json!("late"));
+    // SPEC-3: the plan item has its due day too.
     assert!(body["needs_you"][0]["due_on"].is_string());
 }
 
@@ -430,5 +441,142 @@ async fn client_home_fixture_runs_after_the_seed(pool: PgPool) {
                 "{progress}"
             );
         }
+    }
+}
+
+/// The calendar of the studio the world belongs to, as the routes read it.
+async fn working_days(w: &World) -> (Vec<chrono::Weekday>, Vec<chrono::NaiveDate>) {
+    let studio: uuid::Uuid = sqlx::query_scalar("select studio_id from app.projects limit 1")
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    let mut c = w.h.db.admin.acquire().await.unwrap();
+    db::calendar::working_days(&mut c, studio).await.unwrap()
+}
+
+fn day_of(v: &Value) -> chrono::NaiveDate {
+    v.as_str().unwrap().parse().unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn urgency_agrees_with_the_due_day_the_reminders_use(pool: PgPool) {
+    use domain::notify::remind::{Step, step_for};
+    use domain::schedule::Calendar;
+    use domain::urgency::urgency;
+    let w = world(pool).await;
+    let (weekdays, holidays) = working_days(&w).await;
+    let cal = Calendar {
+        weekdays: &weekdays,
+        holidays: &holidays,
+    };
+    // Today, then each day of the next week and a half: the bar is the library's answer for
+    // the item's own days, and on the last day the reminders send their "due day" step.
+    for days in 0..10 {
+        if days > 0 {
+            w.h.clock.set(w.h.clock.now() + chrono::Duration::days(1));
+        }
+        let (status, body) = w.progress(&w.riya, w.w.alpha).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let today = day_of(&body["today"]);
+        // The delivery the client agreed to, as the timeline shows it to them.
+        let delivery = body["timeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["kind"] == json!("delivery") && r["agreed"] == json!(true))
+            .map(|r| day_of(&r["due_on"]));
+        assert!(delivery.is_some());
+        for item in body["needs_you"].as_array().unwrap() {
+            let (since, due) = (day_of(&item["since_on"]), day_of(&item["due_on"]));
+            let expected = urgency(since, due, today, delivery, &cal);
+            assert_eq!(
+                item["urgency"],
+                serde_json::to_value(expected).unwrap(),
+                "{today} {item}"
+            );
+            if item["urgency"]["state"] == json!("last_day")
+                && cal.is_working(today)
+                && today > since
+            {
+                assert_eq!(step_for(today, due, since, &cal), Some(Step::DueDay));
+            }
+        }
+        // The home serves the same bar.
+        let res =
+            w.h.get("/api/me/home", Some(&format!("xp_session={}", w.riya)))
+                .await;
+        let home = body_json(res).await;
+        let mine: Vec<&Value> = body["needs_you"].as_array().unwrap().iter().collect();
+        for item in home["needs_you"].as_array().unwrap() {
+            if item["project_id"] == json!(w.w.alpha) {
+                assert!(mine.contains(&item), "{item}");
+            }
+        }
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_delivery_date_is_in_the_bar_only_when_agreed(pool: PgPool) {
+    let w = world(pool).await;
+    let agreed = w.items(&w.riya, w.w.alpha).await;
+    let on = agreed[0]["urgency"]["delivery_on"].clone();
+    assert!(
+        on.is_string(),
+        "the world has an agreed delivery: {agreed:?}"
+    );
+    // Without an agreed date (the planned one is not a promise) the bar names no delivery.
+    let mut tx = w.h.db.admin.begin().await.unwrap();
+    sqlx::query("select set_config('app.allow_agreed_change', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "update app.milestones set agreed_date = null where project_id = $1 and kind = 'delivery'",
+    )
+    .bind(w.w.alpha.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    for i in w.items(&w.riya, w.w.alpha).await {
+        assert!(i["urgency"].is_object(), "{i}");
+        assert!(i["urgency"].get("delivery_on").is_none(), "{i}");
+    }
+    let res =
+        w.h.get("/api/me/home", Some(&format!("xp_session={}", w.riya)))
+            .await;
+    for i in body_json(res).await["needs_you"].as_array().unwrap() {
+        if i["project_id"] == json!(w.w.alpha) {
+            assert!(i["urgency"].get("delivery_on").is_none(), "{i}");
+        }
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_clients_bar_holds_only_what_the_client_may_see(pool: PgPool) {
+    let w = world(pool).await;
+    // The only date in it is the agreed delivery the client's own timeline shows.
+    let (_, body) = w.progress(&w.riya, w.w.alpha).await;
+    let shown: Vec<&Value> = body["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["kind"] == json!("delivery"))
+        .map(|r| &r["due_on"])
+        .collect();
+    for i in w.items(&w.riya, w.w.alpha).await {
+        assert!(shown.contains(&&i["urgency"]["delivery_on"]), "{i}");
+        let mut keys: Vec<&str> = i["urgency"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            vec!["day", "delivery_on", "late", "left", "state", "total"],
+            "{i}"
+        );
     }
 }
