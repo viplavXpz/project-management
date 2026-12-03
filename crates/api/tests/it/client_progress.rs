@@ -287,15 +287,13 @@ async fn no_overdue_wording_in_api(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     // S3's field `latest_seen` holds "late" in its name; the rule is about wording. The bar
     // (`urgency`) is where the client is told how many working days late, so it is read apart.
-    let mut plain = body.clone();
-    for item in plain["needs_you"].as_array_mut().unwrap() {
-        item.as_object_mut().unwrap().remove("urgency");
-    }
-    plain["your_turn"]
-        .as_object_mut()
-        .unwrap()
-        .remove("urgency");
-    let text = plain.to_string().to_lowercase().replace("latest_seen", "");
+    // Only the bar's own `late` count and state may say the word; "overdue" and "penalty" never.
+    let text = body
+        .to_string()
+        .to_lowercase()
+        .replace("latest_seen", "")
+        .replace("\"late\":", "")
+        .replace("\"state\":\"late\"", "");
     for word in ["overdue", "late", "penalty"] {
         assert!(!text.contains(word), "{word} in {text}");
     }
@@ -601,4 +599,28 @@ async fn the_home_lists_what_is_late_first(pool: PgPool) {
     };
     let counts: Vec<u64> = items.iter().map(late).collect();
     assert!(counts.windows(2).all(|p| p[0] >= p[1]), "{counts:?}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_placeholder_date_is_no_agreed_delivery_for_the_client_either(pool: PgPool) {
+    let w = world(pool).await;
+    assert!(w.items(&w.riya, w.w.alpha).await[0]["urgency"]["delivery_on"].is_string());
+    sqlx::query(
+        "update app.milestones set dates_placeholder = true where project_id = $1 and kind = 'delivery'",
+    )
+    .bind(w.w.alpha.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    for i in w.items(&w.riya, w.w.alpha).await {
+        assert!(i["urgency"].get("delivery_on").is_none(), "{i}");
+    }
+    let res =
+        w.h.get("/api/me/home", Some(&format!("xp_session={}", w.riya)))
+            .await;
+    for i in body_json(res).await["needs_you"].as_array().unwrap() {
+        if i["project_id"] == json!(w.w.alpha) {
+            assert!(i["urgency"].get("delivery_on").is_none(), "{i}");
+        }
+    }
 }
