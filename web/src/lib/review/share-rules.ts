@@ -5,29 +5,51 @@
 
 const first = (name: string) => name.trim().split(/\s+/)[0] ?? name;
 
-/** The wait the studio promises in the dialog (the server's default; the browser tests run with none). */
-export const SHARE_WAIT_MINUTES = 5;
+import { rowDay } from '$lib/format';
 
 /** A reason is asked of whoever holds `version.share` when the project wants QC and nobody passed it. */
 export function needsReason(i: { required: boolean; passed: boolean; holdsShare: boolean }): boolean {
 	return i.required && !i.passed && i.holdsShare;
 }
 
-export function shareDialogLines(i: { name: string; company: string; checker: string | null; passed: boolean }) {
+/** The dialog's three lines. The wait and the client's day come from the server (`share-check`). */
+export function shareDialogLines(i: {
+	name: string;
+	company: string;
+	checker: string | null;
+	passed: boolean;
+	holdSeconds: number;
+	dueOn: string;
+}) {
 	const qc = i.passed && i.checker ? `QC passed by ${first(i.checker)}.` : 'Nobody has passed QC on it.';
+	const minutes = Math.ceil(i.holdSeconds / 60);
 	return {
 		what: `${i.name} becomes a version for ${i.company}. ${qc}`,
-		wait: `The message goes out in ${SHARE_WAIT_MINUTES} minutes. Until then you can undo this, and ${i.company} sees nothing.`
+		deadline: i.dueOn ? `${i.company} has until ${rowDay(i.dueOn)} to answer.` : '',
+		wait:
+			minutes > 0
+				? `The message goes out in ${minutes === 1 ? '1 minute' : `${minutes} minutes`}. Until then you can undo this, and ${i.company} sees nothing.`
+				: 'The message goes out right away.'
 	};
 }
 
-/** The countdown of a share that waits, from the server's `due_at` and a clock corrected to the server's. */
-export function countdownText(due: string, now: number): string {
+/**
+ * The countdown of a share that waits, from the server's `due_at` and a clock corrected to the server's
+ * (never the browser's own). Nothing is called shared before it reached the client.
+ */
+export function goingText(due: string, now: number, company: string): string {
 	const ms = Date.parse(due) - now;
-	if (!(ms > 0)) return 'The message to the client is going out now.';
-	if (ms < 60_000) return 'The message to the client goes out in less than a minute.';
+	if (!(ms > 0)) return `Going to ${company} now.`;
+	if (ms < 60_000) return `Going to ${company} in less than a minute. You can undo until then.`;
 	const m = Math.ceil(ms / 60_000);
-	return `The message to the client goes out in ${m === 1 ? '1 minute' : `${m} minutes`}.`;
+	return `Going to ${company} in ${m === 1 ? '1 minute' : `${m} minutes`}. You can undo until then.`;
+}
+
+/** "Share without QC" is for the Lead; the Lead who gets this refusal is told what to do, not sent round. */
+export function qcRequiredMessage(holdsShare: boolean): string {
+	return holdsShare
+		? 'Nobody has passed QC on this now. Press Share without QC and write a reason, or send it for QC.'
+		: 'This project needs QC before sharing. Ask a colleague to check it first.';
 }
 
 /** M-5: the client is writing on the version they have. The Lead is asked first; an artist is sent to the Lead. */
@@ -38,11 +60,30 @@ export function clientDraftingSentence(holdsShare: boolean): string {
 }
 
 /** What happened when a share that waited is no longer waiting. */
-export function endedWords(i: { wasWaiting: boolean; waiting: boolean; shared: boolean }): string {
+export function endedWords(i: { wasWaiting: boolean; waiting: boolean; shared: boolean; due: string; now: number }): string {
 	if (!i.wasWaiting || i.waiting) return '';
-	return i.shared
-		? 'It went to the client.'
-		: 'The share did not go out, and the client saw nothing. The reason is in your notifications.';
+	if (i.shared) return 'It went to the client.';
+	// Gone before its time: somebody undid it. Only after its time did it fail by itself.
+	if (Date.parse(i.due) > i.now) return 'It was undone. The client saw nothing.';
+	return 'The share did not go out, and the client saw nothing. The reason is in your notifications.';
+}
+
+/** One line after a setting was saved: what changes now. */
+export function settingsNote(before: { who: 'artist' | 'lead'; req: boolean }, after: { who: 'artist' | 'lead'; req: boolean }): string {
+	const out: string[] = [];
+	if (before.who !== after.who)
+		out.push(
+			after.who === 'lead'
+				? 'Artists can no longer share on this project. New versions wait for the Lead.'
+				: 'Artists can share their own versions again.'
+		);
+	if (before.req !== after.req)
+		out.push(
+			after.req
+				? 'Drafts need QC before they can be shared. Shares that are waiting are checked again at the end.'
+				: 'Sharing no longer waits for QC.'
+		);
+	return out.join(' ');
 }
 
 /** The refusals of Undo sharing, in words. */
@@ -54,7 +95,6 @@ export const UNDO_MESSAGES: Record<string, string> = {
 /** The refusals of Share with client that this screen words itself. */
 export const SHARE_MESSAGES: Record<string, string> = {
 	share_pending: 'Another version of this milestone goes out in a few minutes. Undo that one first.',
-	qc_required: 'This project needs QC before sharing. Ask a colleague to check it first.',
 	already_shared: 'This version is already shared with the client.',
 	not_allowed: 'You cannot share this version. Ask the Lead.'
 };

@@ -23,7 +23,7 @@
 		<li>The client gets the message after a short wait, 5 minutes by default. Until then they see nothing, and "Undo sharing" takes it back.</li>
 		<li>After the wait, only the Lead can take a version back.</li>
 		<li>If the client is still writing feedback on the version they have, an artist is asked to wait or to ask the Lead. The Lead may share anyway, which discards their unsent comments.</li>
-		<li>If the share cannot go out, the client sees nothing and the person who pressed it gets a note with the reason.</li>
+		<li>If the share cannot go out, the client sees nothing and the person who pressed it gets a note with the reason. The Lead is told only when that person cannot be.</li>
 	</ul>
 </article>
 

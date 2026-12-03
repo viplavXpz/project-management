@@ -941,14 +941,15 @@
 	const checking = $derived(qcMine && !!qc && (qc.state === 'asked' || qcHolding));
 	/** The checker already wrote a studio comment here since being asked ("Needs work" wants words). */
 	const qcWrote = $derived(
-		!!qc && rows.some((c) => isStudioComment(c) && c.side === 'studio' && c.version_id === data.version.id && c.author.user_id === me && c.created_at >= qc.asked_at)
+		!!qc && rows.some((c) => isStudioComment(c) && c.side === 'studio' && c.version_id === data.version.id && c.author.user_id === me && Date.parse(c.created_at) >= Date.parse(qc.asked_at))
 	);
 	/** Post the checker's comment on the whole draft; '' when saved, else the refusal in words. */
 	async function qcSave(body: string): Promise<string> {
 		const first = items[0];
 		if (!first) return 'This draft has no files to comment on.';
 		const result = await store.create(mutator, { item_id: first.id, body, anchor: { kind: 'whole', frame: null } }, false);
-		return result.status === 'ok' ? '' : messageOf(result);
+		if (result.status === 'ok') return '';
+		return messageOf(result) || 'Another change was still being saved. Press it again.';
 	}
 
 	// ---- Small things around it -------------------------------------------------------------
@@ -1221,6 +1222,7 @@
 						{qc}
 						hasComment={qcWrote}
 						bind:holding={qcHolding}
+						userId={me}
 						onsave={qcSave}
 						// A checker from outside the project loses the room with the answer, so nothing here reloads: back to My work.
 						onanswered={() => void goto('/my-work')}

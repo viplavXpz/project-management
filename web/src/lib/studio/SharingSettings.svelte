@@ -7,6 +7,7 @@
 	import { sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import { settingsNote } from '$lib/review/share-rules';
 
 	let {
 		projectId,
@@ -28,14 +29,19 @@
 	// svelte-ignore state_referenced_locally
 	let req = $state(qcRequired);
 	let message = $state('');
+	let changes = $state('');
 
 	async function save(next: { who: 'artist' | 'lead'; req: boolean }, back: { who: 'artist' | 'lead'; req: boolean }) {
 		message = '';
+		changes = '';
 		const result = await mutator.run(() => sendJson(fetch, 'PUT', `/api/projects/${projectId}/sharing`, { share_by: next.who, qc_required: next.req }), {
 			invalidate: false,
 			done: 'Saved'
 		});
-		if (result.status === 'ok') onsaved?.();
+		if (result.status === 'ok') {
+			changes = settingsNote(back, next);
+			onsaved?.();
+		}
 		else {
 			who = back.who;
 			req = back.req;
@@ -55,7 +61,7 @@
 </script>
 
 <div class="settings" data-testid="sharing-settings">
-	<fieldset disabled={archived}>
+	<fieldset disabled={archived || mutator.busy}>
 		<legend>Who shares with the client</legend>
 		<label class="opt">
 			<input type="radio" name="share-by" checked={who === 'artist'} onchange={() => pickWho('artist')} data-testid="share-by-artist" />
@@ -66,7 +72,7 @@
 			<span>The Lead<small>The version waits on the Lead's home until it is shared.</small></span>
 		</label>
 	</fieldset>
-	<fieldset disabled={archived}>
+	<fieldset disabled={archived || mutator.busy}>
 		<legend>QC by a colleague</legend>
 		<label class="opt">
 			<input type="radio" name="qc-required" checked={!req} onchange={() => pickReq(false)} data-testid="qc-optional" />
@@ -78,6 +84,7 @@
 		</label>
 	</fieldset>
 	<p class="foot">Final files always stay with the Lead. <a href="/help/sharing-and-qc">What this means</a></p>
+	{#if changes}<p class="foot" role="status" data-testid="settings-note">{changes}</p>{/if}
 	<FormMessage {message} />
 </div>
 

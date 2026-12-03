@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
 	clientDraftingSentence,
-	countdownText,
 	endedWords,
+	goingText,
+	qcRequiredMessage,
+	settingsNote,
 	needsReason,
 	shareDialogLines,
 	UNDO_MESSAGES
@@ -18,24 +20,37 @@ describe('needsReason: a reason is asked only to go on without QC the project wa
 });
 
 describe('shareDialogLines', () => {
-	const base = { name: 'Film, Draft 2', company: 'Orrin', checker: 'Meera Nair', passed: true };
+	const base = { name: 'Film, Draft 2', company: 'Orrin', checker: 'Meera Nair', passed: true, holdSeconds: 300, dueOn: '2026-12-14' };
 	it('says who passed QC, or that nobody did', () => {
 		expect(shareDialogLines(base).what).toBe('Film, Draft 2 becomes a version for Orrin. QC passed by Meera.');
 		expect(shareDialogLines({ ...base, passed: false }).what).toBe('Film, Draft 2 becomes a version for Orrin. Nobody has passed QC on it.');
 	});
-	it('says the wait and that it can be undone', () => {
+	it("says the client's day, from the server", () => {
+		expect(shareDialogLines(base).deadline).toBe('Orrin has until Mon 14 Dec to answer.');
+		expect(shareDialogLines({ ...base, dueOn: '' }).deadline).toBe('');
+	});
+	it('says the wait the server holds it for, and that it can be undone', () => {
 		expect(shareDialogLines(base).wait).toBe('The message goes out in 5 minutes. Until then you can undo this, and Orrin sees nothing.');
+		expect(shareDialogLines({ ...base, holdSeconds: 90 }).wait).toContain('in 2 minutes');
+		expect(shareDialogLines({ ...base, holdSeconds: 0 }).wait).toBe('The message goes out right away.');
 	});
 });
 
-describe('countdownText', () => {
+describe('goingText: nothing is called shared before it reached the client', () => {
 	const due = '2026-12-10T10:05:00Z';
 	const at = (iso: string) => Date.parse(iso);
-	it('counts minutes, then says less than a minute, then nothing', () => {
-		expect(countdownText(due, at('2026-12-10T10:00:30Z'))).toBe('The message to the client goes out in 5 minutes.');
-		expect(countdownText(due, at('2026-12-10T10:03:50Z'))).toBe('The message to the client goes out in 2 minutes.');
-		expect(countdownText(due, at('2026-12-10T10:04:50Z'))).toBe('The message to the client goes out in less than a minute.');
-		expect(countdownText(due, at('2026-12-10T10:06:00Z'))).toBe('The message to the client is going out now.');
+	it('counts the wait and says you can undo', () => {
+		expect(goingText(due, at('2026-12-10T10:00:30Z'), 'Orrin')).toBe('Going to Orrin in 5 minutes. You can undo until then.');
+		expect(goingText(due, at('2026-12-10T10:04:50Z'), 'Orrin')).toBe('Going to Orrin in less than a minute. You can undo until then.');
+		expect(goingText(due, at('2026-12-10T10:06:00Z'), 'Orrin')).toBe('Going to Orrin now.');
+		expect(goingText(due, at('2026-12-10T10:00:30Z'), 'Orrin')).not.toContain('Shared');
+	});
+});
+
+describe('qcRequiredMessage', () => {
+	it('does not send the Lead in a circle', () => {
+		expect(qcRequiredMessage(true)).toContain('write a reason');
+		expect(qcRequiredMessage(false)).toContain('Ask a colleague');
 	});
 });
 
@@ -47,11 +62,35 @@ describe('clientDraftingSentence (M-5): the sentence depends on the role', () =>
 });
 
 describe('endedWords: what happened when the wait was over', () => {
-	it('shared, not shared, or still waiting', () => {
-		expect(endedWords({ wasWaiting: true, waiting: false, shared: true })).toBe('It went to the client.');
-		expect(endedWords({ wasWaiting: true, waiting: false, shared: false })).toContain('did not go out');
-		expect(endedWords({ wasWaiting: true, waiting: true, shared: false })).toBe('');
-		expect(endedWords({ wasWaiting: false, waiting: false, shared: false })).toBe('');
+	const due = '2026-12-10T10:05:00Z';
+	const w = { wasWaiting: true, waiting: false, shared: false, due };
+	it('went to the client', () => {
+		expect(endedWords({ ...w, shared: true, now: Date.parse('2026-12-10T10:05:30Z') })).toBe('It went to the client.');
+	});
+	it('did not go out only when its time had come', () => {
+		expect(endedWords({ ...w, now: Date.parse('2026-12-10T10:06:00Z') })).toContain('did not go out');
+	});
+	it('undone before its time says so, never "did not go out"', () => {
+		const said = endedWords({ ...w, now: Date.parse('2026-12-10T10:01:00Z') });
+		expect(said).toBe('It was undone. The client saw nothing.');
+		expect(said).not.toContain('did not go out');
+	});
+	it('nothing while it still waits or never did', () => {
+		expect(endedWords({ ...w, waiting: true, now: 0 })).toBe('');
+		expect(endedWords({ ...w, wasWaiting: false, now: 0 })).toBe('');
+	});
+});
+
+describe('settingsNote: what a change does from now on', () => {
+	const was = { who: 'artist' as const, req: false };
+	it('says what changes now', () => {
+		expect(settingsNote(was, { who: 'lead', req: false })).toBe('Artists can no longer share on this project. New versions wait for the Lead.');
+		expect(settingsNote({ who: 'lead', req: false }, was)).toBe('Artists can share their own versions again.');
+		expect(settingsNote(was, { who: 'artist', req: true })).toBe(
+			'Drafts need QC before they can be shared. Shares that are waiting are checked again at the end.'
+		);
+		expect(settingsNote({ who: 'artist', req: true }, was)).toBe('Sharing no longer waits for QC.');
+		expect(settingsNote(was, was)).toBe('');
 	});
 });
 

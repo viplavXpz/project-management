@@ -4,7 +4,7 @@
 	visible but inactive while it is blocked, with the reason as text next to it.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { invalidate } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
 	import { clientNotified, loadReach, loadSending, type Reach, type Sending } from '$lib/notify/sending';
@@ -16,7 +16,7 @@
 	import ShareDialog from '$lib/review/ShareDialog.svelte';
 	import QcDialog from '$lib/review/QcDialog.svelte';
 	import { draftButtons, qcStatus, QC_MESSAGES } from '$lib/review/qc-rules';
-	import { countdownText, UNDO_MESSAGES } from '$lib/review/share-rules';
+	import { goingText, UNDO_MESSAGES } from '$lib/review/share-rules';
 	import { shareClock } from '$lib/review/share-clock.svelte';
 	import { stopUploads } from './stop-uploads';
 	import { listTitle, uploaderNames, type VersionActions } from './versions';
@@ -100,7 +100,19 @@
 	const shareBtn = $derived(draft ? ([draft.main, ...draft.others].find((b) => b?.key === 'share' || b?.key === 'share_without') ?? null) : null);
 	const status = $derived(draft ? qcStatus(version.qc) : null);
 	const clock = shareClock();
-	const waitText = $derived(version.share_pending ? countdownText(version.share_pending.due_at, clock.now) : '');
+	const waitText = $derived(version.share_pending ? goingText(version.share_pending.due_at, clock.now, company) : '');
+	// Due: the server carries it out within seconds; read the list again until it has.
+	$effect(() => {
+		const due = version.share_pending?.due_at;
+		if (!due || clock.now < Date.parse(due)) return;
+		const id = setInterval(() => void invalidate('app:versions').catch(() => {}), 4000);
+		return () => clearInterval(id);
+	});
+	let statusLine: HTMLElement | undefined = $state();
+	async function focusStatus() {
+		await tick();
+		statusLine?.focus();
+	}
 	async function undoShare() {
 		message = '';
 		const result = await mutator.run(() => sendJson(fetch, 'DELETE', `${base}/share`), {
@@ -108,6 +120,7 @@
 			done: 'Not shared. The client saw nothing.'
 		});
 		await settle(result, false);
+		void focusStatus();
 	}
 	async function withdraw() {
 		const q = version.qc;
@@ -118,6 +131,7 @@
 			done: 'Taken back from the check'
 		});
 		await settle(result, false);
+		void focusStatus();
 	}
 
 	let shareOpen = $state(false);
@@ -224,7 +238,7 @@
 				Withdraw<span class="sr-only"> {listTitle(version)} from QC</span>
 			</button>
 		{/if}
-		{#if actions.share && (!draft || has('share') || has('share_without'))}
+		{#if draft ? !!shareBtn : actions.share}
 			<button
 				type="button"
 				class="btn"
@@ -273,10 +287,10 @@
 		</div>
 	{/if}
 	{#if status}
-		<p class={status.kind === 'ok' ? 'hint ok' : 'hint'} data-testid="qc-status">{status.text}</p>
+		<p class={status.kind === 'ok' ? 'hint ok' : 'hint'} tabindex="-1" bind:this={statusLine} data-testid="qc-status">{status.text}</p>
 		{#if waitText}<p class="hint" role="status" data-testid="share-wait">{waitText}</p>{:else if draft?.note}<p class="hint">{draft.note}</p>{/if}
 	{/if}
-	{#if actions.share && blocked}
+	{#if (draft ? !!shareBtn : actions.share) && blocked}
 		<p class="hint" id="{uid}-why" class:emphasis={shareTried} data-testid="share-blocked">
 			{blocked}
 		</p>

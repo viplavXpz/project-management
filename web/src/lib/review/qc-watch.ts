@@ -6,3 +6,9 @@ import type { QcWatch } from './qc-rules';
 
 export let qcWatch: QcWatch | null = null;
 export const watchQc = (w: QcWatch | null) => (qcWatch = w);
+/** Clears it later, unless a newer watch replaced it: the error page of a dead room reads it first. */
+export function forgetQcSoon(w: QcWatch | null, ms = 3000): void {
+	setTimeout(() => {
+		if (qcWatch === w) qcWatch = null;
+	}, ms);
+}

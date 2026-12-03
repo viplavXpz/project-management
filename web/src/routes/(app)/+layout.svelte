@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
 	import { clearDrafts } from '$lib/review/draft-store';
+	import { watchQc } from '$lib/review/qc-watch';
 	import PreviewBanner from '$lib/components/PreviewBanner.svelte';
 	// Plan 7 (S6): live updates and the offline line.
 	import LiveInvalidator from '$lib/live/LiveInvalidator.svelte';
@@ -92,6 +93,7 @@
 		await goto('/sign-in');
 		// The next person on this tab must not find what this one was typing (XSEC-11).
 		clearDrafts();
+		watchQc(null);
 		await invalidateAll();
 	}
 

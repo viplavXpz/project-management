@@ -105,6 +105,18 @@ describe('draftButtons: the version says the caller may not share', () => {
 	});
 });
 
+describe('draftButtons: when the version says may_share it alone decides', () => {
+	it('an artist the server allows gets Share even where the Lead shares; the role only words it', () => {
+		expect(labels({ shareBy: 'lead', mayShare: true }).others).toEqual(['Share with client']);
+		expect(labels({ role: 'lead', shareBy: 'artist', mayShare: false }).others).toEqual([]);
+		expect(labels({ role: 'lead', qcRequired: true, mayShare: true }).others).toEqual(['Share without QC…']);
+		expect(labels({ role: 'artist', qcRequired: true, mayShare: true }).others).toEqual([]);
+	});
+	it('needs work without the right to upload says who can go on', () => {
+		expect(labels({ qc: 'needs_work', mayUpload: false }).note).toContain('upload');
+	});
+});
+
 describe('qcStatus', () => {
 	const view = (state: QcState, answered_at: string | null = null): QcView => ({
 		id: 'q',
@@ -133,14 +145,16 @@ describe('endedNote', () => {
 
 describe('whenRoomGone: the room answered 404 while the checker was there', () => {
 	const room = '/projects/p1/versions/v1';
-	it('keeps the page and the words when unsent text stands on this version', () => {
-		expect(whenRoomGone({ version: 'v1', text: 'The logo' }, room)).toBe('keep');
+	const w = { version: 'v1', text: 'The logo', user: 'u1' };
+	it('keeps the page and the words when unsent text stands on this version, for this person', () => {
+		expect(whenRoomGone(w, room, 'u1')).toBe('keep');
 	});
 	it('goes to My work when nothing was typed', () => {
-		expect(whenRoomGone({ version: 'v1', text: '  ' }, room)).toBe('leave');
+		expect(whenRoomGone({ ...w, text: '  ' }, room, 'u1')).toBe('leave');
 	});
-	it('does nothing special for another page or when no check was open', () => {
-		expect(whenRoomGone({ version: 'v2', text: 'The logo' }, room)).toBe('plain');
-		expect(whenRoomGone(null, room)).toBe('plain');
+	it('does nothing special for another page, another person or when no check was open', () => {
+		expect(whenRoomGone({ ...w, version: 'v2' }, room, 'u1')).toBe('plain');
+		expect(whenRoomGone(w, room, 'u2')).toBe('plain');
+		expect(whenRoomGone(null, room, 'u1')).toBe('plain');
 	});
 });

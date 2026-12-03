@@ -22,7 +22,15 @@ export function shareClock() {
 	$effect(() => {
 		void serverOffset().then((o) => (off = o));
 		const id = setInterval(() => (t = Date.now()), 10_000);
-		return () => clearInterval(id);
+		// A tab that was asleep reads the clock again the moment it is back.
+		const back = () => {
+			if (document.visibilityState === 'visible') t = Date.now();
+		};
+		document.addEventListener('visibilitychange', back);
+		return () => {
+			clearInterval(id);
+			document.removeEventListener('visibilitychange', back);
+		};
 	});
 	return {
 		get now() {

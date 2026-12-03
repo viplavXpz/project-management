@@ -6,8 +6,8 @@
 
 	const client = $derived(page.data.me?.side === 'client');
 	// A checker's room that stopped answering: their words stay; with none typed they go to My work.
-	const gone = page.status === 404 ? whenRoomGone(qcWatch, page.url.pathname) : 'plain';
-	const kept = gone === 'keep' ? (qcWatch?.text ?? '') : '';
+	const gone = $derived(page.status === 404 ? whenRoomGone(qcWatch, page.url.pathname, page.data.me?.user_id ?? '') : 'plain');
+	const kept = $derived(gone === 'keep' ? (qcWatch?.text ?? '') : '');
 	let copied = $state('');
 	async function copy() {
 		try {
@@ -36,7 +36,6 @@
 		<p class="muted" role="status">{copied}</p>
 		<p>
 			<button type="button" class="btn quiet" onclick={copy} data-testid="qc-copy">Copy</button>
-			<button type="button" class="btn quiet" aria-disabled="true" data-testid="qc-send-off">Add comment</button>
 			<a class="btn quiet" href="/my-work" data-testid="qc-to-work">Back to My work</a>
 		</p>
 	{:else if gone === 'leave'}

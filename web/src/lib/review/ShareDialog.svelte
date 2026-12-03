@@ -15,7 +15,8 @@
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { count } from './room-rules';
 	import type { QcView } from './qc-rules';
-	import { clientDraftingSentence, needsReason, SHARE_MESSAGES, shareDialogLines } from './share-rules';
+	import { clientDraftingSentence, goingText, needsReason, qcRequiredMessage, SHARE_MESSAGES, shareDialogLines } from './share-rules';
+	import { serverOffset } from './share-clock.svelte';
 
 	type Check = components['schemas']['ShareCheck'];
 	type Candidate = components['schemas']['AddressCandidate'];
@@ -57,7 +58,17 @@
 	let reason = $state('');
 	let reasonError = $state('');
 	const passed = $derived(qc?.state === 'passed');
-	const lines = $derived(shareDialogLines({ name, company, checker: qc?.checker ?? null, passed }));
+	let offset = 0;
+	const lines = $derived(
+		shareDialogLines({
+			name,
+			company,
+			checker: qc?.checker ?? null,
+			passed,
+			holdSeconds: check?.hold_seconds ?? 0,
+			dueOn: check?.feedback_due_on ?? ''
+		})
+	);
 	const wantsReason = $derived(needsReason({ required, passed, holdsShare }));
 
 	async function load() {
@@ -71,6 +82,7 @@
 			loadReach(projectId)
 		]);
 		told = clientNotified(sending, reach);
+		offset = await serverOffset();
 		if (!res?.ok) {
 			message = 'Could not check this version. Close this and try again.';
 			return;
@@ -91,8 +103,8 @@
 
 	/** The client gets it when the wait is over (no wait in the browser tests). */
 	function goesOut(due = ''): string {
-		const minutes = Math.ceil((Date.parse(due) - Date.now()) / 60_000);
-		return minutes > 0 ? `Shared. The message goes out in ${count(minutes, 'minute')}.` : `${company} has it now. ${told}`;
+		const now = Date.now() + offset;
+		return Date.parse(due) > now ? goingText(due, now, company) : `${company} has it now. ${told}`;
 	}
 
 	async function share(discard = false): Promise<void> {
@@ -114,7 +126,7 @@
 				}
 				return sendJson(fetch, 'POST', discard ? `${base}/share?discard_drafts=true` : `${base}/share`, wantsReason ? { reason: why } : undefined);
 			},
-			{ invalidate: false, messages: SHARE_MESSAGES, done: (d) => goesOut(d?.due_at) }
+			{ invalidate: false, messages: { ...SHARE_MESSAGES, qc_required: qcRequiredMessage(holdsShare) }, done: (d) => goesOut(d?.due_at) }
 		);
 		if (result.status === 'ok') {
 			open = false;
@@ -137,7 +149,10 @@
 
 <Dialog bind:open title="Share {milestoneName} with {company}?" size="md" dismissible={!mutator.busy} class="share-dialog">
 	<p data-testid="share-what">{lines.what}</p>
-	<p class="where" data-testid="share-wait">{lines.wait}</p>
+	{#if check}
+		{#if lines.deadline}<p data-testid="share-deadline">{lines.deadline}</p>{/if}
+		<p class="where" data-testid="share-wait">{lines.wait}</p>
+	{/if}
 	<p>They will see {items.length > 6 ? count(items.length, 'item') : items.join(', ')}. {told}</p>
 	{#if check}
 		{#if same.length > 0}

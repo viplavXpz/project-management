@@ -8,7 +8,7 @@
 	uses `invalidate: false` and then calls `onchanged`, so the player never reloads while someone writes.
 -->
 <script lang="ts">
-	import { onDestroy, onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { istToday } from '$lib/format';
 	import { versionDueLine } from '$lib/project/review-summary';
 	import { urgencyWords, type Urgency } from '$lib/urgency';
@@ -32,7 +32,7 @@
 	import QcDialog from './QcDialog.svelte';
 	import ShareDialog from './ShareDialog.svelte';
 	import { QC_MESSAGES } from './qc-rules';
-	import { countdownText, endedWords, UNDO_MESSAGES } from './share-rules';
+	import { endedWords, goingText, UNDO_MESSAGES } from './share-rules';
 	import { shareClock } from './share-clock.svelte';
 	import { isStudioPanel, type ListedComment, type ListedItem, type RoundPanel, type RoundPanelClient, type RoundPanelStudio } from './dialogs';
 	import { approveLabel, clientBar, count, notMadeText, startTicked, studioBar, type Bar, type BarButton, type Change, type StudioBarInput } from './room-rules';
@@ -242,8 +242,10 @@
 		);
 		const s = open.filter(isStudioComment);
 		const mine = s.filter((c) => !!me && c.assignee?.user_id === me);
+		const f = studioFacts.qcFacts;
 		return studioBar({
 			...studioFacts,
+			qcFacts: f && f.shared === 'waiting' && f.waitDue ? { ...f, waitText: goingText(f.waitDue, clock.now, studioFacts.company) } : f,
 			panel: studio,
 			currentNumber: currentVersion?.client_number ?? null,
 			open: s.length,
@@ -319,13 +321,20 @@
 	const clock = shareClock();
 	const waitDue = $derived(studioFacts?.qcFacts?.shared === 'waiting' ? (studioFacts.qcFacts.waitDue ?? '') : '');
 	let wasWaiting = false;
+	let lastDue = '';
 	$effect(() => {
 		const waiting = !!waitDue;
-		const shared = !!studioFacts?.shared;
-		const said = endedWords({ wasWaiting, waiting, shared });
+		if (waiting) lastDue = waitDue;
+		const said = endedWords({ wasWaiting, waiting, shared: !!studioFacts?.shared, due: lastDue, now: clock.now });
 		if (said) message = said;
 		wasWaiting = waiting;
 	});
+	let statusLine: HTMLElement | undefined = $state();
+	/** After Undo or Withdraw the button is gone: the focus goes to the line that says what is now. */
+	async function focusStatus() {
+		await tick();
+		statusLine?.focus();
+	}
 	$effect(() => {
 		if (!waitDue || clock.now < Date.parse(waitDue)) return;
 		// Due: the server carries it out within a few seconds; read again until it has.
@@ -340,7 +349,9 @@
 			done: 'Not shared. The client saw nothing.'
 		});
 		if (result.status === 'error') message = messageOf(result);
+		else wasWaiting = false;
 		await changed();
+		void focusStatus();
 	}
 
 	async function withdrawQc() {
@@ -353,6 +364,7 @@
 		});
 		if (result.status === 'error') message = messageOf(result);
 		await changed();
+		void focusStatus();
 	}
 
 	function run(key: BarButton['key']) {
@@ -434,7 +446,7 @@
 	<ActionBar label="Review" note="Loading" testid="review-actions" />
 {/if}
 <!-- The state is said when it changes while someone looks (a colleague approved, a newer version came). -->
-<p class="sr-only" role="status" aria-live="polite">{note}</p>
+<p class="sr-only" role="status" aria-live="polite" tabindex="-1" bind:this={statusLine}>{note}</p>
 
 {#if client}
 	<SendDialog
@@ -478,7 +490,18 @@
 		{milestoneName}
 		company={studioFacts.company}
 		items={items.map((i) => i.name)}
+		name={`${milestoneName}, ${versionLabel}`}
+		qc={studioFacts.qcFacts?.qc ?? null}
+		required={studioFacts.qcFacts?.required ?? false}
+		holdsShare={studioFacts.qcFacts?.role === 'lead'}
 		onshared={() => void changed()}
+	/>
+	<QcDialog
+		bind:open={qcOpen}
+		{projectId}
+		{versionId}
+		about={`${milestoneName}, ${versionLabel}`}
+		onasked={() => void changed()}
 	/>
 	<Dialog bind:open={giveOpen} title="Give the comments to" size="sm">
 		<div class="give">
