@@ -184,8 +184,9 @@
 	/* A long name never runs into the state: two lines of its own, then when and state below. */
 	@media (max-width: 767px) {
 		/* Every row alike: the bar on its own line, the words under it, however many days it has. */
-		.what :global(.daybar .blocks) {
-			flex-basis: 100%;
+		.what :global(.daybar) {
+			display: grid;
+			justify-items: start;
 		}
 		.projects li {
 			grid-template-columns: minmax(0, 1fr) auto;
