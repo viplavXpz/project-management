@@ -27,7 +27,7 @@ use domain::principal::Side;
 use domain::review::ReviewState;
 use domain::studio_home::{
     BookedWork, HealthReasonCode, HealthReasonView, HomeAction, InvitedPerson, NewDateSuggestion,
-    NextDate, RunningProject, StudioItem, StudioItemKind,
+    NextDate, QcLine, RunningProject, StudioItem, StudioItemKind,
 };
 use serde::Serialize;
 use uuid::Uuid;
@@ -362,6 +362,7 @@ async fn overview(
         InvitedPerson,
         BookedWork,
         NewDateSuggestion,
+        QcLine,
         RunningProject,
         NextDate,
         HealthReasonView,

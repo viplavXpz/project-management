@@ -1214,3 +1214,65 @@ async fn a_waiting_share_keeps_its_guest(pool: PgPool) {
     api::share_runner::end_guests(&h.state, &Mutex::new(None)).await;
     assert_eq!(t.one::<String>(&status).await, "removed");
 }
+
+/// The dialog says the client's day before the press: what the share would set when it is carried
+/// out (now plus the wait), and the wait itself. A day kept by an earlier share wins.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_check_says_the_clients_day_and_the_wait(pool: PgPool) {
+    let t = s(pool).await;
+    // Mon 14 Dec, 23:58 in India: it would reach the client on Tuesday, due on the working day after.
+    t.w.h
+        .clock
+        .set(Utc.with_ymd_and_hms(2026, 12, 14, 18, 28, 0).unwrap());
+    let uri = t.uri("/share-check");
+    let (status, check) = t.call(Method::GET, &uri, &t.w.lead_s, None).await;
+    assert_eq!(status, StatusCode::OK, "{check}");
+    assert_eq!(check["feedback_due_on"], "2026-12-16");
+    assert_eq!(check["hold_seconds"], 300);
+    // The same day the share then sets.
+    t.pressed(&t.w.lead_s).await;
+    t.w.h
+        .clock
+        .set(Utc.with_ymd_and_hms(2026, 12, 14, 18, 34, 0).unwrap());
+    assert_eq!(t.run().await, [Ran::Shared(2)]);
+    let set: chrono::NaiveDate =
+        sqlx::query_scalar("select feedback_due_on from app.versions where id = $1")
+            .bind(t.v)
+            .fetch_one(&t.w.h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(set.to_string(), "2026-12-16");
+    // A due day kept from before wins.
+    sqlx::query("update app.versions set feedback_due_on = '2026-12-30' where id = $1")
+        .bind(t.v)
+        .execute(&t.w.h.db.admin)
+        .await
+        .unwrap();
+    let (_, check) = t.call(Method::GET, &uri, &t.w.lead_s, None).await;
+    assert_eq!(check["feedback_due_on"], "2026-12-30");
+}
+
+/// The Lead's ready row says where QC stands: who passed it, or that it was not checked.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_leads_row_says_the_qc_state(pool: PgPool) {
+    let t = s(pool).await;
+    t.settings("lead", false).await;
+    let row = |home: &Value| {
+        home["needs_you"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["kind"] == "version_ready_to_share" && r["version_id"] == json!(t.v))
+            .cloned()
+            .expect("the row")
+    };
+    let (_, home) = t
+        .call(Method::GET, "/api/home/studio", &t.w.lead_s, None)
+        .await;
+    assert_eq!(row(&home)["qc"], json!({ "passed": false }));
+    qc_passed_by_the_lead(&t).await;
+    let (_, home) = t
+        .call(Method::GET, "/api/home/studio", &t.w.lead_s, None)
+        .await;
+    assert_eq!(row(&home)["qc"], json!({ "passed": true, "by": "Lena" }));
+}

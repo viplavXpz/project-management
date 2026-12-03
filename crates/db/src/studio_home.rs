@@ -26,7 +26,7 @@ use domain::principal::{Principal, Side};
 use domain::review::ReviewState;
 use domain::schedule::Calendar;
 use domain::studio_home::{
-    BookedWork, HomeAction, InvitedPerson, MAX_BOOKED, NewDateSuggestion, RunningProject,
+    BookedWork, HomeAction, InvitedPerson, MAX_BOOKED, NewDateSuggestion, QcLine, RunningProject,
     StudioItem, StudioItemKind, pushed_by_delay, sort_needs_you, sort_running, sort_waiting,
 };
 use sqlx::PgConnection;
@@ -138,6 +138,8 @@ struct Loaded {
     needs: HashMap<Uuid, NeedsFacts>,
     unassigned: Vec<Unassigned>,
     ready: Vec<Ready>,
+    /// Who passed QC on the review versions in `ready`.
+    qc_passed: HashMap<Uuid, String>,
     extra: Vec<Extra>,
     delays: Vec<Delay>,
     invited: Vec<Invited>,
@@ -439,6 +441,14 @@ fn one_project(
                 version_number: Some(v.number),
                 client_number: v.client_number,
                 taken_back: v.taken_back.then_some(true),
+                qc: (!v.is_final).then(|| QcLine {
+                    passed: loaded.qc_passed.contains_key(&v.version),
+                    by: loaded
+                        .qc_passed
+                        .get(&v.version)
+                        .filter(|_| may(Cap::PeopleViewArtistNames))
+                        .cloned(),
+                }),
                 since_on: Some(today_ist(v.ready_at)),
                 actions: vec![action],
                 ..item(
@@ -724,11 +734,11 @@ async fn rows(
         .map(|r| r.version)
         .collect();
     let leads = crate::share_queue::not_for_artists(conn, &review_ids).await?;
-    let passed = crate::share_queue::qc_passed_many(conn, &review_ids).await?;
+    let passed = crate::share_queue::qc_passed_named(conn, &review_ids).await?;
     ready.retain(|r| {
         !review(r)
             || ((!r.by_artist || leads.contains(&r.version))
-                && (!r.qc_required || passed.contains(&r.version)))
+                && (!r.qc_required || passed.contains_key(&r.version)))
     });
 
     let extra: Vec<Extra> = sqlx::query_as(
@@ -791,6 +801,7 @@ async fn rows(
             .collect(),
         unassigned,
         ready,
+        qc_passed: passed,
         extra,
         delays,
         invited,

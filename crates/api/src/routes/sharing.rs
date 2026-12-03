@@ -133,6 +133,12 @@ pub struct ShareCheck {
     pub done_comments: Vec<AddressCandidate>,
     /// The other comments still to make. `ticked` ones are addressed by the share already.
     pub open_comments: Vec<AddressCandidate>,
+    /// The day the client's feedback would be due if it were shared when the wait is over (a day kept
+    /// by an earlier share wins).
+    #[schema(value_type = String, format = Date)]
+    pub feedback_due_on: chrono::NaiveDate,
+    /// How long a share waits before the client gets it.
+    pub hold_seconds: i64,
 }
 
 #[utoipa::path(
@@ -165,7 +171,13 @@ async fn share_check(
             .into_iter()
             .map(|x| AddressCandidate::of(x, p.user_id))
             .partition(|x| x.done && !x.waiting);
+        let at = state.clock.now() + crate::share_runner::hold(&state);
+        let feedback_due_on = db::versions::feedback_due_if_shared(c, version, at)
+            .await?
+            .ok_or(ApiError::NotFound)?;
         Ok::<_, ApiError>(ShareCheck {
+            feedback_due_on,
+            hold_seconds: crate::share_runner::hold(&state).num_seconds(),
             items_total: u32::try_from(v.items.len()).unwrap_or(u32::MAX),
             compared_with: compared.as_ref().map(|x| x.client_number),
             unchanged_files: compared

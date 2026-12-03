@@ -5769,6 +5769,12 @@ export interface components {
             /** @description Up to 300 characters, for the studio only. */
             look_at?: string | null;
         };
+        /** @description Where QC stands on a version the Lead may share. */
+        QcLine: {
+            /** @description Who passed it, with `people.view_artist_names`. */
+            by?: string | null;
+            passed: boolean;
+        };
         /** @enum {string} */
         QcState: "asked" | "passed" | "needs_work" | "withdrawn" | "reset";
         /** @description A QC request as the studio sees it. */
@@ -6627,6 +6633,17 @@ export interface components {
              *     one kept before sharing.
              */
             done_comments: components["schemas"]["AddressCandidate"][];
+            /**
+             * Format: date
+             * @description The day the client's feedback would be due if it were shared when the wait is over (a day kept
+             *     by an earlier share wins).
+             */
+            feedback_due_on: string;
+            /**
+             * Format: int64
+             * @description How long a share waits before the client gets it.
+             */
+            hold_seconds: number;
             /** Format: int32 */
             items_total: number;
             /** @description The other comments still to make. `ticked` ones are addressed by the share already. */
@@ -6806,6 +6823,7 @@ export interface components {
              */
             project_id?: string | null;
             project_name?: string | null;
+            qc?: null | components["schemas"]["QcLine"];
             question?: string | null;
             /**
              * Format: uuid

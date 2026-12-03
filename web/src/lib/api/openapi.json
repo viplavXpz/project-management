@@ -19091,6 +19091,25 @@
         },
         "additionalProperties": false
       },
+      "QcLine": {
+        "type": "object",
+        "description": "Where QC stands on a version the Lead may share.",
+        "required": [
+          "passed"
+        ],
+        "properties": {
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who passed it, with `people.view_artist_names`."
+          },
+          "passed": {
+            "type": "boolean"
+          }
+        }
+      },
       "QcState": {
         "type": "string",
         "enum": [
@@ -21749,7 +21768,9 @@
           "items_total",
           "unchanged_files",
           "done_comments",
-          "open_comments"
+          "open_comments",
+          "feedback_due_on",
+          "hold_seconds"
         ],
         "properties": {
           "compared_with": {
@@ -21766,6 +21787,16 @@
               "$ref": "#/components/schemas/AddressCandidate"
             },
             "description": "Comments marked done and not ticked otherwise: pre-tick them, then `PUT` a tick for each\none kept before sharing."
+          },
+          "feedback_due_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The day the client's feedback would be due if it were shared when the wait is over (a day kept\nby an earlier share wins)."
+          },
+          "hold_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long a share waits before the client gets it."
           },
           "items_total": {
             "type": "integer",
@@ -22282,6 +22313,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "qc": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/QcLine",
+                "description": "`version_ready_to_share` of a review version: where QC stands."
+              }
             ]
           },
           "question": {
