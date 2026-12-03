@@ -721,7 +721,10 @@ pub async fn load(
             let mut exclude = exclude.clone();
             exclude.push(UserId(to));
             // The old holder is told nothing, also when a Lead did it.
-            let held = row.data.pointer("/before/assignees").and_then(Value::as_array);
+            let held = row
+                .data
+                .pointer("/before/assignees")
+                .and_then(Value::as_array);
             exclude.extend(
                 held.into_iter()
                     .flatten()

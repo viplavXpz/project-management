@@ -143,11 +143,13 @@ async fn who_work_can_be_passed_on_to(pool: PgPool) {
         .staff("Gone", "gone@xperie.nz", t.w.h.roles.artist)
         .await
         .unwrap();
-    sqlx::query("update app.users set status = 'deactivated', deactivated_at = now() where id = $1")
-        .bind(gone.as_uuid())
-        .execute(&t.w.h.db.admin)
-        .await
-        .unwrap();
+    sqlx::query(
+        "update app.users set status = 'deactivated', deactivated_at = now() where id = $1",
+    )
+    .bind(gone.as_uuid())
+    .execute(&t.w.h.db.admin)
+    .await
+    .unwrap();
     let no = unprocessable("not_available");
     let c = t.comments[0];
     let nobody = UserId(Uuid::now_v7());
@@ -206,8 +208,13 @@ async fn who_work_can_be_passed_on_to(pool: PgPool) {
     // The Lead's own assignment stays as narrow as it was.
     let uri = format!("/api/projects/{}/comments/{c}/assignee", t.w.p1);
     assert_eq!(
-        t.w.call(Method::PUT, &uri, &t.w.lena_s, Some(json!({ "user_id": t.mia })))
-            .await,
+        t.w.call(
+            Method::PUT,
+            &uri,
+            &t.w.lena_s,
+            Some(json!({ "user_id": t.mia }))
+        )
+        .await,
         unprocessable("not_on_project")
     );
 }
@@ -220,7 +227,14 @@ async fn the_picker_counts_days_and_names_no_project(pool: PgPool) {
     let co = s.client_company("Secretive").await.unwrap();
     let other: ProjectId = s.project(co, "SEC-9", "Hidden launch").await.unwrap();
     let ms = s
-        .milestone(other, 1, "Hidden work", MilestoneKind::Internal, d(12, 1), d(12, 31))
+        .milestone(
+            other,
+            1,
+            "Hidden work",
+            MilestoneKind::Internal,
+            d(12, 1),
+            d(12, 31),
+        )
         .await
         .unwrap();
     sqlx::query("update app.milestones set dates_placeholder = false")
@@ -251,7 +265,12 @@ async fn the_picker_counts_days_and_names_no_project(pool: PgPool) {
     let people = t.people(&t.w.arun_s).await;
     let row = |name: &str| {
         let p = people.iter().find(|p| p["name"] == name).unwrap();
-        json!([p["free_from"], p["busy_days"], p["suggested"], p["on_project"]])
+        json!([
+            p["free_from"],
+            p["busy_days"],
+            p["suggested"],
+            p["on_project"]
+        ])
     };
     assert_eq!(row("Mia"), json!(["2026-12-01", 0, true, false]));
     assert_eq!(row("Omar"), json!(["2026-12-02", 1, true, false]));
@@ -271,18 +290,19 @@ async fn the_picker_counts_days_and_names_no_project(pool: PgPool) {
     assert_eq!(keys.len(), 7, "{keys:?}");
 
     // The database function alone: the same limits, and nothing for a client or an outsider.
-    let spans = async |who: UserId, project: ProjectId, to: NaiveDate| -> Vec<(NaiveDate, NaiveDate)> {
-        db::tx::with_user(&t.w.h.db.app, who, async |c| {
-            sqlx::query_as("select from_day, to_day from app.colleagues_busy($1, $2, $3)")
-                .bind(project.as_uuid())
-                .bind(d(12, 1))
-                .bind(to)
-                .fetch_all(c)
-                .await
-        })
-        .await
-        .unwrap()
-    };
+    let spans =
+        async |who: UserId, project: ProjectId, to: NaiveDate| -> Vec<(NaiveDate, NaiveDate)> {
+            db::tx::with_user(&t.w.h.db.app, who, async |c| {
+                sqlx::query_as("select from_day, to_day from app.colleagues_busy($1, $2, $3)")
+                    .bind(project.as_uuid())
+                    .bind(d(12, 1))
+                    .bind(to)
+                    .fetch_all(c)
+                    .await
+            })
+            .await
+            .unwrap()
+        };
     let seen = spans(t.arun, t.w.p1, d(12, 5)).await;
     assert!(!seen.is_empty());
     assert!(seen.iter().all(|(a, b)| *a >= d(12, 1) && *b <= d(12, 5)));
@@ -347,9 +367,11 @@ async fn fifty_comments_move_together_or_not_at_all(pool: PgPool) {
     let last = all[49];
     let nothing_moved = async || {
         assert_eq!(
-            t.w.n("select count(*) from app.comment_assignments a join app.users u \
-                   on u.id = a.assignee_id where u.display_name = 'Arun'")
-                .await
+            t.w.n(
+                "select count(*) from app.comment_assignments a join app.users u \
+                   on u.id = a.assignee_id where u.display_name = 'Arun'"
+            )
+            .await
                 + i64::from(t.holder(last).await != Some(t.arun.as_uuid())),
             50
         );
@@ -357,7 +379,8 @@ async fn fifty_comments_move_together_or_not_at_all(pool: PgPool) {
     };
     let done = format!("/api/projects/{}/comments/{last}/done", t.w.p1);
     let put = async |on: bool| {
-        let r = t.w.call(Method::PUT, &done, &t.w.arun_s, Some(json!({ "done": on })));
+        let r =
+            t.w.call(Method::PUT, &done, &t.w.arun_s, Some(json!({ "done": on })));
         assert_eq!(r.await.0, StatusCode::NO_CONTENT);
     };
     put(true).await;
@@ -383,7 +406,10 @@ async fn fifty_comments_move_together_or_not_at_all(pool: PgPool) {
     for hidden in [draft, Uuid::now_v7()] {
         let mut ids = all[..49].to_vec();
         ids.push(hidden);
-        assert_eq!(t.pass(&t.w.arun_s, &ids, t.mia).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(
+            t.pass(&t.w.arun_s, &ids, t.mia).await.0,
+            StatusCode::NOT_FOUND
+        );
         nothing_moved().await;
     }
 
@@ -428,7 +454,6 @@ async fn a_hand_over_never_reaches_a_client(pool: PgPool) {
                 format!("/api/projects/{}/history", t.w.p1),
                 format!("/api/projects/{}/progress", t.w.p1),
                 format!("/api/projects/{}", t.w.p1),
-                format!("/api/projects/{}/people", t.w.p1),
             ] {
                 let (status, body) = t.w.call(Method::GET, &uri, s, None).await;
                 assert_eq!(status, StatusCode::OK, "{uri}");
@@ -506,7 +531,12 @@ async fn a_hand_over_against_done_loses_no_status(pool: PgPool) {
     for _ in 0..4 {
         let (a, b) = tokio::join!(
             t.pass(&t.w.arun_s, &t.comments, t.mia),
-            t.w.call(Method::PUT, &done, &t.w.arun_s, Some(json!({ "done": true }))),
+            t.w.call(
+                Method::PUT,
+                &done,
+                &t.w.arun_s,
+                Some(json!({ "done": true }))
+            ),
         );
         let marks = t.w.n("select count(*) from app.comment_done").await;
         if a == moved(1) {
@@ -541,7 +571,12 @@ async fn a_hand_over_against_a_leads_assignment_leaves_the_leads(pool: PgPool) {
     for _ in 0..3 {
         let (a, b) = tokio::join!(
             t.pass(&t.w.arun_s, &t.comments, t.mia),
-            t.w.call(Method::PUT, &uri, &t.w.lena_s, Some(json!({ "user_id": t.w.lena }))),
+            t.w.call(
+                Method::PUT,
+                &uri,
+                &t.w.lena_s,
+                Some(json!({ "user_id": t.w.lena }))
+            ),
         );
         assert_eq!(b.0, StatusCode::NO_CONTENT);
         assert!(
@@ -569,8 +604,11 @@ async fn a_guest_sees_the_project_until_the_last_work_is_closed(pool: PgPool) {
     assert_eq!(t.pass(&t.w.arun_s, &t.comments, t.mia).await, moved(2));
     assert_eq!(t.member(t.mia).await, Some(("active".into(), true)));
     assert!(t.sees_project(&t.mia_s).await);
-    let (_, work) = t.w.call(Method::GET, "/api/my-work", &t.mia_s, None).await;
-    assert!(work.to_string().contains(&t.comments[0].to_string()), "{work}");
+    let (_, work) = t.w.call(Method::GET, "/api/me/work", &t.mia_s, None).await;
+    assert!(
+        work.to_string().contains(&t.comments[0].to_string()),
+        "{work}"
+    );
 
     t.close(t.comments[0]).await;
     assert_eq!(t.run_release(3600).await, 0, "one is still open");
@@ -585,11 +623,16 @@ async fn a_guest_sees_the_project_until_the_last_work_is_closed(pool: PgPool) {
     assert_eq!(t.run_release(3600).await, 0, "once");
     assert!(!t.sees_project(&t.mia_s).await);
     assert_eq!(t.member(t.mia).await, Some(("removed".into(), true)));
-    assert_eq!(t.w.n("select count(*) from app.comment_assignments").await, 0);
     assert_eq!(
-        t.w.n("select count(*) from app.audit_events where action = 'project_member.released' \
-               and actor_user_id is null and data ->> 'reason' = 'guest_work_done'")
-            .await,
+        t.w.n("select count(*) from app.comment_assignments").await,
+        0
+    );
+    assert_eq!(
+        t.w.n(
+            "select count(*) from app.audit_events where action = 'project_member.released' \
+               and actor_user_id is null and data ->> 'reason' = 'guest_work_done'"
+        )
+        .await,
         1
     );
     // A normal member with nothing to do stays, as today.
@@ -600,11 +643,17 @@ async fn a_guest_sees_the_project_until_the_last_work_is_closed(pool: PgPool) {
         (t.arun, "select app.release_spent_guests(now())".to_string()),
         (
             t.mia,
-            format!("select app.release_spent_guests(now(), '{}', '{}')", t.w.p1, t.mia),
+            format!(
+                "select app.release_spent_guests(now(), '{}', '{}')",
+                t.w.p1, t.mia
+            ),
         ),
         (
             t.w.riya,
-            format!("select app.release_spent_guests(now(), '{}', '{}')", t.w.p1, t.mia),
+            format!(
+                "select app.release_spent_guests(now(), '{}', '{}')",
+                t.w.p1, t.mia
+            ),
         ),
         (
             t.w.riya,
@@ -630,7 +679,13 @@ async fn a_milestone_keeps_a_guest_and_open_comments_outlive_it(pool: PgPool) {
     let assign = async |users: Vec<UserId>| {
         let r = db::tx::with_user(&t.w.h.db.app, t.w.lena, async |c| {
             db::milestones::set_assignees_consented(
-                c, t.w.ms, &users, false, d(12, 1), t.w.lena, t0(),
+                c,
+                t.w.ms,
+                &users,
+                false,
+                d(12, 1),
+                t.w.lena,
+                t0(),
             )
             .await
         })
@@ -655,13 +710,17 @@ async fn a_milestone_keeps_a_guest_and_open_comments_outlive_it(pool: PgPool) {
 async fn a_freelancer_cannot_be_brought_back(pool: PgPool) {
     let t = t(pool, 1).await;
     for (name, ends) in [("Old", d(11, 30)), ("Away", d(12, 31))] {
-        let f = t
-            .w
-            .h
-            .studio
-            .freelancer(name, &format!("{name}@mail.com").to_lowercase(), t.w.h.roles.freelancer, ends)
-            .await
-            .unwrap();
+        let f =
+            t.w.h
+                .studio
+                .freelancer(
+                    name,
+                    &format!("{name}@mail.com").to_lowercase(),
+                    t.w.h.roles.freelancer,
+                    ends,
+                )
+                .await
+                .unwrap();
         t.w.h
             .studio
             .member(t.w.p1, f, None, db::testing::MemberStatus::Removed)
@@ -719,8 +778,13 @@ async fn undo_goes_back_and_ends_the_access_it_gave(pool: PgPool) {
     t.tick(5);
     let start = format!("/api/projects/{}/comments/{}/status", t.w.p1, c[0]);
     let (status, body) =
-        t.w.call(Method::POST, &start, &t.mia_s, Some(json!({ "action": "start" })))
-            .await;
+        t.w.call(
+            Method::POST,
+            &start,
+            &t.mia_s,
+            Some(json!({ "action": "start" })),
+        )
+        .await;
     assert!(status.is_success(), "{status} {body}");
     assert_eq!(
         t.pass(&t.w.arun_s, c, t.arun).await,

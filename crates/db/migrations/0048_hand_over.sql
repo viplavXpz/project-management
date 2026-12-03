@@ -184,6 +184,8 @@ alter table app.comment_assignments
 alter table app.project_members
     add column guest boolean not null default false,
     add constraint project_members_guest_check check (not guest or role_id is null);
+-- A milestone or a task given by a Lead makes someone who had left a normal member again.
+grant update (guest) on app.project_members to xp_app;
 
 -- THE rule of what keeps a guest besides a milestone or a task: an open comment. Task 6 adds open
 -- QC requests here, and only here. Runs as the caller.

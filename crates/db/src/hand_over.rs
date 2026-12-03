@@ -220,14 +220,13 @@ pub async fn hand_over(
         }
     } else {
         let today = domain::planning::today_ist(now);
-        let there: Option<bool> = sqlx::query_scalar(
-            "select on_project from app.colleagues($1, $2) where user_id = $3",
-        )
-        .bind(project.as_uuid())
-        .bind(today)
-        .bind(to.as_uuid())
-        .fetch_optional(&mut *conn)
-        .await?;
+        let there: Option<bool> =
+            sqlx::query_scalar("select on_project from app.colleagues($1, $2) where user_id = $3")
+                .bind(project.as_uuid())
+                .bind(today)
+                .bind(to.as_uuid())
+                .fetch_optional(&mut *conn)
+                .await?;
         match there {
             None => return Ok(Outcome::Refused("not_available")),
             Some(true) => {}
@@ -259,7 +258,8 @@ pub async fn hand_over(
         .bind(to.as_uuid())
         .bind(by.as_uuid())
         .bind(now)
-        .bind(r.holder)
+        // An Undo is the end of it: passing on again later is not "back".
+        .bind(r.holder.filter(|_| !undoes))
         .execute(&mut *conn)
         .await?;
         record(
@@ -314,7 +314,9 @@ pub async fn hand_over(
     for gone in back {
         end_guest_if_spent(conn, project, UserId(gone), now).await?;
     }
-    Ok(Outcome::Done(u32::try_from(moved.len()).unwrap_or(u32::MAX)))
+    Ok(Outcome::Done(
+        u32::try_from(moved.len()).unwrap_or(u32::MAX),
+    ))
 }
 
 /// Put `user` on `project` as a guest, for work given to them in the same transaction (a hand-over,
