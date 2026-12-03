@@ -34,6 +34,7 @@ pub mod delay_flags;
 pub mod deliveries;
 pub mod files;
 pub mod finals;
+pub mod hand_over;
 pub mod history;
 pub mod invitations;
 pub mod jobs;

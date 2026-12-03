@@ -171,3 +171,103 @@ async fn a_comment_given_away_is_not_counted(pool: PgPool) {
         "Kestrel film: change #2 on Lighting is yours"
     );
 }
+
+/// Arjun's hand-over of `comments`, as `db::hand_over` writes it.
+async fn pass_on(
+    w: &World,
+    by: UserId,
+    comments: &[Uuid],
+    (from, to): (UserId, UserId),
+    at: DateTime<Utc>,
+) {
+    for c in comments {
+        sqlx::query(
+            "insert into app.comment_assignments \
+             (comment_id, studio_id, project_id, assignee_id, assigned_by, assigned_at) \
+             values ($1, $2, $3, $4, $5, $6) \
+             on conflict (comment_id) do update set assignee_id = excluded.assignee_id",
+        )
+        .bind(c)
+        .bind(w.s.id.as_uuid())
+        .bind(w.project.as_uuid())
+        .bind(to.as_uuid())
+        .bind(by.as_uuid())
+        .bind(at)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+        audit(
+            w,
+            by,
+            "comment.assigned",
+            "comment",
+            *c,
+            json!({ "project": w.project, "before": { "assignee": from },
+                    "after": { "assignee": to }, "passed_on": true, "reason": "Out on Friday" }),
+            at,
+        )
+        .await;
+    }
+    audit(
+        w,
+        by,
+        "comments.handed_over",
+        "comment",
+        comments[0],
+        json!({ "project": w.project, "comments": comments, "before": { "assignees": [from] },
+                "after": { "assignee": to }, "reason": "Out on Friday" }),
+        at,
+    )
+    .await;
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn passed_on_is_said_to_the_new_holder_and_quietly_to_the_lead(pool: PgPool) {
+    let w = world(pool).await;
+    let mia = colleague(&w, "Mia Moss", "mia@xperie.nz").await;
+    let round = w.s.round(w.version, 1, w.riya, false, None).await.unwrap();
+    let cs = [
+        sent_comment(&w, round, 1).await,
+        sent_comment(&w, round, 2).await,
+    ];
+    pass_on(&w, w.artist, &cs, (w.artist, mia), t0()).await;
+    assert_eq!(fanout(&w, t0() + Duration::seconds(29)).await.claimed, 0);
+    fanout(&w, t0() + Duration::seconds(30)).await;
+    let all = notices(&w).await;
+    let s = sends(&w).await;
+    assert!(notices_of(&all, w.artist).is_empty(), "the old holder");
+    let hers = notices_of(&all, mia);
+    assert!(hers.iter().all(|n| n.2 == "assigned_to_you"));
+    assert_eq!(of(&s, mia, "email").len(), 1);
+    for user in [w.lead, w.admin] {
+        let n = notices_of(&all, user);
+        assert_eq!(n.len(), 1);
+        assert_eq!(n[0].2, "handed_over");
+        assert_eq!(
+            n[0].3,
+            "Kestrel film: Arjun Artist passed 2 comments on Lighting to Mia Moss"
+        );
+        assert_eq!(n[0].4, "“Out on Friday”");
+    }
+    // The app alone for a Lead; nobody at the client hears anything.
+    assert!(s.iter().all(|x| x.user == mia), "{s:?}");
+    assert_eq!(all.len(), hers.len() + 2);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_undone_hand_over_tells_nobody(pool: PgPool) {
+    let w = world(pool).await;
+    let mia = colleague(&w, "Mia Moss", "mia@xperie.nz").await;
+    let round = w.s.round(w.version, 1, w.riya, false, None).await.unwrap();
+    let cs = [
+        sent_comment(&w, round, 1).await,
+        sent_comment(&w, round, 2).await,
+    ];
+    let at = |s| t0() + Duration::seconds(s);
+    pass_on(&w, w.artist, &cs, (w.artist, mia), at(0)).await;
+    pass_on(&w, w.artist, &cs, (mia, w.artist), at(20)).await;
+    fanout(&w, at(30)).await;
+    fanout(&w, at(120)).await;
+    assert!(notices(&w).await.is_empty(), "{:?}", notices(&w).await);
+    assert!(sends(&w).await.is_empty());
+}

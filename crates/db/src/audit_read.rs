@@ -93,6 +93,7 @@ impl ActionGroup {
                 &["milestone.status", "version.approved"],
                 &[
                     "comment",
+                    "comments",
                     "conflict",
                     "round",
                     "extra_round",
@@ -119,6 +120,7 @@ impl ActionGroup {
             ),
             ActionGroup::People => (
                 &[
+                    "project_member.guest_added",
                     "project_member.released",
                     "project_member.removed",
                     "project_member.role_changed",

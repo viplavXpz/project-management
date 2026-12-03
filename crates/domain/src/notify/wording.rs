@@ -217,6 +217,15 @@ pub enum EventFacts {
         project: ProjectLabel,
         item: String,
     },
+    /// Comments passed on to a colleague.
+    HandedOver {
+        project: ProjectLabel,
+        milestone: String,
+        comments: u32,
+        by: String,
+        to: String,
+        reason: Option<String>,
+    },
     /// A freelancer's access ends at the end of `ends_on` (IST).
     AccessEnding {
         ends_on: NaiveDate,
@@ -285,6 +294,7 @@ impl EventFacts {
             F::AssignedToYou { .. } => E::AssignedToYou,
             F::DatesChanged { .. } => E::DatesChanged,
             F::NoLongerYours { .. } => E::NoLongerYours,
+            F::HandedOver { .. } => E::HandedOver,
             F::AccessEnding { .. } => E::AccessEnding,
             F::ClientLate { .. } => E::ClientLate,
             F::RecordedByColleague { .. } => E::RecordedByColleague,
@@ -323,6 +333,7 @@ impl EventFacts {
             | F::AssignedToYou { project, .. }
             | F::DatesChanged { project, .. }
             | F::NoLongerYours { project, .. }
+            | F::HandedOver { project, .. }
             | F::ClientLate { project, .. }
             | F::RecordedByColleague { project, .. } => Some(project),
             F::WhatsAppReply { .. }
@@ -1288,6 +1299,25 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
         F::NoLongerYours { project, item } => (
             format!("{}: {item} is no longer yours", project.name),
             "It was given to someone else, so you can leave it.".to_string(),
+            None,
+        ),
+        F::HandedOver {
+            project,
+            milestone,
+            comments,
+            by,
+            to,
+            reason,
+        } => (
+            format!(
+                "{}: {by} passed {} on {milestone} to {to}",
+                project.name,
+                plural(i64::from(*comments), "comment", "comments")
+            ),
+            reason
+                .as_ref()
+                .map(|r| format!("“{r}”"))
+                .unwrap_or_default(),
             None,
         ),
         F::AccessEnding { ends_on } => (

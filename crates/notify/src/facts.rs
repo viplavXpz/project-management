@@ -692,6 +692,58 @@ pub async fn load(
                 "/my-work".into(),
             ))
         }
+        // Comments passed on: one line for who gives out work, unless it was undone. The new holder
+        // hears through `comment.assigned`.
+        EventKey::HandedOver => {
+            let (Some(p), Some(label), Some(first)) = (project, label, row.subject_id) else {
+                return Ok(None);
+            };
+            let (Some(to), Some(by)) = (uuid_at(&row.data, &["after", "assignee"]), row.actor)
+            else {
+                return Ok(None);
+            };
+            if crate::outbox::handed_back(conn, row).await? {
+                return Ok(None);
+            }
+            let names: Option<(String, Uuid, String, String)> = sqlx::query_as(
+                "select m.name, c.version_id, b.display_name, t.display_name \
+                 from app.comments c join app.milestones m on m.id = c.milestone_id \
+                 join app.users b on b.id = $2 join app.users t on t.id = $3 where c.id = $1",
+            )
+            .bind(first)
+            .bind(by.as_uuid())
+            .bind(to)
+            .fetch_optional(&mut *conn)
+            .await?;
+            let Some((milestone, version, by, to_name)) = names else {
+                return Ok(None);
+            };
+            let mut exclude = exclude.clone();
+            exclude.push(UserId(to));
+            // The old holder is told nothing, also when a Lead did it.
+            let held = row.data.pointer("/before/assignees").and_then(Value::as_array);
+            exclude.extend(
+                held.into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().and_then(|s| Uuid::parse_str(s).ok()))
+                    .map(UserId),
+            );
+            Some(Loaded {
+                exclude,
+                ..base(
+                    EventFacts::HandedOver {
+                        project: label,
+                        milestone,
+                        comments: u32::try_from(comments_of(row).len()).unwrap_or(u32::MAX),
+                        by,
+                        to: to_name,
+                        reason: str_at(&row.data, &["reason"]),
+                    },
+                    vec![Who::StudioHolders(Cap::CommentAssign)],
+                    links::version_page(p, version),
+                )
+            })
+        }
         // The project's contact Lead; without one, the studio people who can change and send the
         // plan.
         EventKey::PlanQuestion => {

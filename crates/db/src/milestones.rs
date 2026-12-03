@@ -1184,7 +1184,7 @@ pub(crate) async fn ensure_member(
     sqlx::query(
         "insert into app.project_members as pm (project_id, user_id, studio_id, role_id, status) \
          values ($1, $2, app.current_studio_id(), null, 'active') \
-         on conflict (project_id, user_id) do update set status = 'active' \
+         on conflict (project_id, user_id) do update set status = 'active', guest = false \
          where pm.status <> 'active' and pm.role_id is null",
     )
     .bind(project.as_uuid())
@@ -1282,6 +1282,7 @@ pub async fn set_assignees_consented(
              and a.milestone_id <> $3) \
              and not exists (select 1 from app.tasks t \
              where t.project_id = $1 and t.assignee_user_id = pm.user_id) \
+             and not (pm.guest and app.guest_has_review_work($1, pm.user_id)) \
              and not {} order by pm.user_id",
             crate::project_people::REACHES_ALL
         ))

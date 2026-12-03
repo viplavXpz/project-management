@@ -131,7 +131,7 @@ pub async fn assign(
                  values ($1, $2, $3, $4, $5, $6, false) \
                  on conflict (comment_id) do update set assignee_id = excluded.assignee_id, \
                  assigned_by = excluded.assigned_by, assigned_at = excluded.assigned_at, \
-                 auto = false",
+                 auto = false, passed_from = null",
             )
             .bind(comment.as_uuid())
             .bind(locked.studio.as_uuid())

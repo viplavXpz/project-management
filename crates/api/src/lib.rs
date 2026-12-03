@@ -96,6 +96,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::snapshots::router())
         .merge(routes::review_state::router())
         .merge(routes::assignments::router())
+        .merge(routes::hand_over::router())
         .merge(routes::comment_status::router())
         .merge(routes::feedback::router())
         .merge(routes::fixes::router())
