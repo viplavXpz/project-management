@@ -26,7 +26,7 @@ describe('shareDialogLines', () => {
 		expect(shareDialogLines({ ...base, passed: false }).what).toBe('Film, Draft 2 becomes a version for Orrin. Nobody has passed QC on it.');
 	});
 	it("says the client's day, from the server", () => {
-		expect(shareDialogLines(base).deadline).toBe('Orrin has until Mon 14 Dec to answer.');
+		expect(shareDialogLines(base).deadline).toBe('Orrin has until Mon 14 Dec, 18:00 IST to answer.');
 		expect(shareDialogLines({ ...base, dueOn: '' }).deadline).toBe('');
 	});
 	it('says the wait the server holds it for, and that it can be undone', () => {

@@ -94,7 +94,7 @@ test('share_after_qc_says_who_passed_waits_and_undo_leaves_the_client_with_nothi
 	await page.getByTestId('share').click();
 	const dialog = page.getByRole('dialog', { name: /^Share .* with .*\?$/ });
 	await expect(dialog.getByTestId('share-what')).toContainText(`QC passed by ${first(who.name)}.`);
-	await expect(dialog.getByTestId('share-deadline')).toContainText(/ has until \w{3} \d{1,2} \w{3} to answer\./);
+	await expect(dialog.getByTestId('share-deadline')).toContainText(/ has until \w{3} \d{1,2} \w{3}, 18:00 IST to answer\./);
 	await expect(dialog.getByTestId('share-wait')).toContainText('The message goes out in 5 minutes. Until then you can undo this');
 	await expect(dialog.getByTestId('share-reason')).toHaveCount(0);
 	await dialog.getByTestId('share-confirm').click();

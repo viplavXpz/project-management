@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import { wakingHours } from './review-helpers';
 import { API, WEB } from './stack';
 
 // The team runs itself, Task 5: Pass on. The fixture gives Meera two fixes on "Hero review"
@@ -208,7 +209,7 @@ test('the_lead_hears_it_quietly_and_has_nothing_under_needs_you', async ({ page,
 	await expect(fixCard(page)).toHaveCount(0);
 	// The notice waits 30 seconds; the drain runs the engine at a later time.
 	const drained = await page.request.post(`${API}/api/test/notify/drain`, {
-		data: { now: new Date(Date.now() + 10 * 60_000).toISOString() }
+		data: { now: wakingHours() }
 	});
 	expect(drained.ok(), await drained.text()).toBeTruthy();
 
@@ -238,7 +239,7 @@ test('the_lead_hears_quietly_when_feedback_assigned_itself', async ({ page, brow
 	expect(res.ok(), await res.text()).toBeTruthy();
 	const f = (await res.json()) as { lead: { email: string }; artists: { email: string }[] };
 	const drained = await page.request.post(`${API}/api/test/notify/drain`, {
-		data: { now: new Date(Date.now() + 10 * 60_000).toISOString() }
+		data: { now: wakingHours() }
 	});
 	expect(drained.ok(), await drained.text()).toBeTruthy();
 

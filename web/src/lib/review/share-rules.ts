@@ -5,7 +5,7 @@
 
 const first = (name: string) => name.trim().split(/\s+/)[0] ?? name;
 
-import { rowDay } from '$lib/format';
+import { IST_DEADLINE, rowDay } from '$lib/format';
 
 /** A reason is asked of whoever holds `version.share` when the project wants QC and nobody passed it. */
 export function needsReason(i: { required: boolean; passed: boolean; holdsShare: boolean }): boolean {
@@ -25,7 +25,7 @@ export function shareDialogLines(i: {
 	const minutes = Math.ceil(i.holdSeconds / 60);
 	return {
 		what: `${i.name} becomes a version for ${i.company}. ${qc}`,
-		deadline: i.dueOn ? `${i.company} has until ${rowDay(i.dueOn)} to answer.` : '',
+		deadline: i.dueOn ? `${i.company} has until ${rowDay(i.dueOn)}, ${IST_DEADLINE} to answer.` : '',
 		wait:
 			minutes > 0
 				? `The message goes out in ${minutes === 1 ? '1 minute' : `${minutes} minutes`}. Until then you can undo this, and ${i.company} sees nothing.`
