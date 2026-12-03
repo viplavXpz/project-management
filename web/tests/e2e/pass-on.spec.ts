@@ -69,7 +69,9 @@ test('pass_one_with_a_reason_then_the_new_holder_sees_who_and_why_and_undo_takes
 	await fixCard(page).getByTestId('fix-pass-on').click();
 	const dialog = page.getByRole('dialog', { name: 'Pass on' });
 	await expect(dialog.getByText('Suggested')).toBeVisible();
+	await expect(dialog.getByTestId('pass-on-submit')).toBeDisabled();
 	await dialog.locator(`[data-person="${who.user_id}"]`).click();
+	await expect(dialog.getByTestId('pass-on-submit')).toBeEnabled();
 	await expect(dialog.getByTestId('pass-on-submit')).toHaveText(`Pass on to ${first(who.name)}`);
 	await dialog.getByLabel('Reason, if you like').fill('Booked on Halden until Friday');
 	await dialog.getByTestId('pass-on-submit').click();

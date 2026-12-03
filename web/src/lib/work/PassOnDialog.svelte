@@ -141,7 +141,7 @@
 	</div>
 	<div class="ui-dialog__actions">
 		<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
-		<button type="button" class="btn" data-testid="pass-on-submit" aria-disabled={mutator.busy ? 'true' : undefined} onclick={submit}>
+		<button type="button" class="btn" data-testid="pass-on-submit" aria-disabled={mutator.busy || !chosen ? 'true' : undefined} onclick={submit}>
 			{chosenName ? `Pass on to ${firstWord(chosenName)}` : 'Pass on'}
 		</button>
 	</div>
