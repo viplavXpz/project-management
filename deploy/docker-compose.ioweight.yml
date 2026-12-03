@@ -1,0 +1,16 @@
+# OPTIONAL: low disk priority for the media containers (small-server plan, S3). Not used by default.
+# Use it only after the preflight in docs/operations/deploy.md ("Disk priority") says the host
+# supports it, then set XP_IO_WEIGHT=1 in deploy/.env: release.sh and rollback.sh then add this
+# file after docker-compose.yml. On a kernel without the cgroup file io.weight, Docker refuses to
+# start a container that asks for a block I/O weight, so this file must never be switched on blind.
+# Weights are relative: 100 against the default 500.
+services:
+  worker-video:
+    blkio_config:
+      weight: 100
+  worker-general:
+    blkio_config:
+      weight: 100
+  render:
+    blkio_config:
+      weight: 100
