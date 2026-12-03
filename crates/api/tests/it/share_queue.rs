@@ -347,6 +347,10 @@ async fn the_client_sees_nothing_before_the_time_and_the_deadline_counts_from_it
     let t = s(pool).await;
     // Mon 14 Dec, 23:58 in India: it reaches the client on Tuesday.
     let press = Utc.with_ymd_and_hms(2026, 12, 14, 18, 28, 0).unwrap();
+    // What they read without any share, at both moments (Version 1 is a day later after midnight).
+    let almost = press + Duration::seconds(299);
+    t.w.h.clock.set(almost);
+    let before_almost = t.client_reads().await;
     t.w.h.clock.set(press);
     let before = t.client_reads().await;
     let ok = before.iter().filter(|(u, _)| u.ends_with("200 OK")).count();
@@ -369,9 +373,9 @@ async fn the_client_sees_nothing_before_the_time_and_the_deadline_counts_from_it
         json!({ "due_at": "2026-12-14T18:33:00Z", "asked_by": "Arjun", "asked_by_me": false })
     );
     // One second early: nothing.
-    t.w.h.clock.set(press + Duration::seconds(299));
+    t.w.h.clock.set(almost);
     assert!(t.run().await.is_empty());
-    assert_eq!(t.client_reads().await, before);
+    assert_eq!(t.client_reads().await, before_almost);
 
     let carried_out = press + Duration::seconds(307);
     t.w.h.clock.set(carried_out);

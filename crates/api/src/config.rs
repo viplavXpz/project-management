@@ -698,6 +698,19 @@ mod tests {
         assert!(matches!(r, Err(ConfigError::Invalid("OTP_HMAC_SECRET", _))));
     }
 
+    /// No wait at all only where the test endpoints are compiled in.
+    #[test]
+    fn a_share_waits_five_minutes_unless_told() {
+        let hold = |v: Option<&'static str>| {
+            let extra: Vec<_> = v.map(|v| ("SHARE_HOLD_SECONDS", v)).into_iter().collect();
+            Config::from_lookup(lookup(&extra)).map(|c| c.share_hold_secs)
+        };
+        assert_eq!(hold(None).ok(), Some(300));
+        assert_eq!(hold(Some("1")).ok(), Some(1));
+        assert_eq!(hold(Some("0")).is_ok(), cfg!(feature = "test-endpoints"));
+        assert!(hold(Some("3601")).is_err() && hold(Some("-1")).is_err());
+    }
+
     fn lookup(extra: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
         let mut vars: HashMap<&str, &str> = HashMap::from([
             ("APP_DATABASE_URL", "postgres://xp_app:app-password@db/x"),

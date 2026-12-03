@@ -2464,6 +2464,7 @@ async fn owner_can_still_manage_builtin_roles(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn pending_shares_are_the_studios_and_follow_the_rule(pool: PgPool) {
     let w = world(pool).await;
+    let d = |day| NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
     let ms =
         w.s.milestone(w.p1, 1, "Layout review", MilestoneKind::Review, d(1), d(5))
             .await
