@@ -2165,6 +2165,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/sharing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["project_sharing"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/studio-people": {
         parameters: {
             query?: never;
@@ -2591,7 +2607,7 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["share"];
-        delete?: never;
+        delete: operations["undo_share"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4164,7 +4180,7 @@ export interface components {
          * @description Every event of the catalogue.
          * @enum {string}
          */
-        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "handed_over" | "qc_requested" | "qc_answered" | "qc_ended" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
+        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "handed_over" | "artist_shared" | "share_failed" | "qc_requested" | "qc_answered" | "qc_ended" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
         /** @description The planned dates as the page showed them. */
         ExpectedDates: {
             /** Format: date */
@@ -5715,6 +5731,8 @@ export interface components {
             name: string;
             plan_status: components["schemas"]["PlanStatus"];
             plan_update?: null | components["schemas"]["PlanUpdate"];
+            /** @description Sharing waits for a colleague's QC. */
+            qc_required: boolean;
             /** Format: int32 */
             round_limit: number;
             /**
@@ -5722,6 +5740,8 @@ export interface components {
              * @description Counted rounds (D4): approved extra rounds included, declined and "not counted" ones not.
              */
             rounds_used: number;
+            /** @description Who shares review versions with the client: `artist` or `lead` (`PUT …/sharing`). */
+            share_by: string;
             stage: components["schemas"]["Stage"];
             studio_note?: null | components["schemas"]["NoteView"];
             turn: components["schemas"]["Turn"];
@@ -6581,6 +6601,19 @@ export interface components {
             /** @description The version's items, in order. */
             items: components["schemas"]["ItemBody"][];
         };
+        ShareAsked: {
+            /** @description When the client gets it. Until then it can be undone, and they see nothing. */
+            due_at: string;
+        };
+        /** @description Why it goes without QC. */
+        ShareBody: {
+            /**
+             * @description 1 to 300 characters; read only where the project wants QC, nobody passed it, and the caller
+             *     holds `version.share`.
+             * @default null
+             */
+            reason: string | null;
+        };
         /** @description What to check before sharing a version. */
         ShareCheck: {
             /**
@@ -6600,12 +6633,18 @@ export interface components {
             open_comments: components["schemas"]["AddressCandidate"][];
             unchanged_files: components["schemas"]["UnchangedFile"][];
         };
-        Shared: {
-            /**
-             * Format: int32
-             * @description The number the client knows this version by (kept across unshare and share).
-             */
-            client_number: number;
+        /** @description A share that waits for its time. */
+        SharePending: {
+            /** @description The name with `people.view_artist_names`, otherwise `"Studio"`. */
+            asked_by: string;
+            asked_by_me: boolean;
+            due_at: string;
+        };
+        SharingBody: {
+            /** @description Sharing waits for a colleague's QC. */
+            qc_required: boolean;
+            /** @description `artist`: artists share their own review versions. `lead`: holders of `version.share` do. */
+            share_by: string;
         };
         /** @enum {string} */
         SideIn: "studio" | "client";
@@ -7197,6 +7236,11 @@ export interface components {
             items: components["schemas"]["ItemStudio"][];
             kind: components["schemas"]["VersionKind"];
             label?: string | null;
+            /**
+             * @description Whether the caller may share this review version with the client (D11, D12). What sharing
+             *     needs besides (ready files, QC) is checked when they press.
+             */
+            may_share: boolean;
             /** Format: uuid */
             milestone_id: string;
             note?: string | null;
@@ -7207,6 +7251,7 @@ export interface components {
             number: number;
             qc?: null | components["schemas"]["QcView"];
             released_at?: string | null;
+            share_pending?: null | components["schemas"]["SharePending"];
             shared_at?: string | null;
             /**
              * @description Who still has a file on its way to this version (a name once; `"Studio"` without
@@ -13042,6 +13087,49 @@ export interface operations {
             };
         };
     };
+    project_sharing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SharingBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description project_archived, invalid_share_by */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_studio_people: {
         parameters: {
             query?: never;
@@ -14380,14 +14468,19 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description Needed only to share without the QC the project wants */
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["ShareBody"];
+            };
+        };
         responses: {
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Shared"];
+                    "application/json": components["schemas"]["ShareAsked"];
                 };
             };
             404: {
@@ -14396,6 +14489,42 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description share_pending, qc_required, share_reason_too_long, client_drafting and the other refusals */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    undo_share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description already_shared: the client has it */
             422: {
                 headers: {
                     [name: string]: unknown;
