@@ -928,8 +928,10 @@ pub struct CommentForSnapshot {
     /// The frame (video).
     pub frame: Option<u64>,
     pub fps: Option<Fps>,
-    /// The rendition the snapshot is made from: `video_720`, `image_review` or `glb_web` (for
-    /// a pin: the very rendition the pin was placed on, current or superseded).
+    /// The rendition the snapshot is made from: the video's current copy (`video_1080`, or
+    /// `video_720` for a small source or an old file; the smallest when there are several),
+    /// `image_review` or `glb_web` (for a pin: the very rendition the pin was placed on, current
+    /// or superseded).
     pub source_rendition: Rendition,
     /// Its object key.
     pub source_key: String,
@@ -973,10 +975,16 @@ pub async fn comment_for_snapshot(
         return Ok(None);
     };
     let kind = MediaKind::from_key(&kind).ok_or_else(|| decode_err("media kind", &kind))?;
-    let source_rendition = match kind {
-        MediaKind::Video => Rendition::Video720,
-        MediaKind::Image => Rendition::ImageReview,
-        MediaKind::Model => Rendition::GlbWeb,
+    // A video has one copy now (`video_1080`, or `video_720` when the source is smaller); older
+    // files have 720, 1080 and 2160. The frame is cut from the current copy, smallest first.
+    let kinds: Vec<&str> = match kind {
+        MediaKind::Video => vec![
+            Rendition::Video720.key(),
+            Rendition::Video1080.key(),
+            Rendition::Video2160.key(),
+        ],
+        MediaKind::Image => vec![Rendition::ImageReview.key()],
+        MediaKind::Model => vec![Rendition::GlbWeb.key()],
         MediaKind::Document => return Ok(None),
     };
     // A pin is rendered on the geometry it was placed on, even when that rendition has been
@@ -986,19 +994,19 @@ pub async fn comment_for_snapshot(
         .and_then(|p| p.get("rendition_id"))
         .and_then(Value::as_str)
         .and_then(|s| Uuid::parse_str(s).ok());
-    let source_key: Option<String> = sqlx::query_scalar(
-        "select object_key from app.renditions \
-         where file_id = $1 and kind = $2 and ($3::uuid is null or id = $3) \
-         order by (superseded_at is null) desc, created_at desc limit 1",
+    let found: Option<(String, String)> = sqlx::query_as(
+        "select kind, object_key from app.renditions          where file_id = $1 and kind = any($2) and ($3::uuid is null or id = $3)          order by (superseded_at is null) desc,                   array_position($2::text[], kind), created_at desc limit 1",
     )
     .bind(file)
-    .bind(source_rendition.key())
+    .bind(&kinds)
     .bind(pinned)
     .fetch_optional(pool)
     .await?;
-    let Some(source_key) = source_key else {
+    let Some((source_kind, source_key)) = found else {
         return Ok(None);
     };
+    let source_rendition =
+        Rendition::from_key(&source_kind).ok_or_else(|| decode_err("rendition", &source_kind))?;
     let fps = match (fps_num, fps_den) {
         (Some(n), Some(d)) => match (u32::try_from(n), u32::try_from(d)) {
             (Ok(n), Ok(d)) => Fps::new(n, d).ok(),

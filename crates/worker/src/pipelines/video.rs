@@ -958,11 +958,10 @@ pub fn source_incomplete(declared: u64, shown: u64) -> bool {
     declared > shown && declared - shown > (declared / 100).max(2)
 }
 
-/// Whether the smallest proxy, made from a source that is no taller than the first step (so
-/// it is not scaled down), is not the size of the source: the source has an odd side
-/// (MEDIA-12).
+/// Whether the proxy, made from a source that is no taller than the one step (1080, so it is not
+/// scaled down), is not the size of the source: the source has an odd side (MEDIA-12).
 pub fn size_rounded(probe: &VideoProbe, proxy: (u32, u32)) -> bool {
-    probe.width.min(probe.height) <= 720 && proxy != (probe.width, probe.height)
+    probe.width.min(probe.height) <= 1080 && proxy != (probe.width, probe.height)
 }
 
 /// The manifest stored on the sprite rendition (D15). All sheets are one JPEG, stacked top to

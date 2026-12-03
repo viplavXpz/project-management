@@ -1,7 +1,8 @@
 //! Comment snapshots (Plan 4 Slice C, D30): one studio-only JPEG per sent or recorded comment,
 //! for studio lists, My work (Plan 5) and Plan 7 messages. Clients never get them.
 //!
-//! - **Video:** the exact frame the comment is anchored to, cut from the `video_720` proxy and
+//! - **Video:** the exact frame the comment is anchored to, cut from the video's one copy
+//!   (`video_1080`, or `video_720` for a small source; the smallest on an old file) and
 //!   scaled to 480 px wide. The proxy is copied to scratch and ffmpeg is told to start 24 frames
 //!   before the wanted one (an input `-ss` aimed a quarter frame before frame `S`, which keeps
 //!   frame `S` and drops the earlier ones), then `select=eq(n,k)` takes the frame `k` places in.

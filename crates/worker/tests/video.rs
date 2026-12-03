@@ -67,10 +67,14 @@ fn an_odd_sized_source_is_flagged_when_its_proxy_loses_a_pixel() {
     p.width = 854;
     p.height = 480;
     assert!(!video::size_rounded(&p, proxy_size(&p, 480)));
-    // Scaled down from 1080p is expected, not rounding.
+    // The one copy is 1080 high: an odd 1919x1079 source is shown as 1918x1078 (flagged), a
+    // source above 1080 that is scaled down is expected, not rounding.
+    p.width = 1919;
+    p.height = 1079;
+    assert!(video::size_rounded(&p, proxy_size(&p, 1078)));
     p.width = 1921;
     p.height = 1081;
-    assert!(!video::size_rounded(&p, proxy_size(&p, 720)));
+    assert!(!video::size_rounded(&p, proxy_size(&p, 1080)));
 }
 
 fn landscape(fps: Fps, audio: bool, hdr: bool) -> VideoProbe {
