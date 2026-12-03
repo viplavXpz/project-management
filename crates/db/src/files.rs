@@ -408,6 +408,21 @@ pub async fn request_reprocess(
     if busy {
         return Ok(Outcome::Refused("file_processing"));
     }
+    // Another view is another picture: not while a share of it waits. What was checked counts as not
+    // checked by the trigger of 0049.
+    let before = view_before.as_deref().unwrap_or("standard");
+    if exr_view.is_some_and(|v| v != before) {
+        let waits: bool = sqlx::query_scalar(
+            "select exists (select 1 from app.pending_shares s \
+             join app.version_items vi on vi.version_id = s.version_id where vi.file_id = $1)",
+        )
+        .bind(id.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+        if waits {
+            return Ok(Outcome::Refused("version_share_pending"));
+        }
+    }
     if let Some(view) = exr_view {
         sqlx::query("update app.files set exr_view = $2 where id = $1")
             .bind(id.as_uuid())

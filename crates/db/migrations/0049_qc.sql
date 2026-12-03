@@ -179,6 +179,29 @@ $$;
 create trigger version_items_qc after insert or update or delete on app.version_items
     for each row execute function app.qc_items_changed();
 
+-- Another colour view of an EXR is another picture: the same for every version that holds the file.
+create function app.qc_file_view_changed() returns trigger
+language plpgsql security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_id uuid;
+begin
+    for v_id in
+        select q.id from app.qc_requests q
+        where q.version_id in (select vi.version_id from app.version_items vi
+                               where vi.file_id = new.id)
+          and q.state in ('asked', 'passed', 'needs_work') order by q.id
+    loop
+        perform app.end_qc(v_id, 'reset', 'files_changed', app.write_time());
+    end loop;
+    return null;
+end
+$$;
+create trigger files_qc after update of exr_view on app.files
+    for each row when (coalesce(old.exr_view, 'standard') <> coalesce(new.exr_view, 'standard'))
+    execute function app.qc_file_view_changed();
+
 -- Shared, released or deleted: there is nothing left to wait for. A pass stays with the version.
 create function app.qc_version_gone() returns trigger
 language plpgsql security definer
@@ -306,6 +329,7 @@ revoke all on function app.can_check(uuid, uuid, date) from public;
 revoke all on function app.write_time() from public;
 revoke all on function app.end_qc(uuid, text, text, timestamptz) from public;
 revoke all on function app.qc_items_changed() from public;
+revoke all on function app.qc_file_view_changed() from public;
 revoke all on function app.qc_version_gone() from public;
 revoke all on function app.qc_project_archived() from public;
 revoke all on function app.qc_checker_left() from public;

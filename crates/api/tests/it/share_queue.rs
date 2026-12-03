@@ -720,8 +720,8 @@ async fn a_restart_during_the_run_shares_once_afterwards(pool: PgPool) {
     let t = s(pool).await;
     let admin = &t.w.h.db.admin;
     t.pressed(&t.w.artist_s).await;
-    // Due long ago: the API was down too.
-    t.w.h.clock.set(t0() + Duration::hours(3));
+    // Due a while ago: the API was down too.
+    t.w.h.clock.set(t0() + Duration::minutes(50));
     // The run gets stuck on the version, after it claimed the share and deleted its row.
     let mut holder = admin.begin().await.unwrap();
     sqlx::query("select 1 from app.versions where id = $1 for update")
@@ -988,8 +988,8 @@ async fn a_share_that_keeps_failing_is_given_up(pool: PgPool) {
     let t = s(pool).await;
     break_sharing_of(&t, &format!("new.id = '{}'", t.v)).await;
     t.pressed(&t.w.artist_s).await;
-    // The API was down for an hour: the 15 minutes count from the first attempt, not the due time.
-    let first = t0() + Duration::hours(1);
+    // The API was down for half an hour: the 15 minutes count from the first attempt, not the due time.
+    let first = t0() + Duration::minutes(30);
     for minutes in [0, 1, 14] {
         t.w.h.clock.set(first + Duration::minutes(minutes));
         assert!(t.run().await.is_empty(), "{minutes}");
@@ -1054,7 +1054,7 @@ async fn stuck_shares_do_not_block_the_others(pool: PgPool) {
         )
         .bind(v)
         .bind(t.w.artist.as_uuid())
-        .bind(t0() - Duration::hours(1))
+        .bind(t0() - Duration::minutes(30))
         .execute(&t.w.h.db.admin)
         .await
         .unwrap();
@@ -1421,6 +1421,65 @@ async fn the_leads_row_says_the_qc_state(pool: PgPool) {
         .call(Method::GET, "/api/home/studio", &t.w.lead_s, None)
         .await;
     assert_eq!(row(&home)["qc"], json!({ "passed": true, "by": "Lena" }));
+}
+
+/// Final review O1: after a long outage (or a restore) a client never gets an old share by surprise.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_share_an_hour_overdue_is_refused(pool: PgPool) {
+    let t = s(pool).await;
+    t.pressed(&t.w.artist_s).await;
+    t.w.h.clock.set(t0() + Duration::minutes(66));
+    assert_eq!(t.run().await, [Ran::Refused("not_in_time".into())]);
+    assert_eq!(t.pending().await, 0);
+    assert_eq!(t.visibility(t.v).await, "internal");
+    let failed = t.w.audit("version.share_failed").await;
+    assert_eq!(failed[0]["code"], "not_in_time");
+    // Pressed again, it goes; and one that is exactly an hour late still does.
+    t.pressed(&t.w.artist_s).await;
+    t.w.h.clock.set(t0() + Duration::minutes(66 + 65));
+    assert_eq!(t.run().await, [Ran::Shared(2)]);
+}
+
+/// S3: another colour view is another picture: not while a share of it waits, and what was checked
+/// counts as not checked.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn another_exr_view_is_a_changed_file(pool: PgPool) {
+    let t = s(pool).await;
+    let file: Uuid = t
+        .one(&format!(
+            "select file_id from app.version_items where version_id = '{}' limit 1",
+            t.v
+        ))
+        .await;
+    t.sql(
+        "update app.files set source_format = 'exr', media_kind = 'image' where id = $1",
+        file,
+    )
+    .await;
+    let uri = format!("/api/projects/{}/files/{file}/reprocess", t.w.p1);
+    let ask = async |view: &str| {
+        let body = Some(json!({ "exr_view": view }));
+        let got = t.call(Method::POST, &uri, &t.w.artist_s, body).await;
+        sqlx::query("update app.jobs set status = 'succeeded'")
+            .execute(&t.w.h.db.admin)
+            .await
+            .unwrap();
+        got
+    };
+    qc_passed_by_the_lead(&t).await;
+    let state = "select state from app.qc_requests";
+    // The view it has: the same picture.
+    assert_eq!(ask("standard").await.0, StatusCode::ACCEPTED);
+    assert_eq!(t.one::<String>(state).await, "passed");
+    t.pressed(&t.w.artist_s).await;
+    assert_eq!(ask("standard").await.0, StatusCode::ACCEPTED);
+    assert_eq!(ask("aces_sdr").await, refused("version_share_pending"));
+    assert_eq!(t.one::<String>(state).await, "passed");
+    assert_eq!(t.undo(&t.w.artist_s).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ask("aces_sdr").await.0, StatusCode::ACCEPTED);
+    assert_eq!(t.one::<String>(state).await, "reset");
+    let reset = t.w.audit("qc.reset").await;
+    assert_eq!(reset[0]["reason"], "files_changed");
 }
 
 /// I9: a draft that is with a colleague, or came back with "needs work", is not ready.

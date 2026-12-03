@@ -23,7 +23,8 @@
 //!   slots never overwrite each other). Same capability and refusals as the full list.
 //! - `POST /api/projects/{id}/files/{fid}/reprocess {exr_view?}` (the upload capability of the
 //!   file's purpose: `version.upload`, `final.upload`, `brief.upload`; studio only): `202
-//!   {job_id}`; `409 file_processing` while a run of the file is queued or running.
+//!   {job_id}`; `409 file_processing` while a run of the file is queued or running; another view of an
+//!   EXR is `422 version_share_pending` while a share of it waits, and ends what QC said of it.
 //! - `GET /api/projects/{id}/files/unattached?purpose=review|final` (the purpose's upload
 //!   capability, studio only): the caller's own finished uploads no live version holds, to add
 //!   to a version with `PUT .../items/{sid} {file_id}`.

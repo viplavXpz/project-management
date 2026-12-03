@@ -89,13 +89,7 @@ async fn contact_names(
 }
 
 /// The outbox `data` of one reminder (what the wording needs, nothing studio-only).
-fn row_data(
-    w: &Waiting,
-    step: Step,
-    cal: &Calendar<'_>,
-    delivery_on: Option<NaiveDate>,
-    contact: Option<&str>,
-) -> Value {
+fn row_data(w: &Waiting, step: Step, cal: &Calendar<'_>, delivery_on: Option<NaiveDate>) -> Value {
     let due = effective_due(w.due, cal);
     json!({
         "event": "reminder",
@@ -106,10 +100,10 @@ fn row_data(
         // the words and the dates agree (NOTIFY-1, NOTIFY-11).
         "due_on": due,
         "since": w.since,
-        // The words name the delivery only when the client agreed to a date, and the contact
-        // the client may already see; late days are counted when the message is made.
+        // The words name the delivery only when the client agreed to a date; late days are counted
+        // when the message is made. Not the contact: no first name is stored, an erasure could not
+        // find it (`items_left` reads it when the message goes).
         "delivery_on": delivery_on,
-        "contact": contact,
         // Nobody at the client can finish it: all of them are told and the text says who must.
         "cannot_finish": w.nobody_can_finish,
         "milestone": w.milestone,
@@ -179,8 +173,6 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
         let missed = missed_days(&mut conn, studio, today, &cal).await?;
         let deliveries = agreed_deliveries(&mut conn, studio).await?;
         let waiting = client_waiting(&mut conn, studio, &cal, now).await?;
-        let projects: Vec<Uuid> = waiting.iter().map(|w| w.project.as_uuid()).collect();
-        let contacts = contact_names(&mut conn, &projects).await?;
         for w in waiting {
             // Nobody at the client can sign in to the project: nobody to remind.
             if w.to.is_empty() {
@@ -208,7 +200,6 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
                 step,
                 &cal,
                 deliveries.get(&w.project.as_uuid()).copied(),
-                contacts.get(&w.project.as_uuid()).map(String::as_str),
             ))
             .bind(now)
             .bind(format!("reminder:{}:{}", w.key(), step.as_str()))
@@ -317,7 +308,6 @@ pub fn load(
         .unwrap_or(false);
     let today = today_ist(row.at);
     let delivery_on = date(d, "delivery_on");
-    let contact = d.get("contact").and_then(Value::as_str).map(str::to_string);
     let facts = EventFacts::Reminder {
         project: label.clone(),
         what: what.clone(),
@@ -329,7 +319,7 @@ pub fn load(
         weekdays: studio_cal.weekdays.clone(),
         holidays: studio_cal.holidays.clone(),
         delivery_on,
-        contact: contact.clone(),
+        contact: None,
     };
     // The day's list of a person is built from these items (one message per person per day).
     // An item carries what the wording needs, so the message is worded when it is sent, from
@@ -350,7 +340,7 @@ pub fn load(
             local_today: today,
             cal: &cal,
             delivery_on,
-            contact: contact.as_deref(),
+            contact: None,
         },
     );
     let (title, when) = (text.title.clone(), text.when.clone());
@@ -373,7 +363,6 @@ pub fn load(
         "ask": ask,
         "nobody": nobody,
         "delivery_on": delivery_on,
-        "contact": contact,
         // The app path of this item, for the line of a list (SPEC-9).
         "target": target,
     });
@@ -566,7 +555,7 @@ pub fn compose_batch(
 }
 
 /// The items of a day's reminder message that still wait on the client (send-time relevance), each
-/// with its project's contact as it is now.
+/// with its project's contact as it is now. For the words that go out, never to be stored.
 pub async fn items_left(
     conn: &mut PgConnection,
     send: &SendRow,

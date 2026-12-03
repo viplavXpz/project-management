@@ -451,6 +451,8 @@ fn share_refused(code: &str, to_lead: bool) -> &'static str {
         "client_drafting" => {
             "The client is still writing on the version they have. Try again later, or ask the Lead."
         }
+        // Also what rollback.sh and restore.sh end it with.
+        "not_in_time" => "It was not sent in time. Share it again.",
         "qc_required" => "This project needs QC before sharing.",
         "project_archived" => "The project was archived.",
         "review_approved" => "The client approved this review in the meantime.",
@@ -1602,8 +1604,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
         } => (
             match qc_by {
                 Some(checker) => format!(
-                    "{by} shared {milestone}, Version {version} with {company}, QC passed by {}",
-                    checker.split_whitespace().next().unwrap_or(checker)
+                    "{by} shared {milestone}, Version {version} with {company}, QC passed by {checker}"
                 ),
                 None => format!(
                     "{by} shared {milestone}, Version {version} with {company}, without QC"
