@@ -45,6 +45,7 @@ function version(over: Partial<VersionStudio> = {}): VersionStudio {
 		created_by_me: false,
 		created_at: '2026-12-01T10:00:00Z',
 		may_share: false,
+		may_ask_qc: false,
 		items: [item('a')],
 		...over
 	};
