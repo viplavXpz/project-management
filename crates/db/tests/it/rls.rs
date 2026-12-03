@@ -1264,6 +1264,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "round_touched",
             // XSEC-4 (0038): internal to the erasure.
             "privacy_clip",
+            "privacy_hand_overs",
             "privacy_html",
             "privacy_projects_of",
             "privacy_rules",
