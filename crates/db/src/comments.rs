@@ -34,6 +34,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use crate::assignments::HANDED_OVER;
 use crate::audit::record;
 use crate::review_core::{allowing_review_write, file_facts, review_facts};
 use crate::versions::{Outcome, audit_entry, lock_media_project};
@@ -852,6 +853,7 @@ pub struct AuthorView {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommentStudioRow {
     pub id: CommentId,
+    pub project_id: ProjectId,
     pub number: Option<i32>,
     pub side: CommentSide,
     pub milestone_id: MilestoneId,
@@ -873,6 +875,9 @@ pub struct CommentStudioRow {
     /// When the current assignee was given the comment (the studio's poll position follows
     /// assignments without touching the comment, fix round A S-5).
     pub assigned_at: Option<DateTime<Utc>>,
+    /// Passed on to the assignee by a colleague. The API shows it to the assignee and to who holds
+    /// `comment.assign`.
+    pub handed_over: Option<crate::assignments::HandedOver>,
     pub addressed_in: Option<VersionId>,
     pub reopens: Option<CommentId>,
     pub not_changing_reason: Option<String>,
@@ -950,7 +955,7 @@ pub struct StudioFilter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Cursor(pub DateTime<Utc>, pub Uuid);
 
-const STUDIO_SELECT: &str = "select c.id, c.number, c.side, c.milestone_id, c.version_id, \
+const STUDIO_SELECT: &str = "select c.id, c.project_id, c.number, c.side, c.milestone_id, c.version_id, \
      v.number as version_number, v.client_number as version_client_number, c.version_item_id, \
      c.slot_id, s.name as slot_name, c.file_id, c.author_id, ua.side as author_side, \
      ua.display_name as author_name, c.logged_by, ul.side as logged_side, \
@@ -983,6 +988,7 @@ fn studio_from(row: &PgRow) -> Result<CommentStudioRow, sqlx::Error> {
     let logged_by: Option<Uuid> = row.try_get("logged_by")?;
     Ok(CommentStudioRow {
         id: CommentId(row.try_get("id")?),
+        project_id: ProjectId(row.try_get("project_id")?),
         number: row.try_get("number")?,
         side: CommentSide::parse(&side).ok_or_else(|| decode_err("side"))?,
         milestone_id: MilestoneId(row.try_get("milestone_id")?),
@@ -1017,6 +1023,7 @@ fn studio_from(row: &PgRow) -> Result<CommentStudioRow, sqlx::Error> {
         sent_at: row.try_get("sent_at")?,
         assignee: row.try_get::<Option<Uuid>, _>("assignee_id")?.map(UserId),
         assigned_at: row.try_get("assigned_at")?,
+        handed_over: crate::assignments::handed_over_from(row)?,
         addressed_in: row
             .try_get::<Option<Uuid>, _>("addressed_in_version_id")?
             .map(VersionId),
@@ -1047,7 +1054,7 @@ pub async fn list_studio(
     f: &StudioFilter,
 ) -> Result<Vec<CommentStudioRow>, sqlx::Error> {
     let rows = sqlx::query(&format!(
-        "{STUDIO_SELECT}{ANCHOR_SELECT}{STUDIO_FROM} \
+        "{STUDIO_SELECT}{HANDED_OVER}, {ANCHOR_SELECT}{STUDIO_FROM} \
          where c.project_id = $1 and c.deleted_at is null and c.status <> 'pending' \
            and ($2::uuid is null or c.milestone_id = $2) \
            and ($3::uuid is null or c.version_id = $3 or c.addressed_in_version_id = $3) \
@@ -1076,7 +1083,7 @@ pub async fn get_studio(
     id: CommentId,
 ) -> Result<Option<CommentStudioRow>, sqlx::Error> {
     let row = sqlx::query(&format!(
-        "{STUDIO_SELECT}{ANCHOR_SELECT}{STUDIO_FROM} \
+        "{STUDIO_SELECT}{HANDED_OVER}, {ANCHOR_SELECT}{STUDIO_FROM} \
          where c.id = $1 and c.project_id = $2 and c.deleted_at is null \
            and c.status <> 'pending'"
     ))

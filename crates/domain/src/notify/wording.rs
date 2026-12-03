@@ -212,6 +212,8 @@ pub enum EventFacts {
         item: String,
         /// The dates of assigned work ("Lighting is yours (2–5 Dec)"); none for a comment.
         span: Option<(NaiveDate, NaiveDate)>,
+        /// [`passed_on`] of each hand-over it came with; empty for work given by a Lead.
+        notes: Vec<String>,
     },
     DatesChanged {
         project: ProjectLabel,
@@ -696,6 +698,14 @@ pub fn defang_links(text: &str) -> String {
     }
     out.push_str(&defang(&word));
     out
+}
+
+/// What the new holder reads of a hand-over: "Arjun passed this on to you: “Out on Friday”".
+pub fn passed_on(by: &str, reason: Option<&str>) -> String {
+    match reason {
+        Some(r) => format!("{by} passed this on to you: “{}”", defang_links(r)),
+        None => format!("{by} passed this on to you."),
+    }
 }
 
 /// The `{decision}` phrase of a recorded history kind, from the history row's client-safe
@@ -1427,6 +1437,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             project,
             item,
             span,
+            notes,
         } => {
             let title = if batch_count > 1 {
                 format!("{}: {batch_count} changes are yours", project.name)
@@ -1442,7 +1453,8 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             };
             (
                 title,
-                String::new(),
+                notes.join("\n"),
+                // The template has no room for a reason: it is in the app and the email.
                 wa(
                     "xp_assigned",
                     vec![project.name.clone(), what],
@@ -1489,7 +1501,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             ),
             reason
                 .as_ref()
-                .map(|r| format!("“{r}”"))
+                .map(|r| format!("“{}”", defang_links(r)))
                 .unwrap_or_default(),
             None,
         ),
@@ -1758,6 +1770,7 @@ mod tests {
                 project: lumen(),
                 item: "Hero shot".into(),
                 span: Some((d(12, 2), d(12, 5))),
+                notes: vec![],
             },
             Side::Studio,
             "Arjun",
@@ -1769,6 +1782,7 @@ mod tests {
                 project: lumen(),
                 item: "Hero shot".into(),
                 span: Some((d(12, 2), d(12, 5))),
+                notes: vec![],
             },
             Side::Studio,
             "Arjun",

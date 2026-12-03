@@ -180,6 +180,9 @@ pub struct WorkFix {
     pub auto: bool,
     /// The caller may pass it on: they hold it and may work on or give out comments here.
     pub can_pass_on: bool,
+    /// Passed on by a colleague; `null` when a Lead gave it or it came by itself.
+    #[schema(required = true)]
+    pub handed_over: Option<crate::routes::comments::HandedOver>,
     /// The client people who disagree with it.
     pub disputed_by: Vec<String>,
     /// Files for it are in a draft that is not shared yet: not the artist's work to fix any more.
@@ -336,6 +339,10 @@ fn fix(
         auto: r.auto,
         can_pass_on: can(p, Cap::CommentAssign, Some(r.project_id))
             || can(p, Cap::CommentResolveOwn, Some(r.project_id)),
+        handed_over: r.handed_over.map(|h| {
+            let names = can(p, Cap::PeopleViewArtistNames, Some(r.project_id));
+            crate::routes::comments::HandedOver::new(h, names)
+        }),
         disputed_by: r.disputed_by,
         in_draft: r.in_draft.map(|number| WorkFixDraft {
             number,

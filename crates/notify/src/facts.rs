@@ -11,7 +11,9 @@ use chrono::NaiveDate;
 use domain::capability::Cap;
 use domain::ids::{HistoryEntryId, MilestoneId, ProjectId, UserId};
 use domain::notify::catalogue::EventKey;
-use domain::notify::wording::{EventFacts, ProjectLabel, RECORDABLE_KINDS, decision_phrase};
+use domain::notify::wording::{
+    EventFacts, ProjectLabel, RECORDABLE_KINDS, decision_phrase, passed_on,
+};
 use domain::on_behalf::Channel as Via;
 use domain::principal::Side;
 use domain::review::ReviewState;
@@ -270,7 +272,7 @@ fn comment_item(comment: Uuid, item: &str) -> Value {
 }
 
 /// The comments an outbox row names (`data.comments`).
-fn comments_of(row: &OutboxRow) -> Vec<Uuid> {
+pub(crate) fn comments_of(row: &OutboxRow) -> Vec<Uuid> {
     let named = row.data.get("comments").and_then(Value::as_array);
     named
         .into_iter()
@@ -533,6 +535,7 @@ pub async fn load(
                         project: label,
                         item,
                         span: None,
+                        notes: vec![],
                     },
                     vec![Who::User(UserId(assignee))],
                     links::my_work_item(comment),
@@ -573,9 +576,62 @@ pub async fn load(
                         project: label,
                         item: change_on(*number, milestone),
                         span: None,
+                        notes: vec![],
                     },
                     vec![Who::User(UserId(assignee))],
                     target,
+                )
+            })
+        }
+        // Comments passed on: one message for all that stand, with the reason.
+        EventKey::AssignedToYou if row.action == "comments.handed_over" => {
+            let (Some(label), Some(to), Some(by)) =
+                (label, uuid_at(&row.data, &["after", "assignee"]), row.actor)
+            else {
+                return Ok(None);
+            };
+            let mine: Vec<(Uuid, Option<i32>, String)> = sqlx::query_as(
+                "select c.id, c.number, m.name from app.comments c \
+                 join app.milestones m on m.id = c.milestone_id \
+                 join app.comment_assignments a on a.comment_id = c.id and a.assignee_id = $2 \
+                 where c.id = any($1) order by c.number, c.id",
+            )
+            .bind(crate::outbox::standing_comments(conn, row).await?)
+            .bind(to)
+            .fetch_all(&mut *conn)
+            .await?;
+            let Some((first, number, milestone)) = mine.first() else {
+                return Ok(None);
+            };
+            let by: String = sqlx::query_scalar("select display_name from app.users where id = $1")
+                .bind(by.as_uuid())
+                .fetch_one(&mut *conn)
+                .await?;
+            let note = passed_on(&by, str_at(&row.data, &["reason"]).as_deref());
+            Some(Loaded {
+                batch_items: mine
+                    .iter()
+                    .map(|(id, n, m)| {
+                        let mut item = comment_item(*id, &change_on(*n, m));
+                        // The audit entry's id: an erasure finds the reason by it.
+                        item["hand_over"] = json!(row.source_id);
+                        item["note"] = json!(note);
+                        item
+                    })
+                    .collect(),
+                ..base(
+                    EventFacts::AssignedToYou {
+                        project: label,
+                        item: change_on(*number, milestone),
+                        span: None,
+                        notes: vec![note],
+                    },
+                    vec![Who::User(UserId(to))],
+                    if mine.len() == 1 {
+                        links::my_work_item(*first)
+                    } else {
+                        "/my-work".into()
+                    },
                 )
             })
         }
@@ -644,6 +700,7 @@ pub async fn load(
                     project: label,
                     item: name,
                     span: Some((start, end)),
+                    notes: vec![],
                 }
             } else {
                 EventFacts::DatesChanged {
@@ -695,16 +752,17 @@ pub async fn load(
         // Comments passed on: one line for who gives out work, unless it was undone. The new holder
         // hears through `comment.assigned`.
         EventKey::HandedOver => {
-            let (Some(p), Some(label), Some(first)) = (project, label, row.subject_id) else {
+            let (Some(p), Some(label)) = (project, label) else {
                 return Ok(None);
             };
             let (Some(to), Some(by)) = (uuid_at(&row.data, &["after", "assignee"]), row.actor)
             else {
                 return Ok(None);
             };
-            if crate::outbox::handed_back(conn, row).await? {
+            let stand = crate::outbox::standing_comments(conn, row).await?;
+            let Some(first) = stand.first().copied() else {
                 return Ok(None);
-            }
+            };
             let names: Option<(String, Uuid, String, String)> = sqlx::query_as(
                 "select m.name, c.version_id, b.display_name, t.display_name \
                  from app.comments c join app.milestones m on m.id = c.milestone_id \
@@ -737,7 +795,7 @@ pub async fn load(
                     EventFacts::HandedOver {
                         project: label,
                         milestone,
-                        comments: u32::try_from(comments_of(row).len()).unwrap_or(u32::MAX),
+                        comments: u32::try_from(stand.len()).unwrap_or(u32::MAX),
                         by,
                         to: to_name,
                         reason: str_at(&row.data, &["reason"]),

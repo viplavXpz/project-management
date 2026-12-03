@@ -131,7 +131,7 @@ pub async fn assign(
                  values ($1, $2, $3, $4, $5, $6, false) \
                  on conflict (comment_id) do update set assignee_id = excluded.assignee_id, \
                  assigned_by = excluded.assigned_by, assigned_at = excluded.assigned_at, \
-                 auto = false, passed_from = null",
+                 auto = false, passed_from = null, handed_over_at = null, reason = null",
             )
             .bind(comment.as_uuid())
             .bind(locked.studio.as_uuid())
@@ -257,6 +257,30 @@ pub async fn clear_for_user(
     Ok(gone.len() as u64)
 }
 
+/// Passed on by a colleague, for who has the comment now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedOver {
+    /// Who passed it on.
+    pub name: String,
+    pub reason: Option<String>,
+}
+
+/// SQL: `handed_name` and `handed_reason` of the assignment `ca`; null unless the assignment that
+/// stands is a hand-over (migration 0048).
+pub(crate) const HANDED_OVER: &str = "\
+    case when ca.handed_over_at = ca.assigned_at \
+         then (select hu.display_name from app.users hu where hu.id = ca.assigned_by) end \
+         as handed_name, \
+    case when ca.handed_over_at = ca.assigned_at then ca.reason end as handed_reason";
+
+pub(crate) fn handed_over_from(
+    row: &sqlx::postgres::PgRow,
+) -> Result<Option<HandedOver>, sqlx::Error> {
+    let name: Option<String> = row.try_get("handed_name")?;
+    let reason = row.try_get("handed_reason")?;
+    Ok(name.map(|name| HandedOver { name, reason }))
+}
+
 /// How the client's feedback reached the studio when the studio logged it for them and
 /// recorded it (Plan 3B on-behalf): the channel key (`call`, `email`, ...) and the day.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,6 +321,8 @@ pub struct FixRow {
     /// The portal gave it by itself, and the holder made the file it is on. False when a person
     /// gave or passed it, and when it came to the milestone's only artist.
     pub auto: bool,
+    /// Passed on to the person by a colleague.
+    pub handed_over: Option<HandedOver>,
     /// Marked done: made, waiting for the next version.
     pub done: bool,
     /// The client people who disagree with it (empty: nobody).
@@ -312,9 +338,9 @@ pub struct FixRow {
 /// nothing, whatever the studio policy would let them read. A logged comment that is not
 /// recorded yet (status `logged`) is never listed (Plan 4 D38).
 pub async fn fixes_for(conn: &mut PgConnection, user: UserId) -> Result<Vec<FixRow>, sqlx::Error> {
-    let rows = sqlx::query(
-        "select c.id, c.project_id, p.name, m.name, c.version_id, c.version_item_id, c.file_id,                 c.number, c.status, c.body, c.frame_index, c.anchor_kind = 'pin',                 exists (select 1 from app.comment_snapshots cs where cs.comment_id = c.id),                 coalesce(v.feedback_due_on, m.planned_end),                 (v.feedback_due_on is null and m.dates_placeholder),                 case when c.logged_by is not null then ob.via end,                 case when c.logged_by is not null then ob.agreed_on end,                 ca.assigned_at, p.code, (ca.auto and ca.assignee_id = (select f.uploaded_by from app.files f where f.id = c.file_id)) as auto, exists (select 1 from app.comment_done d where d.comment_id = c.id) as done, app.disputed_by(c.id) as disputed_by,                 (select max(dv.number) from app.comment_addresses da                    join app.versions dv on dv.id = da.version_id                  where da.comment_id = c.id and dv.deleted_at is null                    and dv.visibility <> 'shared' and dv.released_at is null) as in_draft,                 (select k.display_name from app.project_contact(p.id) k limit 1) as draft_with          from app.comment_assignments ca          join app.comments c on c.id = ca.comment_id          join app.projects p on p.id = c.project_id          join app.milestones m on m.id = c.milestone_id          join app.versions v on v.id = c.version_id          left join app.rounds r on r.id = c.round_id          left join app.on_behalf_records ob on ob.id = r.on_behalf_id          where ca.assignee_id = $1 and $1 = app.current_user_id()            and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened')            and p.archived_at is null          order by ca.assigned_at, c.id",
-    )
+    let rows = sqlx::query(&format!(
+        "select c.id, c.project_id, p.name, m.name, c.version_id, c.version_item_id, c.file_id,                 c.number, c.status, c.body, c.frame_index, c.anchor_kind = 'pin',                 exists (select 1 from app.comment_snapshots cs where cs.comment_id = c.id),                 coalesce(v.feedback_due_on, m.planned_end),                 (v.feedback_due_on is null and m.dates_placeholder),                 case when c.logged_by is not null then ob.via end,                 case when c.logged_by is not null then ob.agreed_on end,                 ca.assigned_at, p.code, exists (select 1 from app.comment_done d where d.comment_id = c.id) as done, app.disputed_by(c.id) as disputed_by, (ca.auto and ca.assignee_id = (select f.uploaded_by from app.files f where f.id = c.file_id)) as auto,                 (select max(dv.number) from app.comment_addresses da                    join app.versions dv on dv.id = da.version_id                  where da.comment_id = c.id and dv.deleted_at is null                    and dv.visibility <> 'shared' and dv.released_at is null) as in_draft,                 (select k.display_name from app.project_contact(p.id) k limit 1) as draft_with, {HANDED_OVER}          from app.comment_assignments ca          join app.comments c on c.id = ca.comment_id          join app.projects p on p.id = c.project_id          join app.milestones m on m.id = c.milestone_id          join app.versions v on v.id = c.version_id          left join app.rounds r on r.id = c.round_id          left join app.on_behalf_records ob on ob.id = r.on_behalf_id          where ca.assignee_id = $1 and $1 = app.current_user_id()            and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened')            and p.archived_at is null          order by ca.assigned_at, c.id",
+    ))
     .bind(user.as_uuid())
     .fetch_all(conn)
     .await?;
@@ -349,6 +375,7 @@ pub async fn fixes_for(conn: &mut PgConnection, user: UserId) -> Result<Vec<FixR
                 .map(|(via, agreed_on)| FixRecorded { via, agreed_on }),
             assigned_at: r.try_get(17)?,
             auto: r.try_get("auto")?,
+            handed_over: handed_over_from(r)?,
             done: r.try_get("done")?,
             disputed_by: r.try_get("disputed_by")?,
             in_draft: r.try_get("in_draft")?,
