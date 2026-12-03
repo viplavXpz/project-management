@@ -257,6 +257,7 @@ fn recount(send: &SendRow, left: &[Value]) -> Value {
             project: label,
             item,
             span,
+            notes: fanout::notes_of(left),
         },
         Side::Studio,
         &first,

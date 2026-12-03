@@ -471,6 +471,17 @@ pub(crate) async fn insert_send(
     .await
 }
 
+/// What colleagues said when they passed on the work of a batch, each once.
+pub fn notes_of(items: &[Value]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for note in items.iter().filter_map(|i| i.get("note")?.as_str()) {
+        if !out.iter().any(|n| n == note) {
+            out.push(note.to_string());
+        }
+    }
+    out
+}
+
 /// The payload of a batch holding `items` (`count` of them) for one recipient: the counted
 /// form of the event, or for reminders the day's list (one message per person per day).
 #[allow(clippy::too_many_arguments)]
@@ -504,8 +515,12 @@ fn batch_payload(
             if one_project { project_json } else { None },
         );
     }
+    let mut facts = loaded.facts.clone();
+    if let EventFacts::AssignedToYou { notes, .. } = &mut facts {
+        *notes = notes_of(items);
+    }
     let composed = compose(
-        &loaded.facts,
+        &facts,
         side,
         first_name,
         u32::try_from(count).unwrap_or(u32::MAX),

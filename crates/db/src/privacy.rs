@@ -63,6 +63,7 @@ pub static SECTIONS: &[SectionFn] = &[
     comments_authored,
     plan_questions_asked,
     decisions_in_portal,
+    hand_over_reasons,
     notes_mentioning,
     audit_as_actor,
     downloads,
@@ -294,6 +295,32 @@ fn decisions_in_portal(
             })
             .collect::<Result<Vec<_>, sqlx::Error>>()?;
         Ok(("decisions_in_portal", rows_to_array(out)))
+    })
+}
+
+/// Why they passed comments on to a colleague: what they wrote, and when.
+fn hand_over_reasons(c: &mut PgConnection, user: UserId) -> ConnFuture<'_, (&'static str, Value)> {
+    Box::pin(async move {
+        let rows = sqlx::query(
+            "select p.code, a.at, a.data ->> 'reason' as reason from app.audit_events a \
+             join app.projects p on p.id = a.project_id \
+             where a.actor_user_id = $1 and a.action = 'comments.handed_over' \
+               and a.data ->> 'reason' is not null order by a.at, a.id",
+        )
+        .bind(user.as_uuid())
+        .fetch_all(&mut *c)
+        .await?;
+        let out = rows
+            .iter()
+            .map(|r| {
+                Ok(json!({
+                    "project_code": r.try_get::<String, _>("code")?,
+                    "at": iso(r.try_get("at")?),
+                    "text": r.try_get::<String, _>("reason")?,
+                }))
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        Ok(("hand_over_reasons", rows_to_array(out)))
     })
 }
 
@@ -550,6 +577,8 @@ pub async fn erase(
     now: DateTime<Utc>,
 ) -> Result<EraseOutcome, sqlx::Error> {
     crate::roles::lock_admin_set(conn).await?;
+    // Projects before the person's row, like every other writer.
+    crate::users::lock_projects_of(conn, input.user).await?;
     let row = sqlx::query(
         "select display_name, email::text as email, phone, erased_at from app.users where id = $1 for update",
     )

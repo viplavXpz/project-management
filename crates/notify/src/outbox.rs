@@ -159,37 +159,52 @@ pub async fn undone(
         .is_some_and(|i| !stands[i]))
 }
 
-/// Whether the hand-over of `row` was undone, or undoes one, within [`undo::HOLD_SECS`]: the same
-/// comments went there and back. Then the Lead hears of neither.
-pub async fn handed_back(conn: &mut PgConnection, row: &OutboxRow) -> Result<bool, sqlx::Error> {
-    let rows: Vec<(Uuid, DateTime<Utc>, bool)> = sqlx::query_as(
-        "select id, at, data #>> '{after,assignee}' = $5 from app.notify_outbox \
-         where subject_id = $1 and studio_id = $2 and source = 'audit' \
-           and action = 'comments.handed_over' and at >= $3 and at <= $4 \
-           and data -> 'comments' = $6 \
-           and (data #>> '{after,assignee}' = $5 or data #> '{before,assignees}' ? $5) \
-         order by at, created_at, id",
+/// The comments of a hand-over (`comments.handed_over`) that are still news: each judged by its
+/// own `comment.assigned` rows, so a part that went there and back within [`undo::HOLD_SECS`] is
+/// left out of both messages.
+pub async fn standing_comments(
+    conn: &mut PgConnection,
+    row: &OutboxRow,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let to = row
+        .data
+        .pointer("/after/assignee")
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok());
+    let Some(to) = to.map(UserId) else {
+        return Ok(vec![]);
+    };
+    let comments = crate::facts::comments_of(row);
+    let rows: Vec<(Uuid, Uuid, String, Value, DateTime<Utc>)> = sqlx::query_as(
+        "select id, subject_id, action, data, at from app.notify_outbox \
+         where subject_id = any($1) and studio_id = $2 and source = 'audit' \
+           and action = 'comment.assigned' and at >= $3 and at <= $4 order by at, created_at, id",
     )
-    .bind(row.subject_id)
+    .bind(&comments)
     .bind(row.studio.as_uuid())
     .bind(row.at - Duration::minutes(undo::LOOK_BACK_MINUTES))
     .bind(row.at + Duration::seconds(undo::HOLD_SECS))
-    .bind(row.data.pointer("/after/assignee").and_then(Value::as_str))
-    .bind(row.data.get("comments"))
     .fetch_all(conn)
     .await?;
-    let steps: Vec<undo::Step> = rows
-        .iter()
-        .map(|(_, at, given)| undo::Step {
-            at: *at,
-            given: *given,
-        })
-        .collect();
-    let stands = undo::standing(&steps);
-    Ok(rows
-        .iter()
-        .position(|(id, ..)| *id == row.id)
-        .is_some_and(|i| !stands[i]))
+    let mut out = Vec::with_capacity(comments.len());
+    for comment in comments {
+        let mut steps = Vec::new();
+        // The last time it was given to `to` before this row, which is written after it.
+        let mut own = None;
+        for (id, _, action, data, at) in rows.iter().filter(|r| r.1 == comment) {
+            if let Some(given) = step_for(action, data, to) {
+                if given && *id < row.id {
+                    own = Some(steps.len());
+                }
+                steps.push(undo::Step { at: *at, given });
+            }
+        }
+        let stands = undo::standing(&steps);
+        if own.is_none_or(|i| stands[i]) {
+            out.push(comment);
+        }
+    }
+    Ok(out)
 }
 
 /// Claim up to `limit` rows: pending ones and leased ones whose lease expired, oldest first.

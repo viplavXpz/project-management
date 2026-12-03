@@ -495,6 +495,8 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
                     vec![E::DateChangeAnswered]
                 }
             }
+            // Passed on: `comments.handed_over` says it, once for all of them.
+            "comment.assigned" if data.get("passed_on") == Some(&Value::Bool(true)) => vec![],
             "comment.assigned" => {
                 let to = data.get("after").and_then(|a| a.get("assignee"));
                 let from = data.get("before").and_then(|b| b.get("assignee"));
@@ -505,7 +507,7 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
                     vec![]
                 }
             }
-            "comments.handed_over" => vec![E::HandedOver],
+            "comments.handed_over" => vec![E::AssignedToYou, E::HandedOver],
             "milestone.assigned" => {
                 let to = data.get("to");
                 let from = data.get("from");

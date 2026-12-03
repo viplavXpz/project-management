@@ -137,7 +137,7 @@ async fn board(
         Ok::<_, ApiError>(FeedbackBoard {
             comments: rows
                 .into_iter()
-                .map(|r| studio_view(r, &names, p.user_id))
+                .map(|r| studio_view(r, &names, &p))
                 .collect(),
             rounds: rounds
                 .into_iter()
