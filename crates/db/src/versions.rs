@@ -464,12 +464,12 @@ pub async fn standing(
     ids: &[Uuid],
     person: UserId,
 ) -> Result<HashMap<Uuid, Standing>, sqlx::Error> {
-    let rows: Vec<StandingRaw> = sqlx::query_as(
+    let rows: Vec<StandingRaw> = sqlx::query_as(&format!(
         "select v.id, v.kind, m.kind, v.ever_shared, v.visibility = 'shared', v.released_at is not null, \
                 v.ever_released, v.withdrawn_at is not null, v.deleted_at is not null, p.archived_at is not null, \
                 (select count(*) from app.version_items vi where vi.version_id = v.id), \
                 (select count(*) from app.version_items vi join app.files f on f.id = vi.file_id \
-                 where vi.version_id = v.id and f.status = 'ready'), \
+                 where vi.version_id = v.id and f.status = 'ready' and not {being_remade}), \
                 m.status = 'done', \
                 v.created_by = $2 \
                 or exists (select 1 from app.version_items vi join app.files f on f.id = vi.file_id \
@@ -478,7 +478,8 @@ pub async fn standing(
          join app.milestones m on m.id = v.milestone_id \
          join app.projects p on p.id = v.project_id \
          where v.id = any($1)",
-    )
+        being_remade = crate::files::BEING_REMADE,
+    ))
     .bind(ids)
     .bind(person.as_uuid())
     .fetch_all(conn)

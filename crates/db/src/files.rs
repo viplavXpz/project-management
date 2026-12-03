@@ -93,6 +93,26 @@ pub(crate) const FILE_COLS: &str = "f.id as f_id, f.purpose as f_purpose, \
          where j2.idempotency_key like 'process:' || f.id::text || ':%' \
            and j2.status in ('queued', 'running'))) as f_reprocessing";
 
+/// Whether the file `f` is being made again: a run of its review pipeline waits or runs. It stays
+/// `ready` and shows the old picture until the new one is there, so QC and sharing count it as not
+/// ready. Only runs that replace what people see: not a poster or a comment's still (they add
+/// something), nor the check of a final's master. One that ended, whatever way, does not count. The
+/// active jobs are few and found by `jobs_claim_idx`, however many finished ones are kept.
+pub(crate) const BEING_REMADE: &str = "exists (select 1 from app.jobs rj      where rj.status in ('queued', 'running')        and rj.kind in ('process_video', 'process_image', 'process_model')        and rj.idempotency_key like 'process:' || f.id::text || ':%')";
+
+/// Whether a file of `version` is being made again ([`BEING_REMADE`]).
+pub(crate) async fn being_remade(
+    conn: &mut PgConnection,
+    version: VersionId,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "select exists (select 1 from app.version_items vi join app.files f on f.id = vi.file_id                         where vi.version_id = $1 and f.status = 'ready' and {BEING_REMADE})"
+    ))
+    .bind(version.as_uuid())
+    .fetch_one(conn)
+    .await
+}
+
 /// Client columns of `app.files f` (a strict subset of [`FILE_COLS`]).
 pub(crate) const FILE_CLIENT_COLS: &str = "f.id as f_id, f.media_kind as f_media_kind, \
      f.width as f_width, f.height as f_height, f.fps_num as f_fps_num, f.fps_den as f_fps_den, \

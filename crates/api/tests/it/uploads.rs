@@ -735,6 +735,11 @@ async fn all_files_ready(w: &World) {
     .execute(&w.h.db.admin)
     .await
     .unwrap();
+    // As the worker leaves it: its run ended with the file.
+    sqlx::query("update app.jobs set status = 'succeeded' where status = 'queued'")
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
 }
 
 async fn version(w: &World, vid: &str) -> Value {

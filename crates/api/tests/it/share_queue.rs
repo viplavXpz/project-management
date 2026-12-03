@@ -1591,3 +1591,117 @@ async fn who_may_share_reads_why_not(pool: PgPool) {
     assert_eq!(v["may_share"], false);
     assert!(v.get("share_blocked").is_none());
 }
+
+/// Re-review I-2: while a file is made again it still says ready, and shows the old picture. Until
+/// the new one is there nobody is asked about it, nobody answers for it, and the client gets
+/// neither; a run that ended, whatever way, holds nothing up.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_file_that_is_made_again_is_not_ready(pool: PgPool) {
+    let t = s(pool).await;
+    let file: Uuid = t
+        .one(&format!(
+            "select file_id from app.version_items where version_id = '{}' limit 1",
+            t.v
+        ))
+        .await;
+    t.sql(
+        "update app.files set source_format = 'exr', media_kind = 'image' where id = $1",
+        file,
+    )
+    .await;
+    let again = async |view: &str| {
+        let uri = format!("/api/projects/{}/files/{file}/reprocess", t.w.p1);
+        let body = Some(json!({ "exr_view": view }));
+        let got = t.call(Method::POST, &uri, &t.w.artist_s, body).await;
+        assert_eq!(got.0, StatusCode::ACCEPTED, "{}", got.1);
+    };
+    let jobs = async |status: &str| {
+        sqlx::query(
+            "update app.jobs set status = $1,              lease_token = case when $1 = 'running' then gen_random_uuid() end,              lease_expires_at = case when $1 = 'running' then now() end              where status in ('queued', 'running')",
+        )
+        .bind(status)
+        .execute(&t.w.h.db.admin)
+        .await
+        .unwrap();
+    };
+    let blocked = async || {
+        let (_, v) = t.call(Method::GET, &t.uri(""), &t.w.artist_s, None).await;
+        let uri = t.uri("/share-check");
+        let (_, check) = t.call(Method::GET, &uri, &t.w.artist_s, None).await;
+        assert_eq!(v["share_blocked"], check["share_blocked"]);
+        v["share_blocked"].clone()
+    };
+    let (omar, omar_s) = t.staff("Omar", true).await;
+    let ask = async || {
+        let body = Some(json!({ "checker": omar }));
+        t.call(Method::POST, &t.uri("/qc"), &t.w.artist_s, body)
+            .await
+    };
+
+    // Another view, and at once the share and the question.
+    again("aces_sdr").await;
+    for status in ["queued", "running"] {
+        jobs(status).await;
+        assert_eq!(blocked().await, "files_not_ready", "{status}");
+        assert_eq!(t.press(&t.w.artist_s).await, refused("files_not_ready"));
+        assert_eq!(ask().await, refused("files_not_ready"));
+    }
+    // Given up: the picture that is there is the one everybody sees.
+    jobs("dead").await;
+    assert_eq!(blocked().await, Value::Null);
+    let (status, q) = ask().await;
+    assert_eq!(status, StatusCode::CREATED, "{q}");
+
+    // Made again while the checker looks, with the same view: the request stays, the answer waits.
+    again("aces_sdr").await;
+    let uri = t.uri(&format!("/qc/{}/answer", q["id"].as_str().unwrap()));
+    let pass = async || {
+        let body = Some(json!({ "passed": true }));
+        t.call(Method::POST, &uri, &omar_s, body).await
+    };
+    assert_eq!(pass().await, refused("files_not_ready"));
+    jobs("failed").await;
+    assert_eq!(pass().await.0, StatusCode::OK);
+
+    // What only adds something (a poster, a still for a comment) holds nothing up.
+    sqlx::query(
+        "insert into app.jobs (studio_id, kind, payload, idempotency_key, run_after, max_attempts)          select studio_id, 'render_model_poster', jsonb_build_object('file_id', id),                 'poster:' || id || ':1', now(), 3 from app.files where id = $1",
+    )
+    .bind(file)
+    .execute(&t.w.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(blocked().await, Value::Null);
+
+    // Made again while the share waits: the runner waits for it, up to its hour.
+    t.pressed(&t.w.artist_s).await;
+    again("aces_sdr").await;
+    for minutes in [6, 30, 65] {
+        t.w.h.clock.set(t0() + Duration::minutes(minutes));
+        assert_eq!(t.run().await, [Ran::Nothing], "{minutes}");
+        assert_eq!(t.pending().await, 1);
+        assert_eq!(t.visibility(t.v).await, "internal");
+    }
+    jobs("succeeded").await;
+    assert_eq!(t.run().await, [Ran::Shared(2)]);
+}
+
+/// The same past the hour: said like any share that was not sent in time.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_share_does_not_wait_for_a_file_forever(pool: PgPool) {
+    let t = s(pool).await;
+    t.pressed(&t.w.artist_s).await;
+    let file: Uuid = t
+        .one(&format!(
+            "select file_id from app.version_items where version_id = '{}' limit 1",
+            t.v
+        ))
+        .await;
+    let uri = format!("/api/projects/{}/files/{file}/reprocess", t.w.p1);
+    let got = t.call(Method::POST, &uri, &t.w.artist_s, None).await;
+    assert_eq!(got.0, StatusCode::ACCEPTED, "{}", got.1);
+    t.w.h.clock.set(t0() + Duration::minutes(6));
+    assert_eq!(t.run().await, [Ran::Nothing]);
+    t.w.h.clock.set(t0() + Duration::minutes(66));
+    assert_eq!(t.run().await, [Ran::Refused("not_in_time".into())]);
+}

@@ -7,6 +7,7 @@
 #   FAKE_FAIL        a substring: a call whose recorded text contains it exits 1
 #   FAKE_UNHEALTHY   a service name that never becomes healthy
 #   FAKE_NO_POSTGRES set: `ps -q postgres` prints nothing until an `up -d postgres` was recorded
+#   FAKE_NO_START    set: `docker start` fails
 #   FAKE_ANSWERS     a file of `substring<TAB>output` lines: a call containing the substring prints
 #                    the output (printf %b, so \n works). When several lines share a substring the
 #                    Nth call that matches gets the Nth line (the last line repeats): a sequence.
@@ -34,6 +35,8 @@ if [[ -n "${FAKE_FAIL:-}" && "$call" == *"$FAKE_FAIL"* ]]; then
 	exit 1
 fi
 
+if [[ -n "${FAKE_NO_START:-}" && "$call" == "docker start "* ]]; then exit 1; fi
+
 if [[ -n "${FAKE_ANSWERS:-}" && -s "${FAKE_ANSWERS}" ]]; then
 	pattern=""
 	outputs=()
@@ -53,6 +56,14 @@ fi
 
 [[ "$kind" == compose ]] || exit 0
 case "${1:-}" in
+start)
+	# As Compose does: `start` wants the containers of what the service depends on too, and nothing in
+	# these scripts leaves a migrate container behind (`run --rm`, `up --no-deps`).
+	if ! grep -qE '^up [^[]*migrate' "$log"; then
+		echo 'service "migrate" has no container to start' >&2
+		exit 1
+	fi
+	;;
 config)
 	if [[ " $* " == *" --services "* ]]; then
 		printf '%s\n' postgres migrate api web worker-video worker-general render notifier watchdog caddy

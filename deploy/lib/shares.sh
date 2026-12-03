@@ -5,8 +5,9 @@
 
 # End every share that still waits for its 5 minutes (app.pending_shares, 0050) and print the
 # versions: an older release has no runner for them, and a restored one may be days old; a client
-# must never get it by surprise. Whoever pressed is told "It was not sent in time" and shares it
-# again. Nothing on a database from before 0050. Fails when the database does not answer.
+# must never get it by surprise. A notifier that knows `version.share_failed` (0050) tells whoever
+# pressed "It was not sent in time"; after a rollback to a release from before it nobody is told, and
+# the printed list is the only word of it. Nothing on a database from before 0050. Fails when the database does not answer.
 end_waiting_shares() {
 	local has ended
 	has="$("${compose[@]}" exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA \
