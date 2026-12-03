@@ -407,7 +407,8 @@ pub enum Ran {
     Shared(i32),
     /// Refused now; the row is gone, the history and the sharer know the code.
     Refused(String),
-    /// Undone, or somebody else has the project or the row at this moment.
+    /// Undone, or somebody else has the project or the row at this moment, or a file is being made
+    /// again: the next run asks again.
     Nothing,
 }
 
@@ -452,12 +453,18 @@ pub async fn carry_out(
     // Everything of the attempt is taken back when it is refused.
     let mut attempt = tx.begin().await?;
     let code = match share_claimed(&mut attempt, &claimed, now).await {
-        Ok(Ok(number)) => {
+        Ok(Step::Shared(number)) => {
             attempt.commit().await?;
             tx.commit().await?;
             return Ok(Ran::Shared(number));
         }
-        Ok(Err(code)) => code.to_string(),
+        // The row stays as it was, until the new picture is there or the hour is over.
+        Ok(Step::Wait) => {
+            attempt.rollback().await?;
+            tx.rollback().await?;
+            return Ok(Ran::Nothing);
+        }
+        Ok(Step::Refused(code)) => code.to_string(),
         // A rule of the database itself says no, now and next time.
         Err(e) if refused_by_database(&e) => {
             tracing::warn!(version = %version, "the database refused a waiting share: {e}");
@@ -510,14 +517,21 @@ fn refused_by_database(e: &sqlx::Error) -> bool {
         .is_some_and(|c| c == "P0001" || c == "42501" || c.starts_with("22") || c.starts_with("23"))
 }
 
+/// What one attempt came to.
+enum Step {
+    Shared(i32),
+    Refused(&'static str),
+    Wait,
+}
+
 /// The end of the 5 minutes, as the person who pressed.
 async fn share_claimed(
     conn: &mut PgConnection,
     c: &Claimed,
     now: DateTime<Utc>,
-) -> Result<Result<i32, &'static str>, sqlx::Error> {
+) -> Result<Step, sqlx::Error> {
     if now - c.due_at > Duration::minutes(MAX_OVERDUE_MINUTES) {
-        return Ok(Err("not_in_time"));
+        return Ok(Step::Refused("not_in_time"));
     }
     let (project, version) = (ProjectId(c.project_id), VersionId(c.version_id));
     let may: bool =
@@ -529,13 +543,16 @@ async fn share_claimed(
             .fetch_one(&mut *conn)
             .await?;
     if !may {
-        return Ok(Err("not_allowed"));
+        return Ok(Step::Refused("not_allowed"));
     }
     // What only `version.share` may decide still needs it now.
     // QC is asked before anything is written: the share itself ends an open request (0049).
     let lead = holds_version_share(conn, project).await?;
     if qc_missing(conn, project, version).await? && !(lead && c.reason.is_some()) {
-        return Ok(Err("qc_required"));
+        return Ok(Step::Refused("qc_required"));
+    }
+    if crate::files::being_remade(conn, version).await? {
+        return Ok(Step::Wait);
     }
     // First: the version does not change while its share waits (`app.guard_share_pending`).
     sqlx::query("delete from app.pending_shares where version_id = $1")
@@ -545,9 +562,9 @@ async fn share_claimed(
     let discard = c.discard_drafts && lead;
     Ok(
         match share_with(conn, project, version, discard, UserId(c.asked_by), now).await? {
-            Outcome::Done(number) => Ok(number),
-            Outcome::Refused(code) => Err(code),
-            Outcome::NotFound => Err("not_allowed"),
+            Outcome::Done(number) => Step::Shared(number),
+            Outcome::Refused(code) => Step::Refused(code),
+            Outcome::NotFound => Step::Refused("not_allowed"),
         },
     )
 }

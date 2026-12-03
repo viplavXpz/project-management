@@ -769,7 +769,16 @@ case_notifier_first() {
 	# A failed migration: the old one runs again.
 	d="$(new_dir)"
 	FAKE_FAIL="run --rm --no-deps migrate" run_in "$d" release.sh abc123
-	grep -q "^start notifier" <<<"$log" || { fail $name "not started again after a failed migration: $log"; return; }
+	((status != 0)) || { fail $name "a failed migration was no failure"; return; }
+	if grep -q "has no container to start" <<<"$out"; then fail $name "compose start cannot work here: $out"; return; fi
+	stop="$(line_of 'stop notifier')"
+	up="$(line_of 'docker start fakecontainerid')"
+	((stop > 0 && up > stop)) || { fail $name "not started again after a failed migration: $log"; return; }
+	if grep -q "did not start again" <<<"$out"; then fail $name "a hint although it started: $out"; return; fi
+	# It does not start: the hint is a command that works as typed.
+	d="$(new_dir)"
+	FAKE_NO_START=1 FAKE_FAIL="run --rm --no-deps migrate" run_in "$d" release.sh abc123
+	grep -qF "docker start fakecontainerid" <<<"$out" || { fail $name "no hint that works: $out"; return; }
 	pass $name
 }
 

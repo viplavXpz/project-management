@@ -479,7 +479,7 @@ async fn close(
 }
 
 /// The checker's answer. Refusals: `project_archived`, `qc_changed` (the files changed, it was
-/// taken back, or answered the other way) and `comment_needed` ("needs work" without a studio
+/// taken back, or answered the other way), `files_not_ready` (one is being made again) and `comment_needed` ("needs work" without a studio
 /// comment of theirs on the version since they were asked). The same answer again changes nothing.
 /// `NotFound` for everybody but the checker.
 pub async fn answer(
@@ -514,6 +514,10 @@ pub async fn answer(
     }
     if q.state != QcState::Asked {
         return Ok(Outcome::Refused("qc_changed"));
+    }
+    // The checker looks at the old picture: the answer would be about another one.
+    if crate::files::being_remade(conn, version).await? {
+        return Ok(Outcome::Refused("files_not_ready"));
     }
     if !pass {
         let said: bool = sqlx::query_scalar(

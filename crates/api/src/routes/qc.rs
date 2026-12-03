@@ -6,7 +6,7 @@
 //!   files_not_ready | qc_open | own_work | not_available | look_at_too_long`.
 //! - `POST .../qc/{qid}/answer {passed}`: the checker alone. `422 comment_needed` ("needs work" wants
 //!   a studio comment of theirs on the version since they were asked) `| qc_changed |
-//!   project_archived`. The same answer again changes nothing.
+//!   project_archived | files_not_ready` (a file is being made again). The same answer again changes nothing.
 //! - `POST .../qc/{qid}/withdraw`: whoever may ask. `422 qc_changed | project_archived`.
 //!
 //! Who can be asked: `GET /api/projects/{id}/colleagues?for=qc&version=`. The version itself says
