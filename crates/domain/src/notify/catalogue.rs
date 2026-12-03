@@ -491,7 +491,9 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
             }
             "comment.assigned" => {
                 let to = data.get("after").and_then(|a| a.get("assignee"));
-                if to.is_some_and(is_set) {
+                let from = data.get("before").and_then(|b| b.get("assignee"));
+                // A Lead who confirms what the portal gave by itself tells nobody again.
+                if to.is_some_and(is_set) && to != from {
                     vec![E::AssignedToYou]
                 } else {
                     vec![]

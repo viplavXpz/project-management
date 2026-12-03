@@ -296,7 +296,8 @@ pub fn load(
         target,
         dedupe_by_subject: false,
         inbox: false,
-        batch_item: Some(item),
+        batch_items: vec![item],
+        in_app_only: vec![],
     })
 }
 

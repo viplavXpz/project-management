@@ -1,8 +1,8 @@
 //! Comment assignments and the My work feed (Plan 4 Slice E; D27).
 //!
 //! One current assignee per comment (`app.comment_assignments`); the history is the studio
-//! audit (`comment.assigned` with before/after, `comment.unassigned` when a person leaves the
-//! project). Studio context only. Writes run under the project lock (`lock_media_project`,
+//! audit (`comment.assigned` with before/after, `comment.auto_assigned` when the portal gave it by
+//! itself (`rounds::auto_assign`), `comment.unassigned` when a person leaves the project). Studio context only. Writes run under the project lock (`lock_media_project`,
 //! Concurrency rule 1) so an assignment never interleaves with a send or a status action.
 //! Work waits while a comment's extra-round request is pending (D6): no assignment then.
 
@@ -112,22 +112,26 @@ pub async fn assign(
             return Ok(Outcome::Refused("not_on_project"));
         }
     }
-    let before: Option<Uuid> =
-        sqlx::query_scalar("select assignee_id from app.comment_assignments where comment_id = $1")
-            .bind(comment.as_uuid())
-            .fetch_optional(&mut *conn)
-            .await?;
-    if before == assignee.map(|a| a.as_uuid()) {
+    let held: Option<(Uuid, bool)> = sqlx::query_as(
+        "select assignee_id, auto from app.comment_assignments where comment_id = $1",
+    )
+    .bind(comment.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let before = held.map(|(id, _)| id);
+    // Saying yes to what the portal gave by itself makes it a person's choice (D6).
+    if before == assignee.map(|a| a.as_uuid()) && !held.is_some_and(|(_, auto)| auto) {
         return Ok(Outcome::Done(()));
     }
     match assignee {
         Some(a) => {
             sqlx::query(
                 "insert into app.comment_assignments \
-                 (comment_id, studio_id, project_id, assignee_id, assigned_by, assigned_at) \
-                 values ($1, $2, $3, $4, $5, $6) \
+                 (comment_id, studio_id, project_id, assignee_id, assigned_by, assigned_at, auto) \
+                 values ($1, $2, $3, $4, $5, $6, false) \
                  on conflict (comment_id) do update set assignee_id = excluded.assignee_id, \
-                 assigned_by = excluded.assigned_by, assigned_at = excluded.assigned_at",
+                 assigned_by = excluded.assigned_by, assigned_at = excluded.assigned_at, \
+                 auto = false",
             )
             .bind(comment.as_uuid())
             .bind(locked.studio.as_uuid())

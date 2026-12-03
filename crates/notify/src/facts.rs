@@ -38,9 +38,12 @@ pub struct Loaded {
     /// Announced once per (outbox action, subject), whatever the number of rows: a version
     /// shared again, a round's audit written twice.
     pub dedupe_by_subject: bool,
-    /// A batched event's item (`batch_items`): `{key, kind, id, item}`. `key` names the thing
-    /// (`{kind}:{id}`), so the same task or comment twice in one batch counts once (C-12).
-    pub batch_item: Option<Value>,
+    /// A batched event's items: `{key, kind, id, item}`. `key` names the thing (`{kind}:{id}`), so
+    /// the same task or comment twice in one batch counts once (C-12). One, but for a round that
+    /// assigned itself: all the person got of it, said once.
+    pub batch_items: Vec<Value>,
+    /// People who hear it in the app only, whatever the event's channels: nothing to do for them.
+    pub in_app_only: Vec<UserId>,
     /// S3, `WhatsAppReply` with no project contact: the in-app notice goes to `who`, and the
     /// one email goes to the studio inbox (`NOTIFY_REPLY_TO`), not to each person.
     pub inbox: bool,
@@ -248,6 +251,74 @@ fn late_sentence(expected: NaiveDate, arrived: NaiveDate, note: &str) -> (i64, S
     (days, s)
 }
 
+/// "change #4 on Lighting".
+fn change_on(number: Option<i32>, milestone: &str) -> String {
+    match number {
+        Some(n) => format!("change #{n} on {milestone}"),
+        None => format!("a change on {milestone}"),
+    }
+}
+
+/// The batch entry of one assigned comment.
+fn comment_item(comment: Uuid, item: &str) -> Value {
+    json!({
+        "key": format!("comment:{comment}"),
+        "kind": "comment",
+        "id": comment,
+        "item": item,
+    })
+}
+
+/// The comments an outbox row names (`data.comments`).
+fn comments_of(row: &OutboxRow) -> Vec<Uuid> {
+    let named = row.data.get("comments").and_then(Value::as_array);
+    named
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().and_then(|s| Uuid::parse_str(s).ok()))
+        .collect()
+}
+
+/// Who got comments of the round by themselves in the send `row` tells of: they hear "yours", once,
+/// and not also that the round arrived.
+async fn assigned_by_itself(
+    conn: &mut PgConnection,
+    row: &OutboxRow,
+    round: Uuid,
+) -> Result<Vec<UserId>, sqlx::Error> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "select distinct (data ->> 'assignee')::uuid from app.notify_outbox \
+         where studio_id = $1 and source = 'scan' and action = 'round_assigned' \
+           and subject_id = $2 and data -> 'comments' ?| $3",
+    )
+    .bind(row.studio.as_uuid())
+    .bind(round)
+    .bind(
+        comments_of(row)
+            .iter()
+            .map(Uuid::to_string)
+            .collect::<Vec<_>>(),
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(ids.into_iter().map(UserId).collect())
+}
+
+/// Whether every comment `row` names has a holder: then nobody has to give them out.
+async fn all_held(conn: &mut PgConnection, row: &OutboxRow) -> Result<bool, sqlx::Error> {
+    let comments = comments_of(row);
+    if comments.is_empty() {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "select count(*) = cardinality($1::uuid[]) from app.comment_assignments \
+         where comment_id = any($1)",
+    )
+    .bind(&comments)
+    .fetch_one(conn)
+    .await
+}
+
 /// The facts, recipients and target of `event` for `row` (about `project`), or `None` when
 /// there is nothing to say: the subject is gone or no longer what the event announces, or
 /// the event's facts are not loaded yet (S2).
@@ -284,7 +355,8 @@ pub async fn load(
         exclude: exclude.clone(),
         target,
         dedupe_by_subject: false,
-        batch_item: None,
+        batch_items: vec![],
+        in_app_only: vec![],
         inbox: false,
     };
     let label = match project {
@@ -388,9 +460,26 @@ pub async fn load(
                     .await?,
                 );
             }
+            // The team runs itself: whoever got the comments hears that; a Lead with nothing to
+            // give out reads it in the app.
+            exclude.extend(assigned_by_itself(conn, row, round).await?);
+            let in_app_only = if all_held(conn, row).await? {
+                recipients::resolve(
+                    conn,
+                    row.studio,
+                    project,
+                    &[Who::StudioHolders(Cap::CommentAssign)],
+                    &[],
+                    row.at,
+                )
+                .await?
+            } else {
+                vec![]
+            };
             Some(Loaded {
                 dedupe_by_subject: !added,
                 exclude,
+                in_app_only,
                 ..base(
                     EventFacts::FeedbackArrived {
                         project: label,
@@ -432,17 +521,9 @@ pub async fn load(
             let Some((number, milestone)) = c else {
                 return Ok(None);
             };
-            let item = match number {
-                Some(n) => format!("change #{n} on {milestone}"),
-                None => format!("a change on {milestone}"),
-            };
+            let item = change_on(number, &milestone);
             Some(Loaded {
-                batch_item: Some(json!({
-                    "key": format!("comment:{comment}"),
-                    "kind": "comment",
-                    "id": comment,
-                    "item": item,
-                })),
+                batch_items: vec![comment_item(comment, &item)],
                 ..base(
                     EventFacts::AssignedToYou {
                         project: label,
@@ -451,6 +532,46 @@ pub async fn load(
                     },
                     vec![Who::User(UserId(assignee))],
                     links::my_work_item(comment),
+                )
+            })
+        }
+        // Feedback that assigned itself (`app.auto_assign_round`): one message for all the person
+        // got of the round.
+        EventKey::AssignedToYou if row.action == "round_assigned" => {
+            let (Some(label), Some(assignee)) = (label, uuid_at(&row.data, &["assignee"])) else {
+                return Ok(None);
+            };
+            let mine: Vec<(Uuid, Option<i32>, String)> = sqlx::query_as(
+                "select c.id, c.number, m.name from app.comments c \
+                 join app.milestones m on m.id = c.milestone_id \
+                 join app.comment_assignments a on a.comment_id = c.id and a.assignee_id = $2 \
+                 where c.id = any($1) order by c.number, c.id",
+            )
+            .bind(comments_of(row))
+            .bind(assignee)
+            .fetch_all(&mut *conn)
+            .await?;
+            let Some((first, number, milestone)) = mine.first() else {
+                return Ok(None);
+            };
+            let target = if mine.len() == 1 {
+                links::my_work_item(*first)
+            } else {
+                "/my-work".into()
+            };
+            Some(Loaded {
+                batch_items: mine
+                    .iter()
+                    .map(|(id, n, m)| comment_item(*id, &change_on(*n, m)))
+                    .collect(),
+                ..base(
+                    EventFacts::AssignedToYou {
+                        project: label,
+                        item: change_on(*number, milestone),
+                        span: None,
+                    },
+                    vec![Who::User(UserId(assignee))],
+                    target,
                 )
             })
         }
@@ -531,7 +652,7 @@ pub async fn load(
                 }
             };
             Some(Loaded {
-                batch_item: Some(item),
+                batch_items: vec![item],
                 ..base(facts, vec![people], links::my_work_item(subject))
             })
         }

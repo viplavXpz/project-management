@@ -2872,7 +2872,7 @@ async fn feedback_goes_to_the_uploader_else_the_only_assignee(pool: PgPool) {
             .await
             .unwrap();
     w.s.assign(w.p1, gone).await.unwrap();
-    sqlx::query("update app.users set status = 'deactivated' where id = $1")
+    sqlx::query("update app.users set status = 'deactivated', deactivated_at = now() where id = $1")
         .bind(gone.as_uuid())
         .execute(&w.db.admin)
         .await

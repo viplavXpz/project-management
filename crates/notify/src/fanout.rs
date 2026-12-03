@@ -535,7 +535,7 @@ async fn merge_into_batch(
     conn: &mut PgConnection,
     batch_key: &str,
     channel: Channel,
-    item: &Value,
+    new: &[Value],
     loaded: &Loaded,
     side: Side,
     first_name: &str,
@@ -561,18 +561,18 @@ async fn merge_into_batch(
     let Some((id, items)) = open else {
         return Ok(None);
     };
-    let key = item.get("key").cloned().unwrap_or(Value::Null);
     let mut items: Vec<Value> = items.as_array().cloned().unwrap_or_default();
-    let merged = match items.iter().position(|i| i.get("key") == Some(&key)) {
-        Some(at) => {
-            items[at] = item.clone();
-            false
+    let mut merged = false;
+    for item in new {
+        let key = item.get("key").cloned().unwrap_or(Value::Null);
+        match items.iter().position(|i| i.get("key") == Some(&key)) {
+            Some(at) => items[at] = item.clone(),
+            None => {
+                items.push(item.clone());
+                merged = true;
+            }
         }
-        None => {
-            items.push(item.clone());
-            true
-        }
-    };
+    }
     let count = i32::try_from(items.len()).unwrap_or(i32::MAX).max(1);
     sqlx::query(
         "update app.notify_sends set batch_count = $2, batch_items = $3, \
@@ -673,7 +673,13 @@ async fn fan_event(
         }
         let side = spec.audience.unwrap_or(c.side);
         let first = c.first_name().to_string();
-        let composed = compose(&loaded.facts, side, &first, 1);
+        let batch_count = i32::try_from(loaded.batch_items.len().max(1)).unwrap_or(i32::MAX);
+        let composed = compose(
+            &loaded.facts,
+            side,
+            &first,
+            u32::try_from(batch_count).unwrap_or(1),
+        );
         let batch_key = batch_key(event, c.user, loaded.project, row.at);
         let days = DayCtx::at(&cfg.app_origin, c.tz.as_deref(), row.at.max(now));
         let notice_id = if spec.in_app {
@@ -705,7 +711,7 @@ async fn fan_event(
             Quiet::Bypass => base,
         };
         let held = send_after > base;
-        let body = match (&loaded.facts, loaded.batch_item.as_ref()) {
+        let body = match (&loaded.facts, loaded.batch_items.first()) {
             // A reminder's payload is the day's list from the start (one item so far).
             (EventFacts::Reminder { .. }, Some(item)) => batch_payload(
                 loaded,
@@ -725,10 +731,7 @@ async fn fan_event(
         {
             o.insert("open".into(), json!(loaded.target));
         }
-        let batch_items = loaded
-            .batch_item
-            .as_ref()
-            .map_or_else(|| json!([]), |i| json!([i]));
+        let batch_items = json!(loaded.batch_items);
 
         let last_channel = |channel| {
             last_channel_overrides_mute(
@@ -740,7 +743,8 @@ async fn fan_event(
             )
         };
         let mut channels: Vec<(Channel, Option<&'static str>)> = vec![];
-        if spec.email && !loaded.inbox {
+        let quietly = loaded.in_app_only.contains(&c.user);
+        if spec.email && !loaded.inbox && !quietly {
             channels.push((
                 Channel::Email,
                 email_skip(
@@ -751,7 +755,7 @@ async fn fan_event(
                 ),
             ));
         }
-        if spec.whatsapp.is_some() && composed.whatsapp.is_some() {
+        if spec.whatsapp.is_some() && composed.whatsapp.is_some() && !quietly {
             channels.push((
                 Channel::WhatsApp,
                 whatsapp_skip(
@@ -813,12 +817,13 @@ async fn fan_event(
                 lock_batch(conn, bk, channel).await?;
             }
             if skip.is_none()
-                && let (Some(bk), Some(item)) = (batch_key.as_deref(), loaded.batch_item.as_ref())
+                && !loaded.batch_items.is_empty()
+                && let Some(bk) = batch_key.as_deref()
                 && let Some(merged) = merge_into_batch(
                     conn,
                     bk,
                     channel,
-                    item,
+                    &loaded.batch_items,
                     loaded,
                     side,
                     &first,
@@ -854,7 +859,7 @@ async fn fan_event(
                     held,
                     batch_key: batch_key.as_deref(),
                     batch_items: batch_items.clone(),
-                    batch_count: 1,
+                    batch_count,
                     fallback_of: None,
                     payload: &body,
                     now,
@@ -889,12 +894,13 @@ async fn fan_event(
                 if let Some(bk) = batch_key.as_deref() {
                     lock_batch(conn, bk, Channel::Email).await?;
                 }
-                if let (Some(bk), Some(item)) = (batch_key.as_deref(), loaded.batch_item.as_ref())
+                if !loaded.batch_items.is_empty()
+                    && let Some(bk) = batch_key.as_deref()
                     && let Some(merged) = merge_into_batch(
                         conn,
                         bk,
                         Channel::Email,
-                        item,
+                        &loaded.batch_items,
                         loaded,
                         side,
                         &first,
@@ -926,7 +932,7 @@ async fn fan_event(
                         held: held || paused,
                         batch_key: batch_key.as_deref(),
                         batch_items: batch_items.clone(),
-                        batch_count: 1,
+                        batch_count,
                         fallback_of: Some(wa_id),
                         payload: &body,
                         now,

@@ -395,8 +395,8 @@ pub struct OpenRound {
 }
 
 /// The round a send of comments on `version` joins now (`app.joinable_round`, migration 0043):
-/// its latest counted round, while no comment of it was assigned, moved by the studio or marked
-/// done, no newer version of the milestone was started, it is no extra round still waiting and
+/// its latest counted round, while no comment of it was assigned by a person (what the portal gave
+/// by itself does not count, D6), moved by the studio or marked done, no newer version of the milestone was started, it is no extra round still waiting and
 /// the review was not reopened since. Decisive only under the project lock.
 pub async fn joinable_round(
     conn: &mut PgConnection,
@@ -412,6 +412,21 @@ pub async fn joinable_round(
         number,
         extra,
     }))
+}
+
+/// Give the round's comments that nobody has to their artists (`app.auto_assign_round`, migration
+/// 0048: the uploader, else the milestone's only assignee, else nobody). The caller holds the
+/// project lock and has decided that the round is work. Answers how many it gave.
+pub(crate) async fn auto_assign(
+    conn: &mut PgConnection,
+    round: RoundId,
+    now: DateTime<Utc>,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar("select app.auto_assign_round($1, $2)")
+        .bind(round.as_uuid())
+        .bind(now)
+        .fetch_one(conn)
+        .await
 }
 
 /// Write a decided send (inside the review window for a client).
@@ -590,6 +605,12 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
         .execute(&mut *c)
         .await?;
         request = Some(id);
+    }
+
+    // The feedback reaches its artist by itself; a round that waits for the studio's yes does when
+    // it is accepted.
+    if let Some((round_id, _)) = round {
+        auto_assign(c, round_id, now).await?;
     }
 
     // D22: a late answer flags the client delay once per version (the day agreed, for a
