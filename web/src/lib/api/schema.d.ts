@@ -3501,6 +3501,13 @@ export interface components {
             /** Format: uuid */
             user_id: string;
         };
+        /** @description Who has a comment, as studio users read it (the name as in `ActorRef`). */
+        CommentAssignee: {
+            handed_over: null | components["schemas"]["HandedOver"];
+            name: string;
+            /** Format: uuid */
+            user_id?: string | null;
+        };
         /** @description Who wrote a comment, as the studio reads it. */
         CommentAuthor: components["schemas"]["ActorRef"] & {
             /** @description `client` or `studio`. */
@@ -3592,7 +3599,7 @@ export interface components {
             /** Format: uuid */
             addressed_in?: string | null;
             anchor: components["schemas"]["AnchorView"];
-            assignee?: null | components["schemas"]["ActorRef"];
+            assignee?: null | components["schemas"]["CommentAssignee"];
             author: components["schemas"]["CommentAuthor"];
             body: string;
             created_at: string;
@@ -3603,7 +3610,6 @@ export interface components {
             done?: null | components["schemas"]["CommentDone"];
             /** Format: uuid */
             file_id: string;
-            handed_over: null | components["schemas"]["HandedOver"];
             has_snapshot: boolean;
             /** Format: uuid */
             id: string;

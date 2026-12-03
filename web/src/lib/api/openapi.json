@@ -12126,6 +12126,37 @@
           }
         }
       },
+      "CommentAssignee": {
+        "type": "object",
+        "description": "Who has a comment, as studio users read it (the name as in `ActorRef`).",
+        "required": [
+          "name",
+          "handed_over"
+        ],
+        "properties": {
+          "handed_over": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HandedOver",
+                "description": "Only for the assignee and for who holds `comment.assign`; `null` for everyone else, and\nwhen a Lead assigned it or it assigned itself."
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "CommentAuthor": {
         "allOf": [
           {
@@ -12396,7 +12427,6 @@
           "author",
           "body",
           "anchor",
-          "handed_over",
           "has_snapshot",
           "whole_version",
           "disputed",
@@ -12423,7 +12453,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/ActorRef"
+                "$ref": "#/components/schemas/CommentAssignee"
               }
             ]
           },
@@ -12461,17 +12491,6 @@
           "file_id": {
             "type": "string",
             "format": "uuid"
-          },
-          "handed_over": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/HandedOver",
-                "description": "Only for the assignee and for who holds `comment.assign`; `null` for everyone else, and\nwhen a Lead assigned it or it assigned itself."
-              }
-            ]
           },
           "has_snapshot": {
             "type": "boolean"
