@@ -56,26 +56,31 @@ memory ceilings add up to more than 7.2 GiB, if a pool of database connections n
   length, images and 3D models get an hour; a long job keeps its lease because a heartbeat renews
   it every 30 seconds for as long as it runs (`a_job_that_outlasts_its_lease_keeps_it`).
 
-**Disk budget (80 GB).** Sizes are planning figures, to be replaced by the measured ones in the
-S4 proof run on this table.
+**Disk budget (80 GB).** One unit, GiB. "80 GB" is 74.5 GiB; ext4 keeps 5 % (3.7 GiB) back for
+root, which `df` and the watchdog do not count as free, so plan with **70.8 GiB usable**. Sizes
+are planning figures, to be replaced by the measured ones in the S4 proof run.
 
 | What | GiB | How it is kept in check |
 |---|---|---|
 | Ubuntu, packages, journal (500 MB cap) | 6 | `provision.sh` |
 | Swap file | 4 | `provision.sh --swap` |
-| Docker images: this release and the previous one (api, web, worker, render) plus Postgres and Caddy | 8 | `release.sh` removes every older tag after a release |
+| Docker images: this release and the last different one (api, web, worker, render) plus Postgres and Caddy | 8 | `release.sh` removes every other older tag after a release |
 | Postgres data | 8 | grows with the studio's records; media itself lives in B2 |
 | Postgres WAL (`max_wal_size` 2 GB, plus archive backlog) | 3 | `tuning.conf`; archived to the backup bucket every 5 minutes |
 | Local database dumps (the three newest) | 3 | `backup.sh` |
 | Container logs (10 MB x 5 files x 9 containers) | 0.5 | `x-logging` in the compose file |
-| Worker scratch, two workers | 24 | `SCRATCH_MAX_BYTES` 12 GiB each |
-| Kept free for Postgres | 10 | `SCRATCH_MIN_FREE_BYTES` 10 GiB: workers take no job that would eat into it |
-| **Total planned** | **66.5** | 13.5 GiB spare |
+| Worker scratch, two workers | 24 | `SCRATCH_MAX_BYTES` 12 GiB **each** (a worker's own jobs; the floor below counts both) |
+| **Planned total** | **56.5** | of 70.8 usable: 14.3 GiB spare |
+| Kept free for Postgres | 10 | `SCRATCH_MIN_FREE_BYTES` 10 GiB: a worker takes no job that would leave less free |
 
-Reading it: without media in flight about 32 GiB is used; with both workers' scratch full about
-56 GiB (70 %). The watchdog raises **Disk space is low once more than 80 % of the disk is used**
-(64 GB), long before the workers stop taking jobs at about 70 GB. A 2 GB original needs
-`2.5 x 2 GB + 2 GiB` = 7 GiB of scratch, so one job always fits a worker's 12 GiB.
+Reading it: without media in flight about 32.5 GiB is used. The watchdog raises **Disk space is
+low once more than 80 % of the disk is used**; as it counts the ext4 reserve as used, that is
+about 55.9 GiB of real use, so the alert also fires when both workers' scratch is nearly full
+(32.5 + 24). That is on purpose: it means the media queue is working at its limit. The workers
+stop taking jobs when less than 10 GiB is free (about 60.8 GiB used). The scratch one job needs
+is its original plus about 1 MB per second of film for the one 1080p copy, 64 MiB of stills and
+0.5 GiB of margin (a 2 GiB, 60 minute film: about 5.9 GiB); a 3D model needs four times its size
+plus the margin. Both fit a worker's 12 GiB.
 
 **Images are never built on the server.** A Rust and Node build would use both CPUs and most of
 the memory for many minutes and starve the site. CI builds and publishes the images
@@ -244,6 +249,16 @@ because it restarts Postgres (a few seconds of errors, then the app reconnects):
 version in `deploy/postgres.Dockerfile`, let CI publish it, set `XP_POSTGRES_TAG=<sha>` in
 `deploy/.env`, take a base backup (`basebackup.sh`), then `xp up -d postgres` in a quiet hour.
 Postgres **major** upgrades are a project of their own (dump and restore), not a release.
+
+**The small-server release changes the database image** (`conf.d/tuning.conf`: `max_connections`
+100 to 40, `shared_buffers`, `max_wal_size`), so it follows the paragraph above: base backup,
+`XP_POSTGRES_TAG`, `xp up -d postgres` in a quiet hour. **Take a fresh base backup
+(`basebackup.sh`) right after the restart.** Postgres refuses to replay WAL written with a higher
+`max_connections` into a server that has a lower one ("recovery aborted because of insufficient
+parameter settings"), so a restore of a base backup made before this change would stop at the
+point where the old setting is recorded. The fresh backup (and the WAL after it) is
+restorable by the new image as it is; until it exists, restoring an older backup needs
+`max_connections = 100` set temporarily.
 
 **Worker scratch disk.** Media processing copies review originals of at most 2 GB (finals of up
 to 10 GB are only streamed and hashed, never copied). On the 80 GB server scratch lives on the one

@@ -397,7 +397,7 @@ migration file with `-- no-transaction` at the top.
 
 The first release with media adds the storage bucket, two worker containers and a database
 role. On a server that ran an earlier release, do these steps **in this order**; the plain
-`xp up -d --build` of section 3 fails otherwise (compose stops on the missing `STORAGE_*` and
+`xp up -d` of section 3 fails otherwise (compose stops on the missing `STORAGE_*` and
 `WORKER_DB_PASSWORD` values, and migration 0016 stops when the role `xp_worker` is missing:
 the role is created by `01-roles.sh` only when the data directory is first initialised).
 
@@ -440,7 +440,7 @@ the role is created by `01-roles.sh` only when the data directory is first initi
 6. **Migrations order:** on a database that already ran 0018 (the review-fixes release), the
    media migrations 0016 and 0017 are applied after it; that is expected and safe (they do
    not depend on 0018). Then 0019 and 0020 follow.
-7. **Build and start**: `xp build && xp up -d`. Then `xp ps`: `migrate`
+7. **Build and start**: `xp build && xp up -d` (on the small server never build there: pull the CI images with `deploy/release.sh <tag>`). Then `xp ps`: `migrate`
    exited 0, `api`, `web`, `worker-video` and `worker-general` are `healthy` (the workers'
    health check needs the database and a claim loop that makes progress; `caddy` has no
    health check and shows `Up`). `xp logs migrate` prints only

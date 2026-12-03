@@ -186,7 +186,7 @@ The API documents itself at `GET /api/openapi.json`. `npm run gen:api` (in `web/
 
 ```powershell
 copy deploy\.env.example deploy\.env        # fill it in
-docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d      # pulls the images CI built; never `--build` on the small server
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env run --rm bootstrap `
     --studio-name "Xperienz" --admin-email you@your-domain.com
 ```

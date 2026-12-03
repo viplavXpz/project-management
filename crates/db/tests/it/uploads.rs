@@ -652,7 +652,7 @@ async fn small_videos_are_claimed_first_and_waiting_files_say_how_many_are_ahead
     let big = begun(
         &w,
         lead,
-        &upload(FilePurpose::Review, "big.mov", 3_000_000_000),
+        &upload(FilePurpose::Review, "big.mov", 1_500_000_000),
     )
     .await;
     let small = begun(
@@ -662,7 +662,7 @@ async fn small_videos_are_claimed_first_and_waiting_files_say_how_many_are_ahead
     )
     .await;
     // Complete both: the uploads' jobs are enqueued at complete.
-    for (row, size) in [(&big, 3_000_000_000i64), (&small, 50_000_000)] {
+    for (row, size) in [(&big, 1_500_000_000i64), (&small, 50_000_000)] {
         sqlx::query("update app.files set status = 'uploaded' where id = $1")
             .bind(row.file_id.as_uuid())
             .execute(&w.db.admin)

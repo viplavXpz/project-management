@@ -352,7 +352,7 @@ Object.assign(FILE_FAILURE_TEXT, {
 	model_too_large:
 		'This 3D model is too large to prepare: over 1 GB, or too many polygons (more than 6 million triangles). Reduce it (fewer polygons, smaller textures) and upload it again.',
 	image_too_large:
-		'This image has too many pixels for this server to prepare (about 45 megapixels for EXR and PSD files, such as 8K; 1,000 for JPG, PNG and TIFF). Save a smaller copy, for example 8,000 pixels on the long edge, and upload it again.',
+		'This image has too many pixels for this server to prepare. EXR and PSD files must be under 45 megapixels, for example 7680 x 4320; JPG, PNG and TIFF files up to 1,000 megapixels. Save a smaller copy and upload it again.',
 	tool_failed: 'Preparing this file failed twice in the same way. Check the file, or ask an Admin to look at the job.',
 	tool_crashed: 'Preparing this file failed twice in the same way. Check the file, or ask an Admin to look at the job.',
 	proxy_frame_mismatch: 'The video could not be converted consistently. Export it again (constant frame rate) and upload it.',

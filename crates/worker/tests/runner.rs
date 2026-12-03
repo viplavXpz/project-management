@@ -380,10 +380,19 @@ async fn crash_mid_job_reruns_and_commits_once(pool: PgPool) {
 async fn insufficient_scratch_defers_without_attempt(pool: PgPool) {
     let w = world(pool).await;
     let (file, job) = w.uploaded(VIDEO_HEAD, None).await;
-    // 1 GiB of scratch, 900 MiB of it held by a job of the other pool: the 512 MiB a first
-    // video run reserves does not fit now (but would fit an empty scratch).
+    // 1 GiB of scratch, 900 MiB of it held by a job of another worker of the same pool (the cap
+    // is per pool since small-server I2; another pool's jobs only count against the disk floor):
+    // the 512 MiB a first video run reserves does not fit now (but would fit an empty scratch).
     let gib = 1024 * 1024 * 1024;
-    let other = Scratch::new(&w.scratch_root.path().join("general"), Some(gib)).unwrap();
+    let other = Scratch::with_owner(
+        &w.scratch_root.path().join("video"),
+        "other-worker",
+        worker::scratch::Limits {
+            capacity: Some(gib),
+            min_free: 0,
+        },
+    )
+    .unwrap();
     let held = other
         .admit(JobId::new(), 900 * 1024 * 1024)
         .unwrap()

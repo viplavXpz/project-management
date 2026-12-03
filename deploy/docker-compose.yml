@@ -85,9 +85,10 @@ x-worker-env: &worker-env
   WORKER_DATABASE_URL: postgres://xp_worker:${WORKER_DB_PASSWORD:?set WORKER_DB_PASSWORD in deploy/.env}@postgres:5432/xperienz
   LOG_FORMAT: ${LOG_FORMAT:-json}
   RUST_LOG: ${RUST_LOG:-info}
-  # Scratch use by jobs (crates/worker/src/scratch.rs): at most SCRATCH_MAX_BYTES per worker (12 GiB;
-  # 0 = the whole disk), never the last SCRATCH_MIN_FREE_BYTES of the disk (10 GiB, for Postgres
-  # and its WAL: the scratch volume shares their disk on the 80 GB server). Budget table:
+  # Scratch use by jobs (crates/worker/src/scratch.rs): each worker's jobs use at most
+  # SCRATCH_MAX_BYTES (12 GiB; 0 = the whole disk), and no worker takes space from the last
+  # SCRATCH_MIN_FREE_BYTES of the disk (10 GiB, for Postgres and its WAL: the scratch volume shares
+  # their disk on the 80 GB server; both workers count against that floor). Budget table:
   # docs/operations/deploy.md.
   SCRATCH_MAX_BYTES: ${SCRATCH_MAX_BYTES:-12884901888}
   SCRATCH_MIN_FREE_BYTES: ${SCRATCH_MIN_FREE_BYTES:-10737418240}

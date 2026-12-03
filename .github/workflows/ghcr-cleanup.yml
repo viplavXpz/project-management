@@ -7,8 +7,9 @@ name: ghcr-cleanup
 # hour older than the oldest version kept, so a kept image never loses a part.
 #
 # A release that is still running on the server is unaffected (its images are on the server);
-# rolling back to a deleted tag needs `release.sh <tag> --build`. Keep KEEP above the number of
-# releases you might roll back across.
+# rolling back to a deleted tag is not possible (images are never built on the server), so keep
+# KEEP above the number of releases you might roll back across. The server itself keeps only the
+# running release and the last different one on disk (`release.sh`); an older tag is pulled again.
 #
 # Runs weekly; run it by hand with dry_run=true first (prints what it would delete). The
 # GITHUB_TOKEN can delete only if each package grants this repository the Admin role

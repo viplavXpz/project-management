@@ -3039,7 +3039,7 @@ export interface components {
             purpose: components["schemas"]["FilePurpose"];
             /**
              * Format: int64
-             * @description Bytes, at most 10 GiB.
+             * @description Bytes: at most 2 GiB for a review original or a brief, 10 GiB for a final.
              */
             size: number;
             /**
