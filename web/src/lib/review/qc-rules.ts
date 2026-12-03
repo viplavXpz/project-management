@@ -140,3 +140,20 @@ export function endedNote(state: QcState): string {
 			return '';
 	}
 }
+
+/** What the checker had open: the version, and the words typed and not sent. */
+export interface QcWatch {
+	version: string;
+	text: string;
+}
+
+export const ROOM_ENDED = 'This check ended. Your text is still here, copy it if you need it.';
+
+/**
+ * The room answered 404 while a check was open (the access of a checker from outside the project ends
+ * with the request): `keep` the words on screen, `leave` for My work, or nothing special (`plain`).
+ */
+export function whenRoomGone(watch: QcWatch | null, path: string): 'keep' | 'leave' | 'plain' {
+	if (!watch || !path.includes(`/versions/${watch.version}`)) return 'plain';
+	return watch.text.trim() ? 'keep' : 'leave';
+}

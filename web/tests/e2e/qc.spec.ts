@@ -159,3 +159,30 @@ test('a_full_time_artist_from_outside_the_project_opens_the_room_from_my_work_co
 	expect((await check.page.request.get(`/api/projects/${fx.project}`)).status()).toBe(404);
 	await check.ctx.close();
 });
+
+test('a_guest_checker_whose_request_ends_while_typing_keeps_the_words_on_a_page_that_says_so', async ({ page, browser }) => {
+	await openRoom(page);
+	const list = (await (await page.request.get(`/api/projects/${fx.project}/colleagues?for=qc&version=${draft}`)).json()) as (Colleague & {
+		on_project: boolean;
+		freelancer: boolean;
+	})[];
+	const guest = list.find((c) => !c.on_project && !c.freelancer)!;
+	expect(guest).toBeTruthy();
+	await page.getByTestId('ask-qc').click();
+	const dialog = page.getByRole('dialog', { name: 'Send for QC' });
+	await dialog.locator(`[data-person="${guest.user_id}"]`).click();
+	await dialog.getByTestId('qc-submit').click();
+	await expect(page.getByText(`Sent to ${guest.name}`)).toBeVisible();
+
+	const check = await windowOf(browser, fx.emails[guest.name]);
+	await openRoom(check.page);
+	await check.page.getByTestId('qc-text').fill('The edge of the logo is soft');
+	// The asker takes it back: the guest's access ends, the room's next read answers 404.
+	await page.getByTestId('withdraw-qc').click();
+	await expect(check.page.getByTestId('qc-gone')).toHaveText('This check ended. Your text is still here, copy it if you need it.', { timeout: 30_000 });
+	await expect(check.page.getByTestId('qc-kept')).toHaveValue('The edge of the logo is soft');
+	await expect(check.page.getByTestId('qc-send-off')).toHaveAttribute('aria-disabled', 'true');
+	await check.page.getByTestId('qc-to-work').click();
+	await expect(check.page).toHaveURL(/\/my-work/);
+	await check.ctx.close();
+});

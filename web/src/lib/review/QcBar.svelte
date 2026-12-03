@@ -11,6 +11,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import ActionBar from '$lib/ui/ActionBar.svelte';
+	import { watchQc } from './qc-watch';
 	import { endedNote, NEEDS_COMMENT, QC_MESSAGES, type QcView } from './qc-rules';
 
 	let {
@@ -41,6 +42,7 @@
 	const ended = $derived(open ? '' : endedNote(qc.state));
 	$effect(() => {
 		holding = text.trim() !== '';
+		watchQc({ version: versionId, text });
 	});
 
 	async function saveText(): Promise<boolean> {
@@ -86,7 +88,10 @@
 			{ invalidate: false, messages: QC_MESSAGES, done: `${qc.asked_by.split(/\s+/)[0]} has been told` }
 		);
 		if (result.status === 'error') message = messageOf(result);
-		else if (result.status === 'ok') onanswered();
+		else if (result.status === 'ok') {
+			watchQc(null);
+			onanswered();
+		}
 	}
 </script>
 

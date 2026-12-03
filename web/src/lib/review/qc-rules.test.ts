@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { draftButtons, endedNote, qcStatus, type DraftInput, type QcState, type QcView } from './qc-rules';
+import { draftButtons, endedNote, qcStatus, whenRoomGone, type DraftInput, type QcState, type QcView } from './qc-rules';
 
 const STATES: (QcState | null)[] = [null, 'asked', 'passed', 'needs_work', 'withdrawn', 'reset'];
 const SHARED: DraftInput['shared'][] = ['no', 'waiting', 'sent'];
@@ -113,5 +113,19 @@ describe('endedNote', () => {
 	it('says why the box stopped and that the words are kept', () => {
 		for (const s of ['withdrawn', 'reset', 'passed', 'needs_work'] as const) expect(endedNote(s)).toContain('kept');
 		expect(endedNote('asked')).toBe('');
+	});
+});
+
+describe('whenRoomGone: the room answered 404 while the checker was there', () => {
+	const room = '/projects/p1/versions/v1';
+	it('keeps the page and the words when unsent text stands on this version', () => {
+		expect(whenRoomGone({ version: 'v1', text: 'The logo' }, room)).toBe('keep');
+	});
+	it('goes to My work when nothing was typed', () => {
+		expect(whenRoomGone({ version: 'v1', text: '  ' }, room)).toBe('leave');
+	});
+	it('does nothing special for another page or when no check was open', () => {
+		expect(whenRoomGone({ version: 'v2', text: 'The logo' }, room)).toBe('plain');
+		expect(whenRoomGone(null, room)).toBe('plain');
 	});
 });
