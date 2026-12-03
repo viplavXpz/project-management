@@ -15,6 +15,11 @@ describe('the words of the rows', () => {
 		expect(line({ kind: 'unassigned_feedback', comment_ids: ['a', 'b'], client_number: 1, since_on: '2026-12-01' })).toBe('2 comments on Hero film, Version 1 | yesterday | ');
 		expect(line({ kind: 'extra_round', round_number: 4, comment_count: 1, since_on: today })).toBe('Kestrel asks for an extra round | round 4 on Hero film, 1 comment, today | ');
 		expect(line({ kind: 'version_ready_to_share', version_number: 3, actions: ['share_version'], since_on: today })).toBe('Draft 3 of Hero film is ready | today | ');
+		const q = (qc: { passed: boolean; by?: string }) =>
+			thingFacts({ kind: 'version_ready_to_share', version_number: 3, actions: ['share_version'], since_on: today, qc } as Thing, today)[0];
+		expect(q({ passed: true, by: 'Meera Nair' })).toBe('QC passed by Meera');
+		expect(q({ passed: true })).toBe('QC passed');
+		expect(q({ passed: false })).toBe('Not checked');
 		expect(line({ kind: 'version_ready_to_share', version_number: 3, client_number: 2, taken_back: true, actions: ['share_version'] })).toBe('Version 2 of Hero film was taken back |  | ');
 		expect(line({ kind: 'version_ready_to_share', version_number: 1, actions: ['release_final'] })).toBe('The final files are ready to deliver |  | ');
 		expect(line({ kind: 'client_late', due_on: '2026-11-27', arrived_on: '2026-12-01', overdue_days: 4 })).toBe('Feedback on Hero film came 4 days late | due Fri 27 Nov, came Tue 1 Dec | ');

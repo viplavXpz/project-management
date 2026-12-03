@@ -16,6 +16,7 @@ interface Fixture {
 interface Colleague {
 	user_id: string;
 	name: string;
+	on_project: boolean;
 }
 let fx: Fixture;
 const LEAD = 'lena@xperie.nz';
@@ -57,7 +58,7 @@ async function windowOf(browser: Browser, email: string) {
 async function reassign(browser: Browser, to: string, comment = fx.fix.comment) {
 	const { ctx, page } = await windowOf(browser, LEAD);
 	const res = await page.request.put(`/api/projects/${fx.project}/comments/${comment}/assignee`, { data: { user_id: to } });
-	expect(res.ok()).toBeTruthy();
+	expect(res.ok(), `${res.status()} ${await res.text()}`).toBeTruthy();
 	await ctx.close();
 }
 
@@ -167,9 +168,10 @@ test('the_room_card_says_who_has_it_now_keeps_the_typed_text_and_the_open_dialog
 	const dialog = page.getByRole('dialog', { name: 'Pass on' });
 	await dialog.getByLabel('Reason, if you like').fill('Typed for the pass');
 	const people = await colleagues(page);
-	await reassign(browser, people[0].user_id);
-	await expect(card.getByTestId('moved-away')).toHaveText(`${first(people[0].name)} has this now`);
-	await expect(card.getByLabel(/Why isn't this changing/)).toHaveValue('Brand rule says so');
+	const to = people.find((c) => c.on_project) ?? people[0];
+	await reassign(browser, to.user_id);
+	await expect(page.getByTestId('moved-away')).toHaveText(`${first(to.name)} has this now`);
+	await expect(page.getByLabel(/Why isn't this changing/)).toHaveValue('Brand rule says so');
 	await expect(dialog).toBeVisible();
 	await expect(dialog.getByLabel('Reason, if you like')).toHaveValue('Typed for the pass');
 });
@@ -190,7 +192,7 @@ test('the_lead_passes_on_from_the_room_with_undo_to_the_holder', async ({ page }
 	await expect(card.getByTestId('assignee-line')).toContainText('Meera');
 	// "Nobody" stays reachable in the Lead's own picker.
 	await card.getByTestId('assign').click();
-	await page.getByRole('combobox').first().click();
+	await card.getByRole('button', { name: 'Show options' }).click();
 	await expect(page.getByRole('option', { name: /Nobody/ })).toBeVisible();
 });
 
@@ -208,7 +210,8 @@ test('the_lead_hears_it_quietly_and_has_nothing_under_needs_you', async ({ page,
 	const lead = await windowOf(browser, LEAD);
 	await lead.page.goto('/');
 	await lead.page.locator('html[data-hydrated]').waitFor();
-	await expect(lead.page.getByTestId('needs-you')).not.toContainText('Make the cap darker');
+	await expect(lead.page.getByRole('heading', { level: 1 })).toBeVisible();
+	await expect(lead.page.getByText('Make the cap darker')).toHaveCount(0);
 	await lead.page.goto('/notifications');
 	await lead.page.locator('html[data-hydrated]').waitFor();
 	await expect(async () => {

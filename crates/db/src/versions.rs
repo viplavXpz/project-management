@@ -1315,17 +1315,7 @@ pub async fn share_with(
     .await?;
     // D20: the review opens at the first share, with the client's feedback due on
     // max(milestone due, next working day after the share day); a re-share keeps both.
-    let m_due: chrono::NaiveDate = sqlx::query_scalar(
-        "select coalesce(agreed_date, planned_end) from app.milestones where id = $1",
-    )
-    .bind(v.milestone.as_uuid())
-    .fetch_one(&mut *conn)
-    .await?;
-    let calendar = crate::calendar::get(conn).await?;
-    let holidays: Vec<chrono::NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
-    let due = feedback_due(m_due, today_ist(now), |d| {
-        is_working_day(d, &calendar.weekdays, &holidays)
-    });
+    let due = feedback_due_at(conn, v.milestone, now).await?;
     sqlx::query(
         "update app.versions set review_opened_at = coalesce(review_opened_at, $2), \
                 feedback_due_on = coalesce(feedback_due_on, $3) where id = $1",
@@ -1362,6 +1352,49 @@ pub async fn share_with(
         apply_review_status(conn, v.milestone, ReviewEvent::Completed, by, now).await?;
     }
     Ok(Outcome::Done(client_number))
+}
+
+/// The day the client's feedback is due when the version is shared at `at` (D20): the milestone's
+/// day, or the next working day after the share day when that is later.
+async fn feedback_due_at(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+    at: DateTime<Utc>,
+) -> Result<chrono::NaiveDate, sqlx::Error> {
+    let m_due: chrono::NaiveDate = sqlx::query_scalar(
+        "select coalesce(agreed_date, planned_end) from app.milestones where id = $1",
+    )
+    .bind(milestone.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    let calendar = crate::calendar::get(conn).await?;
+    let holidays: Vec<chrono::NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
+    Ok(feedback_due(m_due, today_ist(at), |d| {
+        is_working_day(d, &calendar.weekdays, &holidays)
+    }))
+}
+
+/// What the share dialog says before the press: the day the client's feedback would be due if the
+/// share were carried out at `at` (a due day kept by an earlier share wins, as in `share_with`).
+pub async fn feedback_due_if_shared(
+    conn: &mut PgConnection,
+    id: VersionId,
+    at: DateTime<Utc>,
+) -> Result<Option<chrono::NaiveDate>, sqlx::Error> {
+    let kept: Option<(Option<chrono::NaiveDate>, Uuid)> =
+        sqlx::query_as("select feedback_due_on, milestone_id from app.versions where id = $1")
+            .bind(id.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some((kept, milestone)) = kept else {
+        return Ok(None);
+    };
+    match kept {
+        Some(day) => Ok(Some(day)),
+        None => Ok(Some(
+            feedback_due_at(conn, MilestoneId(milestone), at).await?,
+        )),
+    }
 }
 
 /// Take a shared version back from the client. It stays frozen and keeps its client number.

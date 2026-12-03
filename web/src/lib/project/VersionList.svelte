@@ -40,6 +40,7 @@
 		archived,
 		projectWatermark,
 		company,
+		sharing = null,
 		readOnly = false
 	}: {
 		projectId: string;
@@ -51,6 +52,7 @@
 		archived: boolean;
 		projectWatermark: boolean | null;
 		company: string;
+		sharing?: { qcRequired: boolean; shareBy: 'artist' | 'lead' } | null;
 		/** A preview-as session: viewing only (P-15). */
 		readOnly?: boolean;
 	} = $props();
@@ -209,6 +211,7 @@
 				{canManageSlots}
 				{projectWatermark}
 				{company}
+				{sharing}
 				onreplace={(item) => replaceItem(openGroup, item)}
 			/>
 		</article>

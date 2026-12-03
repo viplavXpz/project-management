@@ -130,6 +130,15 @@ pub struct NewDateSuggestion {
     pub suggested_date: NaiveDate,
 }
 
+/// Where QC stands on a version the Lead may share.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct QcLine {
+    pub passed: bool,
+    /// Who passed it, with `people.view_artist_names`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
 /// One row of the studio's lists. Keys that do not belong to its kind are absent, never null.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct StudioItem {
@@ -158,6 +167,9 @@ pub struct StudioItem {
     /// `version_ready_to_share` of a version the studio took back from the client.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taken_back: Option<bool>,
+    /// `version_ready_to_share` of a review version: where QC stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qc: Option<QcLine>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub round_number: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -258,6 +270,7 @@ impl StudioItem {
             version_number: None,
             client_number: None,
             taken_back: None,
+            qc: None,
             round_number: None,
             request_id: None,
             flag_id: None,

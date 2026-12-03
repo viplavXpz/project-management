@@ -41,6 +41,7 @@
 		canManageSlots,
 		projectWatermark,
 		company,
+		sharing = null,
 		onreplace
 	}: {
 		projectId: string;
@@ -54,6 +55,7 @@
 		canManageSlots: boolean;
 		projectWatermark: boolean | null;
 		company: string;
+		sharing?: { qcRequired: boolean; shareBy: 'artist' | 'lead' } | null;
 		onreplace: (item: ItemStudio) => void;
 	} = $props();
 
@@ -150,7 +152,7 @@
 
 <div class="details" data-testid="version-editor">
 	{#if version.kind === 'review'}
-		<ShareBar {projectId} {version} {actions} {projectWatermark} {company} milestoneName={milestone.name} />
+		<ShareBar {projectId} {version} {actions} {projectWatermark} {company} {sharing} milestoneName={milestone.name} />
 	{/if}
 	{#if arriving}<p class="hint" role="status">{arriving.label}</p>{/if}
 

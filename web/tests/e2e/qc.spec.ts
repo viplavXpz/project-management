@@ -1,0 +1,196 @@
+import { expect, test, type Browser, type Page } from '@playwright/test';
+import { API, WEB } from './stack';
+
+// The team runs itself, Task 7: QC by a colleague, following mock-qc-sharing.html (screens 1 and 2).
+// Meera, the fixture's artist, makes a draft on "Hero review" and asks a colleague to check it. Each test
+// makes its own draft. Needs the fixture's media (a ready file), not the player.
+test.use({ baseURL: WEB });
+
+interface Fixture {
+	artist_email: string;
+	project: string;
+	emails: Record<string, string>;
+	fix: { comment: string; version: string; file: string };
+}
+interface Colleague {
+	user_id: string;
+	name: string;
+}
+let fx: Fixture;
+let draft: string;
+
+test.beforeEach(async ({ page, request }) => {
+	expect((await request.post(`${API}/api/test/seed`)).ok()).toBeTruthy();
+	expect((await request.post(`${API}/api/test/schedule-fixture`, { data: { size: 'small' } })).ok()).toBeTruthy();
+	const mine = await request.post(`${API}/api/test/my-work-fixture`, { data: { fixes: true } });
+	expect(mine.ok(), await mine.text()).toBeTruthy();
+	fx = await mine.json();
+	// A draft of Meera's own, with one ready file.
+	await signInAs(page, fx.artist_email);
+	const shared = (await (await page.request.get(`/api/projects/${fx.project}/versions/${fx.fix.version}`)).json()) as { milestone_id: string };
+	const made = await page.request.post(`/api/projects/${fx.project}/versions`, { data: { milestone_id: shared.milestone_id, kind: 'review' } });
+	expect(made.status(), await made.text()).toBe(201);
+	draft = ((await made.json()) as { id: string }).id;
+	const file = await page.request.post('/api/test/media-fixture', {
+		data: { project_id: fx.project, version_id: draft, fixture: 'image', slot_name: 'Still 07' }
+	});
+	expect(file.ok(), await file.text()).toBeTruthy();
+});
+
+async function signInAs(page: Page, email: string) {
+	expect((await page.request.post('/api/test/sign-in-as', { data: { email } })).status()).toBe(204);
+}
+async function openRoom(page: Page) {
+	await page.goto(`/projects/${fx.project}/versions/${draft}`);
+	await page.locator('html[data-hydrated]').waitFor();
+}
+async function windowOf(browser: Browser, email: string) {
+	const ctx = await browser.newContext({ baseURL: WEB });
+	const page = await ctx.newPage();
+	await signInAs(page, email);
+	return { ctx, page };
+}
+const first = (name: string) => name.split(' ')[0];
+/** "Thu 10 Dec", the studio's day (IST). */
+const today = () =>
+	new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }).replace(',', '');
+
+/** Meera asks the first colleague the picker lists; returns who. */
+async function ask(page: Page, look = 'The logo size, and the last second'): Promise<Colleague> {
+	const list = (await (await page.request.get(`/api/projects/${fx.project}/colleagues?for=qc&version=${draft}`)).json()) as (Colleague & { on_project: boolean })[];
+	// Somebody on the project: a checker from outside loses the room with the request (the guest spec covers that).
+	const who = list.find((c) => c.on_project) ?? list[0];
+	await page.getByTestId('ask-qc').click();
+	const dialog = page.getByRole('dialog', { name: 'Send for QC' });
+	await dialog.locator(`[data-person="${who.user_id}"]`).click();
+	await expect(dialog.getByTestId('qc-submit')).toHaveText(`Send to ${first(who.name)}`);
+	await dialog.getByLabel('What to look at, if you like').fill(look);
+	await dialog.getByTestId('qc-submit').click();
+	await expect(page.getByText(`Sent to ${who.name}`)).toBeVisible();
+	return who;
+}
+
+test('ask_then_the_checker_comments_needs_work_and_a_new_file_starts_not_checked_again', async ({ page, browser }) => {
+	await openRoom(page);
+	await expect(page.getByTestId('review-actions').getByText('Not checked yet')).toBeVisible();
+	// One main button: Send for QC, with Share beside it, quiet.
+	await expect(page.locator('[data-testid="review-actions"] .btn:not(.quiet):not(.icon)')).toHaveCount(1);
+	const who = await ask(page);
+	await expect(page.getByTestId('review-actions').getByText(`With ${first(who.name)} for QC`)).toBeVisible();
+
+	const check = await windowOf(browser, fx.emails[who.name]);
+	await openRoom(check.page);
+	await expect(check.page.getByText('Only the studio sees this')).toBeVisible();
+	await expect(check.page.getByTestId('qc-look')).toHaveText('Look at: The logo size, and the last second');
+	await check.page.screenshot({ path: 'test-results/shots/qc-room-1440.png' });
+	await check.page.setViewportSize({ width: 390, height: 844 });
+	await check.page.screenshot({ path: 'test-results/shots/qc-room-390.png' });
+	await check.page.setViewportSize({ width: 1280, height: 720 });
+	// "Needs work" with nothing written says in words what is missing, and answers nothing.
+	await check.page.getByTestId('qc-needs').click();
+	await expect(check.page.getByText('Write what needs work first, then press Needs work.')).toBeVisible();
+	await check.page.getByTestId('qc-text').fill('The logo is too small in the last second');
+	await check.page.getByTestId('qc-needs').click();
+	await expect(check.page.getByText(/has been told/)).toBeVisible();
+	await check.ctx.close();
+
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByTestId('review-actions').getByText(`Needs work, says ${first(who.name)}`)).toBeVisible();
+	// New files do not end a "needs work": Meera asks again from the same bar.
+	const more = await page.request.post('/api/test/media-fixture', {
+		data: { project_id: fx.project, version_id: draft, fixture: 'image', slot_name: 'Still 08' }
+	});
+	expect(more.ok()).toBeTruthy();
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByTestId('review-actions').getByText(`Needs work, says ${first(who.name)}`)).toBeVisible();
+	await page.getByTestId('ask-qc').click();
+	await expect(page.getByRole('dialog', { name: 'Send for QC' })).toBeVisible();
+});
+
+test('passed_reads_qc_passed_by_the_checker_with_the_day', async ({ page, browser }) => {
+	await openRoom(page);
+	const who = await ask(page);
+	const check = await windowOf(browser, fx.emails[who.name]);
+	await openRoom(check.page);
+	await check.page.getByTestId('qc-pass').click();
+	await expect(check.page.getByText(/has been told/)).toBeVisible();
+	await check.ctx.close();
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByTestId('review-actions').getByText(`QC passed by ${first(who.name)}, ${today()}`)).toBeVisible();
+});
+
+test('a_comment_typed_by_the_checker_is_kept_when_the_request_is_taken_back_and_the_box_says_why', async ({ page, browser }) => {
+	await openRoom(page);
+	const who = await ask(page);
+	const check = await windowOf(browser, fx.emails[who.name]);
+	await openRoom(check.page);
+	await check.page.getByTestId('qc-text').fill('Half a sentence about the logo');
+	// The asker takes it back while the checker types.
+	await page.getByTestId('withdraw-qc').click();
+	await expect(page.getByTestId('review-actions').getByText('Not checked yet')).toBeVisible();
+	await expect(check.page.getByTestId('qc-ended')).toContainText('taken back', { timeout: 30_000 });
+	await expect(check.page.getByTestId('qc-text')).toHaveValue('Half a sentence about the logo');
+	await check.ctx.close();
+});
+
+test('a_full_time_artist_from_outside_the_project_opens_the_room_from_my_work_comments_and_answers', async ({ page, browser }) => {
+	await openRoom(page);
+	const list = (await (await page.request.get(`/api/projects/${fx.project}/colleagues?for=qc&version=${draft}`)).json()) as (Colleague & {
+		on_project: boolean;
+		freelancer: boolean;
+	})[];
+	const guest = list.find((c) => !c.on_project && !c.freelancer);
+	expect(guest, 'a full-time artist outside the project is in the list').toBeTruthy();
+	await page.getByTestId('ask-qc').click();
+	const dialog = page.getByRole('dialog', { name: 'Send for QC' });
+	await dialog.locator(`[data-person="${guest!.user_id}"]`).click();
+	await dialog.getByTestId('qc-submit').click();
+	await expect(page.getByText(`Sent to ${guest!.name}`)).toBeVisible();
+
+	const check = await windowOf(browser, fx.emails[guest!.name]);
+	await check.page.goto('/my-work');
+	await check.page.locator('html[data-hydrated]').waitFor();
+	await check.page.getByTestId('check-open').click();
+	await expect(check.page).toHaveURL(new RegExp(`/projects/${fx.project}/versions/${draft}`));
+	await expect(check.page.getByText('Only the studio sees this')).toBeVisible();
+	// Comment, then answer: the access ends with the answer, so the page goes back to My work.
+	await check.page.getByTestId('qc-text').fill('The edge of the logo is soft');
+	await check.page.getByTestId('qc-add').click();
+	await expect(check.page.getByTestId('qc-text')).toHaveValue('');
+	await check.page.getByTestId('qc-needs').click();
+	await expect(check.page).toHaveURL(/\/my-work/);
+	await expect(check.page.getByTestId('work-check')).toHaveCount(0);
+	expect((await check.page.request.get(`/api/projects/${fx.project}`)).status()).toBe(404);
+	await check.ctx.close();
+});
+
+test('a_guest_checker_whose_request_ends_while_typing_keeps_the_words_on_a_page_that_says_so', async ({ page, browser }) => {
+	await openRoom(page);
+	const list = (await (await page.request.get(`/api/projects/${fx.project}/colleagues?for=qc&version=${draft}`)).json()) as (Colleague & {
+		on_project: boolean;
+		freelancer: boolean;
+	})[];
+	const guest = list.find((c) => !c.on_project && !c.freelancer)!;
+	expect(guest).toBeTruthy();
+	await page.getByTestId('ask-qc').click();
+	const dialog = page.getByRole('dialog', { name: 'Send for QC' });
+	await dialog.locator(`[data-person="${guest.user_id}"]`).click();
+	await dialog.getByTestId('qc-submit').click();
+	await expect(page.getByText(`Sent to ${guest.name}`)).toBeVisible();
+
+	const check = await windowOf(browser, fx.emails[guest.name]);
+	await openRoom(check.page);
+	await check.page.getByTestId('qc-text').fill('The edge of the logo is soft');
+	// The asker takes it back: the guest's access ends, the room's next read answers 404.
+	await page.getByTestId('withdraw-qc').click();
+	await expect(check.page.getByTestId('qc-gone')).toHaveText('This check ended. Your text is still here, copy it if you need it.', { timeout: 30_000 });
+	await expect(check.page.getByTestId('qc-kept')).toHaveValue('The edge of the logo is soft');
+	await expect(check.page.getByTestId('qc-copy')).toBeVisible();
+	await expect(check.page.getByTestId('qc-send-off')).toHaveCount(0);
+	await check.page.getByTestId('qc-to-work').click();
+	await expect(check.page).toHaveURL(/\/my-work/);
+	await check.ctx.close();
+});

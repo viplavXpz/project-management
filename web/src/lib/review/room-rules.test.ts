@@ -230,6 +230,32 @@ describe('studio bar by state', () => {
 			due: 'Feedback due Fri 4 Dec',
 			...o
 		});
+	it('a draft with QC facts: one main button, the QC line in the note', () => {
+		const f = (o: object = {}) => ({ qc: null, required: false, shareBy: 'artist' as const, role: 'artist' as const, ...o });
+		const draft = s({ shared: false, qcFacts: f() });
+		expect(draft.main).toMatchObject({ key: 'ask', label: 'Send for QC' });
+		expect(draft.second).toMatchObject({ key: 'share' });
+		expect(draft.note).toEqual(['From Meera, today', 'Not checked yet']);
+		const wait = s({ shared: false, qcFacts: f({ qc: { state: 'asked', checker: 'Meera Nair' } }) });
+		expect(wait.main).toBeUndefined();
+		expect(wait.second).toMatchObject({ key: 'withdraw' });
+		expect(wait.note[1]).toBe('With Meera for QC');
+		const lead = s({ shared: false, qcFacts: f({ required: true, role: 'lead', shareBy: 'lead' }) });
+		expect(lead.main?.key).toBe('ask');
+		expect(lead.second?.key).toBe('share_without');
+		// Files still arriving: no share is offered, asking a colleague is.
+		const blocked = s({ shared: false, shareBlocked: '2 files are still being prepared', qcFacts: f() });
+		expect(blocked.main?.key).toBe('ask');
+		expect([blocked.second, ...blocked.menu].some((b) => b?.key === 'share')).toBe(false);
+	});
+	it('a share that waits: its countdown, Undo sharing only, no main button', () => {
+		const f = { qc: null, required: false, shareBy: 'artist' as const, role: 'artist' as const, shared: 'waiting' as const, waitText: 'The message to the client goes out in 5 minutes.' };
+		const wait = s({ shared: false, qcFacts: f });
+		expect(wait.main).toBeUndefined();
+		expect(wait.second).toMatchObject({ key: 'undo', label: 'Undo sharing' });
+		expect(wait.note.at(-1)).toBe('The message to the client goes out in 5 minutes.');
+		expect(s({ shared: false, qcFacts: { ...f, mayUndo: false } }).second?.key).not.toBe('undo');
+	});
 	it('follows the version', () => {
 		expect(s({ shared: false, fixed: { made: 7, total: 8 } })).toMatchObject({
 			note: ['From Meera, today', '7 of 8 comments fixed'],

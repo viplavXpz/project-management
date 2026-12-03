@@ -108,6 +108,10 @@
 			{archived}
 			projectWatermark={data.settings?.watermark_enabled ?? null}
 			company={data.project.client_company_name ?? 'the client'}
+			sharing={{
+				qcRequired: !!(data.project as { qc_required?: boolean }).qc_required,
+				shareBy: (data.project as { share_by?: string }).share_by === 'lead' ? 'lead' : 'artist'
+			}}
 			readOnly={data.previewing}
 		/>
 	{:else}
