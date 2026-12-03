@@ -96,7 +96,7 @@ async fn the_checker_and_the_asker_hear_and_nobody_else(pool: PgPool) {
         assert_eq!(of(&s, w.admin, channel).len(), 1, "{channel}");
     }
     deliver(&w, at(31)).await;
-    let sent = w.wa.sent();
+    let sent = w.wa.messages();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].template, "xp_qc_request");
 

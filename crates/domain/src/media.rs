@@ -70,8 +70,14 @@ key_enum!(
     }
 );
 
-/// 10 GiB, the binding per-file limit (D5).
+/// 10 GiB, the binding per-file limit of finals (D5): they are only streamed and hashed.
 pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+/// 2 GiB, the per-file limit of review originals (small-server S2): video, image and model files
+/// that the small server converts.
+pub const MAX_REVIEW_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// 2 GiB, the per-file limit of briefs (`brief_too_large`, S-6): reference material, not masters.
+/// The one place it is defined; the upload route and `classify` both read it.
+pub const MAX_BRIEF_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Every upload part except the last is exactly this size (D5).
 pub const PART_BYTES: u64 = 16 * 1024 * 1024;
 /// At most this many part URLs are presigned per request (D5).
@@ -106,6 +112,8 @@ fn media_extension(ext: &str) -> Option<(SourceFormat, MediaKind)> {
 }
 
 /// Decides a file's format and kind from its name and declared size, before any byte is stored.
+/// Review originals may be at most 2 GiB (`file_too_large`), finals 10 GiB, briefs 2 GiB
+/// (`brief_too_large`).
 ///
 /// Review files and final masters must be video, image or model files; briefs may also be PDF,
 /// Office, archive, CAD and Adobe files, which are stored and never processed. Only the last
@@ -118,8 +126,11 @@ pub fn classify(
     if size == 0 {
         return Err("empty_file");
     }
-    if size > MAX_FILE_BYTES {
-        return Err("file_too_large");
+    match purpose {
+        FilePurpose::Review if size > MAX_REVIEW_FILE_BYTES => return Err("file_too_large"),
+        FilePurpose::Final if size > MAX_FILE_BYTES => return Err("file_too_large"),
+        FilePurpose::Brief if size > MAX_BRIEF_FILE_BYTES => return Err("brief_too_large"),
+        _ => {}
     }
     let ext = match filename.rsplit_once('.') {
         Some((_, ext)) if !ext.is_empty() => ext.to_ascii_lowercase(),
@@ -396,25 +407,17 @@ key_enum!(
     }
 );
 
-/// The proxy ladder by short edge (so vertical cuts work): 720 always (or the source's own short
-/// edge when smaller), 1080 from a 1080 source, 2160 only with the project's 4K setting and a
-/// 2160 source. Never upscales; edges are even, as yuv420p needs.
-pub fn video_ladder(width: u32, height: u32, project_4k: bool) -> Vec<(Rendition, u32)> {
-    let short = width.min(height);
-    let even = |e: u32| e & !1;
-    let mut out = Vec::with_capacity(3);
-    let first = even(short.min(720));
-    if first == 0 {
-        return out;
+/// The one review copy of a video (small-server S1): short edge 1080 (so vertical cuts work), or
+/// the source's own even short edge when that is smaller. It is stored as `Video1080` when it is
+/// 1080 and as `Video720` otherwise, so players need no new kind; files made before keep their
+/// 720, 1080 and 2160 copies. Never upscales; edges are even, as yuv420p needs.
+pub fn video_ladder(width: u32, height: u32) -> Vec<(Rendition, u32)> {
+    let edge = width.min(height).min(1080) & !1;
+    match edge {
+        0 => Vec::new(),
+        1080 => vec![(Rendition::Video1080, 1080)],
+        e => vec![(Rendition::Video720, e)],
     }
-    out.push((Rendition::Video720, first));
-    if short >= 1080 {
-        out.push((Rendition::Video1080, 1080));
-    }
-    if project_4k && short >= 2160 {
-        out.push((Rendition::Video2160, 2160));
-    }
-    out
 }
 
 pub const SPRITE_MAX_THUMBS: u32 = 600;
@@ -701,7 +704,9 @@ pub fn pipeline_job(purpose: FilePurpose, kind: MediaKind) -> Option<JobKind> {
 /// Queue priority of a file's processing job (lower runs first). The video pool runs one job
 /// at a time, so a 12-minute clip would hold every short one behind it for as long as it takes
 /// (MEDIA-4): the smaller the video, the sooner it runs; first come first served within a
-/// class. Everything else keeps the default.
+/// class. The general pool also runs one job at a time (small-server M6): what a person waits
+/// for comes first (comment snapshots and decision PDFs), then finals, briefs, images, and 3D
+/// models last. Maintenance keeps the default.
 pub fn job_priority(kind: JobKind, size: u64) -> i16 {
     const MIB: u64 = 1024 * 1024;
     match kind {
@@ -711,6 +716,10 @@ pub fn job_priority(kind: JobKind, size: u64) -> i16 {
             s if s <= 4 * 1024 * MIB => 110,
             _ => 120,
         },
+        JobKind::CommentSnapshot | JobKind::DecisionExportPdf => 60,
+        JobKind::ProcessFinal => 80,
+        JobKind::ProcessBrief => 85,
+        JobKind::ProcessModel | JobKind::RenderModelPoster => 110,
         _ => 100,
     }
 }
@@ -768,45 +777,35 @@ fn hash_timeout(size: u64) -> Duration {
 
 /// Wall-clock limit for one job's tool run (after which its process group is killed).
 ///
-/// Video: `10 min + 4 × duration × ladder_steps` (at least one step); before the duration is
-/// known, the hashing allowance (at least 10 min). Images 10 min, EXR/PSD 20 min, GLB 20 min.
-/// Finals and briefs are hash-bound: `size / 20 MB/s + 5 min`. Maintenance 10 min.
+/// Video: `15 min + 25 × duration` (a slow vCPU with a 4K ProRes source; small-server S1); before
+/// the duration is known, the hashing allowance (at least 15 min). Images (EXR and PSD too) and
+/// GLB 60 min. Finals and briefs are hash-bound: `size / 20 MB/s + 5 min`. Maintenance 10 min.
 pub fn tool_timeout(
     kind: JobKind,
-    format: SourceFormat,
+    // Kept for callers; since small-server S1 every image format gets the same hour.
+    _format: SourceFormat,
     size: u64,
     duration_ms: Option<u64>,
-    ladder_steps: u32,
 ) -> Duration {
     match kind {
         JobKind::ProcessVideo => match duration_ms {
             Some(ms) => {
-                let steps = u64::from(ladder_steps.max(1));
-                Duration::from_secs(10 * MINUTE)
-                    + Duration::from_millis(ms.saturating_mul(4).saturating_mul(steps))
+                Duration::from_secs(15 * MINUTE) + Duration::from_millis(ms.saturating_mul(25))
             }
-            None => hash_timeout(size).max(Duration::from_secs(10 * MINUTE)),
+            None => hash_timeout(size).max(Duration::from_secs(15 * MINUTE)),
         },
-        JobKind::ProcessImage => match format {
-            SourceFormat::Exr | SourceFormat::Psd => Duration::from_secs(20 * MINUTE),
-            _ => Duration::from_secs(10 * MINUTE),
-        },
-        JobKind::ProcessModel | JobKind::RenderModelPoster => Duration::from_secs(20 * MINUTE),
-        // Plan 4 D30: one frame, one image or one 3D view (the render service's own limit is
-        // 60 s per request).
-        JobKind::CommentSnapshot => Duration::from_secs(2 * MINUTE),
+        JobKind::ProcessImage | JobKind::ProcessModel | JobKind::RenderModelPoster => {
+            Duration::from_secs(60 * MINUTE)
+        }
+        // Plan 4 D30: one frame, one image or one 3D view. The render service's own limit is 180 s
+        // per request on the one slow CPU and the worker waits 195 s for it, so the job (fetch,
+        // frame, render, upload) gets more than that.
+        JobKind::CommentSnapshot => Duration::from_secs(10 * MINUTE),
         JobKind::ProcessFinal | JobKind::ProcessBrief => hash_timeout(size),
         JobKind::ExpireUploads | JobKind::GcObjects => Duration::from_secs(10 * MINUTE),
-        // Plan 8 H3: the whole job (fetch, print at most 60 s, upload).
-        JobKind::DecisionExportPdf => Duration::from_secs(3 * MINUTE),
+        // Plan 8 H3: the whole job (fetch, print at most 180 s, upload).
+        JobKind::DecisionExportPdf => Duration::from_secs(8 * MINUTE),
     }
-}
-
-/// Free scratch space needed before claiming a job: `size × 2.5 + 2 GiB` (D13).
-pub fn scratch_needed(size: u64) -> u64 {
-    const TWO_GIB: u64 = 2 * 1024 * 1024 * 1024;
-    let scaled = u128::from(size) * 5 / 2 + u128::from(TWO_GIB);
-    u64::try_from(scaled).unwrap_or(u64::MAX)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -963,15 +962,33 @@ mod tests {
                 Err("unsupported_type")
             );
             assert_eq!(classify(purpose, "a.mp4", 0), Err("empty_file"));
-            assert_eq!(
-                classify(purpose, "a.mp4", MAX_FILE_BYTES),
-                Ok((SourceFormat::Mp4, MediaKind::Video))
+        }
+        // Review originals: 2 GiB. Finals: 10 GiB. Briefs: 2 GiB, in their own words.
+        assert_eq!(MAX_REVIEW_FILE_BYTES, 2_147_483_648);
+        for name in [
+            "a.mp4", "a.mov", "a.jpg", "a.exr", "a.psd", "a.tiff", "a.glb",
+        ] {
+            assert!(
+                classify(Review, name, MAX_REVIEW_FILE_BYTES).is_ok(),
+                "{name}"
             );
             assert_eq!(
-                classify(purpose, "a.mp4", MAX_FILE_BYTES + 1),
+                classify(Review, name, MAX_REVIEW_FILE_BYTES + 1),
+                Err("file_too_large"),
+                "{name}"
+            );
+            assert!(classify(Final, name, MAX_FILE_BYTES).is_ok(), "{name}");
+            assert_eq!(
+                classify(Final, name, MAX_FILE_BYTES + 1),
                 Err("file_too_large")
             );
         }
+        assert!(classify(Review, "a.mp4", 1).is_ok());
+        assert!(classify(Brief, "a.pdf", MAX_BRIEF_FILE_BYTES).is_ok());
+        assert_eq!(
+            classify(Brief, "a.pdf", MAX_BRIEF_FILE_BYTES + 1),
+            Err("brief_too_large")
+        );
         assert_eq!(MAX_FILE_BYTES, 10_737_418_240);
         // Briefs: PDF, Office, ZIP, CAD and Adobe files are stored, not processed.
         assert_eq!(
@@ -1251,38 +1268,19 @@ mod tests {
     #[test]
     fn ladder_table() {
         use Rendition::*;
-        assert_eq!(
-            video_ladder(1920, 1080, false),
-            vec![(Video720, 720), (Video1080, 1080)]
-        );
-        assert_eq!(
-            video_ladder(1920, 1080, true),
-            vec![(Video720, 720), (Video1080, 1080)]
-        );
-        assert_eq!(
-            video_ladder(1080, 1920, false),
-            vec![(Video720, 720), (Video1080, 1080)]
-        );
-        assert_eq!(
-            video_ladder(3840, 2160, false),
-            vec![(Video720, 720), (Video1080, 1080)]
-        );
-        assert_eq!(
-            video_ladder(3840, 2160, true),
-            vec![(Video720, 720), (Video1080, 1080), (Video2160, 2160)]
-        );
-        assert_eq!(
-            video_ladder(2160, 3840, true),
-            vec![(Video720, 720), (Video1080, 1080), (Video2160, 2160)]
-        );
-        assert_eq!(video_ladder(640, 360, true), vec![(Video720, 360)]);
-        assert_eq!(video_ladder(1280, 720, true), vec![(Video720, 720)]);
-        assert_eq!(
-            video_ladder(2560, 1440, true),
-            vec![(Video720, 720), (Video1080, 1080)]
-        );
+        // One copy only (small-server S1): short edge 1080, or the source's own even edge.
+        assert_eq!(video_ladder(1920, 1080), vec![(Video1080, 1080)]);
+        assert_eq!(video_ladder(1080, 1920), vec![(Video1080, 1080)]);
+        assert_eq!(video_ladder(3840, 2160), vec![(Video1080, 1080)]);
+        assert_eq!(video_ladder(2160, 3840), vec![(Video1080, 1080)]);
+        assert_eq!(video_ladder(2560, 1440), vec![(Video1080, 1080)]);
+        assert_eq!(video_ladder(1280, 720), vec![(Video720, 720)]);
+        assert_eq!(video_ladder(640, 360), vec![(Video720, 360)]);
+        assert_eq!(video_ladder(1600, 900), vec![(Video720, 900)]);
         // Odd short edges round down to even (yuv420p), never up.
-        assert_eq!(video_ladder(641, 361, false), vec![(Video720, 360)]);
+        assert_eq!(video_ladder(641, 361), vec![(Video720, 360)]);
+        assert_eq!(video_ladder(1919, 1079), vec![(Video720, 1078)]);
+        assert!(video_ladder(100, 1).is_empty());
         for (w, h) in [
             (320, 240),
             (1919, 1079),
@@ -1290,14 +1288,15 @@ mod tests {
             (7680, 4320),
             (100, 3000),
         ] {
-            for k in [false, true] {
-                for (_, edge) in video_ladder(w, h, k) {
-                    assert!(edge <= w.min(h), "upscaled {w}x{h}");
-                }
-            }
+            let l = video_ladder(w, h);
+            assert_eq!(l.len(), 1, "{w}x{h}");
+            assert!(l[0].1 <= w.min(h), "upscaled {w}x{h}");
+            assert_eq!(l[0].1 % 2, 0);
         }
         assert_eq!(Video720.key(), "video_720");
         assert_eq!(Rendition::from_key("glb_mobile"), Some(GlbMobile));
+        // Old files keep their 2160 copy.
+        assert_eq!(Rendition::from_key("video_2160"), Some(Video2160));
     }
 
     #[test]
@@ -1726,8 +1725,8 @@ mod tests {
             FailureClass::Transient
         );
         assert_eq!(
-            tool_timeout(k, SourceFormat::Mp4, 1_000_000_000, Some(60_000), 2),
-            Duration::from_secs(2 * 60)
+            tool_timeout(k, SourceFormat::Mp4, 1_000_000_000, Some(60_000)),
+            Duration::from_secs(10 * 60)
         );
     }
 
@@ -1736,64 +1735,55 @@ mod tests {
         use JobKind::*;
         let min = |m: u64| Duration::from_secs(m * 60);
         let gb = 1_000_000_000;
+        // 15 min + 25 x duration (small-server S1).
         assert_eq!(
-            tool_timeout(ProcessVideo, SourceFormat::Mov, gb, Some(60_000), 2),
-            min(10) + Duration::from_secs(480)
+            tool_timeout(ProcessVideo, SourceFormat::Mov, gb, Some(60_000)),
+            min(15) + Duration::from_secs(25 * 60)
         );
-        let short = tool_timeout(ProcessVideo, SourceFormat::Mp4, gb, Some(10_000), 2);
-        let long = tool_timeout(ProcessVideo, SourceFormat::Mp4, gb, Some(600_000), 2);
-        let more = tool_timeout(ProcessVideo, SourceFormat::Mp4, gb, Some(600_000), 3);
-        assert!(short < long && long < more);
+        let short = tool_timeout(ProcessVideo, SourceFormat::Mp4, gb, Some(10_000));
+        let long = tool_timeout(ProcessVideo, SourceFormat::Mp4, gb, Some(600_000));
+        assert!(short < long);
+        assert_eq!(short, min(15) + Duration::from_secs(250));
         // Unknown duration: at least the hashing allowance.
         assert!(
-            tool_timeout(ProcessVideo, SourceFormat::Mp4, 10 * GIB, None, 2)
-                >= tool_timeout(ProcessFinal, SourceFormat::Mp4, 10 * GIB, None, 0)
+            tool_timeout(ProcessVideo, SourceFormat::Mp4, 10 * GIB, None)
+                >= tool_timeout(ProcessFinal, SourceFormat::Mp4, 10 * GIB, None)
         );
+        // Images, EXR, PSD and GLB: an hour.
+        for f in [
+            SourceFormat::Jpeg,
+            SourceFormat::Png,
+            SourceFormat::Tiff,
+            SourceFormat::Exr,
+            SourceFormat::Psd,
+        ] {
+            assert_eq!(tool_timeout(ProcessImage, f, gb, None), min(60), "{f:?}");
+        }
         assert_eq!(
-            tool_timeout(ProcessImage, SourceFormat::Jpeg, gb, None, 0),
-            min(10)
-        );
-        assert_eq!(
-            tool_timeout(ProcessImage, SourceFormat::Exr, gb, None, 0),
-            min(20)
-        );
-        assert_eq!(
-            tool_timeout(ProcessImage, SourceFormat::Psd, gb, None, 0),
-            min(20)
-        );
-        assert_eq!(
-            tool_timeout(ProcessModel, SourceFormat::Glb, gb, None, 0),
-            min(20)
+            tool_timeout(ProcessModel, SourceFormat::Glb, gb, None),
+            min(60)
         );
         // Hash: size / 20 MB/s + 5 min.
         assert_eq!(
-            tool_timeout(ProcessFinal, SourceFormat::Mov, 20_000_000 * 60, None, 0),
+            tool_timeout(ProcessFinal, SourceFormat::Mov, 20_000_000 * 60, None),
             min(6)
         );
         assert_eq!(
-            tool_timeout(ProcessBrief, SourceFormat::Other, 1, None, 0),
+            tool_timeout(ProcessBrief, SourceFormat::Other, 1, None),
             min(5) + Duration::from_secs(1)
         );
     }
 
     #[test]
-    fn scratch_needed_formula() {
-        assert_eq!(scratch_needed(0), 2 * GIB);
-        assert_eq!(scratch_needed(2), 5 + 2 * GIB);
-        assert_eq!(scratch_needed(10 * GIB), 25 * GIB + 2 * GIB);
-        assert_eq!(scratch_needed(u64::MAX), u64::MAX);
-    }
-
-    #[test]
     fn decision_export_pdf_policy() {
-        // Plan 8 H3 (D6): general pool, the first run and two retries, 3 minutes for the job.
+        // Plan 8 H3 (D6): general pool, the first run and two retries, 8 minutes for the job.
         let k = JobKind::DecisionExportPdf;
         assert_eq!(JobKind::from_key("decision_export_pdf"), Some(k));
         assert_eq!(k.pool(), Pool::General);
         assert_eq!(k.max_attempts(), 3);
         assert_eq!(
-            tool_timeout(k, SourceFormat::Other, 0, None, 0),
-            Duration::from_secs(180)
+            tool_timeout(k, SourceFormat::Other, 0, None),
+            Duration::from_secs(8 * 60)
         );
     }
 
@@ -1948,5 +1938,18 @@ mod tests {
         );
         assert_eq!(job_priority(JobKind::ProcessImage, 9_000_000_000), 100);
         assert_eq!(job_priority(JobKind::ProcessVideo, 500_000_000), 100);
+    }
+
+    #[test]
+    fn the_general_pool_runs_quick_things_first() {
+        // Small-server M6: one general worker, one job at a time. The comments people wait for
+        // come first (snapshots, decision PDFs), then finals, then images, then 3D models.
+        use JobKind::*;
+        let p = |k| job_priority(k, 1_000_000);
+        assert!(p(CommentSnapshot) < p(ProcessFinal));
+        assert!(p(DecisionExportPdf) < p(ProcessFinal));
+        assert!(p(ProcessFinal) < p(ProcessImage));
+        assert!(p(ProcessImage) < p(ProcessModel));
+        assert!(p(ProcessImage) < p(RenderModelPoster));
     }
 }

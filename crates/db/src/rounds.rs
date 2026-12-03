@@ -547,13 +547,17 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
             }
             // D30: the studio's snapshot of the exact frame (studio-only).
             sqlx::query(
-                "select app.job_enqueue($1, $2, 'comment_snapshot', $3, $4, 100::smallint, $5, 4, $5)",
+                "select app.job_enqueue($1, $2, 'comment_snapshot', $3, $4, $6, $5, 4, $5)",
             )
             .bind(Uuid::now_v7())
             .bind(p.t.studio.as_uuid())
             .bind(json!({ "comment_id": id }))
             .bind(format!("snapshot:{}", id.as_uuid()))
             .bind(now)
+            .bind(domain::media::job_priority(
+                domain::media::JobKind::CommentSnapshot,
+                0,
+            ))
             .execute(&mut *c)
             .await?;
         }

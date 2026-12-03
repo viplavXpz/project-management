@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{ProjectId, QcRequestId, UserId, VersionId};
 use domain::media::{VersionKind, can_edit_items};
-use domain::planning::today_ist;
 use domain::qc::QcState;
 use serde_json::json;
 use sqlx::PgConnection;
@@ -284,21 +283,13 @@ pub async fn ask(
     if makers.contains(&checker) {
         return Ok(Outcome::Refused("own_work"));
     }
-    let there: Option<bool> =
-        sqlx::query_scalar("select on_project from app.colleagues($1, $2) where user_id = $3")
-            .bind(project.as_uuid())
-            .bind(today_ist(now))
-            .bind(checker.as_uuid())
-            .fetch_optional(&mut *conn)
-            .await?;
-    let Some(there) = there else {
+    if able(conn, &[checker.as_uuid()]).await?.is_empty()
+        || checker == by
+        || hand_over::ensure_guest(conn, project, checker, now)
+            .await?
+            .is_none()
+    {
         return Ok(Outcome::Refused("not_available"));
-    };
-    if able(conn, &[checker.as_uuid()]).await?.is_empty() {
-        return Ok(Outcome::Refused("not_available"));
-    }
-    if !there {
-        hand_over::ensure_guest(conn, project, checker, by, now).await?;
     }
     let raw: Raw = sqlx::query_as(&format!(
         "insert into app.qc_requests as q \

@@ -10,8 +10,8 @@
 //!   1 h; `Cache-Control: no-store`.
 //! - `GET /api/projects/{id}/media-settings` (studio: `version.view_internal`,
 //!   `watermark.manage` or `project.edit`): `{watermark_enabled, proxy_4k}`, for the versions
-//!   page's switches.
-//! - `PUT /api/projects/{id}/media-settings {proxy_4k}` (`project.edit`): `204`;
+//!   page's switches. `proxy_4k` has no effect any more (one 1080p copy is made).
+//! - `PUT /api/projects/{id}/media-settings {proxy_4k}` (`project.edit`): `204`; no effect on media;
 //!   `422 project_archived`.
 //!
 //! Clients never see original names, statuses, failures, flags, probes or whether an original
@@ -703,7 +703,7 @@ async fn manifest(
 pub struct MediaSettingsView {
     /// The viewer watermark for this project's review media (versions may switch it off).
     pub watermark_enabled: bool,
-    /// Whether 4K sources also get a 2160p proxy.
+    /// Kept for old callers. No effect since the small-server plan: one 1080p copy is made.
     pub proxy_4k: bool,
 }
 
@@ -743,7 +743,7 @@ async fn read_media_settings(
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MediaSettingsBody {
-    /// Also make a 2160p proxy of 4K sources (applies to files processed from now on).
+    /// Kept for old callers. No effect since the small-server plan: one 1080p copy is made.
     pub proxy_4k: bool,
 }
 

@@ -240,6 +240,15 @@ async fn request_pdf(
         return Err(ApiError::Unprocessable("unsupported_format"));
     }
     let now = state.clock.now();
+    // A PDF of this project that the caller already asked for and that is still being made:
+    // join it (the same answer), do not queue a second print.
+    let open = with_user(&state.db, p.user_id, async |c| {
+        db::exports::open_pdf(c, project, now).await
+    })
+    .await?;
+    if let Some(export_id) = open {
+        return Ok((StatusCode::ACCEPTED, Json(ExportQueued { export_id })).into_response());
+    }
     let id = Uuid::now_v7();
     let key = source_key(p.studio_id, id);
     let stored = std::sync::atomic::AtomicBool::new(false);

@@ -54,7 +54,7 @@ The studio project page had 93 controls on the sample project "Alpha" with three
 | Task name, dates, artist, status, save, remove | In place in the panel, each saved in order; "…" removes |
 | Bring back from the archive | The head's "…" |
 | Delete or restore an archived project's media (Admin) | On the archived project's page. The project's name is typed to confirm (was the code) |
-| Watermark, 4K | "…", Watermark and 4K. They are also still on the versions page until W4 takes them off |
+| Watermark | "…", Watermark. (The 4K setting left the screens in the small-server plan: one 1080p copy is made.) |
 | Earlier date requests with notes | "Earlier date changes" in the milestone's panel; decisions also in History. A request about a milestone that was removed is in History only |
 | Reviews section (who approved, how, the note) | "…", Review rounds, and History |
 

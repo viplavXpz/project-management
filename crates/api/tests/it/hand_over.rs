@@ -1,6 +1,8 @@
 //! Pass on (the team runs itself, Task 4): who may be picked, all or nothing, races, guests, and
 //! nothing of it at the client. `cargo test -p api --test it hand_over::`
 
+use std::future::Future;
+
 use axum::http::{Method, StatusCode};
 use chrono::{Duration, NaiveDate};
 use domain::ids::{CommentId, ProjectId, UserId};
@@ -180,9 +182,10 @@ async fn who_work_can_be_passed_on_to(pool: PgPool) {
         // Back to the caller, and nobody is a guest from the step before.
         sqlx::query(
             "update app.comment_assignments set assignee_id = $1, passed_from = null, \
-             assigned_by = $1",
+             assigned_by = $2",
         )
         .bind(me.as_uuid())
+        .bind(t.w.lena.as_uuid())
         .execute(&t.w.h.db.admin)
         .await
         .unwrap();
@@ -486,11 +489,11 @@ async fn a_hand_over_never_reaches_a_client(pool: PgPool) {
         );
         assert!(t.w.n(&sql).await >= 1, "{who}");
     }
-    // The reason is in the studio's audit log, which no client reads.
+    // The reason is in the studio's audit log once, which no client reads.
     assert_eq!(
         t.w.n("select count(*) from app.audit_events where data ->> 'reason' = 'Out on Friday'")
             .await,
-        3
+        1
     );
     // A passed-on comment closes the round to late ones (D6).
     assert_eq!(t.w.panel(&t.w.kiran_s).await["joins_round"], Value::Null);
@@ -500,27 +503,68 @@ async fn a_hand_over_never_reaches_a_client(pool: PgPool) {
 // Races (Review Focus 3)
 // ---------------------------------------------------------------------------------------------
 
-/// Both requests queue on the project lock in the order given; each runs whole.
+impl T {
+    /// Requests of this database waiting for a lock.
+    async fn until_waiting(&self, n: i64) {
+        for _ in 0..1000 {
+            let waiting = "select count(*) from pg_stat_activity \
+                           where datname = current_database() and wait_event_type = 'Lock'";
+            if self.w.n(waiting).await >= n {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("{n} requests never queued on the project lock");
+    }
+    /// Both requests queue on the project lock, `first` before `second`; the second decides on
+    /// what the first committed.
+    async fn in_order<A, B>(
+        &self,
+        first: impl Future<Output = A>,
+        second: impl Future<Output = B>,
+    ) -> (A, B) {
+        let mut gate = self.w.h.db.admin.begin().await.unwrap();
+        sqlx::query("select 1 from app.projects where id = $1 for update")
+            .bind(self.w.p1.as_uuid())
+            .execute(&mut *gate)
+            .await
+            .unwrap();
+        tokio::join!(first, async {
+            self.until_waiting(1).await;
+            let (b, ()) = tokio::join!(second, async {
+                self.until_waiting(2).await;
+                gate.commit().await.unwrap();
+            });
+            b
+        })
+    }
+    /// The comments are Arun's again, given by the Lead.
+    async fn back_to_arun(&self) {
+        sqlx::query(
+            "update app.comment_assignments set assignee_id = $1, assigned_by = $2, \
+             passed_from = null",
+        )
+        .bind(self.arun.as_uuid())
+        .bind(self.w.lena.as_uuid())
+        .execute(&self.w.h.db.admin)
+        .await
+        .unwrap();
+    }
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn two_hand_overs_at_once_have_one_winner(pool: PgPool) {
     let t = t(pool, 1).await;
-    for _ in 0..3 {
-        let (a, b) = tokio::join!(
-            t.pass(&t.w.arun_s, &t.comments, t.mia),
-            t.pass(&t.w.arun_s, &t.comments, t.w.lena),
-        );
-        let mut got = [a, b];
-        got.sort_by_key(|r| r.0);
-        assert_eq!(got, [moved(1), unprocessable("not_yours_anymore")]);
-        assert_eq!(
-            t.w.n("select count(*) from app.comment_assignments").await,
-            1
-        );
-        sqlx::query("update app.comment_assignments set assignee_id = $1, assigned_by = $1")
-            .bind(t.arun.as_uuid())
-            .execute(&t.w.h.db.admin)
-            .await
-            .unwrap();
+    for (a, b) in [(t.mia, t.w.lena), (t.w.lena, t.mia)] {
+        let got = t
+            .in_order(
+                t.pass(&t.w.arun_s, &t.comments, a),
+                t.pass(&t.w.arun_s, &t.comments, b),
+            )
+            .await;
+        assert_eq!(got, (moved(1), unprocessable("not_yours_anymore")));
+        assert_eq!(t.holder(t.comments[0]).await, Some(a.as_uuid()));
+        t.back_to_arun().await;
     }
 }
 
@@ -528,40 +572,33 @@ async fn two_hand_overs_at_once_have_one_winner(pool: PgPool) {
 async fn a_hand_over_against_done_loses_no_status(pool: PgPool) {
     let t = t(pool, 1).await;
     let c = t.comments[0];
-    let done = format!("/api/projects/{}/comments/{c}/done", t.w.p1);
-    for _ in 0..4 {
-        let (a, b) = tokio::join!(
-            t.pass(&t.w.arun_s, &t.comments, t.mia),
-            t.w.call(
-                Method::PUT,
-                &done,
-                &t.w.arun_s,
-                Some(json!({ "done": true }))
-            ),
-        );
-        let marks = t.w.n("select count(*) from app.comment_done").await;
-        if a == moved(1) {
-            // Passed on first: no longer theirs to finish, and the new holder starts with it open.
-            assert_eq!(b.0, StatusCode::NOT_FOUND);
-            assert_eq!(t.holder(c).await, Some(t.mia.as_uuid()));
-            assert_eq!(marks, 0);
-        } else {
-            // Finished first: it stays finished, and theirs.
-            assert_eq!(a, unprocessable("comment_closed"));
-            assert_eq!(b.0, StatusCode::NO_CONTENT);
-            assert_eq!(t.holder(c).await, Some(t.arun.as_uuid()));
-            assert_eq!(marks, 1);
-        }
-        sqlx::raw_sql("delete from app.comment_done")
-            .execute(&t.w.h.db.admin)
-            .await
-            .unwrap();
-        sqlx::query("update app.comment_assignments set assignee_id = $1, assigned_by = $1")
-            .bind(t.arun.as_uuid())
-            .execute(&t.w.h.db.admin)
-            .await
-            .unwrap();
-    }
+    let uri = format!("/api/projects/{}/comments/{c}/done", t.w.p1);
+    let done = || {
+        t.w.call(
+            Method::PUT,
+            &uri,
+            &t.w.arun_s,
+            Some(json!({ "done": true })),
+        )
+    };
+    // Passed on first: no longer theirs to finish, and the new holder starts with it open.
+    let (a, b) = t
+        .in_order(t.pass(&t.w.arun_s, &t.comments, t.mia), done())
+        .await;
+    assert_eq!((a, b.0), (moved(1), StatusCode::NOT_FOUND));
+    assert_eq!(t.holder(c).await, Some(t.mia.as_uuid()));
+    assert_eq!(t.w.n("select count(*) from app.comment_done").await, 0);
+    // Finished first: it stays finished, and theirs.
+    t.back_to_arun().await;
+    let (b, a) = t
+        .in_order(done(), t.pass(&t.w.arun_s, &t.comments, t.mia))
+        .await;
+    assert_eq!(
+        (b.0, a),
+        (StatusCode::NO_CONTENT, unprocessable("comment_closed"))
+    );
+    assert_eq!(t.holder(c).await, Some(t.arun.as_uuid()));
+    assert_eq!(t.w.n("select count(*) from app.comment_done").await, 1);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -569,29 +606,282 @@ async fn a_hand_over_against_a_leads_assignment_leaves_the_leads(pool: PgPool) {
     let t = t(pool, 1).await;
     let c = t.comments[0];
     let uri = format!("/api/projects/{}/comments/{c}/assignee", t.w.p1);
-    for _ in 0..3 {
-        let (a, b) = tokio::join!(
-            t.pass(&t.w.arun_s, &t.comments, t.mia),
-            t.w.call(
-                Method::PUT,
-                &uri,
-                &t.w.lena_s,
-                Some(json!({ "user_id": t.w.lena }))
-            ),
-        );
-        assert_eq!(b.0, StatusCode::NO_CONTENT);
-        assert!(
-            a == moved(1) || a == unprocessable("not_yours_anymore"),
-            "{a:?}"
-        );
-        // Whichever came first, the Lead's word stands and there is one holder.
-        assert_eq!(t.holder(c).await, Some(t.w.lena.as_uuid()));
-        sqlx::query("update app.comment_assignments set assignee_id = $1, assigned_by = $1")
-            .bind(t.arun.as_uuid())
-            .execute(&t.w.h.db.admin)
+    let assign = || {
+        t.w.call(
+            Method::PUT,
+            &uri,
+            &t.w.lena_s,
+            Some(json!({ "user_id": t.w.lena })),
+        )
+    };
+    let pass = || t.pass(&t.w.arun_s, &t.comments, t.mia);
+    let (a, b) = t.in_order(pass(), assign()).await;
+    assert_eq!((a, b.0), (moved(1), StatusCode::NO_CONTENT));
+    assert_eq!(t.holder(c).await, Some(t.w.lena.as_uuid()));
+    t.back_to_arun().await;
+    let (b, a) = t.in_order(assign(), pass()).await;
+    assert_eq!(
+        (b.0, a),
+        (StatusCode::NO_CONTENT, unprocessable("not_yours_anymore"))
+    );
+    assert_eq!(t.holder(c).await, Some(t.w.lena.as_uuid()));
+}
+
+/// The person it goes to is deactivated at the same moment. Either way nobody who cannot sign in
+/// keeps it, and no access is left behind.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_hand_over_against_a_deactivation(pool: PgPool) {
+    let t = t(pool, 1).await;
+    let c = t.comments[0];
+    let admin: Uuid = sqlx::query_scalar(
+        "select m.user_id from app.studio_memberships m join app.roles r on r.id = m.role_id \
+         where r.name = 'Admin' limit 1",
+    )
+    .fetch_one(&t.w.h.db.admin)
+    .await
+    .unwrap();
+    let zoe =
+        t.w.h
+            .studio
+            .staff("Zoe", "zoe@xperie.nz", t.w.h.roles.artist)
             .await
             .unwrap();
+
+    // The deactivation is first: the hand-over waits for it and is refused.
+    let mut tx = t.w.h.db.app.begin().await.unwrap();
+    db::tx::set_local_user(&mut tx, UserId(admin))
+        .await
+        .unwrap();
+    assert!(db::users::deactivate(&mut tx, t.mia, t0()).await.unwrap());
+    let (got, ()) = tokio::join!(t.pass(&t.w.arun_s, &t.comments, t.mia), async {
+        t.until_waiting(1).await;
+        tx.commit().await.unwrap();
+    });
+    assert_eq!(got, unprocessable("not_available"));
+    assert_eq!(t.holder(c).await, Some(t.arun.as_uuid()));
+    assert_eq!(t.member(t.mia).await, None);
+
+    // The hand-over is first: the deactivation waits, and takes the comment and the access away.
+    let mut tx = t.w.h.db.app.begin().await.unwrap();
+    db::tx::set_local_user(&mut tx, t.arun).await.unwrap();
+    let r = db::hand_over::hand_over(
+        &mut tx,
+        t.w.p1,
+        &[CommentId(c)],
+        zoe,
+        None,
+        t.arun,
+        false,
+        t0(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r, db::versions::Outcome::Done(1));
+    let off = db::tx::with_user(&t.w.h.db.app, UserId(admin), async |conn| {
+        db::users::deactivate(conn, zoe, t0()).await
+    });
+    let (off, ()) = tokio::join!(off, async {
+        t.until_waiting(1).await;
+        tx.commit().await.unwrap();
+    });
+    assert!(off.unwrap());
+    assert_eq!(t.holder(c).await, None, "the Lead's to give");
+    assert_eq!(t.member(zoe).await, Some(("removed".into(), true)));
+    assert_eq!(
+        t.w.n(
+            "select count(*) from app.audit_events where action = 'comment.unassigned' \
+               and data ->> 'reason' = 'deactivated'"
+        )
+        .await,
+        1
+    );
+}
+
+/// The same call again answers 0, also once it would be refused; the same for an Undo.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_same_call_again_moves_nothing(pool: PgPool) {
+    let t = t(pool, 2).await;
+    let (c, arun) = (&t.comments, &t.w.arun_s);
+    assert_eq!(t.pass(arun, c, t.mia).await, moved(2));
+    assert_eq!(t.pass(arun, c, t.mia).await, moved(0));
+    assert_eq!(t.pass(arun, c, t.arun).await, moved(2), "Undo");
+    assert_eq!(t.pass(arun, c, t.arun).await, moved(0));
+    assert_eq!(
+        t.w.n("select count(*) from app.audit_events where action = 'comments.handed_over'")
+            .await,
+        2
+    );
+    assert_eq!(t.pass(arun, c, t.mia).await, moved(2));
+    t.tick(600);
+    t.close(c[0]).await;
+    assert_eq!(t.pass(arun, c, t.mia).await, moved(0));
+    assert_eq!(
+        t.pass(arun, c, t.w.lena).await,
+        unprocessable("not_yours_anymore")
+    );
+}
+
+/// Owner, 3 Dec: who gets the work sees from whom and why; so does who gives out work. Nobody else,
+/// and only while that hand-over is what stands.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_new_holder_reads_why(pool: PgPool) {
+    let t = t(pool, 1).await;
+    let c = t.comments[0];
+    let zoe =
+        t.w.h
+            .studio
+            .staff("Zoe", "zoe@xperie.nz", t.w.h.roles.artist)
+            .await
+            .unwrap();
+    t.w.h.studio.assign(t.w.p1, zoe).await.unwrap();
+    let zoe_s = t.w.h.session_for(zoe).await;
+    let one = format!("/api/projects/{}/comments/{c}", t.w.p1);
+    let list = t.w.v("comments");
+    // In the room, the same in the list and alone. The key is always there.
+    let room = async |s: &str| {
+        let (status, a) = t.w.call(Method::GET, &one, s, None).await;
+        assert_eq!(status, StatusCode::OK, "{a}");
+        let (_, l) = t.w.call(Method::GET, &list, s, None).await;
+        assert_eq!(l["comments"][0]["handed_over"], a["handed_over"]);
+        assert!(a.as_object().unwrap().contains_key("handed_over"));
+        a["handed_over"].clone()
+    };
+    let work = async |s: &str| {
+        let (_, v) = t.w.call(Method::GET, "/api/me/work", s, None).await;
+        v["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["fixes"].as_array().unwrap().clone())
+            .find(|f| f["comment_id"] == json!(c))
+            .map(|f| {
+                assert!(f.as_object().unwrap().contains_key("handed_over"));
+                f["handed_over"].clone()
+            })
+    };
+    // It came by itself.
+    assert_eq!(work(&t.w.arun_s).await, Some(Value::Null));
+    assert_eq!(room(&t.w.lena_s).await, Value::Null);
+
+    let reason = "Out on Friday";
+    let body = json!({ "comment_ids": [c], "to": t.mia, "reason": reason });
+    assert_eq!(t.post(&t.w.arun_s, body).await, moved(1));
+    let told = json!({ "from_name": "Arun", "reason": reason });
+    assert_eq!(work(&t.mia_s).await, Some(told.clone()));
+    assert_eq!(room(&t.mia_s).await, told);
+    assert_eq!(room(&t.w.lena_s).await, told);
+    for s in [&t.w.arun_s, &zoe_s] {
+        assert_eq!(room(s).await, Value::Null);
     }
+    for s in [&t.w.riya_s, &t.w.kiran_s] {
+        for uri in [&one, &list, &t.w.v("round"), &t.w.rounds()] {
+            let (status, v) = t.w.call(Method::GET, uri, s, None).await;
+            assert_eq!(status, StatusCode::OK);
+            let text = v.to_string();
+            assert!(
+                !text.contains("handed_over") && !text.contains(reason),
+                "{text}"
+            );
+        }
+    }
+    // Without a reason: from whom.
+    assert_eq!(t.pass(&t.mia_s, &[c], zoe).await, moved(1));
+    assert_eq!(room(&zoe_s).await, json!({ "from_name": "Mia" }));
+    // Undone: as before it.
+    assert_eq!(t.pass(&t.mia_s, &[c], t.mia).await, moved(1));
+    assert_eq!(room(&t.mia_s).await, Value::Null);
+
+    // A Lead assigns it by hand: gone, also when the release before this one does it.
+    let body = json!({ "comment_ids": [c], "to": zoe, "reason": reason });
+    assert_eq!(t.post(&t.w.lena_s, body.clone()).await, moved(1));
+    assert_eq!(room(&zoe_s).await["reason"], reason);
+    let assign = format!("{one}/assignee");
+    let to = json!({ "user_id": t.arun });
+    let (status, _) = t.w.call(Method::PUT, &assign, &t.w.lena_s, Some(to)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(room(&t.w.arun_s).await, Value::Null);
+    assert_eq!(
+        t.w.n("select count(*) from app.comment_assignments where reason is not null")
+            .await,
+        0
+    );
+    assert_eq!(t.post(&t.w.lena_s, body).await, moved(1));
+    sqlx::query(
+        "update app.comment_assignments set assignee_id = $1, \
+         assigned_at = assigned_at + interval '1 second'",
+    )
+    .bind(t.arun.as_uuid())
+    .execute(&t.w.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(room(&t.w.arun_s).await, Value::Null);
+    assert_eq!(work(&t.w.arun_s).await, Some(Value::Null));
+}
+
+/// Ruling M4: a comment that waits for the client's check is still a guest's; opened again, it
+/// keeps its holder.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_comment_the_client_has_not_checked_keeps_the_guest(pool: PgPool) {
+    let t = t(pool, 1).await;
+    assert_eq!(t.pass(&t.w.arun_s, &t.comments, t.mia).await, moved(1));
+    let set = async |sql: &str| {
+        sqlx::raw_sql(sql).execute(&t.w.h.db.admin).await.unwrap();
+    };
+    set(&format!(
+        "update app.comments set status = 'addressed', addressed_in_version_id = '{}'",
+        t.w.v2().await
+    ))
+    .await;
+    assert_eq!(t.run_release(86_400).await, 0);
+    set("update app.comments set status = 'reopened'").await;
+    assert_eq!(t.run_release(86_400).await, 0);
+    assert!(t.sees_project(&t.mia_s).await);
+    assert_eq!(t.holder(t.comments[0]).await, Some(t.mia.as_uuid()));
+    set("update app.comments set status = 'verified'").await;
+    assert_eq!(t.run_release(86_400).await, 1);
+}
+
+/// A freelancer who leaves within the five days is listed, never suggested, and never free after
+/// they are gone.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_leaving_freelancer_is_not_suggested(pool: PgPool) {
+    let t = t(pool, 1).await;
+    let s = &t.w.h.studio;
+    let ms = s
+        .milestone(
+            t.w.p1,
+            3,
+            "Work",
+            MilestoneKind::Internal,
+            d(12, 1),
+            d(12, 4),
+        )
+        .await
+        .unwrap();
+    for (n, (name, ends)) in [("Fay", d(12, 4)), ("Gus", d(12, 4)), ("Hal", d(12, 5))]
+        .into_iter()
+        .enumerate()
+    {
+        let mail = format!("{}@mail.com", name.to_lowercase());
+        let f = s
+            .freelancer(name, &mail, t.w.h.roles.freelancer, ends)
+            .await
+            .unwrap();
+        s.assign(t.w.p1, f).await.unwrap();
+        if name == "Gus" {
+            s.task(ms, n as i32, "Busy", d(12, 1), d(12, 4), Some(f))
+                .await
+                .unwrap();
+        }
+    }
+    let people = t.people(&t.w.arun_s).await;
+    let row = |name: &str| {
+        let p = people.iter().find(|p| p["name"] == name).unwrap();
+        json!([p["free_from"], p["suggested"]])
+    };
+    assert_eq!(row("Fay"), json!(["2026-12-01", false]));
+    assert_eq!(row("Gus"), json!([null, false]));
+    assert_eq!(row("Hal"), json!(["2026-12-01", true]));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -735,11 +1025,18 @@ async fn a_freelancer_cannot_be_brought_back(pool: PgPool) {
             );
         }
         assert_eq!(t.member(f).await, Some(("removed".into(), false)));
-        let r: Result<bool, sqlx::Error> = db::tx::with_user(&t.w.h.db.app, t.w.lena, async |c| {
-            db::hand_over::ensure_guest(c, t.w.p1, f, t.w.lena, t0()).await
+        let r: Option<bool> = db::tx::with_user(&t.w.h.db.app, t.w.lena, async |c| {
+            sqlx::query_scalar("select app.ensure_guest($1, $2, $3)")
+                .bind(t.w.p1.as_uuid())
+                .bind(f.as_uuid())
+                .bind(t0())
+                .fetch_one(c)
+                .await
         })
-        .await;
-        assert!(r.is_err(), "nor by the function itself");
+        .await
+        .unwrap();
+        assert_eq!(r, None, "nor by the function itself");
+        assert_eq!(t.member(f).await, Some(("removed".into(), false)));
     }
 }
 

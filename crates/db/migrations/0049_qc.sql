@@ -9,9 +9,9 @@
 --  3. An open request keeps a guest on the project: `app.guest_has_review_work`.
 --  4. Live hints, notices, privacy.
 --
--- Redefined from their latest definitions: `app.guest_has_review_work` (0048),
--- `app.notify_audit_actions` (0048), `app.live_query` (0043), `app.privacy_projects_of` (0038),
--- `app.notify_forget_core` (0045).
+-- Redefined from their latest definitions: `app.guest_has_review_work`,
+-- `app.notify_audit_actions` and `app.notify_forget_core` (all three 0048), `app.live_query` (0043),
+-- `app.privacy_projects_of` (0038).
 
 ------------------------------------------------------------------------------------------
 -- 1. Requests
@@ -90,7 +90,7 @@ as $$
         select 1 from app.comment_assignments a
         join app.comments c on c.id = a.comment_id
         where a.project_id = p_project and a.assignee_id = p_user
-          and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened'))
+          and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened', 'addressed'))
         or exists (
         select 1 from app.qc_requests q
         where q.project_id = p_project and q.checker_id = p_user and q.state = 'asked')
@@ -519,6 +519,13 @@ begin
     join app.qc_requests q on q.id = o.subject_id and q.studio_id = o.studio_id
     where o.studio_id = v_studio and o.action = 'qc.requested' and q.asked_by = p_user
       and q.look_at is not null;
+    -- The notice carries the time of the request, so it is found also when the outbox was pruned.
+    update app.notifications n set body = v_removed
+    from app.qc_requests q
+    where q.studio_id = v_studio and q.asked_by = p_user and q.look_at is not null
+      and n.studio_id = v_studio and n.user_id = q.checker_id and n.event = 'qc_requested'
+      and n.project_id = q.project_id and n.created_at = q.asked_at
+      and n.body is distinct from v_removed;
     update app.qc_requests q set look_at = v_removed
     where q.studio_id = v_studio and q.asked_by = p_user
       and q.look_at is not null and q.look_at is distinct from v_removed;
@@ -532,6 +539,32 @@ begin
         update app.notify_sends s set payload = null
         where s.outbox_id = any(v_asked) and s.status <> 'sending' and s.payload is not null;
     end if;
+
+    -- 0048: the reason of a hand-over they made, gave up or received, in what was said of it. A
+    -- notice carries the time of its audit entry, so it is found also when the outbox was pruned.
+    update app.notify_outbox o set data = jsonb_set(o.data, '{reason}', to_jsonb(v_removed))
+    from app.privacy_hand_overs(p_user) h
+    where o.source = 'audit' and o.source_id = h.id::text and o.studio_id = v_studio
+      and o.data ->> 'reason' is distinct from v_removed;
+    update app.notifications n set body = v_removed
+    from app.privacy_hand_overs(p_user) h
+    where n.studio_id = v_studio and n.project_id = h.project_id and n.created_at = h.at
+      and n.event in ('handed_over', 'assigned_to_you') and n.body not in ('', v_removed);
+    -- A message may be about several hand-overs: its items name theirs.
+    update app.notify_sends s
+    set status = case when s.status in ('held', 'queued') then 'cancelled' else s.status end,
+        cancel_reason = case when s.status in ('held', 'queued') then 'privacy'
+                             else s.cancel_reason end,
+        final_at = case when s.status in ('held', 'queued') then coalesce(s.final_at, p_at)
+                        else s.final_at end,
+        payload = null,
+        batch_items = (select coalesce(jsonb_agg(i.e - 'note' order by i.n), '[]'::jsonb)
+                       from jsonb_array_elements(s.batch_items) with ordinality i(e, n)),
+        updated_at = now()
+    where s.studio_id = v_studio and s.event = 'assigned_to_you' and s.status <> 'sending'
+      and exists (select 1 from jsonb_array_elements(s.batch_items) e
+                  join app.privacy_hand_overs(p_user) h on h.id::text = e ->> 'hand_over'
+                  where e ? 'note');
 
     -- The person's inbound WhatsApp replies and everything forwarded from them.
     if v_phone is not null then

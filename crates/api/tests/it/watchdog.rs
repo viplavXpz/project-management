@@ -127,7 +127,7 @@ fn sample(name: &str, free: i64, total: i64) -> DiskSample {
 #[test]
 fn disk_thresholds() {
     let v = |s: &[DiskSample]| checks::disk(s, t0(), ORIGIN);
-    // 100 GiB: 20% free is fine; 14% is low (daily); 4% is critical (hourly) and only that.
+    // 100 GiB: 20% free is fine (80 % used); 14% is low (daily); 4% is critical (hourly) and only that.
     assert!(v(&[sample("docker", 20 * GIB, 100 * GIB)]).ok);
     let low = v(&[sample("docker", 14 * GIB, 100 * GIB)]);
     assert_eq!(
@@ -146,6 +146,13 @@ fn disk_thresholds() {
         v(&[sample("docker", 8 * GIB, 60 * GIB)]).alerts[0].kind,
         "DiskLow"
     );
+    // The 80 GB server (small-server S3): alert once more than 80 % is used (an 80 GiB disk with
+    // 15 GiB free is 81 % used; with 17 GiB free it is 79 %).
+    assert_eq!(
+        keys(&v(&[sample("docker", 15 * GIB, 80 * GIB)])),
+        vec![("DiskLow", "disk_low:docker:2026-12-02".into())]
+    );
+    assert!(v(&[sample("docker", 17 * GIB, 80 * GIB)]).ok);
     // A 20 GiB scratch pool with 4 GiB free (20%): the byte floor is not applied to small disks.
     assert!(v(&[sample("scratch:video", 4 * GIB, 20 * GIB)]).ok);
     // Each disk on its own; the key carries the name.

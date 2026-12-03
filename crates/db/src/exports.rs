@@ -19,6 +19,27 @@ use uuid::Uuid;
 /// How long an export (its row and its objects) lives (D6).
 pub const EXPORT_TTL: chrono::Duration = chrono::Duration::hours(24);
 
+/// How long a queued export counts as "still being made" (the job's own limit is 8 minutes).
+pub const OPEN_FOR: chrono::Duration = chrono::Duration::minutes(10);
+
+/// The caller's own PDF export of `project` that is still being made (queued, made less than
+/// [`OPEN_FOR`] ago, not expired), newest first: a second press joins it instead of queuing
+/// another print. Row-level security shows the requester their own exports only.
+pub async fn open_pdf(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    now: DateTime<Utc>,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select id from app.decision_exports          where project_id = $1 and format = 'pdf' and status = 'queued'            and created_at > $2 and expires_at > $3          order by created_at desc limit 1",
+    )
+    .bind(project.as_uuid())
+    .bind(now - OPEN_FOR)
+    .bind(now)
+    .fetch_optional(conn)
+    .await
+}
+
 /// Where the API writes the HTML the worker prints.
 pub fn source_key(studio: StudioId, export: Uuid) -> String {
     format!("exports/{}/{export}/source.html", studio.as_uuid())
@@ -79,7 +100,7 @@ pub async fn create_pdf(
     .execute(&mut *conn)
     .await?;
     let kind = JobKind::DecisionExportPdf;
-    sqlx::query("select app.job_enqueue($1, $2, $3, $4, $5, 100::smallint, $6, $7, $6)")
+    sqlx::query("select app.job_enqueue($1, $2, $3, $4, $5, $8, $6, $7, $6)")
         .bind(Uuid::now_v7())
         .bind(e.studio.as_uuid())
         .bind(kind.key())
@@ -88,6 +109,7 @@ pub async fn create_pdf(
         .bind(format!("export:{}", e.id))
         .bind(now)
         .bind(i32::try_from(kind.max_attempts()).unwrap_or(i32::MAX))
+        .bind(domain::media::job_priority(kind, 0))
         .execute(&mut *conn)
         .await?;
     Ok(())

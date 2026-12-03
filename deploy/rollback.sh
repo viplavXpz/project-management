@@ -50,6 +50,8 @@ elif [[ -n "$failed" ]]; then
 	target="$current"
 else
 	target="$(field "$last" previous)"
+	# An older log line may name the release itself as its previous (the same tag released twice).
+	if [[ "$target" == "$current" ]]; then target="$(last_other_release "$current")"; fi
 fi
 if [[ -z "$target" || "$target" == "none" ]]; then
 	echo "rollback: there is no previous release to go back to" >&2

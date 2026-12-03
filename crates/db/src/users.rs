@@ -185,6 +185,25 @@ pub async fn bind_google_sub<'e>(
         .await
 }
 
+/// Lock the projects `user` has work on or is a member of, in id order: before the user's row, as
+/// every writer does (a hand-over locks the person it gives work to after the project).
+pub(crate) async fn lock_projects_of(
+    conn: &mut sqlx::PgConnection,
+    user: UserId,
+) -> Result<(), sqlx::Error> {
+    let projects: Vec<Uuid> = sqlx::query_scalar(
+        "select project_id from app.project_members where user_id = $1 \
+         union select project_id from app.milestone_assignees where user_id = $1 \
+         union select project_id from app.tasks where assignee_user_id = $1 \
+         union select project_id from app.comment_assignments where assignee_id = $1 \
+         union select project_id from app.qc_requests where checker_id = $1 and state = 'asked'",
+    )
+    .bind(user.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    crate::milestones::lock_projects(conn, &projects).await
+}
+
 /// Deactivate `user` at `now`: set `status = 'deactivated'` and `deactivated_at`, delete every
 /// session of the user (and every preview of them) and write a `user.deactivated` audit event
 /// by the context user.
@@ -207,16 +226,7 @@ pub async fn deactivate(
     // The projects whose people or assignments change are locked first, in id order, as every
     // planning write does (review S3-3); the user row after them, and without blocking the key
     // share an assignment insert takes on it (`for no key update`).
-    let projects: Vec<Uuid> = sqlx::query_scalar(
-        "select project_id from app.project_members where user_id = $1 \
-         union select project_id from app.milestone_assignees where user_id = $1 \
-         union select project_id from app.tasks where assignee_user_id = $1 \
-         union select project_id from app.qc_requests where checker_id = $1 and state = 'asked'",
-    )
-    .bind(user.as_uuid())
-    .fetch_all(&mut *conn)
-    .await?;
-    crate::milestones::lock_projects(conn, &projects).await?;
+    lock_projects_of(conn, user).await?;
     crate::history::set_write_time(conn, now).await?;
     let previous: Option<String> =
         sqlx::query_scalar("select status from app.users where id = $1 for no key update")
@@ -253,8 +263,8 @@ pub async fn deactivate(
     Ok(newly.is_some())
 }
 
-/// A deactivated person keeps no work (review F-11): their milestone and task assignments are
-/// removed, so no screen keeps a hidden id that every later save would refuse. Audited as
+/// A deactivated person keeps no work (review F-11): their milestone, task and comment assignments
+/// are removed (a comment is then the Lead's to give, `comment.unassigned` in the audit), so no screen keeps a hidden id that every later save would refuse. Audited as
 /// `user.assignments_removed` (by the context user) when there was anything to remove.
 async fn remove_assignments(
     conn: &mut sqlx::PgConnection,
@@ -273,6 +283,37 @@ async fn remove_assignments(
     .bind(user.as_uuid())
     .fetch_all(&mut *conn)
     .await?;
+    // After the user's row is locked: also work a hand-over gave them a moment ago, on a project
+    // that was not theirs when the projects were locked. Taking it away never waits for a project.
+    let comments: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "delete from app.comment_assignments where assignee_id = $1 \
+         returning project_id, comment_id",
+    )
+    .bind(user.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    for (project, comment) in comments {
+        crate::audit::record(
+            conn,
+            crate::audit::AuditEntry {
+                actor: None,
+                preview_of: None,
+                action: "comment.unassigned",
+                target_type: "comment",
+                target_id: Some(comment),
+                data: serde_json::json!({
+                    "project": project,
+                    // Also what links the project to the person for an erasure.
+                    "user": user,
+                    "before": { "assignee": user },
+                    "after": { "assignee": null },
+                    "reason": "deactivated",
+                }),
+                at: now,
+            },
+        )
+        .await?;
+    }
     if milestones.is_empty() && tasks.is_empty() {
         return Ok(());
     }

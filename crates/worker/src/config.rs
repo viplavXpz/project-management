@@ -7,10 +7,10 @@
 //! | `STORAGE_PUBLIC_ENDPOINT` | browser endpoint (unused by the worker) | `STORAGE_ENDPOINT` |
 //! | `STORAGE_PATH_STYLE` | path-style addressing | `true` |
 //! | `WORKER_POOL` | `video` or `general` | required |
-//! | `WORKER_CONCURRENCY` | jobs at a time | 1 (video), 2 (general) |
+//! | `WORKER_CONCURRENCY` | jobs at a time | 1 (video), 2 (general); the compose file sets 1 for both on the small server |
 //! | `SCRATCH_DIR` | this pool's scratch root | `/scratch/{pool}` |
-//! | `SCRATCH_MAX_BYTES` | cap on scratch use by jobs (`0`: no cap, the disk is the limit) | 40 GiB |
-//! | `SCRATCH_MIN_FREE_BYTES` | disk space jobs never use (Postgres and its WAL may share the disk) | 4 GiB |
+//! | `SCRATCH_MAX_BYTES` | cap on scratch use by jobs (`0`: no cap, the disk is the limit) | 12 GiB |
+//! | `SCRATCH_MIN_FREE_BYTES` | disk space jobs never use (Postgres and its WAL may share the disk) | 10 GiB |
 //! | `WORKER_MEMORY_BYTES` | memory of this container (sizes the EXR/PSD pixel cap) | the cgroup limit |
 //! | `LOG_FORMAT` | `json` or `text` | `json` |
 //! | `WORKER_ID` | lease owner | `HOSTNAME`, else `xp-worker` |
@@ -22,10 +22,13 @@ use std::path::PathBuf;
 use domain::media::Pool;
 use storage::S3Config;
 
-/// The default `SCRATCH_MAX_BYTES`: a 10 GiB original, its proxies and margin fit twice.
-pub const DEFAULT_SCRATCH_MAX_BYTES: u64 = 40 * 1024 * 1024 * 1024;
-/// The default `SCRATCH_MIN_FREE_BYTES`.
-pub const DEFAULT_SCRATCH_MIN_FREE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// The default `SCRATCH_MAX_BYTES` per worker: a 2 GiB, 60 minute film needs its original, about
+/// 3.6 GB of proxy, the stills and a margin (`scratch::estimate`, about 6 GiB), and a 3D model
+/// four times its size; 12 GiB leaves room for that (small-server plan S3: two workers share an
+/// 80 GB disk).
+pub const DEFAULT_SCRATCH_MAX_BYTES: u64 = 12 * 1024 * 1024 * 1024;
+/// The default `SCRATCH_MIN_FREE_BYTES`: the last 10 GiB of the disk stay for Postgres and its WAL.
+pub const DEFAULT_SCRATCH_MIN_FREE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 
 /// How log lines are written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

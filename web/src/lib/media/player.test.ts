@@ -100,6 +100,19 @@ describe('quality', () => {
 		expect(phone.initial?.rendition).toBe('video_720');
 	});
 
+	it('with one copy there is nothing to choose, on a phone too (1080 only)', () => {
+		const one = [src('video_1080', 1920, 1080)];
+		const phone = pickQuality(one, { viewportWidth: 390, dpr: 3, phone: true });
+		expect(phone.options).toHaveLength(1);
+		expect(phone.initial?.rendition).toBe('video_1080');
+		const desktop = pickQuality(one, { viewportWidth: 1440, dpr: 1, phone: false });
+		expect(desktop.options).toHaveLength(1);
+		expect(desktop.initial?.rendition).toBe('video_1080');
+		// A small source stored as 720 is also a single copy.
+		const small = pickQuality([src('video_720', 640, 360)], { viewportWidth: 1440, dpr: 1, phone: false });
+		expect(small.options).toHaveLength(1);
+	});
+
 	it('ignores non-video sources and handles none', () => {
 		const none = pickQuality([src('image_review', 10, 10)], { viewportWidth: 1000, dpr: 1, phone: false });
 		expect(none.options).toEqual([]);

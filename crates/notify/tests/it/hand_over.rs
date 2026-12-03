@@ -203,7 +203,7 @@ async fn pass_on(
             "comment",
             *c,
             json!({ "project": w.project, "before": { "assignee": from },
-                    "after": { "assignee": to }, "passed_on": true, "reason": "Out on Friday" }),
+                    "after": { "assignee": to }, "passed_on": true }),
             at,
         )
         .await;
@@ -237,7 +237,11 @@ async fn passed_on_is_said_to_the_new_holder_and_quietly_to_the_lead(pool: PgPoo
     let s = sends(&w).await;
     assert!(notices_of(&all, w.artist).is_empty(), "the old holder");
     let hers = notices_of(&all, mia);
-    assert!(hers.iter().all(|n| n.2 == "assigned_to_you"));
+    assert_eq!(hers.len(), 1, "one for all of them: {hers:?}");
+    assert_eq!(hers[0].2, "assigned_to_you");
+    assert_eq!(hers[0].3, "Kestrel film: 2 changes are yours");
+    let why = "Arjun Artist passed this on to you: “Out on Friday”";
+    assert_eq!(hers[0].4, why);
     assert_eq!(of(&s, mia, "email").len(), 1);
     for user in [w.lead, w.admin] {
         let n = notices_of(&all, user);
@@ -252,6 +256,44 @@ async fn passed_on_is_said_to_the_new_holder_and_quietly_to_the_lead(pool: PgPoo
     // The app alone for a Lead; nobody at the client hears anything.
     assert!(s.iter().all(|x| x.user == mia), "{s:?}");
     assert_eq!(all.len(), hers.len() + 2);
+    // One more with another hand-over joins the same email; both reasons are said.
+    let late = sent_comment(&w, round, 3).await;
+    pass_on(&w, w.lead, &[late], (w.artist, mia), mins(2)).await;
+    fanout(&w, mins(3)).await;
+    deliver(&w, mins(10)).await;
+    let sent = w.email.sent();
+    let hers: Vec<_> = sent.iter().filter(|m| m.to == "mia@xperie.nz").collect();
+    assert_eq!(hers.len(), 1);
+    assert_eq!(hers[0].subject, "Kestrel film: 3 changes are yours");
+    assert!(hers[0].text.contains(why), "{}", hers[0].text);
+    assert!(hers[0].text.contains("Lena Lead passed this on to you"));
+}
+
+/// Part of it comes back within 30 seconds: both messages count the rest.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_hand_over_undone_in_part_says_the_rest(pool: PgPool) {
+    let w = world(pool).await;
+    let mia = colleague(&w, "Mia Moss", "mia@xperie.nz").await;
+    let round = w.s.round(w.version, 1, w.riya, false, None).await.unwrap();
+    let cs = [
+        sent_comment(&w, round, 1).await,
+        sent_comment(&w, round, 2).await,
+    ];
+    let at = |s| t0() + Duration::seconds(s);
+    pass_on(&w, w.artist, &cs, (w.artist, mia), at(0)).await;
+    pass_on(&w, w.artist, &cs[..1], (mia, w.artist), at(20)).await;
+    fanout(&w, at(60)).await;
+    let all = notices(&w).await;
+    let hers = notices_of(&all, mia);
+    assert_eq!(hers.len(), 1);
+    assert_eq!(hers[0].3, "Kestrel film: change #2 on Lighting is yours");
+    let lead = notices_of(&all, w.lead);
+    assert_eq!(lead.len(), 1, "{lead:?}");
+    assert_eq!(
+        lead[0].3,
+        "Kestrel film: Arjun Artist passed 1 comment on Lighting to Mia Moss"
+    );
+    assert!(notices_of(&all, w.artist).is_empty());
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

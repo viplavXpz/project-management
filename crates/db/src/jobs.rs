@@ -167,7 +167,22 @@ fn is_pipeline(kind: JobKind) -> bool {
     )
 }
 
-/// Claim the next due job of one of `kinds` (lowest priority value, then earliest
+/// Priority points a due job gains per hour of waiting (lower runs first), so a long queue of
+/// quick jobs cannot starve a slow one for ever (small-server: one general worker, one job at a
+/// time).
+pub const AGEING_POINTS_PER_HOUR: i32 = 10;
+
+/// SQL for the ageing priority of a job: `priority` less [`AGEING_POINTS_PER_HOUR`] for every
+/// hour since it was due at `run_after`, as of `now` (a SQL expression such as `$1` or `now()`).
+/// The claim order and the "waiting in line" count both use it, so they agree.
+pub fn aged_priority_sql(priority: &str, run_after: &str, now: &str) -> String {
+    format!(
+        "({priority}::float8 - {AGEING_POINTS_PER_HOUR}.0 * \
+         greatest(extract(epoch from ({now} - {run_after})), 0) / 3600.0)"
+    )
+}
+
+/// Claim the next due job of one of `kinds` (lowest aged priority value, then earliest
 /// `run_after`), skipping jobs other claimers hold locked. Takes a fresh lease for `lease`.
 pub async fn claim(
     pool: &PgPool,
@@ -181,11 +196,14 @@ pub async fn claim(
     }
     let keys: Vec<&str> = kinds.iter().map(|k| k.key()).collect();
     let expires = add(now, lease)?;
-    let row: Option<(Uuid, String, Value, i32, Uuid)> = sqlx::query_as(
+    // Still one indexed query (`jobs_claim_idx` finds the due queued rows; the queue is short):
+    // the order is the priority less its ageing ([`aged_priority_sql`] with `$1` as now).
+    let aged = aged_priority_sql("priority", "run_after", "$1");
+    let row: Option<(Uuid, String, Value, i32, Uuid)> = sqlx::query_as(&format!(
         "with next as ( \
              select id from app.jobs \
              where status = 'queued' and run_after <= $1 and kind = any($2) \
-             order by priority, run_after, id \
+             order by {aged}, run_after, id \
              limit 1 \
              for update skip locked \
          ) \
@@ -193,8 +211,8 @@ pub async fn claim(
          set status = 'running', lease_token = gen_random_uuid(), lease_owner = left($3, 200), \
              lease_expires_at = $4, finished_at = null, updated_at = $1 \
          from next where j.id = next.id \
-         returning j.id, j.kind, j.payload, j.attempts + 1, j.lease_token",
-    )
+         returning j.id, j.kind, j.payload, j.attempts + 1, j.lease_token"
+    ))
     .bind(now)
     .bind(&keys)
     .bind(owner)

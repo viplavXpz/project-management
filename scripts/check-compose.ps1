@@ -281,6 +281,69 @@ try {
       $video = $cfg.services.'worker-video'
       if (@($video.volumes) | Where-Object { $_.target -eq "/render-scratch" }) { Add-Failure "worker-video mounts the render scratch" }
     }
+
+    # Small server (one machine with 2 vCPU, 8 GB RAM and an 80 GB SSD; small-server plan S3).
+    # Memory: every long-running container has a ceiling and no swap, and the ceilings together are
+    # at most 7.2 GiB (the plan's own values add up to 6976 MiB), so nobody raises one unnoticed.
+    $ceiling = [long](7.2 * 1GB)
+    $sum = [long]0
+    foreach ($n in $names) {
+      $sv = $cfg.services.$n
+      if ("$($sv.restart)" -eq "no") { continue }   # one-shot (migrate): runs before the rest
+      if (-not $sv.mem_limit) { Add-Failure "$n has no mem_limit (small server: every container has a ceiling)"; continue }
+      $sum += [long]$sv.mem_limit
+      if ("$($sv.memswap_limit)" -ne "$($sv.mem_limit)") { Add-Failure "$n memswap_limit must equal mem_limit (containers keep no swap)" }
+    }
+    if ($sum -gt $ceiling) {
+      Add-Failure ("memory ceilings add up to {0:N0} MiB; at most 7.2 GiB ({1:N0} MiB) is allowed on the 8 GB server" -f ($sum / 1MB), ($ceiling / 1MB))
+    }
+    $expectedMem = @{ postgres = 1280; api = 512; web = 512; "worker-video" = 1536; "worker-general" = 1536; render = 1024; notifier = 192; watchdog = 128; caddy = 256 }
+    foreach ($n in $expectedMem.Keys) {
+      if ($names -contains $n -and [long]$cfg.services.$n.mem_limit -ne ([long]$expectedMem[$n] * 1MB)) {
+        Add-Failure "$n default memory is not $($expectedMem[$n]) MiB (small-server plan)"
+      }
+    }
+    # CPU priority: the site first, media last.
+    $expectedShares = @{ postgres = 1024; api = 1024; caddy = 1024; web = 1024; notifier = 512; watchdog = 512; "worker-video" = 64; "worker-general" = 64; render = 64 }
+    foreach ($n in $expectedShares.Keys) {
+      if ($names -contains $n -and [int]$cfg.services.$n.cpu_shares -ne $expectedShares[$n]) {
+        Add-Failure "$n cpu_shares must be $($expectedShares[$n])"
+      }
+    }
+    foreach ($n in @("worker-video", "worker-general", "render")) {
+      $sv = $cfg.services.$n
+      if ([double]$sv.cpus -gt 1) { Add-Failure "$n may use at most 1 CPU (has $($sv.cpus))" }
+      if (-not $sv.blkio_config -or [int]$sv.blkio_config.weight -gt 100) { Add-Failure "$n needs a low disk priority (blkio_config.weight 100 or less)" }
+    }
+    foreach ($n in $workers) {
+      $e = $cfg.services.$n.environment
+      if ("$($e.WORKER_CONCURRENCY)" -ne "1") { Add-Failure "$n must run one job at a time (WORKER_CONCURRENCY=1)" }
+      if ("$($e.TOOL_THREADS)" -ne "1") { Add-Failure "$n must run its tools on one thread (TOOL_THREADS=1)" }
+      if ("$($e.SCRATCH_MAX_BYTES)" -ne "12884901888") { Add-Failure "$n SCRATCH_MAX_BYTES must default to 12 GiB (12884901888)" }
+      if ("$($e.SCRATCH_MIN_FREE_BYTES)" -ne "10737418240") { Add-Failure "$n SCRATCH_MIN_FREE_BYTES must default to 10 GiB (10737418240)" }
+    }
+    # Node: a heap limit that fits the 512m container (at most 75 % of it).
+    $webOpts = "$($cfg.services.web.environment.NODE_OPTIONS)"
+    if ($webOpts -notmatch 'max-old-space-size=(\d+)') { Add-Failure "web has no --max-old-space-size in NODE_OPTIONS" }
+    elseif ([long]$Matches[1] * 1MB -gt [long]$cfg.services.web.mem_limit * 0.75) { Add-Failure "web's Node heap limit ($($Matches[1]) MB) is more than 75 % of its memory" }
+    # Postgres: the connection pools of the API, the workers, the notifier and the watchdog must
+    # fit below max_connections, with room for a superuser (3 reserved) and for backups and
+    # health checks (4).
+    $tuning = Get-Content -Raw -LiteralPath (Join-Path $root "deploy/postgres/conf.d/tuning.conf")
+    if ($tuning -notmatch '(?m)^\s*max_connections\s*=\s*(\d+)') { Add-Failure "deploy/postgres/conf.d/tuning.conf sets no max_connections" }
+    else {
+      $maxConn = [int]$Matches[1]
+      $pools = [int]$cfg.services.api.environment.DB_POOL_SIZE + 1
+      foreach ($n in $workers) { $pools += [int]$cfg.services.$n.environment.WORKER_CONCURRENCY + 3 }
+      $pools += [int]$cfg.services.notifier.environment.NOTIFY_SEND_CONCURRENCY + 4
+      $pools += 2
+      if ($pools + 3 + 4 -gt $maxConn) {
+        Add-Failure "the connection pools add up to $pools; with 3 reserved and 4 for backups they do not fit max_connections = $maxConn"
+      }
+    }
+    foreach ($setting in @("shared_buffers = 320MB", "effective_cache_size = 2GB", "work_mem = 8MB", "maintenance_work_mem = 96MB", "max_wal_size = 2GB")) {
+      if ($tuning -notmatch [regex]::Escape($setting)) { Add-Failure "deploy/postgres/conf.d/tuning.conf lacks $setting" }
+    }
   }
 
   # Guards: with one required variable missing (and once empty) compose must refuse, naming it.

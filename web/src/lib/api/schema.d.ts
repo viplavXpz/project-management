@@ -2437,6 +2437,54 @@ export interface paths {
         patch: operations["edit_logged"];
         trace?: never;
     };
+    "/api/projects/{id}/versions/{vid}/qc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/qc/{qid}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["answer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/qc/{qid}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["withdraw"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/versions/{vid}/ready": {
         parameters: {
             query?: never;
@@ -3071,7 +3119,7 @@ export interface components {
             purpose: components["schemas"]["FilePurpose"];
             /**
              * Format: int64
-             * @description Bytes, at most 10 GiB.
+             * @description Bytes: at most 2 GiB for a review original or a brief, 10 GiB for a final.
              */
             size: number;
             /**
@@ -3433,6 +3481,8 @@ export interface components {
              * @description On how many of the next 5 working days something is booked (0 to 5).
              */
             busy_days: number;
+            /** @description For `qc`: of these people, the last one asked to check on this project. */
+            checked_last: boolean;
             /**
              * Format: date
              * @description The first of the next 5 working days from which nothing is booked; `null` when busy to the
@@ -3446,7 +3496,7 @@ export interface components {
              *     of it.
              */
             on_project: boolean;
-            /** @description Free today or from the next working day. */
+            /** @description Free today or from the next working day; for `qc` also who checked last. */
             suggested: boolean;
             /** Format: uuid */
             user_id: string;
@@ -3553,6 +3603,7 @@ export interface components {
             done?: null | components["schemas"]["CommentDone"];
             /** Format: uuid */
             file_id: string;
+            handed_over: null | components["schemas"]["HandedOver"];
             has_snapshot: boolean;
             /** Format: uuid */
             id: string;
@@ -4107,7 +4158,7 @@ export interface components {
          * @description Every event of the catalogue.
          * @enum {string}
          */
-        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "handed_over" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
+        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "handed_over" | "qc_requested" | "qc_answered" | "qc_ended" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
         /** @description The planned dates as the page showed them. */
         ExpectedDates: {
             /** Format: date */
@@ -4350,6 +4401,12 @@ export interface components {
             reason?: string | null;
             /** Format: uuid */
             to: string;
+        };
+        /** @description Passed on by a colleague to who has the comment now. Never in a client's answer. */
+        HandedOver: {
+            /** @description "Studio" for who may not see names. */
+            from_name: string;
+            reason?: string | null;
         };
         /** @enum {string} */
         Health: "on_track" | "at_risk" | "late";
@@ -4701,11 +4758,11 @@ export interface components {
             files: number;
         };
         MediaSettingsBody: {
-            /** @description Also make a 2160p proxy of 4K sources (applies to files processed from now on). */
+            /** @description Kept for old callers. No effect since the small-server plan: one 1080p copy is made. */
             proxy_4k: boolean;
         };
         MediaSettingsView: {
-            /** @description Whether 4K sources also get a 2160p proxy. */
+            /** @description Kept for old callers. No effect since the small-server plan: one 1080p copy is made. */
             proxy_4k: boolean;
             /** @description The viewer watermark for this project's review media (versions may switch it off). */
             watermark_enabled: boolean;
@@ -5672,6 +5729,38 @@ export interface components {
         };
         ProjectWatermarkBody: {
             enabled: boolean;
+        };
+        QcAnswerBody: {
+            /** @description `false`: needs work. */
+            passed: boolean;
+        };
+        QcAskBody: {
+            /**
+             * Format: uuid
+             * @description One of `GET /api/projects/{id}/colleagues?for=qc&version=`.
+             */
+            checker: string;
+            /** @description Up to 300 characters, for the studio only. */
+            look_at?: string | null;
+        };
+        /** @enum {string} */
+        QcState: "asked" | "passed" | "needs_work" | "withdrawn" | "reset";
+        /** @description A QC request as the studio sees it. */
+        QcView: {
+            /** @description When it was answered, or ended without an answer. */
+            answered_at?: string | null;
+            asked_at: string;
+            asked_by: string;
+            /** @description The names with `people.view_artist_names`, otherwise `"Studio"`. */
+            checker: string;
+            /** @description The caller is the checker, and answers it while it is `asked`. */
+            checker_is_me: boolean;
+            /** Format: uuid */
+            id: string;
+            /** @description What to look at, if the asker said so. */
+            look_at?: string | null;
+            /** @description `withdrawn` and `reset` both mean: not checked. */
+            state: components["schemas"]["QcState"];
         };
         /** @description Messages waiting to go (P-9): held (quiet hours, or email paused) and queued. */
         QueueView: {
@@ -7110,6 +7199,7 @@ export interface components {
              * @description Per milestone, counting every version.
              */
             number: number;
+            qc?: null | components["schemas"]["QcView"];
             released_at?: string | null;
             shared_at?: string | null;
             /**
@@ -7195,12 +7285,39 @@ export interface components {
             /** Format: date */
             withdrawn_on: string;
         };
+        /** @description A draft a colleague waits for the caller to check. */
+        WorkCheck: {
+            asked_at: string;
+            /** @description Who asked (`"Studio"` without `people.view_artist_names`). */
+            asked_by: string;
+            /**
+             * Format: int32
+             * @description The studio's number: "Film, Draft 2".
+             */
+            draft: number;
+            /** @description `/projects/{p}/versions/{v}`. */
+            link: string;
+            look_at?: string | null;
+            milestone_name: string;
+            project: components["schemas"]["WorkProject"];
+            /** Format: uuid */
+            request_id: string;
+            /** Format: uuid */
+            version_id: string;
+        };
         /**
          * @description One client comment assigned to the caller: open, in progress or reopened. Carries what the
          *     card shows and the link to the frame; no author (a client's name is not needed to fix it).
          */
         WorkFix: {
+            /**
+             * @description It came to you by itself, because you made the film it is on. Not said of one a person gave
+             *     or passed on, nor of one that came as the milestone's only artist.
+             */
+            auto: boolean;
             body: string;
+            /** @description The caller may pass it on: they hold it and may work on or give out comments here. */
+            can_pass_on: boolean;
             /** Format: uuid */
             comment_id: string;
             /** @description The client people who disagree with it. */
@@ -7214,6 +7331,7 @@ export interface components {
             due: string;
             /** Format: int64 */
             frame?: number | null;
+            handed_over: null | components["schemas"]["HandedOver"];
             /** @description A snapshot exists: `GET /api/projects/{project}/comments/{id}/snapshot` serves it. */
             has_snapshot: boolean;
             in_draft?: null | components["schemas"]["WorkFixDraft"];
@@ -7335,6 +7453,8 @@ export interface components {
             status: components["schemas"]["WorkStatus"];
         };
         WorkView: {
+            /** @description What waits for the caller to check, oldest first. */
+            checks: components["schemas"]["WorkCheck"][];
             /** @description Overdue, Today, This week, Later, in that order. */
             groups: components["schemas"]["WorkGroupView"][];
             /**
@@ -9941,8 +10061,13 @@ export interface operations {
     colleagues: {
         parameters: {
             query: {
-                /** @description What the picker is for. Both list the same people today. */
+                /** @description What the picker is for. `qc` lists only people who can open a draft and comment on it. */
                 for: components["schemas"]["PickFor"];
+                /**
+                 * @description For `qc`: the version to check. Its creator and everybody who uploaded one of its files are
+                 *     left out.
+                 */
+                version?: string;
             };
             header?: never;
             path: {
@@ -13823,6 +13948,138 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QcAskBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    answer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+                /** @description QC request id */
+                qid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QcAnswerBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    withdraw: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+                /** @description QC request id */
+                qid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QcView"];
+                };
             };
             404: {
                 headers: {

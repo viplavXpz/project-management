@@ -15,8 +15,8 @@ command still matches.
 ## 1. Owner decisions and accounts (Owner)
 
 - [ ] **Domain** chosen; A/AAAA record points at the VPS. Verify: `dig +short <APP_HOST>`.
-- [ ] **VPS bought:** Ubuntu 24.04 LTS, about 4 vCPU, 16 GB RAM, 160 GB+ SSD (second volume for
-  worker scratch recommended), IPv4, in or near Mumbai; the Builder has SSH with a key.
+- [ ] **VPS bought:** Ubuntu 24.04 LTS, 2 vCPU, 8 GB RAM, 80 GB SSD (one disk; the budget is in
+  `docs/operations/deploy.md` section 1), IPv4, in or near Mumbai; the Builder has SSH with a key.
   Provider/plan: ____________
 - [ ] **GitHub repo** `viplavXpz/project-management` (private): Actions permissions and minutes
   confirmed; repository variable `REGISTRY=ghcr.io/viplavxpz`; package write permission; a

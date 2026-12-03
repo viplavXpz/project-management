@@ -36,7 +36,7 @@ pub struct Colleague {
     pub free_from: Option<NaiveDate>,
     /// On how many of those days something is booked, on any project.
     pub busy_days: u8,
-    /// Free today or from the next working day.
+    /// Free today or from the next working day, and not leaving within these days.
     pub suggested: bool,
 }
 
@@ -48,12 +48,14 @@ pub async fn colleagues(
     project: ProjectId,
     today: NaiveDate,
 ) -> Result<Vec<Colleague>, sqlx::Error> {
-    let people: Vec<(Uuid, String, bool, bool)> =
-        sqlx::query_as("select user_id, name, freelancer, on_project from app.colleagues($1, $2)")
-            .bind(project.as_uuid())
-            .bind(today)
-            .fetch_all(&mut *conn)
-            .await?;
+    type Person = (Uuid, String, bool, bool, Option<NaiveDate>);
+    let people: Vec<Person> = sqlx::query_as(
+        "select user_id, name, freelancer, on_project, access_ends_on from app.colleagues($1, $2)",
+    )
+    .bind(project.as_uuid())
+    .bind(today)
+    .fetch_all(&mut *conn)
+    .await?;
     if people.is_empty() {
         return Ok(vec![]);
     }
@@ -104,20 +106,25 @@ pub async fn colleagues(
     let none = BTreeSet::new();
     let mut out: Vec<Colleague> = people
         .into_iter()
-        .map(|(id, name, freelancer, on_project)| {
+        .map(|(id, name, freelancer, on_project, ends)| {
             let taken = busy.get(&id).unwrap_or(&none);
             let free = match taken.last() {
                 None => 0,
                 Some(last) => days.iter().filter(|d| *d <= last).count(),
             };
+            // A freelancer who leaves within these days is nobody to suggest.
+            let leaves = ends.is_some_and(|e| days.last().is_some_and(|d| e < *d));
             Colleague {
                 user_id: UserId(id),
                 name,
                 freelancer,
                 on_project,
-                free_from: days.get(free).copied(),
+                free_from: days
+                    .get(free)
+                    .copied()
+                    .filter(|d| ends.is_none_or(|e| *d <= e)),
                 busy_days: u8::try_from(taken.len()).unwrap_or(u8::MAX),
-                suggested: free < 2 && free < days.len(),
+                suggested: !leaves && free < 2 && free < days.len(),
             }
         })
         .collect();
@@ -140,6 +147,8 @@ struct Held {
     /// since: the person it came from.
     undo_to: Option<Uuid>,
     passed_from: Option<Uuid>,
+    /// The caller gave it to `to` already: the same call again.
+    again: bool,
 }
 
 /// Pass `comments` on to `to`, all or nothing; answers how many moved. The holder of all of them
@@ -147,7 +156,8 @@ struct Held {
 /// back to whom they came from (Undo), while nothing happened to them. Refusals:
 /// `project_archived`, `not_yours_anymore`, `not_available` (`to`, D7), `comment_closed` (not open
 /// work, or done already: a finished comment is never opened again by this) and
-/// `extra_round_pending`. `NotFound` for a comment the caller cannot see, a draft or an unrecorded
+/// `extra_round_pending`. The same call again (also of an Undo) answers 0 before any of them.
+/// `NotFound` for a comment the caller cannot see, a draft or an unrecorded
 /// one. The caller checked that the person can have comments at all (`comment.resolve_own` or
 /// `comment.assign`), and must roll back unless the answer is `Done`.
 #[allow(clippy::too_many_arguments)]
@@ -167,14 +177,15 @@ pub async fn hand_over(
     let now = crate::history::after_lock(conn, project, now).await?;
     let ids: BTreeSet<Uuid> = comments.iter().map(|c| c.as_uuid()).collect();
     let ids: Vec<Uuid> = ids.into_iter().collect();
-    type Row = (Uuid, bool, Option<Uuid>, bool, Option<Uuid>);
+    type Row = (Uuid, bool, Option<Uuid>, bool, Option<Uuid>, bool);
     let rows: Vec<Row> = sqlx::query_as(
         "select c.id, c.status not in ('open', 'in_progress', 'reopened') \
                       or exists (select 1 from app.comment_done d where d.comment_id = c.id), \
                 a.assignee_id, \
                 coalesce(a.assigned_by = $3 and a.assigned_at >= $4 \
                          and c.updated_at <= a.assigned_at, false), \
-                a.passed_from \
+                a.passed_from, \
+                coalesce(a.assignee_id = $5 and a.assigned_by = $3, false) \
          from app.comments c left join app.comment_assignments a on a.comment_id = c.id \
          where c.id = any($1) and c.project_id = $2 and c.deleted_at is null \
            and c.status not in ('pending', 'logged') order by c.id",
@@ -183,6 +194,7 @@ pub async fn hand_over(
     .bind(project.as_uuid())
     .bind(by.as_uuid())
     .bind(now - Duration::seconds(undo::HOLD_SECS))
+    .bind(to.as_uuid())
     .fetch_all(&mut *conn)
     .await?;
     if rows.is_empty() || rows.len() != ids.len() {
@@ -190,14 +202,18 @@ pub async fn hand_over(
     }
     let rows: Vec<Held> = rows
         .into_iter()
-        .map(|(id, closed, holder, fresh, passed_from)| Held {
+        .map(|(id, closed, holder, fresh, passed_from, again)| Held {
             id,
             closed,
             holder,
             undo_to: passed_from.filter(|_| fresh),
             passed_from,
+            again,
         })
         .collect();
+    if rows.iter().all(|r| r.again) {
+        return Ok(Outcome::Done(0));
+    }
     let undoes = rows.iter().all(|r| r.undo_to == Some(to.as_uuid()));
     if !may_assign && !undoes && !rows.iter().all(|r| r.holder == Some(by.as_uuid())) {
         return Ok(Outcome::Refused("not_yours_anymore"));
@@ -214,26 +230,13 @@ pub async fn hand_over(
         }
     }
     // Only an Undo brings work back to the caller, who is on the project.
-    if to == by {
-        if !undoes {
-            return Ok(Outcome::Refused("not_available"));
-        }
+    let available = if to == by {
+        undoes
     } else {
-        let today = domain::planning::today_ist(now);
-        let there: Option<bool> =
-            sqlx::query_scalar("select on_project from app.colleagues($1, $2) where user_id = $3")
-                .bind(project.as_uuid())
-                .bind(today)
-                .bind(to.as_uuid())
-                .fetch_optional(&mut *conn)
-                .await?;
-        match there {
-            None => return Ok(Outcome::Refused("not_available")),
-            Some(true) => {}
-            Some(false) => {
-                ensure_guest(conn, project, to, by, now).await?;
-            }
-        }
+        ensure_guest(conn, project, to, now).await?.is_some()
+    };
+    if !available {
+        return Ok(Outcome::Refused("not_available"));
     }
     let moving: Vec<&Held> = rows
         .iter()
@@ -246,11 +249,12 @@ pub async fn hand_over(
         sqlx::query(
             "insert into app.comment_assignments \
              (comment_id, studio_id, project_id, assignee_id, assigned_by, assigned_at, auto, \
-              passed_from) \
-             values ($1, $2, $3, $4, $5, $6, false, $7) \
+              passed_from, handed_over_at, reason) \
+             values ($1, $2, $3, $4, $5, $6, false, $7, $8, $9) \
              on conflict (comment_id) do update set assignee_id = excluded.assignee_id, \
              assigned_by = excluded.assigned_by, assigned_at = excluded.assigned_at, \
-             auto = false, passed_from = excluded.passed_from",
+             auto = false, passed_from = excluded.passed_from, \
+             handed_over_at = excluded.handed_over_at, reason = excluded.reason",
         )
         .bind(r.id)
         .bind(locked.studio.as_uuid())
@@ -260,6 +264,8 @@ pub async fn hand_over(
         .bind(now)
         // An Undo is the end of it: passing on again later is not "back".
         .bind(r.holder.filter(|_| !undoes))
+        .bind((!undoes).then_some(now))
+        .bind(reason.filter(|_| !undoes))
         .execute(&mut *conn)
         .await?;
         record(
@@ -274,14 +280,14 @@ pub async fn hand_over(
                     "before": { "assignee": r.holder },
                     "after": { "assignee": to },
                     "passed_on": true,
-                    "reason": reason,
                 }),
                 now,
             ),
         )
         .await?;
     }
-    // One line for the people who give out work, however many comments.
+    // The hand-over itself, however many comments: what is said of it, and the one place in the
+    // history that keeps the reason.
     let moved: Vec<Uuid> = moving.iter().map(|r| r.id).collect();
     let mut from: Vec<Uuid> = moving.iter().filter_map(|r| r.holder).collect();
     from.sort_unstable();
@@ -320,17 +326,16 @@ pub async fn hand_over(
 }
 
 /// Put `user` on `project` as a guest, for work given to them in the same transaction (a hand-over,
-/// a request for QC). `false` when they are on it already. `user` must be one of
-/// `app.colleagues` for the caller, `by` (the database refuses anyone else). The caller holds the
-/// project lock.
+/// a request for QC): `Some(true)`. `Some(false)` when they are on it already, `None` when the
+/// context user cannot pick them (`app.colleagues`, D7) or they were deactivated: refuse then.
+/// Call it for everyone work is given to, on the project or not: it locks the person's row against
+/// a deactivation. The caller holds the project lock, and takes no other project's lock after.
 pub async fn ensure_guest(
     conn: &mut PgConnection,
     project: ProjectId,
     user: UserId,
-    by: UserId,
     now: DateTime<Utc>,
-) -> Result<bool, sqlx::Error> {
-    debug_assert_ne!(user, by);
+) -> Result<Option<bool>, sqlx::Error> {
     sqlx::query_scalar("select app.ensure_guest($1, $2, $3)")
         .bind(project.as_uuid())
         .bind(user.as_uuid())
