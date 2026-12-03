@@ -55,9 +55,12 @@ command still matches.
   `SES_NOTIFY_CONFIGURATION_SET` (separate from the OTP set), `NOTIFY_REPLY_TO` (studio inbox).
   (verify after merge)
 - [ ] **Meta WhatsApp:** every template of `docs/operations/whatsapp-templates.md` submitted after the
-  domain is chosen (the "Open" button needs the final address) and approved: the 21 notification
-  templates (with `xp_client_ready`, `xp_qc_request` and `xp_qc_answer`) and `xp_project_invitation`. Then set `WHATSAPP_APPROVED_TEMPLATES` with the 21
-  notification names and `WHATSAPP_PROJECT_INVITE_TEMPLATE=xp_project_invitation`. (verify after merge)
+  domain is chosen (the "Open" button needs the final address) and approved: 22 templates, the 21
+  notification templates (with `xp_client_ready`, `xp_qc_request` and `xp_qc_answer`) and
+  `xp_project_invitation`. **All 21 must be approved before WhatsApp is switched on:** the notifier
+  does not start with `NOTIFY_WHATSAPP=on` while one is missing. The sign-in code template is
+  separate. Then set `WHATSAPP_APPROVED_TEMPLATES` with the 21 notification names and
+  `WHATSAPP_PROJECT_INVITE_TEMPLATE=xp_project_invitation`. (verify after merge)
 - [ ] **WhatsApp INR billing** switched on **before 31 Dec 2026** (spec §16; messages stop
   delivering from Jan 2027 otherwise). Also check the messaging-limit tier (starts at 250 unique
   users per 24 h). Done on: ____________

@@ -250,6 +250,13 @@ version in `deploy/postgres.Dockerfile`, let CI publish it, set `XP_POSTGRES_TAG
 `deploy/.env`, take a base backup (`basebackup.sh`), then `xp up -d postgres` in a quiet hour.
 Postgres **major** upgrades are a project of their own (dump and restore), not a release.
 
+**"The team runs itself" (migrations 0048 to 0050): deploy the notifier together with the api.**
+`release.sh` does it. By hand, never leave the old notifier running beside the new api: it does not
+know the new events (`comments.handed_over`, `qc.requested`, `qc.answered`, `qc.reset`,
+`qc.withdrawn`, `version.share_failed`), and what it takes from the outbox without knowing it is said
+to nobody. Start the new notifier first, or stop the old one before the api is replaced; what waits in
+the outbox is not lost.
+
 **The small-server release changes the database image** (`conf.d/tuning.conf`: `max_connections`
 100 to 40, `shared_buffers`, `max_wal_size`), so it follows the paragraph above: base backup,
 `XP_POSTGRES_TAG`, `xp up -d postgres` in a quiet hour. **Take a fresh base backup
