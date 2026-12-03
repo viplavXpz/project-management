@@ -16,6 +16,7 @@ interface Fixture {
 interface Colleague {
 	user_id: string;
 	name: string;
+	on_project: boolean;
 }
 let fx: Fixture;
 const LEAD = 'lena@xperie.nz';
@@ -57,7 +58,7 @@ async function windowOf(browser: Browser, email: string) {
 async function reassign(browser: Browser, to: string, comment = fx.fix.comment) {
 	const { ctx, page } = await windowOf(browser, LEAD);
 	const res = await page.request.put(`/api/projects/${fx.project}/comments/${comment}/assignee`, { data: { user_id: to } });
-	expect(res.ok()).toBeTruthy();
+	expect(res.ok(), `${res.status()} ${await res.text()}`).toBeTruthy();
 	await ctx.close();
 }
 
@@ -166,10 +167,12 @@ test('the_room_card_says_who_has_it_now_keeps_the_typed_text_and_the_open_dialog
 	await card.getByTestId('pass-on').click();
 	const dialog = page.getByRole('dialog', { name: 'Pass on' });
 	await dialog.getByLabel('Reason, if you like').fill('Typed for the pass');
-	const people = await colleagues(page);
-	await reassign(browser, people[0].user_id);
-	await expect(card.getByTestId('moved-away')).toHaveText(`${first(people[0].name)} has this now`);
-	await expect(card.getByLabel(/Why isn't this changing/)).toHaveValue('Brand rule says so');
+	// The Lead can only give work to somebody on the project (pass on reaches everybody).
+	const holder = (await colleagues(page)).find((c) => c.on_project)!;
+	await reassign(browser, holder.user_id);
+	// The card no longer offers "Pass on" once it is somebody else's, so it is found by its text.
+	await expect(page.getByTestId('moved-away')).toHaveText(`${first(holder.name)} has this now`);
+	await expect(page.getByLabel(/Why isn't this changing/)).toHaveValue('Brand rule says so');
 	await expect(dialog).toBeVisible();
 	await expect(dialog.getByLabel('Reason, if you like')).toHaveValue('Typed for the pass');
 });
@@ -190,8 +193,9 @@ test('the_lead_passes_on_from_the_room_with_undo_to_the_holder', async ({ page }
 	await expect(card.getByTestId('assignee-line')).toContainText('Meera');
 	// "Nobody" stays reachable in the Lead's own picker.
 	await card.getByTestId('assign').click();
-	await page.getByRole('combobox').first().click();
-	await expect(page.getByRole('option', { name: /Nobody/ })).toBeVisible();
+	await card.getByRole('combobox', { name: 'Assign to' }).focus();
+	await page.keyboard.type('Nobody');
+	await expect(page.getByRole('listbox').getByRole('option', { name: /Nobody/ })).toBeVisible();
 });
 
 test('the_lead_hears_it_quietly_and_has_nothing_under_needs_you', async ({ page, browser }) => {
@@ -204,6 +208,11 @@ test('the_lead_hears_it_quietly_and_has_nothing_under_needs_you', async ({ page,
 	await dialog.getByLabel('Reason, if you like').fill('Booked on Halden until Friday');
 	await dialog.getByTestId('pass-on-submit').click();
 	await expect(fixCard(page)).toHaveCount(0);
+	// The notice waits 30 seconds; the drain runs the engine at a later time.
+	const drained = await page.request.post(`${API}/api/test/notify/drain`, {
+		data: { now: new Date(Date.now() + 10 * 60_000).toISOString() }
+	});
+	expect(drained.ok(), await drained.text()).toBeTruthy();
 
 	const lead = await windowOf(browser, LEAD);
 	await lead.page.goto('/');
