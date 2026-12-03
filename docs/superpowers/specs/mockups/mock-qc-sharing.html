@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QC and sharing, mockup</title><style>
+:root{--bg:#171717;--s1:#202020;--s2:#292929;--s3:#303030;--line:#333;--ctl:#858585;--strong:#f0f0f0;--text:#c9c9c9;--dim:#a6a6a6;--acc:#e26f26;--on:#141414;--ok:#79c9a0;--warn:#e3b461;--bad:#f2888a;--cli:#a3b5f7}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/22px system-ui,"Segoe UI",sans-serif}
+h1{font:600 24px/30px inherit;font-family:inherit;font-size:24px;margin:0;color:var(--strong)}
+h2{font-size:17px;line-height:24px;margin:0;color:var(--strong)}p{margin:0}
+button,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.outer{background:#000;border-bottom:1px solid var(--line);padding:8px 16px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;font-size:13px;color:var(--dim)}
+.outer button{min-height:36px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--dim)}
+.outer button[aria-pressed=true]{background:var(--s2);color:var(--strong)}
+.gap{flex-basis:100%;height:0}
+main{max-width:760px;margin:0 auto;padding:32px 16px 80px}
+main.wide{max-width:960px}
+.v{display:none}.v.on{display:block}
+.head{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;margin-bottom:24px}
+.dim{color:var(--dim)}.sm{font-size:13px;line-height:18px}.strong{color:var(--strong);font-weight:600}
+.card{background:var(--s1);border-radius:12px;padding:24px;margin-bottom:24px}
+.btn{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--ctl);background:none;color:var(--strong);font-weight:600}
+.btn.main{background:var(--acc);border-color:var(--acc);color:var(--on)}
+.btn.text{border:0;padding:0 8px;text-decoration:underline;text-underline-offset:4px;font-weight:500}
+.turn{display:flex;gap:16px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin-top:18px}
+.bar{display:flex;gap:4px;margin:16px 0 10px}
+.bar i{flex:1;height:8px;border-radius:2px;background:#3d3d3d}
+.bar i.fill{background:#c9c9c9}
+.last .bar i.fill{background:var(--warn)}.late .bar i.fill{background:var(--bad)}
+.left{font-weight:600;color:var(--strong)}
+.last .left{color:var(--warn)}.late .left{color:var(--bad)}
+.cost{margin-top:6px}
+.row{display:flex;gap:16px;align-items:center;border-bottom:1px solid var(--line);padding:14px 0}
+.row>div:first-child{flex:1;min-width:0}
+.list{border-top:1px solid var(--line);margin:8px 0 28px}
+.mini{display:inline-flex;gap:2px;vertical-align:middle;margin-right:8px}.mini i{width:10px;height:6px;border-radius:1px;background:#3d3d3d}.mini i.fill{background:#c9c9c9}
+.last .mini i.fill{background:var(--warn)}.late .mini i.fill{background:var(--bad)}
+.mail{background:#f5f5f5;color:#2a2a2a;border-radius:12px;padding:24px;margin:12px 0 24px;max-width:560px}.mail b{color:#111}
+.seg{display:inline-flex;border:1px solid var(--ctl);border-radius:8px;overflow:hidden}
+.seg button{min-height:44px;border:0;border-right:1px solid var(--ctl);background:none;padding:0 14px}.seg button:last-child{border:0}
+.seg button[aria-pressed=true]{background:var(--strong);color:#141414;font-weight:600}
+.fix{display:grid;grid-template-columns:200px 1fr;gap:20px;padding:18px 0;border-bottom:1px solid var(--line)}
+.thumb{aspect-ratio:16/9;border-radius:8px;background:radial-gradient(circle at 55% 50%,#58616d 0 22%,#2a2d33 23% 31%,#5c6370 32% 60%,#3c424c);position:relative}
+.thumb::after{content:"";position:absolute;width:18px;height:18px;border:2px solid #fff;outline:1px solid #000;border-radius:50%}
+.thumb.a::after{left:52%;top:40%}.thumb.b::after{left:32%;top:58%}.thumb.c::after{left:66%;top:22%}
+.act{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+dialog{width:min(480px,calc(100% - 24px));border:0;border-radius:12px;background:var(--s1);color:var(--text);padding:24px;max-height:88vh}
+dialog::backdrop{background:rgb(0 0 0/.6)}
+.grp{font-size:13px;color:var(--dim);margin:18px 0 2px}
+.pick{display:flex;width:100%;min-height:52px;align-items:center;gap:12px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;padding:6px}
+.pick:hover{background:var(--s2)}.pick span:last-child{margin-left:auto}
+.pick[aria-pressed=true]{background:var(--s3);box-shadow:inset 2px 0 #fff}
+.f{width:100%;background:var(--s2);border:1px solid var(--ctl);border-radius:8px;padding:10px;margin-top:4px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--s3);border-radius:8px;padding:6px 8px 6px 16px;display:none;gap:8px;align-items:center;box-shadow:0 12px 32px rgb(0 0 0/.5);width:max-content;max-width:calc(100% - 24px)}
+.toast.on{display:flex}
+.note{margin-top:40px;border-top:1px dashed #555;padding-top:12px;color:var(--dim);font-size:13px;line-height:19px}
+@media(max-width:640px){.fix{grid-template-columns:1fr}.turn .btn{width:100%}.card{padding:16px}.row{flex-wrap:wrap}.row .btn{width:100%}}
+
+.pic{aspect-ratio:16/9;border-radius:12px;background:radial-gradient(circle at 55% 50%,#58616d 0 22%,#2a2d33 23% 31%,#5c6370 32% 60%,#3c424c);margin-bottom:16px}
+.ok{color:var(--ok);font-weight:600}.warn{color:var(--warn);font-weight:600}
+.card h2+p{margin-top:4px}.com{border-bottom:1px solid var(--line);padding:12px 0}
+fieldset{border:0;padding:0;margin:0 0 28px}legend{font-weight:600;color:var(--strong);font-size:17px;margin-bottom:8px;padding:0}
+.opt{display:flex;gap:12px;align-items:flex-start;padding:12px 0;min-height:44px;border-bottom:1px solid var(--line);cursor:pointer}.opt input{width:20px;height:20px;margin:1px 0 0;accent-color:#f0f0f0;flex:none}.opt small{display:block;font-size:13px;line-height:18px;color:var(--dim)}
+[hidden]{display:none!important}
+@media(max-width:640px){.act .btn{flex:1 1 auto}}
+</style></head><body>
+<header class="outer"><span>Mockup, sample data</span>
+<span id="views" role="group" aria-label="Screen"><button data-v="art" aria-pressed="true">1 Arjun, artist</button><button data-v="qc" aria-pressed="false">2 Meera, QC</button><button data-v="lead" aria-pressed="false">3 Lena, Lead</button><button data-v="cli" aria-pressed="false">4 Client</button><button data-v="set" aria-pressed="false">5 Project settings</button></span>
+<button id="reset">Start again</button></header>
+<main><section class="v on" id="art"></section><section class="v" id="qc"></section><section class="v" id="lead"></section><section class="v" id="cli"></section>
+<section class="v" id="set"><div class="head"><h1>Orrin One film</h1><span class="dim">Settings, for the Lead and Admin</span></div>
+<fieldset><legend>Who shares with the client</legend>
+<label class="opt"><input type="radio" name="who" value="artist" checked><span>The artist<small>Artists on this project share their own versions. The Lead gets a quiet note. Default.</small></span></label>
+<label class="opt"><input type="radio" name="who" value="lead"><span>The Lead<small>The version waits on the Lead's home until it is shared.</small></span></label></fieldset>
+<fieldset><legend>QC by a colleague</legend>
+<label class="opt"><input type="radio" name="req" value="0" checked><span>Optional<small>Artists may share without it. Default.</small></span></label>
+<label class="opt"><input type="radio" name="req" value="1"><span>Required<small>Sharing waits for QC. The Lead can share without it, with a reason that stays in the history.</small></span></label></fieldset>
+<p class="note">Two choices per project, and they work in this mockup: change one, then look at screen 1 or 3. Final files always stay with the Lead.</p></section></main>
+<dialog id="pickd" aria-labelledby="pt"><h2 id="pt">Send for QC</h2><p class="dim sm" id="pw" style="margin-top:4px"></p><div id="people"></div>
+<p class="grp"><label for="look">What to look at, if you like</label></p><textarea class="f" id="look" rows="2" placeholder="The logo size, and the last second"></textarea>
+<div class="act" style="justify-content:flex-end;margin-top:20px"><button class="btn" data-close>Cancel</button><button class="btn main" id="send">Send for QC</button></div></dialog>
+<dialog id="shared" aria-labelledby="st"><h2 id="st">Share with client</h2><p style="margin:12px 0" id="sw"></p><p class="dim">Orrin has until Mon 14 Dec, 18:00 IST to answer. The message goes out in 5 minutes. Until then you can undo this.</p>
+<div id="rs"><p class="grp"><label for="reason">Why without QC?</label></p><textarea class="f" id="reason" rows="2"></textarea><p class="warn sm" id="rerr" role="alert"></p></div>
+<div class="act" style="justify-content:flex-end;margin-top:20px"><button class="btn" data-close>Cancel</button><button class="btn main" id="doshare">Share with client</button></div></dialog>
+<div class="toast" id="toast" role="status"><span></span></div>
+<script>
+const $=(q,e=document)=>e.querySelector(q),$$=(q,e=document)=>[...e.querySelectorAll(q)],esc=s=>s.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const P=[['Meera Nair','free this week, checked the last one',1],['Omar Siddiqui','free from tomorrow',1],['Kavya Rao','freelancer, on this project'],['Lena Fischer','busy 3 of 5 days'],['Asha Shah','busy 5 of 5 days']];
+let S,who,by;const C={who:'artist',req:false};
+function fresh(){S={d:1,st:'draft',qc:'',look:'',com:[],bell:[],by:'',sent:false,reason:''}}
+const first=n=>n.split(' ')[0],name=()=>'Draft '+S.d;
+const coms=()=>S.com.map(c=>`<div class="com"><p class="strong">${esc(c)}</p><p class="dim sm">${S.qc}, only the studio sees this</p></div>`).join('');
+function status(){return {draft:'<p class="dim">Not checked yet</p>',asked:`<p class="dim">With ${S.qc} for QC since 10:05</p>`,needs:`<p class="warn">Needs work, says ${first(S.qc)}</p>`,passed:`<p class="ok">QC passed by ${first(S.qc)}, Thu 10 Dec</p>`,shared:`<p class="ok">Shared with Orrin by ${first(S.by)}${S.sent?', message sent':''}</p>`}[S.st]}
+function draw(){
+const a=C.who==='artist',may=a&&(!C.req||S.st==='passed');let b='',t='';
+if(S.st==='draft'){b=`${may?'<button class="btn" data-share="Arjun Mehta">Share with client</button>':''}<button class="btn main" data-ask>Send for QC</button>`;t=may?'':C.req?'This project needs QC before sharing.':'The Lead shares on this project.'}
+if(S.st==='asked'){b=`<button class="btn" data-with>Withdraw</button>${may?'<button class="btn" data-share="Arjun Mehta">Share with client</button>':''}`;t='You get a message when it is checked.'}
+if(S.st==='needs'){b=`${may?'<button class="btn" data-share="Arjun Mehta">Share anyway</button>':''}<button class="btn main" data-next>Upload Draft ${S.d+1}</button>`}
+if(S.st==='passed'){b=a?'<button class="btn main" data-share="Arjun Mehta">Share with client</button>':'';t=a?'':'It is on Lena\'s home to share. Nothing to do for you.'}
+if(S.st==='shared'&&!S.sent){b='<button class="btn" data-undo>Undo sharing</button><button class="btn text" data-late>Pretend 5 minutes pass</button>';t='The message to the client goes out in 5 minutes.'}
+if(S.st==='shared'&&S.sent)t='Orrin answers by Mon 14 Dec, 18:00 IST. From here only the Lead can take it back.';
+$('#art').innerHTML=`<div class="head"><h1>Film, ${name()}</h1><span class="dim">Orrin One film</span></div><div class="pic" role="img" aria-label="Film preview"></div>${status()}<p class="dim" style="margin-top:4px">${t}</p><div class="act">${b}</div>${S.com.length?'<h2 style="margin-top:28px">From QC</h2>'+coms():''}<p class="note">One main button at a time. A new draft always starts as not checked.</p>`;
+const q=first(S.qc||'Meera Nair');
+$('#qc').innerHTML=S.st==='asked'?`<div class="head"><h1>Check Film, ${name()}</h1><span class="dim">${S.qc}. Asked by Arjun, 10:05</span></div><div class="pic" role="img" aria-label="Film preview"></div>${S.look?`<p class="strong">Look at: ${esc(S.look)}</p>`:''}${coms()}<p class="grp"><label for="cm">Add a comment. Only the studio sees it.</label></p><textarea class="f" id="cm" rows="2"></textarea><p class="warn sm" id="cerr" role="alert"></p><div class="act"><button class="btn" data-add>Add comment</button><span style="flex:1"></span><button class="btn" data-needs>Needs work</button><button class="btn main" data-pass>Passed</button></div><p class="note">The normal review room. A QC comment never reaches the client. "Needs work" wants at least one comment. Someone from outside the project can open only this, until it is answered.</p>`
+:`<div class="head"><h1>My work</h1><span class="dim">${S.qc||'Meera Nair'}</span></div><p class="dim">Nothing to check${S.st==='draft'?'. On screen 1, send the draft for QC.':`. ${q}'s part is done.`}</p>`;
+let n='';
+if(!a&&(S.st==='passed'||(S.st==='draft'&&!C.req)))n=`<div class="row"><div><p class="strong">Share Film, ${name()}</p><p class="dim sm">Orrin One film. ${S.st==='passed'?'QC passed by '+first(S.qc):'Not checked'}</p></div><button class="btn main" data-share="Lena Fischer">Share with client</button></div>`;
+const skip=C.req&&['draft','asked','needs'].includes(S.st)?`<h2>On the version itself</h2><div class="list"><div class="row"><div><p class="strong">Film, ${name()}</p><p class="dim sm">Waiting for QC. Not on the Lead's list.</p></div><button class="btn text" data-share="Lena Fischer">Share without QC…</button></div></div>`:'';
+$('#lead').innerHTML=`<div class="head"><h1>Home</h1><span class="dim">Lena Fischer, Lead</span></div><h2>Needs you</h2>${n?`<div class="list">${n}</div>`:'<p class="dim" style="margin:6px 0 28px">Nothing here. The team has it.</p>'}${skip}<h2>In the notifications, no action needed</h2>${S.bell.length?'<div class="list">'+S.bell.map(x=>`<div class="row"><div>${esc(x)}</div></div>`).join('')+'</div>':'<p class="dim" style="margin:6px 0">Nothing yet.</p>'}<p class="note">With the default settings the Lead only gets a quiet note. QC itself sends the Lead nothing.</p>`;
+$('#cli').innerHTML=`<div class="head"><h1>Orrin One film</h1><span class="dim">Sam Ortega, Orrin</span></div>${S.st==='shared'&&S.sent?'<div class="card"><h2>Your turn: review Film, Version 1</h2><p class="dim">Your answer by Mon 14 Dec, 18:00 IST</p><div class="turn"><span></span><button class="btn main">Review</button></div></div><div class="mail"><p><b>Film, Version 1 is ready for your review</b></p><br><p>Hello Sam,</p><br><p>Xperienz shared Film, Version 1 of Orrin One film. Please send your feedback by Mon 14 Dec, 18:00 IST.</p></div>':'<div class="card"><h2>Nothing for you right now</h2><p class="dim">Next from us: Film, Version 1</p></div>'}<p class="note">The client never sees drafts, QC, or which artist shared. It always comes from Xperienz. For the 5 minutes the client sees nothing yet.</p>`}
+function toast(t){$('#toast span').textContent=t;$('#toast').classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>$('#toast').classList.remove('on'),5000)}
+document.addEventListener('change',e=>{if(e.target.type!=='radio')return;if(e.target.name==='who')C.who=e.target.value;if(e.target.name==='req')C.req=e.target.value==='1';draw()});
+document.addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;const d=t.dataset;
+if(d.v){$$('.v').forEach(x=>x.classList.toggle('on',x.id===d.v));$$('#views button').forEach(b=>b.setAttribute('aria-pressed',b===t));scrollTo(0,0)}
+else if(t.id==='reset'){fresh();C.who='artist';C.req=false;$('[value=artist]').checked=$('[value="0"]').checked=true;draw()}
+else if('close' in d)t.closest('dialog').close();
+else if('ask' in d){who=S.qc||'Meera Nair';$('#pw').textContent='Film, '+name()+' of Orrin One film';const li=p=>`<button class="pick" data-w="${p[0]}" aria-pressed="${p[0]===who}"><span class="strong">${p[0]}</span><span class="dim sm">${p[1]}</span></button>`;$('#people').innerHTML='<p class="grp">Suggested</p>'+P.filter(p=>p[2]).map(li).join('')+'<p class="grp">Everyone else</p>'+P.filter(p=>!p[2]).map(li).join('');$('#send').textContent='Send to '+first(who);$('#look').value='';$('#pickd').showModal()}
+else if(d.w){who=d.w;$$('.pick').forEach(b=>b.setAttribute('aria-pressed',b===t));$('#send').textContent='Send to '+first(who)}
+else if(t.id==='send'){S.qc=who;S.look=$('#look').value.trim();S.st='asked';S.com=[];$('#pickd').close();$('[data-v=qc]').textContent='2 '+first(who)+', QC';draw();toast('Sent to '+who)}
+else if('with' in d){S.st='draft';draw()}
+else if('add' in d||'needs' in d||'pass' in d){const x=$('#cm').value.trim();if(x)S.com.push(x);if('add' in d){draw();return}if('needs' in d&&!S.com.length){$('#cerr').textContent='Say what needs work first.';$('#cm').focus();return}S.st='needs' in d?'needs':'passed';draw();toast('Arjun has been told')}
+else if('next' in d){S.d++;S.st='draft';S.com=[];draw()}
+else if(d.share){by=d.share;S.prev=S.st;const nq=S.st!=='passed';$('#sw').textContent='Film, '+name()+' becomes Version 1 for Orrin. '+(nq?'Nobody has passed QC on it.':'QC passed by '+first(S.qc)+'.');$('#rs').hidden=!(C.req&&nq);$('#reason').value='';$('#rerr').textContent='';$('#shared').showModal()}
+else if(t.id==='doshare'){const r=$('#reason').value.trim();if(!$('#rs').hidden&&!r){$('#rerr').textContent='Write a short reason.';$('#reason').focus();return}S.st='shared';S.by=by;S.sent=false;if(by!=='Lena Fischer')S.bell.unshift('Arjun Mehta shared Film, Version 1 with Orrin'+(S.prev==='passed'?', QC passed by '+first(S.qc):', without QC'));$('#shared').close();draw();toast('Shared. The message goes out in 5 minutes.')}
+else if('undo' in d){S.st=S.prev;if(S.by!=='Lena Fischer')S.bell.shift();draw();toast('Not shared. The client saw nothing.')}
+else if('late' in d){S.sent=true;draw()}});
+fresh();draw();
+</script></body></html>

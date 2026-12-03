@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deadline bar and Pass on, mockup</title>
+<style>
+:root{--bg:#171717;--s1:#202020;--s2:#292929;--s3:#303030;--line:#333;--ctl:#858585;--strong:#f0f0f0;--text:#c9c9c9;--dim:#a6a6a6;--acc:#e26f26;--on:#141414;--ok:#79c9a0;--warn:#e3b461;--bad:#f2888a;--cli:#a3b5f7}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/22px system-ui,"Segoe UI",sans-serif}
+h1{font:600 24px/30px inherit;font-family:inherit;font-size:24px;margin:0;color:var(--strong)}
+h2{font-size:17px;line-height:24px;margin:0;color:var(--strong)}p{margin:0}
+button,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.outer{background:#000;border-bottom:1px solid var(--line);padding:8px 16px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;font-size:13px;color:var(--dim)}
+.outer button{min-height:36px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--dim)}
+.outer button[aria-pressed=true]{background:var(--s2);color:var(--strong)}
+.gap{flex-basis:100%;height:0}
+main{max-width:760px;margin:0 auto;padding:32px 16px 80px}
+main.wide{max-width:960px}
+.v{display:none}.v.on{display:block}
+.head{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;margin-bottom:24px}
+.dim{color:var(--dim)}.sm{font-size:13px;line-height:18px}.strong{color:var(--strong);font-weight:600}
+.card{background:var(--s1);border-radius:12px;padding:24px;margin-bottom:24px}
+.btn{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--ctl);background:none;color:var(--strong);font-weight:600}
+.btn.main{background:var(--acc);border-color:var(--acc);color:var(--on)}
+.btn.text{border:0;padding:0 8px;text-decoration:underline;text-underline-offset:4px;font-weight:500}
+.turn{display:flex;gap:16px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin-top:18px}
+.bar{display:flex;gap:4px;margin:16px 0 10px}
+.bar i{flex:1;height:8px;border-radius:2px;background:#3d3d3d}
+.bar i.fill{background:#c9c9c9}
+.last .bar i.fill{background:var(--warn)}.late .bar i.fill{background:var(--bad)}
+.left{font-weight:600;color:var(--strong)}
+.last .left{color:var(--warn)}.late .left{color:var(--bad)}
+.cost{margin-top:6px}
+.row{display:flex;gap:16px;align-items:center;border-bottom:1px solid var(--line);padding:14px 0}
+.row>div:first-child{flex:1;min-width:0}
+.list{border-top:1px solid var(--line);margin:8px 0 28px}
+.mini{display:inline-flex;gap:2px;vertical-align:middle;margin-right:8px}.mini i{width:10px;height:6px;border-radius:1px;background:#3d3d3d}.mini i.fill{background:#c9c9c9}
+.last .mini i.fill{background:var(--warn)}.late .mini i.fill{background:var(--bad)}
+.mail{background:#f5f5f5;color:#2a2a2a;border-radius:12px;padding:24px;margin:12px 0 24px;max-width:560px}.mail b{color:#111}
+.seg{display:inline-flex;border:1px solid var(--ctl);border-radius:8px;overflow:hidden}
+.seg button{min-height:44px;border:0;border-right:1px solid var(--ctl);background:none;padding:0 14px}.seg button:last-child{border:0}
+.seg button[aria-pressed=true]{background:var(--strong);color:#141414;font-weight:600}
+.fix{display:grid;grid-template-columns:200px 1fr;gap:20px;padding:18px 0;border-bottom:1px solid var(--line)}
+.thumb{aspect-ratio:16/9;border-radius:8px;background:radial-gradient(circle at 55% 50%,#58616d 0 22%,#2a2d33 23% 31%,#5c6370 32% 60%,#3c424c);position:relative}
+.thumb::after{content:"";position:absolute;width:18px;height:18px;border:2px solid #fff;outline:1px solid #000;border-radius:50%}
+.thumb.a::after{left:52%;top:40%}.thumb.b::after{left:32%;top:58%}.thumb.c::after{left:66%;top:22%}
+.act{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+dialog{width:min(480px,calc(100% - 24px));border:0;border-radius:12px;background:var(--s1);color:var(--text);padding:24px;max-height:88vh}
+dialog::backdrop{background:rgb(0 0 0/.6)}
+.grp{font-size:13px;color:var(--dim);margin:18px 0 2px}
+.pick{display:flex;width:100%;min-height:52px;align-items:center;gap:12px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;padding:6px}
+.pick:hover{background:var(--s2)}.pick span:last-child{margin-left:auto}
+.pick[aria-pressed=true]{background:var(--s3);box-shadow:inset 2px 0 #fff}
+.f{width:100%;background:var(--s2);border:1px solid var(--ctl);border-radius:8px;padding:10px;margin-top:4px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--s3);border-radius:8px;padding:6px 8px 6px 16px;display:none;gap:8px;align-items:center;box-shadow:0 12px 32px rgb(0 0 0/.5);width:max-content;max-width:calc(100% - 24px)}
+.toast.on{display:flex}
+.note{margin-top:40px;border-top:1px dashed #555;padding-top:12px;color:var(--dim);font-size:13px;line-height:19px}
+@media(max-width:640px){.fix{grid-template-columns:1fr}.turn .btn{width:100%}.card{padding:16px}.row{flex-wrap:wrap}.row .btn{width:100%}}
+</style>
+</head>
+<body>
+<div class="outer">
+<span>Mockup, sample data</span>
+<span id="views" role="group" aria-label="Screen"><button data-v="proj" aria-pressed="true">1 Client's project</button><button data-v="home" aria-pressed="false">2 Client's home</button><button data-v="mail" aria-pressed="false">3 Reminder</button><button data-v="work" aria-pressed="false">4 Artist's work</button><button data-v="lead" aria-pressed="false">5 Lead</button></span>
+<span class="gap"></span>
+<span id="days" role="group" aria-label="Day">Pretend today is <button data-d="0" aria-pressed="false">Tue 1 Dec, shared</button><button data-d="1" aria-pressed="true">Thu 3 Dec</button><button data-d="2" aria-pressed="false">Mon 7 Dec, last day</button><button data-d="3" aria-pressed="false">Wed 9 Dec, late</button></span>
+</div>
+
+<main id="m">
+<section class="v on" id="proj">
+<div class="head"><h1>Juniper launch</h1><span class="dim">We deliver Tue 22 Dec</span></div>
+<div class="card st">
+<h2>Your turn: review Hero film, Version 1</h2>
+<div class="bar" role="img"></div>
+<p class="left"></p>
+<p class="dim due">Your answer by Mon 7 Dec, 18:00 IST</p>
+<p class="cost"></p>
+<div class="turn"><span></span><button class="btn main">Review</button></div>
+</div>
+<p class="note">One block for each working day. Grey while there is time, amber on the last day, red when late. The words always say the same as the colour. When late, the cost is named once, as a fact. Nothing moves by itself.</p>
+</section>
+
+<section class="v" id="home">
+<div class="head"><h1>2 things for you</h1></div>
+<div class="list">
+<div class="row st"><div><p class="strong">Review Hero film, Version 1</p><p class="dim sm">Juniper launch</p><p class="sm" style="margin-top:4px"><span class="mini"></span><span class="left"></span></p></div><button class="btn main">Review</button></div>
+<div class="row"><div><p class="strong">Your final files are ready</p><p class="dim sm">Cedar soap film</p></div><button class="btn">Open</button></div></div>
+<p class="note">The same bar, small. Late things move to the top of the list.</p>
+</section>
+
+<section class="v" id="mail">
+<div class="head"><h1>The reminder by email and WhatsApp</h1></div>
+<div class="mail"><p><b id="subj"></b></p><br><p>Hello Riya,</p><br><p id="body"></p><br><p><b style="background:#e26f26;color:#141414;padding:10px 14px;border-radius:8px;display:inline-block">Open the review</b></p></div>
+<p class="strong" id="also"></p>
+<p class="note">Reminders go out on the days they do now. Only the words change. New, if you agree: from one day late the client's other decision makers get it too, so one person cannot hold everybody up.</p>
+</section>
+
+<section class="v" id="work">
+<div class="head"><h1>My work</h1><span class="dim">Arjun Mehta</span></div>
+<h2 id="wh">3 comments from clients to fix</h2>
+<p class="dim" style="margin:4px 0 8px">Orrin One film, Film. Next version due Fri 11 Dec. They came straight to you, because you made this film.</p>
+<p style="margin-bottom:8px"><button class="btn" data-all>Pass all on…</button></p>
+<div id="fixes"></div>
+<p class="note">No Lead needed. "Pass on" sits beside the status. Try it, and also "Pretend a late comment arrives" below.<br><button class="btn text" id="latec" style="margin-left:-8px">Pretend a late comment arrives</button></p>
+</section>
+
+<section class="v" id="lead">
+<div class="head"><h1>Lena, studio Lead</h1></div>
+<h2>Needs you</h2><p class="dim" style="margin:6px 0 24px">Nothing about the Orrin feedback: the team has it.</p>
+<h2>Waiting on clients</h2>
+<div class="list"><div class="row st"><div><p class="strong">Kestrel: review Hero film, Version 1</p><p class="dim sm">Juniper launch</p><p class="sm" style="margin-top:4px"><span class="mini"></span><span class="left"></span></p></div><button class="btn text">Copy message</button><button class="btn">Client said…</button></div></div>
+<h2>In the notifications, no action needed</h2>
+<div class="list" id="bell"><div class="row"><div>3 comments on Orrin One film went to Arjun Mehta<p class="dim sm">09:12</p></div></div></div>
+<p class="note">The Lead only sees a row under "Needs you" when nobody fits: nobody made the file, several artists share the milestone, or the client team disagrees on a comment.</p>
+</section>
+</main>
+
+<dialog id="dlg" aria-labelledby="dt">
+<h2 id="dt">Pass on</h2><p class="dim sm" id="dw" style="margin-top:4px"></p>
+<div id="people"></div>
+<p class="grp"><label for="why">Reason, if you like</label></p><textarea class="f" id="why" rows="2" placeholder="Booked on Halden until Friday"></textarea>
+<div class="act" style="justify-content:flex-end;margin-top:20px"><button class="btn" id="no">Cancel</button><button class="btn main" id="yes">Pass on</button></div>
+</dialog>
+<div class="toast" id="toast" role="status"><span></span><button class="btn text" id="undo">Undo</button></div>
+
+<script>
+const $=(q,e=document)=>e.querySelector(q),$$=(q,e=document)=>[...e.querySelectorAll(q)];
+const D=[
+{n:1,c:'',left:'Day 1 of 6, 5 working days left',cost:'',subj:'Hero film, Version 1 is ready for your review',body:'Hero film, Version 1 of Juniper launch is ready. Please send your feedback by Mon 7 Dec, 18:00 IST.',also:'Goes to: Riya and Dev.'},
+{n:3,c:'',left:'Day 3 of 6, 3 working days left',cost:'',subj:'No message on this day',body:'(The first reminder goes out one working day before the deadline.)',also:''},
+{n:6,c:'last',left:'Last day, until 18:00 IST',cost:'After today your delivery of Tue 22 Dec may move.',subj:'Last day: review Hero film by 18:00 IST',body:'We need your answer today by 18:00 IST, so that your delivery stays on Tue 22 Dec.',also:'Goes to: Riya and Dev.'},
+{n:6,c:'late',left:'2 working days late',cost:'Your delivery of Tue 22 Dec may move by 2 working days.',subj:'2 days late: review Hero film',body:'Your answer was due Mon 7 Dec. Your delivery of Tue 22 Dec may move by 2 working days. Lena can help if something is in the way.',also:'Goes to: Riya and Dev, and to everyone at Kestrel who can decide.'}];
+let day=1;
+function draw(){const d=D[day];$$('.st').forEach(e=>{e.classList.remove('last','late');if(d.c)e.classList.add(d.c);
+$$('.bar,.mini',e).forEach(b=>{b.innerHTML=Array.from({length:6},(_,i)=>`<i class="${i<d.n?'fill':''}"></i>`).join('');if(b.className==='bar')b.setAttribute('aria-label',d.left)});
+$$('.left',e).forEach(x=>x.textContent=d.left)});$('.cost').textContent=d.cost;
+$('.due').textContent=d.c==='late'?'Your answer was due Mon 7 Dec, 18:00 IST':'Your answer by Mon 7 Dec, 18:00 IST';
+$('#subj').textContent=d.subj;$('#body').textContent=d.body;$('#also').textContent=d.also}
+const P=[['Meera Nair','free this week',1],['Omar Siddiqui','free from tomorrow',1],['Kavya Rao','freelancer, on this project, busy 2 of 5 days'],['Lena Fischer','busy 3 of 5 days'],['Asha Shah','busy 5 of 5 days']];
+let F=[{id:1,t:'Our logo is too small. It has to read in the first second.',w:'Film, at 0:00',s:0,k:'a'},{id:2,t:'Set the hands to ten past ten, as in all our pictures.',w:'Film, at 0:01',s:0,k:'b'},{id:3,t:'The bezel is too shiny. Brushed steel, please.',w:'Film, at 0:01',s:0,k:'c'}];
+let moving=[],who='',prev=null,next=4;
+function work(){const n=F.filter(f=>f.s<2).length;$('#wh').textContent=n===0?'Comments from clients, nothing left to fix':n===1?'1 comment from the client to fix':`${n} comments from clients to fix`;
+$('#fixes').innerHTML=F.map(f=>`<div class="fix"><div class="thumb ${f.k}"></div><div><p class="strong">${f.t}</p><p class="dim sm">${f.w}${f.late?', added late, same round':''}</p><div class="act"><div class="seg" role="group" aria-label="Status of comment ${f.id}">${['Not started','In progress','Done'].map((l,i)=>`<button data-f="${f.id}" data-s="${i}" aria-pressed="${f.s===i}">${l}</button>`).join('')}</div><button class="btn text" data-p="${f.id}">Pass on…</button></div></div></div>`).join('');$('[data-all]').hidden=F.length<2}
+function ask(ids){moving=ids;who='';$('#dw').textContent=ids.length===1?F.find(f=>f.id===ids[0]).t:`${ids.length} comments on Orrin One film`;
+const li=p=>`<button class="pick" data-w="${p[0]}" aria-pressed="false"><span class="strong">${p[0]}</span><span class="dim sm">${p[1]}</span></button>`;
+$('#people').innerHTML='<p class="grp">Suggested</p>'+P.filter(p=>p[2]).map(li).join('')+'<p class="grp">Everyone else</p>'+P.filter(p=>!p[2]).map(li).join('');$('#yes').textContent='Pass on';$('#why').value='';$('#dlg').showModal()}
+function toast(t,u){$('#toast span').textContent=t;$('#undo').hidden=!u;$('#toast').classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>$('#toast').classList.remove('on'),8000)}
+document.addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;
+if(t.dataset.v){$$('.v').forEach(x=>x.classList.toggle('on',x.id===t.dataset.v));$$('#views button').forEach(b=>b.setAttribute('aria-pressed',b===t));$('#m').classList.toggle('wide',t.dataset.v==='work')}
+else if(t.dataset.d){day=+t.dataset.d;$$('#days button').forEach(b=>b.setAttribute('aria-pressed',b===t));draw()}
+else if(t.dataset.f){F.find(f=>f.id===+t.dataset.f).s=+t.dataset.s;work()}
+else if(t.dataset.p)ask([+t.dataset.p]);
+else if(t.hasAttribute('data-all'))ask(F.map(f=>f.id));
+else if(t.dataset.w){who=t.dataset.w;$$('.pick').forEach(b=>b.setAttribute('aria-pressed',b===t));$('#yes').textContent=`Pass on to ${who.split(' ')[0]}`}
+else if(t.id==='no')$('#dlg').close();
+else if(t.id==='yes'){if(!who){$('.pick').focus();return}prev={F:[...F],b:$('#bell').innerHTML};F=F.filter(f=>!moving.includes(f.id));const n=moving.length===1?'1 comment':`${moving.length} comments`;const why=$('#why').value.trim();
+const r=document.createElement('div');r.className='row';r.innerHTML=`<div>Arjun Mehta passed ${n} on Orrin One film to ${who}<p class="dim sm"></p></div>`;$('p',r).textContent='just now'+(why?`: “${why}”`:'');$('#bell').prepend(r);$('#dlg').close();work();toast(`${n} passed on to ${who}`,true)}
+else if(t.id==='undo'&&prev){F=prev.F;$('#bell').innerHTML=prev.b;prev=null;work();$('#toast').classList.remove('on')}
+else if(t.id==='latec'){if(F.some(f=>f.s>0)){toast('You have started, so a new comment now uses the next round.')}else{F.push({id:next++,t:'One more thing: hold the last frame a little longer.',w:'Film, at 0:07',s:0,k:'a',late:1});work();toast('1 more comment added, still round 1')}}
+});
+draw();work();
+</script>
+</body>
+</html>
