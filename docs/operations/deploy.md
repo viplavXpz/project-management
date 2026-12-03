@@ -138,8 +138,7 @@ store, not on this disk.
 
 What this does **not** prove, plainly:
 - **It is not the real server.** The laptop's cores are several times faster than a 2 vCPU VPS: the 4K
-  ProRes film took 58 s here and will take many minutes there (the limit is 15 min + 25 x the length);
-  the 8K EXR 81 s of image jobs in total. The site stayed quick because the workers were held to one CPU
+  ProRes film took 58 s here and will take many minutes there (the limit is 15 min + 25 x the length). The site stayed quick because the workers were held to one CPU
   each at weight 64 against 1024, which is the same on the server, but the absolute timings are not.
 - **Disk priority is not proven.** Docker Desktop has no cgroup `io.weight`, so the run was without
   it (that is why it is optional, see "Disk priority"). A real SSD under heavy writes (several GB of
