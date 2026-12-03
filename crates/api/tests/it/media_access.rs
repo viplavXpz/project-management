@@ -812,17 +812,19 @@ async fn share_unshare_flow_and_audit(pool: PgPool) {
     // Before sharing the client cannot reach it.
     let (status, _) = w.get_json(&w.manifest_uri(w.p1, file), &w.client_s).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    // The artist cannot share.
+    // Where the Lead shares, the artist cannot (`share_queue` has the whole table).
+    sqlx::query("update app.projects set share_by = 'lead'")
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
     let res = w
         .call(Method::POST, &format!("{base}/share"), &w.artist_s, None)
         .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-    let res = w
-        .call(Method::POST, &format!("{base}/share"), &w.lead_s, None)
-        .await;
-    assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(body_json(res).await, json!({"client_number": 2}));
+    let (status, body) = w.h.share(&format!("{base}/share"), &w.lead_s).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"client_number": 2}));
     let (status, _) = w.get_json(&w.manifest_uri(w.p1, file), &w.client_s).await;
     assert_eq!(status, StatusCode::OK);
 
@@ -844,10 +846,8 @@ async fn share_unshare_flow_and_audit(pool: PgPool) {
     assert_eq!(body_json(res).await["error"], "not_shared");
 
     // Sharing again keeps the client number.
-    let res = w
-        .call(Method::POST, &format!("{base}/share"), &w.lead_s, None)
-        .await;
-    assert_eq!(body_json(res).await, json!({"client_number": 2}));
+    let (_, body) = w.h.share(&format!("{base}/share"), &w.lead_s).await;
+    assert_eq!(body, json!({"client_number": 2}));
 
     let shared = w.audit("version.shared").await;
     assert_eq!(shared.len(), 2);

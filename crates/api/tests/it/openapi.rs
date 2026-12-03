@@ -62,7 +62,11 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         // Plan 3: media access, sharing, downloads, briefs, finals, admin jobs (Task 13).
         ("/api/projects/{id}/files/{fid}/media", &["get"]),
         ("/api/projects/{id}/media-settings", &["put"]),
-        ("/api/projects/{id}/versions/{vid}/share", &["post"]),
+        (
+            "/api/projects/{id}/versions/{vid}/share",
+            &["post", "delete"],
+        ),
+        ("/api/projects/{id}/sharing", &["put"]),
         ("/api/projects/{id}/versions/{vid}/stop-uploads", &["post"]),
         ("/api/projects/{id}/versions/{vid}/unshare", &["post"]),
         ("/api/projects/{id}/versions/{vid}/release", &["post"]),
@@ -173,8 +177,10 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
             "name",
             "plan_status",
             "plan_update",
+            "qc_required",
             "round_limit",
             "rounds_used",
+            "share_by",
             "stage",
             "studio_note",
             "turn",

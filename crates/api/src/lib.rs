@@ -25,6 +25,7 @@ pub mod review_fixture;
 pub mod routes;
 pub mod scope;
 pub mod security;
+pub mod share_runner;
 pub mod state;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support;

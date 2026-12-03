@@ -549,7 +549,7 @@ async fn deleted_shared_or_archived_ends_an_open_request(pool: PgPool) {
     // Shared meanwhile.
     let q = t.asked(t.mia).await;
     let uri = t.w.vv(t.v, "share");
-    let (status, body) = t.w.call(Method::POST, &uri, &t.w.lena_s, None).await;
+    let (status, body) = t.w.h.share(&uri, &t.w.lena_s).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(t.state(q).await, "reset");
     assert_eq!(t.member(t.mia).await.as_deref(), Some("removed"));
@@ -806,7 +806,7 @@ async fn qc_never_reaches_a_client(pool: PgPool) {
     let q = t.asked(t.w.lena).await;
     assert_eq!(t.answer(&t.w.lena_s, q, true).await.0, StatusCode::OK);
     let uri = t.w.vv(t.v, "share");
-    let (status, body) = t.w.call(Method::POST, &uri, &t.w.lena_s, None).await;
+    let (status, body) = t.w.h.share(&uri, &t.w.lena_s).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     for r in reads().await {
         for word in ["\"qc\"", "Arun", "Mia", "Lena", "checker", "flickers"] {

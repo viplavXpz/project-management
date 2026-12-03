@@ -84,6 +84,8 @@ struct Ready {
     is_final: bool,
     taken_back: bool,
     ready_at: DateTime<Utc>,
+    qc_required: bool,
+    by_artist: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -685,12 +687,14 @@ async fn rows(
     let mut ready: Vec<Ready> = sqlx::query_as(
         "select v.project_id, m.id as milestone, m.name as milestone_name, v.id as version, \
                 v.number, v.client_number, v.kind = 'final' as is_final, \
-                v.ever_shared as taken_back, greatest(v.created_at, i.ready_at) as ready_at \
+                v.ever_shared as taken_back, greatest(v.created_at, i.ready_at) as ready_at, \
+                p.qc_required, p.share_by = 'artist' as by_artist \
          from ( \
              select distinct on (milestone_id, kind) * from app.versions \
              where project_id = any($1) and deleted_at is null \
              order by milestone_id, kind, number desc) v \
          join app.milestones m on m.id = v.milestone_id \
+         join app.projects p on p.id = v.project_id \
          join lateral ( \
              select count(*) as items, \
                     count(*) filter (where f.status = 'ready' and f.deleted_at is null) as ready, \
@@ -700,7 +704,8 @@ async fn rows(
              where vi.version_id = v.id) i on true \
          where m.status <> 'done' and m.kind <> 'internal' \
            and i.items > 0 and i.items = i.ready and (i.fresh > 0 or v.ever_shared) \
-           and ((v.kind = 'review' and v.visibility = 'internal') \
+           and ((v.kind = 'review' and v.visibility = 'internal' \
+                 and not exists (select 1 from app.pending_shares s where s.version_id = v.id)) \
                 or (v.kind = 'final' and v.released_at is null and v.withdrawn_at is null))",
     )
     .bind(ids)
@@ -710,6 +715,21 @@ async fn rows(
     let candidates: Vec<Uuid> = ready.iter().map(|r| r.version).collect();
     let unfinished = crate::uploads::unfinished_for(conn, &candidates, now).await?;
     ready.retain(|r| !unfinished.iter().any(|u| u.version_id == r.version));
+    // A review version is the Lead's row where the Lead shares, and where the artists do only when
+    // none of them can share it; not while its share waits; where QC is required, once it passed.
+    let review = |r: &Ready| !r.is_final;
+    let review_ids: Vec<Uuid> = ready
+        .iter()
+        .filter(|r| review(r))
+        .map(|r| r.version)
+        .collect();
+    let leads = crate::share_queue::not_for_artists(conn, &review_ids).await?;
+    let passed = crate::share_queue::qc_passed_many(conn, &review_ids).await?;
+    ready.retain(|r| {
+        !review(r)
+            || ((!r.by_artist || leads.contains(&r.version))
+                && (!r.qc_required || passed.contains(&r.version)))
+    });
 
     let extra: Vec<Extra> = sqlx::query_as(
         "select q.project_id, q.id as request, r.number as round, (select count(*) from app.comments c where c.round_id = r.id and c.deleted_at is null)::int as comments, \

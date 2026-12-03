@@ -721,12 +721,9 @@ async fn complete_one(w: &World, s: &str, upload: &str, size: u64) -> (StatusCod
 }
 
 async fn share(w: &World, vid: &str) -> (StatusCode, Value) {
-    call(
-        w,
-        Method::POST,
+    w.h.share(
         &format!("/api/projects/{}/versions/{vid}/share", w.p1),
         &w.lena_s,
-        Some(json!({})),
     )
     .await
 }

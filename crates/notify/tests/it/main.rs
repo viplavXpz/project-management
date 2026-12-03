@@ -15,5 +15,6 @@ mod plan6;
 mod qc;
 mod recipients;
 mod reminders;
+mod sharing;
 mod starting_work;
 mod webhooks;

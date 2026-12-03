@@ -338,7 +338,7 @@ async fn a_version_is_ready_to_share_once_its_own_files_are(pool: PgPool) {
 
     // Shared: it waits on the client now.
     let share = format!("/api/projects/{}/versions/{v}/share", w.w.gamma);
-    let (status, body) = w.call(Method::POST, &share, &w.lena, Some(json!({}))).await;
+    let (status, body) = w.h.share(&share, &w.lena).await;
     assert!(status.is_success(), "{status} {body}");
     assert!(w.needs("version_ready_to_share").await.is_empty());
 

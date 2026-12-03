@@ -557,7 +557,11 @@ Object.assign(MESSAGES, {
 		'The final delivery is done when the files are delivered, and reopens only when they are taken back.',
 	milestone_changed: 'Someone else just changed this milestone. The page is refreshed; check it and try again.',
 	client_drafting:
-		'The client is writing feedback on the version they have now. Sharing a newer one discards their unsent comments.',
+		'The client is still writing on the version they have. Try again later, or ask the Lead.',
+	share_pending: 'This milestone has a share that goes out in a few minutes. Undo that one first.',
+	version_share_pending: 'This version was just shared, so it can’t be changed. Undo sharing first.',
+	qc_required: 'This project needs QC before sharing.',
+	share_reason_too_long: 'Keep the reason to 300 characters.',
 	access_ends: 'Saving this ends someone’s access to the project. Confirm to go ahead.',
 	extra_round_waiting:
 		'Your extra round is waiting for the studio. You can send more feedback once they answer.'

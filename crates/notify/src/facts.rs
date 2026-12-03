@@ -856,6 +856,93 @@ pub async fn load(
                 )
             })
         }
+        // For the people who hold `version.share`, when somebody who does not hold it shared.
+        EventKey::ArtistShared => {
+            let (Some(p), Some(label), Some(version), Some(by)) =
+                (project, label, row.subject_id, row.actor)
+            else {
+                return Ok(None);
+            };
+            let leads = Who::StudioHolders(Cap::VersionShare);
+            let holders =
+                recipients::resolve(conn, row.studio, project, &[leads], &[], row.at).await?;
+            if holders.contains(&by) {
+                return Ok(None);
+            }
+            let names: Option<(String, i32, String, String)> = sqlx::query_as(
+                "select m.name, v.client_number, c.name, u.display_name \
+                 from app.versions v join app.milestones m on m.id = v.milestone_id \
+                 join app.projects p on p.id = v.project_id \
+                 join app.client_companies c on c.id = p.client_company_id \
+                 join app.users u on u.id = $2 \
+                 where v.id = $1 and v.visibility = 'shared' and v.client_number is not null",
+            )
+            .bind(version)
+            .bind(by.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+            let Some((milestone, number, company, by)) = names else {
+                return Ok(None);
+            };
+            Some(base(
+                EventFacts::ArtistShared {
+                    project: label,
+                    milestone,
+                    version: number,
+                    company,
+                    by,
+                    qc_by: db::share_queue::qc_passed_by(conn, domain::ids::VersionId(version))
+                        .await?,
+                },
+                vec![leads],
+                links::version_page(p, version),
+            ))
+        }
+        // Who pressed; when they can no longer be told, the people who hold `version.share`.
+        EventKey::ShareFailed => {
+            let (Some(p), Some(label), Some(version), Some(by)) = (
+                project,
+                label,
+                row.subject_id,
+                uuid_at(&row.data, &["asked_by"]),
+            ) else {
+                return Ok(None);
+            };
+            let names: Option<(String, i32, String, String)> = sqlx::query_as(
+                "select m.name, v.number, c.name, u.display_name \
+                 from app.versions v join app.milestones m on m.id = v.milestone_id \
+                 join app.projects p on p.id = v.project_id \
+                 join app.client_companies c on c.id = p.client_company_id \
+                 join app.users u on u.id = $2 where v.id = $1",
+            )
+            .bind(version)
+            .bind(by)
+            .fetch_optional(&mut *conn)
+            .await?;
+            let Some((milestone, draft, company, name)) = names else {
+                return Ok(None);
+            };
+            let sharer = Who::User(UserId(by));
+            let reached =
+                recipients::resolve(conn, row.studio, project, &[sharer], &[], row.at).await?;
+            let told_lead = reached.is_empty();
+            Some(base(
+                EventFacts::ShareFailed {
+                    project: label,
+                    milestone,
+                    draft,
+                    company,
+                    code: str_at(&row.data, &["code"]).unwrap_or_default(),
+                    by: told_lead.then_some(name),
+                },
+                vec![if told_lead {
+                    Who::StudioHolders(Cap::VersionShare)
+                } else {
+                    sharer
+                }],
+                links::version_page(p, version),
+            ))
+        }
         // QC is between who asked and the checker; nobody else is told, and never a client.
         EventKey::QcRequested | EventKey::QcAnswered | EventKey::QcEnded => {
             let (Some(p), Some(label), Some(request)) = (project, label, row.subject_id) else {

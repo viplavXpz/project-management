@@ -80,6 +80,12 @@ impl From<sqlx::Error> for ApiError {
         {
             // The database refuses every planning write on an archived project (FUZZ-1).
             ApiError::Unprocessable("project_archived")
+        } else if e
+            .as_database_error()
+            .is_some_and(|d| d.message() == "version_share_pending")
+        {
+            // A version whose share waits does not change, whichever writer tries (0050).
+            ApiError::Unprocessable("version_share_pending")
         } else {
             ApiError::Db(e)
         }

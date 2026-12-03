@@ -84,6 +84,8 @@ export default defineConfig({
 					OTP_HMAC_SECRET: 'e2e-only-otp-hmac-secret-0123456789abcdef',
 					// One-click unsubscribe links (gate S-4: not the sign-in secret).
 					NOTIFY_UNSUBSCRIBE_SECRET: 'e2e-only-unsubscribe-secret-0123456789abcdef',
+					// A share goes at once; a spec about the wait asks for one (POST /api/test/share-hold).
+					SHARE_HOLD_SECONDS: '0',
 					EMAIL_PROVIDER: 'capture',
 					GOOGLE_WORKSPACE_DOMAIN: 'xperie.nz,xplorazzi.com',
 					WHATSAPP_PROVIDER: 'fake',

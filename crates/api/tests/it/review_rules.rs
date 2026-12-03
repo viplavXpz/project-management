@@ -903,8 +903,7 @@ async fn not_yet_may_be_empty(pool: PgPool) {
         None,
     )
     .await;
-    w.call(Method::POST, &w.vv(v2, "share"), &w.lena_s, None)
-        .await;
+    w.h.share(&w.vv(v2, "share"), &w.lena_s).await;
     let item: Uuid = sqlx::query_scalar(
         "select id from app.version_items where version_id = $1 and slot_id = $2",
     )

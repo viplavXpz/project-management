@@ -70,10 +70,16 @@
 	const fixed = $derived(list.filter((c) => ticks[c.comment_id]).length);
 	const same = $derived(check?.unchanged_files ?? []);
 
+	/** The client gets it when the wait is over (no wait in the browser tests). */
+	function goesOut(due = ''): string {
+		const minutes = Math.ceil((Date.parse(due) - Date.now()) / 60_000);
+		return minutes > 0 ? `Shared. The message goes out in ${count(minutes, 'minute')}.` : `${company} has it now. ${told}`;
+	}
+
 	async function share(discard = false): Promise<void> {
 		if (!check || mutator.busy) return;
 		message = '';
-		const result = await mutator.run<{ client_number: number }>(
+		const result = await mutator.run<{ due_at: string }>(
 			async () => {
 				for (const c of list) {
 					if (c.waiting || c.ticked === !!ticks[c.comment_id]) continue;
@@ -83,7 +89,7 @@
 				}
 				return sendJson(fetch, 'POST', discard ? `${base}/share?discard_drafts=true` : `${base}/share`);
 			},
-			{ invalidate: false, done: (d) => `${company} has Version ${d?.client_number ?? ''}. ${told}` }
+			{ invalidate: false, done: (d) => goesOut(d?.due_at) }
 		);
 		if (result.status === 'ok') {
 			open = false;

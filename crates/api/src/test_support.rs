@@ -14,10 +14,15 @@
 //!   Jobs browser tests; a real one needs the worker to fail five times)
 //! - `POST /api/test/decisions-fixture` `{project_id, state}`: a project in a state the
 //!   recorded-decision browser tests start from (Plan 3B); see [`decisions_fixture`]
+//! - `POST /api/test/run-shares`       carry out every waiting share now, as if its time were over:
+//!   `{shared, refused: [code]}`
+//! - `POST /api/test/share-hold`       `{seconds}`: how long a share waits from now on (until the next
+//!   seed), whatever `SHARE_HOLD_SECONDS` says
 //! - `POST /api/test/review-fixture`   a review in a given state (Plan 4); see
 //!   `crate::review_fixture`
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
@@ -76,6 +81,54 @@ pub async fn seed_gate(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
+/// Background work (the share runner) while no seed runs: hold what it answers.
+pub async fn while_no_seed() -> tokio::sync::RwLockReadGuard<'static, ()> {
+    SEED_GATE.read().await
+}
+
+/// How long a share waits, when a test said so (`-1`: the configuration's).
+static SHARE_HOLD: AtomicI64 = AtomicI64::new(-1);
+
+pub fn share_hold() -> Option<i64> {
+    Some(SHARE_HOLD.load(Ordering::Relaxed)).filter(|s| *s >= 0)
+}
+
+#[derive(Deserialize)]
+struct ShareHoldBody {
+    seconds: i64,
+}
+
+async fn set_share_hold(
+    State(state): State<AppState>,
+    Json(body): Json<ShareHoldBody>,
+) -> Result<StatusCode, ApiError> {
+    if !allowed_origin(&state.config.app_origin) {
+        return Err(ApiError::NotFound);
+    }
+    if !(0..=3600).contains(&body.seconds) {
+        return Err(ApiError::Unprocessable("invalid_seconds"));
+    }
+    SHARE_HOLD.store(body.seconds, Ordering::Relaxed);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/test/run-shares`: the waiting shares are made due, then the runner runs once.
+async fn run_shares(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let admin = owner_pool(&state, 1).await?;
+    sqlx::query("update app.pending_shares set due_at = asked_at")
+        .execute(&admin)
+        .await?;
+    let (mut shared, mut refused) = (0, vec![]);
+    for (_, ran) in crate::share_runner::run_once(&state).await {
+        match ran {
+            db::share_queue::Ran::Shared(_) => shared += 1,
+            db::share_queue::Ran::Refused(code) => refused.push(code),
+            db::share_queue::Ran::Nothing => {}
+        }
+    }
+    Ok(Json(json!({ "shared": shared, "refused": refused })))
+}
+
 const SEED_PATH: &str = "/api/test/seed";
 
 /// Called at startup with the capture mailbox the API sends through.
@@ -118,6 +171,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/test/end-access", post(end_access))
         .route("/api/test/media-fixture", post(media_fixture))
         .route("/api/test/dead-job", post(dead_job))
+        .route("/api/test/run-shares", post(run_shares))
+        .route("/api/test/share-hold", post(set_share_hold))
         .route("/api/test/decisions-fixture", post(decisions_fixture))
         .route(
             "/api/test/review-fixture",
@@ -492,6 +547,8 @@ async fn seed(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     sqlx::query("truncate app.studios, app.otp_send_log, app.otp_challenges, app.invite_throttle_log cascade")
         .execute(&admin)
         .await?;
+    // The next test starts with the configured wait.
+    SHARE_HOLD.store(-1, Ordering::Relaxed);
     let studio_id: Uuid =
         sqlx::query_scalar("insert into app.studios (name) values ('Xperienz') returning id")
             .fetch_one(&admin)

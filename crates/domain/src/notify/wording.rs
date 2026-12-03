@@ -250,6 +250,27 @@ pub enum EventFacts {
         to: String,
         reason: Option<String>,
     },
+    /// An artist shared a version with the client.
+    ArtistShared {
+        project: ProjectLabel,
+        milestone: String,
+        version: i32,
+        company: String,
+        by: String,
+        /// Who passed QC on it.
+        qc_by: Option<String>,
+    },
+    /// A share that was refused when its time came.
+    ShareFailed {
+        project: ProjectLabel,
+        milestone: String,
+        draft: i32,
+        company: String,
+        /// The API code of the refusal.
+        code: String,
+        /// Who pressed, when the message goes to somebody else.
+        by: Option<String>,
+    },
     /// `asked_by` asks the recipient to check "Film, Draft 2".
     QcRequested {
         project: ProjectLabel,
@@ -337,6 +358,8 @@ impl EventFacts {
             F::DatesChanged { .. } => E::DatesChanged,
             F::NoLongerYours { .. } => E::NoLongerYours,
             F::HandedOver { .. } => E::HandedOver,
+            F::ArtistShared { .. } => E::ArtistShared,
+            F::ShareFailed { .. } => E::ShareFailed,
             F::QcRequested { .. } => E::QcRequested,
             F::QcAnswered { .. } => E::QcAnswered,
             F::QcEnded { .. } => E::QcEnded,
@@ -379,6 +402,8 @@ impl EventFacts {
             | F::DatesChanged { project, .. }
             | F::NoLongerYours { project, .. }
             | F::HandedOver { project, .. }
+            | F::ArtistShared { project, .. }
+            | F::ShareFailed { project, .. }
             | F::QcRequested { project, .. }
             | F::QcAnswered { project, .. }
             | F::QcEnded { project, .. }
@@ -414,6 +439,25 @@ pub fn range(a: NaiveDate, b: NaiveDate) -> String {
         format!("{}–{}", a.format("%-d"), b.format("%-d %b"))
     } else {
         format!("{}–{}", a.format("%-d %b"), b.format("%-d %b"))
+    }
+}
+
+/// Why a share was refused when its time came, in words. `to_lead`: not read by who pressed.
+fn share_refused(code: &str, to_lead: bool) -> &'static str {
+    match code {
+        "not_allowed" if to_lead => "They can no longer share on this project.",
+        "not_allowed" => "You can no longer share on this project. Ask the Lead.",
+        "client_drafting" if to_lead => "The client is still writing on the version they have.",
+        "client_drafting" => {
+            "The client is still writing on the version they have. Try again later, or ask the Lead."
+        }
+        "qc_required" => "This project needs QC before sharing.",
+        "project_archived" => "The project was archived.",
+        "review_approved" => "The client approved this review in the meantime.",
+        "upload_unfinished" => "A file is still on its way to it.",
+        "files_not_ready" => "One of its files is not ready.",
+        "empty_version" => "It has no files.",
+        _ => "Something changed in the meantime. Check the version and share it again.",
     }
 }
 
@@ -1545,6 +1589,50 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 .unwrap_or_default(),
             None,
         ),
+        F::ArtistShared {
+            project,
+            milestone,
+            version,
+            company,
+            by,
+            qc_by,
+        } => (
+            match qc_by {
+                Some(checker) => format!(
+                    "{by} shared {milestone}, Version {version} with {company}, QC passed by {}",
+                    checker.split_whitespace().next().unwrap_or(checker)
+                ),
+                None => format!(
+                    "{by} shared {milestone}, Version {version} with {company}, without QC"
+                ),
+            },
+            project.name.clone(),
+            None,
+        ),
+        F::ShareFailed {
+            project,
+            milestone,
+            draft,
+            company,
+            code,
+            by,
+        } => {
+            let pressed = match by {
+                Some(by) => format!("{by} pressed share. "),
+                None => String::new(),
+            };
+            (
+                format!(
+                    "{}: {milestone}, Draft {draft} was not shared with {company}",
+                    project.name
+                ),
+                format!(
+                    "{pressed}{} The client saw nothing of it.",
+                    share_refused(code, by.is_some())
+                ),
+                None,
+            )
+        }
         F::QcRequested {
             project,
             draft,

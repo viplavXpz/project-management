@@ -97,6 +97,10 @@ pub struct ProjectSummaryStudio {
     /// Approved extra rounds ("1/3 +1 extra").
     pub extra_rounds: i32,
     pub feedback_send_mode: String,
+    /// Who shares review versions with the client: `artist` or `lead` (`PUT …/sharing`).
+    pub share_by: String,
+    /// Sharing waits for a colleague's QC.
+    pub qc_required: bool,
     pub plan_status: PlanStatus,
     pub archived: bool,
     pub stage: Stage,
@@ -228,6 +232,8 @@ pub(crate) fn studio_view(
         rounds_used: rounds(facts.rounds_used),
         extra_rounds: rounds(facts.extra_rounds),
         feedback_send_mode: row.feedback_send_mode,
+        share_by: row.share_by,
+        qc_required: row.qc_required,
         plan_status: plan_status_of(&row.plan_status),
         archived: row.archived_at.is_some(),
         stage: c.stage,
