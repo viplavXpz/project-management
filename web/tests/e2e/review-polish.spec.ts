@@ -225,7 +225,7 @@ test('studio_reads_the_due_day_and_the_rounds', async ({ page, request }) => {
 	const f = await reviewFixture(request, { state: 'shared', kind: 'image' });
 	await signInAs(page, f.lead.email);
 	await openReview(page, f);
-	await expect(page.getByTestId('review-actions')).toContainText(/Feedback (was )?due/);
+	await expect(page.getByTestId('review-actions')).toContainText(/ answers by /);
 	await roomMenu(page, 'Review rounds');
 	await expect(page.getByRole('dialog', { name: 'Review rounds' })).toContainText('No feedback rounds yet.');
 });

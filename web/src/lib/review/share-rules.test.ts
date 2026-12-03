@@ -49,6 +49,8 @@ describe('goingText: nothing is called shared before it reached the client', () 
 	const at = (iso: string) => Date.parse(iso);
 	it('counts the wait and says you can undo', () => {
 		expect(goingText(due, at('2026-12-10T10:00:30Z'), 'Orrin', true)).toBe('Going to Orrin in 5 minutes. You can undo until then.');
+		// A clock a moment behind the server's never makes 6 minutes of 5.
+		expect(goingText(due, at('2026-12-10T09:59:58Z'), 'Orrin', true)).toContain('in 5 minutes');
 		// Somebody else pressed it: no "You can undo".
 		expect(goingText(due, at('2026-12-10T10:00:30Z'), 'Orrin', false)).toBe('Going to Orrin in 5 minutes.');
 		expect(goingText(due, at('2026-12-10T10:04:50Z'), 'Orrin', true)).toBe('Going to Orrin in less than a minute. You can undo until then.');

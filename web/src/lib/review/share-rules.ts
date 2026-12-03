@@ -50,7 +50,8 @@ export function goingText(due: string, now: number, company: string, mine: boole
 	const ms = Date.parse(due) - now;
 	if (!(ms > 0)) return `Going to ${company} now.`;
 	if (ms < 60_000) return `Going to ${company} in less than a minute.${undo}`;
-	const m = Math.ceil(ms / 60_000);
+	// The clocks may differ by a moment: 5 minutes and a second are still 5 minutes.
+	const m = Math.ceil((ms - 5_000) / 60_000);
 	return `Going to ${company} in ${m === 1 ? '1 minute' : `${m} minutes`}.${undo}`;
 }
 
