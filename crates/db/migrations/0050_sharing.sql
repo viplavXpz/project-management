@@ -91,8 +91,8 @@ as $$
 $$;
 
 -- Of `p_versions`, those no artist can share: the Lead's home has a row for them also where the
--- artists share. Somebody who holds `version.share` is not an artist here, nor is a guest, who
--- leaves with their last work. Runs as the caller.
+-- artists share. Somebody who holds `version.share` is not an artist here, nor is a guest who
+-- did not make this version (one who did can share it). Runs as the caller.
 create function app.not_for_artists(p_versions uuid[]) returns setof uuid
 language sql stable
 set search_path = app, pg_temp
@@ -103,7 +103,8 @@ as $$
           select 1 from app.project_members pm
           join app.studio_memberships m on m.user_id = pm.user_id
           where pm.project_id = v.project_id and pm.role_id is null and pm.status = 'active'
-            and not pm.guest
+            -- A guest counts only for a draft they made: artist_may_share says so (a guest never
+            -- shares what only others made).
             and not exists (select 1 from app.role_capabilities rc
                             where rc.role_id = m.role_id and rc.cap_key = 'version.share')
             and app.artist_may_share(v.id, pm.user_id))

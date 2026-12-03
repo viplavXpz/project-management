@@ -1136,6 +1136,26 @@ async fn the_leads_row_for_what_no_artist_can_share(pool: PgPool) {
     assert_eq!(ready_rows(&t).await, 1, "taken back");
 }
 
+/// A guest (somebody from outside, here for a check or a hand-over) who made this draft can share
+/// it, so the Lead has no row for it; a draft the guest only checked stays the Lead's.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_guest_who_made_the_draft_takes_the_row_away(pool: PgPool) {
+    let mut t = s(pool).await;
+    let off = "update app.project_members set status = 'removed' where user_id = $1";
+    t.sql(off, t.w.artist.as_uuid()).await;
+    let (guest, _) = t.staff("Gia", true).await;
+    let make = "update app.project_members set guest = true where user_id = $1";
+    t.sql(make, guest.as_uuid()).await;
+    t.v = t.version(3, t.w.lead, Some(t.file(t.w.lead).await)).await;
+    assert_eq!(ready_rows(&t).await, 1, "the guest made nothing of it");
+    t.v = t.version(4, guest, Some(t.file(guest).await)).await;
+    assert_eq!(
+        ready_rows(&t).await,
+        0,
+        "the guest made it and can share it"
+    );
+}
+
 /// A passed request.
 async fn qc_passed_by_the_lead(t: &S) {
     sqlx::query(
