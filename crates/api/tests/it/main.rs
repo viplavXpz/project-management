@@ -59,6 +59,7 @@ mod plan_flow;
 mod plan_update;
 mod planning_setup;
 mod preview_as;
+mod qc;
 mod record_decisions;
 mod review_state;
 mod roles_admin;
