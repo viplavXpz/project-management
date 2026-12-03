@@ -9,8 +9,11 @@
 --     on the project only for work passed on to them, and the rules that end it. Who can be picked
 --     and how busy they are: `app.colleagues`, `app.colleagues_busy`.
 --
+--  3. Forgetting a person covers the reason of a hand-over (audit, assignment, what was said).
+--
 -- Redefined from their latest definitions: `app.round_touched` (0043), `app.release_unassigned`
--- (0032), `app.notify_audit_actions` (0043). `app.live_query` (0043) is unchanged: a hand-over
+-- (0032), `app.notify_audit_actions` (0043), `app.privacy_erase_core` (0030),
+-- `app.notify_forget_core` (0045). `app.live_query` (0043) is unchanged: a hand-over
 -- writes comment_assignments, which has its hints.
 
 ------------------------------------------------------------------------------------------
@@ -173,9 +176,13 @@ grant execute on function app.auto_assign_round(uuid, timestamptz) to xp_app;
 -- 2. Pass on, and guests
 ------------------------------------------------------------------------------------------
 
--- Who had the comment before, when it was passed on: what an Undo goes back to.
+-- Who had the comment before, when it was passed on: what an Undo goes back to. `reason` and
+-- `handed_over_at` are for who has it now; they go with the assignment. They hold only while
+-- `handed_over_at` is `assigned_at`: the release before this one assigns without naming them.
 alter table app.comment_assignments
     add column passed_from uuid null,
+    add column handed_over_at timestamptz null,
+    add column reason text null check (reason is null or char_length(reason) between 1 and 300),
     add constraint comment_assignments_passed_from_fkey
         foreign key (passed_from, studio_id) references app.users (id, studio_id);
 
@@ -187,8 +194,9 @@ alter table app.project_members
 -- A milestone or a task given by a Lead makes someone who had left a normal member again.
 grant update (guest) on app.project_members to xp_app;
 
--- THE rule of what keeps a guest besides a milestone or a task: an open comment. Task 6 adds open
--- QC requests here, and only here. Runs as the caller.
+-- THE rule of what keeps a guest besides a milestone or a task: an open comment, or one the client
+-- has not checked yet (they may open it again, and it keeps its holder). Task 6 adds open QC
+-- requests here, and only here. Runs as the caller.
 create function app.guest_has_review_work(p_project uuid, p_user uuid) returns boolean
 language sql stable
 set search_path = app, pg_temp
@@ -197,7 +205,7 @@ as $$
         select 1 from app.comment_assignments a
         join app.comments c on c.id = a.comment_id
         where a.project_id = p_project and a.assignee_id = p_user
-          and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened'))
+          and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened', 'addressed'))
 $$;
 
 -- Nothing left of any kind.
@@ -240,12 +248,14 @@ $$;
 -- person, and freelancers only when they are on the project; a freelancer sees only people of the
 -- project. Never the caller. Runs as the caller, and nobody for a client.
 create function app.colleagues(p_project uuid, p_today date)
-returns table (user_id uuid, name text, freelancer boolean, on_project boolean)
+returns table (user_id uuid, name text, freelancer boolean, on_project boolean,
+               access_ends_on date)
 language sql stable
 set search_path = app, pg_temp
 as $$
-    select x.id, x.display_name, x.is_freelancer, x.here
+    select x.id, x.display_name, x.is_freelancer, x.here, x.ends
     from (select u.id, u.display_name, m.is_freelancer,
+                 case when m.is_freelancer then m.access_ends_on end as ends,
                  app.can_have_work(p_project, u.id, p_today) as here
           from app.users u
           join app.studio_memberships m on m.user_id = u.id and m.studio_id = u.studio_id
@@ -290,20 +300,34 @@ as $$
       and p_to - p_from <= 31
 $$;
 
--- Put someone the caller may pass work on to on the project as a guest. False when they are on it
--- already. The caller holds the project lock and gives them the work in the same transaction.
+-- Put someone the caller may pass work on to on the project as a guest: true. False when they are
+-- on it already, null when they cannot be picked (D7, or deactivated a moment ago). The caller
+-- holds the project lock and gives them the work in the same transaction. The person's row is
+-- locked after the project, as a deactivation does, and everything is decided after that lock: a
+-- deactivation either came first and is seen, or comes after and takes the work away again.
 create function app.ensure_guest(p_project uuid, p_user uuid, p_at timestamptz) returns boolean
 language plpgsql volatile security definer
 set search_path = app, pg_temp
 as $$
 declare
-    v_today date := (p_at at time zone 'Asia/Kolkata')::date;
     v_here boolean;
 begin
-    select c.on_project into v_here from app.colleagues(p_project, v_today) c
-    where c.user_id = p_user;
-    if not found or app.project_is_archived(p_project) then
+    if not coalesce(app.current_side() = 'studio', false)
+       or p_project not in (select app.visible_project_ids())
+       or app.project_is_archived(p_project) then
         raise exception 'not_allowed' using errcode = '42501';
+    end if;
+    perform 1 from app.users u
+    where u.id = p_user and u.studio_id = app.current_studio_id() and u.status = 'active'
+    for share;
+    if not found then
+        return null;
+    end if;
+    select c.on_project into v_here
+    from app.colleagues(p_project, (p_at at time zone 'Asia/Kolkata')::date) c
+    where c.user_id = p_user;
+    if not found then
+        return null;
     end if;
     if v_here then
         return false;
@@ -384,8 +408,9 @@ begin
 end
 $$;
 
--- 0043's list with `comments.handed_over` (= domain::notify::catalogue::AUDIT_ACTIONS): the Lead's
--- one line about work passed on. The new holder hears through `comment.assigned`, as ever.
+-- 0043's list with `comments.handed_over` (= domain::notify::catalogue::AUDIT_ACTIONS): one message
+-- to the new holder and one line for the Lead. Its `comment.assigned` rows announce nothing; they
+-- say what came back within 30 seconds.
 create or replace function app.notify_audit_actions() returns text[]
 language sql immutable
 as $$
@@ -425,3 +450,282 @@ grant execute on function app.colleagues(uuid, date) to xp_app;
 grant execute on function app.colleagues_busy(uuid, date, date) to xp_app;
 grant execute on function app.ensure_guest(uuid, uuid, timestamptz) to xp_app;
 grant execute on function app.release_spent_guests(timestamptz, uuid, uuid) to xp_app;
+
+------------------------------------------------------------------------------------------
+-- 3. Forgetting a person: the reason of a hand-over
+------------------------------------------------------------------------------------------
+
+-- The hand-overs with a reason that `p_user` made, gave up or received. Its history is one audit
+-- entry, `comments.handed_over`; nothing else keeps the text for longer than the assignment.
+create function app.privacy_hand_overs(p_user uuid)
+returns table (id bigint, project_id uuid, at timestamptz)
+language sql stable
+set search_path = app, pg_temp
+as $$
+    select a.id, a.project_id, a.at
+    from app.audit_events a
+    join app.users u on u.id = p_user and u.studio_id = a.studio_id
+    where a.action = 'comments.handed_over' and a.data ->> 'reason' is not null
+      and (a.actor_user_id = p_user
+           or a.data #>> '{after,assignee}' = p_user::text
+           or a.data #> '{before,assignees}' ? p_user::text)
+$$;
+revoke all on function app.privacy_hand_overs(uuid) from public;
+
+-- 0030's function with the reasons.
+create or replace function app.privacy_erase_core(p_user uuid, p_at timestamptz) returns boolean
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_studio uuid;
+    v_side text;
+    v_name text;
+    v_email text;
+    v_phone text;
+    v_anon text;
+    v_contacts text[];
+begin
+    select u.studio_id, u.side, u.display_name, u.email::text, u.phone
+    into v_studio, v_side, v_name, v_email, v_phone
+    from app.users u where u.id = p_user
+    for update;
+    if not found then
+        return false;
+    end if;
+    v_anon := case when v_side = 'client' then 'Former client member' else 'Former studio member' end;
+    v_contacts := array_remove(array[lower(v_email), lower(v_phone)], null);
+
+    -- Sign-in state: sessions (and previews of them), codes and send logs by identifier,
+    -- invitation throttling by identifier, invitations addressed to them (their delivery rows
+    -- go with them).
+    delete from app.sessions s
+    where s.studio_id = v_studio and (s.user_id = p_user or s.preview_target_id = p_user);
+    if cardinality(v_contacts) > 0 then
+        delete from app.otp_challenges c
+        where c.studio_id = v_studio and lower(c.identifier) = any(v_contacts);
+        delete from app.otp_send_log l
+        where l.studio_id = v_studio and lower(l.identifier) = any(v_contacts);
+        delete from app.invite_throttle_log t
+        where t.studio_id = v_studio and t.kind = 'delivery' and lower(t.subject) = any(v_contacts);
+    end if;
+    delete from app.invitations i where i.studio_id = v_studio and i.user_id = p_user;
+
+    -- Copies of the name in the history, and contact values (and, on rows about them, the
+    -- name) in audit data.
+    update app.project_history h
+    set facts = jsonb_set(h.facts, '{actor_name}', to_jsonb(v_anon))
+    where h.studio_id = v_studio and h.actor_id = p_user
+      and h.facts ? 'actor_name' and h.facts ->> 'actor_name' is distinct from v_anon;
+    if cardinality(v_contacts) > 0 then
+        update app.audit_events a
+        set data = app.privacy_scrub(a.data, v_contacts, array[]::text[], v_anon)
+        where a.studio_id = v_studio
+          and exists (select 1 from unnest(v_contacts) c
+                      where strpos(lower(a.data::text), c) > 0);
+    end if;
+    if v_name is distinct from v_anon then
+        update app.audit_events a
+        set data = app.privacy_scrub(a.data, array[]::text[], array[v_name], v_anon)
+        where a.studio_id = v_studio
+          and (a.target_id = p_user or a.actor_user_id = p_user)
+          and strpos(a.data::text, v_name) > 0;
+    end if;
+
+    -- 0048: the reason of a hand-over they made, gave up or received: in the history of the
+    -- hand-over, and beside the assignment while it stands.
+    update app.audit_events a
+    set data = jsonb_set(a.data, '{reason}', to_jsonb(app.privacy_redaction_text(p_at)))
+    where a.id in (select h.id from app.privacy_hand_overs(p_user) h)
+      and a.data ->> 'reason' is distinct from app.privacy_redaction_text(p_at);
+    update app.comment_assignments a
+    set reason = app.privacy_redaction_text(p_at)
+    where a.studio_id = v_studio and a.reason is not null
+      and p_user in (a.assigned_by, a.passed_from, a.assignee_id)
+      and a.reason is distinct from app.privacy_redaction_text(p_at);
+
+    -- Live decision-history exports of their projects still carry their name (gate S-4): gone,
+    -- objects queued for collection now.
+    perform app.privacy_drop_exports(v_studio, array(
+        select pm.project_id from app.project_members pm where pm.user_id = p_user
+        union select r.project_id from app.on_behalf_records r
+              where r.studio_id = v_studio and r.recorded_by = p_user
+        union select h.project_id from app.project_history h
+              where h.studio_id = v_studio and h.actor_id = p_user), p_at);
+
+    -- The person: anonymous, no contact, no Google binding, deactivated for good.
+    update app.users u
+    set display_name = v_anon,
+        email = null,
+        phone = null,
+        google_sub = null,
+        status = 'deactivated',
+        deactivated_at = coalesce(u.deactivated_at, p_at),
+        erased_at = coalesce(u.erased_at, p_at)
+    where u.id = p_user;
+    return true;
+end
+$$;
+
+-- 0045's function with what was said of the reasons.
+create or replace function app.notify_forget_core(p_user uuid, p_at timestamptz) returns void
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_studio uuid;
+    v_phone  text;
+    v_out    timestamptz;
+    v_rules  app.privacy_rules_t;
+    v_projects uuid[];
+    v_linked uuid[];
+    v_removed text := app.privacy_redaction_text(p_at);
+    v_inbound uuid[] := '{}';
+    v_asked uuid[] := '{}';
+begin
+    select u.studio_id, u.phone into v_studio, v_phone
+    from app.users u where u.id = p_user;
+    if not found then
+        return;
+    end if;
+    select f.whatsapp_opted_out_at into v_out from app.notify_profiles f where f.user_id = p_user;
+    if v_phone is not null and v_out is not null then
+        insert into app.notify_whatsapp_tombstones (studio_id, phone_sha256, at)
+        values (v_studio, app.notify_phone_hash(v_phone), p_at)
+        on conflict do nothing;
+    end if;
+
+    v_rules := app.privacy_rules(p_user);
+    v_projects := app.privacy_projects_of(p_user);
+
+    -- Their questions about a plan: the text goes, here and in what was sent on about it.
+    select coalesce(array_agg(o.id), '{}') into v_asked
+    from app.notify_outbox o
+    join app.plan_questions q on q.id = o.subject_id and q.studio_id = o.studio_id
+    where o.studio_id = v_studio and o.action = 'plan_question' and q.asked_by = p_user;
+    update app.plan_questions q set body = v_removed
+    where q.studio_id = v_studio and q.asked_by = p_user and q.body is distinct from v_removed;
+    if cardinality(v_asked) > 0 then
+        update app.notifications n set body = v_removed
+        where n.outbox_id = any(v_asked) and n.body is distinct from v_removed;
+        update app.notify_sends s
+        set status = 'cancelled', cancel_reason = 'privacy', payload = null,
+            updated_at = now(), final_at = coalesce(s.final_at, p_at)
+        where s.outbox_id = any(v_asked) and s.status in ('held', 'queued');
+        update app.notify_sends s set payload = null
+        where s.outbox_id = any(v_asked) and s.status <> 'sending' and s.payload is not null;
+    end if;
+
+    -- 0048: the reason of a hand-over they made, gave up or received, in what was said of it. A
+    -- notice carries the time of its audit entry, so it is found also when the outbox was pruned.
+    update app.notify_outbox o set data = jsonb_set(o.data, '{reason}', to_jsonb(v_removed))
+    from app.privacy_hand_overs(p_user) h
+    where o.source = 'audit' and o.source_id = h.id::text and o.studio_id = v_studio
+      and o.data ->> 'reason' is distinct from v_removed;
+    update app.notifications n set body = v_removed
+    from app.privacy_hand_overs(p_user) h
+    where n.studio_id = v_studio and n.project_id = h.project_id and n.created_at = h.at
+      and n.event in ('handed_over', 'assigned_to_you') and n.body not in ('', v_removed);
+    -- A message may be about several hand-overs: its items name theirs.
+    update app.notify_sends s
+    set status = case when s.status in ('held', 'queued') then 'cancelled' else s.status end,
+        cancel_reason = case when s.status in ('held', 'queued') then 'privacy'
+                             else s.cancel_reason end,
+        final_at = case when s.status in ('held', 'queued') then coalesce(s.final_at, p_at)
+                        else s.final_at end,
+        payload = null,
+        batch_items = (select coalesce(jsonb_agg(i.e - 'note' order by i.n), '[]'::jsonb)
+                       from jsonb_array_elements(s.batch_items) with ordinality i(e, n)),
+        updated_at = now()
+    where s.studio_id = v_studio and s.event = 'assigned_to_you' and s.status <> 'sending'
+      and exists (select 1 from jsonb_array_elements(s.batch_items) e
+                  join app.privacy_hand_overs(p_user) h on h.id::text = e ->> 'hand_over'
+                  where e ? 'note');
+
+    -- The person's inbound WhatsApp replies and everything forwarded from them.
+    if v_phone is not null then
+        select coalesce(array_agg(o.id), '{}') into v_inbound
+        from app.notify_outbox o
+        where o.studio_id = v_studio and o.source = 'inbound' and o.data ->> 'from' = v_phone;
+        if cardinality(v_inbound) > 0 then
+            -- The forwarded text lives in the notices (body) and the composed sends.
+            update app.notifications n
+            set title = app.privacy_clip(app.privacy_scrub_text(n.title, v_rules, true), 500),
+                body = v_removed
+            where n.outbox_id = any(v_inbound) and n.body is distinct from v_removed;
+            update app.notify_sends s
+            set status = 'cancelled', cancel_reason = 'privacy', payload = null,
+                updated_at = now(), final_at = coalesce(s.final_at, p_at)
+            where s.outbox_id = any(v_inbound) and s.status in ('held', 'queued');
+            update app.notify_sends s
+            set payload = null
+            where s.outbox_id = any(v_inbound) and s.status <> 'sending' and s.payload is not null;
+            delete from app.notify_outbox o where o.id = any(v_inbound);
+        end if;
+    end if;
+
+    -- Their own notification rows go.
+    delete from app.notify_sends s where s.user_id = p_user;
+    delete from app.notifications n where n.user_id = p_user;
+    delete from app.notify_prefs p where p.user_id = p_user;
+    delete from app.notify_profiles f where f.user_id = p_user;
+    -- whatsapp_consent is append-only (the consent record) and holds no contact value.
+
+    -- Other people's rows that mention them.
+    if v_rules.probe is null then
+        return;
+    end if;
+    -- Questions about a plan that other people wrote.
+    update app.plan_questions q
+    set body = x.body
+    from (select p.id, app.privacy_clip(
+                     app.privacy_scrub_text(p.body, v_rules, p.project_id = any(v_projects)), 500) as body
+          from app.plan_questions p
+          where p.studio_id = v_studio and p.body ~* v_rules.probe) x
+    where q.id = x.id and q.body is distinct from x.body;
+    -- Outbox rows linked to the person: their projects, their own actions, about them, or
+    -- linked to nothing at all.
+    select coalesce(array_agg(o.id), '{}') into v_linked
+    from app.notify_outbox o
+    where o.studio_id = v_studio
+      and (o.project_id = any(v_projects) or o.actor_id = p_user or o.subject_id = p_user
+           or strpos(o.data::text, p_user::text) > 0
+           or (o.project_id is null and o.actor_id is null and o.subject_id is null
+               and not o.data ? 'person_id'));
+    update app.notify_outbox o
+    set data = x.data
+    from (select q.id, app.privacy_scrub_text_json(q.data, v_rules, q.id = any(v_linked)) as data
+          from app.notify_outbox q
+          where q.studio_id = v_studio and q.data::text ~* v_rules.probe) x
+    where o.id = x.id and o.data is distinct from x.data;
+    -- Notices and sends: linked through their outbox row or project; one whose outbox row is
+    -- already purged and that names no project may be about anybody.
+    update app.notifications n
+    set title = x.title, body = x.body
+    from (select q.id,
+                 app.privacy_clip(app.privacy_scrub_text(q.title, v_rules, l.linked), 500) as title,
+                 app.privacy_clip(app.privacy_scrub_text(q.body, v_rules, l.linked), 4000) as body
+          from app.notifications q
+          cross join lateral (select
+              coalesce(q.project_id = any(v_projects), false)
+              or coalesce(q.outbox_id = any(v_linked), false)
+              or (q.project_id is null and q.outbox_id is null) as linked) l
+          where q.studio_id = v_studio
+            and (q.title ~* v_rules.probe or q.body ~* v_rules.probe)) x
+    where n.id = x.id and (n.title, n.body) is distinct from (x.title, x.body);
+    update app.notify_sends s
+    set payload = x.payload, batch_items = x.batch_items
+    from (select q.id,
+                 app.privacy_scrub_text_json(q.payload, v_rules, l.linked) as payload,
+                 app.privacy_scrub_text_json(q.batch_items, v_rules, l.linked) as batch_items
+          from app.notify_sends q
+          cross join lateral (select
+              coalesce(q.project_id = any(v_projects), false)
+              or coalesce(q.outbox_id = any(v_linked), false)
+              or (q.project_id is null and q.outbox_id is null) as linked) l
+          where q.studio_id = v_studio
+            and (q.payload::text ~* v_rules.probe or q.batch_items::text ~* v_rules.probe)) x
+    where s.id = x.id
+      and (s.payload, s.batch_items) is distinct from (x.payload, x.batch_items);
+end
+$$;
