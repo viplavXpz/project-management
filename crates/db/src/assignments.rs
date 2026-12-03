@@ -294,6 +294,9 @@ pub struct FixRow {
     /// Set when the studio logged it for the client and recorded the round.
     pub recorded: Option<FixRecorded>,
     pub assigned_at: DateTime<Utc>,
+    /// The portal gave it by itself, and the holder made the file it is on. False when a person
+    /// gave or passed it, and when it came to the milestone's only artist.
+    pub auto: bool,
     /// Marked done: made, waiting for the next version.
     pub done: bool,
     /// The client people who disagree with it (empty: nobody).
@@ -310,7 +313,7 @@ pub struct FixRow {
 /// recorded yet (status `logged`) is never listed (Plan 4 D38).
 pub async fn fixes_for(conn: &mut PgConnection, user: UserId) -> Result<Vec<FixRow>, sqlx::Error> {
     let rows = sqlx::query(
-        "select c.id, c.project_id, p.name, m.name, c.version_id, c.version_item_id, c.file_id,                 c.number, c.status, c.body, c.frame_index, c.anchor_kind = 'pin',                 exists (select 1 from app.comment_snapshots cs where cs.comment_id = c.id),                 coalesce(v.feedback_due_on, m.planned_end),                 (v.feedback_due_on is null and m.dates_placeholder),                 case when c.logged_by is not null then ob.via end,                 case when c.logged_by is not null then ob.agreed_on end,                 ca.assigned_at, p.code, exists (select 1 from app.comment_done d where d.comment_id = c.id) as done, app.disputed_by(c.id) as disputed_by,                 (select max(dv.number) from app.comment_addresses da                    join app.versions dv on dv.id = da.version_id                  where da.comment_id = c.id and dv.deleted_at is null                    and dv.visibility <> 'shared' and dv.released_at is null) as in_draft,                 (select k.display_name from app.project_contact(p.id) k limit 1) as draft_with          from app.comment_assignments ca          join app.comments c on c.id = ca.comment_id          join app.projects p on p.id = c.project_id          join app.milestones m on m.id = c.milestone_id          join app.versions v on v.id = c.version_id          left join app.rounds r on r.id = c.round_id          left join app.on_behalf_records ob on ob.id = r.on_behalf_id          where ca.assignee_id = $1 and $1 = app.current_user_id()            and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened')            and p.archived_at is null          order by ca.assigned_at, c.id",
+        "select c.id, c.project_id, p.name, m.name, c.version_id, c.version_item_id, c.file_id,                 c.number, c.status, c.body, c.frame_index, c.anchor_kind = 'pin',                 exists (select 1 from app.comment_snapshots cs where cs.comment_id = c.id),                 coalesce(v.feedback_due_on, m.planned_end),                 (v.feedback_due_on is null and m.dates_placeholder),                 case when c.logged_by is not null then ob.via end,                 case when c.logged_by is not null then ob.agreed_on end,                 ca.assigned_at, p.code, (ca.auto and ca.assignee_id = (select f.uploaded_by from app.files f where f.id = c.file_id)) as auto, exists (select 1 from app.comment_done d where d.comment_id = c.id) as done, app.disputed_by(c.id) as disputed_by,                 (select max(dv.number) from app.comment_addresses da                    join app.versions dv on dv.id = da.version_id                  where da.comment_id = c.id and dv.deleted_at is null                    and dv.visibility <> 'shared' and dv.released_at is null) as in_draft,                 (select k.display_name from app.project_contact(p.id) k limit 1) as draft_with          from app.comment_assignments ca          join app.comments c on c.id = ca.comment_id          join app.projects p on p.id = c.project_id          join app.milestones m on m.id = c.milestone_id          join app.versions v on v.id = c.version_id          left join app.rounds r on r.id = c.round_id          left join app.on_behalf_records ob on ob.id = r.on_behalf_id          where ca.assignee_id = $1 and $1 = app.current_user_id()            and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened')            and p.archived_at is null          order by ca.assigned_at, c.id",
     )
     .bind(user.as_uuid())
     .fetch_all(conn)
@@ -345,6 +348,7 @@ pub async fn fixes_for(conn: &mut PgConnection, user: UserId) -> Result<Vec<FixR
                 .zip(agreed_on)
                 .map(|(via, agreed_on)| FixRecorded { via, agreed_on }),
             assigned_at: r.try_get(17)?,
+            auto: r.try_get("auto")?,
             done: r.try_get("done")?,
             disputed_by: r.try_get("disputed_by")?,
             in_draft: r.try_get("in_draft")?,

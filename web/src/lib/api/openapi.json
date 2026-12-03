@@ -23281,6 +23281,7 @@
           "milestone_name",
           "status",
           "done",
+          "auto",
           "disputed_by",
           "no_text",
           "body",
@@ -23292,6 +23293,10 @@
           "link"
         ],
         "properties": {
+          "auto": {
+            "type": "boolean",
+            "description": "It came to you by itself, because you made the film it is on. Not said of one a person gave\nor passed on, nor of one that came as the milestone's only artist."
+          },
           "body": {
             "type": "string"
           },

@@ -1010,6 +1010,37 @@ async fn a_fix_in_a_draft_says_which_and_with_whom(pool: PgPool) {
     );
 }
 
+/// The page says "they came straight to you, because you made this film" only when it is true:
+/// given by the portal and the holder uploaded the file. A person's gift, a hand-over and "the
+/// milestone's only artist" stay plain.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_fix_says_it_came_by_itself_only_for_the_one_who_made_the_film(pool: PgPool) {
+    let w = world(pool).await;
+    let (_, item, round) = w.review(20, None).await;
+    let c = w.fix(item, round, 1, false, "open", w.meera).await;
+    let auto = async |on: bool, uploader: UserId| {
+        sqlx::query("update app.comment_assignments set auto = $1, assigned_by = case when $1 then null else assigned_by end where comment_id = $2")
+            .bind(on)
+            .bind(c)
+            .execute(&w.h.db.admin)
+            .await
+            .unwrap();
+        sqlx::query("update app.files set uploaded_by = $1")
+            .bind(uploader.as_uuid())
+            .execute(&w.h.db.admin)
+            .await
+            .unwrap();
+        let (_, body) = w.get(w.meera).await;
+        fixes(&body, "later")[0]["auto"].clone()
+    };
+    // A person gave it: plain, whoever made the file.
+    assert_eq!(auto(false, w.meera).await, json!(false));
+    // The portal gave it to the one who made the file.
+    assert_eq!(auto(true, w.meera).await, json!(true));
+    // The portal gave it as the milestone's only artist; someone else made the file: plain.
+    assert_eq!(auto(true, w.ravi).await, json!(false));
+}
+
 /// Final review, Later: work is not the artist's to be late with while the client has it.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn work_with_the_client_is_not_overdue(pool: PgPool) {

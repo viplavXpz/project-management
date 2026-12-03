@@ -175,6 +175,9 @@ pub struct WorkFix {
     pub status: domain::review::CommentStatus,
     /// Marked done: made, waiting for the next version.
     pub done: bool,
+    /// It came to you by itself, because you made the film it is on. Not said of one a person gave
+    /// or passed on, nor of one that came as the milestone's only artist.
+    pub auto: bool,
     /// The client people who disagree with it.
     pub disputed_by: Vec<String>,
     /// Files for it are in a draft that is not shared yet: not the artist's work to fix any more.
@@ -327,6 +330,7 @@ fn fix(
         number: r.number,
         status: r.status,
         done: r.done,
+        auto: r.auto,
         disputed_by: r.disputed_by,
         in_draft: r.in_draft.map(|number| WorkFixDraft {
             number,

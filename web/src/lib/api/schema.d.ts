@@ -7200,6 +7200,11 @@ export interface components {
          *     card shows and the link to the frame; no author (a client's name is not needed to fix it).
          */
         WorkFix: {
+            /**
+             * @description It came to you by itself, because you made the film it is on. Not said of one a person gave
+             *     or passed on, nor of one that came as the milestone's only artist.
+             */
+            auto: boolean;
             body: string;
             /** Format: uuid */
             comment_id: string;
