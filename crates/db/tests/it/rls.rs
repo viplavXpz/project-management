@@ -1264,9 +1264,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "round_touched",
             // XSEC-4 (0038): internal to the erasure.
             "privacy_clip",
-            "privacy_hand_overs",
             "privacy_html",
             "privacy_projects_of",
+            // 0048: the hand-overs whose reason an erasure takes out.
+            "privacy_hand_overs",
             "privacy_rules",
             "privacy_word_chars",
             // UX redesign (0046): a trigger.

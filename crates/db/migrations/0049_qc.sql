@@ -490,6 +490,7 @@ declare
     v_removed text := app.privacy_redaction_text(p_at);
     v_inbound uuid[] := '{}';
     v_asked uuid[] := '{}';
+    v_passed text[];
 begin
     select u.studio_id, u.phone into v_studio, v_phone
     from app.users u where u.id = p_user;
@@ -542,29 +543,30 @@ begin
 
     -- 0048: the reason of a hand-over they made, gave up or received, in what was said of it. A
     -- notice carries the time of its audit entry, so it is found also when the outbox was pruned.
-    update app.notify_outbox o set data = jsonb_set(o.data, '{reason}', to_jsonb(v_removed))
-    from app.privacy_hand_overs(p_user) h
-    where o.source = 'audit' and o.source_id = h.id::text and o.studio_id = v_studio
-      and o.data ->> 'reason' is distinct from v_removed;
-    update app.notifications n set body = v_removed
-    from app.privacy_hand_overs(p_user) h
-    where n.studio_id = v_studio and n.project_id = h.project_id and n.created_at = h.at
-      and n.event in ('handed_over', 'assigned_to_you') and n.body not in ('', v_removed);
-    -- A message may be about several hand-overs: its items name theirs.
-    update app.notify_sends s
-    set status = case when s.status in ('held', 'queued') then 'cancelled' else s.status end,
-        cancel_reason = case when s.status in ('held', 'queued') then 'privacy'
-                             else s.cancel_reason end,
-        final_at = case when s.status in ('held', 'queued') then coalesce(s.final_at, p_at)
-                        else s.final_at end,
-        payload = null,
-        batch_items = (select coalesce(jsonb_agg(i.e - 'note' order by i.n), '[]'::jsonb)
-                       from jsonb_array_elements(s.batch_items) with ordinality i(e, n)),
-        updated_at = now()
-    where s.studio_id = v_studio and s.event = 'assigned_to_you' and s.status <> 'sending'
-      and exists (select 1 from jsonb_array_elements(s.batch_items) e
-                  join app.privacy_hand_overs(p_user) h on h.id::text = e ->> 'hand_over'
-                  where e ? 'note');
+    select coalesce(array_agg(h.id::text), '{}') into v_passed from app.privacy_hand_overs(p_user) h;
+    if cardinality(v_passed) > 0 then
+        update app.notify_outbox o set data = jsonb_set(o.data, '{reason}', to_jsonb(v_removed))
+        where o.source = 'audit' and o.source_id = any(v_passed) and o.studio_id = v_studio
+          and o.data ->> 'reason' is distinct from v_removed;
+        update app.notifications n set body = v_removed
+        from app.privacy_hand_overs(p_user) h
+        where n.studio_id = v_studio and n.project_id = h.project_id and n.created_at = h.at
+          and n.event in ('handed_over', 'assigned_to_you') and n.body not in ('', v_removed);
+        -- A message may be about several hand-overs: its items name theirs.
+        update app.notify_sends s
+        set status = case when s.status in ('held', 'queued') then 'cancelled' else s.status end,
+            cancel_reason = case when s.status in ('held', 'queued') then 'privacy'
+                                 else s.cancel_reason end,
+            final_at = case when s.status in ('held', 'queued') then coalesce(s.final_at, p_at)
+                            else s.final_at end,
+            payload = null,
+            batch_items = (select coalesce(jsonb_agg(i.e - 'note' order by i.n), '[]'::jsonb)
+                           from jsonb_array_elements(s.batch_items) with ordinality i(e, n)),
+            updated_at = now()
+        where s.studio_id = v_studio and s.event = 'assigned_to_you' and s.status <> 'sending'
+          and exists (select 1 from jsonb_array_elements(s.batch_items) e
+                      where e ->> 'hand_over' = any(v_passed) and e ? 'note');
+    end if;
 
     -- The person's inbound WhatsApp replies and everything forwarded from them.
     if v_phone is not null then
