@@ -917,9 +917,13 @@
 					uploading: sv.uploading ?? [],
 					qcFacts: {
 						qc: sv.qc ?? null,
-						required: !!(data.project as { qc_required?: boolean }).qc_required,
-						shareBy: (data.project as { share_by?: string }).share_by === 'lead' ? ('lead' as const) : ('artist' as const),
-						role: can.has('version.share') ? ('lead' as const) : ('artist' as const)
+						required: data.project.qc_required,
+						shareBy: data.project.share_by === 'lead' ? ('lead' as const) : ('artist' as const),
+						role: can.has('version.share') ? ('lead' as const) : ('artist' as const),
+						mayShare: sv.may_share,
+						shared: sv.share_pending ? ('waiting' as const) : ('no' as const),
+						waitDue: sv.share_pending?.due_at,
+						mayUndo: !!sv.share_pending && (sv.share_pending.asked_by_me || can.has('version.share'))
 					},
 					mayUpload: writable && can.has('version.upload'),
 					givenOn: sv.shared_at ? rowDay(instantDay(sv.shared_at)) : ''

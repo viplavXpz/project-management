@@ -90,6 +90,21 @@ describe('draftButtons: the table of states (the mockup)', () => {
 	});
 });
 
+describe('draftButtons: a share that waits', () => {
+	it('Undo sharing only for who may undo; never a main button', () => {
+		expect(labels({ shared: 'waiting' })).toMatchObject({ main: undefined, others: ['Undo sharing'] });
+		expect(labels({ shared: 'waiting', mayUndo: false })).toMatchObject({ main: undefined, others: [] });
+		expect(labels({ shared: 'waiting', role: 'lead', qc: 'passed' }).others).toEqual(['Undo sharing']);
+	});
+});
+
+describe('draftButtons: the version says the caller may not share', () => {
+	it('no Share button, Send for QC stays', () => {
+		expect(labels({ mayShare: false })).toMatchObject({ main: 'Send for QC', others: [] });
+		expect(labels({ mayShare: false, qc: 'passed' }).main).toBeUndefined();
+	});
+});
+
 describe('qcStatus', () => {
 	const view = (state: QcState, answered_at: string | null = null): QcView => ({
 		id: 'q',

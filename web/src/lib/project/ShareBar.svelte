@@ -16,6 +16,8 @@
 	import ShareDialog from '$lib/review/ShareDialog.svelte';
 	import QcDialog from '$lib/review/QcDialog.svelte';
 	import { draftButtons, qcStatus, QC_MESSAGES } from '$lib/review/qc-rules';
+	import { countdownText, UNDO_MESSAGES } from '$lib/review/share-rules';
+	import { shareClock } from '$lib/review/share-clock.svelte';
 	import { stopUploads } from './stop-uploads';
 	import { listTitle, uploaderNames, type VersionActions } from './versions';
 
@@ -87,7 +89,9 @@
 					shareBy: sharing.shareBy,
 					role: actions.share ? 'lead' : 'artist',
 					mayUpload: actions.edit,
-					shared: 'no'
+					mayShare: version.may_share,
+					shared: version.share_pending ? 'waiting' : 'no',
+					mayUndo: !!version.share_pending && (version.share_pending.asked_by_me || actions.share)
 				})
 			: null
 	);
@@ -95,6 +99,16 @@
 	const isMain = (key?: string) => !!key && draft?.main?.key === key;
 	const shareBtn = $derived(draft ? ([draft.main, ...draft.others].find((b) => b?.key === 'share' || b?.key === 'share_without') ?? null) : null);
 	const status = $derived(draft ? qcStatus(version.qc) : null);
+	const clock = shareClock();
+	const waitText = $derived(version.share_pending ? countdownText(version.share_pending.due_at, clock.now) : '');
+	async function undoShare() {
+		message = '';
+		const result = await mutator.run(() => sendJson(fetch, 'DELETE', `${base}/share`), {
+			messages: UNDO_MESSAGES,
+			done: 'Not shared. The client saw nothing.'
+		});
+		await settle(result, false);
+	}
 	async function withdraw() {
 		const q = version.qc;
 		if (!q) return;
@@ -200,6 +214,11 @@
 				Send for QC<span class="sr-only"> ({listTitle(version)})</span>
 			</button>
 		{/if}
+		{#if draft && has('undo')}
+			<button type="button" class="btn quiet" aria-disabled={waiting} onclick={undoShare} data-testid="undo-share">
+				Undo sharing<span class="sr-only"> {listTitle(version)}</span>
+			</button>
+		{/if}
 		{#if draft && has('withdraw')}
 			<button type="button" class="btn quiet" aria-disabled={waiting} onclick={withdraw} data-testid="withdraw-qc">
 				Withdraw<span class="sr-only"> {listTitle(version)} from QC</span>
@@ -255,7 +274,7 @@
 	{/if}
 	{#if status}
 		<p class={status.kind === 'ok' ? 'hint ok' : 'hint'} data-testid="qc-status">{status.text}</p>
-		{#if draft?.note}<p class="hint">{draft.note}</p>{/if}
+		{#if waitText}<p class="hint" role="status" data-testid="share-wait">{waitText}</p>{:else if draft?.note}<p class="hint">{draft.note}</p>{/if}
 	{/if}
 	{#if actions.share && blocked}
 		<p class="hint" id="{uid}-why" class:emphasis={shareTried} data-testid="share-blocked">
@@ -284,6 +303,10 @@
 	{milestoneName}
 	{company}
 	items={version.items.map((i) => i.slot_name)}
+	name={`${milestoneName}, ${listTitle(version)}`}
+	qc={version.qc ?? null}
+	required={sharing?.qcRequired ?? false}
+	holdsShare={actions.share}
 	onshared={shared}
 />
 

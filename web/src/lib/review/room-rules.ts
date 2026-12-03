@@ -379,6 +379,12 @@ export interface StudioBarInput {
 		role: 'artist' | 'lead';
 		/** The share waits for its time ("waiting") or went ("sent"): from the version's own fields. */
 		shared?: 'no' | 'waiting' | 'sent';
+		/** The caller may share this version (`may_share`); `mayUndo`: they pressed it or hold `version.share`. */
+		mayShare?: boolean;
+		mayUndo?: boolean;
+		/** When the share that waits goes out (the server's `due_at`), and its countdown line. */
+		waitDue?: string;
+		waitText?: string;
 	};
 	fixed: { made: number; total: number } | null;
 	mayAssign: boolean;
@@ -422,10 +428,13 @@ export function studioBar(i: StudioBarInput): Bar {
 			shareBy: f.shareBy,
 			role: f.role,
 			mayUpload: i.mayUpload,
-			shared: f.shared ?? 'no'
+			shared: f.shared ?? 'no',
+			mayShare: f.mayShare,
+			mayUndo: f.mayUndo
 		});
 		const note = [`From ${i.madeBy}, ${i.madeOn}`, qcStatus(f.qc).text];
 		if (i.shareBlocked) note.push(i.shareBlocked);
+		else if (f.shared === 'waiting' && f.waitText) note.push(f.waitText);
 		else if (d.note) note.push(d.note);
 		const asBar = (b: DraftButton): BarButton => ({ key: b.key, label: b.label });
 		// A share the files block is not offered; asking a colleague to check is.

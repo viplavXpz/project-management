@@ -32,6 +32,8 @@
 	import QcDialog from './QcDialog.svelte';
 	import ShareDialog from './ShareDialog.svelte';
 	import { QC_MESSAGES } from './qc-rules';
+	import { countdownText, endedWords, UNDO_MESSAGES } from './share-rules';
+	import { shareClock } from './share-clock.svelte';
 	import { isStudioPanel, type ListedComment, type ListedItem, type RoundPanel, type RoundPanelClient, type RoundPanelStudio } from './dialogs';
 	import { approveLabel, clientBar, count, notMadeText, startTicked, studioBar, type Bar, type BarButton, type Change, type StudioBarInput } from './room-rules';
 	import { isStudioComment, type Comment } from './types';
@@ -312,6 +314,35 @@
 		await changed();
 	}
 
+	// A share that waits: the countdown comes from the server's `due_at`; when the wait is over the room
+	// is read again, and what happened is said in words.
+	const clock = shareClock();
+	const waitDue = $derived(studioFacts?.qcFacts?.shared === 'waiting' ? (studioFacts.qcFacts.waitDue ?? '') : '');
+	let wasWaiting = false;
+	$effect(() => {
+		const waiting = !!waitDue;
+		const shared = !!studioFacts?.shared;
+		const said = endedWords({ wasWaiting, waiting, shared });
+		if (said) message = said;
+		wasWaiting = waiting;
+	});
+	$effect(() => {
+		if (!waitDue || clock.now < Date.parse(waitDue)) return;
+		// Due: the server carries it out within a few seconds; read again until it has.
+		const id = setInterval(() => void changed(), 4000);
+		return () => clearInterval(id);
+	});
+	async function undoShare() {
+		message = '';
+		const result = await mutator.run(() => sendJson(fetch, 'DELETE', `${url}/share`), {
+			invalidate: false,
+			messages: UNDO_MESSAGES,
+			done: 'Not shared. The client saw nothing.'
+		});
+		if (result.status === 'error') message = messageOf(result);
+		await changed();
+	}
+
 	async function withdrawQc() {
 		const q = studioFacts?.qcFacts?.qc;
 		if (!q) return;
@@ -345,6 +376,8 @@
 				return;
 			case 'withdraw':
 				return void withdrawQc();
+			case 'undo':
+				return void undoShare();
 			case 'give_all':
 				if (person) return void giveAll(person);
 				giveOpen = true;
@@ -372,6 +405,7 @@
 		share_without: 'share-without-qc',
 		ask: 'ask-qc',
 		withdraw: 'withdraw-qc',
+		undo: 'undo-share',
 		give_all: 'give-all',
 		said: 'client-said',
 		record: 'record-round'
@@ -383,7 +417,7 @@
 		return undefined;
 	}
 	const action = (b: BarButton | undefined): Action | undefined =>
-		b && { label: b.label, name: b.name, href: href(b.key), onclick: () => run(b.key), busy: mutator.busy && (b.key === 'ready' || b.key === 'give_all' || b.key === 'withdraw'), testid: TESTID[b.key] };
+		b && { label: b.label, name: b.name, href: href(b.key), onclick: () => run(b.key), busy: mutator.busy && (b.key === 'ready' || b.key === 'give_all' || b.key === 'withdraw' || b.key === 'undo'), testid: TESTID[b.key] };
 	const menu = $derived<MenuEntry[]>((bar?.menu ?? []).map((b) => ({ label: b.label, onselect: () => run(b.key) })));
 	const note = $derived((bar?.note ?? []).join('\n'));
 </script>

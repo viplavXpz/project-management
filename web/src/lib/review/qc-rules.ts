@@ -31,6 +31,10 @@ export interface DraftInput {
 	mayUpload: boolean;
 	/** Where the share stands: not yet, waiting for its time (it can be undone), or gone to the client. */
 	shared: 'no' | 'waiting' | 'sent';
+	/** The version says the caller may share it (`may_share`); default true. */
+	mayShare?: boolean;
+	/** Waiting: the caller pressed it, or holds `version.share`. Default true. */
+	mayUndo?: boolean;
 }
 
 export interface DraftButtons {
@@ -47,7 +51,7 @@ export const isChecked = (qc: QcState | null) => qc === 'asked' || qc === 'passe
 /** Who may press "Share with client" on this draft now, and with which words. */
 function shareButton(i: DraftInput): DraftButton | null {
 	const mine = i.role === 'lead' || i.shareBy === 'artist';
-	if (!mine) return null;
+	if (!mine || i.mayShare === false) return null;
 	if (i.qc === 'passed') return { key: 'share', label: 'Share with client' };
 	if (!i.qcRequired) return { key: 'share', label: i.qc === 'needs_work' ? 'Share anyway' : 'Share with client' };
 	// QC is required and nobody passed it: only the Lead can go on, with a reason.
@@ -56,7 +60,7 @@ function shareButton(i: DraftInput): DraftButton | null {
 
 export function draftButtons(i: DraftInput): DraftButtons {
 	if (i.shared === 'waiting') {
-		return { others: [{ key: 'undo', label: 'Undo sharing' }], note: 'The message to the client goes out in a few minutes.' };
+		return { others: i.mayUndo === false ? [] : [{ key: 'undo', label: 'Undo sharing' }], note: 'The message to the client goes out in a few minutes.' };
 	}
 	if (i.shared === 'sent') {
 		return { others: [], note: 'From here only the Lead can take it back.' };

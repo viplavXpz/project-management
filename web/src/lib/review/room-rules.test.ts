@@ -248,6 +248,14 @@ describe('studio bar by state', () => {
 		expect(blocked.main?.key).toBe('ask');
 		expect([blocked.second, ...blocked.menu].some((b) => b?.key === 'share')).toBe(false);
 	});
+	it('a share that waits: its countdown, Undo sharing only, no main button', () => {
+		const f = { qc: null, required: false, shareBy: 'artist' as const, role: 'artist' as const, shared: 'waiting' as const, waitText: 'The message to the client goes out in 5 minutes.' };
+		const wait = s({ shared: false, qcFacts: f });
+		expect(wait.main).toBeUndefined();
+		expect(wait.second).toMatchObject({ key: 'undo', label: 'Undo sharing' });
+		expect(wait.note.at(-1)).toBe('The message to the client goes out in 5 minutes.');
+		expect(s({ shared: false, qcFacts: { ...f, mayUndo: false } }).second?.key).not.toBe('undo');
+	});
 	it('follows the version', () => {
 		expect(s({ shared: false, fixed: { made: 7, total: 8 } })).toMatchObject({
 			note: ['From Meera, today', '7 of 8 comments fixed'],
