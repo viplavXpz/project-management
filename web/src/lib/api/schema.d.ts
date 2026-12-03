@@ -1148,6 +1148,22 @@ export interface paths {
         patch: operations["set_note"];
         trace?: never;
     };
+    "/api/projects/{id}/colleagues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["colleagues"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/comments/assign": {
         parameters: {
             query?: never;
@@ -1551,6 +1567,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["reprocess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/hand-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["hand_over"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3394,6 +3426,31 @@ export interface components {
             /** @description An email address or a phone number, as typed. */
             identifier: string;
         };
+        /** @description Someone work can be passed on to. */
+        Colleague: {
+            /**
+             * Format: int32
+             * @description On how many of the next 5 working days something is booked (0 to 5).
+             */
+            busy_days: number;
+            /**
+             * Format: date
+             * @description The first of the next 5 working days from which nothing is booked; `null` when busy to the
+             *     end of them.
+             */
+            free_from?: string | null;
+            freelancer: boolean;
+            name: string;
+            /**
+             * @description On the project already. Anyone else gets access with the work, and loses it with the last
+             *     of it.
+             */
+            on_project: boolean;
+            /** @description Free today or from the next working day. */
+            suggested: boolean;
+            /** Format: uuid */
+            user_id: string;
+        };
         /** @description Who wrote a comment, as the studio reads it. */
         CommentAuthor: components["schemas"]["ActorRef"] & {
             /** @description `client` or `studio`. */
@@ -4050,7 +4107,7 @@ export interface components {
          * @description Every event of the catalogue.
          * @enum {string}
          */
-        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
+        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "handed_over" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
         /** @description The planned dates as the page showed them. */
         ExpectedDates: {
             /** Format: date */
@@ -4278,6 +4335,21 @@ export interface components {
             den: number;
             /** Format: int32 */
             num: number;
+        };
+        HandOverAnswer: {
+            /**
+             * Format: int32
+             * @description How many changed hands (one that person had already is not counted).
+             */
+            moved: number;
+        };
+        HandOverBody: {
+            /** @description 1-50 comments, all or nothing. */
+            comment_ids: string[];
+            /** @description Up to 300 characters, for the studio only. */
+            reason?: string | null;
+            /** Format: uuid */
+            to: string;
         };
         /** @enum {string} */
         Health: "on_track" | "at_risk" | "late";
@@ -5240,6 +5312,11 @@ export interface components {
             /** @description They can get WhatsApp messages. */
             whatsapp: boolean;
         };
+        /**
+         * @description What the picker is for.
+         * @enum {string}
+         */
+        PickFor: "hand_over" | "qc";
         /** @description A pin on the surface of a 3D model (the Plan 3 contract), stored as `comments.pin`. */
         Pin: {
             /** @description Placed on `glb_mobile` when the precise geometry could not load (D12). */
@@ -9826,6 +9903,43 @@ export interface operations {
             };
         };
     };
+    colleagues: {
+        parameters: {
+            query: {
+                /** @description What the picker is for. Both list the same people today. */
+                for: components["schemas"]["PickFor"];
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Colleague"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     assign_many: {
         parameters: {
             query?: never;
@@ -11005,6 +11119,50 @@ export interface operations {
             };
             /** @description file_processing */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    hand_over: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandOverBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandOverAnswer"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
