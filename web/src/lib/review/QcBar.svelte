@@ -49,7 +49,11 @@
 	let message = $state('');
 	let box: HTMLTextAreaElement | undefined = $state();
 	const open = $derived(qc.state === 'asked' && qc.checker_is_me);
-	const ended = $derived(open ? '' : endedNote(qc.state));
+	let answering = '';
+	$effect.pre(() => {
+		if (open) answering = qc.id;
+	});
+	const ended = $derived(open ? '' : endedNote(qc.state, !answering || answering === qc.id));
 	// One flag over the whole of add / answer (the comment, then the answer): a second press waits.
 	let sending = $state(false);
 	let watch: QcWatch | null = null;
@@ -132,14 +136,14 @@
 </script>
 
 <section class="qc" aria-label="Check this draft" data-testid="qc-bar">
-	{#if qc.look_at}<p class="look" data-testid="qc-look">Look at: {qc.look_at}</p>{/if}
+	{#if open && qc.look_at}<p class="look" data-testid="qc-look">Look at: {qc.look_at}</p>{/if}
 	{#if ended}<p class="ended" role="status" data-testid="qc-ended">{ended}</p>{/if}
 	{#if open || text.trim()}
-		<label for="qc-text-{qc.id}">Add a comment. Only the studio sees this.</label>
+		<label for="qc-text-{qc.id}">{open ? 'Add a comment. Only the studio sees this.' : 'What you wrote'}</label>
 		<textarea id="qc-text-{qc.id}" class="input" rows="2" bind:value={text} bind:this={box} data-testid="qc-text"></textarea>
-		<div class="add">
+		{#if open}<div class="add">
 			<button type="button" class="btn quiet" aria-disabled={sending ? 'true' : undefined} onclick={() => void add()} data-testid="qc-add">Add comment</button>
-		</div>
+		</div>{/if}
 		<FormMessage {message} />
 	{/if}
 </section>

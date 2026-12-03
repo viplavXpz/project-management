@@ -168,9 +168,9 @@ test('needs_work_offers_share_anyway_where_qc_is_optional', async ({ page, brows
 	await check.ctx.close();
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
-	// Quiet buttons beyond the first are in the bar's menu.
-	await page.getByRole('button', { name: 'More for Review' }).click();
-	await page.getByRole('menuitem', { name: 'Share anyway' }).click();
+	// New files are the main thing; sharing anyway stands quietly beside them.
+	await expect(page.getByTestId('share')).toHaveText('Share anyway');
+	await page.getByTestId('share').click();
 	await expect(page.getByTestId('share-confirm')).toHaveText('Share anyway');
 });
 

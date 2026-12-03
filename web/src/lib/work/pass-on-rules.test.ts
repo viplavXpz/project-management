@@ -32,6 +32,7 @@ describe('words under a name', () => {
 	});
 	it('says who checked the last one', () => {
 		expect(detailOf(c({ checked_last: true }), today)).toBe('free this week, checked the last one');
+		expect(detailOf(c({ checked_last: true, on_project: true }), today)).toBe('free this week, checked the last one');
 	});
 	it('an empty list says so in its own words, a search without a hit in another', () => {
 		expect(emptyWords(0, '')).toBe('There is nobody to choose right now.');

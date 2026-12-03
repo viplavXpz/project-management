@@ -35,7 +35,7 @@ export function detailOf(c: Colleague, today: string): string {
 	const parts: string[] = [];
 	if (c.freelancer && c.on_project) parts.push('freelancer, on this project');
 	else if (c.freelancer) parts.push('freelancer');
-	else if (c.on_project) parts.push('on this project');
+	else if (c.on_project && !c.checked_last) parts.push('on this project');
 	if (c.busy_days === 0) parts.push('free this week');
 	else if (c.suggested && c.free_from) {
 		parts.push(

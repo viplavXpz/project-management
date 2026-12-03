@@ -114,6 +114,9 @@
 		display: grid;
 		min-width: 0;
 	}
+	.what :global(.daybar) {
+		margin-top: var(--space-1);
+	}
 	strong {
 		font: var(--t-strong);
 		color: var(--text-strong);

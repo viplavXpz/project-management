@@ -202,6 +202,8 @@ describe('endedNote', () => {
 	it('says why the box stopped and that the words are kept', () => {
 		for (const s of ['withdrawn', 'reset', 'passed', 'needs_work'] as const) expect(endedNote(s)).toContain('kept');
 		expect(endedNote('asked')).toBe('');
+		// The server falls back to an older request: its reason is not this one's.
+		expect(endedNote('reset', false)).toBe('This check ended. What you wrote is kept below.');
 	});
 });
 

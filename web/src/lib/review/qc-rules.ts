@@ -167,8 +167,10 @@ export const QC_MESSAGES: Record<string, string> = {
 /** What "Needs work" says when no comment of the checker's stands on the draft. */
 export const NEEDS_COMMENT = 'Write what needs work first, then press Needs work.';
 
-/** Why the checker's box stopped taking an answer, while what they typed stays. */
-export function endedNote(state: QcState): string {
+/** `same`: the request the checker had open (after a withdrawal the server may name an older one).
+ *  Why the checker's box stopped taking an answer, while what they typed stays. */
+export function endedNote(state: QcState, same = true): string {
+	if (!same) return 'This check ended. What you wrote is kept below.';
 	switch (state) {
 		case 'withdrawn':
 			return 'This check was withdrawn, so there is nothing to answer now. What you wrote is kept below.';

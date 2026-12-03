@@ -172,6 +172,12 @@
 		return () => document.removeEventListener('visibilitychange', back);
 	});
 
+	// Shared or taken back, also by somebody else: until when the client answers is read again.
+	const isShared = $derived(studioFacts?.shared);
+	$effect(() => {
+		if (isShared) untrack(() => void loadDue());
+	});
+
 	let gone = false;
 	onDestroy(() => (gone = true));
 	let reads = 0;
@@ -456,7 +462,7 @@
 		q.addEventListener('change', read);
 		return () => q.removeEventListener('change', read);
 	});
-	const above = $derived(phone && (studioFacts ? !studioFacts.shared || note.length > 70 : note.length > 110));
+	const above = $derived(phone && !!(bar?.main || bar?.second || bar?.menu.length) && (studioFacts ? !studioFacts.shared || note.length > 70 : note.length > 110));
 </script>
 
 {#if studio && studioFacts?.mayUpload}
