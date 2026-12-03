@@ -26,7 +26,7 @@
 	const continuous = $derived(urgency.total > 10);
 </script>
 
-<div class="daybar {size} {urgency.state}" data-testid="day-bar" data-state={urgency.state}>
+<span class="daybar {size} {urgency.state}" data-testid="day-bar" data-state={urgency.state}>
 	<span class="blocks" class:continuous aria-hidden="true">
 		{#if continuous}
 			<i class="fill" style:width="{Math.min(100, (filled / urgency.total) * 100)}%"></i>
@@ -36,7 +36,7 @@
 	</span>
 	<span class="words" data-testid="day-bar-words">{words}</span>
 	{#if note}<span class="cost" data-testid="day-bar-cost">{note}</span>{/if}
-</div>
+</span>
 
 <style>
 	.daybar {

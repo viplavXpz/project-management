@@ -2,7 +2,8 @@
 //! a browser test starts from, so UI tests do not click through set-up.
 //!
 //! `{project_id?, state, kind?: "video"|"image"|"model", items?: n, no_client_login?: bool,
-//! round_limit?: n, send_mode?: "any_member"|"client_lead_only"}`.
+//! round_limit?: n, send_mode?: "any_member"|"client_lead_only",
+//! uploaded_by_artist?: bool}`.
 //!
 //! Foundation F4 builds the base for every state: in the given project (else a new project of
 //! a new client company in the first studio, the test seed's), a new Lead, two artists, a client lead and a client reviewer (none with `no_client_login`), a
@@ -58,6 +59,10 @@ pub struct ReviewFixtureBody {
     pub no_client_login: bool,
     pub round_limit: Option<i32>,
     pub send_mode: Option<String>,
+    /// The first artist uploaded the files (default: the Lead did), so a client's feedback goes
+    /// to that artist by itself (the team runs itself, Task 3).
+    #[serde(default)]
+    pub uploaded_by_artist: bool,
 }
 
 /// A person of the base, with the email a browser test signs in with.
@@ -343,7 +348,11 @@ async fn build_base(
                 kind: Some("review".to_string()),
                 fixture: fixture.to_string(),
                 slot_name: Some(format!("{fixture} {n}")),
-                uploaded_by: Some(lead.id.as_uuid()),
+                uploaded_by: Some(if body.uploaded_by_artist {
+                    artists[0].id.as_uuid()
+                } else {
+                    lead.id.as_uuid()
+                }),
             }),
         )
         .await?;

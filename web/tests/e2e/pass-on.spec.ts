@@ -219,6 +219,30 @@ test('the_lead_hears_it_quietly_and_has_nothing_under_needs_you', async ({ page,
 	await lead.ctx.close();
 });
 
-// The note after an automatic assignment ("N comments on ... went to ...") comes with the server
-// agent's change. It needs a send by a client, which this fixture does not stage.
-test.fixme('the_lead_hears_quietly_when_feedback_assigned_itself', async () => {});
+// The note after an automatic assignment ("N changes from the client. They went to ..."): the
+// client's send gives the comments to the artist who uploaded the file; the Lead gets one quiet
+// line in the app and nothing under "Needs you". Built from the review fixture, whose files are
+// uploaded by the first artist here.
+test('the_lead_hears_quietly_when_feedback_assigned_itself', async ({ page, browser }) => {
+	const res = await page.request.post(`${API}/api/test/review-fixture`, {
+		data: { kind: 'image', state: 'sent', uploaded_by_artist: true }
+	});
+	expect(res.ok(), await res.text()).toBeTruthy();
+	const f = (await res.json()) as { lead: { email: string }; artists: { email: string }[] };
+	const drained = await page.request.post(`${API}/api/test/notify/drain`, {
+		data: { now: new Date(Date.now() + 10 * 60_000).toISOString() }
+	});
+	expect(drained.ok(), await drained.text()).toBeTruthy();
+
+	const lead = await windowOf(browser, f.lead.email);
+	await lead.page.goto('/notifications');
+	await lead.page.locator('html[data-hydrated]').waitFor();
+	await expect(async () => {
+		await lead.page.reload();
+		await expect(lead.page.getByText(/They went to Artist 1 /)).toBeVisible();
+	}).toPass({ timeout: 30_000 });
+	await lead.page.goto('/');
+	await lead.page.locator('html[data-hydrated]').waitFor();
+	await expect(lead.page.getByTestId('needs-you')).not.toContainText('Make the cap darker');
+	await lead.ctx.close();
+});
