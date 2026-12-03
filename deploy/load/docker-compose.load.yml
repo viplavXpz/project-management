@@ -12,6 +12,7 @@
 #    server (cpu_shares only matter when the containers share the same CPUs). Garage and the load
 #    generator run on other CPUs.
 #  - Caddy publishes one port on 127.0.0.1 only (production: 80, 443, 443/udp).
+#  - No disk weight (blkio_config) on workers and render: see below.
 #  - Postgres archives WAL with /bin/true (no backup bucket here); the watchdog does not expect
 #    backups and checks the certificate on Caddy's port.
 #  - Object storage is Garage in an extra container (production: Backblaze B2), outside the 8 GB.
@@ -31,10 +32,16 @@ services:
     <<: *cpus
   web:
     <<: *cpus
+  # blkio_config.weight (disk priority) is the one production setting this proof cannot keep:
+  # Docker Desktop's WSL2 kernel has no cgroup `io.weight`, so runc refuses to start a container
+  # that asks for it ("openat2 .../io.weight: no such file or directory"). It is dropped here and
+  # only here; on the Ubuntu server it is read back with docker inspect (docs/operations/deploy.md).
   worker-video:
     <<: *cpus
+    blkio_config: !reset null
   worker-general:
     <<: *cpus
+    blkio_config: !reset null
   notifier:
     <<: *cpus
   watchdog:
@@ -43,6 +50,7 @@ services:
       WATCHDOG_TLS_ADDR: caddy:8099
   render:
     <<: *cpus
+    blkio_config: !reset null
   caddy:
     <<: *cpus
     ports: !override

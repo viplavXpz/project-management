@@ -19,7 +19,9 @@ const world = JSON.parse(fs.readFileSync(path.join(out, 'world.json'), 'utf8'));
 
 // ---- Measurements
 const lat = {}, errors = {}, counts = {};
+let reqLog = null;
 const rec = (cat, ms, ok, what) => {
+	reqLog?.write(JSON.stringify({ t: Date.now(), cat, ms: +ms.toFixed(1), ok }) + '\n');
 	(lat[cat] ??= []).push(ms);
 	counts[cat] = (counts[cat] ?? 0) + 1;
 	if (!ok) { const e = (errors[cat] ??= { n: 0, samples: [] }); e.n++; if (e.samples.length < 8 && !e.samples.includes(what)) e.samples.push(what); }
@@ -28,6 +30,11 @@ const pct = (a, p) => { if (!a?.length) return null; const s = [...a].sort((x, y
 const gunzip = (r) => (r.headers['content-encoding'] === 'gzip' ? zlib.gunzipSync(r.body) : r.body);
 
 // ---- A virtual person
+// The seed keeps what it knew when it ended: read the item kinds again.
+{
+	const lena = await new Person('lena@xperienz.example', 'Lena').signIn();
+	for (const pr of world.projects) for (const v of pr.versions) { const d = await lena.get(`/api/projects/${pr.id}/versions/${v.id}`); v.items = d.items.map((i) => ({ id: i.id, slot: i.slot_name, file_id: i.file?.id, kind: i.file?.media_kind })); }
+}
 const people = world.people.slice(0, PEOPLE).map((w) => Object.assign(new Person(w.email, w.name), { staff: w.staff }));
 let stop = false;
 const t0 = Date.now(), endAt = t0 + MINUTES * 60000;
@@ -37,32 +44,31 @@ async function timed(cat, p, method, url, body, headers) {
 	try {
 		const r = await p.raw(method, url, body, { headers });
 		const ok = r.status < 400 || r.status === 304;
-		rec(cat, r.ms, ok, `${method} ${url.replace(/[0-9a-f-]{36}/g, ':id')} -> ${r.status}`);
+		rec(cat, r.ms, ok, `${method} ${url.replace(/[0-9a-f-]{36}/g, ':id')} -> ${r.status}${ok ? '' : ' ' + gunzip(r).toString('utf8').slice(0, 100)}`);
 		return r;
 	} catch (e) { rec(cat, 60000, false, `${method} ${url.replace(/[0-9a-f-]{36}/g, ':id')} -> ${e.message}`); return null; }
 }
 
 function templatesFor(p) {
-	const mine = world.projects.filter((x) => x.people.includes(p.email) || p.staff);
-	const pr = rnd(mine), v = rnd(pr.versions);
-	const pages = ['/', '/projects', '/me/work', '/my-work', '/notifications', '/schedule', `/projects/${pr.id}`, `/projects/${pr.id}/versions`, `/projects/${pr.id}/versions/${v.id}`, `/projects/${pr.id}/files`, `/projects/${pr.id}/people`, `/projects/${pr.id}/history`];
-	const apis = ['/api/me', '/api/me/home', '/api/me/notices', '/api/me/notices/unread', '/api/projects', '/api/projects/counters', '/api/schedule', `/api/projects/${pr.id}`, `/api/projects/${pr.id}/plan`, `/api/projects/${pr.id}/versions`, `/api/projects/${pr.id}/versions/${v.id}`, `/api/projects/${pr.id}/versions/${v.id}/comments`, `/api/projects/${pr.id}/overview`];
-	return { pr, v, pages, apis };
+	const pr = rnd(p.mine.length ? p.mine : world.projects), v = rnd(pr.versions);
+	return { pr, v, pages: PAGES(pr, v).filter((u) => p.ok.has(norm(u))), apis: APIS(pr, v).filter((u) => p.ok.has(norm(u))) };
 }
 
-/** Which of the page/API templates answer 200 for this person; the rest is not theirs and is skipped (listed in the report). */
+/** The projects this person can open, and which page/API templates answer 200 for them (the rest is not theirs and is listed in the report). */
 const skipped = new Set();
+const PAGES = (x, v) => ['/', '/projects', '/my-work', '/notifications', '/schedule', `/projects/${x.id}`, `/projects/${x.id}/versions/${v.id}`, `/projects/${x.id}/files`, `/projects/${x.id}/history`];
+const APIS = (x, v) => ['/api/me', '/api/me/home', '/api/me/notices', '/api/me/notices/unread', '/api/projects', '/api/projects/counters', '/api/schedule', `/api/projects/${x.id}`, `/api/projects/${x.id}/plan`, `/api/projects/${x.id}/versions`, `/api/projects/${x.id}/versions/${v.id}`, `/api/projects/${x.id}/versions/${v.id}/comments`, `/api/projects/${x.id}/overview`];
+const norm = (u) => u.replace(/[0-9a-f-]{36}/g, ':id');
 async function usable(p) {
-	p.ok = { pages: new Set(), apis: new Set() };
-	for (const x of world.projects.filter((x) => x.people.includes(p.email) || p.staff)) {
-		const v = x.versions[0];
-		for (const [kind, list] of [['pages', ['/', '/projects', '/my-work', '/notifications', '/schedule', `/projects/${x.id}`, `/projects/${x.id}/versions/${v.id}`, `/projects/${x.id}/files`, `/projects/${x.id}/history`]], ['apis', ['/api/me', '/api/me/home', '/api/me/notices', '/api/me/notices/unread', '/api/projects', '/api/projects/counters', '/api/schedule', `/api/projects/${x.id}`, `/api/projects/${x.id}/plan`, `/api/projects/${x.id}/versions`, `/api/projects/${x.id}/versions/${v.id}`, `/api/projects/${x.id}/versions/${v.id}/comments`, `/api/projects/${x.id}/overview`]]]) {
-			for (const u of list) {
-				const r = await p.raw('GET', u).catch(() => null);
-				const key = u.replace(/[0-9a-f-]{36}/g, ':id');
-				if (r && r.status < 400) p.ok[kind].add(key); else skipped.add(`${p.staff ? 'staff' : 'client'} ${key} -> ${r?.status}`);
-			}
-		}
+	p.ok = new Set(); p.mine = [];
+	for (const x of world.projects) {
+		const r = await p.raw('GET', `/api/projects/${x.id}`).catch(() => null);
+		if (r?.status === 200) p.mine.push(x);
+	}
+	const probe = p.mine[0] ?? world.projects[0], v = probe.versions[0];
+	for (const u of [...PAGES(probe, v), ...APIS(probe, v)]) {
+		const r = await p.raw('GET', u).catch(() => null);
+		if (r && r.status < 400) p.ok.add(norm(u)); else skipped.add(`${p.staff ? 'staff' : 'client'} ${norm(u)} -> ${r?.status}`);
 	}
 }
 
@@ -73,7 +79,7 @@ async function assets(p, html) {
 }
 
 async function playback(p, pr, v) {
-	const it = rnd(v.items.filter((i) => /video/.test(i.kind ?? '') || /film/i.test(i.slot ?? '')) ) ?? null;
+	const it = rnd(v.items.filter((i) => i.kind === 'video'));
 	if (!it?.file_id) return false;
 	const m = await timed('api', p, 'GET', `/api/projects/${pr.id}/files/${it.file_id}/media`);
 	if (!m || m.status !== 200) return true;
@@ -98,7 +104,11 @@ async function comment(p, pr, v) {
 	const items = v.items.filter((i) => i.id);
 	if (!items.length || p.staff) return;
 	const it = rnd(items);
-	await timed('api-write', p, 'POST', `/api/projects/${pr.id}/versions/${v.id}/comments`, { item_id: it.id, body: `Load test remark ${Math.random().toString(36).slice(2, 8)}: could the highlight be a little softer here?`, anchor: Math.random() < 0.5 ? { kind: 'whole' } : { kind: 'point', x: +(Math.random() * 0.9).toFixed(2), y: +(Math.random() * 0.9).toFixed(2) } });
+	{
+		const kind = it.kind, frame = Math.floor(Math.random() * 60);
+		const anchor = kind === 'image' && Math.random() < 0.5 ? { kind: 'point', x: +(Math.random() * 0.9).toFixed(2), y: +(Math.random() * 0.9).toFixed(2) } : { kind: 'whole' };
+		await timed('api-write', p, 'POST', `/api/projects/${pr.id}/versions/${v.id}/comments`, { item_id: it.id, body: `Load test remark ${Math.random().toString(36).slice(2, 8)}: could the highlight be a little softer here?`, anchor: kind === 'video' ? { ...anchor, frame } : anchor });
+	}
 }
 
 async function live(p) {
@@ -129,8 +139,8 @@ async function person(p, i) {
 	while (!stop) {
 		const { pr, v, pages, apis } = templatesFor(p);
 		const roll = Math.random();
-		if (roll < 0.34) { const u = rnd(pages.filter((x) => p.ok.pages.has(x.replace(/[0-9a-f-]{36}/g, ':id')))); if (u) await timed('page', p, 'GET', u, undefined, { accept: 'text/html', 'sec-fetch-dest': 'document' }); }
-		else if (roll < 0.74) { const u = rnd(apis.filter((x) => p.ok.apis.has(x.replace(/[0-9a-f-]{36}/g, ':id')))); if (u) await timed('api', p, 'GET', u); }
+		if (roll < 0.34) { const u = rnd(pages); if (u) await timed('page', p, 'GET', u, undefined, { accept: 'text/html', 'sec-fetch-dest': 'document' }); }
+		else if (roll < 0.74) { const u = rnd(apis); if (u) await timed('api', p, 'GET', u); }
 		else if (roll < 0.86) await comment(p, pr, v);
 		else await playback(p, pr, v);
 		await sleep(800 + Math.random() * 2700);
@@ -144,7 +154,7 @@ async function heavyUploads() {
 	if (need.length) throw new Error(`Missing ${need.join(', ')} in ${mediaDir}: run node deploy/load/make-media.mjs`);
 	const staff = { arjun: people.find((x) => x.email.startsWith('arjun')), meera: people.find((x) => x.email.startsWith('meera')), nina: people.find((x) => x.email.startsWith('nina')), lena: people.find((x) => x.email.startsWith('lena')) };
 	const [a, b, c, d, e] = world.projects;
-	const newVersion = async (by, pr, kind = 'review') => { const mid = sql(`select id from app.milestones where project_id = ${quote(pr.id)} and kind = 'review' order by planned_start desc limit 1`); return (await by.post(`/api/projects/${pr.id}/versions`, { milestone_id: mid, kind })).id; };
+	const newVersion = async (by, pr, kind = 'review') => { const l = await by.get(`/api/projects/${pr.id}/milestones`); const list = Array.isArray(l) ? l : l.milestones ?? l.items ?? []; const mid = (list.find((x) => x.kind === 'review' && /Hero/.test(x.name)) ?? list.find((x) => x.kind === 'review')).id; return (await by.post(`/api/projects/${pr.id}/versions`, { milestone_id: mid, kind })).id; };
 	const jobs = [
 		['prores4k.mov (4K ProRes film, 30 s)', staff.arjun, a, { 'Master film': path.join(mediaDir, 'prores4k.mov') }],
 		['exr8k.exr (EXR)', staff.meera, b, { 'EXR frame': path.join(mediaDir, 'exr8k.exr') }],
@@ -177,6 +187,7 @@ say('Signed in. Checking which pages and API calls each person may use...');
 await Promise.all(people.map(usable));
 const jobsBefore = sql("select coalesce(max(created_at), '-infinity'), count(*) from app.jobs");
 const stopMonitor = startMonitor(dir);
+reqLog = fs.createWriteStream(path.join(dir, 'requests.jsonl'));
 const started = new Date();
 const runs = people.map((p, i) => person(p, i)), lives = people.map((p) => live(p));
 let heavyDone = null;
@@ -201,6 +212,7 @@ if (MEDIA && DRAIN) {
 	}
 }
 await stopMonitor();
+reqLog.end();
 
 const samples = fs.readFileSync(path.join(dir, 'samples.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((s) => s.stats);
 const events = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
@@ -215,6 +227,16 @@ const lost = sql(`select count(*) from app.jobs where status in ('failed', 'dead
 const retried = sql(`select count(*) from app.jobs where attempts > 1 and created_at >= ${quote(started.toISOString())}`);
 const filesBad = sql(`select count(*) from app.files where status in ('failed', 'rejected') and created_at >= ${quote(started.toISOString())}`);
 const filesOpen = sql(`select count(*) from app.files where status not in ('ready', 'failed', 'rejected') and created_at >= ${quote(started.toISOString())}`);
+// The kernel's own record, since each container started: the memory limit and OOM kills (memory.events; this kernel has no memory.peak).
+const kernel = {};
+for (const svc of ['postgres', 'api', 'web', 'worker-video', 'worker-general', 'render', 'notifier', 'watchdog', 'caddy']) {
+	const o = run('docker', ['exec', name(svc), 'sh', '-c', 'cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events'], { ok: true }).stdout.split('\n');
+	const ev = Object.fromEntries(o.slice(1).filter(Boolean).map((l) => l.split(' ')));
+	kernel[svc] = { maxMiB: +(+o[0] / 1048576).toFixed(0), oom: +ev.oom, oomKill: +ev.oom_kill, high: +ev.high };
+}
+// What this project holds on disk (Docker's own accounting; images are shared by tag, volumes are this stack's).
+let df = null;
+try { const j = JSON.parse(run('docker', ['system', 'df', '-v', '--format', 'json']).stdout); df = { volumes: (j.Volumes ?? []).filter((v) => String(v.Name).startsWith('xperienz-load_')).map((v) => [v.Name, v.Size]), images: (j.Images ?? []).filter((i) => String(i.Repository).startsWith('xperienz-load/')).map((i) => [i.Repository, i.Tag, i.Size]) }; } catch { /* older docker */ }
 const stats = Object.fromEntries(Object.entries(lat).map(([k, a]) => [k, { n: a.length, p50: pct(a, 50), p95: pct(a, 95), p99: pct(a, 99), max: pct(a, 100), errors: errors[k]?.n ?? 0 }]));
 const bad = events.filter((e) => ['oom', 'die', 'kill', 'restart'].includes(e.Action) || ['oom', 'die', 'kill', 'restart'].includes(e.status));
 const restarts = Object.entries(per).filter(([, v]) => v.restarts).map(([k, v]) => `${k}=${v.restarts}`);
@@ -224,13 +246,13 @@ const verdict = {
 	pageP95Under500: stats.page ? stats.page.p95 < 500 : null,
 	apiP95Under500: stats.api ? stats.api.p95 < 500 : null,
 	apiWriteP95Under500: stats['api-write'] ? stats['api-write'].p95 < 500 : null,
-	noOomNoRestart: !oom.length && !restarts.length && !bad.some((e) => /oom|kill/.test(e.Action ?? '')),
+	noOomNoRestart: !oom.length && !restarts.length && !bad.some((e) => /oom|kill/.test(e.Action ?? '')) && Object.values(kernel).every((k) => !k.oomKill),
 	noFailedJob: +lost === 0 && +filesBad === 0,
 	jobsFinished: MEDIA ? (DRAIN ? drained : +filesOpen === 0) : null
 };
-const summary = { label: LABEL, started, loadEnd, minutes: MINUTES, people: PEOPLE, media: MEDIA, noisy: 'Other agents use this machine: treat numbers as noisy.', stats, errors, counts, per, jobs, failedJobs: +lost, retriedJobs: +retried, badFiles: +filesBad, openFiles: +filesOpen, heavy, drained, events: bad.slice(0, 20), disk: diskMax, skipped: [...skipped].sort(), verdict };
+const summary = { kernel, df, label: LABEL, started, loadEnd, minutes: MINUTES, people: PEOPLE, media: MEDIA, noisy: 'Other agents use this machine: treat numbers as noisy.', stats, errors, counts, per, jobs, failedJobs: +lost, retriedJobs: +retried, badFiles: +filesBad, openFiles: +filesOpen, heavy, drained, events: bad.slice(0, 20), disk: diskMax, skipped: [...skipped].sort(), verdict };
 fs.writeFileSync(path.join(dir, 'summary.json'), JSON.stringify(summary, null, 1));
 const row = (k, s) => `| ${k} | ${s.n} | ${s.p50} | ${s.p95} | ${s.p99} | ${s.errors} |`;
-fs.writeFileSync(path.join(dir, 'summary.md'), [`# ${LABEL}`, '', `${PEOPLE} people, ${MINUTES} min, media ${MEDIA ? 'on' : 'off'}. Noisy: other agents use this machine.`, '', '| what | requests | p50 ms | p95 ms | p99 ms | errors |', '|---|---|---|---|---|---|', ...Object.entries(stats).map(([k, s]) => row(k, s)), '', '| container | mem max MiB | limit MiB | cpu avg % | restarts | OOM |', '|---|---|---|---|---|---|', ...Object.entries(per).map(([k, v]) => `| ${k} | ${v.memMaxMiB} | ${v.limitMiB} | ${v.cpuAvgPct} | ${v.restarts} | ${v.oomKilled} |`), '', '```json', JSON.stringify({ verdict, jobs, failedJobs: +lost, retriedJobs: +retried, disk: diskMax, errors }, null, 1), '```', ''].join('\n'));
+fs.writeFileSync(path.join(dir, 'summary.md'), [`# ${LABEL}`, '', `${PEOPLE} people, ${MINUTES} min, media ${MEDIA ? 'on' : 'off'}. Noisy: other agents use this machine.`, '', '| what | requests | p50 ms | p95 ms | p99 ms | errors |', '|---|---|---|---|---|---|', ...Object.entries(stats).map(([k, s]) => row(k, s)), '', '| container | mem max (5 s samples) MiB | limit MiB | cpu avg % | restarts | OOM kills |', '|---|---|---|---|---|---|', ...Object.entries(per).filter(([k]) => kernel[k]).map(([k, v]) => `| ${k} | ${v.memMaxMiB} | ${v.limitMiB} | ${v.cpuAvgPct} | ${v.restarts} | ${kernel[k].oomKill} |`), '', '```json', JSON.stringify({ verdict, jobs, failedJobs: +lost, retriedJobs: +retried, disk: diskMax, errors }, null, 1), '```', ''].join('\n'));
 console.log(JSON.stringify({ stats, verdict, failedJobs: +lost, disk: diskMax, restarts, oom }, null, 1));
 process.exit(0);

@@ -28,10 +28,10 @@ say(`prores4k.mov ${mb('prores4k.mov')}`);
 if (!have('exr8k.exr')) {
 	say('8K EXR...');
 	try {
-		ff(['-f', 'lavfi', '-i', 'testsrc2=size=7680x4320:rate=1', '-frames:v', '1', '-vf', 'noise=alls=6,format=gbrpf32le', '-c:v', 'exr', '-compression', 'zip', f('exr8k.exr')]);
+		ff(['-f', 'lavfi', '-i', 'testsrc2=size=7680x4320:rate=1', '-frames:v', '1', '-vf', 'noise=alls=6,format=gbrpf32le', '-c:v', 'exr', '-compression', 'zip16', f('exr8k.exr')]);
 	} catch (e) {
 		say('8K EXR failed, making 4K: ' + e.message);
-		ff(['-f', 'lavfi', '-i', 'testsrc2=size=3840x2160:rate=1', '-frames:v', '1', '-vf', 'noise=alls=6,format=gbrpf32le', '-c:v', 'exr', '-compression', 'zip', f('exr8k.exr')]);
+		ff(['-f', 'lavfi', '-i', 'testsrc2=size=3840x2160:rate=1', '-frames:v', '1', '-vf', 'noise=alls=6,format=gbrpf32le', '-c:v', 'exr', '-compression', 'zip16', f('exr8k.exr')]);
 	}
 }
 say(`exr8k.exr ${mb('exr8k.exr')}`);
@@ -64,7 +64,8 @@ if (!have('heavy.glb')) {
 	let off = 0; const views = parts.map((p, i) => { const o = { buffer: 0, byteOffset: off, byteLength: p.length }; if (i < 4) o.target = i === 0 ? 34963 : 34962; off += p.length; return o; });
 	// Keep the true lengths of the JPEGs in their views (padding is not part of the image).
 	[4, 5, 6].forEach((i, j) => { views[i].byteLength = tex[j].length; });
-	let min = [-1.03, -1.03, -1.03], max = [1.03, 1.03, 1.03];
+	const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+	for (let i = 0; i < pos.length; i++) { min[i % 3] = Math.min(min[i % 3], pos[i]); max[i % 3] = Math.max(max[i % 3], pos[i]); }
 	const gltf = {
 		asset: { version: '2.0', generator: 'xperienz load proof' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
 		meshes: [{ primitives: [{ attributes: { POSITION: 1, NORMAL: 2, TEXCOORD_0: 3 }, indices: 0, material: 0 }] }],

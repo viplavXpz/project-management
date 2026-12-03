@@ -59,7 +59,7 @@ await ready(pending.flatMap((x) => x.ups));
 for (const { pr, by, v } of pending) {
 	await lena.post(`/api/projects/${pr.id}/versions/${v.id}/share`, {});
 	const d = await lena.get(`/api/projects/${pr.id}/versions/${v.id}`);
-	pr.versions.push({ id: v.id, items: d.items.map((i) => ({ id: i.id, slot: i.slot_name, file_id: i.file_id ?? i.file?.id, kind: i.media_kind ?? i.kind })) });
+	pr.versions.push({ id: v.id, items: d.items.map((i) => ({ id: i.id, slot: i.slot_name, file_id: i.file?.id, kind: i.file?.media_kind })) });
 }
 for (const pr of projects) world.projects.push({ id: pr.id, name: pr.name, brand: pr.brand, versions: pr.versions, people: pr.people.map((x) => x.email) });
 world.people = [...Object.values(staff), ...clients].map((x) => ({ email: x.email, name: x.name, staff: x.email.endsWith('xperienz.example') }));

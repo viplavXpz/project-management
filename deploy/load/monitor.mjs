@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { run, sql, name, sleep, PRODUCT, PROJECT } from './lib.mjs';
 
 const ALL = [...PRODUCT, 'garage'];
@@ -36,20 +37,42 @@ export function sample() {
 	disk.pgMiB = db;
 	const g = run('docker', ['exec', name('garage'), 'sh', '-c', 'du -sm /var/lib/garage/data 2>/dev/null | cut -f1'], { ok: true }).stdout.trim();
 	disk.garageMiB = +g || null;
-	return { t, stats, state, queue, disk };
+	// The VM's own numbers, shared by every container: CPU ticks of vCPU 0 and 1 (user, system, iowait, steal), load, memory, dirty pages.
+	let vm = null;
+	try {
+		const o = run('docker', ['exec', name('postgres'), 'sh', '-c', 'grep -E "^cpu[01] " /proc/stat; cat /proc/loadavg; grep -E "^(MemAvailable|Dirty|Writeback|SwapFree|SwapTotal):" /proc/meminfo'], { ok: true }).stdout.split('\n');
+		const ticks = (l) => { const v = l.trim().split(/\s+/).slice(1).map(Number); return { user: v[0] + v[1], system: v[2] + v[5] + v[6], idle: v[3], iowait: v[4], steal: v[7] ?? 0 }; };
+		const kb = (k) => +(o.find((l) => l.startsWith(k + ':'))?.match(/(\d+)/)?.[1] ?? NaN) / 1024;
+		vm = { cpu0: ticks(o[0]), cpu1: ticks(o[1]), load1: +o[2].split(' ')[0], memAvailMiB: +kb('MemAvailable').toFixed(0), dirtyMiB: +kb('Dirty').toFixed(0), writebackMiB: +kb('Writeback').toFixed(0), swapUsedMiB: +(kb('SwapTotal') - kb('SwapFree')).toFixed(0) };
+	} catch { /* no /proc/stat */ }
+	return { t, stats, state, queue, disk, vm };
 }
 
-export function startMonitor(dir, every = 5000) {
+/**
+ * The sampler runs as a CHILD PROCESS: docker stats and docker exec are synchronous calls that take
+ * seconds, and inside the load generator they would freeze its event loop and show up as 4-5 s
+ * "latency" in every request that was in flight (seen in the first dry runs).
+ */
+export function startMonitor(dir) {
+	fs.mkdirSync(dir, { recursive: true });
+	const child = spawn(process.execPath, [fileURLToPath(import.meta.url), dir], { stdio: ['pipe', 'inherit', 'inherit'] });
+	return async () => { child.stdin.end(); await new Promise((r) => child.on('exit', r)); };
+}
+
+async function main(dir, every = 5000) {
 	fs.mkdirSync(dir, { recursive: true });
 	const samples = fs.createWriteStream(path.join(dir, 'samples.jsonl')), events = fs.createWriteStream(path.join(dir, 'events.jsonl'));
 	const ev = spawn('docker', ['events', '--filter', `label=com.docker.compose.project=${PROJECT}`, '--filter', 'event=oom', '--filter', 'event=die', '--filter', 'event=kill', '--filter', 'event=restart', '--filter', 'event=health_status', '--format', '{{json .}}'], { stdio: ['ignore', 'pipe', 'ignore'] });
 	ev.stdout.pipe(events);
 	let on = true;
-	const loop = (async () => { while (on) { const s0 = Date.now(); try { samples.write(JSON.stringify(sample()) + '\n'); } catch (e) { samples.write(JSON.stringify({ t: new Date().toISOString(), error: String(e.message).slice(0, 200) }) + '\n'); } await sleep(Math.max(200, every - (Date.now() - s0))); } })();
-	return async () => { on = false; await loop; ev.kill(); samples.end(); events.end(); await sleep(200); };
+	process.stdin.resume();
+	process.stdin.on('end', () => { on = false; });
+	while (on) {
+		const s0 = Date.now();
+		try { samples.write(JSON.stringify(sample()) + '\n'); } catch (e) { samples.write(JSON.stringify({ t: new Date().toISOString(), error: String(e.message).slice(0, 200) }) + '\n'); }
+		for (let w = Math.max(200, every - (Date.now() - s0)); w > 0 && on; w -= 200) await sleep(200);
+	}
+	ev.kill(); samples.end(); events.end();
+	await sleep(300);
 }
-if (process.argv[1]?.endsWith('monitor.mjs') && process.argv[2]) {
-	const stop = startMonitor(path.resolve(process.argv[2]));
-	await sleep(+(process.argv[3] ?? 30) * 1000);
-	await stop();
-}
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2]) await main(path.resolve(process.argv[2]));
