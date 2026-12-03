@@ -580,3 +580,25 @@ async fn the_clients_bar_holds_only_what_the_client_may_see(pool: PgPool) {
         );
     }
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_home_lists_what_is_late_first(pool: PgPool) {
+    let w = world(pool).await;
+    w.h.clock.set(w.h.clock.now() + chrono::Duration::days(7));
+    let res =
+        w.h.get("/api/me/home", Some(&format!("xp_session={}", w.riya)))
+            .await;
+    let home = body_json(res).await;
+    let items = home["needs_you"].as_array().unwrap();
+    assert!(items.iter().any(|i| i["urgency"]["state"] == json!("late")));
+    // Late ones first, the one latest by working days first.
+    let late = |i: &Value| {
+        if i["urgency"]["state"] == json!("late") {
+            i["urgency"]["late"].as_u64().unwrap()
+        } else {
+            0
+        }
+    };
+    let counts: Vec<u64> = items.iter().map(late).collect();
+    assert!(counts.windows(2).all(|p| p[0] >= p[1]), "{counts:?}");
+}

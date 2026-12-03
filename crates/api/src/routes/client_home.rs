@@ -27,6 +27,7 @@ use domain::planning::today_ist;
 use domain::principal::Side;
 use domain::progress::{ProgressStep, progress_steps};
 use domain::schedule::Calendar;
+use domain::urgency::late_first;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -199,19 +200,24 @@ async fn home(
     Ok(Json(ClientHome {
         today,
         first_name: first_name(&name),
-        needs_you: waiting
-            .into_iter()
-            .map(|n| {
-                let mode = modes.get(&n.project).copied().unwrap_or_default();
-                let people = colleagues.get(&n.project.as_uuid());
-                let bar = BarCtx {
-                    today,
-                    cal,
-                    delivery: deliveries.get(&n.project).copied().flatten(),
-                };
-                need_item(n, &p, mode, people.map_or(&[], Vec::as_slice), &bar)
-            })
-            .collect(),
+        needs_you: {
+            let mut list: Vec<NeedItem> = waiting
+                .into_iter()
+                .map(|n| {
+                    let mode = modes.get(&n.project).copied().unwrap_or_default();
+                    let people = colleagues.get(&n.project.as_uuid());
+                    let bar = BarCtx {
+                        today,
+                        cal,
+                        delivery: deliveries.get(&n.project).copied().flatten(),
+                    };
+                    need_item(n, &p, mode, people.map_or(&[], Vec::as_slice), &bar)
+                })
+                .collect();
+            // What is late comes first (the approved home); the rest keeps its order.
+            late_first(&mut list, |i| i.urgency.as_ref());
+            list
+        },
         truncated,
         projects,
         recent,

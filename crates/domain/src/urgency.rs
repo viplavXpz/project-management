@@ -97,6 +97,16 @@ pub fn urgency(
     }
 }
 
+/// The client's home order: what is late first, the one latest by working days first, then the
+/// order the list already has (stable). The one place this order is decided.
+pub fn late_first<T>(items: &mut [T], urgency: impl Fn(&T) -> Option<&Urgency>) {
+    let late = |i: &T| match urgency(i) {
+        Some(u) if u.state == UrgencyState::Late => u.late,
+        _ => 0,
+    };
+    items.sort_by_key(|i| std::cmp::Reverse(late(i)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,5 +214,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn late_first_orders_by_working_days_late_and_keeps_the_rest() {
+        let u = |state, late| {
+            Some(Urgency {
+                day: 6,
+                total: 6,
+                left: 0,
+                late,
+                state,
+                delivery_on: None,
+            })
+        };
+        // (name, urgency)
+        let mut items = vec![
+            ("a", u(UrgencyState::OnTime, 0)),
+            ("b", u(UrgencyState::Late, 1)),
+            ("c", None),
+            ("d", u(UrgencyState::Late, 3)),
+            ("e", u(UrgencyState::LastDay, 0)),
+            ("f", u(UrgencyState::Late, 1)),
+        ];
+        late_first(&mut items, |i| i.1.as_ref());
+        let order: Vec<_> = items.iter().map(|i| i.0).collect();
+        assert_eq!(order, ["d", "b", "f", "a", "c", "e"]);
     }
 }
