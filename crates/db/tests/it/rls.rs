@@ -1078,6 +1078,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         // FX1 (DATA-2): the capability checks of the write policies.
         "current_user_has_project_cap",
         "current_user_has_studio_cap",
+        // 0050: sharing with the 5 minutes.
+        "current_user_is_freelancer",
         "delivery_attempt",
         "delivery_start",
         "discard_client_drafts",
@@ -1087,6 +1089,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "ensure_guest",
         // 0050: sharing with the 5 minutes.
         "fail_share",
+        // 0050: sharing with the 5 minutes.
+        "forget_share_reasons",
         "gc_rejected_original",
         "guard_comment_insert",
         "guard_delivery_milestone_status",
@@ -1192,6 +1196,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "role_is_builtin_admin",
         "round_touched",
         "set_pending_invitation_role",
+        // 0050: sharing with the 5 minutes.
+        "share_attempt_failed",
         // 0050: sharing with the 5 minutes.
         "share_forget_person",
         "soft_delete_comment",

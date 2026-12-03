@@ -4,17 +4,20 @@
 //! database gives each share to one of them. Whatever was due while the API was down goes at the
 //! start. The time is the app's clock.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
 use chrono::{DateTime, Duration, Utc};
 use db::share_queue::Ran;
 use domain::ids::VersionId;
+use tokio::task::JoinSet;
 
 use crate::AppState;
 
 /// How often the runner looks.
 pub const EVERY: StdDuration = StdDuration::from_secs(10);
+/// The longest one share may take.
+const ATTEMPT: StdDuration = StdDuration::from_secs(60);
 /// How often it ends guest access at most.
 const GUESTS_EVERY_SECS: i64 = 60;
 
@@ -29,20 +32,40 @@ pub fn hold(state: &AppState) -> Duration {
 
 /// Until the process stops.
 pub async fn run(state: AppState) {
-    let guests = Mutex::new(None);
+    let guests = Arc::new(Mutex::new(None));
     let mut tick = tokio::time::interval(EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
         #[cfg(feature = "test-endpoints")]
         let _running = crate::test_support::while_no_seed().await;
-        run_once(&state).await;
-        end_guests(&state, &guests).await;
+        let (s, g) = (state.clone(), guests.clone());
+        guarded("waiting shares", async move { run_once(&s).await }).await;
+        let s = state.clone();
+        guarded("guest access", async move { end_guests(&s, &g).await }).await;
     }
 }
 
-/// Every share due now, one transaction each, and what became of it. A failure is logged and
-/// tried again at the next run; it never stops the others.
+/// `work` in a task of its own: a panic in it is logged and answered `None`, and never ends the
+/// loop. Dropped (the process stops), it ends with its caller.
+pub async fn guarded<T: Send + 'static>(
+    what: &str,
+    work: impl Future<Output = T> + Send + 'static,
+) -> Option<T> {
+    let mut task = JoinSet::new();
+    task.spawn(work);
+    match task.join_next().await? {
+        Ok(done) => Some(done),
+        Err(e) => {
+            tracing::error!(what, "the share runner's work ended early: {e}");
+            None
+        }
+    }
+}
+
+/// Every share due now, one transaction each, and what became of it. One that fails, panics or
+/// hangs is logged and tried again at the next run, after the others, until it is given up 15
+/// minutes after the first time (`share_queue::attempt_failed`); it never stops the others.
 pub async fn run_once(state: &AppState) -> Vec<(VersionId, Ran)> {
     let due = match db::share_queue::due(&state.db, state.clock.now()).await {
         Ok(due) => due,
@@ -53,12 +76,25 @@ pub async fn run_once(state: &AppState) -> Vec<(VersionId, Ran)> {
     };
     let mut out = Vec::with_capacity(due.len());
     for version in due {
-        match db::share_queue::carry_out(&state.db, version, state.clock.now()).await {
-            Ok(ran) => {
+        let now = state.clock.now();
+        let db = state.db.clone();
+        let attempt = guarded("a waiting share", async move {
+            tokio::time::timeout(ATTEMPT, db::share_queue::carry_out(&db, version, now)).await
+        });
+        match attempt.await {
+            Some(Ok(Ok(ran))) => {
                 tracing::info!(%version, ?ran, "waiting share");
                 out.push((version, ran));
+                continue;
             }
-            Err(e) => tracing::error!(%version, "a waiting share failed, it is tried again: {e}"),
+            Some(Ok(Err(e))) => tracing::error!(%version, "a waiting share failed: {e}"),
+            Some(Err(_)) => tracing::error!(%version, "a waiting share took too long"),
+            None => {}
+        }
+        match db::share_queue::attempt_failed(&state.db, version, now).await {
+            Ok(true) => out.push((version, Ran::Refused("refused".into()))),
+            Ok(false) => {}
+            Err(e) => tracing::error!(%version, "could not note the failed share: {e}"),
         }
     }
     out

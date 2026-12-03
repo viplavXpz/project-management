@@ -202,6 +202,7 @@ async fn who_may_share_table(pool: PgPool) {
         .await;
     let by_cleo = t.version(13, cleo, Some(t.file(cleo).await)).await;
     let by_fay = t.version(14, fay, Some(t.file(fay).await)).await;
+    let mixed = t.version(16, fay, Some(t.file(t.w.artist).await)).await;
     // Made by Lena from a version with Arjun's file: he uploaded nothing to this one.
     let carried = t.version(15, t.w.lead, None).await;
     sqlx::query(
@@ -226,6 +227,16 @@ async fn who_may_share_table(pool: PgPool) {
         ("artist on the project", &ben_s, by_arjun, "none"),
         ("artist not on the project", &cleo_s, by_cleo, "none"),
         ("freelancer, their own", &fay_s, by_fay, "none"),
+        // Made by freelancers only: any full-time artist of the project may (owner ruling).
+        ("artist, a freelancer's", &ben_s, by_fay, "artist"),
+        ("artist elsewhere, a freelancer's", &cleo_s, by_fay, "none"),
+        (
+            "artist, a freelancer's with Arjun's file",
+            &ben_s,
+            mixed,
+            "none",
+        ),
+        ("client, a freelancer's", &t.w.client_s, by_fay, "none"),
         ("viewer", &t.w.viewer_s, by_arjun, "none"),
         ("client", &t.w.client_s, by_arjun, "none"),
     ];
@@ -815,6 +826,27 @@ async fn erasure_covers_the_reason(pool: PgPool) {
         assert!(!reason.contains("arjun@xperie.nz"), "{reason}");
         assert!(reason.contains(left), "{reason}");
     }
+    // Her words in the history are gone too, also when a restore brings them back.
+    let removed = "[Removed at the person's request";
+    let kept =
+        || async { t.w.audit("version.share_requested").await[0]["without_qc_reason"].clone() };
+    assert!(kept().await.as_str().unwrap().starts_with(removed));
+    t.sql(
+        "update app.audit_events set data = jsonb_set(data, '{without_qc_reason}', '\"old words\"') \
+         where target_id = $1 and action = 'version.share_requested'",
+        t.v,
+    )
+    .await;
+    t.sql(
+        "update app.pending_shares set reason = 'old words' where version_id = $1",
+        t.v,
+    )
+    .await;
+    let replayed: i32 = t.one("select app.privacy_reapply()").await;
+    assert_eq!(replayed, 2);
+    assert!(kept().await.as_str().unwrap().starts_with(removed));
+    let reason: String = t.one("select reason from app.pending_shares").await;
+    assert!(reason.starts_with(removed), "{reason}");
     // The time comes: she is gone, so nothing is shared.
     t.fails_with("not_allowed").await;
 }
@@ -837,6 +869,185 @@ async fn the_runner_ends_guest_access_once_a_minute(pool: PgPool) {
     h.clock.set(t0() + Duration::seconds(60));
     api::share_runner::end_guests(&h.state, &last).await;
     assert_eq!(t.one::<String>(&status).await, "removed");
+}
+
+/// What was taken back was shown to the client once: only `version.share` gives it to them again.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_version_taken_back_is_the_leads_to_share_again(pool: PgPool) {
+    let t = s(pool).await;
+    t.pressed(&t.w.artist_s).await;
+    assert_eq!(t.w.h.five_minutes_later().await[0].1, Ran::Shared(2));
+    let uri = t.uri("/unshare");
+    let got = t.call(Method::POST, &uri, &t.w.lead_s, None).await;
+    assert_eq!(got.0, StatusCode::NO_CONTENT, "{}", got.1);
+    assert_eq!(t.press(&t.w.artist_s).await, not_found());
+    let (_, v) = t.call(Method::GET, &t.uri(""), &t.w.artist_s, None).await;
+    assert_eq!(v["may_share"], false);
+
+    // The same at the end: Lena presses, and is an artist when the time comes.
+    t.pressed(&t.w.lead_s).await;
+    t.w.h.studio.assign(t.w.p1, t.w.lead).await.unwrap();
+    let set_role = format!(
+        "update app.studio_memberships set role_id = $1 where user_id = '{}'",
+        t.w.lead
+    );
+    t.sql(&set_role, t.w.h.roles.artist.as_uuid()).await;
+    let ran = t.w.h.five_minutes_later().await;
+    assert_eq!(ran[0].1, Ran::Refused("not_allowed".into()));
+    assert_eq!(t.visibility(t.v).await, "internal");
+
+    t.sql(&set_role, t.w.h.roles.lead.as_uuid()).await;
+    t.pressed(&t.w.lead_s).await;
+    assert_eq!(t.w.h.five_minutes_later().await[0].1, Ran::Shared(2));
+}
+
+/// D12: no role makes a freelancer share, not even one with `version.share`.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_freelancer_never_shares(pool: PgPool) {
+    use domain::capability::Cap;
+    let t = s(pool).await;
+    let h = &t.w.h;
+    let caps = [
+        Cap::ProjectView,
+        Cap::VersionViewInternal,
+        Cap::VersionUpload,
+        Cap::VersionShare,
+    ];
+    let role = h
+        .studio
+        .role(
+            domain::principal::Side::Studio,
+            "Producer",
+            Some(domain::principal::ProjectScope::All),
+            &caps,
+        )
+        .await
+        .unwrap();
+    let pia = h.studio.staff("Pia", "pia@xperie.nz", role).await.unwrap();
+    h.studio.assign(t.w.p1, pia).await.unwrap();
+    let pia_s = h.session_for(pia).await;
+    let own = t.version(9, pia, Some(t.file(pia).await)).await;
+    let uri = t.uri_of(own, "/share");
+    let freelance = "update app.studio_memberships set is_freelancer = true, \
+                     access_ends_on = '2027-12-01' where user_id = $1";
+    let full_time = "update app.studio_memberships set is_freelancer = false, \
+                     access_ends_on = null where user_id = $1";
+    for share_by in ["artist", "lead"] {
+        t.settings(share_by, false).await;
+        // Full-time she may: pressed, and then she is a freelancer.
+        let got = t.call(Method::POST, &uri, &pia_s, None).await;
+        assert_eq!(got.0, StatusCode::OK, "{}", got.1);
+        t.sql(freelance, pia.as_uuid()).await;
+        let undo = t.call(Method::DELETE, &uri, &pia_s, None).await;
+        assert_eq!(undo, not_found(), "{share_by}: undo");
+        let ran = h.five_minutes_later().await;
+        assert_eq!(ran[0].1, Ran::Refused("not_allowed".into()), "{share_by}");
+        for v in [own, t.v] {
+            let uri = t.uri_of(v, "/share");
+            let got = t.call(Method::POST, &uri, &pia_s, None).await;
+            assert_eq!(got, not_found(), "{share_by}");
+            let (_, seen) = t.call(Method::GET, &t.uri_of(v, ""), &pia_s, None).await;
+            assert_eq!(seen["may_share"], false, "{share_by}");
+        }
+        t.sql(full_time, pia.as_uuid()).await;
+    }
+}
+
+/// Make the database fail, in a way that is no refusal, whenever this version is shared.
+async fn break_sharing_of(t: &S, versions: &str) {
+    let sql = format!(
+        "create function app.test_break() returns trigger language plpgsql as $$ begin \
+         if new.visibility = 'shared' and old.visibility = 'internal' and {versions} then \
+         raise exception 'broken' using errcode = 'XX000'; end if; return new; end $$; \
+         grant execute on function app.test_break() to xp_app; \
+         create trigger zz_test_break before update on app.versions \
+         for each row execute function app.test_break();"
+    );
+    sqlx::raw_sql(&sql).execute(&t.w.h.db.admin).await.unwrap();
+}
+
+/// A share that keeps failing is given up 15 minutes after its first attempt, and said.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_share_that_keeps_failing_is_given_up(pool: PgPool) {
+    let t = s(pool).await;
+    break_sharing_of(&t, &format!("new.id = '{}'", t.v)).await;
+    t.pressed(&t.w.artist_s).await;
+    // The API was down for an hour: the 15 minutes count from the first attempt, not the due time.
+    let first = t0() + Duration::hours(1);
+    for minutes in [0, 1, 14] {
+        t.w.h.clock.set(first + Duration::minutes(minutes));
+        assert!(t.run().await.is_empty(), "{minutes}");
+        assert_eq!(t.pending().await, 1, "{minutes}: still tried");
+        assert!(t.w.audit("version.share_failed").await.is_empty());
+    }
+    t.w.h.clock.set(first + Duration::minutes(15));
+    assert_eq!(t.run().await, [Ran::Refused("refused".into())]);
+    assert_eq!(t.pending().await, 0);
+    assert_eq!(t.visibility(t.v).await, "internal");
+    let failed = t.w.audit("version.share_failed").await;
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0]["code"], "refused");
+    assert_eq!(failed[0]["asked_by"], json!(t.w.artist));
+    let told: i64 = t
+        .one("select count(*) from app.notify_outbox where action = 'version.share_failed'")
+        .await;
+    assert_eq!(told, 1);
+    assert!(t.run().await.is_empty());
+}
+
+/// A panic in one piece of work is its own end, not the runner's.
+#[tokio::test]
+async fn a_panic_does_not_end_the_runner() {
+    use api::share_runner::guarded;
+    let broken = guarded("test", async { panic!("broken on purpose") });
+    assert_eq!(broken.await, None::<()>);
+    assert_eq!(guarded("test", async { 7 }).await, Some(7));
+}
+
+/// Fifty shares that fail and are older do not keep a good one waiting.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn stuck_shares_do_not_block_the_others(pool: PgPool) {
+    use domain::planning::MilestoneKind;
+    let t = s(pool).await;
+    break_sharing_of(&t, &format!("new.id <> '{}'", t.v)).await;
+    let studio = &t.w.h.studio;
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+    let file = t.file(t.w.artist).await;
+    for n in 0..50 {
+        let ms = studio
+            .milestone(
+                t.w.p1,
+                10 + n,
+                &format!("M{n}"),
+                MilestoneKind::Review,
+                day,
+                day,
+            )
+            .await
+            .unwrap();
+        let slot = studio.slot(ms, 1, "Hero", t.w.lead).await.unwrap();
+        let v = NewVersion {
+            items: &[(slot, file)],
+            ..NewVersion::internal(ms, 1, t.w.artist)
+        };
+        let v = studio.version(v).await.unwrap();
+        sqlx::query(
+            "insert into app.pending_shares (version_id, studio_id, project_id, milestone_id, \
+             asked_by, asked_at, due_at) select id, studio_id, project_id, milestone_id, $2, $3, $3 \
+             from app.versions where id = $1",
+        )
+        .bind(v)
+        .bind(t.w.artist.as_uuid())
+        .bind(t0() - Duration::hours(1))
+        .execute(&t.w.h.db.admin)
+        .await
+        .unwrap();
+    }
+    t.pressed(&t.w.artist_s).await;
+    t.w.h.clock.set(t0() + Duration::minutes(6));
+    let ran = [t.run().await, t.run().await].concat();
+    assert_eq!(ran, [Ran::Shared(2)]);
+    assert_eq!(t.pending().await, 50);
 }
 
 async fn ready_rows(t: &S) -> usize {
@@ -864,6 +1075,49 @@ async fn the_leads_row_follows_the_settings(pool: PgPool) {
     assert_eq!(ready_rows(&t).await, 0, "its share waits");
     assert_eq!(t.undo(&t.w.lead_s).await.0, StatusCode::NO_CONTENT);
     assert_eq!(ready_rows(&t).await, 1);
+}
+
+/// With the artists sharing, the Lead's home has only what no artist can share.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_leads_row_for_what_no_artist_can_share(pool: PgPool) {
+    let mut t = s(pool).await;
+    let ends = chrono::NaiveDate::from_ymd_opt(2027, 12, 1).unwrap();
+    let roles = &t.w.h.roles;
+    let fay =
+        t.w.h
+            .studio
+            .freelancer("Fay", "fay@free.example", roles.freelancer, ends)
+            .await
+            .unwrap();
+    t.w.h.studio.assign(t.w.p1, fay).await.unwrap();
+    assert_eq!(ready_rows(&t).await, 0, "Arjun uploaded a file: he can");
+
+    t.v = t.version(3, t.w.lead, Some(t.file(t.w.lead).await)).await;
+    assert_eq!(ready_rows(&t).await, 1, "made by the Lead");
+
+    t.v = t.version(4, fay, Some(t.file(fay).await)).await;
+    assert_eq!(ready_rows(&t).await, 0, "a freelancer's: Arjun can");
+    let off = "update app.project_members set status = 'removed' where user_id = $1";
+    t.sql(off, t.w.artist.as_uuid()).await;
+    assert_eq!(ready_rows(&t).await, 1, "no full-time artist is left");
+    // A Lead on the project is not one: the row is for them.
+    t.w.h.studio.assign(t.w.p1, t.w.lead).await.unwrap();
+    assert_eq!(ready_rows(&t).await, 1);
+    let back = "update app.project_members set status = 'active' where user_id = $1";
+    t.sql(back, t.w.artist.as_uuid()).await;
+    assert_eq!(ready_rows(&t).await, 0);
+
+    // Taken back.
+    t.v = t
+        .version(5, t.w.artist, Some(t.file(t.w.artist).await))
+        .await;
+    assert_eq!(ready_rows(&t).await, 0);
+    t.pressed(&t.w.artist_s).await;
+    t.w.h.five_minutes_later().await;
+    let uri = t.uri("/unshare");
+    let got = t.call(Method::POST, &uri, &t.w.lead_s, None).await;
+    assert_eq!(got.0, StatusCode::NO_CONTENT, "{}", got.1);
+    assert_eq!(ready_rows(&t).await, 1, "taken back");
 }
 
 /// A passed request, in the table of migration 0049 as the plan names it.

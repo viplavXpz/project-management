@@ -547,6 +547,8 @@ async fn seed(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     sqlx::query("truncate app.studios, app.otp_send_log, app.otp_challenges, app.invite_throttle_log cascade")
         .execute(&admin)
         .await?;
+    // The next test starts with the configured wait.
+    SHARE_HOLD.store(-1, Ordering::Relaxed);
     let studio_id: Uuid =
         sqlx::query_scalar("insert into app.studios (name) values ('Xperienz') returning id")
             .fetch_one(&admin)

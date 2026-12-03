@@ -296,13 +296,6 @@ async fn a_version_is_ready_to_share_once_its_own_files_are(pool: PgPool) {
     let w = world(pool).await;
     let m = w.milestone(w.w.gamma, "Layout review").await;
     let v = w.version(w.w.gamma, m, 1, "review").await;
-    // With the default the artist shares and the Lead has no row (the team runs itself).
-    assert!(w.needs("version_ready_to_share").await.is_empty());
-    w.sql(
-        "update app.projects set share_by = 'lead' where id = $1",
-        w.w.gamma.as_uuid(),
-    )
-    .await;
     let row = w.needs("version_ready_to_share").await;
     assert_eq!(row.len(), 1);
     assert_eq!(row[0]["version_id"], json!(v));

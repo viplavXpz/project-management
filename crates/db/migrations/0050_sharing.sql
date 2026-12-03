@@ -10,7 +10,11 @@
 --  3. `app.pending_shares`: a share that was pressed and has not reached the client. Only the studio
 --     reads it; nothing the client can read changes before it is carried out.
 --  4. What the runner in the API needs without a user of its own: `due_shares`, `claim_share`,
---     `fail_share`. Who, when and whether is asked again as the person who pressed.
+--     `fail_share`, `share_attempt_failed`. Who, when and whether is asked again as the person who pressed.
+--
+-- TO DO at the merge with 0049 (listed, not done here, to keep out of its functions):
+--   * `app.guest_has_review_work`: a waiting share is open work of the guest who pressed it;
+--   * `app.live_query` and its triggers: a hint for the studio when a share waits or is undone.
 --
 -- No function is redefined. `app.notify_audit_actions` is left alone on purpose (0049 has it):
 -- `version.share_failed` has its own trigger onto the same `app.notify_from_audit`.
@@ -20,14 +24,57 @@ alter table app.projects
     add column qc_required boolean not null default false;
 grant update (share_by, qc_required) on app.projects to xp_app;
 
--- `version.share` on the project; or, while its artists share, someone who may upload versions
--- there, is on the project, is not a freelancer, and made this review version or uploaded a file
--- to it (a file carried over from an earlier version is not one).
+-- D12: whatever their role holds, a freelancer does not share with clients.
+create function app.current_user_is_freelancer() returns boolean
+language sql stable security definer
+set search_path = app, pg_temp
+as $$
+    select exists (select 1 from app.studio_memberships m
+                   where m.user_id = app.current_user_id() and m.is_freelancer)
+$$;
+
+-- Whether `p_user` may share `p_version` as an artist (D11), whatever the project's setting: an
+-- active full-time person on the project whose role uploads versions, for a review version that was
+-- not taken back from the client, that they made or uploaded a file to (a file carried over from an earlier
+-- version is not one), or that only freelancers made and uploaded to: nobody of them may. Runs as
+-- the caller: the Lead's home and the daily summary ask it for other people.
+create function app.artist_may_share(p_version uuid, p_user uuid) returns boolean
+language sql stable
+set search_path = app, pg_temp
+as $$
+    select exists (
+        select 1
+        from app.versions v
+        join app.users u on u.id = p_user and u.studio_id = v.studio_id
+        join app.studio_memberships m on m.user_id = u.id and m.studio_id = u.studio_id
+        join app.role_capabilities rc on rc.role_id = m.role_id and rc.cap_key = 'version.upload'
+        join app.project_members pm on pm.project_id = v.project_id and pm.user_id = u.id
+         and pm.role_id is null and pm.status = 'active'
+        cross join lateral (
+            select array_agg(x.maker) as ids
+            from (select v.created_by as maker
+                  union
+                  select f.uploaded_by from app.version_items vi join app.files f on f.id = vi.file_id
+                  where vi.version_id = v.id and vi.carried_from_version_id is null) x) makers
+        where v.id = p_version and v.kind = 'review' and v.deleted_at is null
+          -- Not one that was taken back. (While the client has it, sharing is `already_shared`.)
+          and not (v.ever_shared and v.visibility = 'internal')
+          and u.side = 'studio' and u.status = 'active' and not m.is_freelancer
+          and (p_user = any(makers.ids)
+               or not exists (select 1 from unnest(makers.ids) as maker(id)
+                              where not exists (select 1 from app.studio_memberships fm
+                                                where fm.user_id = maker.id and fm.is_freelancer))))
+$$;
+
+-- `version.share` on the project, or an artist while the project's artists share. A version that was
+-- taken back from the client goes to them again only with `version.share`.
 create function app.may_share_review(p_version uuid) returns boolean
 language sql stable security definer
 set search_path = app, pg_temp
 as $$
-    select coalesce(app.current_side() = 'studio', false) and exists (
+    select coalesce(app.current_side() = 'studio', false)
+       and not app.current_user_is_freelancer()
+       and exists (
         select 1
         from app.versions v
         join app.projects p on p.id = v.project_id
@@ -37,19 +84,24 @@ as $$
           and v.deleted_at is null
           and (app.current_user_has_project_cap(v.project_id, 'version.share')
                or (p.share_by = 'artist'
-                   and v.kind = 'review'
-                   and app.current_user_has_project_cap(v.project_id, 'version.upload')
-                   and exists (select 1 from app.project_members pm
-                               where pm.project_id = v.project_id and pm.role_id is null
-                                 and pm.user_id = app.current_user_id() and pm.status = 'active')
-                   and exists (select 1 from app.studio_memberships m
-                               where m.user_id = app.current_user_id() and not m.is_freelancer)
-                   and (v.created_by = app.current_user_id()
-                        or exists (select 1 from app.version_items vi
-                                   join app.files f on f.id = vi.file_id
-                                   where vi.version_id = v.id
-                                     and vi.carried_from_version_id is null
-                                     and f.uploaded_by = app.current_user_id())))))
+                   and app.artist_may_share(v.id, app.current_user_id()))))
+$$;
+
+-- Of `p_versions`, those no artist can share: the Lead's home has a row for them also where the
+-- artists share. Somebody who holds `version.share` is not an artist here. Runs as the caller.
+create function app.not_for_artists(p_versions uuid[]) returns setof uuid
+language sql stable
+set search_path = app, pg_temp
+as $$
+    select v.id from app.versions v
+    where v.id = any(p_versions)
+      and not exists (
+          select 1 from app.project_members pm
+          join app.studio_memberships m on m.user_id = pm.user_id
+          where pm.project_id = v.project_id and pm.role_id is null and pm.status = 'active'
+            and not exists (select 1 from app.role_capabilities rc
+                            where rc.role_id = m.role_id and rc.cap_key = 'version.share')
+            and app.artist_may_share(v.id, pm.user_id))
 $$;
 
 create table app.pending_shares (
@@ -64,6 +116,8 @@ create table app.pending_shares (
     discard_drafts boolean not null default false,
     -- Why it goes without QC, when the project wants one.
     reason         text null check (char_length(reason) between 1 and 300),
+    -- The first attempt that ended in an error (not in a refusal): given up 15 minutes later.
+    first_failed_at timestamptz null,
     foreign key (version_id, project_id, studio_id)
         references app.versions (id, project_id, studio_id) on delete restrict,
     foreign key (asked_by, studio_id) references app.users (id, studio_id),
@@ -96,6 +150,7 @@ create policy app_insert on app.pending_shares as permissive for insert to xp_ap
 create policy app_delete on app.pending_shares as permissive for delete to xp_app
     using ((select app.current_side()) = 'studio'
            and project_id in (select app.visible_project_ids())
+           and not (select app.current_user_is_freelancer())
            and (asked_by = (select app.current_user_id())
                 or (select app.current_user_has_project_cap(project_id, 'version.share'))));
 grant select, insert, delete on app.pending_shares to xp_app;
@@ -137,6 +192,7 @@ create trigger version_items_share_pending before insert or update or delete on 
 -- The runner (no user: `app.user_id` is not set)
 ------------------------------------------------------------------------------------------
 
+-- Those that failed before come last: they never keep the others waiting.
 create function app.due_shares(p_at timestamptz) returns setof uuid
 language plpgsql stable security definer
 set search_path = app, pg_temp
@@ -146,7 +202,8 @@ begin
         raise exception 'not_allowed' using errcode = '42501';
     end if;
     return query select s.version_id from app.pending_shares s
-                 where s.due_at <= p_at order by s.due_at, s.version_id limit 50;
+                 where s.due_at <= p_at
+                 order by s.first_failed_at is not null, s.due_at, s.version_id limit 50;
 end
 $$;
 
@@ -199,8 +256,33 @@ begin
             jsonb_build_object('project', s.project_id, 'milestone', s.milestone_id,
                                'asked_by', s.asked_by, 'code', p_code,
                                'before', jsonb_build_object('due_at', s.due_at),
-                               'after', null), p_at);
+                               'after', null),
+            -- After everything else of the project, like every other entry (0039).
+            greatest(p_at, (select max(a.at) from app.audit_events a
+                            where a.studio_id = s.studio_id and a.project_id = s.project_id)));
     return true;
+end
+$$;
+
+-- An attempt ended in an error. 15 minutes after the first one that did, the share is given up and
+-- said like any refusal. True when it was.
+create function app.share_attempt_failed(p_version uuid, p_at timestamptz) returns boolean
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_first timestamptz;
+begin
+    if app.current_user_id() is not null then
+        raise exception 'not_allowed' using errcode = '42501';
+    end if;
+    update app.pending_shares s set first_failed_at = coalesce(s.first_failed_at, p_at)
+    where s.version_id = p_version
+    returning s.first_failed_at into v_first;
+    if not found or p_at < v_first + interval '15 minutes' then
+        return false;
+    end if;
+    return app.fail_share(p_version, 'refused', p_at);
 end
 $$;
 
@@ -212,8 +294,33 @@ create trigger audit_events_notify_share_failed after insert on app.audit_events
 -- Personal data (db::privacy::FORGET_HOOKS): the reason is free text
 ------------------------------------------------------------------------------------------
 
--- Before the anonymisation: what the person wrote goes, and their name and contacts in what others
--- wrote, like the questions about a plan (0045).
+-- What the person wrote goes, here and in the history. On the update of the person itself, so every
+-- replay of the erasures (`app.privacy_reapply` after a restore) does it again.
+create function app.forget_share_reasons() returns trigger
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_removed text := app.privacy_redaction_text(new.erased_at);
+begin
+    update app.pending_shares s set reason = v_removed
+    where s.studio_id = new.studio_id and s.asked_by = new.id
+      and s.reason is distinct from v_removed and s.reason is not null;
+    update app.audit_events a
+    set data = jsonb_set(a.data, '{without_qc_reason}', to_jsonb(v_removed))
+    where a.studio_id = new.studio_id and a.actor_user_id = new.id
+      and a.action = 'version.share_requested'
+      and a.data ->> 'without_qc_reason' is not null
+      and a.data ->> 'without_qc_reason' <> v_removed;
+    return null;
+end
+$$;
+create trigger users_forget_share_reasons after update of erased_at on app.users
+    for each row when (new.erased_at is not null)
+    execute function app.forget_share_reasons();
+
+-- Before the anonymisation: their name and contacts in what others wrote, like the questions about
+-- a plan (0045).
 create function app.share_forget_person(p_user uuid, p_at timestamptz) returns void
 language plpgsql volatile security definer
 set search_path = app, pg_temp
@@ -225,8 +332,6 @@ begin
     if not app.current_user_has_studio_cap('users.manage') then
         raise exception 'privacy erasure needs users.manage' using errcode = '42501';
     end if;
-    update app.pending_shares s set reason = app.privacy_redaction_text(p_at)
-    where s.studio_id = app.current_studio_id() and s.asked_by = p_user and s.reason is not null;
     v_rules := app.privacy_rules(p_user);
     if v_rules.probe is null then
         return;
@@ -240,12 +345,22 @@ begin
 end
 $$;
 
+revoke all on function app.current_user_is_freelancer() from public;
+revoke all on function app.artist_may_share(uuid, uuid) from public;
+revoke all on function app.not_for_artists(uuid[]) from public;
+revoke all on function app.share_attempt_failed(uuid, timestamptz) from public;
+revoke all on function app.forget_share_reasons() from public;
 revoke all on function app.may_share_review(uuid) from public;
 revoke all on function app.guard_share_pending() from public;
 revoke all on function app.due_shares(timestamptz) from public;
 revoke all on function app.claim_share(uuid, timestamptz) from public;
 revoke all on function app.fail_share(uuid, text, timestamptz) from public;
 revoke all on function app.share_forget_person(uuid, timestamptz) from public;
+grant execute on function app.current_user_is_freelancer() to xp_app;
+grant execute on function app.artist_may_share(uuid, uuid) to xp_app, xp_notifier;
+grant execute on function app.not_for_artists(uuid[]) to xp_app, xp_notifier;
+grant execute on function app.forget_share_reasons() to xp_app;
+grant execute on function app.share_attempt_failed(uuid, timestamptz) to xp_app;
 grant execute on function app.may_share_review(uuid) to xp_app;
 grant execute on function app.guard_share_pending() to xp_app, xp_worker;
 grant execute on function app.due_shares(timestamptz) to xp_app;

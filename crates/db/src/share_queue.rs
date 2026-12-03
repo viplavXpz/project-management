@@ -19,6 +19,7 @@ use sqlx::{Connection, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::audit::record;
+use crate::history::after_lock;
 use crate::privacy::ConnFuture;
 use crate::versions::{Outcome, audit_entry, check_share, lock_media_project, share_with};
 
@@ -29,6 +30,26 @@ pub const MAX_REASON_CHARS: usize = 300;
 /// QC branch (migration 0049) is merged; until then nothing has passed, the safe answer.
 pub async fn qc_passed(_conn: &mut PgConnection, _version: VersionId) -> Result<bool, sqlx::Error> {
     Ok(false)
+}
+
+/// Which of `versions` have passed QC, in one statement. Wired together with [`qc_passed`].
+pub async fn qc_passed_many(
+    _conn: &mut PgConnection,
+    _versions: &[Uuid],
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    Ok(vec![])
+}
+
+/// Which of `versions` no artist can share (`app.not_for_artists`): the Lead's home has a row for
+/// them also where the artists share.
+pub async fn not_for_artists(
+    conn: &mut PgConnection,
+    versions: &[Uuid],
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar("select app.not_for_artists($1)")
+        .bind(versions)
+        .fetch_all(conn)
+        .await
 }
 
 /// Who passed QC on `version` as it is now, for the Lead's note. Wired together with [`qc_passed`].
@@ -109,6 +130,7 @@ pub async fn set_sharing(
     if locked.archived {
         return Ok(Outcome::Refused("project_archived"));
     }
+    let now = after_lock(conn, project, now).await?;
     if !["artist", "lead"].contains(&share_by) {
         return Ok(Outcome::Refused("invalid_share_by"));
     }
@@ -180,6 +202,8 @@ pub async fn ask(
     if lock_media_project(conn, project).await?.is_none() || !may_share(conn, version).await? {
         return Ok(Outcome::NotFound);
     }
+    // The wait counts from a time after the lock, like every entry of the history.
+    let now = after_lock(conn, project, now).await?;
     let lead = holds_version_share(conn, project).await?;
     let discard = discard_drafts && lead;
     let milestone = match check_share(conn, project, version, discard, now).await? {
@@ -245,7 +269,7 @@ pub async fn ask(
     Ok(Outcome::Done(due))
 }
 
-/// Undo: for who pressed, and for a holder of `version.share`. `already_shared` when it has reached
+/// Undo: for who pressed, and for a holder of `version.share`, never a freelancer (D12). `already_shared` when it has reached
 /// the client. Once undone (or refused at the end), pressing again is fine: nothing waits.
 pub async fn undo(
     conn: &mut PgConnection,
@@ -255,6 +279,13 @@ pub async fn undo(
     now: DateTime<Utc>,
 ) -> Result<Outcome<()>, sqlx::Error> {
     if lock_media_project(conn, project).await?.is_none() {
+        return Ok(Outcome::NotFound);
+    }
+    let now = after_lock(conn, project, now).await?;
+    let freelancer: bool = sqlx::query_scalar("select app.current_user_is_freelancer()")
+        .fetch_one(&mut *conn)
+        .await?;
+    if freelancer {
         return Ok(Outcome::NotFound);
     }
     let row: Option<(Uuid, bool, Option<Uuid>)> = sqlx::query_as(
@@ -356,6 +387,12 @@ pub async fn carry_out(
     now: DateTime<Utc>,
 ) -> Result<Ran, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    // One share that waits for a lock or hangs ends in an error, and the next one has its turn.
+    sqlx::query(
+        "select set_config('lock_timeout', '5s', true), set_config('statement_timeout', '20s', true)",
+    )
+    .execute(&mut *tx)
+    .await?;
     let claimed: Option<Claimed> = sqlx::query_as(
         "select version_id, project_id, asked_by, discard_drafts, reason \
          from app.claim_share($1, $2)",
@@ -399,6 +436,26 @@ pub async fn carry_out(
         .await?;
     tx.commit().await?;
     Ok(Ran::Refused(code))
+}
+
+/// An attempt ended in an error. True when it was given up: 15 minutes after the first one that did
+/// (`app.share_attempt_failed`), and the sharer is told.
+pub async fn attempt_failed(
+    pool: &PgPool,
+    version: VersionId,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("select set_config('lock_timeout', '5s', true)")
+        .execute(&mut *tx)
+        .await?;
+    let given_up = sqlx::query_scalar("select app.share_attempt_failed($1, $2)")
+        .bind(version.as_uuid())
+        .bind(now)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(given_up)
 }
 
 /// A check, constraint or privilege of the database (not a lost connection, a deadlock or a full
