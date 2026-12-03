@@ -73,7 +73,7 @@ test('pass_one_with_a_reason_then_the_new_holder_sees_who_and_why_and_undo_takes
 	await expect(dialog.getByTestId('pass-on-submit')).toHaveText(`Pass on to ${first(who.name)}`);
 	await dialog.getByLabel('Reason, if you like').fill('Booked on Halden until Friday');
 	await dialog.getByTestId('pass-on-submit').click();
-	await expect(page.getByText(`1 comment passed on to ${first(who.name)}`)).toBeVisible();
+	await expect(page.getByText(`1 comment passed on to ${who.name}`)).toBeVisible();
 	await expect(fixCard(page)).toHaveCount(0);
 
 	const holder = await windowOf(browser, fx.emails[who.name]);

@@ -130,13 +130,16 @@ export function checkingNow(qc: Pick<QcView, 'state' | 'checker_is_me'> | null |
 
 // ---- Words --------------------------------------------------------------------------------
 
+/** The checker's first name; somebody who may not see names reads "a colleague" (the server says "Studio"). */
+export const checkerWord = (name: string) => (name === 'Studio' ? 'a colleague' : first(name));
+
 /** What the toast says after Withdraw. */
 export const WITHDRAWN = 'Withdrawn';
 
 /** Where the check stands, one line. The time is the studio's. */
 export function qcStatus(qc: QcView | null | undefined, today: string = istToday()): { kind: 'dim' | 'warn' | 'ok'; text: string } {
 	if (!qc || qc.state === 'withdrawn' || qc.state === 'reset') return { kind: 'dim', text: 'Not checked yet' };
-	const who = first(qc.checker);
+	const who = checkerWord(qc.checker);
 	if (qc.state === 'asked') {
 		const on = qc.asked_at ? instantDay(qc.asked_at) : '';
 		const since = !on ? '' : ` since ${on === today ? istTime(qc.asked_at) : rowDay(on, today)}`;

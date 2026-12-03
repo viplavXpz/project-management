@@ -14,6 +14,7 @@
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import {
+		draftLine,
 		fixState,
 		fixesHeading,
 		GROUP_KEYS,
@@ -150,7 +151,9 @@
 	const mainGroup = $derived(fixGroups.findIndex(toDo));
 	// Drafts a colleague waits for the person to check (QC), oldest first.
 	const checks = $derived(view.checks ?? []);
-	const total = $derived(groups.reduce((n, g) => n + g.items.length, 0) + fixTotal + checks.length);
+	// Drafts that came back from QC: to change, or to share.
+	const drafts = $derived(view.drafts ?? []);
+	const total = $derived(groups.reduce((n, g) => n + g.items.length, 0) + fixTotal + checks.length + drafts.length);
 
 	async function change(key: GroupKey, item: WorkItemData, status: WorkStatusValue): Promise<boolean> {
 		errors[item.id] = '';
@@ -305,6 +308,24 @@
 	</section>
 {/if}
 
+{#if drafts.length}
+	<section class="block" aria-labelledby="g-drafts" data-testid="work-drafts">
+		<h2 id="g-drafts">Your drafts <span class="count num">{drafts.length}</span></h2>
+		{#each drafts as d, di (d.version_id)}
+			<div class="check" data-testid="work-draft">
+				<div class="gtext">
+					<h3>{d.milestone.name}, Draft {d.draft}</h3>
+					<p>{d.project.name}</p>
+					<p class:warn={d.state === 'needs_work'} class:ok={d.state === 'passed'}>{draftLine(d)}</p>
+				</div>
+				<a class="btn" class:quiet={di > 0 || checks.length > 0 || mainGroup >= 0} href={d.link} data-testid="draft-open">
+					Open<span class="sr-only"> {d.milestone.name}, Draft {d.draft}</span>
+				</a>
+			</div>
+		{/each}
+	</section>
+{/if}
+
 {#if passing}
 	<PassOnDialog
 		bind:open={passOpen}
@@ -403,6 +424,12 @@
 		gap: var(--space-3);
 		padding: var(--space-3) 0;
 		border-top: 1px solid var(--border);
+	}
+	.gtext .warn {
+		color: var(--warning);
+	}
+	.gtext .ok {
+		color: var(--text-strong);
 	}
 	.pass-all {
 		margin-top: var(--space-2);

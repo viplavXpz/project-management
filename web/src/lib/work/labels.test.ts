@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { GROUP_LABEL, STATUS_OPTIONS, clientDateLabel, doneHint, dueLabel, fixPlaceLabel, fixSourceLabel, placeholderLabel, startLabel } from './labels';
+import {
+	 describe, expect, it } from 'vitest';
+import { draftLine, GROUP_LABEL, STATUS_OPTIONS, clientDateLabel, doneHint, dueLabel, fixPlaceLabel, fixSourceLabel, placeholderLabel, startLabel } from './labels';
 
 describe('startLabel', () => {
 	it('says nothing for a planned start before today', () => {
@@ -96,5 +97,15 @@ describe('fixes in My work', () => {
 		expect(inDraftLabel({ number: 3 })).toBe('In Draft 3, with the lead');
 		expect(versionOfLink('/projects/p1/versions/v9?item=i&comment=c')).toBe('v9');
 		expect(nextVersionLabel(null, true)).toBe('Dates not set yet');
+	});
+});
+
+describe('draftLine: what came back from QC', () => {
+	const d = { state: 'needs_work' as const, checker: 'Meera Nair', may_share: true };
+	it('says who said what, and what is next', () => {
+		expect(draftLine(d)).toBe('Needs work, says Meera');
+		expect(draftLine({ ...d, state: 'passed' })).toBe('QC passed by Meera. Ready to share with the client.');
+		expect(draftLine({ ...d, state: 'passed', may_share: false })).toBe('QC passed by Meera. A colleague shares it.');
+		expect(draftLine({ ...d, checker: 'Studio' })).toBe('Needs work, says a colleague');
 	});
 });

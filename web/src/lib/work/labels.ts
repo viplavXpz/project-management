@@ -1,3 +1,4 @@
+import { checkerWord } from '$lib/review/qc-rules';
 import { daysBetween, formatDay, formatDayWithWeekday } from '$lib/schedule/dates';
 
 /** The group headings, in the order the page shows them (Plan 5 D15). */
@@ -118,4 +119,10 @@ export function versionOfLink(link: string): string | null {
 export function nextVersionLabel(due: string | null, placeholder: boolean): string {
 	if (placeholder || !due) return 'Dates not set yet';
 	return `Next version due ${formatDayWithWeekday(due)}`;
+}
+
+/** A draft that came back from QC, one line: what the checker said and what is next. */
+export function draftLine(d: { state: string; checker: string; may_share: boolean }): string {
+	if (d.state === 'needs_work') return `Needs work, says ${checkerWord(d.checker)}`;
+	return `QC passed by ${checkerWord(d.checker)}. ${d.may_share ? 'Ready to share with the client.' : 'A colleague shares it.'}`;
 }

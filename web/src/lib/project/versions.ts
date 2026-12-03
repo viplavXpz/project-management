@@ -203,11 +203,12 @@ export function uploaderNames(names: readonly string[]): string {
 
 /** Why a review version cannot be shared yet (the API's refusals, as sentences), or null. */
 export function shareBlockReason(
-	v: Pick<VersionStudio, 'items' | 'uploading'>,
+	v: Pick<VersionStudio, 'items' | 'uploading' | 'share_blocked'>,
 	ctx: Pick<VersionContext, 'archived' | 'milestoneKind'>
 ): string | null {
 	if (ctx.archived) return 'This project is archived, so nothing can be shared.';
 	if (ctx.milestoneKind === 'internal') return "Versions on an internal milestone can't be shared with the client.";
+	if (v.share_blocked === 'review_approved') return 'The client approved this review. Reopen the review on the project page before sharing another version.';
 	// Whoever sends it, from whichever browser (critique M2; the server refuses it too).
 	if (v.uploading?.length) return `${uploaderNames(v.uploading)} ${v.uploading.length === 1 ? 'is' : 'are'} still sending files to this draft.`.replace(/^./, (c) => c.toUpperCase());
 	if (v.items.length === 0) return 'Add at least one file before sharing.';

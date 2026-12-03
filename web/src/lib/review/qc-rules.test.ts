@@ -174,6 +174,7 @@ describe('qcStatus', () => {
 		expect(qcStatus(view('reset')).text).toBe('Not checked yet');
 		expect(qcStatus(view('asked'), '2026-12-10').text).toBe('With Meera for QC since 10:05');
 		expect(qcStatus(view('asked'), '2026-12-11').text).toBe('With Meera for QC since Thu 10 Dec');
+		expect(qcStatus({ ...view('needs_work'), checker: 'Studio' }).text).toBe('Needs work, says a colleague');
 		expect(qcStatus(view('needs_work', '2026-12-10T06:00:00Z')).text).toBe('Needs work, says Meera');
 		expect(qcStatus(view('passed', '2026-12-10T06:00:00Z')).text).toBe('QC passed by Meera, Thu 10 Dec');
 	});

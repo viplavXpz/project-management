@@ -67,7 +67,7 @@
 			passed,
 			holdSeconds: check?.hold_seconds ?? 0,
 			dueOn: check?.feedback_due_on ?? '',
-			nextNumber: check?.next_client_number ?? null
+			nextNumber: check?.becomes ?? null
 		})
 	);
 	const wantsReason = $derived(needsReason({ required, passed, holdsShare }));

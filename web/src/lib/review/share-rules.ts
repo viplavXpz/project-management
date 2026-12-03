@@ -3,9 +3,8 @@
  * that waits, and the words for how a wait ended. The server decides; this only words it. Pure, tested in Node.
  */
 
-const first = (name: string) => name.trim().split(/\s+/)[0] ?? name;
-
 import { IST_DEADLINE, rowDay } from '$lib/format';
+import { checkerWord } from './qc-rules';
 
 /** A reason is asked of whoever holds `version.share` when the project wants QC and nobody passed it. */
 export function needsReason(i: { required: boolean; passed: boolean; holdsShare: boolean }): boolean {
@@ -23,7 +22,7 @@ export function shareDialogLines(i: {
 	/** The number the client will read, from the server. */
 	nextNumber: number | null;
 }) {
-	const qc = i.passed && i.checker ? `QC passed by ${first(i.checker)}.` : 'Nobody has passed QC on it.';
+	const qc = i.passed && i.checker ? `QC passed by ${checkerWord(i.checker)}.` : 'Nobody has passed QC on it.';
 	const minutes = Math.ceil(i.holdSeconds / 60);
 	return {
 		what: `${i.name} becomes ${i.nextNumber ? `Version ${i.nextNumber}` : 'a version'} for ${i.company}. ${qc}`,

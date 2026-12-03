@@ -155,7 +155,7 @@ test('lead_adds_files_the_draft_is_made_and_shared_once_every_file_arrived', asy
 	await ready.getByTestId('share-button').click();
 	const dialog = page.getByRole('dialog');
 	// The same dialog as in the review room.
-	await expect(dialog).toContainText(/^Share Layout review with .*\?/);
+	await expect(dialog).toContainText(/Layout review, Draft \d+ becomes Version \d+ for /);
 	await expect(dialog).toContainText('They will see Hero 16:9, Cutdown 9:16.');
 	await expect(dialog).not.toContainText('hero_by_arjun');
 	// P-6: it says how the client is told.
