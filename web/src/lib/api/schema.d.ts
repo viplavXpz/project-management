@@ -4629,11 +4629,11 @@ export interface components {
             files: number;
         };
         MediaSettingsBody: {
-            /** @description Also make a 2160p proxy of 4K sources (applies to files processed from now on). */
+            /** @description Kept for old callers. No effect since the small-server plan: one 1080p copy is made. */
             proxy_4k: boolean;
         };
         MediaSettingsView: {
-            /** @description Whether 4K sources also get a 2160p proxy. */
+            /** @description Kept for old callers. No effect since the small-server plan: one 1080p copy is made. */
             proxy_4k: boolean;
             /** @description The viewer watermark for this project's review media (versions may switch it off). */
             watermark_enabled: boolean;

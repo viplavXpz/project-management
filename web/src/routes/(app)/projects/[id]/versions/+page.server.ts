@@ -6,7 +6,6 @@ import type { PageServerLoad } from './$types';
 
 interface MediaSettings {
 	watermark_enabled: boolean;
-	proxy_4k: boolean;
 }
 
 /**

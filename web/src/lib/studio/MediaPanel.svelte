@@ -1,15 +1,14 @@
-<!-- Watermark and 4K previews of the project, set rarely: in the side panel behind "...". -->
+<!-- Watermark of the project, set rarely: in the side panel behind "...". -->
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, NETWORK_ERROR, useMutator } from '$lib/ui/mutate.svelte';
 
-	let { projectId, can, archived }: { projectId: string; can: string[]; archived: boolean } = $props();
+	let { projectId, can }: { projectId: string; can: string[] } = $props();
 
 	interface MediaSettings {
 		watermark_enabled: boolean;
-		proxy_4k: boolean;
 	}
 
 	const mutator = useMutator();
@@ -49,24 +48,6 @@
 				Watermark on review media
 				<small data-testid="watermark-help">Artists and clients see the same watermark, each with their own name, email and the time. Versions can switch it off one by one.</small>
 			</span>
-		</label>
-	{/if}
-	{#if can.includes('project.edit')}
-		<label>
-			<input
-				type="checkbox"
-				checked={settings.proxy_4k}
-				disabled={archived}
-				data-testid="project-4k"
-				onchange={(e) =>
-					set(
-						e.currentTarget,
-						'media-settings',
-						{ proxy_4k: e.currentTarget.checked },
-						e.currentTarget.checked ? '4K previews on for files processed from now on.' : '4K previews off for files processed from now on.'
-					)}
-			/>
-			<span>4K previews<small>For files processed from now on.</small></span>
 		</label>
 	{/if}
 {:else if !message}

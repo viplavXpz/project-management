@@ -85,7 +85,7 @@ pub struct FileForJob {
     pub exr_view: Option<String>,
     /// From an earlier probe (re-process), for the tool timeouts.
     pub duration_ms: Option<u64>,
-    /// The project's `proxy_4k` setting.
+    /// The project's `proxy_4k` setting. Not used since the small-server plan (one 1080p copy).
     pub proxy_4k: bool,
 }
 

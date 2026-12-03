@@ -623,7 +623,7 @@ pub async fn process(
     dir: &Path,
     cancel: &CancellationToken,
 ) -> Result<Outcome, PipelineError> {
-    let limit = tool_timeout(JobKind::ProcessModel, SourceFormat::Glb, 0, None, 0);
+    let limit = tool_timeout(JobKind::ProcessModel, SourceFormat::Glb, 0, None);
     let deadline = Deadline(Instant::now() + limit);
     let bytes = file_size(src).await?;
     if bytes > MAX_MODEL_BYTES {

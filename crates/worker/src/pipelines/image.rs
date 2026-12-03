@@ -706,7 +706,6 @@ pub async fn run(ctx: &JobCtx<'_>) -> Result<Outcome, PipelineError> {
         ctx.file.source_format,
         ctx.file.size_bytes,
         None,
-        0,
     );
     process(
         &ctx.dir.source(),

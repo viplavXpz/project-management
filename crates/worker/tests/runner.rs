@@ -37,6 +37,8 @@ enum Behaviour {
     FailTransient(&'static str, &'static str),
     /// Records whether the original was stored in scratch, then succeeds with no renditions.
     CheckSource(Arc<std::sync::Mutex<Option<bool>>>),
+    /// Works for this long (real time), then produces like `Produce`.
+    Slow(StdDuration),
 }
 
 struct StubProcessor(Behaviour);
@@ -45,7 +47,10 @@ struct StubProcessor(Behaviour);
 impl Processor for StubProcessor {
     async fn process(&self, ctx: &JobCtx<'_>) -> Result<Outcome, PipelineError> {
         match &self.0 {
-            Behaviour::Produce => {
+            Behaviour::Produce | Behaviour::Slow(_) => {
+                if let Behaviour::Slow(d) = &self.0 {
+                    tokio::time::sleep(*d).await;
+                }
                 let proxy = ctx.dir.path().join("proxy.mp4");
                 let poster = ctx.dir.path().join("poster.jpg");
                 tokio::fs::write(&proxy, b"proxy bytes").await.unwrap();
@@ -590,6 +595,48 @@ async fn sigterm_releases_lease(pool: PgPool) {
     assert!(!j.leased);
     // A stopping runner claims nothing more.
     assert!(runner.run_once().await.unwrap().is_none());
+}
+
+/// Small-server S1: media jobs may now run for an hour. The lease is renewed by a heartbeat task,
+/// not by the job, so a job that outlasts its lease many times over is never reaped (here: a
+/// 2 s lease, renewed every 0.4 s, and a 7 s job, with the reaper sweeping all the while).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_job_that_outlasts_its_lease_keeps_it(pool: PgPool) {
+    let w = world(pool).await;
+    let (file, job) = w.uploaded(VIDEO_HEAD, None).await;
+    let mut opts = RunnerOptions::for_pool(Pool::Video, "test-worker");
+    opts.lease = StdDuration::from_secs(2);
+    opts.heartbeat_every = StdDuration::from_millis(400);
+    let scratch = Scratch::new(&w.scratch_root.path().join("video"), None).unwrap();
+    let store: Arc<dyn ObjectStore> = w.store.clone();
+    let runner = Arc::new(Runner::new(
+        w.worker.clone(),
+        store,
+        Arc::new(scratch),
+        Arc::new(domain::clock::SystemClock),
+        Arc::new(StubProcessor(Behaviour::Slow(StdDuration::from_secs(7)))),
+        opts,
+        CancellationToken::new(),
+    ));
+    let task = tokio::spawn({
+        let runner = runner.clone();
+        async move { runner.run_once().await }
+    });
+    let mut reaped = 0;
+    for _ in 0..16 {
+        tokio::time::sleep(StdDuration::from_millis(500)).await;
+        reaped += jobs::reap_expired(&w.worker, Utc::now()).await.unwrap();
+    }
+    assert_eq!(reaped, 0, "the lease was renewed all the way through");
+    let report = tokio::time::timeout(StdDuration::from_secs(30), task)
+        .await
+        .expect("the job finishes")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(report, Some(Report::Committed)), "{report:?}");
+    assert_eq!(w.file(file).await.0, "ready");
+    let j = w.job(job).await;
+    assert_eq!((j.status.as_str(), j.attempts), ("succeeded", 0));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
