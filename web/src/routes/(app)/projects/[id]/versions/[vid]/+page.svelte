@@ -14,7 +14,7 @@
 -->
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { flagSentences } from '$lib/admin/errors';
 	import { api, sendJson } from '$lib/api/client';
@@ -936,6 +936,12 @@
 
 	const qc = $derived(sv?.qc ?? null);
 	const qcMine = $derived(!!qc?.checker_is_me);
+	// The checker's request can end under them (taken back, files changed): the page asks again now and then.
+	$effect(() => {
+		if (!qcMine || qc?.state !== 'asked') return;
+		const id = setInterval(() => void invalidate('app:versions').catch(() => {}), 15_000);
+		return () => clearInterval(id);
+	});
 	/** Words wait in the checker's box: the box stays after the request ended, with a line saying why. */
 	let qcHolding = $state(false);
 	const checking = $derived(qcMine && !!qc && (qc.state === 'asked' || qcHolding));

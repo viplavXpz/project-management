@@ -80,6 +80,8 @@ export function draftButtons(i: DraftInput): DraftButtons {
 		case 'needs_work':
 			if (i.mayUpload) main = { key: 'upload', label: 'Upload new files' };
 			else note = 'Only the artists on this draft can upload new files.';
+			// New files do not end a "needs work" (only a pending or passed check ends): ask again when they are in.
+			others.push({ key: 'ask', label: 'Send for QC again' });
 			if (share) others.push(share);
 			break;
 		case 'passed':

@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
 
@@ -87,24 +88,25 @@ const visibility = async (page: Page) =>
 test('share_after_qc_says_who_passed_waits_and_undo_leaves_the_client_with_nothing', async ({ page, browser }) => {
 	await openRoom(page);
 	const who = await passed(page, browser);
-	await expect(page.getByText(`QC passed by ${first(who.name)}, ${today()}`)).toBeVisible();
+	await expect(page.getByTestId('review-actions').getByText(`QC passed by ${first(who.name)}, ${today()}`)).toBeVisible();
 	// One main button: Share with client.
-	await expect(page.locator('[data-testid="review-actions"] .btn:not(.quiet)')).toHaveCount(1);
+	await expect(page.locator('[data-testid="review-actions"] .btn:not(.quiet):not(.icon)')).toHaveCount(1);
 	await page.getByTestId('share').click();
 	const dialog = page.getByRole('dialog', { name: /^Share .* with .*\?$/ });
 	await expect(dialog.getByTestId('share-what')).toContainText(`QC passed by ${first(who.name)}.`);
+	await expect(dialog.getByTestId('share-deadline')).toContainText(/ has until \w{3} \d{1,2} \w{3} to answer\./);
 	await expect(dialog.getByTestId('share-wait')).toContainText('The message goes out in 5 minutes. Until then you can undo this');
 	await expect(dialog.getByTestId('share-reason')).toHaveCount(0);
 	await dialog.getByTestId('share-confirm').click();
-	await expect(page.getByText(/Shared\. The message goes out in/)).toBeVisible();
-	await expect(page.getByTestId('review-actions')).toContainText(/goes out in [45] minutes/);
+	await expect(page.getByText(/Going to .* in [45] minutes\. You can undo until then\./).first()).toBeVisible();
+	await expect(page.getByTestId('review-actions')).toContainText(/Going to .* in [45] minutes/);
 	expect(await visibility(page)).toBe('internal');
 
 	// The countdown comes from the server's time: it is still there after a reload.
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(page.getByTestId('review-actions')).toContainText(/goes out in [45] minutes/);
-	await expect(page.locator('[data-testid="review-actions"] .btn:not(.quiet)')).toHaveCount(0);
+	await expect(page.getByTestId('review-actions')).toContainText(/Going to .* in [45] minutes/);
+	await expect(page.locator('[data-testid="review-actions"] .btn:not(.quiet):not(.icon)')).toHaveCount(0);
 
 	await page.getByTestId('undo-share').click();
 	await expect(page.getByText('Not shared. The client saw nothing.')).toBeVisible();
@@ -117,10 +119,10 @@ test('after_the_time_it_is_shared_and_undo_is_refused_in_words', async ({ page, 
 	await passed(page, browser);
 	await page.getByTestId('share').click();
 	await page.getByTestId('share-confirm').click();
-	await expect(page.getByTestId('review-actions')).toContainText(/goes out in/);
+	await expect(page.getByTestId('review-actions')).toContainText(/Going to /);
 	// Another window undoes nothing: the time is over.
 	expect((await page.request.post(`${API}/api/test/run-shares`)).ok()).toBeTruthy();
-	await expect(page.getByTestId('review-actions')).toContainText('It went to the client.', { timeout: 30_000 });
+	await expect(page.getByText('It went to the client.')).toBeVisible({ timeout: 30_000 });
 	expect(await visibility(page)).toBe('shared');
 	const late = await page.request.delete(`/api/projects/${fx.project}/versions/${draft}/share`);
 	expect(late.status()).toBe(422);
@@ -130,11 +132,11 @@ test('where_qc_is_required_an_artist_cannot_share_and_the_lead_shares_without_it
 	await setSharing(page, 'artist', true);
 	await openRoom(page);
 	await expect(page.getByTestId('share')).toHaveCount(0);
-	await expect(page.getByText('This project needs QC before sharing.')).toBeVisible();
+	await expect(page.getByTestId('review-actions').getByText('This project needs QC before sharing.')).toBeVisible();
 
 	await signInAs(page, LEAD);
 	await openRoom(page);
-	await expect(page.locator('[data-testid="review-actions"] .btn:not(.quiet)')).toHaveCount(1);
+	await expect(page.locator('[data-testid="review-actions"] .btn:not(.quiet):not(.icon)')).toHaveCount(1);
 	await page.getByTestId('share-without-qc').click();
 	const dialog = page.getByRole('dialog', { name: /^Share .* with .*\?$/ });
 	await expect(dialog.getByTestId('share-what')).toContainText('Nobody has passed QC on it.');
@@ -142,7 +144,7 @@ test('where_qc_is_required_an_artist_cannot_share_and_the_lead_shares_without_it
 	await expect(dialog.getByText('Write a short reason.')).toBeVisible();
 	await dialog.getByTestId('share-reason').fill('The client call is at noon');
 	await dialog.getByTestId('share-confirm').click();
-	await expect(page.getByText(/Shared\. The message goes out in/)).toBeVisible();
+	await expect(page.getByText(/Going to .* in [45] minutes\. You can undo until then\./).first()).toBeVisible();
 	await page.getByTestId('undo-share').click();
 	await expect(page.getByText('Not shared. The client saw nothing.')).toBeVisible();
 });
@@ -164,7 +166,9 @@ test('needs_work_offers_share_anyway_where_qc_is_optional', async ({ page, brows
 	await check.ctx.close();
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
-	await page.getByTestId('share').click();
+	// Quiet buttons beyond the first are in the bar's menu.
+	await page.getByRole('button', { name: 'More for Review' }).click();
+	await page.getByRole('menuitem', { name: 'Share anyway' }).click();
 	await expect(page.getByTestId('share-confirm')).toHaveText('Share anyway');
 });
 
@@ -174,6 +178,7 @@ test('both_settings_are_chosen_in_the_project_menu_and_kept', async ({ page }) =
 	await page.locator('html[data-hydrated]').waitFor();
 	await page.getByRole('button', { name: /^More/ }).first().click();
 	await page.getByRole('menuitem', { name: 'Sharing and QC' }).click();
+	await expect(page.getByTestId('sharing-settings')).toBeVisible();
 	await page.getByTestId('share-by-lead').check();
 	await expect(page.getByText('Saved')).toBeVisible();
 	await page.getByTestId('qc-needed').check();
@@ -185,4 +190,61 @@ test('both_settings_are_chosen_in_the_project_menu_and_kept', async ({ page }) =
 	await signInAs(page, fx.artist_email);
 	await openRoom(page);
 	await expect(page.getByTestId('share')).toHaveCount(0);
+});
+
+test('a_double_press_shares_once_and_a_refusal_keeps_the_reason', async ({ page }) => {
+	await setSharing(page, 'artist', true);
+	await signInAs(page, LEAD);
+	await openRoom(page);
+	await page.getByTestId('share-without-qc').click();
+	const dialog = page.getByRole('dialog', { name: /^Share .* with .*\?$/ });
+	await dialog.getByTestId('share-reason').fill('The client call is at noon');
+	// Somebody else shares it first: the press is refused, the words stay.
+	const other = await page.request.post(`/api/projects/${fx.project}/versions/${draft}/share`, { data: { reason: 'Same minute' } });
+	expect(other.status()).toBe(200);
+	await dialog.getByTestId('share-confirm').click();
+	await expect(dialog).toBeVisible();
+	await expect(dialog.getByTestId('share-reason')).toHaveValue('The client call is at noon');
+	await expect(dialog.getByRole('alert').or(dialog.locator('[data-testid="form-message"]'))).toBeVisible();
+	await page.keyboard.press('Escape');
+	// Two quick presses make one share.
+	await page.getByTestId('undo-share').click();
+	await expect(page.getByText('Not shared. The client saw nothing.')).toBeVisible();
+	await page.getByTestId('share-without-qc').click();
+	await dialog.getByTestId('share-reason').fill('Twice');
+	await dialog.getByTestId('share-confirm').dblclick();
+	await expect(page.getByTestId('undo-share')).toBeVisible();
+	const pending = ((await (await page.request.get(`/api/projects/${fx.project}/versions/${draft}`)).json()) as { share_pending?: object }).share_pending;
+	expect(pending).toBeTruthy();
+});
+
+test('the_dialog_the_waiting_state_and_the_settings_hold_at_390_and_1440_and_pass_axe', async ({ page, browser }) => {
+	await openRoom(page);
+	await passed(page, browser);
+	for (const size of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+		await page.setViewportSize(size);
+		await page.reload();
+		await page.locator('html[data-hydrated]').waitFor();
+		await page.getByTestId('share').click();
+		const dialog = page.getByRole('dialog', { name: /^Share .* with .*\?$/ });
+		await expect(dialog.getByTestId('share-deadline')).toBeVisible();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+		expect((await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations).toEqual([]);
+		await page.screenshot({ path: `test-results/shots/dialog-${size.width}.png` });
+		await dialog.getByTestId('share-confirm').click();
+		await expect(page.getByTestId('undo-share')).toBeVisible();
+		await page.screenshot({ path: `test-results/shots/waiting-${size.width}.png` });
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+		expect((await new AxeBuilder({ page }).include('[data-testid="review-actions"]').analyze()).violations).toEqual([]);
+		await page.getByTestId('undo-share').click();
+		await expect(page.getByText('Not shared. The client saw nothing.')).toBeVisible();
+	}
+	await signInAs(page, LEAD);
+	await page.goto(`/projects/${fx.project}?open=sharing`);
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByTestId('sharing-settings')).toBeVisible();
+	expect((await new AxeBuilder({ page }).include('[data-testid="sharing-settings"]').analyze()).violations).toEqual([]);
+	await page.screenshot({ path: 'test-results/shots/settings-1440.png' });
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.screenshot({ path: 'test-results/shots/settings-390.png' });
 });

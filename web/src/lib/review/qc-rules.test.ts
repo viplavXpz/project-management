@@ -68,8 +68,8 @@ describe('draftButtons: the table of states (the mockup)', () => {
 		expect(labels({ qc: 'asked', qcRequired: true }).others).toEqual(['Withdraw']);
 	});
 	it('needs work: new files are main, Share anyway is quiet and only where QC is optional', () => {
-		expect(labels({ qc: 'needs_work' })).toMatchObject({ main: 'Upload new files', others: ['Share anyway'] });
-		expect(labels({ qc: 'needs_work', qcRequired: true })).toMatchObject({ main: 'Upload new files', others: [] });
+		expect(labels({ qc: 'needs_work' })).toMatchObject({ main: 'Upload new files', others: ['Send for QC again', 'Share anyway'] });
+		expect(labels({ qc: 'needs_work', qcRequired: true })).toMatchObject({ main: 'Upload new files', others: ['Send for QC again'] });
 		expect(labels({ qc: 'needs_work', mayUpload: false }).main).toBeUndefined();
 	});
 	it('passed: Share is main for whoever shares, a note for the others', () => {

@@ -34,7 +34,9 @@ export function shareClock() {
 	});
 	return {
 		get now() {
-			return t + off;
+			// `t` only makes readers look again every ten seconds; the time itself is read fresh.
+			void t;
+			return Date.now() + off;
 		}
 	};
 }
