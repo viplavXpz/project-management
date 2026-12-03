@@ -11906,6 +11906,37 @@
           }
         }
       },
+      "CommentAssignee": {
+        "type": "object",
+        "description": "Who has a comment, as studio users read it (the name as in `ActorRef`).",
+        "required": [
+          "name",
+          "handed_over"
+        ],
+        "properties": {
+          "handed_over": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HandedOver",
+                "description": "Only for the assignee and for who holds `comment.assign`; `null` for everyone else, and\nwhen a Lead assigned it or it assigned itself."
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "CommentAuthor": {
         "allOf": [
           {
@@ -12202,7 +12233,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/ActorRef"
+                "$ref": "#/components/schemas/CommentAssignee"
               }
             ]
           },
@@ -14663,6 +14694,25 @@
           }
         },
         "additionalProperties": false
+      },
+      "HandedOver": {
+        "type": "object",
+        "description": "Passed on by a colleague to who has the comment now. Never in a client's answer.",
+        "required": [
+          "from_name"
+        ],
+        "properties": {
+          "from_name": {
+            "type": "string",
+            "description": "\"Studio\" for who may not see names."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "Health": {
         "type": "string",
@@ -23203,6 +23253,7 @@
           "milestone_name",
           "status",
           "done",
+          "handed_over",
           "disputed_by",
           "no_text",
           "body",
@@ -23244,6 +23295,17 @@
             ],
             "format": "int64",
             "minimum": 0
+          },
+          "handed_over": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HandedOver",
+                "description": "Passed on by a colleague; `null` when a Lead gave it or it came by itself."
+              }
+            ]
           },
           "has_snapshot": {
             "type": "boolean",

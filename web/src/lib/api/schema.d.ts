@@ -3451,6 +3451,13 @@ export interface components {
             /** Format: uuid */
             user_id: string;
         };
+        /** @description Who has a comment, as studio users read it (the name as in `ActorRef`). */
+        CommentAssignee: {
+            handed_over: null | components["schemas"]["HandedOver"];
+            name: string;
+            /** Format: uuid */
+            user_id?: string | null;
+        };
         /** @description Who wrote a comment, as the studio reads it. */
         CommentAuthor: components["schemas"]["ActorRef"] & {
             /** @description `client` or `studio`. */
@@ -3542,7 +3549,7 @@ export interface components {
             /** Format: uuid */
             addressed_in?: string | null;
             anchor: components["schemas"]["AnchorView"];
-            assignee?: null | components["schemas"]["ActorRef"];
+            assignee?: null | components["schemas"]["CommentAssignee"];
             author: components["schemas"]["CommentAuthor"];
             body: string;
             created_at: string;
@@ -4350,6 +4357,12 @@ export interface components {
             reason?: string | null;
             /** Format: uuid */
             to: string;
+        };
+        /** @description Passed on by a colleague to who has the comment now. Never in a client's answer. */
+        HandedOver: {
+            /** @description "Studio" for who may not see names. */
+            from_name: string;
+            reason?: string | null;
         };
         /** @enum {string} */
         Health: "on_track" | "at_risk" | "late";
@@ -7179,6 +7192,7 @@ export interface components {
             due: string;
             /** Format: int64 */
             frame?: number | null;
+            handed_over: null | components["schemas"]["HandedOver"];
             /** @description A snapshot exists: `GET /api/projects/{project}/comments/{id}/snapshot` serves it. */
             has_snapshot: boolean;
             in_draft?: null | components["schemas"]["WorkFixDraft"];
