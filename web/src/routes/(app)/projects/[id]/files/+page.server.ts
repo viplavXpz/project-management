@@ -38,7 +38,8 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 			brief: brief!.files,
 			can: {
 				upload: caps.has('final.upload'),
-				release: caps.has('version.share'),
+				// A freelancer never releases to the client, whatever their role holds (the API refuses).
+				release: caps.has('version.share') && !me.access_ends_on,
 				// Plan 4 D23: the release dialog records the client's approval of the final review.
 				record: caps.has('client_decision.record'),
 				people: caps.has('client.invite'),
