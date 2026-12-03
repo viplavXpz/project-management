@@ -87,17 +87,17 @@ create policy app_insert on app.pending_shares as permissive for insert to xp_ap
         (select app.current_side()) = 'studio'
         and project_id in (select app.visible_project_ids())
         and asked_by = (select app.current_user_id())
-        and app.may_share_review(version_id)
+        and (select app.may_share_review(version_id))
         and exists (select 1 from app.versions v
                     where v.id = version_id and v.kind = 'review'
                       and v.milestone_id = pending_shares.milestone_id)
         and ((not discard_drafts and reason is null)
-             or app.current_user_has_project_cap(project_id, 'version.share')));
+             or (select app.current_user_has_project_cap(project_id, 'version.share'))));
 create policy app_delete on app.pending_shares as permissive for delete to xp_app
     using ((select app.current_side()) = 'studio'
            and project_id in (select app.visible_project_ids())
            and (asked_by = (select app.current_user_id())
-                or app.current_user_has_project_cap(project_id, 'version.share')));
+                or (select app.current_user_has_project_cap(project_id, 'version.share'))));
 grant select, insert, delete on app.pending_shares to xp_app;
 grant select on app.pending_shares to xp_notifier;
 

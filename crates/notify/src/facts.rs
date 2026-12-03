@@ -756,8 +756,7 @@ pub async fn load(
             };
             let leads = Who::StudioHolders(Cap::VersionShare);
             let holders =
-                recipients::resolve(conn, row.studio, project, &[leads], &[], row.at)
-                    .await?;
+                recipients::resolve(conn, row.studio, project, &[leads], &[], row.at).await?;
             if holders.contains(&by) {
                 return Ok(None);
             }
@@ -816,8 +815,7 @@ pub async fn load(
             };
             let sharer = Who::User(UserId(by));
             let reached =
-                recipients::resolve(conn, row.studio, project, &[sharer], &[], row.at)
-                    .await?;
+                recipients::resolve(conn, row.studio, project, &[sharer], &[], row.at).await?;
             let told_lead = reached.is_empty();
             Some(base(
                 EventFacts::ShareFailed {

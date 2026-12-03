@@ -349,6 +349,21 @@ async fn seed_media(w: &World, milestone: domain::ids::MilestoneId) {
     })
     .await
     .unwrap();
+    // 0050: a share that waits.
+    let waiting = NewVersion::internal(milestone, 2, w.admin);
+    let waiting = w.s.version(waiting).await.unwrap();
+    sqlx::query(
+        "insert into app.pending_shares (version_id, studio_id, project_id, milestone_id,          asked_by, asked_at, due_at) values ($1, $2, $3, $4, $5, $6, $6)",
+    )
+    .bind(waiting)
+    .bind(w.s.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(milestone.as_uuid())
+    .bind(w.admin.as_uuid())
+    .bind(t0())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
     w.s.rendition(file, "video_720").await.unwrap();
     let uploading =
         w.s.file(NewFile {
