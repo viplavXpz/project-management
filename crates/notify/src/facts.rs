@@ -7,11 +7,14 @@
 //! The scanners' events (`Reminder`, `DoubleBooked`, `Digest`) are S4's and the WhatsApp reply
 //! is S3's (done): until their arms exist they announce nothing ([`load`] returns `None`).
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use domain::capability::Cap;
 use domain::ids::{HistoryEntryId, MilestoneId, ProjectId, UserId};
 use domain::notify::catalogue::EventKey;
-use domain::notify::wording::{EventFacts, ProjectLabel, RECORDABLE_KINDS, decision_phrase};
+use domain::notify::undo;
+use domain::notify::wording::{
+    EventFacts, ProjectLabel, QcEnd, RECORDABLE_KINDS, decision_phrase, passed_on,
+};
 use domain::on_behalf::Channel as Via;
 use domain::principal::Side;
 use domain::review::ReviewState;
@@ -82,6 +85,7 @@ pub async fn resolve_project(
         "delay_flag" => "client_delay_flags",
         "approval_request" => "approval_requests",
         "plan_snapshot" => "plan_snapshots",
+        "qc_request" => "qc_requests",
         "project" => return Ok(Some(ProjectId(id))),
         _ => return Ok(None),
     };
@@ -270,7 +274,7 @@ fn comment_item(comment: Uuid, item: &str) -> Value {
 }
 
 /// The comments an outbox row names (`data.comments`).
-fn comments_of(row: &OutboxRow) -> Vec<Uuid> {
+pub(crate) fn comments_of(row: &OutboxRow) -> Vec<Uuid> {
     let named = row.data.get("comments").and_then(Value::as_array);
     named
         .into_iter()
@@ -319,6 +323,55 @@ async fn all_with(conn: &mut PgConnection, row: &OutboxRow) -> Result<Vec<String
     }
     names.dedup();
     Ok(names)
+}
+
+/// A QC request as its messages name it.
+struct QcInfo {
+    version: Uuid,
+    /// "Film, Draft 2".
+    draft: String,
+    state: String,
+    asked_by: (UserId, String),
+    checker: (UserId, String),
+    look_at: Option<String>,
+    asked_at: DateTime<Utc>,
+}
+
+async fn qc_info(conn: &mut PgConnection, request: Uuid) -> Result<Option<QcInfo>, sqlx::Error> {
+    type R = (
+        Uuid,
+        String,
+        i32,
+        String,
+        Uuid,
+        String,
+        Uuid,
+        String,
+        Option<String>,
+        DateTime<Utc>,
+    );
+    let r: Option<R> = sqlx::query_as(
+        "select v.id, m.name, v.number, q.state, a.id, a.display_name, c.id, c.display_name, \
+                q.look_at, q.asked_at \
+         from app.qc_requests q join app.versions v on v.id = q.version_id \
+         join app.milestones m on m.id = v.milestone_id \
+         join app.users a on a.id = q.asked_by join app.users c on c.id = q.checker_id \
+         where q.id = $1",
+    )
+    .bind(request)
+    .fetch_optional(conn)
+    .await?;
+    Ok(r.map(
+        |(version, milestone, number, state, a, a_name, c, c_name, look_at, asked_at)| QcInfo {
+            version,
+            draft: format!("{milestone}, Draft {number}"),
+            state,
+            asked_by: (UserId(a), a_name),
+            checker: (UserId(c), c_name),
+            look_at,
+            asked_at,
+        },
+    ))
 }
 
 /// The facts, recipients and target of `event` for `row` (about `project`), or `None` when
@@ -533,6 +586,7 @@ pub async fn load(
                         project: label,
                         item,
                         span: None,
+                        notes: vec![],
                     },
                     vec![Who::User(UserId(assignee))],
                     links::my_work_item(comment),
@@ -573,9 +627,62 @@ pub async fn load(
                         project: label,
                         item: change_on(*number, milestone),
                         span: None,
+                        notes: vec![],
                     },
                     vec![Who::User(UserId(assignee))],
                     target,
+                )
+            })
+        }
+        // Comments passed on: one message for all that stand, with the reason.
+        EventKey::AssignedToYou if row.action == "comments.handed_over" => {
+            let (Some(label), Some(to), Some(by)) =
+                (label, uuid_at(&row.data, &["after", "assignee"]), row.actor)
+            else {
+                return Ok(None);
+            };
+            let mine: Vec<(Uuid, Option<i32>, String)> = sqlx::query_as(
+                "select c.id, c.number, m.name from app.comments c \
+                 join app.milestones m on m.id = c.milestone_id \
+                 join app.comment_assignments a on a.comment_id = c.id and a.assignee_id = $2 \
+                 where c.id = any($1) order by c.number, c.id",
+            )
+            .bind(crate::outbox::standing_comments(conn, row).await?)
+            .bind(to)
+            .fetch_all(&mut *conn)
+            .await?;
+            let Some((first, number, milestone)) = mine.first() else {
+                return Ok(None);
+            };
+            let by: String = sqlx::query_scalar("select display_name from app.users where id = $1")
+                .bind(by.as_uuid())
+                .fetch_one(&mut *conn)
+                .await?;
+            let note = passed_on(&by, str_at(&row.data, &["reason"]).as_deref());
+            Some(Loaded {
+                batch_items: mine
+                    .iter()
+                    .map(|(id, n, m)| {
+                        let mut item = comment_item(*id, &change_on(*n, m));
+                        // The audit entry's id: an erasure finds the reason by it.
+                        item["hand_over"] = json!(row.source_id);
+                        item["note"] = json!(note);
+                        item
+                    })
+                    .collect(),
+                ..base(
+                    EventFacts::AssignedToYou {
+                        project: label,
+                        item: change_on(*number, milestone),
+                        span: None,
+                        notes: vec![note],
+                    },
+                    vec![Who::User(UserId(to))],
+                    if mine.len() == 1 {
+                        links::my_work_item(*first)
+                    } else {
+                        "/my-work".into()
+                    },
                 )
             })
         }
@@ -644,6 +751,7 @@ pub async fn load(
                     project: label,
                     item: name,
                     span: Some((start, end)),
+                    notes: vec![],
                 }
             } else {
                 EventFacts::DatesChanged {
@@ -695,16 +803,17 @@ pub async fn load(
         // Comments passed on: one line for who gives out work, unless it was undone. The new holder
         // hears through `comment.assigned`.
         EventKey::HandedOver => {
-            let (Some(p), Some(label), Some(first)) = (project, label, row.subject_id) else {
+            let (Some(p), Some(label)) = (project, label) else {
                 return Ok(None);
             };
             let (Some(to), Some(by)) = (uuid_at(&row.data, &["after", "assignee"]), row.actor)
             else {
                 return Ok(None);
             };
-            if crate::outbox::handed_back(conn, row).await? {
+            let stand = crate::outbox::standing_comments(conn, row).await?;
+            let Some(first) = stand.first().copied() else {
                 return Ok(None);
-            }
+            };
             let names: Option<(String, Uuid, String, String)> = sqlx::query_as(
                 "select m.name, c.version_id, b.display_name, t.display_name \
                  from app.comments c join app.milestones m on m.id = c.milestone_id \
@@ -737,7 +846,7 @@ pub async fn load(
                     EventFacts::HandedOver {
                         project: label,
                         milestone,
-                        comments: u32::try_from(comments_of(row).len()).unwrap_or(u32::MAX),
+                        comments: u32::try_from(stand.len()).unwrap_or(u32::MAX),
                         by,
                         to: to_name,
                         reason: str_at(&row.data, &["reason"]),
@@ -833,6 +942,82 @@ pub async fn load(
                 }],
                 links::version_page(p, version),
             ))
+        }
+        // QC is between who asked and the checker; nobody else is told, and never a client.
+        EventKey::QcRequested | EventKey::QcAnswered | EventKey::QcEnded => {
+            let (Some(p), Some(label), Some(request)) = (project, label, row.subject_id) else {
+                return Ok(None);
+            };
+            let Some(q) = qc_info(conn, request).await? else {
+                return Ok(None);
+            };
+            let page = links::version_page(p, q.version);
+            match event {
+                // Taken back, or the files changed, within the 30 seconds: nothing was asked.
+                EventKey::QcRequested if q.state == "asked" => Some(base(
+                    EventFacts::QcRequested {
+                        project: label,
+                        draft: q.draft,
+                        asked_by: q.asked_by.1,
+                        look_at: q.look_at,
+                    },
+                    vec![Who::User(q.checker.0)],
+                    page,
+                )),
+                EventKey::QcAnswered => Some(base(
+                    EventFacts::QcAnswered {
+                        project: label,
+                        draft: q.draft,
+                        checker: q.checker.1,
+                        passed: str_at(&row.data, &["after", "state"]).as_deref() == Some("passed"),
+                    },
+                    vec![Who::User(q.asked_by.0)],
+                    page,
+                )),
+                EventKey::QcEnded if row.action == "qc.withdrawn" => Some(Loaded {
+                    // Also when who asked is the one who took the checker off the project.
+                    exclude: vec![],
+                    ..base(
+                        EventFacts::QcEnded {
+                            project: label,
+                            draft: q.draft,
+                            why: QcEnd::CheckerLeft {
+                                checker: q.checker.1,
+                            },
+                        },
+                        vec![Who::User(q.asked_by.0)],
+                        page,
+                    )
+                }),
+                EventKey::QcEnded => {
+                    let passed =
+                        str_at(&row.data, &["before", "state"]).as_deref() == Some("passed");
+                    // Ended before the checker was told of it.
+                    if !passed && row.at - q.asked_at < chrono::Duration::seconds(undo::HOLD_SECS) {
+                        return Ok(None);
+                    }
+                    let why = match str_at(&row.data, &["reason"]).as_deref() {
+                        Some("files_changed") if passed => QcEnd::ChangedAfterPass,
+                        Some("files_changed") => QcEnd::Changed,
+                        _ => QcEnd::Gone,
+                    };
+                    Some(Loaded {
+                        // A guest's access ended with the request: the notice is theirs, not the
+                        // project's.
+                        project: None,
+                        ..base(
+                            EventFacts::QcEnded {
+                                project: label,
+                                draft: q.draft,
+                                why,
+                            },
+                            vec![Who::User(q.checker.0)],
+                            "/my-work".into(),
+                        )
+                    })
+                }
+                _ => None,
+            }
         }
         // The project's contact Lead; without one, the studio people who can change and send the
         // plan.

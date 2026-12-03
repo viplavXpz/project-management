@@ -77,5 +77,6 @@ id_type!(
     // Plan 7
     NoticeId,
     SendId,
-    OutboxId
+    OutboxId,
+    QcRequestId,
 );

@@ -12,9 +12,81 @@ scripts were rehearsed locally (see "Rehearsal" at the end).
 ## 1. Provision the server
 
 **(owner)** Buy one VPS in or near Mumbai (Hetzner, DigitalOcean or Lightsail): **Ubuntu 24.04
-LTS, 4 vCPU, 16 GB RAM, 160 GB+ SSD, IPv4** (the container limits add up to about 10 GB; a second
-volume for worker scratch is recommended, section 5). Add your SSH public key at purchase, or note
-the root password the provider emails.
+LTS, 2 vCPU, 8 GB RAM, 80 GB SSD, IPv4**. The whole product is sized for that one server (the
+small-server plan, 3 Dec 2026): the site, comments, uploads and playback stay smooth, and media
+processing is allowed to be slow. Add your SSH public key at purchase, or note the root password
+the provider emails.
+
+### The small server: limits, priorities and the 80 GB budget
+
+Every value below is the default in `deploy/docker-compose.yml` (still overridable in
+`deploy/.env`; see `deploy/.env.example`). `scripts/check-compose.ps1` (run in CI) fails if the
+memory ceilings add up to more than 7.2 GiB, if a pool of database connections no longer fits
+`max_connections`, or if one of the values below drifts.
+
+| Container | Memory (no swap) | CPU | CPU share | Notes |
+|---|---|---|---|---|
+| postgres | 1280m | all | 1024 | `shared_buffers` 320MB, `max_connections` 40 (`deploy/postgres/conf.d/tuning.conf`) |
+| api | 512m | all | 1024 | 10 database connections (`DB_POOL_SIZE`) |
+| web | 512m | all | 1024 | Node heap limit 320 MB (`WEB_NODE_HEAP_MB`) |
+| caddy | 256m | all | 1024 | |
+| notifier | 192m | all | 512 | |
+| watchdog | 128m | all | 512 | |
+| worker-video | 1536m | at most 1 CPU, 1 tool thread, 1 job | 64 | low disk priority |
+| worker-general | 1536m | at most 1 CPU, 1 tool thread, 1 job | 64 | low disk priority |
+| render | 1g | at most 1 CPU | 64 | low disk priority |
+| **Total** | **6976 MiB (6.8 GiB)** | | | the host keeps about 1.2 GB for the system and its page cache |
+
+"At most 7.2 GB" in the plan is read as 7.2 GiB (7373 MiB): the plan's own numbers add up to
+6976 MiB, which is more than 7.2 decimal GB.
+
+- **The site first.** CPU shares are relative weights: with both CPUs busy with media, Postgres,
+  the API, the web app and Caddy get about sixteen times the time of a worker, so pages and
+  comments stay quick while a film is converted. The workers and the render service also have a
+  low disk priority (`blkio_config.weight` 100 against the default 500). Docker 28 accepts both
+  settings in a compose file; whether the disk weight does anything depends on the host's disk
+  scheduler, so read it back once on the server:
+  `docker inspect -f '{{.HostConfig.CpuShares}} {{.HostConfig.BlkioWeight}}' xperienz-worker-video-1`
+  (expect `64 100`). If Docker prints a warning that the kernel has no block I/O weight, the CPU
+  priority still holds and the disk priority is simply not applied.
+- **No swap for containers** (`memswap_limit` equals `mem_limit`). The host keeps its 4 GB swap
+  file (`provision.sh`) for the system itself. A worker that runs out of memory is killed first
+  (`oom_score_adj`), and its job runs again later.
+- **Slow is fine, a stuck site is not.** The video limit is 15 minutes + 25 times the film's
+  length, images and 3D models get an hour; a long job keeps its lease because a heartbeat renews
+  it every 30 seconds for as long as it runs (`a_job_that_outlasts_its_lease_keeps_it`).
+
+**Disk budget (80 GB).** One unit, GiB. "80 GB" is 74.5 GiB; ext4 keeps 5 % (3.7 GiB) back for
+root, which `df` and the watchdog do not count as free, so plan with **70.8 GiB usable**. Sizes
+are planning figures, to be replaced by the measured ones in the S4 proof run.
+
+| What | GiB | How it is kept in check |
+|---|---|---|
+| Ubuntu, packages, journal (500 MB cap) | 6 | `provision.sh` |
+| Swap file | 4 | `provision.sh --swap` |
+| Docker images: this release and the last different one (api, web, worker, render) plus Postgres and Caddy | 8 | `release.sh` removes every other older tag after a release |
+| Postgres data | 8 | grows with the studio's records; media itself lives in B2 |
+| Postgres WAL (`max_wal_size` 2 GB, plus archive backlog) | 3 | `tuning.conf`; archived to the backup bucket every 5 minutes |
+| Local database dumps (the three newest) | 3 | `backup.sh` |
+| Container logs (10 MB x 5 files x 9 containers) | 0.5 | `x-logging` in the compose file |
+| Worker scratch, two workers | 24 | `SCRATCH_MAX_BYTES` 12 GiB **each** (a worker's own jobs; the floor below counts both) |
+| **Planned total** | **56.5** | of 70.8 usable: 14.3 GiB spare |
+| Kept free for Postgres | 10 | `SCRATCH_MIN_FREE_BYTES` 10 GiB: a worker takes no job that would leave less free |
+
+Reading it: without media in flight about 32.5 GiB is used. The watchdog raises **Disk space is
+low once more than 80 % of the disk is used**; as it counts the ext4 reserve as used, that is
+about 55.9 GiB of real use, so the alert also fires when both workers' scratch is nearly full
+(32.5 + 24). That is on purpose: it means the media queue is working at its limit. The workers
+stop taking jobs when less than 10 GiB is free (about 60.8 GiB used). The scratch one job needs
+is its original plus about 1 MB per second of film for the one 1080p copy, 64 MiB of stills and
+0.5 GiB of margin (a 2 GiB, 60 minute film: about 5.9 GiB); a 3D model needs four times its size
+plus the margin. Both fit a worker's 12 GiB.
+
+**Images are never built on the server.** A Rust and Node build would use both CPUs and most of
+the memory for many minutes and starve the site. CI builds and publishes the images
+(section 3); `release.sh <tag>` only pulls them and refuses `--build`
+(`XP_ALLOW_SERVER_BUILD=1` exists for a rehearsal on a bigger machine). Likewise do not run
+`docker compose up --build` here.
 
 On your workstation create a dedicated deploy key if you do not have one, then copy the repo's
 `deploy/vps/` folder to the server and run the provisioning script as root:
@@ -103,8 +175,8 @@ echo "<token>" | docker login ghcr.io -u viplavxpz --password-stdin
 (Type the token yourself; it is stored in `~/.docker/config.json`, mode 600. Do not put it in
 `deploy/.env`.) Then in `deploy/.env`: `XP_REGISTRY=ghcr.io/viplavxpz/` (trailing slash) and
 `XP_POSTGRES_TAG=main` (or a sha; CI publishes `:<sha>` and `:main`, never `:latest`;
-`release.sh` refuses a registry without it). Without a registry (before CI publishes), use
-`release.sh <tag> --build`, which builds on the server.
+`release.sh` refuses a registry without it). Without a registry nothing can be released: images are never built on the server
+(section 1), so wait for the CI `publish` job.
 
 Fill in `deploy/.env` (every key is described in `deploy/.env.example`). Generate each secret
 with `openssl rand -hex 32` and **copy the finished file into the team password manager**,
@@ -150,7 +222,7 @@ What `release.sh` does, and what it will not do:
 1. Refuses a `deploy/.env` that compose rejects or that holds weak secrets (names the keys, never
    the values).
 2. Takes a local database dump (`backup.sh --local-only`).
-3. Pulls the images for the tag (`--build` builds instead).
+3. Pulls the images for the tag (it never builds them: `--build` is refused, section 1).
 4. Runs the migrations. **If this fails, nothing running has been touched** and the old release
    keeps serving.
 5. Replaces `api` and waits until it is healthy (at most 90 seconds), then `web`, then the workers,
@@ -159,6 +231,8 @@ What `release.sh` does, and what it will not do:
 6. Checks `https://<APP_HOST>/api/health/ready` through Caddy.
 7. Appends `action=release` to `deploy/releases.log` (an `action=release-started` line was
    written just before the migration) and sets `XP_IMAGE_TAG=<tag>` in `deploy/.env`.
+8. Removes the images of every older release: only this one and the previous one stay on disk
+   (the database image is never touched; a rollback to an older tag pulls it again).
 
 If anything fails after the migration, it prints the rollback command. `rollback.sh [<tag>]` goes
 back to the previous tag (or the one you name) the same way, without migrating: the old images
@@ -176,9 +250,21 @@ version in `deploy/postgres.Dockerfile`, let CI publish it, set `XP_POSTGRES_TAG
 `deploy/.env`, take a base backup (`basebackup.sh`), then `xp up -d postgres` in a quiet hour.
 Postgres **major** upgrades are a project of their own (dump and restore), not a release.
 
-**Worker scratch disk.** Media processing copies up to 10 GB originals; if the VPS has a second
-volume, mount it at `/mnt/scratch`, `chown 10001:10001 /mnt/scratch`, and set
-`XP_SCRATCH_HOST_PATH=/mnt/scratch` in `deploy/.env` (never the disk Postgres uses).
+**The small-server release changes the database image** (`conf.d/tuning.conf`: `max_connections`
+100 to 40, `shared_buffers`, `max_wal_size`), so it follows the paragraph above: base backup,
+`XP_POSTGRES_TAG`, `xp up -d postgres` in a quiet hour. **Take a fresh base backup
+(`basebackup.sh`) right after the restart.** Postgres refuses to replay WAL written with a higher
+`max_connections` into a server that has a lower one ("recovery aborted because of insufficient
+parameter settings"), so a restore of a base backup made before this change would stop at the
+point where the old setting is recorded. The fresh backup (and the WAL after it) is
+restorable by the new image as it is; until it exists, restoring an older backup needs
+`max_connections = 100` set temporarily.
+
+**Worker scratch disk.** Media processing copies review originals of at most 2 GB (finals of up
+to 10 GB are only streamed and hashed, never copied). On the 80 GB server scratch lives on the one
+disk, inside the budget in section 1. If the VPS ever has a second volume, mount it at
+`/mnt/scratch`, `chown 10001:10001 /mnt/scratch`, and set `XP_SCRATCH_HOST_PATH=/mnt/scratch` in
+`deploy/.env` (never the disk Postgres uses).
 
 ### What "zero-downtime-ish" means
 

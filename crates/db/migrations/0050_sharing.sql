@@ -12,12 +12,11 @@
 --  4. What the runner in the API needs without a user of its own: `due_shares`, `claim_share`,
 --     `fail_share`, `share_attempt_failed`. Who, when and whether is asked again as the person who pressed.
 --
--- TO DO at the merge with 0049 (listed, not done here, to keep out of its functions):
---   * `app.guest_has_review_work`: a waiting share is open work of the guest who pressed it;
---   * `app.live_query` and its triggers: a hint for the studio when a share waits or is undone.
+--  5. A waiting share keeps the guest who pressed it on the project; live hints for the studio.
 --
--- No function is redefined. `app.notify_audit_actions` is left alone on purpose (0049 has it):
--- `version.share_failed` has its own trigger onto the same `app.notify_from_audit`.
+-- Redefined from their latest definitions (0049): `app.guest_has_review_work`, `app.live_query`.
+-- `app.notify_audit_actions` is left alone: `version.share_failed` has its own trigger onto the same
+-- `app.notify_from_audit`.
 
 alter table app.projects
     add column share_by text not null default 'artist' check (share_by in ('artist', 'lead')),
@@ -289,6 +288,139 @@ $$;
 create trigger audit_events_notify_share_failed after insert on app.audit_events
     for each row when (new.action = 'version.share_failed')
     execute function app.notify_from_audit();
+
+------------------------------------------------------------------------------------------
+-- Guests and live hints
+------------------------------------------------------------------------------------------
+
+-- 0049's rule with the shares that wait. Runs as the caller.
+create or replace function app.guest_has_review_work(p_project uuid, p_user uuid) returns boolean
+language sql stable
+set search_path = app, pg_temp
+as $$
+    select exists (
+        select 1 from app.comment_assignments a
+        join app.comments c on c.id = a.comment_id
+        where a.project_id = p_project and a.assignee_id = p_user
+          and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened', 'addressed'))
+        or exists (
+        select 1 from app.qc_requests q
+        where q.project_id = p_project and q.checker_id = p_user and q.state = 'asked')
+        or exists (
+        select 1 from app.pending_shares s
+        where s.project_id = p_project and s.asked_by = p_user)
+$$;
+
+-- 0049's hints with `pending_shares`: the studio's version pages, never a client.
+create or replace function app.live_query(p_table text) returns text
+language sql immutable
+as $$
+    select case p_table
+        when 'comments' then
+            'select studio_id, project_id, app.live_comment_audience(side, status), null::uuid, ''comments'', version_id from {r}'
+        when 'conflict_flags' then
+            'select r.studio_id, r.project_id, case when r.side = ''studio'' then ''studio''
+                    when exists (select 1 from app.comments c
+                                 where c.id in (r.comment_a, r.comment_b) and c.status = ''pending'')
+                    then ''client'' else ''both'' end,
+                    null::uuid, ''comments'', r.milestone_id from {r} r'
+        when 'comment_addresses' then
+            'select r.studio_id, r.project_id,
+                    coalesce((select app.live_comment_audience(c.side, c.status)
+                              from app.comments c where c.id = r.comment_id), ''studio''),
+                    null::uuid, ''comments'', r.version_id from {r} r'
+        when 'comment_snapshots' then
+            'select studio_id, project_id, ''studio'', null::uuid, ''comments'', null::uuid from {r}'
+        when 'comment_assignments' then
+            'select studio_id, project_id, ''studio'', null::uuid, ''comments'', null::uuid from {r}
+             union all
+             select studio_id, project_id, ''user'', assignee_id, ''work'', null::uuid from {r}'
+        when 'comment_disputes' then
+            'select r.studio_id, r.project_id, app.live_comment_audience(c.side, c.status), null::uuid, ''comments'', c.version_id
+             from {r} r join app.comments c on c.id = r.comment_id'
+        when 'comment_done' then
+            'select studio_id, project_id, ''studio'', null::uuid, ''comments'', null::uuid from {r}
+             union all
+             select r.studio_id, r.project_id, ''user'', a.assignee_id, ''work'', null::uuid
+             from {r} r join app.comment_assignments a on a.comment_id = r.comment_id'
+        when 'qc_requests' then
+            'select studio_id, project_id, ''studio'', null::uuid, ''versions'', version_id from {r}
+             union all
+             select studio_id, project_id, ''user'', checker_id, ''work'', null::uuid from {r}'
+        when 'pending_shares' then
+            'select studio_id, project_id, ''studio'', null::uuid, ''versions'', version_id from {r}'
+        when 'versions' then
+            'select studio_id, project_id,
+                    case when visibility = ''shared'' or released_at is not null then ''both'' else ''studio'' end,
+                    null::uuid, ''versions'', id from {r}'
+        when 'version_items' then
+            'select studio_id, project_id, app.live_version_audience(version_id), null::uuid, ''versions'', version_id from {r}'
+        when 'files' then
+            'select studio_id, project_id, app.live_file_audience(id), null::uuid, ''versions'', null::uuid from {r}'
+        when 'renditions' then
+            'select studio_id, project_id, app.live_file_audience(file_id), null::uuid, ''versions'', null::uuid from {r}'
+        when 'milestones' then
+            'select studio_id, project_id, case when kind = ''internal'' then ''studio'' else ''both'' end,
+                    null::uuid, ''planning'', id from {r}'
+        when 'tasks' then
+            'select studio_id, project_id, ''studio'', null::uuid, ''planning'', milestone_id from {r}
+             union all
+             select studio_id, project_id, ''user'', assignee_user_id, ''work'', null::uuid from {r}
+             where assignee_user_id is not null'
+        when 'milestone_assignees' then
+            'select studio_id, project_id, ''studio'', null::uuid, ''planning'', milestone_id from {r}
+             union all
+             select studio_id, project_id, ''user'', user_id, ''work'', null::uuid from {r}'
+        when 'client_delay_flags' then
+            'select studio_id, project_id, ''studio'', null::uuid, ''planning'', milestone_id from {r}'
+        when 'rounds' then
+            'select studio_id, project_id, ''both'', null::uuid, ''review'', version_id from {r}'
+        when 'round_additions' then
+            'select r.studio_id, r.project_id, ''both'', null::uuid, ''review'', x.version_id
+             from {r} r join app.rounds x on x.id = r.round_id'
+        when 'approvals' then
+            'select studio_id, project_id, ''both'', null::uuid, ''review'', version_id from {r}'
+        when 'approval_requests' then
+            'select studio_id, project_id, ''both'', null::uuid, ''review'', null::uuid from {r}'
+        when 'plan_snapshots' then
+            'select studio_id, project_id, ''both'', null::uuid, ''planning'', null::uuid from {r}'
+        when 'date_change_requests' then
+            'select studio_id, project_id, ''both'', null::uuid, ''planning'', milestone_id from {r}'
+        when 'project_history' then
+            'select studio_id, project_id, ''both'', null::uuid, ''history'', id from {r}'
+        when 'studio_notes' then
+            'select studio_id, project_id, ''both'', null::uuid, ''project'', null::uuid from {r}'
+        when 'projects' then
+            'select studio_id, id, ''both'', null::uuid, ''project'', null::uuid from {r}'
+        when 'notifications' then
+            'select studio_id, project_id, ''user'', user_id, ''notices'', null::uuid from {r}'
+        when 'project_members' then
+            'select studio_id, project_id, ''user'', user_id, ''access'', null::uuid from {r}'
+        when 'studio_memberships' then
+            'select studio_id, null::uuid, ''user'', user_id, ''access'', null::uuid from {r}'
+        when 'users' then
+            'select studio_id, null::uuid, ''user'', id, ''access'', null::uuid from {r}'
+        when 'roles' then
+            'select m.studio_id, null::uuid, ''user'', m.user_id, ''access'', null::uuid
+             from {r} r join app.studio_memberships m on m.role_id = r.id
+             union all
+             select pm.studio_id, pm.project_id, ''user'', pm.user_id, ''access'', null::uuid
+             from {r} r join app.project_members pm on pm.role_id = r.id and pm.status = ''active'''
+        when 'role_capabilities' then
+            'select m.studio_id, null::uuid, ''user'', m.user_id, ''access'', null::uuid
+             from {r} r join app.studio_memberships m on m.role_id = r.role_id
+             union all
+             select pm.studio_id, pm.project_id, ''user'', pm.user_id, ''access'', null::uuid
+             from {r} r join app.project_members pm on pm.role_id = r.role_id and pm.status = ''active'''
+        end
+$$;
+
+create trigger pending_shares_live_ins after insert on app.pending_shares
+    referencing new table as new_rows
+    for each statement execute function app.live_capture();
+create trigger pending_shares_live_del after delete on app.pending_shares
+    referencing old table as old_rows
+    for each statement execute function app.live_capture();
 
 ------------------------------------------------------------------------------------------
 -- Personal data (db::privacy::FORGET_HOOKS): the reason is free text

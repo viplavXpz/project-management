@@ -31,6 +31,9 @@ Changed on 2 Dec 2026: `xp_plan_ready` and `xp_date_change_request` say by when 
 answer is wanted, and studio messages name the project instead of its code. If one of these two was
 already submitted with its old text, submit it again before switching WhatsApp on.
 
+New on 3 Dec 2026: `xp_qc_request` and `xp_qc_answer` (for the studio's own people, QC by a colleague).
+There are 21 notification templates now.
+
 ### `xp_review_ready`
 
 ```text
@@ -176,6 +179,24 @@ Hi {{1}}, {{2}} has finished commenting on {{3}} in {{4}}. Tap the button to rea
 ```
 
 Samples: `{{1}}` Riya; `{{2}}` Dev; `{{3}}` Hero film V1; `{{4}}` Lumen film
+
+### `xp_qc_request`
+
+```text
+Hi {{1}}, {{2}} asks you to check {{3}} in {{4}}. Tap the button to open it.
+```
+
+Samples: `{{1}}` Meera; `{{2}}` Arjun Mehta; `{{3}}` Film, Draft 2; `{{4}}` Lumen film
+
+### `xp_qc_answer`
+
+```text
+Hi {{1}}, the QC of {{2}} in {{3}} is done: {{4}}. Tap the button to open it.
+```
+
+Samples: `{{1}}` Arjun; `{{2}}` Film, Draft 2; `{{3}}` Lumen film; `{{4}}` passed by Meera Nair
+
+`{{4}}` is `passed by Meera Nair` or `needs work, says Meera Nair`.
 
 ### `xp_test`
 

@@ -17,8 +17,9 @@ pub const BACKUP_MAX_AGE_HOURS: i64 = 26;
 pub const ARCHIVE_MAX_AGE_MINUTES: i64 = 30;
 /// A certificate expiring within this many days alerts.
 pub const TLS_WARN_DAYS: i64 = 14;
-/// Free space below this share of the disk is "low".
-pub const DISK_LOW_PERCENT: f64 = 15.0;
+/// Free space below this share of the disk is "low": more than 80 % used (the 80 GB server's
+/// budget in docs/operations/deploy.md; small-server plan S3).
+pub const DISK_LOW_PERCENT: f64 = 20.0;
 /// Free space below this share is "critical".
 pub const DISK_CRITICAL_PERCENT: f64 = 5.0;
 /// Free space below this many bytes is "low" (10 GiB), on disks of at least [`DISK_FLOOR_APPLIES_FROM`].
@@ -181,7 +182,7 @@ fn percent_free(s: &DiskSample) -> f64 {
     s.free_bytes as f64 * 100.0 / s.total_bytes.max(1) as f64
 }
 
-/// Docker disk or a worker scratch pool: `DiskLow` (< 15 % or < 10 GiB free, daily) and the
+/// Docker disk or a worker scratch pool: `DiskLow` (more than 80 % used or < 10 GiB free, daily) and the
 /// stronger `DiskCritical` (< 5 %, hourly; Plan 7's `disk_full`). Only the worse one is raised.
 pub fn disk(samples: &[DiskSample], now: DateTime<Utc>, app_origin: &str) -> Verdict {
     if samples.is_empty() {

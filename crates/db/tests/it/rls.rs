@@ -59,6 +59,8 @@ const ALL_TABLES: &[&str] = &[
     "project_history",
     "project_members",
     "projects",
+    // The team runs itself (0049): QC by a colleague.
+    "qc_requests",
     "renditions",
     "role_capabilities",
     "roles",
@@ -560,6 +562,7 @@ async fn populate_everything(w: &World) {
         "insert into app.comment_disputes (comment_id, user_id, studio_id, project_id, created_at) \
          select id, $2, studio_id, project_id, now() from app.comments where id = $1",
         "insert into app.round_additions (id, studio_id, project_id, round_id, added_by, added_at,          comment_count) select uuidv7(), studio_id, project_id, round_id, author_id, now(), 1          from app.comments where id = $1 and $2::uuid is not null",
+        "insert into app.qc_requests (studio_id, project_id, version_id, asked_by, checker_id, asked_at)          select c.studio_id, c.project_id, c.version_id, $2, u.id, now() from app.comments c          join app.users u on u.display_name = 'Arjun Artist' and u.studio_id = c.studio_id where c.id = $1",
         "insert into app.ready_notices (version_id, user_id, studio_id, project_id, told_at, done_at)          select version_id, author_id, studio_id, project_id, now(), now() from app.comments          where id = $1 and $2::uuid is not null",
     ] {
         sqlx::query(sql)
@@ -1085,6 +1088,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "discard_client_drafts",
         // 0050: sharing with the 5 minutes.
         "due_shares",
+        // 0049: what ends a QC request without an answer (the triggers' core, the daily scan).
+        "end_qc",
+        "end_stranded_qc",
         // 0048: a colleague from outside, for work passed on to them.
         "ensure_guest",
         // 0050: sharing with the 5 minutes.
@@ -1186,6 +1192,11 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "projects_company_guard",
         "projects_contact_guard",
         "projects_default_contact",
+        // 0049: the triggers of QC requests.
+        "qc_checker_left",
+        "qc_items_changed",
+        "qc_project_archived",
+        "qc_version_gone",
         "recording_decision",
         // 0048: ends the access of guests with nothing left.
         "release_spent_guests",
@@ -1289,10 +1300,19 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "privacy_clip",
             "privacy_html",
             "privacy_projects_of",
+            // 0048: the hand-overs whose reason an erasure takes out.
+            "privacy_hand_overs",
             "privacy_rules",
             "privacy_word_chars",
             // UX redesign (0046): a trigger.
             "note_moved_dates",
+            // 0049: triggers of QC requests and their core; the daily scan is the notifier's.
+            "end_qc",
+            "end_stranded_qc",
+            "qc_checker_left",
+            "qc_items_changed",
+            "qc_project_archived",
+            "qc_version_gone",
         ];
         assert_eq!(
             app_exec,

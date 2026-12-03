@@ -5,6 +5,7 @@ import {
 	ANNOUNCE_STEPS,
 	BRIEF_EXTENSIONS,
 	MAX_FILE_BYTES,
+	MAX_REVIEW_FILE_BYTES,
 	MAX_PARTS_PER_REQUEST,
 	PART_BYTES,
 	RETRY_DELAYS_MS,
@@ -54,6 +55,7 @@ describe('part_plan_matches_domain', () => {
 	it('uses the domain constants', () => {
 		expect(PART_BYTES).toBe(rustConst(media, 'PART_BYTES'));
 		expect(MAX_FILE_BYTES).toBe(rustConst(media, 'MAX_FILE_BYTES'));
+		expect(MAX_REVIEW_FILE_BYTES).toBe(rustConst(media, 'MAX_REVIEW_FILE_BYTES'));
 		const batch = /pub const MAX_PARTS_PER_REQUEST: usize = (\d+);/.exec(media);
 		expect(MAX_PARTS_PER_REQUEST).toBe(Number(batch?.[1]));
 	});
@@ -201,8 +203,12 @@ describe('fingerprint_mismatch_refuses_resume', () => {
 describe('checks before anything is sent', () => {
 	it('uses the domain codes for empty, too large and unsupported files', () => {
 		expect(precheck('review', 'hero.mov', 0)).toBe('empty_file');
-		expect(precheck('review', 'hero.mov', MAX_FILE_BYTES + 1)).toBe('file_too_large');
-		expect(precheck('review', 'hero.mov', MAX_FILE_BYTES)).toBe(null);
+		expect(precheck('review', 'hero.mov', MAX_REVIEW_FILE_BYTES + 1)).toBe('file_too_large');
+		expect(precheck('review', 'hero.mov', MAX_REVIEW_FILE_BYTES)).toBe(null);
+		expect(precheck('final', 'hero.mov', MAX_REVIEW_FILE_BYTES + 1)).toBe(null);
+		expect(precheck('final', 'hero.mov', MAX_FILE_BYTES)).toBe(null);
+		expect(precheck('final', 'hero.mov', MAX_FILE_BYTES + 1)).toBe('file_too_large');
+		expect(precheck('brief', 'refs.pdf', MAX_REVIEW_FILE_BYTES + 1)).toBe('brief_too_large');
 		expect(precheck('review', 'brief.pdf', 10)).toBe('unsupported_type');
 		expect(precheck('brief', 'brief.pdf', 10)).toBe(null);
 		expect(precheck('brief', 'BRIEF.DOCX', 10)).toBe(null);

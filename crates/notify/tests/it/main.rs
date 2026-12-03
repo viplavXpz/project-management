@@ -12,6 +12,7 @@ mod fx4;
 mod hand_over;
 mod outbox;
 mod plan6;
+mod qc;
 mod recipients;
 mod reminders;
 mod sharing;

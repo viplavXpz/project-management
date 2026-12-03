@@ -64,6 +64,11 @@ pub struct FileClientSummary {
 }
 
 /// Studio columns of `app.files f`, aliased `f_*` so they combine with other tables' columns.
+///
+/// `f_queue_ahead` counts every job of the file's pool (the video pool, or the general pool: every
+/// other kind) that runs before the file's job, by the same aged priority as the claim
+/// ([`crate::jobs::aged_priority_sql`]; `queue_ahead_sql_matches_the_claim_ageing` keeps the
+/// 10 points an hour in step), plus every job of that pool already running.
 pub(crate) const FILE_COLS: &str = "f.id as f_id, f.purpose as f_purpose, \
      f.media_kind as f_media_kind, f.status as f_status, f.failure_code as f_failure_code, \
      f.width as f_width, f.height as f_height, f.fps_num as f_fps_num, f.fps_den as f_fps_den, \
@@ -71,10 +76,15 @@ pub(crate) const FILE_COLS: &str = "f.id as f_id, f.purpose as f_purpose, \
      f.original_name as f_original_name, f.size_bytes as f_size_bytes, f.flags as f_flags, \
      f.exr_view as f_exr_view, \
      case when f.status in ('uploaded', 'processing') then ( \
-         select (select count(*) from app.jobs q where q.status = 'queued' and q.kind = j.kind \
-                   and q.id <> j.id \
-                   and (q.priority, q.run_after, q.id) < (j.priority, j.run_after, j.id)) \
-              + (select count(*) from app.jobs r where r.status = 'running' and r.kind = j.kind \
+         select (select count(*) from app.jobs q where q.status = 'queued' \
+                   and (q.kind = 'process_video') = (j.kind = 'process_video') \
+                   and q.id <> j.id and q.run_after <= now() \
+                   and (q.priority::float8 - 10.0 * greatest(extract(epoch from (now() - q.run_after)), 0) / 3600.0, \
+                        q.run_after, q.id) \
+                     < (j.priority::float8 - 10.0 * greatest(extract(epoch from (now() - j.run_after)), 0) / 3600.0, \
+                        j.run_after, j.id)) \
+              + (select count(*) from app.jobs r where r.status = 'running' \
+                   and (r.kind = 'process_video') = (j.kind = 'process_video') \
                    and r.id <> j.id) \
          from app.jobs j where j.status = 'queued' \
            and j.idempotency_key like 'process:' || f.id::text || ':%' \
@@ -467,4 +477,39 @@ pub async fn enqueue_pipeline(
         now,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FILE_COLS;
+    use crate::jobs::AGEING_POINTS_PER_HOUR;
+    use domain::media::{JobKind, Pool};
+
+    #[test]
+    fn queue_ahead_sql_matches_the_claim_ageing() {
+        assert!(FILE_COLS.contains(&format!("{AGEING_POINTS_PER_HOUR}.0 * greatest(")));
+    }
+
+    #[test]
+    fn the_pool_test_in_the_queue_count_is_the_domain_pool() {
+        // The count reads "video pool" as kind = 'process_video'; every other kind is general.
+        for kind in [
+            JobKind::ProcessVideo,
+            JobKind::ProcessImage,
+            JobKind::ProcessModel,
+            JobKind::ProcessFinal,
+            JobKind::ProcessBrief,
+            JobKind::RenderModelPoster,
+            JobKind::CommentSnapshot,
+            JobKind::ExpireUploads,
+            JobKind::GcObjects,
+            JobKind::DecisionExportPdf,
+        ] {
+            assert_eq!(
+                kind == JobKind::ProcessVideo,
+                kind.pool() == Pool::Video,
+                "{kind:?}"
+            );
+        }
+    }
 }

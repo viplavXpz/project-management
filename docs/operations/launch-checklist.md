@@ -15,8 +15,8 @@ command still matches.
 ## 1. Owner decisions and accounts (Owner)
 
 - [ ] **Domain** chosen; A/AAAA record points at the VPS. Verify: `dig +short <APP_HOST>`.
-- [ ] **VPS bought:** Ubuntu 24.04 LTS, about 4 vCPU, 16 GB RAM, 160 GB+ SSD (second volume for
-  worker scratch recommended), IPv4, in or near Mumbai; the Builder has SSH with a key.
+- [ ] **VPS bought:** Ubuntu 24.04 LTS, 2 vCPU, 8 GB RAM, 80 GB SSD (one disk; the budget is in
+  `docs/operations/deploy.md` section 1), IPv4, in or near Mumbai; the Builder has SSH with a key.
   Provider/plan: ____________
 - [ ] **GitHub repo** `viplavXpz/project-management` (private): Actions permissions and minutes
   confirmed; repository variable `REGISTRY=ghcr.io/viplavxpz`; package write permission; a
@@ -55,8 +55,8 @@ command still matches.
   `SES_NOTIFY_CONFIGURATION_SET` (separate from the OTP set), `NOTIFY_REPLY_TO` (studio inbox).
   (verify after merge)
 - [ ] **Meta WhatsApp:** every template of `docs/operations/whatsapp-templates.md` submitted after the
-  domain is chosen (the "Open" button needs the final address) and approved: the 19 notification
-  templates (with `xp_client_ready`) and `xp_project_invitation`. Then set `WHATSAPP_APPROVED_TEMPLATES` with the 19
+  domain is chosen (the "Open" button needs the final address) and approved: the 21 notification
+  templates (with `xp_client_ready`, `xp_qc_request` and `xp_qc_answer`) and `xp_project_invitation`. Then set `WHATSAPP_APPROVED_TEMPLATES` with the 21
   notification names and `WHATSAPP_PROJECT_INVITE_TEMPLATE=xp_project_invitation`. (verify after merge)
 - [ ] **WhatsApp INR billing** switched on **before 31 Dec 2026** (spec §16; messages stop
   delivering from Jan 2027 otherwise). Also check the messaging-limit tier (starts at 250 unique

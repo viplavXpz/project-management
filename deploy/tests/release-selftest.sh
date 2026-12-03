@@ -177,6 +177,36 @@ case_rollback() {
 	pass rollback_uses_previous_tag
 }
 
+# --- the same tag released again never becomes its own rollback target --------------------------
+case_rollback_after_a_repeat() {
+	local d name=rollback_after_the_same_tag_released_twice
+	d="$(new_dir)"
+	run_in "$d" release.sh aaa111
+	run_in "$d" release.sh bbb222
+	run_in "$d" release.sh bbb222
+	tail -n 1 "$d/releases.log" | grep -q "tag=bbb222 previous=aaa111 .*action=release" || { fail $name "the repeat recorded the wrong previous: $(tail -n 1 "$d/releases.log")"; return; }
+	run_in "$d" rollback.sh
+	if ((status != 0)); then fail $name "rollback failed: $out"; return; fi
+	grep -F 'up -d --no-deps api' <<<"$log" | grep -q "tag=aaa111" || { fail $name "did not go back to aaa111: $log"; return; }
+	# An old log that already holds previous=<itself> is read the same way.
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+		echo "2026-12-02T11:00:00Z tag=bbb222 previous=bbb222 migrations=expand action=release"
+	} >"$d/releases.log"
+	run_in "$d" rollback.sh
+	if ((status != 0)); then fail $name "rollback of the old log failed: $out"; return; fi
+	grep -F 'up -d --no-deps api' <<<"$log" | grep -q "tag=aaa111" || { fail $name "old log: did not go back to aaa111: $log"; return; }
+	# The failure hint of a repeated release names the real previous release.
+	d="$(new_dir)"
+	run_in "$d" release.sh aaa111
+	run_in "$d" release.sh bbb222
+	FAKE_UNHEALTHY=web run_in "$d" release.sh bbb222
+	grep -q "rollback.sh aaa111" <<<"$out" || { fail $name "the hint does not name aaa111: $out"; return; }
+	pass $name
+}
+
 # --- rollback_refuses_contract_release --------------------------------------------------------
 case_rollback_contract() {
 	local d
@@ -631,10 +661,67 @@ case_early_probe() {
 	pass release_probes_the_api_through_caddy_right_after_rolling_it
 }
 
+# release_never_builds_on_the_server and release_keeps_two_images (small-server S3)
+case_small_server() {
+	local d name
+	name=release_never_builds_on_the_server
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123 --build
+	if ((status == 0)); then fail $name "--build was accepted"; return; fi
+	grep -q "built in CI" <<<"$out" || { fail $name "no explanation: $out"; return; }
+	if grep -qE "^(build|pull|up|run) " <<<"$log"; then fail $name "docker was called: $log"; return; fi
+	pass $name
+
+	name=release_keeps_the_current_and_the_previous_images
+	d="$(new_dir)"
+	run_in "$d" release.sh prev111
+	((status == 0)) || { fail $name "first release failed: $out"; return; }
+	answers "$d/answers" "image ls	ghcr.io/o/xperienz-api:abc123\nghcr.io/o/xperienz-api:prev111\nghcr.io/o/xperienz-api:old000\nghcr.io/o/xperienz-web:old000\nghcr.io/o/xperienz-worker:older1\nghcr.io/o/xperienz-postgres:main\ncaddy:2.11\nxperienz-render:abc123"
+	FAKE_ANSWERS="$d/answers" run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	for gone in xperienz-api:old000 xperienz-web:old000 xperienz-worker:older1; do
+		grep -qF "image rm ghcr.io/o/$gone" <<<"$log" || { fail $name "$gone was not removed: $(grep -F image <<<"$log")"; return; }
+	done
+	for kept in xperienz-api:abc123 xperienz-api:prev111 xperienz-postgres:main caddy:2.11 xperienz-render:abc123; do
+		if grep -qF "image rm ${kept}" <<<"$log" || grep -qF "image rm ghcr.io/o/${kept}" <<<"$log"; then fail $name "$kept was removed"; return; fi
+	done
+	# Never a host-wide prune: other projects' images are not ours to remove.
+	if grep -q "image prune" <<<"$log"; then fail $name "a host-wide image prune ran"; return; fi
+	# A failing removal never fails the release.
+	d="$(new_dir)"
+	answers "$d/answers" "image ls	ghcr.io/o/xperienz-api:old000"
+	FAKE_FAIL="image rm" FAKE_ANSWERS="$d/answers" run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "a failed image rm failed the release: $out"; return; }
+	pass $name
+
+	# Releasing the same tag again must not turn it into its own "previous": the real rollback
+	# image (the last different release) stays.
+	name=release_again_keeps_the_real_rollback_images
+	d="$(new_dir)"
+	run_in "$d" release.sh aaa111
+	run_in "$d" release.sh bbb222
+	answers "$d/answers" "image ls	ghcr.io/o/xperienz-api:bbb222\nghcr.io/o/xperienz-api:aaa111\nghcr.io/o/xperienz-api:ccc333"
+	FAKE_ANSWERS="$d/answers" run_in "$d" release.sh bbb222
+	((status == 0)) || { fail $name "re-release failed: $out"; return; }
+	if grep -qF "image rm ghcr.io/o/xperienz-api:aaa111" <<<"$log" || grep -qF "image rm ghcr.io/o/xperienz-api:bbb222" <<<"$log"; then
+		fail $name "the rollback image or the current one was removed: $(grep -F 'image rm' <<<"$log")"
+		return
+	fi
+	grep -qF "image rm ghcr.io/o/xperienz-api:ccc333" <<<"$log" || { fail $name "the old image ccc333 was not removed"; return; }
+	# With no other release on record, nothing is pruned at all.
+	d="$(new_dir)"
+	run_in "$d" release.sh aaa111
+	FAKE_ANSWERS="$d/answers" run_in "$d" release.sh aaa111
+	if grep -qF "image rm" <<<"$log"; then fail $name "pruned with no known rollback release: $(grep -F 'image rm' <<<"$log")"; return; fi
+	pass $name
+}
+
+case_small_server
 case_failed_migrate
 case_order
 case_roll_all_api_image_services
 case_rollback
+case_rollback_after_a_repeat
 case_rollback_contract
 case_rollback_contract_order
 case_bad_env

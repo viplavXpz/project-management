@@ -15,6 +15,8 @@ an Admin deletes it).
 | Project memberships and studio role | which projects, which role | kept (no personal data; needed for who could decide what) |
 | Comments they wrote | the text, on which version | kept, shown under the anonymous name |
 | Questions they asked about a plan | the text, on which plan | the text is replaced by "[Removed at the person's request ...]", also in notices about it; messages not sent yet are cancelled |
+| QC by a colleague | what they asked a colleague to look at in a draft (up to 300 characters), and which drafts they asked about or checked | the text is replaced by "[Removed at the person's request ...]", also in the notice about it; other people's texts lose the person's name and contact details; that a draft was checked stays |
+| Why comments were passed on to a colleague ("Pass on", studio people) | the reason, free text: in the audit log once, beside the current assignment, in notices and messages about it | when the person who passed on, the one who had the comments or the one who got them is erased, the reason is replaced by "[Removed at the person's request ...]" in all of them; messages not sent yet are cancelled. A reason between other people that names the person is kept, like a comment |
 | Decisions they made in the portal | plan confirmations, approvals, feedback sent | kept; the history's copy of their name is rewritten |
 | Agreement notes the studio recorded ("Recorded for the client") | free text that may name them | kept, unless the Admin ticks the note: then replaced by "[Removed at the person's request on 2 Dec 2026]" everywhere it is copied (the record, the audit log, the history) |
 | Audit log | what they did, and entries about them | kept; their email or phone inside entries becomes "[erased]" |
@@ -38,7 +40,8 @@ functions, so no other path can change a recorded note.
 1. Admin → People → the person's row → **Personal data**.
 2. **Download their data**: one JSON file, `person-data-<id>-<date>.json`, with a section per
    row of the table above (profile, studio membership, project memberships, invitations, sessions
-   (count and last seen, never tokens), comments, decisions, agreement notes that mention them,
+   (count and last seen, never tokens), comments, plan questions, QC requests, decisions, the reasons
+   they gave when passing on comments, agreement notes that mention them,
    their activity in the audit log (action, when, what kind of thing; no details), downloads).
 3. Send it to the person through a channel you know is theirs. The download is recorded in the
    audit log (`privacy.exported`, with section counts only) and in the privacy ledger.

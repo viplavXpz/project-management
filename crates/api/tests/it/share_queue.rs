@@ -375,6 +375,12 @@ async fn the_client_sees_nothing_before_the_time_and_the_deadline_counts_from_it
     t.pressed(&t.w.artist_s).await;
     assert_eq!(t.client_reads().await, before, "while it waits");
     assert_eq!(t.one::<i64>(hints).await, live, "no live hint");
+    let to_studio = format!(
+        "select count(*) from app.live_events where audience = 'studio' and topic = 'versions' \
+         and subject_id = '{}'",
+        t.v
+    );
+    assert!(t.one::<i64>(&to_studio).await > 0, "the studio's tabs hear");
     let messages: i64 = t.one("select count(*) from app.notify_outbox").await;
     assert_eq!(messages, 0, "no message");
     // The studio sees who and when.
@@ -1120,7 +1126,7 @@ async fn the_leads_row_for_what_no_artist_can_share(pool: PgPool) {
     assert_eq!(ready_rows(&t).await, 1, "taken back");
 }
 
-/// A passed request, in the table of migration 0049 as the plan names it.
+/// A passed request.
 async fn qc_passed_by_the_lead(t: &S) {
     sqlx::query(
         "insert into app.qc_requests (studio_id, project_id, version_id, asked_by, checker_id, \
@@ -1138,7 +1144,6 @@ async fn qc_passed_by_the_lead(t: &S) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-#[ignore = "wired at the merge with QC"]
 async fn passed_qc_lets_the_artist_share(pool: PgPool) {
     let t = s(pool).await;
     t.settings("artist", true).await;
@@ -1149,11 +1154,63 @@ async fn passed_qc_lets_the_artist_share(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-#[ignore = "wired at the merge with QC"]
 async fn the_leads_row_comes_with_passed_qc(pool: PgPool) {
     let t = s(pool).await;
     t.settings("lead", true).await;
     assert_eq!(ready_rows(&t).await, 0);
     qc_passed_by_the_lead(&t).await;
     assert_eq!(ready_rows(&t).await, 1);
+}
+
+/// QC passed at the press and no longer when the time comes: nothing is shared, and it is said.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn qc_that_no_longer_counts_stops_the_share(pool: PgPool) {
+    let t = s(pool).await;
+    t.settings("artist", true).await;
+    qc_passed_by_the_lead(&t).await;
+    t.pressed(&t.w.artist_s).await;
+    t.sql(
+        "update app.qc_requests set state = 'reset' where version_id = $1",
+        t.v,
+    )
+    .await;
+    t.fails_with("qc_required").await;
+
+    // Passed, shared pressed, and somebody is asked again meanwhile: the new answer is still open.
+    t.sql(
+        "update app.qc_requests set state = 'passed' where version_id = $1",
+        t.v,
+    )
+    .await;
+    t.pressed(&t.w.artist_s).await;
+    let (mia, _) = t.staff("Mia", true).await;
+    t.w.h.clock.set(t.now() + Duration::seconds(10));
+    let body = json!({ "checker": mia });
+    let uri = t.uri("/qc");
+    let got = t.call(Method::POST, &uri, &t.w.artist_s, Some(body)).await;
+    assert!(got.0.is_success(), "{got:?}");
+    t.fails_with("qc_required").await;
+    let open: i64 = t
+        .one("select count(*) from app.qc_requests where state = 'asked'")
+        .await;
+    assert_eq!(open, 1, "the question stands: nothing was shared");
+}
+
+/// A guest who pressed share stays until it is carried out, though nothing else is left for them.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_waiting_share_keeps_its_guest(pool: PgPool) {
+    let t = s(pool).await;
+    let h = &t.w.h;
+    let make = "update app.project_members set guest = true where user_id = $1";
+    t.sql(make, t.w.artist.as_uuid()).await;
+    let status = format!(
+        "select status from app.project_members where user_id = '{}'",
+        t.w.artist
+    );
+    t.pressed(&t.w.artist_s).await;
+    api::share_runner::end_guests(&h.state, &Mutex::new(None)).await;
+    assert_eq!(t.one::<String>(&status).await, "active");
+    assert_eq!(h.five_minutes_later().await[0].1, Ran::Shared(2));
+    api::share_runner::end_guests(&h.state, &Mutex::new(None)).await;
+    assert_eq!(t.one::<String>(&status).await, "removed");
 }

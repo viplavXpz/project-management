@@ -18,8 +18,9 @@ use uuid::Uuid;
 use super::model_render::{RenderDir, post_to, render_scratch_dir};
 use super::{PipelineError, RenderCtx};
 
-/// The render service's own limit is 60 s per document; this leaves room to connect and read.
-pub const PDF_TIMEOUT: Duration = Duration::from_secs(75);
+/// The render service's own limit is 180 s per document (one slow CPU); this leaves room to
+/// connect and read. `render_limits_agree_and_the_jobs_outlast_them` ties the numbers together.
+pub const PDF_TIMEOUT: Duration = Duration::from_secs(195);
 /// The largest HTML document the worker prints (5,000 entries are about 3 MB).
 pub const MAX_HTML_BYTES: u64 = 32 * 1024 * 1024;
 /// The largest PDF the worker accepts back.

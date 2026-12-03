@@ -210,6 +210,13 @@ pub enum EventKey {
     ArtistShared,
     /// A share was refused when its 5 minutes were over: for who pressed it, else the Leads.
     ShareFailed,
+    /// A colleague asks the person to check a draft.
+    QcRequested,
+    /// The checker's answer, for who asked.
+    QcAnswered,
+    /// A request, or a pass, ended without an answer: the checker hears that the version changed, or
+    /// who asked hears that the checker left. In the app only.
+    QcEnded,
     /// A freelancer's access to the portal ends soon.
     AccessEnding,
     ClientLate,
@@ -251,6 +258,9 @@ impl EventKey {
             EventKey::HandedOver => "handed_over",
             EventKey::ArtistShared => "artist_shared",
             EventKey::ShareFailed => "share_failed",
+            EventKey::QcRequested => "qc_requested",
+            EventKey::QcAnswered => "qc_answered",
+            EventKey::QcEnded => "qc_ended",
             EventKey::AccessEnding => "access_ending",
             EventKey::ClientLate => "client_late",
             EventKey::RecordedByColleague => "recorded_by_colleague",
@@ -359,6 +369,10 @@ pub fn spec(k: EventKey) -> EventSpec {
         E::HandedOver => row(studio, C::Feedback, false, None),
         E::ArtistShared => row(studio, C::Feedback, false, None),
         E::ShareFailed => row(studio, C::MyWork, true, None),
+        // QC is between two colleagues: a Lead hears nothing of it.
+        E::QcRequested => row(studio, C::MyWork, true, Some("xp_qc_request")),
+        E::QcAnswered => row(studio, C::MyWork, true, Some("xp_qc_answer")),
+        E::QcEnded => row(studio, C::MyWork, false, None),
         // About the person's own access: told once, in the app and by email, whatever they muted.
         E::AccessEnding => EventSpec {
             ignores_mutes: true,
@@ -429,6 +443,10 @@ pub const AUDIT_ACTIONS: &[&str] = &[
     "milestone.updated",
     "plan.confirmed",
     "plan.sent",
+    "qc.answered",
+    "qc.requested",
+    "qc.reset",
+    "qc.withdrawn",
     "round.added",
     "round.not_counted",
     "round.sent",
@@ -505,6 +523,8 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
                     vec![E::DateChangeAnswered]
                 }
             }
+            // Passed on: `comments.handed_over` says it, once for all of them.
+            "comment.assigned" if data.get("passed_on") == Some(&Value::Bool(true)) => vec![],
             "comment.assigned" => {
                 let to = data.get("after").and_then(|a| a.get("assignee"));
                 let from = data.get("before").and_then(|b| b.get("assignee"));
@@ -515,7 +535,18 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
                     vec![]
                 }
             }
-            "comments.handed_over" => vec![E::HandedOver],
+            "comments.handed_over" => vec![E::AssignedToYou, E::HandedOver],
+            "qc.requested" => vec![E::QcRequested],
+            "qc.answered" => vec![E::QcAnswered],
+            "qc.reset" => vec![E::QcEnded],
+            // Taken back by a person: nobody is told.
+            "qc.withdrawn" => {
+                if data.get("reason").and_then(Value::as_str) == Some("checker_left") {
+                    vec![E::QcEnded]
+                } else {
+                    vec![]
+                }
+            }
             "milestone.assigned" => {
                 let to = data.get("to");
                 let from = data.get("from");
@@ -845,6 +876,19 @@ mod tests {
 
         // Scans name their event.
         assert_eq!(route(SourceRef::Scan { key: E::Digest }), vec![E::Digest]);
+
+        // QC.
+        assert_eq!(audit("qc.requested", json!({})), vec![E::QcRequested]);
+        assert_eq!(audit("qc.answered", json!({})), vec![E::QcAnswered]);
+        assert_eq!(audit("qc.reset", json!({})), vec![E::QcEnded]);
+        assert_eq!(audit("qc.withdrawn", json!({})), vec![]);
+        assert_eq!(
+            audit("qc.withdrawn", json!({"reason": "checker_left"})),
+            vec![E::QcEnded]
+        );
+        for k in [E::QcRequested, E::QcAnswered, E::QcEnded] {
+            assert_eq!(spec(k).audience, Some(Side::Studio));
+        }
 
         // Every catalogue audit action routes somewhere for some data.
         let listed: BTreeSet<&str> = AUDIT_ACTIONS.iter().copied().collect();

@@ -54,6 +54,20 @@ pub enum ReminderWhat {
     DateChange { milestone: String },
 }
 
+/// Why a QC request, or a pass, ended without an answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QcEnd {
+    /// The files changed before the checker answered.
+    Changed,
+    /// The files changed after the checker passed them.
+    ChangedAfterPass,
+    /// Shared, deleted, or the project was archived.
+    Gone,
+    CheckerLeft {
+        checker: String,
+    },
+}
+
 /// The values each event's wording names, one variant per [`EventKey`]. Loaded fresh at
 /// fan-out (crate `notify`, `facts`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +226,8 @@ pub enum EventFacts {
         item: String,
         /// The dates of assigned work ("Lighting is yours (2–5 Dec)"); none for a comment.
         span: Option<(NaiveDate, NaiveDate)>,
+        /// [`passed_on`] of each hand-over it came with; empty for work given by a Lead.
+        notes: Vec<String>,
     },
     DatesChanged {
         project: ProjectLabel,
@@ -254,6 +270,24 @@ pub enum EventFacts {
         code: String,
         /// Who pressed, when the message goes to somebody else.
         by: Option<String>,
+    },
+    /// `asked_by` asks the recipient to check "Film, Draft 2".
+    QcRequested {
+        project: ProjectLabel,
+        draft: String,
+        asked_by: String,
+        look_at: Option<String>,
+    },
+    QcAnswered {
+        project: ProjectLabel,
+        draft: String,
+        checker: String,
+        passed: bool,
+    },
+    QcEnded {
+        project: ProjectLabel,
+        draft: String,
+        why: QcEnd,
     },
     /// A freelancer's access ends at the end of `ends_on` (IST).
     AccessEnding {
@@ -326,6 +360,9 @@ impl EventFacts {
             F::HandedOver { .. } => E::HandedOver,
             F::ArtistShared { .. } => E::ArtistShared,
             F::ShareFailed { .. } => E::ShareFailed,
+            F::QcRequested { .. } => E::QcRequested,
+            F::QcAnswered { .. } => E::QcAnswered,
+            F::QcEnded { .. } => E::QcEnded,
             F::AccessEnding { .. } => E::AccessEnding,
             F::ClientLate { .. } => E::ClientLate,
             F::RecordedByColleague { .. } => E::RecordedByColleague,
@@ -367,6 +404,9 @@ impl EventFacts {
             | F::HandedOver { project, .. }
             | F::ArtistShared { project, .. }
             | F::ShareFailed { project, .. }
+            | F::QcRequested { project, .. }
+            | F::QcAnswered { project, .. }
+            | F::QcEnded { project, .. }
             | F::ClientLate { project, .. }
             | F::RecordedByColleague { project, .. } => Some(project),
             F::WhatsAppReply { .. }
@@ -740,6 +780,14 @@ pub fn defang_links(text: &str) -> String {
     }
     out.push_str(&defang(&word));
     out
+}
+
+/// What the new holder reads of a hand-over: "Arjun passed this on to you: “Out on Friday”".
+pub fn passed_on(by: &str, reason: Option<&str>) -> String {
+    match reason {
+        Some(r) => format!("{by} passed this on to you: “{}”", defang_links(r)),
+        None => format!("{by} passed this on to you."),
+    }
 }
 
 /// The `{decision}` phrase of a recorded history kind, from the history row's client-safe
@@ -1302,6 +1350,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             added,
             went_to,
         } => {
+            let count = changes;
             let changes = if *added {
                 plural(i64::from(*changes), "more change", "more changes")
             } else {
@@ -1315,7 +1364,8 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 body.push_str(" Over the limit: the client asks for an extra round.");
             }
             if !went_to.is_empty() {
-                body.push_str(&format!(" With {}.", went_to.join(", ")));
+                let it = if *count == 1 { "It" } else { "They" };
+                body.push_str(&format!(" {it} went to {}.", went_to.join(", ")));
             }
             (
                 if *added {
@@ -1471,6 +1521,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             project,
             item,
             span,
+            notes,
         } => {
             let title = if batch_count > 1 {
                 format!("{}: {batch_count} changes are yours", project.name)
@@ -1486,7 +1537,8 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             };
             (
                 title,
-                String::new(),
+                notes.join("\n"),
+                // The template has no room for a reason: it is in the app and the email.
                 wa(
                     "xp_assigned",
                     vec![project.name.clone(), what],
@@ -1533,7 +1585,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             ),
             reason
                 .as_ref()
-                .map(|r| format!("“{r}”"))
+                .map(|r| format!("“{}”", defang_links(r)))
                 .unwrap_or_default(),
             None,
         ),
@@ -1578,6 +1630,85 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                     "{pressed}{} The client saw nothing of it.",
                     share_refused(code, by.is_some())
                 ),
+                None,
+            )
+        }
+        F::QcRequested {
+            project,
+            draft,
+            asked_by,
+            look_at,
+        } => (
+            format!("{}: {asked_by} asks you to check {draft}", project.name),
+            look_at
+                .as_ref()
+                .map(|t| format!("Look at: {t}"))
+                .unwrap_or_default(),
+            wa(
+                "xp_qc_request",
+                vec![
+                    recipient_first_name.to_string(),
+                    asked_by.clone(),
+                    draft.clone(),
+                    project.name.clone(),
+                ],
+            ),
+        ),
+        F::QcAnswered {
+            project,
+            draft,
+            checker,
+            passed,
+        } => {
+            let answer = if *passed {
+                format!("passed by {checker}")
+            } else {
+                format!("needs work, says {checker}")
+            };
+            (
+                format!("{}: {draft} {answer}", project.name),
+                if *passed {
+                    String::new()
+                } else {
+                    "The comments are on the version. Only the studio sees them.".to_string()
+                },
+                wa(
+                    "xp_qc_answer",
+                    vec![
+                        recipient_first_name.to_string(),
+                        draft.clone(),
+                        project.name.clone(),
+                        answer,
+                    ],
+                ),
+            )
+        }
+        F::QcEnded {
+            project,
+            draft,
+            why,
+        } => {
+            let (title, body) = match why {
+                QcEnd::ChangedAfterPass => (
+                    format!("{draft} changed after you passed it"),
+                    "It counts as not checked again. Nothing to do for you until somebody asks.",
+                ),
+                QcEnd::Changed => (
+                    format!("{draft} no longer waits for your check"),
+                    "Its files changed. You hear again if somebody asks.",
+                ),
+                QcEnd::Gone => (
+                    format!("{draft} no longer waits for your check"),
+                    "It was shared, deleted or its project was archived. Nothing to do for you.",
+                ),
+                QcEnd::CheckerLeft { checker } => (
+                    format!("{checker} can no longer check {draft}"),
+                    "You can ask somebody else.",
+                ),
+            };
+            (
+                format!("{}: {title}", project.name),
+                body.to_string(),
                 None,
             )
         }
@@ -1840,12 +1971,85 @@ mod tests {
     }
 
     #[test]
+    fn qc_reads_as_colleagues_talk() {
+        let draft = || "Film, Draft 2".to_string();
+        let c = compose(
+            &EventFacts::QcRequested {
+                project: lumen(),
+                draft: draft(),
+                asked_by: "Arjun Mehta".into(),
+                look_at: Some("The label in shot 3".into()),
+            },
+            Side::Studio,
+            "Meera",
+            1,
+        );
+        assert_eq!(
+            c.title,
+            "Lumen film: Arjun Mehta asks you to check Film, Draft 2"
+        );
+        assert_eq!(c.body, "Look at: The label in shot 3");
+        let w = c.whatsapp.unwrap();
+        assert_eq!(
+            w.params,
+            ["Meera", "Arjun Mehta", "Film, Draft 2", "Lumen film"]
+        );
+        for (passed, says) in [
+            (true, "passed by Meera Nair"),
+            (false, "needs work, says Meera Nair"),
+        ] {
+            let c = compose(
+                &EventFacts::QcAnswered {
+                    project: lumen(),
+                    draft: draft(),
+                    checker: "Meera Nair".into(),
+                    passed,
+                },
+                Side::Studio,
+                "Arjun",
+                1,
+            );
+            assert_eq!(c.title, format!("Lumen film: Film, Draft 2 {says}"));
+            let w = c.whatsapp.unwrap();
+            assert_eq!(w.params, ["Arjun", "Film, Draft 2", "Lumen film", says]);
+            assert_eq!(w.params.len(), templates::get(w.template).unwrap().params);
+        }
+        for (why, title) in [
+            (
+                QcEnd::ChangedAfterPass,
+                "Film, Draft 2 changed after you passed it",
+            ),
+            (
+                QcEnd::Changed,
+                "Film, Draft 2 no longer waits for your check",
+            ),
+            (QcEnd::Gone, "Film, Draft 2 no longer waits for your check"),
+            (
+                QcEnd::CheckerLeft {
+                    checker: "Meera Nair".into(),
+                },
+                "Meera Nair can no longer check Film, Draft 2",
+            ),
+        ] {
+            let f = EventFacts::QcEnded {
+                project: lumen(),
+                draft: draft(),
+                why,
+            };
+            let c = compose(&f, Side::Studio, "Meera", 1);
+            assert_eq!(c.title, format!("Lumen film: {title}"));
+            assert!(c.whatsapp.is_none());
+        }
+    }
+
+    #[test]
     fn assigned_work_reads_with_its_dates() {
         let c = compose(
             &EventFacts::AssignedToYou {
                 project: lumen(),
                 item: "Hero shot".into(),
                 span: Some((d(12, 2), d(12, 5))),
+                notes: vec![],
             },
             Side::Studio,
             "Arjun",
@@ -1857,6 +2061,7 @@ mod tests {
                 project: lumen(),
                 item: "Hero shot".into(),
                 span: Some((d(12, 2), d(12, 5))),
+                notes: vec![],
             },
             Side::Studio,
             "Arjun",

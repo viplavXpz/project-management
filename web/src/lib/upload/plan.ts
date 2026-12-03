@@ -7,8 +7,15 @@
 import { formatBytes, formatEta } from '$lib/media/format';
 import type { FilePurpose } from '$lib/media/types';
 
-/** 10 GiB, the binding per-file limit (`domain::media::MAX_FILE_BYTES`). */
+/** 10 GiB, the per-file limit of finals (`domain::media::MAX_FILE_BYTES`). */
 export const MAX_FILE_BYTES = 10 * 1024 * 1024 * 1024;
+/** 2 GiB, the per-file limit of review originals and briefs (`domain::media::MAX_REVIEW_FILE_BYTES`). */
+export const MAX_REVIEW_FILE_BYTES = 2 * 1024 * 1024 * 1024;
+
+/** The largest file `purpose` takes. */
+export function maxBytesFor(purpose: FilePurpose): number {
+	return purpose === 'final' ? MAX_FILE_BYTES : MAX_REVIEW_FILE_BYTES;
+}
 /** Every part but the last is exactly this size (`domain::media::PART_BYTES`). */
 export const PART_BYTES = 16 * 1024 * 1024;
 /** At most this many part URLs per sign request (`domain::media::MAX_PARTS_PER_REQUEST`). */
@@ -218,7 +225,7 @@ export function isDuplicateSelection(
 /** The refusal the server would give for this name and size, or null. */
 export function precheck(purpose: FilePurpose, name: string, size: number): string | null {
 	if (size === 0) return 'empty_file';
-	if (size > MAX_FILE_BYTES) return 'file_too_large';
+	if (size > maxBytesFor(purpose)) return purpose === 'brief' ? 'brief_too_large' : 'file_too_large';
 	const dot = name.lastIndexOf('.');
 	const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
 	if (!ext || !extensionsFor(purpose).includes(ext)) return 'unsupported_type';

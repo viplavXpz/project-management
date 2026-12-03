@@ -15,6 +15,7 @@ pub mod on_behalf;
 pub mod planning;
 pub mod principal;
 pub mod progress;
+pub mod qc;
 pub mod review;
 pub mod schedule;
 pub mod spread;

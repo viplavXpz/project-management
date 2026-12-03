@@ -124,3 +124,35 @@ async fn the_leads_hear_it_when_who_pressed_is_gone(pool: PgPool) {
     );
     assert!(notices_of(&all, w.riya).is_empty(), "never the client");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_note_names_who_passed_qc(pool: PgPool) {
+    let w = world(pool).await;
+    let checker: String = sqlx::query_scalar("select display_name from app.users where id = $1")
+        .bind(w.lead.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into app.qc_requests (studio_id, project_id, version_id, asked_by, checker_id, \
+         state, asked_at, answered_at) select studio_id, project_id, id, $2, $3, 'passed', $4, $4 \
+         from app.versions where id = $1",
+    )
+    .bind(w.version)
+    .bind(w.artist.as_uuid())
+    .bind(w.lead.as_uuid())
+    .bind(t0())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    shared_by(&w, w.artist).await;
+    fanout(&w, t0()).await;
+    let all = notices(&w).await;
+    let lead = notices_of(&all, w.lead);
+    let first = checker.split(' ').next().unwrap();
+    assert!(
+        lead[0].3.ends_with(&format!(", QC passed by {first}")),
+        "{lead:?}"
+    );
+    assert!(notices_of(&all, w.riya).iter().all(|n| !n.3.contains("QC")));
+}

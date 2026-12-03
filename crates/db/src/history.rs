@@ -158,19 +158,36 @@ pub async fn append(
 /// The time a write uses once it holds the project lock (RACE-1): `now`, but never earlier than
 /// the project's latest history or audit entry (`app.project_clock`). A request reads the clock before it waits for the lock,
 /// so a write queued behind another would otherwise carry an earlier time than the one it
-/// follows; history, audit and the client's delivery then read out of commit order.
+/// follows; history, audit and the client's delivery then read out of commit order. The triggers of
+/// the same transaction read it as `app.write_time()` (migration 0049).
 pub async fn after_lock(
     conn: &mut PgConnection,
     project: ProjectId,
     now: DateTime<Utc>,
 ) -> Result<DateTime<Utc>, sqlx::Error> {
-    let at: DateTime<Utc> = sqlx::query_scalar("select app.project_clock($1, $2)")
-        .bind(project.as_uuid())
-        .bind(now)
-        .fetch_one(conn)
-        .await?;
+    let (at, _): (DateTime<Utc>, String) = sqlx::query_as(
+        "select t.at, set_config('app.write_at', t.at::text, true) \
+         from (select app.project_clock($1, $2) as at offset 0) t",
+    )
+    .bind(project.as_uuid())
+    .bind(now)
+    .fetch_one(conn)
+    .await?;
     // Postgres keeps microseconds: never give back a time a hair before the one passed in.
     Ok(at.max(now))
+}
+
+/// Tell the triggers of this transaction its time (`app.write_time()`), for a writer that locks
+/// several projects and takes no [`after_lock`] of one.
+pub(crate) async fn set_write_time(
+    conn: &mut PgConnection,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select set_config('app.write_at', $1::timestamptz::text, true)")
+        .bind(now)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// One history row with its on-behalf record, if any.

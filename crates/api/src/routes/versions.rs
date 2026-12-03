@@ -34,6 +34,9 @@
 //! `POST .../versions` takes `copy_items_from` (a version of the same milestone and kind): the
 //! new version starts with every item of it as a carry-over.
 //!
+//! A studio version carries `qc`, the request to a colleague that counts for it
+//! ([`crate::routes::qc`]); a client's never does.
+//!
 //! The creator's name appears only with `people.view_artist_names`, otherwise `"Studio"`.
 //! Anything the caller may not see (another project's version, an internal version for a
 //! client or a shared-only viewer, a deleted one) is the uniform `404`.
@@ -67,6 +70,7 @@ use crate::{
     error::ApiError,
     extract::Authed,
     routes::milestones::present,
+    routes::qc::QcView,
     routes::uploads::{optional_json, outcome_of},
     scope::{has_control, instant, parse_id, parse_project_id, require_in},
 };
@@ -284,6 +288,8 @@ pub struct VersionStudio {
     /// Whether the caller may share this review version with the client (D11, D12). What sharing
     /// needs besides (ready files, QC) is checked when they press.
     pub may_share: bool,
+    /// The QC request that counts for this version: the latest. `null` when nobody was asked.
+    pub qc: Option<QcView>,
     pub items: Vec<ItemStudio>,
 }
 
@@ -317,7 +323,7 @@ enum VersionListDoc {
 /// Documentation-only union of one version.
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(untagged)]
-#[allow(dead_code)]
+#[allow(dead_code, clippy::large_enum_variant)]
 enum VersionDoc {
     Studio(VersionStudio),
     Client(VersionClient),
@@ -336,6 +342,8 @@ struct Around {
     pending: HashMap<Uuid, db::share_queue::Pending>,
     /// The review versions the caller may share.
     may_share: Vec<Uuid>,
+    /// The QC request that counts, per version.
+    qc: HashMap<Uuid, db::qc::QcRow>,
 }
 
 impl Around {
@@ -356,8 +364,13 @@ fn studio_view(v: VersionRow, around: &Around, me: UserId) -> VersionStudio {
         }
     }
     let id = v.id.as_uuid();
+    let qc = around
+        .qc
+        .get(&v.id.as_uuid())
+        .map(|q| QcView::of(q, &around.names, me));
     VersionStudio {
         uploading,
+        qc,
         share_pending: around.pending.get(&id).map(|s| SharePending {
             due_at: instant(s.due_at),
             asked_by: around.name(s.asked_by),
@@ -481,12 +494,18 @@ async fn around(
         .map(|v| v.id.as_uuid())
         .collect();
     let may_share = db::share_queue::may_share_many(c, &review).await?;
+    let all: Vec<Uuid> = rows.iter().map(|v| v.id.as_uuid()).collect();
+    let qc = db::qc::current(c, &all).await?;
     let names = if can(p, Cap::PeopleViewArtistNames, Some(project)) {
         let mut ids: Vec<Uuid> = rows
             .iter()
             .map(|v| v.created_by.as_uuid())
             .chain(uploading.values().flatten().copied())
             .chain(pending.values().map(|s| s.asked_by))
+            .chain(
+                qc.values()
+                    .flat_map(|q| [q.asked_by.as_uuid(), q.checker.as_uuid()]),
+            )
             .collect();
         ids.sort_unstable();
         ids.dedup();
@@ -499,6 +518,7 @@ async fn around(
         uploading,
         pending,
         may_share,
+        qc,
     })
 }
 

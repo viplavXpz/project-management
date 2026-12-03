@@ -67,10 +67,14 @@ fn an_odd_sized_source_is_flagged_when_its_proxy_loses_a_pixel() {
     p.width = 854;
     p.height = 480;
     assert!(!video::size_rounded(&p, proxy_size(&p, 480)));
-    // Scaled down from 1080p is expected, not rounding.
+    // The one copy is 1080 high: an odd 1919x1079 source is shown as 1918x1078 (flagged), a
+    // source above 1080 that is scaled down is expected, not rounding.
+    p.width = 1919;
+    p.height = 1079;
+    assert!(video::size_rounded(&p, proxy_size(&p, 1078)));
     p.width = 1921;
     p.height = 1081;
-    assert!(!video::size_rounded(&p, proxy_size(&p, 720)));
+    assert!(!video::size_rounded(&p, proxy_size(&p, 1080)));
 }
 
 fn landscape(fps: Fps, audio: bool, hdr: bool) -> VideoProbe {
@@ -199,7 +203,7 @@ fn proxy_args_match_spec() {
     assert_eq!(value_of(&a, "-c:v"), "libx264");
     assert_eq!(value_of(&a, "-profile:v"), "high");
     assert_eq!(value_of(&a, "-pix_fmt"), "yuv420p");
-    assert_eq!(value_of(&a, "-preset"), "medium");
+    assert_eq!(value_of(&a, "-preset"), "veryfast");
     assert_eq!(value_of(&a, "-bf"), "0");
     assert_eq!(value_of(&a, "-g"), "12", "round(23.976 / 2)");
     assert_eq!(value_of(&a, "-keyint_min"), "12");
@@ -230,9 +234,9 @@ fn proxy_args_match_spec() {
     assert_eq!(value_of(&a, "-color_trc"), "bt709");
     assert_eq!(value_of(&a, "-colorspace"), "bt709");
     // Rate control per step.
-    assert_eq!(value_of(&a, "-crf"), "20");
-    assert_eq!(value_of(&a, "-maxrate"), "6M");
-    assert_eq!(value_of(&a, "-bufsize"), "12M");
+    assert_eq!(value_of(&a, "-crf"), "21");
+    assert_eq!(value_of(&a, "-maxrate"), "5M");
+    assert_eq!(value_of(&a, "-bufsize"), "10M");
     // TOOL_THREADS for decoding and encoding.
     assert_eq!(values_of(&a, "-threads"), vec!["6", "6"]);
     // Audio: AAC 160k stereo 48 kHz.
@@ -250,7 +254,7 @@ fn proxy_args_match_spec() {
     assert!(vf.ends_with("setsar=1,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"), "{vf}");
     assert!(!vf.contains("tonemap"), "{vf}");
 
-    // 720 and 2160 rate control; no audio.
+    // One rate control for every size; no audio.
     let p = landscape(Fps::new(25, 1).unwrap(), false, false);
     let a = strings(&proxy_args(&p, 720, 1, Path::new("s"), Path::new("o")));
     assert_eq!(
@@ -259,7 +263,7 @@ fn proxy_args_match_spec() {
             value_of(&a, "-maxrate"),
             value_of(&a, "-bufsize")
         ),
-        ("21", "3M", "6M")
+        ("21", "5M", "10M")
     );
     assert_eq!(value_of(&a, "-g"), "13", "round(25 / 2) rounds half up");
     assert_eq!(value_of(&a, "-video_track_timescale"), "10000");
@@ -273,7 +277,7 @@ fn proxy_args_match_spec() {
             value_of(&a, "-maxrate"),
             value_of(&a, "-bufsize")
         ),
-        ("21", "20M", "40M")
+        ("21", "5M", "10M")
     );
 
     // HDR: tone-mapped with zscale + hable, still tagged BT.709.
@@ -296,11 +300,8 @@ fn proxy_args_match_spec() {
 fn ladder_for_vertical_source() {
     let p = parse_probe(&sample("iphone_rotated_hlg.json")).unwrap();
     // Displayed 1080x1920: the short edge is the width.
-    let ladder = video_ladder(p.width, p.height, false);
-    assert_eq!(
-        ladder,
-        vec![(Rendition::Video720, 720), (Rendition::Video1080, 1080)]
-    );
+    let ladder = video_ladder(p.width, p.height);
+    assert_eq!(ladder, vec![(Rendition::Video1080, 1080)]);
     assert_eq!(proxy_size(&p, 720), (720, 1280));
     assert_eq!(proxy_size(&p, 1080), (1080, 1920));
     let a = strings(&proxy_args(&p, 720, 1, Path::new("s"), Path::new("o")));
@@ -308,8 +309,6 @@ fn ladder_for_vertical_source() {
         value_of(&a, "-vf").contains("w=720:h=1280"),
         "HLG: zscale sizes"
     );
-    // No 4K step for a 1080-wide vertical source even with 4K on.
-    assert_eq!(video_ladder(p.width, p.height, true).len(), 2);
     // Odd sizes stay even.
     let mut q = p.clone();
     (q.width, q.height) = (1000, 563);
@@ -336,8 +335,8 @@ fn sprite_and_poster_args() {
         assert_eq!(value_of(&a, "-f"), "mov", "{a:?}");
         assert_eq!(value_of(&a, "-enable_drefs"), "0", "{a:?}");
     }
-    assert_eq!(video::preset(2160), "fast");
-    assert_eq!(video::preset(1080), "medium");
+    assert_eq!(video::preset(2160), "veryfast");
+    assert_eq!(video::preset(1080), "veryfast");
 
     let a = strings(&sprite_args(
         &plan,
@@ -912,51 +911,28 @@ mod media {
         out
     }
 
+    /// Small-server S1: one copy only, whatever the project's old 4K setting says.
     #[tokio::test]
-    async fn ladder_respects_project_4k() {
+    async fn one_copy_for_uhd_whatever_the_old_4k_setting() {
         let tmp = tempfile::tempdir().unwrap();
         let uhd = generated(tmp.path(), "uhd.mp4", "3840x2160", "25", 1);
-        let j = job(&uhd, SourceFormat::Mp4, false);
-        let o = process(&j).await.unwrap();
-        assert_eq!(
-            kinds(&o),
-            vec![
-                Rendition::Video720,
-                Rendition::Video1080,
-                Rendition::Sprite,
-                Rendition::Poster
-            ]
-        );
-        assert_eq!(rendition(&o, Rendition::Video1080).width, Some(1920));
-        let poster = rendition(&o, Rendition::Poster);
-        assert_eq!((poster.width, poster.height), (Some(1280), Some(720)));
-
-        let j = job(&uhd, SourceFormat::Mp4, true);
-        let o = process(&j).await.unwrap();
-        assert_eq!(
-            kinds(&o),
-            vec![
-                Rendition::Video720,
-                Rendition::Video1080,
-                Rendition::Video2160,
-                Rendition::Sprite,
-                Rendition::Poster
-            ]
-        );
-        let top = rendition(&o, Rendition::Video2160);
-        assert_eq!((top.width, top.height), (Some(3840), Some(2160)));
-        let s = ffprobe_json(&["-show_streams", "-select_streams", "v:0"], &top.local);
-        assert_eq!(s["streams"][0]["height"], 2160);
-        // Every step has the same frames.
-        for r in o
-            .renditions
-            .iter()
-            .filter(|r| r.content_type == "video/mp4")
-        {
-            assert_eq!(r.meta["frame_count"], 25, "{:?}", r.kind);
+        for proxy_4k in [false, true] {
+            let j = job(&uhd, SourceFormat::Mp4, proxy_4k);
+            let o = process(&j).await.unwrap();
+            assert_eq!(
+                kinds(&o),
+                vec![Rendition::Video1080, Rendition::Sprite, Rendition::Poster]
+            );
+            let top = rendition(&o, Rendition::Video1080);
+            assert_eq!((top.width, top.height), (Some(1920), Some(1080)));
+            assert_eq!(top.meta["frame_count"], 25);
+            let s = ffprobe_json(&["-show_streams", "-select_streams", "v:0"], &top.local);
+            assert_eq!(s["streams"][0]["height"], 1080);
+            let poster = rendition(&o, Rendition::Poster);
+            assert_eq!((poster.width, poster.height), (Some(1280), Some(720)));
         }
 
-        // A small source is never upscaled: one step at its own short edge.
+        // A small source is never upscaled: one step at its own short edge, stored as 720.
         let small = generated(tmp.path(), "small.mp4", "640x360", "25", 1);
         let o = process(&job(&small, SourceFormat::Mp4, true))
             .await

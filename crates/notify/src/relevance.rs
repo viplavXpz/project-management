@@ -226,6 +226,20 @@ pub async fn still_true(
                 Relevance::True
             }
         }
+        // Taken back, or the files changed, before the message went.
+        EventKey::QcRequested => {
+            let still: bool = sqlx::query_scalar(
+                "select exists (select 1 from app.qc_requests where id = $1 and state = 'asked')",
+            )
+            .bind(subject_id)
+            .fetch_one(&mut *conn)
+            .await?;
+            if still {
+                Relevance::True
+            } else {
+                Relevance::Cancelled("no_longer_waiting")
+            }
+        }
         EventKey::StudioNote => {
             // Still the project's current note (a newer post, or clearing it, replaces it).
             let named = data

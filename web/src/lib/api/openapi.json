@@ -3150,10 +3150,20 @@
           {
             "name": "for",
             "in": "query",
-            "description": "What the picker is for. Both list the same people today.",
+            "description": "What the picker is for. `qc` lists only people who can open a draft and comment on it.",
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/PickFor"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "For `qc`: the version to check. Its creator and everybody who uploaded one of its files are\nleft out.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
             }
           }
         ],
@@ -7196,55 +7206,6 @@
         ]
       }
     },
-    "/api/projects/{id}/sharing": {
-      "put": {
-        "tags": [
-          "media"
-        ],
-        "operationId": "project_sharing",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "Project id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SharingBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": ""
-          },
-          "400": {
-            "description": ""
-          },
-          "404": {
-            "description": ""
-          },
-          "422": {
-            "description": "project_archived, invalid_share_by"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ]
-      }
-    },
     "/api/projects/{id}/studio-people": {
       "get": {
         "tags": [
@@ -8587,6 +8548,211 @@
         ]
       }
     },
+    "/api/projects/{id}/versions/{vid}/qc": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "ask",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QcAskBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QcView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/qc/{qid}/answer": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "answer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "qid",
+            "in": "path",
+            "description": "QC request id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QcAnswerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QcView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/qc/{qid}/withdraw": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "withdraw",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "qid",
+            "in": "path",
+            "description": "QC request id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QcView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/versions/{vid}/ready": {
       "post": {
         "tags": [
@@ -9001,30 +9167,13 @@
             }
           }
         ],
-        "requestBody": {
-          "description": "Needed only to share without the QC the project wants",
-          "content": {
-            "application/json": {
-              "schema": {
-                "oneOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/components/schemas/ShareBody"
-                  }
-                ]
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ShareAsked"
+                  "$ref": "#/components/schemas/Shared"
                 }
               }
             }
@@ -9033,51 +9182,7 @@
             "description": ""
           },
           "422": {
-            "description": "share_pending, qc_required, share_reason_too_long, client_drafting and the other refusals"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "media"
-        ],
-        "operationId": "undo_share",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "Project id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "vid",
-            "in": "path",
-            "description": "Version id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
             "description": ""
-          },
-          "404": {
-            "description": ""
-          },
-          "422": {
-            "description": "already_shared: the client has it"
           }
         },
         "security": [
@@ -10811,7 +10916,7 @@
           "size": {
             "type": "integer",
             "format": "int64",
-            "description": "Bytes, at most 10 GiB.",
+            "description": "Bytes: at most 2 GiB for a review original or a brief, 10 GiB for a final.",
             "minimum": 0
           },
           "slot_id": {
@@ -11979,7 +12084,8 @@
           "freelancer",
           "on_project",
           "busy_days",
-          "suggested"
+          "suggested",
+          "checked_last"
         ],
         "properties": {
           "busy_days": {
@@ -11987,6 +12093,10 @@
             "format": "int32",
             "description": "On how many of the next 5 working days something is booked (0 to 5).",
             "minimum": 0
+          },
+          "checked_last": {
+            "type": "boolean",
+            "description": "For `qc`: of these people, the last one asked to check on this project."
           },
           "free_from": {
             "type": [
@@ -12008,10 +12118,41 @@
           },
           "suggested": {
             "type": "boolean",
-            "description": "Free today or from the next working day."
+            "description": "Free today or from the next working day; for `qc` also who checked last."
           },
           "user_id": {
             "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "CommentAssignee": {
+        "type": "object",
+        "description": "Who has a comment, as studio users read it (the name as in `ActorRef`).",
+        "required": [
+          "name",
+          "handed_over"
+        ],
+        "properties": {
+          "handed_over": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HandedOver",
+                "description": "Only for the assignee and for who holds `comment.assign`; `null` for everyone else, and\nwhen a Lead assigned it or it assigned itself."
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           }
         }
@@ -12312,7 +12453,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/ActorRef"
+                "$ref": "#/components/schemas/CommentAssignee"
               }
             ]
           },
@@ -14025,8 +14166,9 @@
           "dates_changed",
           "no_longer_yours",
           "handed_over",
-          "artist_shared",
-          "share_failed",
+          "qc_requested",
+          "qc_answered",
+          "qc_ended",
           "access_ending",
           "client_late",
           "recorded_by_colleague",
@@ -14775,6 +14917,25 @@
           }
         },
         "additionalProperties": false
+      },
+      "HandedOver": {
+        "type": "object",
+        "description": "Passed on by a colleague to who has the comment now. Never in a client's answer.",
+        "required": [
+          "from_name"
+        ],
+        "properties": {
+          "from_name": {
+            "type": "string",
+            "description": "\"Studio\" for who may not see names."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "Health": {
         "type": "string",
@@ -15922,7 +16083,7 @@
         "properties": {
           "proxy_4k": {
             "type": "boolean",
-            "description": "Also make a 2160p proxy of 4K sources (applies to files processed from now on)."
+            "description": "Kept for old callers. No effect since the small-server plan: one 1080p copy is made."
           }
         },
         "additionalProperties": false
@@ -15936,7 +16097,7 @@
         "properties": {
           "proxy_4k": {
             "type": "boolean",
-            "description": "Whether 4K sources also get a 2160p proxy."
+            "description": "Kept for old callers. No effect since the small-server plan: one 1080p copy is made."
           },
           "watermark_enabled": {
             "type": "boolean",
@@ -18638,8 +18799,6 @@
           "rounds_used",
           "extra_rounds",
           "feedback_send_mode",
-          "share_by",
-          "qc_required",
           "plan_status",
           "archived",
           "stage",
@@ -18730,10 +18889,6 @@
               }
             ]
           },
-          "qc_required": {
-            "type": "boolean",
-            "description": "Sharing waits for a colleague's QC."
-          },
           "round_limit": {
             "type": "integer",
             "format": "int32"
@@ -18742,10 +18897,6 @@
             "type": "integer",
             "format": "int32",
             "description": "Counted rounds (D4): approved extra rounds included, declined and \"not counted\" ones not."
-          },
-          "share_by": {
-            "type": "string",
-            "description": "Who shares review versions with the client: `artist` or `lead` (`PUT …/sharing`)."
           },
           "stage": {
             "$ref": "#/components/schemas/Stage"
@@ -18781,6 +18932,100 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          }
+        }
+      },
+      "QcAnswerBody": {
+        "type": "object",
+        "required": [
+          "passed"
+        ],
+        "properties": {
+          "passed": {
+            "type": "boolean",
+            "description": "`false`: needs work."
+          }
+        },
+        "additionalProperties": false
+      },
+      "QcAskBody": {
+        "type": "object",
+        "required": [
+          "checker"
+        ],
+        "properties": {
+          "checker": {
+            "type": "string",
+            "format": "uuid",
+            "description": "One of `GET /api/projects/{id}/colleagues?for=qc&version=`."
+          },
+          "look_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Up to 300 characters, for the studio only."
+          }
+        },
+        "additionalProperties": false
+      },
+      "QcState": {
+        "type": "string",
+        "enum": [
+          "asked",
+          "passed",
+          "needs_work",
+          "withdrawn",
+          "reset"
+        ]
+      },
+      "QcView": {
+        "type": "object",
+        "description": "A QC request as the studio sees it.",
+        "required": [
+          "id",
+          "state",
+          "checker",
+          "checker_is_me",
+          "asked_by",
+          "asked_at"
+        ],
+        "properties": {
+          "answered_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was answered, or ended without an answer."
+          },
+          "asked_at": {
+            "type": "string"
+          },
+          "asked_by": {
+            "type": "string"
+          },
+          "checker": {
+            "type": "string",
+            "description": "The names with `people.view_artist_names`, otherwise `\"Studio\"`."
+          },
+          "checker_is_me": {
+            "type": "boolean",
+            "description": "The caller is the checker, and answers it while it is `asked`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "look_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to look at, if the asker said so."
+          },
+          "state": {
+            "$ref": "#/components/schemas/QcState",
+            "description": "`withdrawn` and `reset` both mean: not checked."
           }
         }
       },
@@ -21349,32 +21594,6 @@
           }
         }
       },
-      "ShareAsked": {
-        "type": "object",
-        "required": [
-          "due_at"
-        ],
-        "properties": {
-          "due_at": {
-            "type": "string",
-            "description": "When the client gets it. Until then it can be undone, and they see nothing."
-          }
-        }
-      },
-      "ShareBody": {
-        "type": "object",
-        "description": "Why it goes without QC.",
-        "properties": {
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "1 to 300 characters; read only where the project wants QC, nobody passed it, and the caller\nholds `version.share`.",
-            "default": null
-          }
-        }
-      },
       "ShareCheck": {
         "type": "object",
         "description": "What to check before sharing a version.",
@@ -21420,41 +21639,16 @@
           }
         }
       },
-      "SharePending": {
-        "type": "object",
-        "description": "A share that waits for its time.",
-        "required": [
-          "due_at",
-          "asked_by",
-          "asked_by_me"
-        ],
-        "properties": {
-          "asked_by": {
-            "type": "string",
-            "description": "The name with `people.view_artist_names`, otherwise `\"Studio\"`."
-          },
-          "asked_by_me": {
-            "type": "boolean"
-          },
-          "due_at": {
-            "type": "string"
-          }
-        }
-      },
-      "SharingBody": {
+      "Shared": {
         "type": "object",
         "required": [
-          "share_by",
-          "qc_required"
+          "client_number"
         ],
         "properties": {
-          "qc_required": {
-            "type": "boolean",
-            "description": "Sharing waits for a colleague's QC."
-          },
-          "share_by": {
-            "type": "string",
-            "description": "`artist`: artists share their own review versions. `lead`: holders of `version.share` do."
+          "client_number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number the client knows this version by (kept across unshare and share)."
           }
         }
       },
@@ -23151,7 +23345,6 @@
           "created_by",
           "created_by_me",
           "created_at",
-          "may_share",
           "items"
         ],
         "properties": {
@@ -23196,10 +23389,6 @@
               "null"
             ]
           },
-          "may_share": {
-            "type": "boolean",
-            "description": "Whether the caller may share this review version with the client (D11, D12). What sharing\nneeds besides (ready files, QC) is checked when they press."
-          },
           "milestone_id": {
             "type": "string",
             "format": "uuid"
@@ -23215,21 +23404,21 @@
             "format": "int32",
             "description": "Per milestone, counting every version."
           },
-          "released_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "share_pending": {
+          "qc": {
             "oneOf": [
               {
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/SharePending",
-                "description": "Shared, and not yet with the client: who pressed and when it goes. Until then it can be\nundone (`DELETE …/share`) and the version does not change."
+                "$ref": "#/components/schemas/QcView",
+                "description": "The QC request that counts for this version: the latest. `null` when nobody was asked."
               }
+            ]
+          },
+          "released_at": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "shared_at": {
@@ -23461,6 +23650,58 @@
           }
         }
       },
+      "WorkCheck": {
+        "type": "object",
+        "description": "A draft a colleague waits for the caller to check.",
+        "required": [
+          "request_id",
+          "project",
+          "milestone_name",
+          "version_id",
+          "draft",
+          "asked_by",
+          "asked_at",
+          "link"
+        ],
+        "properties": {
+          "asked_at": {
+            "type": "string"
+          },
+          "asked_by": {
+            "type": "string",
+            "description": "Who asked (`\"Studio\"` without `people.view_artist_names`)."
+          },
+          "draft": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The studio's number: \"Film, Draft 2\"."
+          },
+          "link": {
+            "type": "string",
+            "description": "`/projects/{p}/versions/{v}`."
+          },
+          "look_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "project": {
+            "$ref": "#/components/schemas/WorkProject"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "WorkFix": {
         "type": "object",
         "description": "One client comment assigned to the caller: open, in progress or reopened. Carries what the\ncard shows and the link to the frame; no author (a client's name is not needed to fix it).",
@@ -23470,6 +23711,9 @@
           "milestone_name",
           "status",
           "done",
+          "auto",
+          "can_pass_on",
+          "handed_over",
           "disputed_by",
           "no_text",
           "body",
@@ -23481,8 +23725,16 @@
           "link"
         ],
         "properties": {
+          "auto": {
+            "type": "boolean",
+            "description": "It came to you by itself, because you made the film it is on. Not said of one a person gave\nor passed on, nor of one that came as the milestone's only artist."
+          },
           "body": {
             "type": "string"
+          },
+          "can_pass_on": {
+            "type": "boolean",
+            "description": "The caller may pass it on: they hold it and may work on or give out comments here."
           },
           "comment_id": {
             "type": "string",
@@ -23511,6 +23763,17 @@
             ],
             "format": "int64",
             "minimum": 0
+          },
+          "handed_over": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HandedOver",
+                "description": "Passed on by a colleague; `null` when a Lead gave it or it came by itself."
+              }
+            ]
           },
           "has_snapshot": {
             "type": "boolean",
@@ -23838,9 +24101,17 @@
           "today",
           "week_end",
           "truncated",
-          "groups"
+          "groups",
+          "checks"
         ],
         "properties": {
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkCheck"
+            },
+            "description": "What waits for the caller to check, oldest first."
+          },
           "groups": {
             "type": "array",
             "items": {

@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Utc};
 use domain::ids::{MilestoneId, ProjectId, UserId, VersionId};
+use domain::qc::QcState;
 use serde_json::json;
 use sqlx::{Connection, PgConnection, PgPool};
 use uuid::Uuid;
@@ -26,18 +27,41 @@ use crate::versions::{Outcome, audit_entry, check_share, lock_media_project, sha
 /// The longest reason for sharing without QC.
 pub const MAX_REASON_CHARS: usize = 300;
 
-/// Whether a colleague has passed QC on `version` as it is now. Wired to `db::qc::passed` when the
-/// QC branch (migration 0049) is merged; until then nothing has passed, the safe answer.
-pub async fn qc_passed(_conn: &mut PgConnection, _version: VersionId) -> Result<bool, sqlx::Error> {
-    Ok(false)
+/// Who passed QC on each of `versions` as their files are now, in one statement
+/// (`qc::current`). A version that is not in it has not passed.
+async fn passed_by(
+    conn: &mut PgConnection,
+    versions: &[Uuid],
+) -> Result<HashMap<Uuid, UserId>, sqlx::Error> {
+    let found = crate::qc::current(conn, versions).await?;
+    Ok(found
+        .into_iter()
+        .filter(|(_, q)| q.state == QcState::Passed)
+        .map(|(v, q)| (v, q.checker))
+        .collect())
 }
 
-/// Which of `versions` have passed QC, in one statement. Wired together with [`qc_passed`].
+/// Which of `versions` have passed QC.
 pub async fn qc_passed_many(
-    _conn: &mut PgConnection,
-    _versions: &[Uuid],
+    conn: &mut PgConnection,
+    versions: &[Uuid],
 ) -> Result<Vec<Uuid>, sqlx::Error> {
-    Ok(vec![])
+    Ok(passed_by(conn, versions).await?.into_keys().collect())
+}
+
+/// Who passed QC on `version`, for the Lead's note.
+pub async fn qc_passed_by(
+    conn: &mut PgConnection,
+    version: VersionId,
+) -> Result<Option<String>, sqlx::Error> {
+    let found = passed_by(conn, &[version.as_uuid()]).await?;
+    let Some(checker) = found.get(&version.as_uuid()) else {
+        return Ok(None);
+    };
+    sqlx::query_scalar("select display_name from app.users where id = $1")
+        .bind(checker.as_uuid())
+        .fetch_optional(conn)
+        .await
 }
 
 /// Which of `versions` no artist can share (`app.not_for_artists`): the Lead's home has a row for
@@ -50,14 +74,6 @@ pub async fn not_for_artists(
         .bind(versions)
         .fetch_all(conn)
         .await
-}
-
-/// Who passed QC on `version` as it is now, for the Lead's note. Wired together with [`qc_passed`].
-pub async fn qc_passed_by(
-    _conn: &mut PgConnection,
-    _version: VersionId,
-) -> Result<Option<String>, sqlx::Error> {
-    Ok(None)
 }
 
 /// Whether the caller may share `version` with the client (`app.may_share_review`).
@@ -181,7 +197,7 @@ async fn qc_missing(
             .bind(project.as_uuid())
             .fetch_optional(&mut *conn)
             .await?;
-    Ok(required == Some(true) && !qc_passed(conn, version).await?)
+    Ok(required == Some(true) && !crate::qc::passed(conn, version).await?)
 }
 
 /// The press: every check of the share, then the row that waits until `now + hold`. Answers that
@@ -485,6 +501,7 @@ async fn share_claimed(
         return Ok(Err("not_allowed"));
     }
     // What only `version.share` may decide still needs it now.
+    // QC is asked before anything is written: the share itself ends an open request (0049).
     let lead = holds_version_share(conn, project).await?;
     if qc_missing(conn, project, version).await? && !(lead && c.reason.is_some()) {
         return Ok(Err("qc_required"));

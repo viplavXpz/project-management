@@ -55,7 +55,7 @@ use db::review_core::{current_review_version, review_facts};
 use db::tx::{with_user, with_user_read_only};
 use domain::can::can;
 use domain::capability::Cap;
-use domain::ids::{CommentId, MilestoneId, ProjectId, UserId, VersionId, VersionItemId};
+use domain::ids::{CommentId, MilestoneId, ProjectId, VersionId, VersionItemId};
 use domain::media::Fps;
 use domain::principal::{Principal, Side};
 use domain::review::{
@@ -225,6 +225,40 @@ pub struct CommentDone {
     pub at: String,
 }
 
+/// Passed on by a colleague to who has the comment now. Never in a client's answer.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct HandedOver {
+    /// "Studio" for who may not see names.
+    pub from_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl HandedOver {
+    pub(crate) fn new(h: db::assignments::HandedOver, may_see_names: bool) -> Self {
+        HandedOver {
+            from_name: if may_see_names {
+                h.name
+            } else {
+                "Studio".into()
+            },
+            reason: h.reason,
+        }
+    }
+}
+
+/// Who has a comment, as studio users read it (the name as in `ActorRef`).
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct CommentAssignee {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<Uuid>,
+    pub name: String,
+    /// Only for the assignee and for who holds `comment.assign`; `null` for everyone else, and
+    /// when a Lead assigned it or it assigned itself.
+    #[schema(required = true)]
+    pub handed_over: Option<HandedOver>,
+}
+
 /// A comment as studio users read it (never a client draft).
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct CommentStudio {
@@ -254,7 +288,7 @@ pub struct CommentStudio {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sent_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub assignee: Option<ActorRef>,
+    pub assignee: Option<CommentAssignee>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub addressed_in: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -495,7 +529,18 @@ fn author_ref(a: &AuthorView, names: &StudioNames) -> ActorRef {
     }
 }
 
-pub(crate) fn studio_view(r: CommentStudioRow, names: &StudioNames, me: UserId) -> CommentStudio {
+pub(crate) fn studio_view(
+    r: CommentStudioRow,
+    names: &StudioNames,
+    p: &Principal,
+) -> CommentStudio {
+    let me = p.user_id;
+    let project = r.project_id;
+    let may_know = r.assignee == Some(me) || can(p, Cap::CommentAssign, Some(project));
+    let handed_over = r
+        .handed_over
+        .filter(|_| may_know)
+        .map(|h| HandedOver::new(h, can(p, Cap::PeopleViewArtistNames, Some(project))));
     CommentStudio {
         id: r.id.as_uuid(),
         number: r.number,
@@ -522,7 +567,14 @@ pub(crate) fn studio_view(r: CommentStudioRow, names: &StudioNames, me: UserId) 
         anchor: anchor_view(r.anchor),
         round_id: r.round_id.map(|x| x.as_uuid()),
         sent_at: r.sent_at.map(instant),
-        assignee: r.assignee.map(|u| names.person(u)),
+        assignee: r.assignee.map(|u| {
+            let who = names.person(u);
+            CommentAssignee {
+                user_id: who.user_id,
+                name: who.name,
+                handed_over,
+            }
+        }),
         addressed_in: r.addressed_in.map(|v| v.as_uuid()),
         reopens: r.reopens.map(|c| c.as_uuid()),
         not_changing_reason: r.not_changing_reason,
@@ -785,7 +837,7 @@ async fn list(
                 Ok::<_, ApiError>(CommentsStudio {
                     comments: rows
                         .into_iter()
-                        .map(|r| studio_view(r, &names, p.user_id))
+                        .map(|r| studio_view(r, &names, &p))
                         .collect(),
                     cursor: encode_cursor(next_cursor(last, None, now)),
                     full: true,
@@ -836,7 +888,7 @@ async fn get_one(
                     .ok_or(ApiError::NotFound)?;
                 visible_version(c, &p, project, row.version_id).await?;
                 let names = studio_names(c, &p, project, std::slice::from_ref(&row)).await?;
-                Ok::<_, ApiError>(studio_view(row, &names, p.user_id))
+                Ok::<_, ApiError>(studio_view(row, &names, &p))
             })
             .await?;
             Json(view).into_response()

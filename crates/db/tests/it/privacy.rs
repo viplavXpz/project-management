@@ -258,7 +258,9 @@ async fn export_has_every_section(pool: PgPool) {
         "sessions",
         "comments_authored",
         "plan_questions_asked",
+        "qc_requests",
         "decisions_in_portal",
+        "hand_over_reasons",
         "notes_mentioning",
         "audit_as_actor",
         "downloads",
@@ -1595,4 +1597,194 @@ async fn erasure_in_a_busy_studio_stays_inside_the_time_limit(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(left, 0);
+}
+
+/// Where the reason of a hand-over is kept.
+async fn reason_copies(w: &World, text: &str) -> Vec<String> {
+    sqlx::query_scalar(
+        "select 'audit' from app.audit_events where data::text like '%' || $1 || '%' \
+         union all select 'assignment' from app.comment_assignments where reason like '%' || $1 || '%' \
+         union all select 'outbox' from app.notify_outbox where data::text like '%' || $1 || '%' \
+         union all select 'notice' from app.notifications where body like '%' || $1 || '%' \
+         union all select 'send' from app.notify_sends \
+                   where coalesce(payload::text, '') || batch_items::text like '%' || $1 || '%' \
+         order by 1",
+    )
+    .bind(text)
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap()
+}
+
+/// The reason of a hand-over goes everywhere once its actor, its old or its new holder is
+/// forgotten, also after a restore; a hand-over between other people keeps its own.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn erasure_covers_the_reason_of_a_hand_over(pool: PgPool) {
+    let w = world(pool).await;
+    let ms =
+        w.s.milestone(
+            w.p1,
+            1,
+            "Look",
+            domain::planning::MilestoneKind::Review,
+            d(12, 1),
+            d(12, 5),
+        )
+        .await
+        .unwrap();
+    let slot = w.s.slot(ms, 0, "Hero", w.lead).await.unwrap();
+    let file =
+        w.s.file(db::testing::NewFile::ready(w.p1, "review", "a.png", w.lead))
+            .await
+            .unwrap();
+    let v =
+        w.s.version(db::testing::NewVersion {
+            shared_as: Some(1),
+            items: &[(slot, file)],
+            ..db::testing::NewVersion::internal(ms, 1, w.lead)
+        })
+        .await
+        .unwrap();
+    let item: Uuid = sqlx::query_scalar("select id from app.version_items where version_id = $1")
+        .bind(v)
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    // Three hand-overs; a different part of each is erased.
+    let mut all: Vec<[UserId; 3]> = vec![];
+    for n in 0..3 {
+        let mut three = vec![];
+        for part in ["actor", "old", "new"] {
+            let name = format!("{part} Person{n}");
+            let mail = format!("{part}{n}@xperie.nz");
+            three.push(w.s.staff(&name, &mail, w.roles.artist).await.unwrap());
+        }
+        let [actor, old, new] = [three[0], three[1], three[2]];
+        let c =
+            w.s.comment(db::testing::NewComment::draft(item, w.ravi))
+                .await
+                .unwrap();
+        let text = format!("Because{n} of home");
+        let at = t0() + chrono::Duration::minutes(n);
+        sqlx::query(
+            "insert into app.comment_assignments (comment_id, studio_id, project_id, assignee_id, \
+             assigned_by, assigned_at, passed_from, handed_over_at, reason) \
+             values ($1, $2, $3, $4, $5, $6, $7, $6, $8)",
+        )
+        .bind(c)
+        .bind(w.s.id.as_uuid())
+        .bind(w.p1.as_uuid())
+        .bind(new.as_uuid())
+        .bind(actor.as_uuid())
+        .bind(at)
+        .bind(old.as_uuid())
+        .bind(&text)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+        // The trigger writes the outbox row.
+        let audit: i64 = sqlx::query_scalar(
+            "insert into app.audit_events (studio_id, actor_user_id, action, target_type, \
+             target_id, data, at) values ($1, $2, 'comments.handed_over', 'comment', $3, $4, $5) \
+             returning id",
+        )
+        .bind(w.s.id.as_uuid())
+        .bind(actor.as_uuid())
+        .bind(c)
+        .bind(
+            json!({ "project": w.p1, "comments": [c], "before": { "assignees": [old] },
+                      "after": { "assignee": new }, "reason": text }),
+        )
+        .bind(at)
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+        // What was said to the Lead; and to somebody else whose message holds it (their batch).
+        for (event, category) in [("handed_over", "feedback"), ("assigned_to_you", "my_work")] {
+            sqlx::query(
+                "insert into app.notifications (studio_id, user_id, event, category, project_id, \
+                 title, body, created_at) values ($1, $2, $3, $4, $5, 'Passed on', $6, $7)",
+            )
+            .bind(w.s.id.as_uuid())
+            .bind(w.lead.as_uuid())
+            .bind(event)
+            .bind(category)
+            .bind(w.p1.as_uuid())
+            .bind(format!("“{text}”"))
+            .bind(at)
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "insert into app.notify_sends (studio_id, event, user_id, channel, idempotency_key, \
+             status, send_after, payload, batch_items) \
+             values ($1, 'assigned_to_you', $2, 'email', $3, 'queued', now(), $4, $5)",
+        )
+        .bind(w.s.id.as_uuid())
+        .bind(w.lead.as_uuid())
+        .bind(format!("k{n}"))
+        .bind(json!({ "body": text }))
+        .bind(json!([{ "key": "comment:x", "hand_over": audit.to_string(), "note": text }]))
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+        all.push([actor, old, new]);
+    }
+    let everywhere = ["assignment", "audit", "notice", "notice", "outbox", "send"];
+    for n in 0..3 {
+        assert_eq!(reason_copies(&w, &format!("Because{n} ")).await, everywhere);
+    }
+    // The export names what the person wrote.
+    let out = with_user(&w.db.app, w.admin, async |c| {
+        export_person(c, all[0][0]).await
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(out["hand_over_reasons"][0]["text"], "Because0 of home");
+    assert_eq!(out["hand_over_reasons"].as_array().unwrap().len(), 1);
+
+    for (n, part) in ["actor", "old", "new"].iter().enumerate() {
+        let i = EraseInput {
+            user: all[n][n],
+            confirm_name: format!("{part} Person{n}"),
+            reason: "Asked by email".into(),
+            redact: vec![],
+        };
+        assert_eq!(
+            erase_as(&w, w.admin, i).await.unwrap(),
+            EraseOutcome::Erased { redacted: 0 }
+        );
+        for m in 0..3 {
+            let left = reason_copies(&w, &format!("Because{m} ")).await;
+            if m <= n {
+                assert!(left.is_empty(), "{part} {m}: {left:?}");
+            } else {
+                assert_eq!(left, everywhere, "{part} {m}");
+            }
+        }
+    }
+    assert_eq!(
+        reason_copies(&w, REDACTED).await.len(),
+        3 * 4 + 2,
+        "said to be removed; the new holder's assignment went with them"
+    );
+
+    // A restore brings the first one back; replaying the ledger takes it out again.
+    sqlx::raw_sql(
+        "update app.audit_events set data = jsonb_set(data, '{reason}', '\"Because0 of home\"') \
+           where action = 'comments.handed_over' and data ->> 'reason' is not null; \
+         update app.notifications set body = 'Because0 of home' where event = 'handed_over'; \
+         update app.comment_assignments set reason = 'Because0 of home';",
+    )
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    assert!(!reason_copies(&w, "Because0 ").await.is_empty());
+    sqlx::query("select app.privacy_reapply()")
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(reason_copies(&w, "Because0 ").await, Vec::<String>::new());
 }

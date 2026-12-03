@@ -9,12 +9,13 @@
 //! directory shared by all pools (`{root}/../.reservations`), written and summed under an
 //! exclusive file lock. Each holds the bytes reserved and the job's directory.
 //!
-//! The space left for jobs ([`headroom`]) is `min(capacity, free + written − min_free) −
-//! reserved`: what running jobs already wrote is part of their reservation and no longer part
-//! of the free space, so it is added back instead of being counted twice (W-7). `min_free`
-//! (`SCRATCH_MIN_FREE_BYTES`) is a floor that jobs never use, for whatever else lives on the
-//! disk (Postgres and its WAL when scratch shares the database disk). `capacity`
-//! (`SCRATCH_MAX_BYTES`) caps what jobs use even when the disk has more.
+//! The space left for jobs ([`headroom`]) is the smaller of `capacity − reserved by this pool`
+//! and `free + written − min_free − reserved by every pool`: what running jobs already wrote is
+//! part of their reservation and no longer part of the free space, so it is added back instead
+//! of being counted twice (W-7). `min_free` (`SCRATCH_MIN_FREE_BYTES`) is a floor that jobs never
+//! use, for whatever else lives on the disk (Postgres and its WAL when scratch shares the
+//! database disk), so every pool counts against it. `capacity` (`SCRATCH_MAX_BYTES`) caps what
+//! one worker's jobs use, even when the disk has more; each worker has its own.
 //!
 //! A job whose estimate exceeds [`Scratch::total`] (the capacity, or the whole disk less the
 //! floor) can never run and fails permanently (`too_large_for_scratch`) instead of being
@@ -59,16 +60,31 @@ fn sanitize(s: &str) -> String {
     if s.is_empty() { "root".into() } else { s }
 }
 
-/// Bytes a new job could reserve: `min(capacity, free + written − min_free) − reserved`, where
-/// `entries` are the current reservations as `(reserved, written so far)`.
-pub fn headroom(free: u64, limits: Limits, entries: &[(u64, u64)]) -> u64 {
-    let reserved: u64 = entries.iter().fold(0, |a, (n, _)| a.saturating_add(*n));
-    let written: u64 = entries
-        .iter()
-        .fold(0, |a, (n, w)| a.saturating_add((*w).min(*n)));
-    let disk = free.saturating_add(written).saturating_sub(limits.min_free);
-    let total = limits.capacity.map_or(disk, |c| c.min(disk));
-    total.saturating_sub(reserved)
+/// A reservation as read from the shared volume: `(reserved, written so far, held by this pool)`.
+pub type Held = (u64, u64, bool);
+
+/// Bytes a new job of this pool could reserve: the smaller of
+/// - the pool's own room: `capacity` less what this pool's jobs reserved (each worker has its own
+///   `SCRATCH_MAX_BYTES`), and
+/// - the disk's room: `free + written − min_free` less what every pool reserved (the floor is the
+///   disk's, so all pools count against it; what running jobs already wrote is part of their
+///   reservation and no longer of the free space, so it is added back instead of counted twice).
+pub fn headroom(free: u64, limits: Limits, entries: &[Held]) -> u64 {
+    let (mut reserved, mut written, mut own) = (0u64, 0u64, 0u64);
+    for (n, w, mine) in entries {
+        reserved = reserved.saturating_add(*n);
+        written = written.saturating_add((*w).min(*n));
+        if *mine {
+            own = own.saturating_add(*n);
+        }
+    }
+    let disk = free
+        .saturating_add(written)
+        .saturating_sub(limits.min_free)
+        .saturating_sub(reserved);
+    limits
+        .capacity
+        .map_or(disk, |c| disk.min(c.saturating_sub(own)))
 }
 
 impl Scratch {
@@ -152,7 +168,7 @@ impl Scratch {
     }
 
     fn headroom_locked(&self, except: Option<&Path>) -> io::Result<u64> {
-        let entries = read_entries(&self.reservations, except)?;
+        let entries = read_entries(&self.reservations, except, &self.root)?;
         let free = fs2::available_space(&self.root)?;
         Ok(headroom(free, self.limits, &entries))
     }
@@ -316,8 +332,13 @@ fn write_entry(path: &Path, needed: u64, dir: &Path) -> io::Result<()> {
     std::fs::write(path, format!("{needed}\n{}", dir.display()))
 }
 
-/// Every reservation as `(reserved, written so far)`, except the file `except`.
-fn read_entries(reservations: &Path, except: Option<&Path>) -> io::Result<Vec<(u64, u64)>> {
+/// Every reservation (see [`Held`]), except the file `except`; `pool_root` is this pool's scratch
+/// root, which tells its own job directories from another pool's.
+fn read_entries(
+    reservations: &Path,
+    except: Option<&Path>,
+    pool_root: &Path,
+) -> io::Result<Vec<Held>> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(reservations)? {
         let entry = entry?;
@@ -330,8 +351,10 @@ fn read_entries(reservations: &Path, except: Option<&Path>) -> io::Result<Vec<(u
             .next()
             .and_then(|l| l.trim().parse::<u64>().ok())
             .unwrap_or(0);
-        let written = lines.next().map_or(0, |p| dir_size(Path::new(p.trim())));
-        out.push((needed, written));
+        let dir = lines.next().map(|p| PathBuf::from(p.trim()));
+        let written = dir.as_deref().map_or(0, dir_size);
+        let own = dir.as_deref().is_some_and(|d| d.starts_with(pool_root));
+        out.push((needed, written, own));
     }
     Ok(out)
 }
@@ -392,12 +415,12 @@ impl Reservation {
             return Ok(Grow::NeverFits);
         }
         let _lock = lock(&self.reservations)?;
-        let entries = read_entries(&self.reservations, Some(&self.path))?;
+        let entries = read_entries(&self.reservations, Some(&self.path), &self.root)?;
         let free = fs2::available_space(&self.root)?;
         // This job's own written bytes are part of the free space it already used.
         let own_written = dir_size(&self.dir).min(needed);
         let mut all = entries;
-        all.push((0, own_written));
+        all.push((0, own_written, true));
         if headroom(free, self.limits, &all) < needed {
             return Ok(Grow::NotNow);
         }
@@ -452,9 +475,9 @@ pub mod estimate {
     const MIB: u64 = 1024 * 1024;
     /// Headroom on top of every estimate (tool temporaries, logs).
     pub const MARGIN: u64 = 512 * MIB;
-    /// Bytes per millisecond of all proxies together at their peak rates (40 + 12 + 6 Mbit/s,
-    /// audio and container overhead on top): about 8 MB per second of video.
-    const VIDEO_BYTES_PER_MS: u64 = 8_000;
+    /// Bytes per millisecond of the one proxy at its peak rate (5 Mbit/s is about 625 bytes, the
+    /// 160 kbit/s audio and the container about 25 more): about 1 MB per second of video.
+    const VIDEO_BYTES_PER_MS: u64 = 1_000;
     /// Sprite and poster.
     const VIDEO_STILLS: u64 = 64 * MIB;
     /// Bytes per pixel of the 16-bit RGBA intermediate TIFF of an EXR or PSD.
@@ -497,8 +520,8 @@ pub mod estimate {
             JobKind::ProcessVideo => size
                 .saturating_add(duration_ms.map_or(0, video_outputs))
                 .saturating_add(MARGIN),
-            // One copy of the source it renders (a `video_720` proxy, a `glb_web`, an
-            // `image_review`) and its one image; the job grows the reservation for bigger ones.
+            // One copy of the source it renders (the video's 1080p or 720p proxy, a
+            // `glb_web`, an `image_review`) and its one image; the job grows the reservation for bigger ones.
             JobKind::RenderModelPoster | JobKind::CommentSnapshot => RENDER_JOB,
             JobKind::ExpireUploads | JobKind::GcObjects => MARGIN,
             // Plan 8 H3: one HTML document and its PDF.
@@ -522,33 +545,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reservations_are_shared_between_pools_and_released_on_drop() {
+    fn the_cap_is_per_pool_and_the_floor_counts_every_pool() {
         let shared = tempfile::tempdir().unwrap();
         let video = Scratch::new(&shared.path().join("video"), Some(1000)).unwrap();
         let general = Scratch::new(&shared.path().join("general"), Some(1000)).unwrap();
         let a = video.admit(JobId::new(), 700).unwrap().expect("fits");
+        // Each worker has its own SCRATCH_MAX_BYTES: the other pool's 700 do not count against it.
+        let b = general
+            .admit(JobId::new(), 700)
+            .unwrap()
+            .expect("the general cap is its own");
         assert!(
             general.admit(JobId::new(), 400).unwrap().is_none(),
-            "the other pool's 700 count"
+            "its own 700 and 400 are over its own 1000"
         );
-        let b = general.admit(JobId::new(), 300).unwrap().expect("fits");
         drop(a);
-        assert!(general.admit(JobId::new(), 600).unwrap().is_some());
+        assert!(general.admit(JobId::new(), 300).unwrap().is_some());
         drop(b);
         // A restart of one pool sweeps only its own reservations.
         let _c = general.admit(JobId::new(), 900).unwrap().unwrap();
-        let _d = Scratch::new(&shared.path().join("video"), Some(1000)).unwrap();
-        _d.sweep_on_start().unwrap();
-        assert!(video.admit(JobId::new(), 200).unwrap().is_none());
+        let d = Scratch::new(&shared.path().join("video"), Some(1000)).unwrap();
+        d.sweep_on_start().unwrap();
+        assert!(video.admit(JobId::new(), 200).unwrap().is_some());
+        assert!(
+            general.admit(JobId::new(), 200).unwrap().is_none(),
+            "900 held, cap 1000"
+        );
     }
 
     #[test]
     fn headroom_counts_written_bytes_once_and_keeps_the_floor() {
         let none = Limits::default();
+        // Entries: (reserved, written so far, held by this pool).
         // 10 free, a job reserved 8 and already wrote 6 of them: 16 in all, 8 still held.
-        assert_eq!(headroom(10, none, &[(8, 6)]), 8);
+        assert_eq!(headroom(10, none, &[(8, 6, true)]), 8);
         // Written beyond the reservation does not count as reserved space.
-        assert_eq!(headroom(10, none, &[(8, 20)]), 10);
+        assert_eq!(headroom(10, none, &[(8, 20, true)]), 10);
         let floor = Limits {
             capacity: None,
             min_free: 4,
@@ -559,7 +591,19 @@ mod tests {
             capacity: Some(5),
             min_free: 0,
         };
-        assert_eq!(headroom(10, capped, &[(2, 2)]), 3);
+        assert_eq!(headroom(10, capped, &[(2, 2, true)]), 3);
+        // The cap counts this pool's reservations only; the floor counts every pool's.
+        assert_eq!(
+            headroom(100, capped, &[(4, 0, false)]),
+            5,
+            "other pool, own cap"
+        );
+        assert_eq!(headroom(100, capped, &[(4, 0, false), (2, 0, true)]), 3);
+        assert_eq!(
+            headroom(10, floor, &[(4, 0, false)]),
+            2,
+            "floor 4 + other pool's 4 of 10"
+        );
     }
 
     #[test]
@@ -631,9 +675,21 @@ mod tests {
             estimate::needed(K::ProcessImage, M::Image, F::Exr, 100, None, 1000),
             100 + 8000 + m
         );
-        // A one-minute video: about 480 MB of proxies on top of the original.
+        // A one-minute video: about 60 MB of proxy (one 1080p copy) on top of the original.
         let one_minute = estimate::needed(K::ProcessVideo, M::Video, F::Mov, gib, Some(60_000), 0);
-        assert_eq!(one_minute, gib + 480_000_000 + 64 * 1024 * 1024 + m);
+        assert_eq!(one_minute, gib + 60_000_000 + 64 * 1024 * 1024 + m);
+        // Small-server I3: a 2 GiB, 60 minute film fits a worker's 12 GiB of scratch (2 GiB
+        // original + 3.6 GB of proxy + stills + margin is about 6 GiB).
+        let film = estimate::needed(
+            K::ProcessVideo,
+            M::Video,
+            F::Mov,
+            2 * gib,
+            Some(3_600_000),
+            0,
+        );
+        assert!(film < 12 * gib, "{film}");
+        assert!(film > 5 * gib, "the estimate is not a token amount: {film}");
         assert_eq!(
             estimate::needed(K::ProcessVideo, M::Video, F::Mov, gib, None, 0),
             gib + m

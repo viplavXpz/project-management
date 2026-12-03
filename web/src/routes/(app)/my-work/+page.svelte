@@ -31,4 +31,4 @@
 <svelte:head><title>My work · Xperienz</title></svelte:head>
 
 <PageHeader title="My work" {meta} />
-<WorkList view={data.work} />
+<WorkList view={data.work} me={data.me?.user_id ?? ''} />

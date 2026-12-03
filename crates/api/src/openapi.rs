@@ -61,6 +61,7 @@ pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
         ("review_state", routes::review_state::Doc::openapi()),
         ("assignments", routes::assignments::Doc::openapi()),
         ("hand_over", routes::hand_over::Doc::openapi()),
+        ("qc", routes::qc::Doc::openapi()),
         ("comment_status", routes::comment_status::Doc::openapi()),
         ("feedback", routes::feedback::Doc::openapi()),
         ("fixes", routes::fixes::Doc::openapi()),
