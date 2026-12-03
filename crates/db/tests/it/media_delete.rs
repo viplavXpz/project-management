@@ -411,8 +411,15 @@ async fn bulk_delete_cancels_jobs_and_restore_requeues(pool: PgPool) {
         restore(&w, w.admin, w.project, t0() + Duration::days(1)).await,
         MediaOutcome::Restored { files: 5 }
     );
-    assert_eq!(state(waiting).await, vec!["cancelled", "queued"]);
-    assert_eq!(state(running).await, vec!["cancelled", "queued"]);
+    // Sorted: the restore job's clock is t0 + 1 day, which is no longer later than the real
+    // `now()` of the jobs inserted above, so creation order would make this test date-dependent.
+    let sorted = async |f: Uuid| {
+        let mut v = state(f).await;
+        v.sort();
+        v
+    };
+    assert_eq!(sorted(waiting).await, vec!["cancelled", "queued"]);
+    assert_eq!(sorted(running).await, vec!["cancelled", "queued"]);
     // Ready files get no job.
     let n: i64 =
         sqlx::query_scalar("select count(*) from app.jobs where payload->>'file_id' = any($1)")
