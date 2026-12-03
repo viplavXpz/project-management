@@ -307,7 +307,7 @@ enum VersionListDoc {
 /// Documentation-only union of one version.
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(untagged)]
-#[allow(dead_code)]
+#[allow(dead_code, clippy::large_enum_variant)]
 enum VersionDoc {
     Studio(VersionStudio),
     Client(VersionClient),
