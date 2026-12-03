@@ -138,11 +138,14 @@ test('discard_drafts_is_asked_before_sharing_a_newer_version', async ({ page, re
 	await ask.getByRole('button', { name: 'Wait for their feedback' }).click();
 	await expect(page.getByText('Not shared: the client is still writing feedback')).toBeVisible();
 	expect(await shared()).toBe('internal');
-	await ready.getByRole('button', { name: 'Not yet' }).click();
+	await ready.getByRole('button', { name: 'Cancel' }).click();
 
 	await share();
 	await ask.getByRole('button', { name: 'Share and discard their comments' }).click();
-	await expect(toast(page, /has it now/)).toBeVisible();
+	// A share waits a moment before it goes (5 minutes in production): the toast says it is going, and
+	// the test runs the waiting shares at once.
+	await expect(toast(page, /Going to |has it now/)).toBeVisible();
+	expect((await page.request.post(`${API}/api/test/run-shares`)).ok()).toBeTruthy();
 	expect(await shared()).toBe('shared');
 	// The client's draft is gone, and the new version is the one to review.
 	await signInAs(page, f.client_lead!.email);
