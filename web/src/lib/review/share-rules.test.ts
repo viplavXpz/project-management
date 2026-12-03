@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	answersBy,
 	clientDraftingSentence,
 	endedWords,
 	goingText,
@@ -20,10 +21,10 @@ describe('needsReason: a reason is asked only to go on without QC the project wa
 });
 
 describe('shareDialogLines', () => {
-	const base = { name: 'Film, Draft 2', company: 'Orrin', checker: 'Meera Nair', passed: true, holdSeconds: 300, dueOn: '2026-12-14' };
+	const base = { name: 'Film, Draft 2', company: 'Orrin', checker: 'Meera Nair', passed: true, holdSeconds: 300, dueOn: '2026-12-14', nextNumber: 1 };
 	it('says who passed QC, or that nobody did', () => {
-		expect(shareDialogLines(base).what).toBe('Film, Draft 2 becomes a version for Orrin. QC passed by Meera.');
-		expect(shareDialogLines({ ...base, passed: false }).what).toBe('Film, Draft 2 becomes a version for Orrin. Nobody has passed QC on it.');
+		expect(shareDialogLines(base).what).toBe('Film, Draft 2 becomes Version 1 for Orrin. QC passed by Meera.');
+		expect(shareDialogLines({ ...base, passed: false }).what).toBe('Film, Draft 2 becomes Version 1 for Orrin. Nobody has passed QC on it.');
 	});
 	it("says the client's day, from the server", () => {
 		expect(shareDialogLines(base).deadline).toBe('Orrin has until Mon 14 Dec, 18:00 IST to answer.');
@@ -36,14 +37,23 @@ describe('shareDialogLines', () => {
 	});
 });
 
+describe('answersBy: after sharing', () => {
+	it('when the client answers, and who can still take it back', () => {
+		expect(answersBy('Orrin', '2026-12-14')).toBe('Orrin answers by Mon 14 Dec, 18:00 IST. From here only the Lead can take it back.');
+		expect(answersBy('Orrin', '')).toBe('From here only the Lead can take it back.');
+	});
+});
+
 describe('goingText: nothing is called shared before it reached the client', () => {
 	const due = '2026-12-10T10:05:00Z';
 	const at = (iso: string) => Date.parse(iso);
 	it('counts the wait and says you can undo', () => {
-		expect(goingText(due, at('2026-12-10T10:00:30Z'), 'Orrin')).toBe('Going to Orrin in 5 minutes. You can undo until then.');
-		expect(goingText(due, at('2026-12-10T10:04:50Z'), 'Orrin')).toBe('Going to Orrin in less than a minute. You can undo until then.');
-		expect(goingText(due, at('2026-12-10T10:06:00Z'), 'Orrin')).toBe('Going to Orrin now.');
-		expect(goingText(due, at('2026-12-10T10:00:30Z'), 'Orrin')).not.toContain('Shared');
+		expect(goingText(due, at('2026-12-10T10:00:30Z'), 'Orrin', true)).toBe('Going to Orrin in 5 minutes. You can undo until then.');
+		// Somebody else pressed it: no "You can undo".
+		expect(goingText(due, at('2026-12-10T10:00:30Z'), 'Orrin', false)).toBe('Going to Orrin in 5 minutes.');
+		expect(goingText(due, at('2026-12-10T10:04:50Z'), 'Orrin', true)).toBe('Going to Orrin in less than a minute. You can undo until then.');
+		expect(goingText(due, at('2026-12-10T10:06:00Z'), 'Orrin', true)).toBe('Going to Orrin now.');
+		expect(goingText(due, at('2026-12-10T10:00:30Z'), 'Orrin', true)).not.toContain('Shared');
 	});
 });
 
@@ -63,12 +73,17 @@ describe('clientDraftingSentence (M-5): the sentence depends on the role', () =>
 
 describe('endedWords: what happened when the wait was over', () => {
 	const due = '2026-12-10T10:05:00Z';
-	const w = { wasWaiting: true, waiting: false, shared: false, due };
+	const w = { wasWaiting: true, waiting: false, shared: false, due, mine: true };
 	it('went to the client', () => {
 		expect(endedWords({ ...w, shared: true, now: Date.parse('2026-12-10T10:05:30Z') })).toBe('It went to the client.');
 	});
 	it('did not go out only when its time had come', () => {
 		expect(endedWords({ ...w, now: Date.parse('2026-12-10T10:06:00Z') })).toContain('did not go out');
+	});
+	it('"in your notifications" only to the person who pressed', () => {
+		const late = { ...w, now: Date.parse('2026-12-10T10:06:00Z') };
+		expect(endedWords(late)).toContain('in your notifications');
+		expect(endedWords({ ...late, mine: false })).toBe('The share did not go out, and the client saw nothing.');
 	});
 	it('undone before its time says so, never "did not go out"', () => {
 		const said = endedWords({ ...w, now: Date.parse('2026-12-10T10:01:00Z') });

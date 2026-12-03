@@ -5,7 +5,7 @@
  * No `$app` imports, so it is unit-tested in Node.
  */
 import type { components } from '$lib/api/schema';
-import { rowDay, instantDay } from '$lib/format';
+import { instantDay, istTime, istToday, rowDay } from '$lib/format';
 
 export type QcView = components['schemas']['QcView'];
 export type QcState = components['schemas']['QcState'];
@@ -35,6 +35,12 @@ export interface DraftInput {
 	mayShare?: boolean;
 	/** Waiting: the caller pressed it, or holds `version.share`. Default true. */
 	mayUndo?: boolean;
+	/** The version says the caller may send it for QC and withdraw that (`may_ask_qc`); default true. */
+	mayAsk?: boolean;
+	/** The version belongs to an internal milestone: it is never shared. */
+	internal?: boolean;
+	/** The caller asked for the check: the answer comes to them. */
+	askedByMe?: boolean;
 }
 
 export interface DraftButtons {
@@ -46,10 +52,9 @@ export interface DraftButtons {
 	note: string;
 }
 
-export const isChecked = (qc: QcState | null) => qc === 'asked' || qc === 'passed' || qc === 'needs_work';
-
 /** Who may press "Share with client" on this draft now, and with which words. */
 function shareButton(i: DraftInput): DraftButton | null {
+	if (i.internal) return null;
 	// The version's own `may_share` decides when the server sent it; the role only words the button.
 	const mine = i.mayShare ?? (i.role === 'lead' || i.shareBy === 'artist');
 	if (!mine) return null;
@@ -57,6 +62,14 @@ function shareButton(i: DraftInput): DraftButton | null {
 	if (!i.qcRequired) return { key: 'share', label: i.qc === 'needs_work' ? 'Share anyway' : 'Share with client' };
 	// QC is required and nobody passed it: only the Lead can go on, with a reason.
 	return i.role === 'lead' ? { key: 'share_without', label: 'Share without QC…' } : null;
+}
+
+/** Whose turn it is, for somebody who may not share. */
+function whoShares(i: DraftInput): string {
+	if (i.internal) return 'This step is internal: the client never gets it.';
+	if (i.qcRequired && i.qc !== 'passed') return 'This project needs QC before sharing.';
+	if (i.shareBy === 'artist') return 'The artist who made it, another full-time artist on this project or the Lead shares it.';
+	return i.qc === 'passed' ? "It is on the Lead's home to share. Nothing to do for you." : 'The Lead shares on this project.';
 }
 
 export function draftButtons(i: DraftInput): DraftButtons {
@@ -67,51 +80,68 @@ export function draftButtons(i: DraftInput): DraftButtons {
 		return { others: [], note: 'From here only the Lead can take it back.' };
 	}
 	const share = shareButton(i);
+	const mayAsk = i.mayAsk !== false;
 	const others: DraftButton[] = [];
 	let main: DraftButton | undefined;
 	let note = '';
-	const sharesFirst = i.role === 'lead' && i.shareBy === 'lead';
 	switch (i.qc) {
 		case 'asked':
-			others.push({ key: 'withdraw', label: 'Withdraw' });
-			if (share) others.push(share);
-			note = 'You get a message when it is checked.';
+			if (mayAsk) others.push({ key: 'withdraw', label: 'Withdraw' });
+			if (share && mayAsk) others.push(share);
+			else if (share) main = share;
+			note = i.askedByMe ? 'You get a message when it is checked.' : '';
+			if (!main && others.length === 0 && !note) note = 'Nothing to do for you until it is checked.';
 			break;
 		case 'needs_work':
-			if (i.mayUpload) main = { key: 'upload', label: 'Upload new files' };
-			else note = 'Only the artists on this draft can upload new files.';
-			// New files do not end a "needs work" (only a pending or passed check ends): ask again when they are in.
-			others.push({ key: 'ask', label: 'Send for QC again' });
-			if (share) others.push(share);
+			// New files start the check over: the draft is "not checked yet" again, with Send for QC.
+			if (i.mayUpload) {
+				main = { key: 'upload', label: 'Upload new files' };
+				if (share) others.push(share);
+			} else {
+				main = share ?? undefined;
+				note = 'Only the artists on this draft can upload new files.';
+			}
 			break;
 		case 'passed':
-			if (share && (i.role === 'lead') === (i.shareBy === 'lead')) main = share;
-			else if (share) others.push(share);
-			else note = "It is on the Lead's home to share. Nothing to do for you.";
+			main = share ?? undefined;
+			if (!share) note = whoShares(i);
 			break;
 		default: {
 			const ask: DraftButton = { key: 'ask', label: 'Send for QC' };
 			// A Lead who shares, where QC is not required, shares first; everyone else asks first.
-			if (share && sharesFirst && share.key === 'share') {
+			if (share && (!mayAsk || (i.role === 'lead' && i.shareBy === 'lead' && share.key === 'share'))) {
 				main = share;
-				others.push(ask);
+				if (mayAsk) others.push(ask);
 			} else {
-				main = ask;
+				if (mayAsk) main = ask;
 				if (share) others.push(share);
-				else note = i.qcRequired ? 'This project needs QC before sharing.' : 'The Lead shares on this project.';
+				else note = whoShares(i);
 			}
 		}
 	}
 	return { main, others, note };
 }
 
+/** The checker's box (`box`) and whether it takes an answer (`answering`: then it is the room's bar). */
+export function checkingNow(qc: Pick<QcView, 'state' | 'checker_is_me'> | null | undefined, holding: boolean): { box: boolean; answering: boolean } {
+	const answering = !!qc?.checker_is_me && qc.state === 'asked';
+	return { box: answering || (!!qc?.checker_is_me && holding), answering };
+}
+
 // ---- Words --------------------------------------------------------------------------------
 
-/** Where the check stands, one line. */
-export function qcStatus(qc: QcView | null | undefined): { kind: 'dim' | 'warn' | 'ok'; text: string } {
+/** What the toast says after Withdraw. */
+export const WITHDRAWN = 'Withdrawn';
+
+/** Where the check stands, one line. The time is the studio's. */
+export function qcStatus(qc: QcView | null | undefined, today: string = istToday()): { kind: 'dim' | 'warn' | 'ok'; text: string } {
 	if (!qc || qc.state === 'withdrawn' || qc.state === 'reset') return { kind: 'dim', text: 'Not checked yet' };
 	const who = first(qc.checker);
-	if (qc.state === 'asked') return { kind: 'dim', text: `With ${who} for QC` };
+	if (qc.state === 'asked') {
+		const on = qc.asked_at ? instantDay(qc.asked_at) : '';
+		const since = !on ? '' : ` since ${on === today ? istTime(qc.asked_at) : rowDay(on, today)}`;
+		return { kind: 'dim', text: `With ${who} for QC${since}` };
+	}
 	if (qc.state === 'needs_work') return { kind: 'warn', text: `Needs work, says ${who}` };
 	const day = qc.answered_at ? rowDay(instantDay(qc.answered_at)) : '';
 	return { kind: 'ok', text: `QC passed by ${who}${day ? `, ${day}` : ''}` };
@@ -138,7 +168,7 @@ export const NEEDS_COMMENT = 'Write what needs work first, then press Needs work
 export function endedNote(state: QcState): string {
 	switch (state) {
 		case 'withdrawn':
-			return 'The request was taken back, so there is nothing to answer now. What you wrote is kept below.';
+			return 'This check was withdrawn, so there is nothing to answer now. What you wrote is kept below.';
 		case 'reset':
 			return 'The files changed, so this check ended. What you wrote is kept below.';
 		case 'passed':

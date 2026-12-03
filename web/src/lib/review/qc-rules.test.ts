@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { draftButtons, endedNote, qcStatus, whenRoomGone, type DraftInput, type QcState, type QcView } from './qc-rules';
+import { checkingNow, draftButtons, endedNote, qcStatus, WITHDRAWN, whenRoomGone, type DraftInput, type QcState, type QcView } from './qc-rules';
 
 const STATES: (QcState | null)[] = [null, 'asked', 'passed', 'needs_work', 'withdrawn', 'reset'];
 const SHARED: DraftInput['shared'][] = ['no', 'waiting', 'sent'];
@@ -11,7 +11,9 @@ function all(): DraftInput[] {
 			for (const shareBy of ['artist', 'lead'] as const)
 				for (const role of ['artist', 'lead'] as const)
 					for (const mayUpload of [false, true])
-						for (const shared of SHARED) out.push({ qc, qcRequired, shareBy, role, mayUpload, shared });
+						for (const mayAsk of [false, true])
+							for (const mayShare of [undefined, false, true])
+								for (const shared of SHARED) out.push({ qc, qcRequired, shareBy, role, mayUpload, mayAsk, mayShare, shared });
 	return out;
 }
 
@@ -37,12 +39,33 @@ describe('draftButtons: one main button at a time', () => {
 		}
 		for (const i of all().filter((x) => x.shared === 'sent')) expect(draftButtons(i).others).toEqual([]);
 	});
+	it('a way on in every state: a button, or a line that says whose turn it is', () => {
+		for (const i of all()) {
+			const b = draftButtons(i);
+			expect(!!b.main || b.others.length > 0 || b.note !== '', JSON.stringify(i)).toBe(true);
+		}
+	});
+	it('without may_ask_qc neither Send for QC nor Withdraw, and Share is the main button', () => {
+		for (const i of all().filter((x) => x.shared === 'no' && !x.mayAsk)) {
+			const b = draftButtons(i);
+			const keys = [b.main, ...b.others].map((x) => x?.key);
+			expect(keys).not.toContain('ask');
+			expect(keys).not.toContain('withdraw');
+			if (keys.some((k) => k === 'share' || k === 'share_without') && !(i.qc === 'needs_work' && i.mayUpload))
+				expect(b.main?.key, JSON.stringify(i)).toMatch(/^share/);
+		}
+	});
+	it('C1: "The Lead shares" only where the Lead shares', () => {
+		for (const i of all().filter((x) => x.shared === 'no' && x.shareBy === 'artist')) {
+			expect(draftButtons(i).note, JSON.stringify(i)).not.toMatch(/Lead's home|The Lead shares on/);
+		}
+	});
 	it('never offers Share without QC to an artist, nor Share anyway where QC is required', () => {
 		for (const i of all().filter((x) => x.shared === 'no')) {
 			const b = draftButtons(i);
 			const shares = [b.main, ...b.others].filter((x) => x?.key === 'share' || x?.key === 'share_without');
 			if (i.role === 'artist' && i.qcRequired && i.qc !== 'passed') expect(shares, JSON.stringify(i)).toEqual([]);
-			if (i.qcRequired && i.qc !== 'passed' && i.role === 'lead')
+			if (i.qcRequired && i.qc !== 'passed' && i.role === 'lead' && i.mayShare !== false)
 				expect(shares.map((s) => s?.label)).toEqual(['Share without QC…']);
 			expect(shares.some((s) => s?.label === 'Share anyway' && i.qcRequired)).toBe(false);
 		}
@@ -68,17 +91,17 @@ describe('draftButtons: the table of states (the mockup)', () => {
 		expect(labels({ qc: 'asked', qcRequired: true }).others).toEqual(['Withdraw']);
 	});
 	it('needs work: new files are main, Share anyway is quiet and only where QC is optional', () => {
-		expect(labels({ qc: 'needs_work' })).toMatchObject({ main: 'Upload new files', others: ['Send for QC again', 'Share anyway'] });
-		expect(labels({ qc: 'needs_work', qcRequired: true })).toMatchObject({ main: 'Upload new files', others: ['Send for QC again'] });
-		expect(labels({ qc: 'needs_work', mayUpload: false }).main).toBeUndefined();
+		expect(labels({ qc: 'needs_work' })).toMatchObject({ main: 'Upload new files', others: ['Share anyway'] });
+		expect(labels({ qc: 'needs_work', qcRequired: true })).toMatchObject({ main: 'Upload new files', others: [] });
+		// Nobody to upload here: the one thing left is the main one.
+		expect(labels({ qc: 'needs_work', mayUpload: false })).toMatchObject({ main: 'Share anyway', others: [] });
 	});
 	it('passed: Share is main for whoever shares, a note for the others', () => {
 		expect(labels({ qc: 'passed' }).main).toBe('Share with client');
 		expect(labels({ qc: 'passed', shareBy: 'lead' })).toMatchObject({ main: undefined, others: [] });
 		expect(labels({ qc: 'passed', shareBy: 'lead' }).note).toContain('Lead');
 		expect(labels({ qc: 'passed', role: 'lead', shareBy: 'lead' }).main).toBe('Share with client');
-		expect(labels({ qc: 'passed', role: 'lead' }).main).toBeUndefined();
-		expect(labels({ qc: 'passed', role: 'lead' }).others).toEqual(['Share with client']);
+		expect(labels({ qc: 'passed', role: 'lead' })).toMatchObject({ main: 'Share with client', others: [] });
 	});
 	it('the Lead: shares first where the Lead shares and QC is optional, asks first otherwise', () => {
 		expect(labels({ role: 'lead', shareBy: 'lead' })).toMatchObject({ main: 'Share with client', others: ['Send for QC'] });
@@ -87,6 +110,25 @@ describe('draftButtons: the table of states (the mockup)', () => {
 			others: ['Share without QC…']
 		});
 		expect(labels({ role: 'lead', shareBy: 'artist' })).toMatchObject({ main: 'Send for QC', others: ['Share with client'] });
+	});
+});
+
+describe('draftButtons: who shares, in words (C1)', () => {
+	const ARTISTS = 'The artist who made it, another full-time artist on this project or the Lead shares it.';
+	it('a freelancer where the artists share is not sent to the Lead', () => {
+		expect(labels({ mayShare: false }).note).toBe(ARTISTS);
+		expect(labels({ mayShare: false, qc: 'passed' }).note).toBe(ARTISTS);
+		expect(labels({ mayShare: false, shareBy: 'lead' }).note).toBe('The Lead shares on this project.');
+		expect(labels({ mayShare: false, shareBy: 'lead', qc: 'passed' }).note).toBe("It is on the Lead's home to share. Nothing to do for you.");
+	});
+	it('an internal milestone: nothing is shared, and nobody is said to share it', () => {
+		const b = labels({ internal: true, mayShare: false });
+		expect(b).toMatchObject({ main: 'Send for QC', others: [], note: 'This step is internal: the client never gets it.' });
+		expect(labels({ internal: true, mayShare: true, qc: 'passed' })).toMatchObject({ main: undefined, others: [] });
+	});
+	it('"You get a message" only to whoever asked', () => {
+		expect(labels({ qc: 'asked', askedByMe: true }).note).toBe('You get a message when it is checked.');
+		expect(labels({ qc: 'asked', askedByMe: false }).note).not.toContain('You get');
 	});
 });
 
@@ -130,9 +172,28 @@ describe('qcStatus', () => {
 	it('says the four states in words', () => {
 		expect(qcStatus(null).text).toBe('Not checked yet');
 		expect(qcStatus(view('reset')).text).toBe('Not checked yet');
-		expect(qcStatus(view('asked')).text).toBe('With Meera for QC');
+		expect(qcStatus(view('asked'), '2026-12-10').text).toBe('With Meera for QC since 10:05');
+		expect(qcStatus(view('asked'), '2026-12-11').text).toBe('With Meera for QC since Thu 10 Dec');
 		expect(qcStatus(view('needs_work', '2026-12-10T06:00:00Z')).text).toBe('Needs work, says Meera');
 		expect(qcStatus(view('passed', '2026-12-10T06:00:00Z')).text).toBe('QC passed by Meera, Thu 10 Dec');
+	});
+});
+
+describe('one word for a check that was withdrawn', () => {
+	it('never "taken back"', () => {
+		expect(endedNote('withdrawn')).toContain('withdrawn');
+		expect(endedNote('withdrawn')).not.toContain('taken back');
+		expect(WITHDRAWN).toBe('Withdrawn');
+	});
+});
+
+describe('checkingNow: the checker\'s box (I5)', () => {
+	it('only while the person is checking, or while words of theirs are held', () => {
+		expect(checkingNow({ state: 'asked', checker_is_me: true }, false)).toEqual({ box: true, answering: true });
+		expect(checkingNow({ state: 'passed', checker_is_me: true }, false)).toEqual({ box: false, answering: false });
+		expect(checkingNow({ state: 'withdrawn', checker_is_me: true }, true)).toEqual({ box: true, answering: false });
+		expect(checkingNow({ state: 'asked', checker_is_me: false }, true)).toEqual({ box: false, answering: false });
+		expect(checkingNow(null, false)).toEqual({ box: false, answering: false });
 	});
 });
 

@@ -112,6 +112,13 @@ export function instantDay(instant: string): string {
 	return istToday(new Date(instant));
 }
 
+const IST_CLOCK = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: STUDIO_ZONE });
+
+/** "10:05": the studio's clock (IST) at an instant. */
+export function istTime(instant: string): string {
+	return IST_CLOCK.format(new Date(instant));
+}
+
 /** A calendar day moved by whole years (29 Feb moves to 28 Feb in a year without it). */
 export function addYears(day: string, years: number): string {
 	const [y, m, d] = day.split('-').map(Number);

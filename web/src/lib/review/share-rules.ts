@@ -20,11 +20,13 @@ export function shareDialogLines(i: {
 	passed: boolean;
 	holdSeconds: number;
 	dueOn: string;
+	/** The number the client will read, from the server. */
+	nextNumber: number | null;
 }) {
 	const qc = i.passed && i.checker ? `QC passed by ${first(i.checker)}.` : 'Nobody has passed QC on it.';
 	const minutes = Math.ceil(i.holdSeconds / 60);
 	return {
-		what: `${i.name} becomes a version for ${i.company}. ${qc}`,
+		what: `${i.name} becomes ${i.nextNumber ? `Version ${i.nextNumber}` : 'a version'} for ${i.company}. ${qc}`,
 		deadline: i.dueOn ? `${i.company} has until ${rowDay(i.dueOn)}, ${IST_DEADLINE} to answer.` : '',
 		wait:
 			minutes > 0
@@ -33,16 +35,24 @@ export function shareDialogLines(i: {
 	};
 }
 
+/** After the client has it: until when they answer, and who can still take it back. */
+export function answersBy(company: string, dueOn: string | null | undefined): string {
+	const by = dueOn ? `${company} answers by ${rowDay(dueOn)}, ${IST_DEADLINE}. ` : '';
+	return `${by}From here only the Lead can take it back.`;
+}
+
 /**
  * The countdown of a share that waits, from the server's `due_at` and a clock corrected to the server's
- * (never the browser's own). Nothing is called shared before it reached the client.
+ * (never the browser's own). "You can undo" only to whoever pressed it
+ * (`mine`). Nothing is called shared before it reached the client.
  */
-export function goingText(due: string, now: number, company: string): string {
+export function goingText(due: string, now: number, company: string, mine: boolean): string {
+	const undo = mine ? ' You can undo until then.' : '';
 	const ms = Date.parse(due) - now;
 	if (!(ms > 0)) return `Going to ${company} now.`;
-	if (ms < 60_000) return `Going to ${company} in less than a minute. You can undo until then.`;
+	if (ms < 60_000) return `Going to ${company} in less than a minute.${undo}`;
 	const m = Math.ceil(ms / 60_000);
-	return `Going to ${company} in ${m === 1 ? '1 minute' : `${m} minutes`}. You can undo until then.`;
+	return `Going to ${company} in ${m === 1 ? '1 minute' : `${m} minutes`}.${undo}`;
 }
 
 /** "Share without QC" is for the Lead; the Lead who gets this refusal is told what to do, not sent round. */
@@ -60,12 +70,12 @@ export function clientDraftingSentence(holdsShare: boolean): string {
 }
 
 /** What happened when a share that waited is no longer waiting. */
-export function endedWords(i: { wasWaiting: boolean; waiting: boolean; shared: boolean; due: string; now: number }): string {
+export function endedWords(i: { wasWaiting: boolean; waiting: boolean; shared: boolean; due: string; now: number; /** The caller pressed Share: the reason went to them. */ mine: boolean }): string {
 	if (!i.wasWaiting || i.waiting) return '';
 	if (i.shared) return 'It went to the client.';
 	// Gone before its time: somebody undid it. Only after its time did it fail by itself.
 	if (Date.parse(i.due) > i.now) return 'It was undone. The client saw nothing.';
-	return 'The share did not go out, and the client saw nothing. The reason is in your notifications.';
+	return `The share did not go out, and the client saw nothing.${i.mine ? ' The reason is in your notifications.' : ''}`;
 }
 
 /** One line after a setting was saved: what changes now. */
