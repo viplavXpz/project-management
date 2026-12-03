@@ -2,7 +2,10 @@
 # Release a tagged build to this server (Plan 8 H8, D18). Run on the VPS as the deploy user.
 #
 #   deploy/release.sh <tag>              pull xperienz-{api,web,worker,render}:<tag> from XP_REGISTRY
-#   deploy/release.sh <tag> --build      build the images here instead (no registry; first deploys)
+#                                        (images are built elsewhere, in CI; never on this server)
+#   deploy/release.sh <tag> --build      refused: a Rust and Node build would starve the site on a
+#                                        2 vCPU / 8 GB server. XP_ALLOW_SERVER_BUILD=1 overrides it
+#                                        for a rehearsal on a bigger machine.
 #   deploy/release.sh <tag> --contract   the release contains a "contract" migration (drops or
 #                                        renames something the previous release still uses): it is
 #                                        recorded, and rollback.sh then refuses to roll it back
@@ -17,7 +20,8 @@
 #   6. replace api, wait until healthy; then web; then the workers, render and watchdog;
 #   7. check https://$APP_HOST/api/health/ready through Caddy;
 #   8. record `action=release` in deploy/releases.log and XP_IMAGE_TAG=<tag> in deploy/.env (the
-#      release this server runs: restore.sh, drill.sh and `xp up -d` use it).
+#      release this server runs: restore.sh, drill.sh and `xp up -d` use it);
+#   9. remove the images of every older release: only this one and the previous one stay (disk).
 # Migrations follow the expand-contract rule, so the previous release keeps working on the new
 # schema and a rollback never needs a database restore (docs/operations/deploy.md).
 # compose, releases_log and the helpers come from the sourced file.
@@ -50,11 +54,19 @@ for a in "$@"; do
 		;;
 	esac
 done
-[[ "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "usage: $0 <tag> [--build] [--contract]" >&2; exit 64; }
+[[ "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "usage: $0 <tag> [--contract]" >&2; exit 64; }
+if $build && [[ "${XP_ALLOW_SERVER_BUILD:-0}" != 1 ]]; then
+	echo "release: --build is off. Images are built in CI and pulled here; building on this server would starve the site (2 vCPU, 8 GB)." >&2
+	echo "         Publish the images (the publish job on main) and run: deploy/release.sh <tag>" >&2
+	exit 64
+fi
 
 check_env
 
 previous="$(field "$(last_release)" tag)"
+# The same tag released again is not its own previous release: the rollback target and the
+# images kept for it are the last DIFFERENT release.
+if [[ "$previous" == "$tag" ]]; then previous="$(last_other_release "$tag")"; fi
 previous="${previous:-none}"
 export XP_IMAGE_TAG="$tag"
 app_services=(api web worker-video worker-general render notifier watchdog)
@@ -112,4 +124,5 @@ roll_services
 printf '%s tag=%s previous=%s migrations=%s action=release\n' "$(date -u +%FT%TZ)" "$tag" "$previous" "$mig" >>"$releases_log"
 persist_tag "$tag"
 stage="(finished)"
+prune_old_images "$tag" "$(last_other_release "$tag")"
 say "release $tag done"

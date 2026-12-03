@@ -36,7 +36,7 @@ pub const SESSION_DAYS: i64 = 7;
 /// Most characters of a brief's note.
 pub const MAX_NOTE_CHARS: usize = 300;
 /// Most bytes of one brief file (S-6): briefs are reference material, not masters.
-pub const MAX_BRIEF_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub const MAX_BRIEF_BYTES: u64 = domain::media::MAX_BRIEF_FILE_BYTES;
 /// Most bytes of all of a project's briefs together, unfinished uploads included (S-6).
 pub const MAX_PROJECT_BRIEF_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 

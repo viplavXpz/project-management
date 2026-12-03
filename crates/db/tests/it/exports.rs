@@ -76,6 +76,32 @@ async fn create(w: &World, by: UserId, id: Uuid) -> Result<(), sqlx::Error> {
     .await
 }
 
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_open_export_is_found_for_joining(pool: PgPool) {
+    let w = world(pool).await;
+    let open = async |by: UserId, at: DateTime<Utc>| {
+        with_user(&w.db.app, by, async |c| {
+            exports::open_pdf(c, w.p1, at).await
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(open(w.lena, t0()).await, None);
+    let id = Uuid::now_v7();
+    create(&w, w.lena, id).await.unwrap();
+    assert_eq!(open(w.lena, t0() + Duration::seconds(30)).await, Some(id));
+    // Only the requester's own, and not one older than the job can run (10 minutes).
+    assert_eq!(open(w.asha, t0() + Duration::seconds(30)).await, None);
+    assert_eq!(open(w.lena, t0() + Duration::minutes(11)).await, None);
+    // A finished export is not open.
+    sqlx::query("update app.decision_exports set status = 'failed' where id = $1")
+        .bind(id)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(open(w.lena, t0() + Duration::seconds(30)).await, None);
+}
+
 fn is_refused(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(d) if d.code().as_deref() == Some("42501"))
 }

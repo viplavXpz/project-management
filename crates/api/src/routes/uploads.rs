@@ -100,7 +100,7 @@ pub(crate) fn outcome_of<T>(out: Outcome<T>) -> Result<T, ApiError> {
 pub struct BeginUpload {
     pub purpose: FilePurpose,
     pub filename: String,
-    /// Bytes, at most 10 GiB.
+    /// Bytes: at most 2 GiB for a review original or a brief, 10 GiB for a final.
     pub size: u64,
     /// The version the file is meant for (review or final): checked to be editable now.
     pub version_id: Option<Uuid>,

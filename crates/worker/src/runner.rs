@@ -451,7 +451,7 @@ impl Runner {
             clock: self.clock.as_ref(),
             scratch: Some(&reservation),
         };
-        let limit = domain::media::tool_timeout(job.kind, SourceFormat::Glb, 0, None, 1);
+        let limit = domain::media::tool_timeout(job.kind, SourceFormat::Glb, 0, None);
         let result = tokio::select! {
             r = Box::pin(self.render_work(&ctx)) => r,
             _ = tokio::time::sleep(limit) => {
@@ -698,7 +698,7 @@ impl Runner {
             clock: self.clock.as_ref(),
             scratch: Some(&reservation),
         };
-        let limit = tool_timeout(job.kind, SourceFormat::Other, 0, None, 0);
+        let limit = tool_timeout(job.kind, SourceFormat::Other, 0, None);
         let url = model_render::render_url();
         let secret = model_render::render_secret();
         let result = tokio::select! {
@@ -1199,12 +1199,12 @@ pub fn job_timeout(kind: JobKind, file: &FileForJob) -> Duration {
     let fmt: SourceFormat = file.source_format;
     match kind {
         JobKind::ProcessVideo => match file.duration_ms {
-            Some(ms) => tool_timeout(kind, fmt, file.size_bytes, Some(ms), 3),
+            Some(ms) => tool_timeout(kind, fmt, file.size_bytes, Some(ms)),
             None => VIDEO_BACKSTOP,
         },
         JobKind::ProcessFinal => FINAL_BACKSTOP,
         JobKind::ProcessBrief => image::BRIEF_THUMB_BUDGET + Duration::from_secs(60),
-        _ => tool_timeout(kind, fmt, file.size_bytes, None, 1),
+        _ => tool_timeout(kind, fmt, file.size_bytes, None),
     }
 }
 

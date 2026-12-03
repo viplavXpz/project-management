@@ -535,6 +535,16 @@ async fn poster_job_follows_a_committed_model_run(pool: PgPool) {
             format!("poster:{}:2", file.as_uuid())
         )]
     );
+    // It runs with the priority of its kind (small-server M6), not a hard-coded 100.
+    let priority: i16 =
+        sqlx::query_scalar("select priority from app.jobs where kind = 'render_model_poster'")
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        priority,
+        domain::media::job_priority(JobKind::RenderModelPoster, 0)
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -688,4 +698,69 @@ async fn posters(w: &World, file: FileId) -> Vec<String> {
     .fetch_all(&w.db.admin)
     .await
     .unwrap()
+}
+
+/// Small-server C1: a video has one 1080 copy (or 720, or the old three, or a re-processed
+/// mix): the frame snapshot is cut from the current copy, smallest first.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn video_snapshot_uses_the_current_copy_whatever_its_size(pool: PgPool) {
+    let w = world(pool).await;
+    let file: Uuid = sqlx::query_scalar("select file_id from app.version_items where id = $1")
+        .bind(w.video_item)
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    let c = CommentId(
+        w.s.comment(NewComment::sent(w.video_item, w.riya, w.round, 1))
+            .await
+            .unwrap(),
+    );
+    sqlx::query(
+        "update app.comments set frame_index = 10, fps_num = 24, fps_den = 1 where id = $1",
+    )
+    .bind(c.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    let reset = async || {
+        sqlx::query("delete from app.renditions where file_id = $1 and kind like 'video_%'")
+            .bind(file)
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+    };
+    let source = async || {
+        let got = worker_side::comment_for_snapshot(&w.worker, c)
+            .await
+            .unwrap()
+            .expect("a video with a copy has a snapshot source");
+        assert!(
+            got.source_key.contains(got.source_rendition.key()),
+            "{got:?}"
+        );
+        got.source_rendition
+    };
+
+    // 1080 only (every new file).
+    reset().await;
+    w.s.rendition(file, "video_1080").await.unwrap();
+    assert_eq!(source().await, Rendition::Video1080);
+    // 720 only (a small source).
+    reset().await;
+    w.s.rendition(file, "video_720").await.unwrap();
+    assert_eq!(source().await, Rendition::Video720);
+    // An old file with all three: the smallest.
+    reset().await;
+    for k in ["video_2160", "video_1080", "video_720"] {
+        w.s.rendition(file, k).await.unwrap();
+    }
+    assert_eq!(source().await, Rendition::Video720);
+    // Re-processed: the old three are superseded, one new 1080 is current.
+    sqlx::query("update app.renditions set superseded_at = now() where file_id = $1")
+        .bind(file)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    w.s.rendition(file, "video_1080").await.unwrap();
+    assert_eq!(source().await, Rendition::Video1080);
 }

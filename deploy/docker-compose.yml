@@ -2,9 +2,15 @@
 # general pools) and object storage (Backblaze B2, outside this stack). Copy deploy/.env.example to
 # deploy/.env, fill it in, then:
 #
-#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+#   deploy/release.sh <tag>        (pulls images built in CI; never build images on the server)
 #   docker compose -f deploy/docker-compose.yml --env-file deploy/.env run --rm bootstrap \
 #       --studio-name "Xperienz" --admin-email you@your-domain.com
+#
+# Sized for ONE server with 2 vCPU, 8 GB RAM and an 80 GB SSD (small-server plan): the memory
+# ceilings below add up to 6976 MiB (at most 7.2 GiB, checked by scripts/check-compose.ps1), so
+# the host and its page cache keep about 1.2 GB. Under CPU pressure the site wins: cpu_shares
+# give Postgres, the API, the web app and Caddy 1024, the notifier 512, the media workers and
+# the render service 64, and the workers get a low disk priority (blkio_config.weight).
 #
 # Every required secret is guarded with `${VAR:?...}`: a half-filled .env stops `docker compose`
 # with a message instead of deploying a stack that crash-loops. Backups and updates:
@@ -15,7 +21,7 @@ x-api-build: &api-build
   context: ..
   dockerfile: deploy/api.Dockerfile
 
-# Container logs rotate (10 MB x 5 per container) instead of filling the disk.
+# Container logs rotate (10 MB x 5 per container, 450 MB for the nine) instead of filling the disk.
 x-logging: &logging
   driver: json-file
   options:
@@ -51,6 +57,12 @@ x-worker: &worker
   stop_grace_period: 30s
   oom_score_adj: 500
   pids_limit: 256
+  # Lowest CPU and disk priority: with both CPUs busy with media the site still gets its time
+  # (small-server S3). Weights are relative: 64 against the default 1024; disk weight 100 against
+  # the default 500 (accepted by Docker 28; only has an effect where the disk scheduler honours it).
+  cpu_shares: 64
+  blkio_config:
+    weight: 100
   read_only: true
   tmpfs:
     - /tmp:size=256m
@@ -73,11 +85,13 @@ x-worker-env: &worker-env
   WORKER_DATABASE_URL: postgres://xp_worker:${WORKER_DB_PASSWORD:?set WORKER_DB_PASSWORD in deploy/.env}@postgres:5432/xperienz
   LOG_FORMAT: ${LOG_FORMAT:-json}
   RUST_LOG: ${RUST_LOG:-info}
-  # Scratch use by jobs (crates/worker/src/scratch.rs): at most SCRATCH_MAX_BYTES (0 = the whole
-  # disk), never the last SCRATCH_MIN_FREE_BYTES of the disk (for Postgres and its WAL if the
-  # scratch volume shares their disk).
-  SCRATCH_MAX_BYTES: ${SCRATCH_MAX_BYTES:-42949672960}
-  SCRATCH_MIN_FREE_BYTES: ${SCRATCH_MIN_FREE_BYTES:-4294967296}
+  # Scratch use by jobs (crates/worker/src/scratch.rs): each worker's jobs use at most
+  # SCRATCH_MAX_BYTES (12 GiB; 0 = the whole disk), and no worker takes space from the last
+  # SCRATCH_MIN_FREE_BYTES of the disk (10 GiB, for Postgres and its WAL: the scratch volume shares
+  # their disk on the 80 GB server; both workers count against that floor). Budget table:
+  # docs/operations/deploy.md.
+  SCRATCH_MAX_BYTES: ${SCRATCH_MAX_BYTES:-12884901888}
+  SCRATCH_MIN_FREE_BYTES: ${SCRATCH_MIN_FREE_BYTES:-10737418240}
 
 x-api-env: &api-env
   <<: *storage-env
@@ -128,6 +142,9 @@ x-api-env: &api-env
   ALLOW_FAKE_PROVIDERS: ${ALLOW_FAKE_PROVIDERS:-0}
   # Caddy is the only proxy in front of the API: the rightmost X-Forwarded-For is the client.
   TRUST_PROXY: "true"
+  # Connections to Postgres: this pool (10, plus one for live updates), the workers (4 each), the
+  # notifier (8) and the watchdog (2) add up to 29 of max_connections = 40
+  # (deploy/postgres/conf.d/tuning.conf; scripts/check-compose.ps1 adds them up).
   DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
   REQUEST_TIMEOUT_SECS: ${REQUEST_TIMEOUT_SECS:-30}
   SHUTDOWN_GRACE_SECS: ${SHUTDOWN_GRACE_SECS:-10}
@@ -152,7 +169,9 @@ services:
     stop_grace_period: 60s
     # Under memory pressure the kernel kills anything but the database first.
     oom_score_adj: -800
-    mem_limit: ${POSTGRES_MEM_LIMIT:-1g}
+    mem_limit: ${POSTGRES_MEM_LIMIT:-1280m}
+    memswap_limit: ${POSTGRES_MEM_LIMIT:-1280m}
+    cpu_shares: 1024
     shm_size: 256m
     environment:
       POSTGRES_USER: postgres
@@ -214,6 +233,8 @@ services:
     stop_grace_period: 50s
     logging: *logging
     mem_limit: ${API_MEM_LIMIT:-512m}
+    memswap_limit: ${API_MEM_LIMIT:-512m}
+    cpu_shares: 1024
     oom_score_adj: 0
     environment: *api-env
     healthcheck:
@@ -236,8 +257,13 @@ services:
     stop_grace_period: 20s
     logging: *logging
     mem_limit: ${WEB_MEM_LIMIT:-512m}
+    memswap_limit: ${WEB_MEM_LIMIT:-512m}
+    cpu_shares: 1024
     oom_score_adj: 0
     environment:
+      # Node's heap stops at 320 MB so that the heap, the code and the buffers fit 512m; Node
+      # then collects harder instead of being killed by the kernel.
+      NODE_OPTIONS: "--max-old-space-size=${WEB_NODE_HEAP_MB:-320}"
       # adapter-node needs the public origin to accept form posts and build absolute URLs.
       ORIGIN: https://${APP_HOST:?set APP_HOST (the public host name) in deploy/.env}
       API_BASE_URL: http://api:8080
@@ -258,16 +284,18 @@ services:
       api:
         condition: service_healthy
 
-  # Memory: all limits together are Postgres 1g + API 512m + web 512m + Caddy 256m + video 4g +
-  # general 3g = about 9.3 GB, so the host needs about 10 GB (lower the worker limits on a
-  # smaller one). The EXR/PSD pixel cap follows the general pool's memory (about 110 MP at 3g).
-  # Heavy pool: one video at a time per container (ffmpeg proxies, sprites, posters).
+  # Memory: all limits together are Postgres 1280m + API 512m + web 512m + video 1536m + general
+  # 1536m + render 1g + notifier 192m + watchdog 128m + Caddy 256m = 6976 MiB (6.8 GiB), so on an
+  # 8 GB host about 1.2 GB stays for the system and the page cache. No swap for containers (the
+  # host keeps 4 GB). The EXR/PSD pixel cap follows the general pool's memory (about 45 MP at
+  # 1.5g: an 8K image fits). Media may be slow, never the site: one job at a time, one thread.
+  # Heavy pool: one video at a time per container (ffmpeg proxy, sprite, poster).
   worker-video:
     <<: *worker
-    mem_limit: ${WORKER_VIDEO_MEM:-4g}
-    memswap_limit: ${WORKER_VIDEO_MEM:-4g}
+    mem_limit: ${WORKER_VIDEO_MEM:-1536m}
+    memswap_limit: ${WORKER_VIDEO_MEM:-1536m}
     # Must not exceed the host's CPU count, or the container does not start.
-    cpus: ${WORKER_VIDEO_CPUS:-4}
+    cpus: ${WORKER_VIDEO_CPUS:-1}
     environment:
       <<: *worker-env
       WORKER_POOL: video
@@ -276,16 +304,15 @@ services:
       WORKER_ID: worker-video
       WORKER_CONCURRENCY: "1"
       SCRATCH_DIR: /scratch/video
-      TOOL_THREADS: ${WORKER_VIDEO_CPUS:-4}
+      TOOL_THREADS: ${WORKER_VIDEO_TOOL_THREADS:-1}
 
   # Stills, models, finals, briefs and the maintenance jobs.
   worker-general:
     <<: *worker
-    mem_limit: ${WORKER_GENERAL_MEM:-3g}
-    memswap_limit: ${WORKER_GENERAL_MEM:-3g}
-    # Must not exceed the host's CPU count. Two jobs at a time, so each tool gets
-    # WORKER_GENERAL_TOOL_THREADS threads (CPUs / 2).
-    cpus: ${WORKER_GENERAL_CPUS:-2}
+    mem_limit: ${WORKER_GENERAL_MEM:-1536m}
+    memswap_limit: ${WORKER_GENERAL_MEM:-1536m}
+    # Must not exceed the host's CPU count. One job at a time with one thread per tool.
+    cpus: ${WORKER_GENERAL_CPUS:-1}
     # The default network (Postgres, storage) and the render network (the render service only).
     networks:
       - default
@@ -299,7 +326,7 @@ services:
       <<: *worker-env
       WORKER_POOL: general
       WORKER_ID: worker-general
-      WORKER_CONCURRENCY: "2"
+      WORKER_CONCURRENCY: "1"
       SCRATCH_DIR: /scratch/general
       TOOL_THREADS: ${WORKER_GENERAL_TOOL_THREADS:-1}
       RENDER_URL: http://render:8090
@@ -320,7 +347,9 @@ services:
     # SIGTERM: finish the pass in flight; a send cut off mid-call is retried from its lease.
     stop_grace_period: 30s
     logging: *logging
-    mem_limit: ${NOTIFIER_MEM_LIMIT:-256m}
+    mem_limit: ${NOTIFIER_MEM_LIMIT:-192m}
+    memswap_limit: ${NOTIFIER_MEM_LIMIT:-192m}
+    cpu_shares: 512
     oom_score_adj: 0
     read_only: true
     tmpfs:
@@ -388,6 +417,8 @@ services:
     stop_grace_period: 10s
     logging: *logging
     mem_limit: 128m
+    memswap_limit: 128m
+    cpu_shares: 512
     oom_score_adj: 0
     read_only: true
     tmpfs:
@@ -444,9 +475,13 @@ services:
     image: ${XP_REGISTRY:-}xperienz-render:${XP_IMAGE_TAG:-latest}
     restart: unless-stopped
     logging: *logging
-    mem_limit: ${RENDER_MEM:-1536m}
-    memswap_limit: ${RENDER_MEM:-1536m}
-    cpus: ${RENDER_CPUS:-2}
+    mem_limit: ${RENDER_MEM:-1g}
+    memswap_limit: ${RENDER_MEM:-1g}
+    cpus: ${RENDER_CPUS:-1}
+    # Same low priority as the workers: a 3D poster may be slow, the site may not be.
+    cpu_shares: 64
+    blkio_config:
+      weight: 100
     pids_limit: 256
     oom_score_adj: 500
     read_only: true
@@ -470,6 +505,8 @@ services:
     restart: unless-stopped
     logging: *logging
     mem_limit: ${CADDY_MEM_LIMIT:-256m}
+    memswap_limit: ${CADDY_MEM_LIMIT:-256m}
+    cpu_shares: 1024
     ports:
       - "80:80"
       - "443:443"

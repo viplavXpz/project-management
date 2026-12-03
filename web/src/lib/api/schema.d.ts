@@ -3071,7 +3071,7 @@ export interface components {
             purpose: components["schemas"]["FilePurpose"];
             /**
              * Format: int64
-             * @description Bytes, at most 10 GiB.
+             * @description Bytes: at most 2 GiB for a review original or a brief, 10 GiB for a final.
              */
             size: number;
             /**
@@ -4701,11 +4701,11 @@ export interface components {
             files: number;
         };
         MediaSettingsBody: {
-            /** @description Also make a 2160p proxy of 4K sources (applies to files processed from now on). */
+            /** @description Kept for old callers. No effect since the small-server plan: one 1080p copy is made. */
             proxy_4k: boolean;
         };
         MediaSettingsView: {
-            /** @description Whether 4K sources also get a 2160p proxy. */
+            /** @description Kept for old callers. No effect since the small-server plan: one 1080p copy is made. */
             proxy_4k: boolean;
             /** @description The viewer watermark for this project's review media (versions may switch it off). */
             watermark_enabled: boolean;

@@ -4,19 +4,18 @@
 //!    (rotation and pixel aspect applied), the frame rate as a rational number from
 //!    `r_frame_rate` cross-checked with `avg_frame_rate` (a disagreement is a VFR source,
 //!    converted to CFR and flagged `vfr_source`), frame count, duration, audio, HDR transfer.
-//! 2. **Proxies** for every step of [`video_ladder`] (by the short edge, never upscaling), with
-//!    exactly D14's settings ([`proxy_args`]): CFR at the source rate, `libx264` High `yuv420p`,
+//! 2. **The proxy**: the one step of [`video_ladder`] (short edge 1080, or the source's own when
+//!    smaller; never upscaling), with D14's frame-exact settings ([`proxy_args`]): CFR at the source rate, `libx264` High `yuv420p`,
 //!    no B-frames, a closed GOP of `round(fps/2)` frames, first frame at 0, no edit list, a track
 //!    timescale that is a multiple of the frame rate, faststart, BT.709 tags, metadata and
 //!    chapters stripped. HDR (PQ/HLG) is tone-mapped (`zscale` + `tonemap=hable`) and flagged
 //!    `approximate_colour`.
-//! 3. The **frame count** is read back from the top proxy (its sample count; every proxy must
-//!    agree), so it is the number of frames a player sees, including for sources whose edit list
+//! 3. The **frame count** is read back from the proxy (its sample count), so it is the number of frames a player sees, including for sources whose edit list
 //!    hides samples.
-//! 4. **Sprite** and **poster** are cut from the top proxy, whose frame N is source frame N by
+//! 4. **Sprite** and **poster** are cut from the proxy, whose frame N is source frame N by
 //!    construction (cheaper than decoding ProRes or 4K again, and already tone-mapped).
 //!
-//! Every tool gets what is left of the video budget `10 min + 4 × duration × ladder_steps`
+//! Every tool gets what is left of the video budget `15 min + 25 × duration`
 //! (`domain::media::tool_timeout`). Input ffmpeg cannot read is `unsupported_codec` (permanent).
 //!
 //! Every ffmpeg and ffprobe run reads its input with [`INPUT_OPTIONS`] (S-5): only the `file`
@@ -353,21 +352,18 @@ pub fn proxy_size(probe: &VideoProbe, short_edge: u32) -> (u32, u32) {
     }
 }
 
-/// Encoder rate control per step: (crf, maxrate, bufsize).
-/// x264 preset: `medium`, and `fast` for the 2160 p step (O-12: a 4K proxy at `medium` is the
-/// step that runs out of time; `fast` costs a little size at the same CRF and cap).
-pub fn preset(short_edge: u32) -> &'static str {
-    if short_edge >= 2160 { "fast" } else { "medium" }
+/// x264 preset of the one review copy: `veryfast` (small-server S1). The server has two slow
+/// vCPUs shared with the site; speed matters more than a few percent of file size, and the
+/// settings that keep comments on the exact frame (no B-frames, closed GOP, CFR) are set apart
+/// from the preset in [`proxy_args`].
+pub fn preset(_short_edge: u32) -> &'static str {
+    "veryfast"
 }
 
-fn rate_control(short_edge: u32) -> (&'static str, &'static str, &'static str) {
-    if short_edge >= 2160 {
-        ("21", "20M", "40M")
-    } else if short_edge >= 1080 {
-        ("20", "6M", "12M")
-    } else {
-        ("21", "3M", "6M")
-    }
+/// Encoder rate control: (crf, maxrate, bufsize). One setting for every size: crf 21, capped at
+/// 5 Mbit/s, which is plenty for a 1080p review copy and keeps playback light on a phone.
+fn rate_control(_short_edge: u32) -> (&'static str, &'static str, &'static str) {
+    ("21", "5M", "10M")
 }
 
 /// The video filter of a proxy: scale (with tone-mapping for HDR), square pixels, 8-bit 4:2:0
@@ -764,7 +760,7 @@ pub async fn run(ctx: &JobCtx<'_>) -> Result<Outcome, PipelineError> {
     let out = tool(ctx, "ffprobe", ffprobe_args(&src), PROBE_TIMEOUT, "probe").await?;
     let text = String::from_utf8_lossy(&out);
     let mut probe = parse_probe(&text)?;
-    let ladder = video_ladder(probe.width, probe.height, ctx.file.proxy_4k);
+    let ladder = video_ladder(probe.width, probe.height);
     if ladder.is_empty() {
         return Err(unsupported(format!(
             "video size {}x{}",
@@ -780,7 +776,6 @@ pub async fn run(ctx: &JobCtx<'_>) -> Result<Outcome, PipelineError> {
                 .saturating_add(estimate::MARGIN),
         )?;
     }
-    let steps = u32::try_from(ladder.len()).unwrap_or(3);
     // What the container says it holds, before any packet count of ours.
     let declared_frames = probe.frame_count;
 
@@ -789,7 +784,6 @@ pub async fn run(ctx: &JobCtx<'_>) -> Result<Outcome, PipelineError> {
         ctx.file.source_format,
         ctx.file.size_bytes,
         probe.duration_ms,
-        steps,
     );
     let deadline = Instant::now() + budget;
     if probe.frame_count.is_none() {
@@ -810,7 +804,7 @@ pub async fn run(ctx: &JobCtx<'_>) -> Result<Outcome, PipelineError> {
             .filter(|n| *n > 0);
     }
 
-    // 2. Proxies, smallest first.
+    // 2. The proxy (one step; the loop keeps the frame-count cross-check should a step return).
     let mut renditions = Vec::with_capacity(ladder.len() + 2);
     let mut top: Option<(PathBuf, u32, u32)> = None;
     let mut frame_count: Option<u64> = None;
@@ -964,11 +958,10 @@ pub fn source_incomplete(declared: u64, shown: u64) -> bool {
     declared > shown && declared - shown > (declared / 100).max(2)
 }
 
-/// Whether the smallest proxy, made from a source that is no taller than the first step (so
-/// it is not scaled down), is not the size of the source: the source has an odd side
-/// (MEDIA-12).
+/// Whether the proxy, made from a source that is no taller than the one step (1080, so it is not
+/// scaled down), is not the size of the source: the source has an odd side (MEDIA-12).
 pub fn size_rounded(probe: &VideoProbe, proxy: (u32, u32)) -> bool {
-    probe.width.min(probe.height) <= 720 && proxy != (probe.width, probe.height)
+    probe.width.min(probe.height) <= 1080 && proxy != (probe.width, probe.height)
 }
 
 /// The manifest stored on the sprite rendition (D15). All sheets are one JPEG, stacked top to

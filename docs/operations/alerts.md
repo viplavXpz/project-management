@@ -53,7 +53,7 @@ the one email path that works. Set it before launch.
 |---|---|---|
 | **The site is down** (`site_down`) | two checks a minute apart both failed: the API (`/api/health/ready`) or the web app (`/sign-in`) | every 30 minutes while down; a second outage after a recovery is always a new alert, even inside the same 30 minutes |
 | **The site is back** (`site_recovered`) | the first good check after one | once |
-| **Disk space is low** (`disk_low`) | the Docker disk or a worker scratch pool has less than 15 % free (or less than 10 GiB on a disk of 40 GiB or more) | daily |
+| **Disk space is low** (`disk_low`) | the Docker disk or a worker scratch pool has less than 20 % free, that is more than 80 % used (or less than 10 GiB free on a disk of 40 GiB or more) | daily |
 | **Disk almost full** (`disk_full`) | less than 5 % free | hourly |
 | **Disk space is back to normal** | a disk that was low is above the line again (sent as a "site is back" kind of notice) | once |
 | **The nightly dump / base backup / restore drill failed** (`backup_failed`) | the newest run of that kind reported a failure | daily |
@@ -73,8 +73,9 @@ the default in the production compose file.
 - **Site down:** `docker compose ps`, then the logs of `api`, `web`, `caddy`. If the database is
   down too, see `deploy/backup/README.md` (restore). `deploy/rollback.sh <tag>` goes back to the
   previous release.
-- **Disk:** `docker system df`; prune old images (`docker image prune -a` after a release is
-  healthy); check the scratch volumes (`worker-*`) for stuck jobs; the render scratch. A full disk
+- **Disk:** `docker system df`; old images are removed by `release.sh` itself (it keeps the running release and the last
+  different one; never run `docker image prune -a`, which would remove other images and the
+  rollback image too); check the scratch volumes (`worker-*`) for stuck jobs; the render scratch. A full disk
   also stops Postgres. The watchdog measures the path in `WATCHDOG_DISK_PATH` (default `/`, the
   disk Docker's data is on); the compose file passes it through.
   **To test the disk alert** without filling the real disk: set `WATCHDOG_DISK_PATH` to a small

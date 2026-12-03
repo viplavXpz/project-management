@@ -1,7 +1,8 @@
 //! Comment snapshots (Plan 4 Slice C, D30): one studio-only JPEG per sent or recorded comment,
 //! for studio lists, My work (Plan 5) and Plan 7 messages. Clients never get them.
 //!
-//! - **Video:** the exact frame the comment is anchored to, cut from the `video_720` proxy and
+//! - **Video:** the exact frame the comment is anchored to, cut from the video's one copy
+//!   (`video_1080`, or `video_720` for a small source; the smallest on an old file) and
 //!   scaled to 480 px wide. The proxy is copied to scratch and ffmpeg is told to start 24 frames
 //!   before the wanted one (an input `-ss` aimed a quarter frame before frame `S`, which keeps
 //!   frame `S` and drops the earlier ones), then `select=eq(n,k)` takes the frame `k` places in.
@@ -37,7 +38,7 @@ pub const SNAPSHOT_HEIGHT: u32 = 270;
 const LEAD_FRAMES: u64 = 24;
 /// JPEG quality scale (ffmpeg `-q:v`, 2 best to 31 worst).
 const JPEG_Q: &str = "3";
-/// A snapshot tool run may take this long (the job's own limit is 2 minutes).
+/// A snapshot tool run may take this long (the job's own limit is 10 minutes).
 const TOOL_BUDGET: Duration = Duration::from_secs(90);
 
 /// `s/{studio}/p/{project}/c/{comment}/{run}/snapshot.jpg` (keys never contain user text). Each

@@ -663,7 +663,9 @@ async fn begin_validates_version_and_slot(pool: PgPool) {
     for (name, size, code) in [
         ("a.txt", 10_u64, "unsupported_type"),
         ("a.mp4", 0, "empty_file"),
-        ("a.mp4", 10 * 1024 * MIB + 1, "file_too_large"),
+        ("a.mp4", 2 * 1024 * MIB + 1, "file_too_large"),
+        ("a.exr", 2 * 1024 * MIB + 1, "file_too_large"),
+        ("a.glb", 10 * 1024 * MIB + 1, "file_too_large"),
     ] {
         let res = begin(
             &w,

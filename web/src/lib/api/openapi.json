@@ -10701,7 +10701,7 @@
           "size": {
             "type": "integer",
             "format": "int64",
-            "description": "Bytes, at most 10 GiB.",
+            "description": "Bytes: at most 2 GiB for a review original or a brief, 10 GiB for a final.",
             "minimum": 0
           },
           "slot_id": {
@@ -15810,7 +15810,7 @@
         "properties": {
           "proxy_4k": {
             "type": "boolean",
-            "description": "Also make a 2160p proxy of 4K sources (applies to files processed from now on)."
+            "description": "Kept for old callers. No effect since the small-server plan: one 1080p copy is made."
           }
         },
         "additionalProperties": false
@@ -15824,7 +15824,7 @@
         "properties": {
           "proxy_4k": {
             "type": "boolean",
-            "description": "Whether 4K sources also get a 2160p proxy."
+            "description": "Kept for old callers. No effect since the small-server plan: one 1080p copy is made."
           },
           "watermark_enabled": {
             "type": "boolean",
