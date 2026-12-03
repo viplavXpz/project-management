@@ -287,7 +287,8 @@ async fn the_picker_counts_days_and_names_no_project(pool: PgPool) {
     }
     assert!(!text.contains(&other.to_string()) && !text.contains(&ms.to_string()));
     let keys: Vec<&String> = people[0].as_object().unwrap().keys().collect();
-    assert_eq!(keys.len(), 7, "{keys:?}");
+    // `checked_last` is for QC.
+    assert_eq!(keys.len(), 8, "{keys:?}");
 
     // The database function alone: the same limits, and nothing for a client or an outsider.
     let spans =

@@ -123,7 +123,7 @@ fn powers(p: &Principal, project: ProjectId) -> Result<Powers, ApiError> {
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct AskBody {
+pub struct QcAskBody {
     /// One of `GET /api/projects/{id}/colleagues?for=qc&version=`.
     pub checker: Uuid,
     /// Up to 300 characters, for the studio only.
@@ -136,14 +136,14 @@ pub struct AskBody {
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id"),
            ("vid" = uuid::Uuid, Path, description = "Version id")),
-    request_body = AskBody,
+    request_body = QcAskBody,
     responses((status = 201, body = QcView), (status = 400), (status = 404), (status = 422))
 )]
 async fn ask(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path((raw_project, raw_version)): Path<(String, String)>,
-    body: Result<Json<AskBody>, JsonRejection>,
+    body: Result<Json<QcAskBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw_project)?;
     let powers = powers(&p, project)?;
@@ -183,7 +183,7 @@ async fn ask(
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct AnswerBody {
+pub struct QcAnswerBody {
     /// `false`: needs work.
     pub passed: bool,
 }
@@ -194,14 +194,14 @@ pub struct AnswerBody {
     params(("id" = uuid::Uuid, Path, description = "Project id"),
            ("vid" = uuid::Uuid, Path, description = "Version id"),
            ("qid" = uuid::Uuid, Path, description = "QC request id")),
-    request_body = AnswerBody,
+    request_body = QcAnswerBody,
     responses((status = 200, body = QcView), (status = 400), (status = 404), (status = 422))
 )]
 async fn answer(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path((raw_project, raw_version, raw_request)): Path<(String, String, String)>,
-    body: Result<Json<AnswerBody>, JsonRejection>,
+    body: Result<Json<QcAnswerBody>, JsonRejection>,
 ) -> Result<Json<QcView>, ApiError> {
     let project = parse_project_id(&raw_project)?;
     if p.side != Side::Studio {
@@ -251,6 +251,6 @@ async fn withdraw(
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(ask, answer, withdraw),
-    components(schemas(QcState, QcView, AskBody, AnswerBody))
+    components(schemas(QcState, QcView, QcAskBody, QcAnswerBody))
 )]
 pub struct Doc;

@@ -177,6 +177,19 @@ pub async fn after_lock(
     Ok(at.max(now))
 }
 
+/// Tell the triggers of this transaction its time (`app.write_time()`), for a writer that locks
+/// several projects and takes no [`after_lock`] of one.
+pub(crate) async fn set_write_time(
+    conn: &mut PgConnection,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select set_config('app.write_at', $1::timestamptz::text, true)")
+        .bind(now)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// One history row with its on-behalf record, if any.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HistoryRow {

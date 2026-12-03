@@ -217,6 +217,7 @@ pub async fn deactivate(
     .fetch_all(&mut *conn)
     .await?;
     crate::milestones::lock_projects(conn, &projects).await?;
+    crate::history::set_write_time(conn, now).await?;
     let previous: Option<String> =
         sqlx::query_scalar("select status from app.users where id = $1 for no key update")
             .bind(user.as_uuid())

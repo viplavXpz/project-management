@@ -571,10 +571,9 @@ async fn deleted_shared_or_archived_ends_an_open_request(pool: PgPool) {
     // Archived.
     let v4 = version(&t.w, 4, t.arun, &[(t.w.slots[0], f)]).await;
     let q = t.asked_of(v4, t.mia).await;
-    let uri = format!("/api/projects/{}", t.w.p1);
-    let body = json!({ "archived": true });
-    let (status, body) = t.w.call(Method::PATCH, &uri, &t.w.asha_s, Some(body)).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let uri = format!("/api/projects/{}/archive", t.w.p1);
+    let (status, body) = t.w.call(Method::POST, &uri, &t.w.asha_s, None).await;
+    assert!(status.is_success(), "{status} {body}");
     assert_eq!(t.state(q).await, "reset");
     assert_eq!(t.member(t.mia).await.as_deref(), Some("removed"));
     assert!(t.checks(&t.mia_s).await.is_empty());
