@@ -925,6 +925,7 @@
 						mayShare: sv.may_share,
 						mayAsk: sv.may_ask_qc,
 						askedByMe: !!sv.qc && sv.qc.asked_by === data.me.display_name,
+						everShared: sv.ever_shared,
 						internal: data.milestone?.kind === 'internal',
 						waitMine: !!sv.share_pending?.asked_by_me,
 						shared: sv.share_pending ? ('waiting' as const) : ('no' as const),

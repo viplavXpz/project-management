@@ -250,3 +250,72 @@ test('the_dialog_the_waiting_state_and_the_settings_hold_at_390_and_1440_and_pas
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.screenshot({ path: 'test-results/shots/settings-390.png' });
 });
+
+/** Another draft of the same milestone, made over the API, with one ready file. */
+async function secondDraft(page: Page): Promise<string> {
+	const v = (await (await page.request.get(`/api/projects/${fx.project}/versions/${draft}`)).json()) as { milestone_id: string };
+	const made = await page.request.post(`/api/projects/${fx.project}/versions`, { data: { milestone_id: v.milestone_id, kind: 'review' } });
+	expect(made.status(), await made.text()).toBe(201);
+	const id = ((await made.json()) as { id: string }).id;
+	const file = await page.request.post('/api/test/media-fixture', {
+		data: { project_id: fx.project, version_id: id, fixture: 'image', slot_name: 'Still 09' }
+	});
+	expect(file.ok(), await file.text()).toBeTruthy();
+	return id;
+}
+const panelOf = (page: Page, name: string) => page.getByTestId('version-row').filter({ hasText: name });
+async function openPanel(page: Page, name: string) {
+	await panelOf(page, name).getByRole('button', { name: /^More/ }).click();
+	await page.getByRole('menuitem', { name: 'Files and sharing' }).click();
+	await expect(page.getByTestId('version-detail')).toBeVisible();
+}
+
+test('the_panel_of_another_version_says_nothing_about_a_share_that_still_waits', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await secondDraft(page);
+	const shared = await page.request.post(`/api/projects/${fx.project}/versions/${draft}/share`);
+	expect(shared.ok(), await shared.text()).toBeTruthy();
+	await page.goto(`/projects/${fx.project}/versions?open=${draft}`);
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByTestId('undo-share')).toBeVisible();
+	for (const other of ['Draft 3', 'Version 1']) {
+		await openPanel(page, other);
+		await expect(page.getByTestId('version-detail')).toHaveAttribute('data-version', other.slice(-1));
+		await expect(page.getByTestId('undo-share')).toHaveCount(0);
+		await expect(page.getByTestId('share-ended')).toHaveCount(0);
+	}
+	// Back on the one that waits: only its countdown.
+	await openPanel(page, 'Draft 2');
+	await expect(page.getByTestId('share-wait')).toBeVisible();
+	await expect(page.getByTestId('share-ended')).toHaveCount(0);
+});
+
+test('a_share_that_waits_leaves_a_running_upload_alone_and_hides_only_the_button', async ({ page }) => {
+	// The upload never finishes by itself: the server does not answer its start.
+	await page.route('**/api/projects/*/uploads', (route) => (route.request().method() === 'POST' ? undefined : route.continue()));
+	await page.goto(`/projects/${fx.project}/versions`);
+	await page.locator('html[data-hydrated]').waitFor();
+	const section = page.getByTestId('milestone-versions').filter({ has: page.locator('h2', { hasText: 'Hero review' }) });
+	await section.getByTestId('add-files-input').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.alloc(2048, 1) });
+	await page.getByTestId('add-files-start').click();
+	await expect(section.getByTestId('add-files-progress')).toContainText('Draft 2 is uploading');
+	const shared = await page.request.post(`/api/projects/${fx.project}/versions/${draft}/share`);
+	expect(shared.ok(), await shared.text()).toBeTruthy();
+	await expect(panelOf(page, 'Draft 2')).toBeVisible();
+	await expect(section.getByTestId('add-files')).toHaveCount(0, { timeout: 30_000 });
+	await expect(section.getByTestId('add-files-progress')).toContainText('Draft 2 is uploading');
+});
+
+test('replace_file_on_another_draft_still_works_while_a_share_waits', async ({ page }) => {
+	// Draft 3 waits; Draft 2 is the one whose file is replaced.
+	const third = await secondDraft(page);
+	const shared = await page.request.post(`/api/projects/${fx.project}/versions/${third}/share`);
+	expect(shared.ok(), await shared.text()).toBeTruthy();
+	await page.goto(`/projects/${fx.project}/versions?open=${draft}`);
+	await page.locator('html[data-hydrated]').waitFor();
+	const chooser = page.waitForEvent('filechooser');
+	await page.getByTestId('replace-file').first().click();
+	await (await chooser).setFiles({ name: 'b.png', mimeType: 'image/png', buffer: Buffer.alloc(2048, 1) });
+	await expect(page.getByTestId('add-files-sheet')).toContainText('Replaces Still 07');
+	await expect(page.getByTestId('add-files-start')).toContainText('Draft 2');
+});

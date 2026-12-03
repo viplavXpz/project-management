@@ -215,3 +215,27 @@ test('a_guest_checker_whose_request_ends_while_typing_keeps_the_words_on_a_page_
 	await expect(check.page).toHaveURL(/\/my-work/);
 	await check.ctx.close();
 });
+
+test('the_words_of_a_checker_stay_when_somebody_else_is_asked_also_after_a_reload', async ({ page, browser }) => {
+	await openRoom(page);
+	const who = await ask(page);
+	const check = await windowOf(browser, fx.emails[who.name]);
+	await openRoom(check.page);
+	await check.page.getByTestId('qc-text').fill('Half a sentence about the logo');
+	// Meera withdraws and asks a colleague instead.
+	await page.getByTestId('withdraw-qc').click();
+	await expect(page.getByTestId('ask-qc')).toBeVisible();
+	const list = (await (await page.request.get(`/api/projects/${fx.project}/colleagues?for=qc&version=${draft}`)).json()) as Colleague[];
+	const other = list.find((c) => c.user_id !== who.user_id)!;
+	const asked = await page.request.post(`/api/projects/${fx.project}/versions/${draft}/qc`, { data: { checker: other.user_id } });
+	expect(asked.ok(), await asked.text()).toBeTruthy();
+	for (const again of [false, true]) {
+		if (again) await check.page.reload();
+		await check.page.locator('html[data-hydrated]').waitFor();
+		await expect(check.page.getByTestId('qc-ended')).toHaveText('This check ended. What you wrote is kept below.', { timeout: 30_000 });
+		await expect(check.page.getByTestId('review-actions')).toContainText(`With ${first(other.name)} for QC`, { timeout: 30_000 });
+		await expect(check.page.getByTestId('qc-text')).toHaveValue('Half a sentence about the logo');
+		await expect(check.page.getByTestId('qc-pass')).toHaveCount(0);
+	}
+	await check.ctx.close();
+});

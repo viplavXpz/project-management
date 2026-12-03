@@ -4,7 +4,7 @@
 	visible but inactive while it is blocked, with the reason as text next to it.
 -->
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { invalidate } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
 	import { clientNotified, loadReach, loadSending, type Reach, type Sending } from '$lib/notify/sending';
@@ -16,7 +16,7 @@
 	import ShareDialog from '$lib/review/ShareDialog.svelte';
 	import QcDialog from '$lib/review/QcDialog.svelte';
 	import { draftButtons, qcStatus, QC_MESSAGES, WITHDRAWN } from '$lib/review/qc-rules';
-	import { answersBy, endedWords, goingText, UNDO_MESSAGES } from '$lib/review/share-rules';
+	import { answersBy, endedWords, goingText, stillTrue, UNDO_MESSAGES } from '$lib/review/share-rules';
 	import { shareClock } from '$lib/review/share-clock.svelte';
 	import { stopUploads } from './stop-uploads';
 	import { listTitle, uploaderNames, type VersionActions } from './versions';
@@ -101,6 +101,7 @@
 					mayShare: version.may_share,
 					mayAsk: version.may_ask_qc,
 					askedByMe: !!version.qc && version.qc.asked_by === me,
+					everShared: version.ever_shared,
 					internal,
 					shared: version.share_pending ? 'waiting' : 'no',
 					mayUndo: !!version.share_pending && (version.share_pending.asked_by_me || holdsShare)
@@ -119,7 +120,7 @@
 	$effect(() => {
 		const p = version.share_pending;
 		const said = endedWords({ wasWaiting: !!last, waiting: !!p, shared: version.visibility === 'shared', due: last?.due ?? '', now: clock.now, mine: !!last?.mine });
-		if (said) ended = said;
+		ended = said || untrack(() => stillTrue(ended, version.visibility === 'shared'));
 		last = p ? { due: p.due_at, mine: p.asked_by_me } : null;
 	});
 	// Due: the server carries it out within seconds; read the list again until it has.

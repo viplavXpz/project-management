@@ -39,6 +39,8 @@ export interface DraftInput {
 	mayAsk?: boolean;
 	/** The version belongs to an internal milestone: it is never shared. */
 	internal?: boolean;
+	/** The client had it once (it was taken back): only whoever holds `version.share` shares it again. */
+	everShared?: boolean;
 	/** The caller asked for the check: the answer comes to them. */
 	askedByMe?: boolean;
 }
@@ -67,8 +69,9 @@ function shareButton(i: DraftInput): DraftButton | null {
 /** Whose turn it is, for somebody who may not share. */
 function whoShares(i: DraftInput): string {
 	if (i.internal) return 'This step is internal: the client never gets it.';
+	if (i.everShared && i.shareBy === 'artist') return 'Only the Lead can share it again.';
 	if (i.qcRequired && i.qc !== 'passed') return 'This project needs QC before sharing.';
-	if (i.shareBy === 'artist') return 'The artist who made it, another full-time artist on this project or the Lead shares it.';
+	if (i.shareBy === 'artist') return 'Someone else on this project shares it. If nobody can, ask the Lead.';
 	return i.qc === 'passed' ? "It is on the Lead's home to share. Nothing to do for you." : 'The Lead shares on this project.';
 }
 
@@ -122,10 +125,11 @@ export function draftButtons(i: DraftInput): DraftButtons {
 	return { main, others, note };
 }
 
-/** The checker's box (`box`) and whether it takes an answer (`answering`: then it is the room's bar). */
+/** Held words keep the box whoever is asked now: they are the viewer's own.
+ *  The checker's box (`box`) and whether it takes an answer (`answering`: then it is the room's bar). */
 export function checkingNow(qc: Pick<QcView, 'state' | 'checker_is_me'> | null | undefined, holding: boolean): { box: boolean; answering: boolean } {
 	const answering = !!qc?.checker_is_me && qc.state === 'asked';
-	return { box: answering || (!!qc?.checker_is_me && holding), answering };
+	return { box: answering || holding, answering };
 }
 
 // ---- Words --------------------------------------------------------------------------------
@@ -166,6 +170,10 @@ export const QC_MESSAGES: Record<string, string> = {
 
 /** What "Needs work" says when no comment of the checker's stands on the draft. */
 export const NEEDS_COMMENT = 'Write what needs work first, then press Needs work.';
+
+/** Whether the request shown is the one this person had open (`answering`: its id, '' after a reload). */
+export const sameCheck = (qc: Pick<QcView, 'id' | 'checker_is_me'>, answering: string) =>
+	qc.checker_is_me && (!answering || answering === qc.id);
 
 /** `same`: the request the checker had open (after a withdrawal the server may name an older one).
  *  Why the checker's box stopped taking an answer, while what they typed stays. */

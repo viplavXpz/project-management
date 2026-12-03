@@ -387,6 +387,8 @@ export interface StudioBarInput {
 		mayAsk?: boolean;
 		/** The caller asked for the check that is open. */
 		askedByMe?: boolean;
+		/** The client had it once (taken back). */
+		everShared?: boolean;
 		/** The milestone is internal: never shared. */
 		internal?: boolean;
 		/** When the share that waits goes out (the server's `due_at`), and its countdown line. */
@@ -444,6 +446,7 @@ export function studioBar(i: StudioBarInput): Bar {
 			mayUndo: f.mayUndo,
 			mayAsk: f.mayAsk,
 			askedByMe: f.askedByMe,
+			everShared: f.everShared,
 			internal: f.internal
 		});
 		const note = [`From ${i.madeBy}, ${i.madeOn}`, qcStatus(f.qc).text];

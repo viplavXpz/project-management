@@ -8,7 +8,9 @@ import {
 	settingsNote,
 	needsReason,
 	shareDialogLines,
-	UNDO_MESSAGES
+	stillTrue,
+	UNDO_MESSAGES,
+	WENT
 } from './share-rules';
 
 describe('needsReason: a reason is asked only to go on without QC the project wants', () => {
@@ -91,6 +93,11 @@ describe('endedWords: what happened when the wait was over', () => {
 		const said = endedWords({ ...w, now: Date.parse('2026-12-10T10:01:00Z') });
 		expect(said).toBe('It was undone. The client saw nothing.');
 		expect(said).not.toContain('did not go out');
+	});
+	it('"It went to the client." does not stay once the client has it no more', () => {
+		expect(stillTrue(WENT, true)).toBe(WENT);
+		expect(stillTrue(WENT, false)).toBe('');
+		expect(stillTrue('It was undone. The client saw nothing.', false)).toBe('It was undone. The client saw nothing.');
 	});
 	it('nothing while it still waits or never did', () => {
 		expect(endedWords({ ...w, waiting: true, now: 0 })).toBe('');

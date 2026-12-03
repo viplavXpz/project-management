@@ -132,7 +132,8 @@
 				<h2 id="ms-{m.id}">{m.name}</h2>
 				{#if mKind === 'internal'}<p class="meta">Internal, never shown to the client</p>{/if}
 			</div>
-			{#if canCreate && mKind !== 'delivery' && !g.versions.some((v) => v.share_pending)}
+			{#if canCreate && mKind !== 'delivery'}
+				<!-- A share that waits hides only the button: uploads that run, and an open sheet, stay. -->
 				<AddFiles
 					bind:this={adders[m.id]}
 					project={projectId}
@@ -140,6 +141,7 @@
 					milestoneName={m.name}
 					label="Add files"
 					main={gi === 0}
+					bare={g.versions.some((v) => v.share_pending)}
 				/>
 			{/if}
 		</div>

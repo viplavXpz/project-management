@@ -34,7 +34,7 @@
 	import QcDialog from './QcDialog.svelte';
 	import ShareDialog from './ShareDialog.svelte';
 	import { QC_MESSAGES, WITHDRAWN } from './qc-rules';
-	import { endedWords, goingText, UNDO_MESSAGES } from './share-rules';
+	import { endedWords, goingText, stillTrue, UNDO_MESSAGES } from './share-rules';
 	import { shareClock } from './share-clock.svelte';
 	import { isStudioPanel, type ListedComment, type ListedItem, type RoundPanel, type RoundPanelClient, type RoundPanelStudio } from './dialogs';
 	import { approveLabel, clientBar, count, notMadeText, startTicked, studioBar, type Bar, type BarButton, type Change, type StudioBarInput } from './room-rules';
@@ -345,7 +345,7 @@
 			lastMine = !!studioFacts?.qcFacts?.waitMine;
 		}
 		const said = endedWords({ wasWaiting, waiting, shared: !!studioFacts?.shared, due: lastDue, now: clock.now, mine: lastMine });
-		if (said) ended = said;
+		ended = said || untrack(() => stillTrue(ended, !!studioFacts?.shared));
 		wasWaiting = waiting;
 	});
 	let statusLine: HTMLElement | undefined = $state();

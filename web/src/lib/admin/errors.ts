@@ -559,7 +559,7 @@ Object.assign(MESSAGES, {
 	client_drafting:
 		'The client is still writing on the version they have. Try again later, or ask the Lead.',
 	share_pending: 'This milestone has a share that goes out in a few minutes. Undo that one first.',
-	version_share_pending: 'This version goes to the client in a few minutes, so it can’t be changed. Undo sharing first.',
+	version_share_pending: 'This version goes to the client in a few minutes, so it can’t be changed. Whoever shared it or the Lead can undo that.',
 	qc_required: 'This project needs QC before sharing.',
 	share_reason_too_long: 'Keep the reason to 300 characters.',
 	access_ends: 'Saving this ends someone’s access to the project. Confirm to go ahead.',

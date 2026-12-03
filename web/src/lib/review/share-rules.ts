@@ -69,10 +69,14 @@ export function clientDraftingSentence(holdsShare: boolean): string {
 		: 'The client is still writing feedback on the version they have now. Ask the Lead, who can share it anyway.';
 }
 
+export const WENT = 'It went to the client.';
+/** The line stays until the next press, but never after the version was taken back. */
+export const stillTrue = (said: string, shared: boolean) => (said === WENT && !shared ? '' : said);
+
 /** What happened when a share that waited is no longer waiting. */
 export function endedWords(i: { wasWaiting: boolean; waiting: boolean; shared: boolean; due: string; now: number; /** The caller pressed Share: the reason went to them. */ mine: boolean }): string {
 	if (!i.wasWaiting || i.waiting) return '';
-	if (i.shared) return 'It went to the client.';
+	if (i.shared) return WENT;
 	// Gone before its time: somebody undid it. Only after its time did it fail by itself.
 	if (Date.parse(i.due) > i.now) return 'It was undone. The client saw nothing.';
 	return `The share did not go out, and the client saw nothing.${i.mine ? ' The reason is in your notifications.' : ''}`;

@@ -202,7 +202,9 @@
 				return;
 			}
 			const mine = versions.filter((v) => v.milestone_id === mid && v.kind === 'review').sort((a, b) => b.number - a.number);
-			draft = mine.find((v) => itemsEditable(v)) ?? null;
+			// Replace goes past a draft whose share waits (that one is refused) to the one it was pressed on.
+			const free = target ? mine.find((v) => itemsEditable(v) && !v.share_pending) : undefined;
+			draft = free ?? mine.find((v) => itemsEditable(v)) ?? null;
 			source = draft ? null : (mine.find((v) => v.items.length > 0) ?? null);
 			nextNumber = (mine[0]?.number ?? 0) + 1;
 			const s = await api(fetch, `/api/projects/${encodeURIComponent(project)}/milestones/${encodeURIComponent(mid)}/slots`);

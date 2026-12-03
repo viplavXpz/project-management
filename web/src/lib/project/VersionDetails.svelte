@@ -156,7 +156,8 @@
 
 <div class="details" data-testid="version-editor">
 	{#if version.kind === 'review'}
-		<ShareBar {projectId} {version} {actions} {projectWatermark} {company} {sharing} {holdsShare} {me} internal={milestone.kind === 'internal'} milestoneName={milestone.name} />
+		<!-- The panel swaps versions in place: what one share came to never stands on another version. -->
+		{#key version.id}<ShareBar {projectId} {version} {actions} {projectWatermark} {company} {sharing} {holdsShare} {me} internal={milestone.kind === 'internal'} milestoneName={milestone.name} />{/key}
 	{/if}
 	{#if arriving}<p class="hint" role="status">{arriving.label}</p>{/if}
 

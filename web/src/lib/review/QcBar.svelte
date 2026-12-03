@@ -15,7 +15,7 @@
 	import { keepDraft, readDraft } from './draft-store';
 	import { forgetQcSoon, watchQc } from './qc-watch';
 	import type { QcWatch } from './qc-rules';
-	import { endedNote, NEEDS_COMMENT, QC_MESSAGES, type QcView } from './qc-rules';
+	import { endedNote, NEEDS_COMMENT, QC_MESSAGES, sameCheck, type QcView } from './qc-rules';
 
 	let {
 		projectId,
@@ -53,7 +53,7 @@
 	$effect.pre(() => {
 		if (open) answering = qc.id;
 	});
-	const ended = $derived(open ? '' : endedNote(qc.state, !answering || answering === qc.id));
+	const ended = $derived(open ? '' : endedNote(qc.state, sameCheck(qc, answering)));
 	// One flag over the whole of add / answer (the comment, then the answer): a second press waits.
 	let sending = $state(false);
 	let watch: QcWatch | null = null;

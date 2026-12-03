@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkingNow, draftButtons, endedNote, qcStatus, WITHDRAWN, whenRoomGone, type DraftInput, type QcState, type QcView } from './qc-rules';
+import { checkingNow, draftButtons, endedNote, qcStatus, sameCheck, WITHDRAWN, whenRoomGone, type DraftInput, type QcState, type QcView } from './qc-rules';
 
 const STATES: (QcState | null)[] = [null, 'asked', 'passed', 'needs_work', 'withdrawn', 'reset'];
 const SHARED: DraftInput['shared'][] = ['no', 'waiting', 'sent'];
@@ -114,10 +114,14 @@ describe('draftButtons: the table of states (the mockup)', () => {
 });
 
 describe('draftButtons: who shares, in words (C1)', () => {
-	const ARTISTS = 'The artist who made it, another full-time artist on this project or the Lead shares it.';
+	const ARTISTS = 'Someone else on this project shares it. If nobody can, ask the Lead.';
 	it('a freelancer where the artists share is not sent to the Lead', () => {
 		expect(labels({ mayShare: false }).note).toBe(ARTISTS);
 		expect(labels({ mayShare: false, qc: 'passed' }).note).toBe(ARTISTS);
+		// Taken back after the client had it: only the Lead shares it again, whatever QC says.
+		for (const qcRequired of [false, true])
+			expect(labels({ mayShare: false, mayAsk: false, everShared: true, qcRequired }).note).toBe('Only the Lead can share it again.');
+		expect(labels({ mayShare: false, shareBy: 'lead', everShared: true }).note).toBe('The Lead shares on this project.');
 		expect(labels({ mayShare: false, shareBy: 'lead' }).note).toBe('The Lead shares on this project.');
 		expect(labels({ mayShare: false, shareBy: 'lead', qc: 'passed' }).note).toBe("It is on the Lead's home to share. Nothing to do for you.");
 	});
@@ -193,8 +197,22 @@ describe('checkingNow: the checker\'s box (I5)', () => {
 		expect(checkingNow({ state: 'asked', checker_is_me: true }, false)).toEqual({ box: true, answering: true });
 		expect(checkingNow({ state: 'passed', checker_is_me: true }, false)).toEqual({ box: false, answering: false });
 		expect(checkingNow({ state: 'withdrawn', checker_is_me: true }, true)).toEqual({ box: true, answering: false });
-		expect(checkingNow({ state: 'asked', checker_is_me: false }, true)).toEqual({ box: false, answering: false });
+		// Somebody else is asked now: the words are still this person's.
+		expect(checkingNow({ state: 'asked', checker_is_me: false }, true)).toEqual({ box: true, answering: false });
+		expect(checkingNow({ state: 'asked', checker_is_me: false }, false)).toEqual({ box: false, answering: false });
 		expect(checkingNow(null, false)).toEqual({ box: false, answering: false });
+	});
+});
+
+describe('sameCheck: is the request shown the one the checker had open', () => {
+	it('never when it is another person\'s, also after a reload', () => {
+		expect(sameCheck({ id: 'a', checker_is_me: true }, 'a')).toBe(true);
+		expect(sameCheck({ id: 'a', checker_is_me: true }, '')).toBe(true);
+		expect(sameCheck({ id: 'b', checker_is_me: true }, 'a')).toBe(false);
+		expect(sameCheck({ id: 'b', checker_is_me: false }, '')).toBe(false);
+	});
+	it('an open request of somebody else says that this check ended', () => {
+		expect(endedNote('asked', false)).toBe('This check ended. What you wrote is kept below.');
 	});
 });
 
