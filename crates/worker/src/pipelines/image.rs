@@ -21,7 +21,8 @@
 //!
 //! Memory (W-5): OpenImageIO holds the decoded image in memory, so the EXR/PSD pixel cap is
 //! what fits in this container's memory ([`pixel_cap`]: `(memory − 512 MiB) / 24 bytes`, at
-//! most 250 MP; about 110 MP in the 3 GiB general pool), only one `oiiotool` conversion runs at
+//! most 250 MP; about 45 MP in the 1.5 GiB general pool of the small server: an 8K EXR or PSD
+//! of 33 MP fits, a 12K one is refused), only one `oiiotool` conversion runs at
 //! a time per worker ([`OIIO_GATE`]), with `--threads` from `TOOL_THREADS` and a bounded image
 //! cache, and an `oiiotool` killed by the kernel (the OOM killer) or reporting an allocation
 //! failure is `image_too_large` (permanent) rather than a crash retried until the dead letter.
@@ -1302,6 +1303,18 @@ mod tests {
                 .map(OsString::from)
                 .to_vec()
         );
+    }
+
+    #[test]
+    fn the_small_server_pool_takes_an_8k_exr_and_refuses_a_12k_one() {
+        // Small-server S2: the general worker has 1.5 GiB.
+        let cap = pixel_cap(Some(1536 * 1024 * 1024));
+        assert!((44_000_000..45_000_000).contains(&cap), "{cap}");
+        assert!(check_pixels_against(7_680, 4_320, cap).is_ok(), "8K");
+        assert!(check_pixels_against(6_144, 3_240, cap).is_ok(), "6K");
+        let err = check_pixels_against(12_288, 6_480, cap).unwrap_err();
+        assert_eq!(err.code(), "image_too_large");
+        assert!(err.is_permanent());
     }
 
     #[test]

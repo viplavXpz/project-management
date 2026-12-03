@@ -70,8 +70,11 @@ key_enum!(
     }
 );
 
-/// 10 GiB, the binding per-file limit (D5).
+/// 10 GiB, the binding per-file limit of finals (D5): they are only streamed and hashed.
 pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+/// 2 GiB, the per-file limit of review originals (small-server S2): video, image and model files
+/// that the small server converts. Briefs have the same limit (`brief_too_large`, as before).
+pub const MAX_REVIEW_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Every upload part except the last is exactly this size (D5).
 pub const PART_BYTES: u64 = 16 * 1024 * 1024;
 /// At most this many part URLs are presigned per request (D5).
@@ -106,6 +109,8 @@ fn media_extension(ext: &str) -> Option<(SourceFormat, MediaKind)> {
 }
 
 /// Decides a file's format and kind from its name and declared size, before any byte is stored.
+/// Review originals may be at most 2 GiB (`file_too_large`), finals 10 GiB, briefs 2 GiB
+/// (`brief_too_large`).
 ///
 /// Review files and final masters must be video, image or model files; briefs may also be PDF,
 /// Office, archive, CAD and Adobe files, which are stored and never processed. Only the last
@@ -118,8 +123,11 @@ pub fn classify(
     if size == 0 {
         return Err("empty_file");
     }
-    if size > MAX_FILE_BYTES {
-        return Err("file_too_large");
+    match purpose {
+        FilePurpose::Review if size > MAX_REVIEW_FILE_BYTES => return Err("file_too_large"),
+        FilePurpose::Final if size > MAX_FILE_BYTES => return Err("file_too_large"),
+        FilePurpose::Brief if size > MAX_REVIEW_FILE_BYTES => return Err("brief_too_large"),
+        _ => {}
     }
     let ext = match filename.rsplit_once('.') {
         Some((_, ext)) if !ext.is_empty() => ext.to_ascii_lowercase(),
@@ -951,15 +959,33 @@ mod tests {
                 Err("unsupported_type")
             );
             assert_eq!(classify(purpose, "a.mp4", 0), Err("empty_file"));
-            assert_eq!(
-                classify(purpose, "a.mp4", MAX_FILE_BYTES),
-                Ok((SourceFormat::Mp4, MediaKind::Video))
+        }
+        // Review originals: 2 GiB. Finals: 10 GiB. Briefs: 2 GiB, in their own words.
+        assert_eq!(MAX_REVIEW_FILE_BYTES, 2_147_483_648);
+        for name in [
+            "a.mp4", "a.mov", "a.jpg", "a.exr", "a.psd", "a.tiff", "a.glb",
+        ] {
+            assert!(
+                classify(Review, name, MAX_REVIEW_FILE_BYTES).is_ok(),
+                "{name}"
             );
             assert_eq!(
-                classify(purpose, "a.mp4", MAX_FILE_BYTES + 1),
+                classify(Review, name, MAX_REVIEW_FILE_BYTES + 1),
+                Err("file_too_large"),
+                "{name}"
+            );
+            assert!(classify(Final, name, MAX_FILE_BYTES).is_ok(), "{name}");
+            assert_eq!(
+                classify(Final, name, MAX_FILE_BYTES + 1),
                 Err("file_too_large")
             );
         }
+        assert!(classify(Review, "a.mp4", 1).is_ok());
+        assert!(classify(Brief, "a.pdf", MAX_REVIEW_FILE_BYTES).is_ok());
+        assert_eq!(
+            classify(Brief, "a.pdf", MAX_REVIEW_FILE_BYTES + 1),
+            Err("brief_too_large")
+        );
         assert_eq!(MAX_FILE_BYTES, 10_737_418_240);
         // Briefs: PDF, Office, ZIP, CAD and Adobe files are stored, not processed.
         assert_eq!(

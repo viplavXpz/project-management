@@ -6,7 +6,7 @@ use db::uploads::{self, NewUpload};
 use db::versions::Outcome;
 use db::{briefs, testing::NewFile};
 use domain::ids::{FileId, UploadId, UserId};
-use domain::media::{FilePurpose, MAX_FILE_BYTES};
+use domain::media::{FilePurpose, MAX_FILE_BYTES, MAX_REVIEW_FILE_BYTES};
 use sqlx::PgPool;
 
 use crate::versions::{World, audit_actions, now, run, world};
@@ -53,7 +53,17 @@ async fn begin_upload_classifies_and_limits(pool: PgPool) {
         begin(
             &w,
             lead,
-            &upload(FilePurpose::Review, "hero.mov", MAX_FILE_BYTES + 1)
+            &upload(FilePurpose::Review, "hero.mov", MAX_REVIEW_FILE_BYTES + 1)
+        )
+        .await,
+        Outcome::Refused("file_too_large")
+    );
+    // Finals may be 10 GiB: one byte over is refused.
+    assert_eq!(
+        begin(
+            &w,
+            lead,
+            &upload(FilePurpose::Final, "master.mov", MAX_FILE_BYTES + 1)
         )
         .await,
         Outcome::Refused("file_too_large")

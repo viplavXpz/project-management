@@ -17,7 +17,7 @@
  */
 import { invalidateAll } from '$app/navigation';
 import { api, postJson, sendJson } from '$lib/api/client';
-import { FILE_FAILED_FALLBACK, FILE_FAILURE_TEXT, errorText, failureSentence } from '$lib/admin/errors';
+import { FILE_FAILED_FALLBACK, FILE_FAILURE_TEXT, FINAL_TOO_LARGE_TEXT, errorText, failureSentence } from '$lib/admin/errors';
 import { formatBytes } from '$lib/media/format';
 import type {
 	FilePurpose,
@@ -133,8 +133,9 @@ const FAILURE_TEXT = FILE_FAILURE_TEXT;
 const FAILED_FALLBACK = FILE_FAILED_FALLBACK;
 
 /** The sentence for a code from the worker or API, as `errorText` would give it. */
-async function sentence(status: number | null, code: string | null): Promise<string> {
+async function sentence(status: number | null, code: string | null, purpose?: FilePurpose): Promise<string> {
 	if (code === 'part_failed') return PART_FAILED;
+	if (code === 'file_too_large' && purpose === 'final') return FINAL_TOO_LARGE_TEXT;
 	if (status === null || status === 0) return NETWORK_ERROR;
 	return errorText(new Response(JSON.stringify(code ? { error: code } : {}), { status }));
 }
@@ -298,7 +299,7 @@ export function createUploader(options: UploaderOptions) {
 			if (refused) {
 				live.state = 'failed';
 				live.canRetry = false;
-				void sentence(422, refused).then((m) => {
+				void sentence(422, refused, options.purpose).then((m) => {
 					live.error = m;
 					say(`${file.name} can’t be uploaded. ${m}`);
 				});
@@ -440,7 +441,7 @@ export function createUploader(options: UploaderOptions) {
 				}
 				break;
 			case 'failed':
-				await fail(item, await sentence(msg.status, msg.code), msg.retryable);
+				await fail(item, await sentence(msg.status, msg.code, options.purpose), msg.retryable);
 				break;
 			case 'part-done':
 				break;

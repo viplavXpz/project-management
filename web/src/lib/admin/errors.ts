@@ -130,7 +130,7 @@ const MESSAGES: Record<string, string> = {
 	storage_unavailable: "The file store can't be reached right now. Please try again in a moment.",
 	project_archived: 'This project is archived, so nothing can be uploaded, shared or changed.',
 	empty_file: 'That file is empty.',
-	file_too_large: 'Files can be at most 10 GiB (about 10.7 GB).',
+	file_too_large: 'This file is over 2 GB. Upload a 1080p preview, or add it as a final file.',
 	unsupported_type:
 		'That kind of file isn’t supported here. Review and final files can be MP4, MOV, JPG, PNG, TIFF, EXR, PSD or GLB; briefs can also be PDF, Office, ZIP, CAD and Adobe files.',
 	purpose_not_allowed: 'You can only upload brief files here.',
@@ -217,7 +217,6 @@ export const FILE_FAILURE_TEXT: Record<string, string> = {
 	unsupported_codec: 'This video uses a codec that can’t be played back here. Export it as H.264 or ProRes and upload it again.',
 	unsupported_frame_rate:
 		'This video’s frame rate is outside what the player supports (up to 120 frames per second). Export it at a standard frame rate and upload it again.',
-	image_too_large: 'This image is larger than 250 megapixels. Make it smaller and upload it again.',
 	psd_no_composite: 'This PSD has no flattened preview. Save it with Maximize Compatibility and upload it again.',
 	model_invalid: 'This 3D model has errors. Check it in a glTF validator and upload it again.',
 	size_mismatch: 'The file that arrived is not the size that was announced. Please upload it again.',
@@ -353,7 +352,7 @@ Object.assign(FILE_FAILURE_TEXT, {
 	model_too_large:
 		'This 3D model is too large to prepare: over 1 GB, or too many polygons (more than 6 million triangles). Reduce it (fewer polygons, smaller textures) and upload it again.',
 	image_too_large:
-		'This image has too many pixels to prepare here (EXR and PSD files up to 250 megapixels, other pictures up to 1,000 megapixels, less on a small server). Make it smaller and upload it again.',
+		'This image has too many pixels for this server to prepare (about 45 megapixels for EXR and PSD files, such as 8K; 1,000 for JPG, PNG and TIFF). Save a smaller copy, for example 8,000 pixels on the long edge, and upload it again.',
 	tool_failed: 'Preparing this file failed twice in the same way. Check the file, or ask an Admin to look at the job.',
 	tool_crashed: 'Preparing this file failed twice in the same way. Check the file, or ask an Admin to look at the job.',
 	proxy_frame_mismatch: 'The video could not be converted consistently. Export it again (constant frame rate) and upload it.',
@@ -579,3 +578,6 @@ Object.assign(MESSAGES, {
 		'Give a short reason in plain text: up to 500 characters for a date change, 300 when erasing or redacting data.',
 	out_of_range: 'That number is outside what is allowed. Enter a smaller or larger number and try again.'
 });
+
+/** The sentence for `file_too_large`: finals may be 10 GB, every other file 2 GB. */
+export const FINAL_TOO_LARGE_TEXT = 'This file is over 10 GB. Final files can be at most 10 GB; split it or compress it.';
