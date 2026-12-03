@@ -77,7 +77,7 @@ test('ask_then_the_checker_comments_needs_work_and_new_files_start_the_check_ove
 	// One main button: Send for QC, with Share beside it, quiet.
 	await expect(page.locator('[data-testid="review-actions"] .btn:not(.quiet):not(.icon)')).toHaveCount(1);
 	const who = await ask(page);
-	await expect(page.getByTestId('review-actions').getByText(new RegExp(`With ${first(who.name)} for QC since \d\d:\d\d`))).toBeVisible();
+	await expect(page.getByTestId('review-actions').getByText(new RegExp(`With ${first(who.name)} for QC since [0-9:]{5}`))).toBeVisible();
 	// The room read the version again by itself: Withdraw is there, the old main button is gone.
 	await expect(page.getByTestId('withdraw-qc')).toBeVisible();
 	await expect(page.getByTestId('ask-qc')).toHaveCount(0);

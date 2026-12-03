@@ -280,6 +280,7 @@ describe('studio bar by state', () => {
 		expect(s({ open: 2, mine: 2, mayAssign: false }).main?.label).toBe('Upload');
 		expect(s({ panel: sp({ logged: ['a', 'b'] }) }).main?.label).toBe('Record 2 comments');
 		expect(s({ panel: sp({ nobody_can_send: true }) }).note[1]).toBe('No one at Kestrel can send feedback here');
+		expect(s({ panel: sp({ nobody_can_send: true }), dueOn: '2026-12-14' }).note[2]).toBe('From here only the Lead can take it back.');
 	});
 	it('leaves disputed comments out and says so (M3)', () => {
 		const b = s({ open: 3, unassigned: 3, disputed: 1 });

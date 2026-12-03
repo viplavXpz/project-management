@@ -515,6 +515,7 @@ export function studioBar(i: StudioBarInput): Bar {
 	const note = [`With ${i.company}${i.givenOn ? ` since ${i.givenOn}` : ''}`];
 	if (p.nobody_can_send || p.nobody_can_approve) {
 		note.push(`No one at ${i.company} can ${p.nobody_can_send ? 'send feedback' : 'approve'} here`);
+		if (i.dueOn) note.push(answersBy(i.company, ''));
 	} else if (i.dueOn) note.push(answersBy(i.company, i.dueOn));
 	else if (i.due) note.push(i.due);
 	return { note, second: said, menu };

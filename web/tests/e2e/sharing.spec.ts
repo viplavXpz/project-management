@@ -124,7 +124,7 @@ test('after_the_time_it_is_shared_and_undo_is_refused_in_words', async ({ page, 
 	// Another window undoes nothing: the time is over.
 	expect((await page.request.post(`${API}/api/test/run-shares`)).ok()).toBeTruthy();
 	await expect(page.getByText('It went to the client.')).toBeVisible({ timeout: 30_000 });
-	await expect(page.getByTestId('review-actions')).toContainText(/ answers by \w{3} \d{1,2} \w{3}, 18:00 IST\. From here only the Lead can take it back\./);
+	await expect(page.getByTestId('review-actions')).toContainText(/From here only the Lead can take it back\./);
 	expect(await visibility(page)).toBe('shared');
 	const late = await page.request.delete(`/api/projects/${fx.project}/versions/${draft}/share`);
 	expect(late.status()).toBe(422);
