@@ -268,3 +268,38 @@ async fn dead_poster_job_does_not_flag_the_ready_file(pool: PgPool) {
         .unwrap();
     assert!(flags.is_empty());
 }
+
+/// Small-server M7: the render service's limit, the worker's waits and the jobs' limits move
+/// together. 180 s in the service, 195 s of waiting, and every job that waits has more than that.
+#[test]
+fn render_limits_agree_and_the_jobs_outlast_them() {
+    use domain::media::{JobKind, SourceFormat, tool_timeout};
+    use std::time::Duration;
+    let mjs = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../deploy/render/render.mjs"
+    ))
+    .unwrap();
+    assert!(
+        mjs.contains("const REQUEST_LIMIT_MS = 180_000;"),
+        "the render service's limit"
+    );
+    assert_eq!(
+        worker::pipelines::model_render::RENDER_TIMEOUT,
+        Duration::from_secs(195)
+    );
+    assert_eq!(
+        worker::pipelines::export_pdf::PDF_TIMEOUT,
+        Duration::from_secs(195)
+    );
+    for kind in [
+        JobKind::CommentSnapshot,
+        JobKind::DecisionExportPdf,
+        JobKind::RenderModelPoster,
+    ] {
+        assert!(
+            tool_timeout(kind, SourceFormat::Other, 0, None) > Duration::from_secs(195) * 2,
+            "{kind:?} outlasts one wait with time to fetch and upload"
+        );
+    }
+}

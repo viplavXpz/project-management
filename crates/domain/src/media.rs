@@ -797,13 +797,14 @@ pub fn tool_timeout(
         JobKind::ProcessImage | JobKind::ProcessModel | JobKind::RenderModelPoster => {
             Duration::from_secs(60 * MINUTE)
         }
-        // Plan 4 D30: one frame, one image or one 3D view (the render service's own limit is
-        // 60 s per request).
-        JobKind::CommentSnapshot => Duration::from_secs(2 * MINUTE),
+        // Plan 4 D30: one frame, one image or one 3D view. The render service's own limit is 180 s
+        // per request on the one slow CPU and the worker waits 195 s for it, so the job (fetch,
+        // frame, render, upload) gets more than that.
+        JobKind::CommentSnapshot => Duration::from_secs(10 * MINUTE),
         JobKind::ProcessFinal | JobKind::ProcessBrief => hash_timeout(size),
         JobKind::ExpireUploads | JobKind::GcObjects => Duration::from_secs(10 * MINUTE),
-        // Plan 8 H3: the whole job (fetch, print at most 60 s, upload).
-        JobKind::DecisionExportPdf => Duration::from_secs(3 * MINUTE),
+        // Plan 8 H3: the whole job (fetch, print at most 180 s, upload).
+        JobKind::DecisionExportPdf => Duration::from_secs(8 * MINUTE),
     }
 }
 
@@ -1725,7 +1726,7 @@ mod tests {
         );
         assert_eq!(
             tool_timeout(k, SourceFormat::Mp4, 1_000_000_000, Some(60_000)),
-            Duration::from_secs(2 * 60)
+            Duration::from_secs(10 * 60)
         );
     }
 
@@ -1782,7 +1783,7 @@ mod tests {
         assert_eq!(k.max_attempts(), 3);
         assert_eq!(
             tool_timeout(k, SourceFormat::Other, 0, None),
-            Duration::from_secs(180)
+            Duration::from_secs(8 * 60)
         );
     }
 

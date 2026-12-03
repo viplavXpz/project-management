@@ -15,7 +15,7 @@
 //
 // `/pdf` follows the same rules as `/render`: the same token, `html_path` an absolute path of a
 // regular `.html` file under the render scratch (no `..`, no links out of it), the internal page
-// server, one job at a time and the 60 s limit. The document is the API's own self-contained
+// server, one job at a time and the 180 s limit (one slow CPU). The document is the API's own self-contained
 // HTML, but it carries client- and studio-written text, so it is opened with JavaScript OFF and
 // every request other than the document itself is aborted (no images, fonts, styles or frames
 // from anywhere; file:// is never opened directly).
@@ -50,7 +50,7 @@ const PORT = Number(process.env.PORT ?? 8090);
 const SCRATCH_ROOT = resolve(process.env.SCRATCH_ROOT ?? '/render-scratch');
 const DIST = resolve(process.env.VIEWER_DIST ?? join(here, 'dist'));
 const CHROME = process.env.CHROME_PATH;
-const REQUEST_LIMIT_MS = 60_000;
+const REQUEST_LIMIT_MS = 180_000;
 const MAX_GLB_BYTES = 512 * 1024 * 1024;
 const MAX_QUEUE = 8;
 const SECRET = Buffer.from(process.env.RENDER_SECRET ?? '', 'utf8');
