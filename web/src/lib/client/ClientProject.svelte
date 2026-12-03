@@ -86,15 +86,16 @@
 	{/if}
 	{#if project.archived}<p>This project is archived. You can read it; nothing can be changed.</p>{/if}
 
-	{#if seen && !planning && !finals}
-		<Still {id} versionId={seen.version_id} name="{seen.milestone_name}, {seen.client_number ? `Version ${seen.client_number}` : 'new version'}" />
-	{/if}
 	{#if finals}
 		<FinalsCard {id} {userId} ready={finals} main={!waiting} readOnly={previewing} />
 	{/if}
 
 	{#if waiting || !finals || progress.needs_you.length > 0}
 		<TurnCard {id} {userId} {progress} {plan} {milestones} {dateChanges} {questions} {review} main readOnly={previewing} />
+	{/if}
+	<!-- After what is asked of them: the picture never pushes their turn down the page. -->
+	{#if seen && !planning && !finals}
+		<Still {id} versionId={seen.version_id} name="{seen.milestone_name}, {seen.client_number ? `Version ${seen.client_number}` : 'new version'}" />
 	{/if}
 
 	<div class="facts" data-testid="where-things-stand">

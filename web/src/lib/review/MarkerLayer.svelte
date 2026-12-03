@@ -125,8 +125,11 @@
 		border: 2px solid #fff;
 		outline: 1px solid #000;
 		pointer-events: none;
+		/* The numbers say where; the box is strong only for the comment someone is on. */
+		opacity: 0.55;
 	}
 	.area.selected {
+		opacity: 1;
 		border-width: 3px;
 		outline: 2px solid #000;
 	}

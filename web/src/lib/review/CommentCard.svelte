@@ -360,6 +360,8 @@
 	}
 	.disagree {
 		padding-left: 0;
+		color: var(--text-2);
+		font-weight: 400;
 	}
 	.row {
 		display: flex;

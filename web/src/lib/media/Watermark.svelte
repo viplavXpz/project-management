@@ -1,7 +1,7 @@
 <!--
 	The viewer watermark (D10): the server's lines (name, email or phone, "Company: Project"),
 	"(previewing as …)" in a preview, and the viewing time, tiled diagonally across the stage at
-	about 15 % opacity. It never takes clicks and is hidden from assistive technology (it is
+	about 11 % opacity. It never takes clicks and is hidden from assistive technology (it is
 	decoration of the picture, not content). It moves every 30 s so it cannot be cropped or
 	painted out frame by frame; with reduced motion it jumps instead of gliding. The time is
 	refreshed on every whole minute. It lives inside the stage, so it stays in fullscreen.
@@ -88,7 +88,7 @@
 		grid-template-columns: repeat(var(--cols), var(--tile-w));
 		grid-auto-rows: var(--tile-h);
 		align-content: start;
-		opacity: 0.15;
+		opacity: 0.11;
 		transform: translate(calc(var(--ox) * var(--tile-w) / 100), calc(var(--oy) * var(--tile-h) / 100))
 			rotate(-30deg);
 		transform-origin: center;
@@ -105,8 +105,8 @@
 		padding: 0 var(--space-3);
 		color: #fff;
 		line-height: 1.3;
-		font-weight: 600;
-		text-shadow: 0 0 2px #000;
+		font-weight: 500;
+		text-shadow: 0 0 1px #000;
 		white-space: nowrap;
 		overflow: hidden;
 	}
