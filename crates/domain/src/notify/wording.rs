@@ -169,6 +169,8 @@ pub enum EventFacts {
         over_limit: bool,
         /// The comments joined a round that had arrived already (owner answer 1).
         added: bool,
+        /// Who has the comments, when every one of them has somebody (nothing to give out).
+        went_to: Vec<String>,
     },
     ClientApproved {
         project: ProjectLabel,
@@ -222,6 +224,15 @@ pub enum EventFacts {
     NoLongerYours {
         project: ProjectLabel,
         item: String,
+    },
+    /// Comments passed on to a colleague.
+    HandedOver {
+        project: ProjectLabel,
+        milestone: String,
+        comments: u32,
+        by: String,
+        to: String,
+        reason: Option<String>,
     },
     /// A freelancer's access ends at the end of `ends_on` (IST).
     AccessEnding {
@@ -291,6 +302,7 @@ impl EventFacts {
             F::AssignedToYou { .. } => E::AssignedToYou,
             F::DatesChanged { .. } => E::DatesChanged,
             F::NoLongerYours { .. } => E::NoLongerYours,
+            F::HandedOver { .. } => E::HandedOver,
             F::AccessEnding { .. } => E::AccessEnding,
             F::ClientLate { .. } => E::ClientLate,
             F::RecordedByColleague { .. } => E::RecordedByColleague,
@@ -329,6 +341,7 @@ impl EventFacts {
             | F::AssignedToYou { project, .. }
             | F::DatesChanged { project, .. }
             | F::NoLongerYours { project, .. }
+            | F::HandedOver { project, .. }
             | F::ClientLate { project, .. }
             | F::RecordedByColleague { project, .. } => Some(project),
             F::WhatsAppReply { .. }
@@ -1243,6 +1256,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             recorded_by,
             over_limit,
             added,
+            went_to,
         } => {
             let changes = if *added {
                 plural(i64::from(*changes), "more change", "more changes")
@@ -1255,6 +1269,9 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             };
             if *over_limit {
                 body.push_str(" Over the limit: the client asks for an extra round.");
+            }
+            if !went_to.is_empty() {
+                body.push_str(&format!(" With {}.", went_to.join(", ")));
             }
             (
                 if *added {
@@ -1455,6 +1472,25 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
         F::NoLongerYours { project, item } => (
             format!("{}: {item} is no longer yours", project.name),
             "It was given to someone else, so you can leave it.".to_string(),
+            None,
+        ),
+        F::HandedOver {
+            project,
+            milestone,
+            comments,
+            by,
+            to,
+            reason,
+        } => (
+            format!(
+                "{}: {by} passed {} on {milestone} to {to}",
+                project.name,
+                plural(i64::from(*comments), "comment", "comments")
+            ),
+            reason
+                .as_ref()
+                .map(|r| format!("“{r}”"))
+                .unwrap_or_default(),
             None,
         ),
         F::AccessEnding { ends_on } => (
@@ -1758,6 +1794,7 @@ mod tests {
                 recorded_by: None,
                 over_limit: false,
                 added: false,
+                went_to: vec![],
             },
             Side::Studio,
             "Lena",
@@ -1776,6 +1813,7 @@ mod tests {
                 recorded_by: None,
                 over_limit: false,
                 added: true,
+                went_to: vec![],
             },
             Side::Studio,
             "Lena",
@@ -2371,6 +2409,7 @@ mod tests {
                 recorded_by: None,
                 over_limit: false,
                 added: false,
+                went_to: vec![],
             },
             Side::Studio,
             "Lena",

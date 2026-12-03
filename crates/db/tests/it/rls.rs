@@ -1036,6 +1036,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "auth_touch_session",
         // FX1 (SEC-1): with the throttles. The older overloads are gone (XSEC-13).
         "auth_verify_otp",
+        // The team runs itself (0048): a client's send gives the comments to their artists.
+        "auto_assign_round",
         "can_create_projects",
         "clear_comment_done",
         // Final review S1 (0047): how active client people are told, for studio users.
@@ -1047,6 +1049,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "client_review_started",
         "client_unsent",
         "close_extra_on_approval",
+        // 0048: busy days without project names, for whoever passes work on.
+        "colleagues_busy",
         "contact_eligible",
         "contact_eligible_raw",
         "contact_reaches_raw",
@@ -1059,6 +1063,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "delivery_attempt",
         "delivery_start",
         "discard_client_drafts",
+        // 0048: a colleague from outside, for work passed on to them.
+        "ensure_guest",
         "gc_rejected_original",
         "guard_comment_insert",
         "guard_delivery_milestone_status",
@@ -1151,6 +1157,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "projects_contact_guard",
         "projects_default_contact",
         "recording_decision",
+        // 0048: ends the access of guests with nothing left.
+        "release_spent_guests",
         "release_unassigned",
         "review_complete",
         "review_complete_unscoped",

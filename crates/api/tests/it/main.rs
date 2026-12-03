@@ -32,6 +32,7 @@ mod gate3;
 mod gate_3b;
 mod gate_fixes;
 mod google_sign_in;
+mod hand_over;
 mod health;
 mod history;
 mod hooks;

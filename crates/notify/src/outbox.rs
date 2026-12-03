@@ -102,7 +102,7 @@ fn row(r: Raw) -> OutboxRow {
 /// The outbox rows that give work to someone or take it away ([`undo`]): they wait
 /// [`undo::HOLD_SECS`] before anyone hears of them, so an Undo in that time tells nobody. A
 /// change of a task's dates alone does not wait.
-const CHANGES_ASSIGNEE: &str = "(action in ('comment.assigned', 'milestone.assigned', 'task.created') \
+const CHANGES_ASSIGNEE: &str = "(action in ('comment.assigned', 'comments.handed_over', 'milestone.assigned', 'task.created') \
      or (action = 'task.updated' \
          and data #>> '{before,assignee}' is distinct from data #>> '{after,assignee}'))";
 
@@ -156,6 +156,39 @@ pub async fn undone(
     Ok(ids
         .iter()
         .position(|id| *id == row.id)
+        .is_some_and(|i| !stands[i]))
+}
+
+/// Whether the hand-over of `row` was undone, or undoes one, within [`undo::HOLD_SECS`]: the same
+/// comments went there and back. Then the Lead hears of neither.
+pub async fn handed_back(conn: &mut PgConnection, row: &OutboxRow) -> Result<bool, sqlx::Error> {
+    let rows: Vec<(Uuid, DateTime<Utc>, bool)> = sqlx::query_as(
+        "select id, at, data #>> '{after,assignee}' = $5 from app.notify_outbox \
+         where subject_id = $1 and studio_id = $2 and source = 'audit' \
+           and action = 'comments.handed_over' and at >= $3 and at <= $4 \
+           and data -> 'comments' = $6 \
+           and (data #>> '{after,assignee}' = $5 or data #> '{before,assignees}' ? $5) \
+         order by at, created_at, id",
+    )
+    .bind(row.subject_id)
+    .bind(row.studio.as_uuid())
+    .bind(row.at - Duration::minutes(undo::LOOK_BACK_MINUTES))
+    .bind(row.at + Duration::seconds(undo::HOLD_SECS))
+    .bind(row.data.pointer("/after/assignee").and_then(Value::as_str))
+    .bind(row.data.get("comments"))
+    .fetch_all(conn)
+    .await?;
+    let steps: Vec<undo::Step> = rows
+        .iter()
+        .map(|(_, at, given)| undo::Step {
+            at: *at,
+            given: *given,
+        })
+        .collect();
+    let stands = undo::standing(&steps);
+    Ok(rows
+        .iter()
+        .position(|(id, ..)| *id == row.id)
         .is_some_and(|i| !stands[i]))
 }
 

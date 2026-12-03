@@ -944,3 +944,116 @@ async fn not_yet_may_be_empty(pool: PgPool) {
         .clone();
     assert_eq!((&row["no_text"], &row["body"]), (&json!(true), &json!("")));
 }
+
+/// The team runs itself: a client cannot tell whether the feedback reached an artist by itself.
+/// The answer to the send, every read and the live hints are the same with and without.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_automatic_assignment_never_reaches_a_client(pool: PgPool) {
+    let w = w(pool).await;
+    let arun: Uuid = sqlx::query_scalar("select id from app.users where display_name = 'Arun'")
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    let uploaded_by = async |who: Uuid| {
+        sqlx::query("update app.files set uploaded_by = $1")
+            .bind(who)
+            .execute(&w.h.db.admin)
+            .await
+            .unwrap();
+    };
+    let reads = async || {
+        let mut all = Vec::new();
+        for s in [&w.riya_s, &w.kiran_s] {
+            for uri in [
+                w.v("round"),
+                w.v("comments"),
+                w.rounds(),
+                format!("/api/projects/{}/history", w.p1),
+                format!("/api/projects/{}/progress", w.p1),
+                format!("/api/projects/{}", w.p1),
+            ] {
+                let res = w.h.call(Method::GET, &uri, Some(s), None).await;
+                assert_eq!(res.status(), StatusCode::OK, "{uri}");
+                all.push(body_json(res).await.to_string());
+            }
+        }
+        all
+    };
+    let hints = async |after: i64| -> Vec<(String, String, bool)> {
+        sqlx::query_as(
+            "select audience, topic, subject_id is null from app.live_events \
+             where id > $1 and audience in ('client', 'both') order by 1, 2, 3",
+        )
+        .bind(after)
+        .fetch_all(&w.h.db.admin)
+        .await
+        .unwrap()
+    };
+    let last = "select coalesce(max(id), 0) from app.live_events";
+
+    // Nobody to give it to (a Lead's file): the send, then the same round assigned afterwards.
+    let c1 = w.draft(w.items[0], w.kiran).await;
+    let from = w.n(last).await;
+    let (_, without) = w.send(&w.riya_s, &[]).await;
+    let hints_without = hints(from).await;
+    assert_eq!(w.n("select count(*) from app.comment_assignments").await, 0);
+    let before = reads().await;
+    uploaded_by(arun).await;
+    let from = w.n(last).await;
+    let given = db::tx::with_user(&w.h.db.app, w.riya, async |c| {
+        db::review_core::allowing_review_write_for_tests(c, async |c| {
+            sqlx::query_scalar::<_, i32>(
+                "select app.auto_assign_round(round_id, $2) from app.comments where id = $1",
+            )
+            .bind(c1)
+            .bind(t0())
+            .fetch_one(c)
+            .await
+        })
+        .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(given, 1);
+    assert_eq!(reads().await, before, "byte for byte");
+    assert_eq!(hints(from).await, vec![], "no hint of its own");
+    // The artist's My work and the studio's comment list do hear.
+    assert_eq!(
+        w.n(
+            "select count(*) from app.live_events where audience = 'user' and topic = 'work' \
+             and user_id = (select id from app.users where display_name = 'Arun')"
+        )
+        .await,
+        1
+    );
+
+    // A round of its own that assigns itself in the send.
+    w.start_work().await;
+    let c2 = w.draft(w.items[0], w.kiran).await;
+    let from = w.n(last).await;
+    let (_, mut with) = w.send(&w.riya_s, &[]).await;
+    assert_eq!(hints(from).await, hints_without);
+    assert_eq!(
+        w.n("select count(*) from app.comment_assignments where auto")
+            .await,
+        1
+    );
+    for k in ["round_id", "number", "rounds_used"] {
+        assert!(with.get(k).is_some(), "{k}: {with}");
+        with[k] = without[k].clone();
+    }
+    assert_eq!(with.to_string(), without.to_string());
+    let seen = reads().await.join("\n");
+    assert!(!seen.contains("Arun") && !seen.contains(&arun.to_string()));
+    assert!(!seen.contains("assign"));
+
+    // The studio sees who has it.
+    let (_, list) = w.call(Method::GET, &w.v("comments"), &w.lena_s, None).await;
+    let row = list["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == json!(c2))
+        .unwrap();
+    assert!(row.to_string().contains(&arun.to_string()), "{row}");
+}

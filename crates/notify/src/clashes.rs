@@ -125,6 +125,7 @@ pub fn load(row: &OutboxRow) -> Option<Loaded> {
         target: "/schedule".to_string(),
         dedupe_by_subject: false,
         inbox: false,
-        batch_item: None,
+        batch_items: vec![],
+        in_app_only: vec![],
     })
 }

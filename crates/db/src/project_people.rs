@@ -661,7 +661,8 @@ pub async fn remove_studio_member(
 /// left on `project`, their studio membership of it ends, so an assigned-scope person loses
 /// access with their last assignment. Call it after any write that may remove an assignment
 /// (milestone assignees replaced, a task unassigned, reassigned or deleted, a milestone split or
-/// deleted). Does nothing while an assignment remains, and never touches a client membership.
+/// deleted). Does nothing while an assignment remains, and never touches a client membership. A
+/// guest ([`crate::hand_over`]) also stays while comments passed on to them are open.
 /// Audited as `project_member.released`. Returns whether a membership ended.
 pub async fn release_if_unassigned(
     conn: &mut PgConnection,
@@ -676,7 +677,8 @@ pub async fn release_if_unassigned(
            and not exists (select 1 from app.milestone_assignees a \
                            where a.project_id = $1 and a.user_id = $2) \
            and not exists (select 1 from app.tasks t \
-                           where t.project_id = $1 and t.assignee_user_id = $2)",
+                           where t.project_id = $1 and t.assignee_user_id = $2) \
+           and not (pm.guest and app.guest_has_review_work($1, pm.user_id))",
     )
     .bind(project.as_uuid())
     .bind(user.as_uuid())

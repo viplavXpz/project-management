@@ -204,6 +204,8 @@ pub enum EventKey {
     DatesChanged,
     /// The previous assignee: in the app only.
     NoLongerYours,
+    /// Comments were passed on to a colleague: for who gives out work, in the app only.
+    HandedOver,
     /// A freelancer's access to the portal ends soon.
     AccessEnding,
     ClientLate,
@@ -242,6 +244,7 @@ impl EventKey {
             EventKey::AssignedToYou => "assigned_to_you",
             EventKey::DatesChanged => "dates_changed",
             EventKey::NoLongerYours => "no_longer_yours",
+            EventKey::HandedOver => "handed_over",
             EventKey::AccessEnding => "access_ending",
             EventKey::ClientLate => "client_late",
             EventKey::RecordedByColleague => "recorded_by_colleague",
@@ -346,6 +349,8 @@ pub fn spec(k: EventKey) -> EventSpec {
         },
         // The previous assignee hears it in the app only (owner answer, 2 Dec 2026).
         E::NoLongerYours => row(studio, C::MyWork, false, None),
+        // Nothing to do for a Lead.
+        E::HandedOver => row(studio, C::Feedback, false, None),
         // About the person's own access: told once, in the app and by email, whatever they muted.
         E::AccessEnding => EventSpec {
             ignores_mutes: true,
@@ -405,6 +410,7 @@ pub enum SourceRef<'a> {
 /// (= `app.notify_audit_actions()`).
 pub const AUDIT_ACTIONS: &[&str] = &[
     "comment.assigned",
+    "comments.handed_over",
     "date_change.approved",
     "date_change.declined",
     "date_change.requested",
@@ -491,12 +497,15 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
             }
             "comment.assigned" => {
                 let to = data.get("after").and_then(|a| a.get("assignee"));
-                if to.is_some_and(is_set) {
+                let from = data.get("before").and_then(|b| b.get("assignee"));
+                // A Lead who confirms what the portal gave by itself tells nobody again.
+                if to.is_some_and(is_set) && to != from {
                     vec![E::AssignedToYou]
                 } else {
                     vec![]
                 }
             }
+            "comments.handed_over" => vec![E::HandedOver],
             "milestone.assigned" => {
                 let to = data.get("to");
                 let from = data.get("from");

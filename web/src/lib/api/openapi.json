@@ -3130,6 +3130,61 @@
         ]
       }
     },
+    "/api/projects/{id}/colleagues": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "colleagues",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "description": "What the picker is for. Both list the same people today.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PickFor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Colleague"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/comments/assign": {
       "post": {
         "tags": [
@@ -4750,6 +4805,62 @@
           },
           "409": {
             "description": "file_processing"
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/hand-over": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "hand_over",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandOverBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandOverAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
           },
           "422": {
             "description": ""
@@ -11749,6 +11860,52 @@
           }
         }
       },
+      "Colleague": {
+        "type": "object",
+        "description": "Someone work can be passed on to.",
+        "required": [
+          "user_id",
+          "name",
+          "freelancer",
+          "on_project",
+          "busy_days",
+          "suggested"
+        ],
+        "properties": {
+          "busy_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "On how many of the next 5 working days something is booked (0 to 5).",
+            "minimum": 0
+          },
+          "free_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first of the next 5 working days from which nothing is booked; `null` when busy to the\nend of them."
+          },
+          "freelancer": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "on_project": {
+            "type": "boolean",
+            "description": "On the project already. Anyone else gets access with the work, and loses it with the last\nof it."
+          },
+          "suggested": {
+            "type": "boolean",
+            "description": "Free today or from the next working day."
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "CommentAuthor": {
         "allOf": [
           {
@@ -13757,6 +13914,7 @@
           "assigned_to_you",
           "dates_changed",
           "no_longer_yours",
+          "handed_over",
           "access_ending",
           "client_late",
           "recorded_by_colleague",
@@ -14462,6 +14620,49 @@
             "minimum": 0
           }
         }
+      },
+      "HandOverAnswer": {
+        "type": "object",
+        "required": [
+          "moved"
+        ],
+        "properties": {
+          "moved": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many changed hands (one that person had already is not counted).",
+            "minimum": 0
+          }
+        }
+      },
+      "HandOverBody": {
+        "type": "object",
+        "required": [
+          "comment_ids",
+          "to"
+        ],
+        "properties": {
+          "comment_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "1-50 comments, all or nothing."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Up to 300 characters, for the studio only."
+          },
+          "to": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
       },
       "Health": {
         "type": "string",
@@ -17300,6 +17501,14 @@
             "description": "They can get WhatsApp messages."
           }
         }
+      },
+      "PickFor": {
+        "type": "string",
+        "description": "What the picker is for.",
+        "enum": [
+          "hand_over",
+          "qc"
+        ]
       },
       "Pin": {
         "type": "object",

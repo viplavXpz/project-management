@@ -133,6 +133,9 @@ pub async fn decide_extra(
             .await?
             .rows_affected();
     }
+    if next == ApprovalStatus::Approved {
+        crate::rounds::auto_assign(conn, domain::ids::RoundId(round), now).await?;
+    }
     let decision = if next == ApprovalStatus::Approved {
         "approved"
     } else {
