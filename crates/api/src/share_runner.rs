@@ -34,6 +34,8 @@ pub async fn run(state: AppState) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
+        #[cfg(feature = "test-endpoints")]
+        let _running = crate::test_support::while_no_seed().await;
         run_once(&state).await;
         end_guests(&state, &guests).await;
     }

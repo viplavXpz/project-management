@@ -206,6 +206,10 @@ pub enum EventKey {
     NoLongerYours,
     /// Comments were passed on to a colleague: for who gives out work, in the app only.
     HandedOver,
+    /// An artist shared a version with the client: for who holds `version.share`, in the app only.
+    ArtistShared,
+    /// A share was refused when its 5 minutes were over: for who pressed it, else the Leads.
+    ShareFailed,
     /// A freelancer's access to the portal ends soon.
     AccessEnding,
     ClientLate,
@@ -245,6 +249,8 @@ impl EventKey {
             EventKey::DatesChanged => "dates_changed",
             EventKey::NoLongerYours => "no_longer_yours",
             EventKey::HandedOver => "handed_over",
+            EventKey::ArtistShared => "artist_shared",
+            EventKey::ShareFailed => "share_failed",
             EventKey::AccessEnding => "access_ending",
             EventKey::ClientLate => "client_late",
             EventKey::RecordedByColleague => "recorded_by_colleague",
@@ -351,6 +357,8 @@ pub fn spec(k: EventKey) -> EventSpec {
         E::NoLongerYours => row(studio, C::MyWork, false, None),
         // Nothing to do for a Lead.
         E::HandedOver => row(studio, C::Feedback, false, None),
+        E::ArtistShared => row(studio, C::Feedback, false, None),
+        E::ShareFailed => row(studio, C::MyWork, true, None),
         // About the person's own access: told once, in the app and by email, whatever they muted.
         E::AccessEnding => EventSpec {
             ignores_mutes: true,
@@ -407,7 +415,7 @@ pub enum SourceRef<'a> {
 }
 
 /// The audit actions the producer trigger copies into the outbox
-/// (= `app.notify_audit_actions()`).
+/// (= `app.notify_audit_actions()`). `version.share_failed` has a trigger of its own (0050).
 pub const AUDIT_ACTIONS: &[&str] = &[
     "comment.assigned",
     "comments.handed_over",
@@ -467,7 +475,9 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
             }
         }
         SourceRef::Audit { action, data } => match action {
-            "version.shared" => vec![E::ReviewReady],
+            // The fan-out drops `ArtistShared` when a holder of `version.share` shared.
+            "version.shared" => vec![E::ReviewReady, E::ArtistShared],
+            "version.share_failed" => vec![E::ShareFailed],
             "plan.sent" => vec![E::PlanSent],
             "date_change.requested" => vec![E::DateChangeRequested],
             "round.not_counted" => vec![E::RoundNotCounted],
@@ -643,7 +653,7 @@ mod tests {
     #[test]
     fn route_table() {
         use EventKey as E;
-        assert_eq!(audit("version.shared", json!({})), vec![E::ReviewReady]);
+        assert_eq!(audit("version.shared", json!({})), vec![E::ReviewReady, E::ArtistShared]);
         assert_eq!(audit("plan.sent", json!({"version": 2})), vec![E::PlanSent]);
         assert_eq!(
             audit("date_change.requested", json!({})),

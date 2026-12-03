@@ -166,6 +166,20 @@ pub async fn still_true(
                 Some(_) => Relevance::True,
             }
         }
+        // Shared after all before the message went (held for quiet hours): no news any more.
+        EventKey::ShareFailed => {
+            let shared: bool = sqlx::query_scalar(
+                "select exists (select 1 from app.versions where id = $1 and visibility = 'shared')",
+            )
+            .bind(subject_id)
+            .fetch_one(&mut *conn)
+            .await?;
+            if shared {
+                Relevance::Cancelled("shared_since")
+            } else {
+                Relevance::True
+            }
+        }
         EventKey::ClientReady => {
             let Some(version) = subject_id else {
                 return Ok(Relevance::True);

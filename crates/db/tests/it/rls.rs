@@ -53,6 +53,7 @@ const ALL_TABLES: &[&str] = &[
     "on_behalf_records",
     "otp_challenges",
     "otp_send_log",
+    "pending_shares",
     "plan_questions",
     "plan_snapshots",
     "project_history",
@@ -110,6 +111,7 @@ const NO_DIRECT_ACCESS: &[&str] = &[
     "ops_samples",
     "ops_sign_in_alerts",
     "otp_send_log",
+    "pending_shares",
     "sessions",
 ];
 
@@ -1039,6 +1041,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         // The team runs itself (0048): a client's send gives the comments to their artists.
         "auto_assign_round",
         "can_create_projects",
+        // 0050: sharing with the 5 minutes.
+        "claim_share",
         "clear_comment_done",
         // Final review S1 (0047): how active client people are told, for studio users.
         "client_channels",
@@ -1063,13 +1067,19 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "delivery_attempt",
         "delivery_start",
         "discard_client_drafts",
+        // 0050: sharing with the 5 minutes.
+        "due_shares",
         // 0048: a colleague from outside, for work passed on to them.
         "ensure_guest",
+        // 0050: sharing with the 5 minutes.
+        "fail_share",
         "gc_rejected_original",
         "guard_comment_insert",
         "guard_delivery_milestone_status",
         "guard_plan_confirmed",
         "guard_round_addition",
+        // 0050: sharing with the 5 minutes.
+        "guard_share_pending",
         "guard_version_item",
         "guard_version_update",
         "history_matches_decision",
@@ -1089,6 +1099,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "live_session_gone",
         "live_version_audience",
         "lock_media_project",
+        // 0050: sharing with the 5 minutes.
+        "may_share_review",
         "may_write_project_member",
         "media_delete_project",
         "media_restore_project",
@@ -1166,6 +1178,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "role_is_builtin_admin",
         "round_touched",
         "set_pending_invitation_role",
+        // 0050: sharing with the 5 minutes.
+        "share_forget_person",
         "soft_delete_comment",
         "soft_delete_file",
         "soft_delete_slot",
@@ -2444,4 +2458,71 @@ async fn owner_can_still_manage_builtin_roles(pool: PgPool) {
     )
     .await
     .unwrap();
+}
+
+/// 0050: a share that waits is the studio's; who may write one is `app.may_share_review`, and the
+/// runner's functions answer nobody with a user.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn pending_shares_are_the_studios_and_follow_the_rule(pool: PgPool) {
+    let w = world(pool).await;
+    let ms =
+        w.s.milestone(w.p1, 1, "Layout review", MilestoneKind::Review, d(1), d(5))
+            .await
+            .unwrap();
+    let by_admin = db::testing::NewVersion::internal(ms, 1, w.admin);
+    let by_artist = db::testing::NewVersion::internal(ms, 2, w.artist);
+    let by_admin = w.s.version(by_admin).await.unwrap();
+    let by_artist = w.s.version(by_artist).await.unwrap();
+    let insert = async |user: UserId, version: Uuid, asker: UserId, discard: bool| {
+        with_user(&w.db.app, user, async |c| {
+            sqlx::query(
+                "insert into app.pending_shares (version_id, studio_id, project_id, milestone_id, \
+                 asked_by, asked_at, due_at, discard_drafts) \
+                 values ($1, $2, $3, $4, $5, now(), now(), $6)",
+            )
+            .bind(version)
+            .bind(w.s.id.as_uuid())
+            .bind(w.p1.as_uuid())
+            .bind(ms.as_uuid())
+            .bind(asker.as_uuid())
+            .bind(discard)
+            .execute(c)
+            .await
+        })
+        .await
+    };
+    for (what, got) in [
+        ("another's", insert(w.artist, by_admin, w.artist, false).await),
+        ("for somebody", insert(w.artist, by_artist, w.admin, false).await),
+        ("discard", insert(w.artist, by_artist, w.artist, true).await),
+        ("a client", insert(w.riya, by_artist, w.riya, false).await),
+    ] {
+        let e = got.expect_err(what);
+        let code = e.as_database_error().and_then(|d| d.code()).unwrap();
+        assert_eq!(code, "42501", "{what}");
+    }
+    insert(w.artist, by_artist, w.artist, false).await.unwrap();
+    for (user, sees) in [(w.admin, 1_i64), (w.artist, 1), (w.riya, 0)] {
+        let n: i64 = with_user(&w.db.app, user, async |c| {
+            sqlx::query_scalar("select count(*) from app.pending_shares")
+                .fetch_one(c)
+                .await
+        })
+        .await
+        .unwrap();
+        assert_eq!(n, sees);
+    }
+    for sql in [
+        "select count(*) from app.due_shares(now())",
+        "select count(*) from app.claim_share(null, now())",
+        "select count(*) from (select app.fail_share(null, 'x', now())) x",
+    ] {
+        let got = with_user(&w.db.app, w.admin, async |c| {
+            sqlx::query_scalar::<_, i64>(sql).fetch_one(c).await
+        })
+        .await;
+        let e = got.expect_err(sql);
+        let code = e.as_database_error().and_then(|d| d.code()).unwrap();
+        assert_eq!(code, "42501", "{sql}");
+    }
 }
