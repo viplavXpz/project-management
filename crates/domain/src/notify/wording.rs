@@ -141,6 +141,12 @@ pub enum EventFacts {
         /// message held or caught up later still says the truth (NOTIFY-1, 2, 16).
         today: NaiveDate,
         local_today: NaiveDate,
+        /// The studio's working days after `due_on`, as they were when the reminder was written
+        /// (the words count late days from them on the day of sending). `None`: an older row,
+        /// worded as before.
+        working_after: Option<Vec<NaiveDate>>,
+        /// The delivery date the client agreed to (never a planned one).
+        delivery_on: Option<NaiveDate>,
     },
     /// A client colleague is done commenting; only the client leads read it.
     ClientReady {
@@ -433,7 +439,126 @@ pub fn due_when(due: NaiveDate, today: NaiveDate, local_today: NaiveDate) -> Str
     format!("due {}", day(due))
 }
 
-/// A reminder's title and its "when" ("{project}: {what} is due today", "due today").
+/// The time every client turn ends at, said the same on every screen and message (the web's
+/// `IST_DEADLINE`).
+pub const IST_DEADLINE: &str = "18:00 IST";
+
+/// What a reminder says about its due day on the day it is read.
+#[derive(Debug, Clone, Copy)]
+pub struct ReminderTiming<'a> {
+    pub due: NaiveDate,
+    /// The IST day the message is for, and the recipient's own calendar day then.
+    pub today: NaiveDate,
+    pub local_today: NaiveDate,
+    /// The studio's working days after `due`, taken when the reminder was written.
+    pub working_after: &'a [NaiveDate],
+    /// The delivery date the client agreed to; only then does a sentence name it.
+    pub delivery_on: Option<NaiveDate>,
+}
+
+/// A reminder's title, its WhatsApp "when" (`{{4}}` of `xp_reminder`) and its sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReminderText {
+    pub title: String,
+    pub when: String,
+    pub body: String,
+}
+
+/// What to do, as the title says it: "review Lighting", "confirm the plan", "answer the date
+/// change for Lighting". Nobody at the client can finish it: the text says who must.
+pub fn reminder_action(what: &ReminderWhat, cannot_act: bool) -> String {
+    let action = match what {
+        ReminderWhat::Feedback { milestone, .. } => format!("review {milestone}"),
+        ReminderWhat::Plan => "confirm the plan".to_string(),
+        ReminderWhat::DateChange { milestone } => format!("answer the date change for {milestone}"),
+    };
+    if cannot_act {
+        format!("{action} (a client lead or the studio has to act on it)")
+    } else {
+        action
+    }
+}
+
+/// The ask of a reminder's sentence before its day: "Please send your feedback".
+pub fn reminder_ask(what: &ReminderWhat) -> &'static str {
+    match what {
+        ReminderWhat::Feedback { .. } => "Please send your feedback",
+        ReminderWhat::Plan => "Please check the dates and confirm the plan",
+        ReminderWhat::DateChange { .. } => "Please approve or decline the new date",
+    }
+}
+
+/// The words of a reminder, worked out from the due day and the day it is read, never from the
+/// scan's step, so a message held or caught up later still says the truth (NOTIFY-1, 2, 16).
+/// Before the day: when it is due; on the last day: until 18:00 IST; after it: how many working
+/// days late, and, with an agreed delivery date, that the delivery may move (nothing moves by
+/// itself). `nobody` is the sentence for a reminder nobody at the client can finish.
+pub fn reminder_text(
+    project: &str,
+    action: &str,
+    ask: &str,
+    nobody: Option<&str>,
+    t: &ReminderTiming<'_>,
+) -> ReminderText {
+    let due = day(t.due);
+    let late = t
+        .working_after
+        .iter()
+        .filter(|d| **d > t.due && **d <= t.today)
+        .count() as i64;
+    let (title, when, body) = if t.due < t.today && late > 0 {
+        let days = plural(late, "working day", "working days");
+        let mut body =
+            vec![nobody.map_or_else(|| format!("Your answer was due {due}."), str::to_string)];
+        if let Some(on) = t.delivery_on {
+            body.push(format!("Your delivery of {} may move by {days}.", day(on)));
+        }
+        body.push("The studio can help if something is in the way.".to_string());
+        let mut when = format!("{days} late");
+        if t.delivery_on.is_some() {
+            when.push_str(", your delivery may move");
+        }
+        (
+            format!("{} late: {action}", plural(late, "day", "days")),
+            when,
+            body,
+        )
+    } else if t.due < t.today || (t.due == t.today && t.local_today == t.today) {
+        // The due day itself, or a day after it with no working day between (a Sunday).
+        let mut ask_now = format!("We need your answer today by {IST_DEADLINE}");
+        if let Some(on) = t.delivery_on {
+            ask_now.push_str(&format!(", so that your delivery stays on {}", day(on)));
+        }
+        ask_now.push('.');
+        (
+            format!("Last day: {action} by {IST_DEADLINE}"),
+            format!("last day, until {IST_DEADLINE}"),
+            vec![nobody.map_or(ask_now, str::to_string)],
+        )
+    } else {
+        let lead = if t.local_today == t.today && t.due == t.today + chrono::Duration::days(1) {
+            "Tomorrow".to_string()
+        } else {
+            format!("Due {due}")
+        };
+        (
+            format!("{lead}: {action} by {IST_DEADLINE}"),
+            due_when(t.due, t.today, t.local_today),
+            vec![nobody.map_or_else(
+                || format!("{ask} by {due}, {IST_DEADLINE}."),
+                str::to_string,
+            )],
+        )
+    };
+    ReminderText {
+        title,
+        when,
+        body: format!("{project}: {}", body.join(" ")),
+    }
+}
+
+/// A reminder's title and its "when" ("{project}: {what} is due today", "due today"), as rows
+/// from before the working-day words had them.
 pub fn reminder_line(
     project: &str,
     what: &str,
@@ -1024,12 +1149,36 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             cannot_act,
             today,
             local_today,
+            working_after,
+            delivery_on,
             ..
         } => {
             let what_text = reminder_what_text(what, *cannot_act);
-            let (title, when) =
-                reminder_line(&project.name, &what_text, *due_on, *today, *local_today);
-            let body = reminder_body(what, *cannot_act);
+            let (title, body, when) = match working_after {
+                // A row from before the working-day words: what it said when it was written.
+                None => {
+                    let (title, when) =
+                        reminder_line(&project.name, &what_text, *due_on, *today, *local_today);
+                    (title, reminder_body(what, *cannot_act), when)
+                }
+                Some(after) => {
+                    let nobody = cannot_act.then(|| reminder_body(what, true));
+                    let text = reminder_text(
+                        &project.name,
+                        &reminder_action(what, *cannot_act),
+                        reminder_ask(what),
+                        nobody.as_deref(),
+                        &ReminderTiming {
+                            due: *due_on,
+                            today: *today,
+                            local_today: *local_today,
+                            working_after: after,
+                            delivery_on: *delivery_on,
+                        },
+                    );
+                    (text.title, text.body, text.when)
+                }
+            };
             (
                 title,
                 body,
@@ -1791,6 +1940,150 @@ mod tests {
         assert!(!what.contains("your"));
     }
 
+    /// The studio's working days (Monday to Saturday) after Mon 7 Dec 2026, as a snapshot.
+    fn after_7_dec() -> Vec<NaiveDate> {
+        [8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19]
+            .iter()
+            .map(|n| d(12, *n))
+            .collect()
+    }
+
+    fn hero(today: NaiveDate, delivery: Option<NaiveDate>) -> (Composed, ReminderText) {
+        let after = after_7_dec();
+        let what = ReminderWhat::Feedback {
+            milestone: "Hero film".into(),
+            version: 1,
+        };
+        let c = compose_client(&EventFacts::Reminder {
+            project: lumen(),
+            what: what.clone(),
+            step: Step::DueDay,
+            due_on: d(12, 7),
+            cannot_act: false,
+            today,
+            local_today: today,
+            working_after: Some(after.clone()),
+            delivery_on: delivery,
+        });
+        let t = reminder_text(
+            "Lumen film",
+            &reminder_action(&what, false),
+            reminder_ask(&what),
+            None,
+            &ReminderTiming {
+                due: d(12, 7),
+                today,
+                local_today: today,
+                working_after: &after,
+                delivery_on: delivery,
+            },
+        );
+        (c, t)
+    }
+
+    #[test]
+    fn the_day_before_says_when_and_the_time() {
+        // Saturday 5 Dec for a Monday due day (Sunday is not a working day): the date, not "tomorrow".
+        let (c, t) = hero(d(12, 5), Some(d(12, 22)));
+        assert_eq!(c.title, "Due Mon 7 Dec: review Hero film by 18:00 IST");
+        assert_eq!(t.when, "due Mon 7 Dec");
+        assert_eq!(
+            c.body,
+            "Lumen film: Please send your feedback by Mon 7 Dec, 18:00 IST."
+        );
+        let (c, _) = hero(d(12, 6), None);
+        assert_eq!(c.title, "Tomorrow: review Hero film by 18:00 IST");
+    }
+
+    #[test]
+    fn the_last_day_says_until_when_and_what_it_protects() {
+        let (c, t) = hero(d(12, 7), Some(d(12, 22)));
+        assert_eq!(c.title, "Last day: review Hero film by 18:00 IST");
+        assert_eq!(t.when, "last day, until 18:00 IST");
+        assert_eq!(
+            c.body,
+            "Lumen film: We need your answer today by 18:00 IST, so that your delivery stays on Tue 22 Dec."
+        );
+        let (c, _) = hero(d(12, 7), None);
+        assert_eq!(
+            c.body,
+            "Lumen film: We need your answer today by 18:00 IST."
+        );
+    }
+
+    #[test]
+    fn late_counts_working_days_on_the_day_of_sending() {
+        let (c, t) = hero(d(12, 9), Some(d(12, 22)));
+        assert_eq!(c.title, "2 days late: review Hero film");
+        assert_eq!(t.when, "2 working days late, your delivery may move");
+        assert_eq!(
+            c.body,
+            "Lumen film: Your answer was due Mon 7 Dec. Your delivery of Tue 22 Dec may move by 2 working days. The studio can help if something is in the way."
+        );
+        // Without an agreed delivery date the sentence is left out.
+        let (c, t) = hero(d(12, 9), None);
+        assert_eq!(t.when, "2 working days late");
+        assert!(!c.body.contains("delivery"));
+        // One working day, in the singular.
+        let (c, t) = hero(d(12, 8), Some(d(12, 22)));
+        assert_eq!(c.title, "1 day late: review Hero film");
+        assert_eq!(t.when, "1 working day late, your delivery may move");
+        assert!(c.body.contains("may move by 1 working day."));
+        // A message read later says more: Saturday counts, Sunday does not.
+        assert_eq!(
+            hero(d(12, 13), None).0.title,
+            "5 days late: review Hero film"
+        );
+        assert_eq!(
+            hero(d(12, 14), None).0.title,
+            "6 days late: review Hero film"
+        );
+    }
+
+    #[test]
+    fn a_day_after_the_due_day_with_no_working_day_between_is_still_the_last_day() {
+        // Due Saturday 5 Dec, read on Sunday 6 Dec: nothing was worked since, so not late.
+        let after = vec![d(12, 7), d(12, 8)];
+        let t = reminder_text(
+            "Lumen film",
+            "review Hero film",
+            "Please send your feedback",
+            None,
+            &ReminderTiming {
+                due: d(12, 5),
+                today: d(12, 6),
+                local_today: d(12, 6),
+                working_after: &after,
+                delivery_on: None,
+            },
+        );
+        assert_eq!(t.title, "Last day: review Hero film by 18:00 IST");
+    }
+
+    #[test]
+    fn nobody_who_can_finish_it_is_told_who_must_in_every_state() {
+        let what = ReminderWhat::Plan;
+        let nobody = reminder_body(&what, true);
+        let after = after_7_dec();
+        for today in [d(12, 5), d(12, 7), d(12, 9)] {
+            let t = reminder_text(
+                "Lumen film",
+                &reminder_action(&what, true),
+                reminder_ask(&what),
+                Some(&nobody),
+                &ReminderTiming {
+                    due: d(12, 7),
+                    today,
+                    local_today: today,
+                    working_after: &after,
+                    delivery_on: None,
+                },
+            );
+            assert!(t.title.contains("a client lead or the studio has to act"));
+            assert!(t.body.contains("Nobody on your side can do this"), "{t:?}");
+        }
+    }
+
     #[test]
     fn reminders_carry_a_sentence_and_date_change_answers_split() {
         let c = compose_client(&EventFacts::Reminder {
@@ -1804,6 +2097,8 @@ mod tests {
             cannot_act: false,
             today: d(12, 2),
             local_today: d(12, 2),
+            working_after: None,
+            delivery_on: None,
         });
         assert_eq!(c.body, "Please send your feedback in the portal.");
         for (approved, template) in [

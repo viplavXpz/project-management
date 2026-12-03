@@ -13,13 +13,15 @@
 //!   of the last [`CATCH_UP_WORKING_DAYS`] with no marker was missed (the notifier was down):
 //!   the latest step that fell on a missed day goes today, once (the step's dedupe key).
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use domain::ids::{ProjectId, StudioId};
 use domain::notify::params::wa_param;
 use domain::notify::remind::{Step, effective_due, step_for};
 use domain::notify::wording::{
-    Composed, EventFacts, ReminderWhat, WaMessage, email_html, reminder_body, reminder_line,
-    reminder_what_text,
+    Composed, EventFacts, ReminderText, ReminderTiming, ReminderWhat, WaMessage, email_html,
+    reminder_action, reminder_ask, reminder_body, reminder_line, reminder_text, reminder_what_text,
 };
 use domain::planning::today_ist;
 use domain::schedule::Calendar;
@@ -53,8 +55,39 @@ fn kind_text(kind: WaitingKind) -> &'static str {
     }
 }
 
+/// How many days after the due day the working days are kept in a row (more than the last
+/// overdue reminder and any catch-up need).
+const WORKING_DAYS_KEPT: i64 = 45;
+
+/// The studio's working days after `due`: what the words count late days from, on the day of
+/// sending (the calendar is not at hand then).
+fn working_after(due: NaiveDate, cal: &Calendar<'_>) -> Vec<NaiveDate> {
+    (1..=WORKING_DAYS_KEPT)
+        .map(|n| due + Duration::days(n))
+        .filter(|d| cal.is_working(*d))
+        .collect()
+}
+
+/// The delivery date each project's client agreed to (a planned date promises nothing).
+async fn agreed_deliveries(
+    conn: &mut PgConnection,
+    studio: StudioId,
+) -> Result<HashMap<Uuid, NaiveDate>, sqlx::Error> {
+    let rows: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
+        "select m.project_id, m.agreed_date from app.milestones m \
+           join app.projects p on p.id = m.project_id \
+          where p.studio_id = $1 and m.kind = 'delivery' \
+            and m.agreed_date is not null and not m.dates_placeholder",
+    )
+    .bind(studio.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
 /// The outbox `data` of one reminder (what the wording needs, nothing studio-only).
-fn row_data(w: &Waiting, step: Step, cal: &Calendar<'_>) -> Value {
+fn row_data(w: &Waiting, step: Step, cal: &Calendar<'_>, delivery_on: Option<NaiveDate>) -> Value {
+    let due = effective_due(w.due, cal);
     json!({
         "event": "reminder",
         "key": w.key(),
@@ -62,8 +95,12 @@ fn row_data(w: &Waiting, step: Step, cal: &Calendar<'_>) -> Value {
         "step": step.as_str(),
         // A due day that is not a working day is the next working day for every reminder, so
         // the words and the dates agree (NOTIFY-1, NOTIFY-11).
-        "due_on": effective_due(w.due, cal),
+        "due_on": due,
         "since": w.since,
+        // The words count late days from these on the day of sending, and name the delivery
+        // only when the client agreed to a date.
+        "working_after": working_after(due, cal),
+        "delivery_on": delivery_on,
         // Nobody at the client can finish it: all of them are told and the text says who must.
         "cannot_finish": w.nobody_can_finish,
         "milestone": w.milestone,
@@ -131,6 +168,7 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             continue;
         }
         let missed = missed_days(&mut conn, studio, today, &cal).await?;
+        let deliveries = agreed_deliveries(&mut conn, studio).await?;
         for w in client_waiting(&mut conn, studio, &cal, now).await? {
             // Nobody at the client can sign in to the project: nobody to remind.
             if w.to.is_empty() {
@@ -153,7 +191,12 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             .bind(w.project.as_uuid())
             .bind(kind_text(w.kind))
             .bind(w.subject)
-            .bind(row_data(&w, step, &cal))
+            .bind(row_data(
+                &w,
+                step,
+                &cal,
+                deliveries.get(&w.project.as_uuid()).copied(),
+            ))
             .bind(now)
             .bind(format!("reminder:{}:{}", w.key(), step.as_str()))
             .execute(&mut *conn)
@@ -254,6 +297,14 @@ pub fn load(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let today = today_ist(row.at);
+    // Rows written before the working-day words have no list: they are worded as before.
+    let after: Option<Vec<NaiveDate>> = d.get("working_after").and_then(Value::as_array).map(|a| {
+        a.iter()
+            .filter_map(Value::as_str)
+            .filter_map(|s| s.parse().ok())
+            .collect()
+    });
+    let delivery_on = date(d, "delivery_on");
     let facts = EventFacts::Reminder {
         project: label.clone(),
         what: what.clone(),
@@ -262,12 +313,35 @@ pub fn load(
         cannot_act,
         today,
         local_today: today,
+        working_after: after.clone(),
+        delivery_on,
     };
     // The day's list of a person is built from these items (one message per person per day).
     // An item carries what the wording needs, so the message is worded when it is sent, from
     // the due day and that day's date (NOTIFY-2), never from the scan's step.
     let what_text = reminder_what_text(&what, cannot_act);
-    let (title, when) = reminder_line(&label.name, &what_text, due_on, today, today);
+    let action = reminder_action(&what, cannot_act);
+    let ask = reminder_ask(&what);
+    let nobody = cannot_act.then(|| reminder_body(&what, true));
+    let text = after.as_deref().map(|after| {
+        reminder_text(
+            &label.name,
+            &action,
+            ask,
+            nobody.as_deref(),
+            &ReminderTiming {
+                due: due_on,
+                today,
+                local_today: today,
+                working_after: after,
+                delivery_on,
+            },
+        )
+    });
+    let (title, when) = text.as_ref().map_or_else(
+        || reminder_line(&label.name, &what_text, due_on, today, today),
+        |t| (t.title.clone(), t.when.clone()),
+    );
     let wait_key = d.get("key").and_then(Value::as_str).unwrap_or_default();
     let item = json!({
         "key": format!("reminder:{wait_key}"),
@@ -281,7 +355,15 @@ pub fn load(
         "when": when,
         "due_on": due_on,
         "cannot_act": cannot_act,
-        "body": reminder_body(&what, cannot_act),
+        "body": text
+            .as_ref()
+            .map_or_else(|| reminder_body(&what, cannot_act), |t| t.body.clone()),
+        // What the words of the day of sending are made from (see `item_text`).
+        "action": action,
+        "ask": ask,
+        "nobody": nobody,
+        "working_after": after,
+        "delivery_on": delivery_on,
         // The app path of this item, for the line of a list (SPEC-9).
         "target": target,
     });
@@ -316,8 +398,38 @@ fn and_list(items: &[String]) -> String {
     }
 }
 
-/// The wording of one item of a day's list, from its due day and the day it is read.
+/// The words of one item of a day's list, from its due day and the day it is read. `None` for a
+/// row from before the working-day words: it says what it said when it was written.
+fn item_text(i: &Value, today: NaiveDate, local_today: NaiveDate) -> Option<ReminderText> {
+    let after: Vec<NaiveDate> = i
+        .get("working_after")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    let nobody = i.get("nobody").and_then(Value::as_str);
+    Some(reminder_text(
+        &text(i, "project"),
+        &text(i, "action"),
+        &text(i, "ask"),
+        nobody,
+        &ReminderTiming {
+            due: date(i, "due_on")?,
+            today,
+            local_today,
+            working_after: &after,
+            delivery_on: date(i, "delivery_on"),
+        },
+    ))
+}
+
+/// The wording of one item of a day's list: its line (with the project, as a list shows several)
+/// and its "when".
 fn item_line(i: &Value, today: NaiveDate, local_today: NaiveDate) -> (String, String) {
+    if let Some(t) = item_text(i, today, local_today) {
+        return (format!("{} ({})", t.title, text(i, "project")), t.when);
+    }
     match (date(i, "due_on"), i.get("project").and_then(Value::as_str)) {
         (Some(due), Some(project)) if i.get("what").is_some() => {
             reminder_line(project, &text(i, "what"), due, today, local_today)
@@ -346,13 +458,19 @@ pub fn compose_batch(
         .map(|i| item_line(i, today, local_today))
         .collect();
     let (title, body, project, what, when) = if let ([one], [(line, when)]) = (items, &lines[..]) {
-        let body = one
-            .get("body")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        // The single reminder reads as its own title and sentence, worded for this day.
+        let now = item_text(one, today, local_today);
+        let body = now.as_ref().map_or_else(
+            || {
+                one.get("body")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            },
+            |t| t.body.clone(),
+        );
         (
-            line.clone(),
+            now.map_or_else(|| line.clone(), |t| t.title),
             body,
             text(one, "project"),
             text(one, "what"),
