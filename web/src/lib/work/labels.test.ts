@@ -1,5 +1,4 @@
-import {
-	 describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { draftLine, GROUP_LABEL, STATUS_OPTIONS, clientDateLabel, doneHint, dueLabel, fixPlaceLabel, fixSourceLabel, placeholderLabel, startLabel } from './labels';
 
 describe('startLabel', () => {

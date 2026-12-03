@@ -100,7 +100,8 @@ describe('the turn', () => {
 		expect(answerDay(null, TODAY)).toBe('');
 		expect(turnSentence({ ...plan, urgency }, TODAY)).toBe('Your turn: confirm the dates');
 		const rows = things(home([{ ...plan, urgency }, need({ key: 'r', urgency })]), [{ id: 'p1', name: 'Alpha' }]);
-		expect(rows.map((r) => r.detail)).toEqual(['Alpha. Your answer by Thu 3 Dec, 18:00 IST', 'Alpha. Your answer by Fri 4 Dec, 18:00 IST']);
+		expect(rows.map((r) => r.detail)).toEqual(['Alpha', 'Alpha']);
+		expect(rows.map((r) => r.due)).toEqual(['Your answer by Thu 3 Dec, 18:00 IST', 'Your answer by Fri 4 Dec, 18:00 IST']);
 		expect(rows[1].urgency).toEqual(urgency);
 	});
 

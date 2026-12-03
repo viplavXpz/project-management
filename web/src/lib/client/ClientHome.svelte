@@ -51,7 +51,7 @@
 						<div class="what">
 							<strong>{t.title}</strong>
 							<span>{t.detail}</span>
-							{#if t.urgency}<DayBar urgency={t.urgency} today={home.today} size="mini" />{/if}
+							{#if t.urgency}<DayBar urgency={t.urgency} today={home.today} size="mini" due={t.due} />{/if}
 						</div>
 						<a class="btn" class:quiet={i > 0} href={t.href} aria-label={t.name}>{t.button}</a>
 					</li>

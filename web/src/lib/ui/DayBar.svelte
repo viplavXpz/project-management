@@ -111,6 +111,10 @@
 	.late .words {
 		color: var(--danger);
 	}
+	.mini .due {
+		flex-basis: 100%;
+		font-weight: 400;
+	}
 	.due,
 	.cost {
 		font: var(--t-label);

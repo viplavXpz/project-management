@@ -132,6 +132,8 @@ export interface Thing {
 	name: string;
 	/** The bar of the day it is due (`DayBar`), when there is a due day. */
 	urgency?: Urgency;
+	/** Under the bar: "Your answer by Mon 7 Dec, 18:00 IST". */
+	due?: string;
 	/** Final files: the day they were released (the row goes once this device started them all). */
 	files?: string;
 }
@@ -142,9 +144,10 @@ export function things(home: ClientHome, projects: readonly { id: string; name: 
 	const out: Thing[] = [];
 	for (const n of home.needs_you) {
 		if (!n.can_act || !n.can_open) continue;
-		// Beside the row's bar the answer's date and time; without one the day alone.
-		const by = n.urgency ? answerDay(n.due_on, today) : byDay(n.due_on, today);
-		const detail = by ? `${n.project_name}${n.urgency ? '. ' : ', '}${by}` : n.project_name;
+		// With a bar the answer's date and time stand under it; without one the day stays in the line.
+		const by = n.urgency ? '' : byDay(n.due_on, today);
+		const detail = by ? `${n.project_name}, ${by}` : n.project_name;
+		const due = n.urgency ? answerDay(n.due_on, today) : '';
 		if (n.kind === 'confirm_plan') {
 			const more = home.needs_you.filter((c) => c.project_id === n.project_id && c.blocked_by_plan && c.can_act);
 			const title =
@@ -153,16 +156,16 @@ export function things(home: ClientHome, projects: readonly { id: string; name: 
 					: more.length > 1
 						? `Confirm the dates, and ${more.length} changes`
 						: 'Confirm the dates';
-			out.push({ key: n.key, title, detail, href: n.href, button: 'Open', name: `Open ${n.project_name}: ${title}`, urgency: n.urgency ?? undefined });
+			out.push({ key: n.key, title, detail, href: n.href, button: 'Open', name: `Open ${n.project_name}: ${title}`, urgency: n.urgency ?? undefined, due });
 		} else if (n.kind === 'decide_date_change') {
 			const plan = home.needs_you.some((p) => p.project_id === n.project_id && p.kind === 'confirm_plan' && p.can_act);
 			if (n.blocked_by_plan && plan) continue;
 			const q = changeQuestion(n, today);
 			const title = q[0].toUpperCase() + q.slice(1);
-			out.push({ key: n.key, title, detail, href: n.href, button: 'Answer', name: `Answer ${n.project_name}: ${title}`, urgency: n.urgency ?? undefined });
+			out.push({ key: n.key, title, detail, href: n.href, button: 'Answer', name: `Answer ${n.project_name}: ${title}`, urgency: n.urgency ?? undefined, due });
 		} else {
 			const title = `Review ${versionName(n)}`;
-			out.push({ key: n.key, title, detail, href: n.href, button: 'Review', name: `Review ${n.project_name}: ${versionName(n)}`, urgency: n.urgency ?? undefined });
+			out.push({ key: n.key, title, detail, href: n.href, button: 'Review', name: `Review ${n.project_name}: ${versionName(n)}`, urgency: n.urgency ?? undefined, due });
 		}
 	}
 	for (const v of home.projects) {
