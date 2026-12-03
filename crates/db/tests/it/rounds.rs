@@ -2352,18 +2352,39 @@ async fn expected_join_is_checked(pool: PgPool) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn late_send_first_then_assign_race(pool: PgPool) {
-    race_join_assign(pool, true).await;
+    race_join_start(pool, true, Started::Assigned).await;
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn assign_first_then_late_send_race(pool: PgPool) {
-    race_join_assign(pool, false).await;
+    race_join_start(pool, false, Started::Assigned).await;
+}
+
+/// Review Focus 1 of "the team runs itself": the artist who got the round by itself presses
+/// "In progress" as the late comment arrives.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn late_send_first_then_in_progress_race(pool: PgPool) {
+    race_join_start(pool, true, Started::InProgress).await;
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn in_progress_first_then_late_send_race(pool: PgPool) {
+    race_join_start(pool, false, Started::InProgress).await;
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Started {
+    Assigned,
+    InProgress,
 }
 
 /// Both requests queue on the project lock in a chosen order; the second decides on what the
 /// first committed.
-async fn race_join_assign(pool: PgPool, send_first: bool) {
+async fn race_join_start(pool: PgPool, send_first: bool, how: Started) {
     let w = w(pool).await;
+    if how == Started::InProgress {
+        w.uploaded_by(w.files, w.artist).await;
+    }
     let c1 = w.draft(w.items[0], w.rv).await;
     sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
     w.draft(w.items[1], w.rv).await;
@@ -2394,7 +2415,12 @@ async fn race_join_assign(pool: PgPool, send_first: bool) {
         .await
         .unwrap();
     let send = w.send_raw(w.cl, LEAD, input, t(2));
-    let assign = w.assign(c1, Some(w.artist));
+    let assign = async {
+        match how {
+            Started::Assigned => w.assign(c1, Some(w.artist)).await,
+            Started::InProgress => w.start(w.artist, c1).await,
+        }
+    };
     let (o, a) = if send_first {
         let (o, a) = tokio::join!(send, async {
             until(1).await;
@@ -2420,6 +2446,17 @@ async fn race_join_assign(pool: PgPool, send_first: bool) {
     assert_eq!(joined(&o), send_first);
     assert_eq!(sent(&o).1, if send_first { 1 } else { 2 });
     assert_eq!(w.joins(w.v1).await, (!send_first).then_some(2));
+    if how == Started::InProgress {
+        // One holder and one round for each comment, whoever came first.
+        assert_eq!(
+            w.n(
+                "select count(*) from app.comments c join app.comment_assignments a \
+                 on a.comment_id = c.id where a.auto and c.round_id is not null"
+            )
+            .await,
+            2
+        );
+    }
 }
 
 /// The database refuses an addition the send would not have made, whatever the caller does.
@@ -2741,4 +2778,387 @@ async fn pasted_lines_are_logged_in_order(pool: PgPool) {
             .collect::<Vec<_>>(),
         vec![true, false, true]
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Automatic assignment (the team runs itself, Task 3)
+// ---------------------------------------------------------------------------------------------
+
+impl W {
+    async fn uploaded_by(&self, files: [Uuid; 2], who: UserId) {
+        sqlx::query("update app.files set uploaded_by = $2 where id = any($1)")
+            .bind(files.to_vec())
+            .bind(who.as_uuid())
+            .execute(&self.db.admin)
+            .await
+            .unwrap();
+    }
+
+    async fn on_milestone(&self, who: UserId) {
+        sqlx::query(
+            "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
+             select id, $2, studio_id, project_id from app.milestones where id = $1",
+        )
+        .bind(self.ms.as_uuid())
+        .bind(who.as_uuid())
+        .execute(&self.db.admin)
+        .await
+        .unwrap();
+    }
+
+    /// `(holder, by itself)` of a comment.
+    async fn holder(&self, c: CommentId) -> Option<(Uuid, bool)> {
+        sqlx::query_as(
+            "select assignee_id, auto from app.comment_assignments where comment_id = $1",
+        )
+        .bind(c.as_uuid())
+        .fetch_optional(&self.db.admin)
+        .await
+        .unwrap()
+    }
+
+    async fn start(&self, who: UserId, c: CommentId) -> Outcome<()> {
+        with_user(&self.db.app, who, async |conn| {
+            db::comment_status::studio_action(
+                conn,
+                self.p1,
+                c,
+                who,
+                domain::review::StudioAction::Start,
+                None,
+                false,
+                t(2),
+            )
+            .await
+        })
+        .await
+        .map(|o| match o {
+            Outcome::Done(_) => Outcome::Done(()),
+            Outcome::Refused(code) => Outcome::Refused(code),
+            Outcome::NotFound => Outcome::NotFound,
+        })
+        .unwrap()
+    }
+
+    /// A comment on the first item, sent: the late ones too.
+    async fn one_more(&self, day: u32) -> (CommentId, SendOutcome) {
+        let c = self.draft(self.items[0], self.rv).await;
+        let o = self.send_all(self.cl, LEAD, self.v1, &[], t(day)).await;
+        sent(&o);
+        (c, o)
+    }
+}
+
+/// D5: the uploader, else the milestone's only assignee, else nobody.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn feedback_goes_to_the_uploader_else_the_only_assignee(pool: PgPool) {
+    let w = w(pool).await;
+    let mia =
+        w.s.staff("Mia", "mia@xperie.nz", w.roles.artist)
+            .await
+            .unwrap();
+    w.s.assign(w.p1, mia).await.unwrap();
+    let fay =
+        w.s.freelancer("Fay", "fay@mail.com", w.roles.freelancer, d(12, 1))
+            .await
+            .unwrap();
+    w.s.assign(w.p1, fay).await.unwrap();
+    let away =
+        w.s.staff("Omar", "omar@xperie.nz", w.roles.artist)
+            .await
+            .unwrap();
+    let gone =
+        w.s.staff("Gone", "gone@xperie.nz", w.roles.artist)
+            .await
+            .unwrap();
+    w.s.assign(w.p1, gone).await.unwrap();
+    sqlx::query("update app.users set status = 'deactivated' where id = $1")
+        .bind(gone.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    // Nobody to give it to: a Lead uploaded, nobody is on the milestone.
+    let (c, _) = w.one_more(1).await;
+    assert_eq!(w.holder(c).await, None);
+
+    w.on_milestone(mia).await;
+    for (uploader, want, what) in [
+        (w.artist, w.artist, "the uploader"),
+        (w.lead, mia, "a Lead never gets the fixes"),
+        (gone, mia, "deactivated"),
+        (fay, mia, "access ended on 1 Dec"),
+        (away, mia, "no longer on the project"),
+    ] {
+        w.uploaded_by(w.files, uploader).await;
+        let (c, _) = w.one_more(2).await;
+        assert_eq!(w.holder(c).await, Some((want.as_uuid(), true)), "{what}");
+    }
+    // On their last day a freelancer still can.
+    w.uploaded_by(w.files, fay).await;
+    sqlx::query(
+        "update app.studio_memberships set access_ends_on = '2026-12-02' where user_id = $1",
+    )
+    .bind(fay.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    let (c, _) = w.one_more(2).await;
+    assert_eq!(w.holder(c).await, Some((fay.as_uuid(), true)));
+
+    // Two people on the milestone and a Lead's file: it stays for the Lead.
+    w.uploaded_by(w.files, w.lead).await;
+    w.on_milestone(w.artist).await;
+    let (c, _) = w.one_more(2).await;
+    assert_eq!(w.holder(c).await, None);
+    // Each item's own uploader.
+    sqlx::query("update app.files set uploaded_by = $2 where id = $1")
+        .bind(w.files[1])
+        .bind(w.artist.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    let a = w.draft(w.items[0], w.rv).await;
+    let b = w.draft(w.items[1], w.rv).await;
+    sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(2)).await);
+    assert_eq!(w.holder(a).await, None);
+    assert_eq!(w.holder(b).await, Some((w.artist.as_uuid(), true)));
+
+    // The audit says nobody did it, per comment.
+    let rows: Vec<(Option<Uuid>, serde_json::Value)> = sqlx::query_as(
+        "select actor_user_id, data from app.audit_events \
+         where action = 'comment.auto_assigned' and target_id = $1",
+    )
+    .bind(b.as_uuid())
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, None);
+    assert_eq!(rows[0].1["before"]["assignee"], serde_json::Value::Null);
+    assert_eq!(
+        rows[0].1["after"]["assignee"],
+        w.artist.as_uuid().to_string()
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn recorded_feedback_assigns_itself(pool: PgPool) {
+    let w = w(pool).await;
+    w.uploaded_by(w.files, w.artist).await;
+    let c = w.logged(w.items[0]).await;
+    sent(&w.record(w.v1, vec![], &[], d(12, 1), t(1)).await);
+    assert_eq!(w.holder(c).await, Some((w.artist.as_uuid(), true)));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn disputed_and_waiting_comments_are_not_assigned(pool: PgPool) {
+    let w = w(pool).await;
+    w.uploaded_by(w.files, w.artist).await;
+    let disputed = w.draft(w.items[0], w.rv).await;
+    let plain = w.draft(w.items[0], w.rv).await;
+    sqlx::query(
+        "insert into app.comment_disputes (comment_id, user_id, studio_id, project_id, created_at) \
+         select id, $2, studio_id, project_id, now() from app.comments where id = $1",
+    )
+    .bind(disputed.as_uuid())
+    .bind(w.cl.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
+    assert_eq!(w.holder(disputed).await, None);
+    assert!(w.holder(plain).await.is_some());
+
+    // Over the limit: nothing before the Lead said yes, then the same rule.
+    w.start_work().await;
+    w.set_limit(1, "any_member").await;
+    let extra = w.draft(w.items[0], w.cl).await;
+    let (round, _, is_extra, _) = sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(2)).await);
+    assert!(is_extra);
+    assert_eq!(w.holder(extra).await, None);
+    let decide = async |round: RoundId, what: Decision, note: Option<&str>| {
+        let request: Uuid =
+            sqlx::query_scalar("select id from app.approval_requests where round_id = $1")
+                .bind(round.as_uuid())
+                .fetch_one(&w.db.admin)
+                .await
+                .unwrap();
+        with_user(&w.db.app, w.lead, async |c| {
+            decide_extra(
+                c,
+                w.p1,
+                ApprovalRequestId(request),
+                what,
+                note,
+                w.lead,
+                t(2),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        decide(round, Decision::Approve, None).await,
+        DecideOutcome::Approved
+    );
+    assert_eq!(w.holder(extra).await, Some((w.artist.as_uuid(), true)));
+    assert_eq!(
+        w.joins(w.v1).await,
+        Some(2),
+        "still open for a late comment"
+    );
+
+    // Declined: nobody has it.
+    w.start(w.artist, extra).await;
+    let no = w.draft(w.items[0], w.cl).await;
+    let (round, ..) = sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(3)).await);
+    assert_eq!(
+        decide(round, Decision::Decline, Some("Not in the plan")).await,
+        DecideOutcome::Declined
+    );
+    assert_eq!(w.holder(no).await, None);
+}
+
+/// D6: what the portal gave by itself does not close the round; a person's doing does.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_automatic_assignment_keeps_the_round_open(pool: PgPool) {
+    let w = w(pool).await;
+    w.uploaded_by(w.files, w.artist).await;
+    let round_of = |o: &SendOutcome| (sent(o).1, joined(o));
+    let (c, o) = w.one_more(1).await;
+    assert_eq!(round_of(&o), (1, false));
+    assert!(w.holder(c).await.is_some());
+    let (c, o) = w.one_more(1).await;
+    assert_eq!(round_of(&o), (1, true));
+    assert_eq!(w.holder(c).await, Some((w.artist.as_uuid(), true)));
+
+    // In progress.
+    assert_eq!(w.start(w.artist, c).await, Outcome::Done(()));
+    let (c, o) = w.one_more(2).await;
+    assert_eq!(round_of(&o), (2, false));
+    // Done.
+    assert_eq!(w.done(w.artist, c, true, false).await, Outcome::Done(()));
+    let (c, o) = w.one_more(2).await;
+    assert_eq!(round_of(&o), (3, false));
+    // A Lead gave it to someone. A late comment makes a round of its own and the Lead's choice
+    // stands, also when the round is gone over again.
+    w.set_limit(20, "any_member").await;
+    assert_eq!(w.assign(c, Some(w.lead)).await, Outcome::Done(()));
+    assert_eq!(w.holder(c).await, Some((w.lead.as_uuid(), false)));
+    let (_, o) = w.one_more(2).await;
+    assert_eq!(round_of(&o), (4, false));
+    let again: i32 = with_user(&w.db.app, w.lead, async |conn| {
+        sqlx::query_scalar(
+            "select app.auto_assign_round(round_id, $2) from app.comments where id = $1",
+        )
+        .bind(c.as_uuid())
+        .bind(t(3))
+        .fetch_one(conn)
+        .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(again, 0);
+    assert_eq!(w.holder(c).await, Some((w.lead.as_uuid(), false)));
+    // A newer version.
+    w.version(2, w.files, None).await;
+    let (_, o) = w.one_more(3).await;
+    assert_eq!(round_of(&o), (5, false));
+}
+
+/// The definer function takes a round, answers a number, and does nothing for a caller who is not
+/// in the middle of a send or may not decide for the studio.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn auto_assign_is_no_way_around_the_rules(pool: PgPool) {
+    let w = w(pool).await;
+    let (c, _) = w.one_more(1).await;
+    w.uploaded_by(w.files, w.artist).await;
+    let round: Uuid = sqlx::query_scalar("select round_id from app.comments where id = $1")
+        .bind(c.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    // A client of another company, on a project of their own.
+    let other = w.s.client_company("Other").await.unwrap();
+    let eve = w.s.client(other, "Eve", "eve@other.com").await.unwrap();
+    let p2 = w.s.project(other, "OTH-1", "Beta").await.unwrap();
+    w.s.member(p2, eve, Some(w.roles.client_lead), MemberStatus::Active)
+        .await
+        .unwrap();
+    let out =
+        w.s.staff("Omar", "omar@xperie.nz", w.roles.artist)
+            .await
+            .unwrap();
+    let call = async |who: UserId, round: Uuid, window: bool| {
+        with_user(&w.db.app, who, async |conn| {
+            let run = async |conn: &mut sqlx::PgConnection| {
+                sqlx::query_scalar::<_, i32>("select app.auto_assign_round($1, $2)")
+                    .bind(round)
+                    .bind(t(1))
+                    .fetch_one(conn)
+                    .await
+            };
+            if window {
+                db::review_core::allowing_review_write_for_tests(conn, run).await
+            } else {
+                run(conn).await
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())
+    };
+    let unknown = call(eve, Uuid::now_v7(), true).await.unwrap_err();
+    assert!(unknown.contains("not_allowed"), "{unknown}");
+    for (who, window, what) in [
+        (eve, true, "another company's round"),
+        (eve, false, "another company's round, no window"),
+        (w.cl, false, "their own round outside a send"),
+        (out, true, "a studio person not on the project"),
+        (
+            w.artist,
+            false,
+            "an artist, who may neither record nor decide",
+        ),
+    ] {
+        assert_eq!(
+            call(who, round, window).await.unwrap_err(),
+            unknown,
+            "the same refusal as an unknown round: {what}"
+        );
+    }
+    assert_eq!(w.holder(c).await, None);
+    // In a send a client learns a number; the rows stay out of reach.
+    assert_eq!(call(w.cl, round, true).await.unwrap(), 1);
+    for sql in [
+        "select count(*) from app.comment_assignments",
+        "select count(*) from app.audit_events",
+        "select count(*) from app.users where side = 'studio'",
+    ] {
+        let seen: i64 = with_user(&w.db.app, w.cl, async |conn| {
+            sqlx::query_scalar(sql).fetch_one(conn).await
+        })
+        .await
+        .unwrap();
+        assert_eq!(seen, 0, "{sql}");
+    }
+    // Who may call it: the app's own login alone.
+    let may: Vec<String> = sqlx::query_scalar(
+        "select rolname::text from pg_roles \
+         where rolname like 'xp\\_%' and rolname <> 'xp_migrator' \
+           and has_function_privilege(oid, 'app.auto_assign_round(uuid, timestamptz)', 'execute') \
+         order by 1",
+    )
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(may, ["xp_app"]);
+    let public: bool = sqlx::query_scalar(
+        "select exists (select 1 from pg_proc p, aclexplode(p.proacl) a \
+         where p.oid = 'app.auto_assign_round(uuid, timestamptz)'::regprocedure and a.grantee = 0)",
+    )
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert!(!public);
 }
