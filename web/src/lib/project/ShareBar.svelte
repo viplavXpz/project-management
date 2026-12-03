@@ -15,8 +15,8 @@
 	import { uploadActivity } from '$lib/upload/activity.svelte';
 	import ShareDialog from '$lib/review/ShareDialog.svelte';
 	import QcDialog from '$lib/review/QcDialog.svelte';
-	import { draftButtons, qcStatus, QC_MESSAGES } from '$lib/review/qc-rules';
-	import { goingText, UNDO_MESSAGES } from '$lib/review/share-rules';
+	import { draftButtons, qcStatus, QC_MESSAGES, WITHDRAWN } from '$lib/review/qc-rules';
+	import { answersBy, endedWords, goingText, UNDO_MESSAGES } from '$lib/review/share-rules';
 	import { shareClock } from '$lib/review/share-clock.svelte';
 	import { stopUploads } from './stop-uploads';
 	import { listTitle, uploaderNames, type VersionActions } from './versions';
@@ -28,7 +28,10 @@
 		projectWatermark,
 		milestoneName,
 		company,
-		sharing = null
+		sharing = null,
+		holdsShare = false,
+		internal = false,
+		me = ''
 	}: {
 		projectId: string;
 		version: VersionStudio;
@@ -40,6 +43,12 @@
 		projectWatermark: boolean | null;
 		/** The project's QC and sharing settings, once known: then the draft's buttons follow `draftButtons`. */
 		sharing?: { qcRequired: boolean; shareBy: 'artist' | 'lead' } | null;
+		/** The caller holds `version.share` (also where nothing is shared, on an internal milestone). */
+		holdsShare?: boolean;
+		/** The milestone is internal: its versions are never shared. */
+		internal?: boolean;
+		/** The caller's name, as the check names whoever asked. */
+		me?: string;
 	} = $props();
 
 	const mutator = useMutator();
@@ -87,11 +96,14 @@
 					qc: version.qc?.state ?? null,
 					qcRequired: sharing.qcRequired,
 					shareBy: sharing.shareBy,
-					role: actions.share ? 'lead' : 'artist',
+					role: holdsShare ? 'lead' : 'artist',
 					mayUpload: actions.edit,
 					mayShare: version.may_share,
+					mayAsk: version.may_ask_qc,
+					askedByMe: !!version.qc && version.qc.asked_by === me,
+					internal,
 					shared: version.share_pending ? 'waiting' : 'no',
-					mayUndo: !!version.share_pending && (version.share_pending.asked_by_me || actions.share)
+					mayUndo: !!version.share_pending && (version.share_pending.asked_by_me || holdsShare)
 				})
 			: null
 	);
@@ -100,7 +112,16 @@
 	const shareBtn = $derived(draft ? ([draft.main, ...draft.others].find((b) => b?.key === 'share' || b?.key === 'share_without') ?? null) : null);
 	const status = $derived(draft ? qcStatus(version.qc) : null);
 	const clock = shareClock();
-	const waitText = $derived(version.share_pending ? goingText(version.share_pending.due_at, clock.now, company) : '');
+	const waitText = $derived(version.share_pending ? goingText(version.share_pending.due_at, clock.now, company, version.share_pending.asked_by_me) : '');
+	// What became of a share that waited, in the room's words.
+	let ended = $state('');
+	let last: { due: string; mine: boolean } | null = null;
+	$effect(() => {
+		const p = version.share_pending;
+		const said = endedWords({ wasWaiting: !!last, waiting: !!p, shared: version.visibility === 'shared', due: last?.due ?? '', now: clock.now, mine: !!last?.mine });
+		if (said) ended = said;
+		last = p ? { due: p.due_at, mine: p.asked_by_me } : null;
+	});
 	// Due: the server carries it out within seconds; read the list again until it has.
 	$effect(() => {
 		const due = version.share_pending?.due_at;
@@ -120,6 +141,8 @@
 			done: 'Not shared. The client saw nothing.'
 		});
 		await settle(result, false);
+		// The toast said it already.
+		if (result.status === 'ok') ended = '';
 		void focusStatus();
 	}
 	async function withdraw() {
@@ -128,7 +151,7 @@
 		message = '';
 		const result = await mutator.run(() => sendJson(fetch, 'POST', `${base}/qc/${encodeURIComponent(q.id)}/withdraw`), {
 			messages: QC_MESSAGES,
-			done: 'Taken back from the check'
+			done: WITHDRAWN
 		});
 		await settle(result, false);
 		void focusStatus();
@@ -137,6 +160,7 @@
 	let shareOpen = $state(false);
 	function share() {
 		message = '';
+		ended = '';
 		if (blocked) shareTried = true;
 		else shareOpen = true;
 	}
@@ -286,6 +310,8 @@
 			{#if copyStatus}<p class="hint" aria-hidden="true">{copyStatus}</p>{/if}
 		</div>
 	{/if}
+	{#if ended}<p class="hint" role="status" data-testid="share-ended">{ended}</p>{/if}
+	{#if version.visibility === 'shared' && sharing && !holdsShare}<p class="hint">{answersBy(company, '')}</p>{/if}
 	{#if status}
 		<p class={status.kind === 'ok' ? 'hint ok' : 'hint'} tabindex="-1" bind:this={statusLine} data-testid="qc-status">{status.text}</p>
 		{#if waitText}<p class="hint" role="status" data-testid="share-wait">{waitText}</p>{:else if draft?.note}<p class="hint">{draft.note}</p>{/if}
@@ -320,7 +346,7 @@
 	name={`${milestoneName}, ${listTitle(version)}`}
 	qc={version.qc ?? null}
 	required={sharing?.qcRequired ?? false}
-	holdsShare={actions.share}
+	{holdsShare}
 	onshared={shared}
 />
 

@@ -10,6 +10,7 @@ import type { components } from '$lib/api/schema';
 import { uploaderNames } from '$lib/project/versions';
 import type { RoundPanelClient, RoundPanelStudio } from './dialogs';
 import { draftButtons, qcStatus, type DraftButton, type QcView } from './qc-rules';
+import { answersBy } from './share-rules';
 import { isStudioComment, isUnsent, type Comment } from './types';
 
 type ApprovalHow = components['schemas']['ApprovalHow'];
@@ -382,9 +383,17 @@ export interface StudioBarInput {
 		/** The caller may share this version (`may_share`); `mayUndo`: they pressed it or hold `version.share`. */
 		mayShare?: boolean;
 		mayUndo?: boolean;
+		/** The caller may send it for QC and withdraw that (`may_ask_qc`). */
+		mayAsk?: boolean;
+		/** The caller asked for the check that is open. */
+		askedByMe?: boolean;
+		/** The milestone is internal: never shared. */
+		internal?: boolean;
 		/** When the share that waits goes out (the server's `due_at`), and its countdown line. */
 		waitDue?: string;
 		waitText?: string;
+		/** The caller pressed Share. */
+		waitMine?: boolean;
 	};
 	fixed: { made: number; total: number } | null;
 	mayAssign: boolean;
@@ -400,6 +409,8 @@ export interface StudioBarInput {
 	person: string | null;
 	givenOn: string;
 	due: string;
+	/** The day the client answers by, while it has not passed. */
+	dueOn?: string;
 	today?: string;
 }
 
@@ -430,7 +441,10 @@ export function studioBar(i: StudioBarInput): Bar {
 			mayUpload: i.mayUpload,
 			shared: f.shared ?? 'no',
 			mayShare: f.mayShare,
-			mayUndo: f.mayUndo
+			mayUndo: f.mayUndo,
+			mayAsk: f.mayAsk,
+			askedByMe: f.askedByMe,
+			internal: f.internal
 		});
 		const note = [`From ${i.madeBy}, ${i.madeOn}`, qcStatus(f.qc).text];
 		if (i.shareBlocked) note.push(i.shareBlocked);
@@ -442,7 +456,7 @@ export function studioBar(i: StudioBarInput): Bar {
 		const asked = [...(d.main ? [d.main] : []), ...d.others].filter(offered).map(asBar);
 		const main = d.main && offered(d.main) ? asBar(d.main) : undefined;
 		const rest = asked.filter((b) => b.key !== main?.key);
-		const files: BarButton[] = i.mayUpload && !rest.some((b) => b.key === 'upload') && main?.key !== 'upload' ? [{ key: 'upload', label: 'Add files' }] : [];
+		const files: BarButton[] = i.mayUpload && f.shared !== 'waiting' && !rest.some((b) => b.key === 'upload') && main?.key !== 'upload' ? [{ key: 'upload', label: 'Add files' }] : [];
 		const stop: BarButton[] = i.mayShare && i.uploading.length > 0 ? [{ key: 'stop', label: `Stop waiting for ${uploaderNames(i.uploading)}` }] : [];
 		const [second, ...more] = [...rest, ...files];
 		return { note, main, second, menu: [...more, ...stop] };
@@ -501,7 +515,8 @@ export function studioBar(i: StudioBarInput): Bar {
 	const note = [`With ${i.company}${i.givenOn ? ` since ${i.givenOn}` : ''}`];
 	if (p.nobody_can_send || p.nobody_can_approve) {
 		note.push(`No one at ${i.company} can ${p.nobody_can_send ? 'send feedback' : 'approve'} here`);
-	} else if (i.due) note.push(i.due);
+	} else if (i.dueOn) note.push(answersBy(i.company, i.dueOn));
+	else if (i.due) note.push(i.due);
 	return { note, second: said, menu };
 }
 

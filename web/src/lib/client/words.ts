@@ -68,12 +68,15 @@ export function turnSentence(n: NeedItem, today: string): string {
 	}
 }
 
-/** The line under a review: by when it is answered. The time is said where one acts. The bar
- *  (`DayBar`) replaces it when the item has one. */
+/** The answer's date and time, kept beside the bar (`DayBar`) and in the room. */
+export function answerDay(due: string | null | undefined, today: string): string {
+	if (!due) return '';
+	return `Your answer ${due < today ? 'was due' : 'by'} ${rowDay(due, today)}, ${IST_DEADLINE}`;
+}
+
+/** The line under a review without a bar: by when it is answered. With one the bar carries it. */
 export function reviewDue(n: NeedItem, today: string): string {
-	if (!n.due_on || n.urgency) return '';
-	const day = rowDay(n.due_on, today);
-	return n.due_on < today ? `Your answer was due ${day}` : `Your answer by ${day}, ${IST_DEADLINE}`;
+	return n.urgency ? '' : answerDay(n.due_on, today);
 }
 
 /** "2 comments not sent yet" (people who can send). */
@@ -139,9 +142,9 @@ export function things(home: ClientHome, projects: readonly { id: string; name: 
 	const out: Thing[] = [];
 	for (const n of home.needs_you) {
 		if (!n.can_act || !n.can_open) continue;
-		// The row's bar says when; without one the day stays in the line.
-		const by = n.urgency ? '' : byDay(n.due_on, today);
-		const detail = by ? `${n.project_name}, ${by}` : n.project_name;
+		// Beside the row's bar the answer's date and time; without one the day alone.
+		const by = n.urgency ? answerDay(n.due_on, today) : byDay(n.due_on, today);
+		const detail = by ? `${n.project_name}${n.urgency ? '. ' : ', '}${by}` : n.project_name;
 		if (n.kind === 'confirm_plan') {
 			const more = home.needs_you.filter((c) => c.project_id === n.project_id && c.blocked_by_plan && c.can_act);
 			const title =

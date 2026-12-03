@@ -171,17 +171,20 @@ export function versionActions(v: VersionStudio, ctx: VersionContext): VersionAc
 	const has = (c: string) => ctx.caps.has(c);
 	const review = v.kind === 'review';
 	const writeCap = review ? 'version.upload' : 'final.upload';
-	const editable = itemsEditable(v);
+	// A version whose share waits for its time stays as it is until then.
+	const editable = itemsEditable(v) && !v.share_pending;
 	const sharer = has('version.share');
 	if (ctx.readOnly) {
 		// Preview-as: the API refuses every write (`preview_read_only`), so none is offered.
 		return { share: false, shareBlocked: null, unshare: false, edit: false, remove: false, watermark: false, reprocess: false };
 	}
-	const share = review && sharer && v.visibility !== 'shared' && ctx.milestoneKind !== 'internal';
+	const shareable = review && v.visibility !== 'shared' && ctx.milestoneKind !== 'internal';
+	const share = shareable && sharer;
 	const mine = (v as VersionStudio & VersionGateFields).created_by_me === true;
 	return {
 		share,
-		shareBlocked: share ? shareBlockReason(v, ctx) : null,
+		// For everybody who may share, the artists too (`may_share`).
+		shareBlocked: share || (shareable && v.may_share) ? shareBlockReason(v, ctx) : null,
 		unshare: review && sharer && v.visibility === 'shared',
 		edit: has(writeCap) && editable && !ctx.archived,
 		// The API lets people who may share delete any never-shared version, and the creator
@@ -297,9 +300,10 @@ export function listTitle(v: Pick<VersionStudio, 'number' | 'client_number' | 'k
 
 /** Where a version stands for the studio, for a Status: draft, preparing, failed, with the client, released. */
 export function versionStanding(
-	v: Pick<VersionStudio, 'visibility' | 'released_at' | 'kind' | 'items' | 'uploading'>
+	v: Pick<VersionStudio, 'visibility' | 'released_at' | 'kind' | 'items' | 'uploading' | 'share_pending'>
 ): { kind: 'not_started' | 'in_progress' | 'with_client' | 'done' | 'at_risk'; text: string } {
 	if (v.released_at) return { kind: 'done', text: 'Delivered' };
+	if (v.share_pending) return { kind: 'in_progress', text: 'Going to the client' };
 	if (v.uploading?.length) return { kind: 'in_progress', text: 'Files arriving' };
 	const failed = v.items.filter((i) => i.file.status !== 'ready' && isSettled(i.file.status)).length;
 	if (failed > 0) return { kind: 'at_risk', text: failed === 1 ? 'A file failed' : `${failed} files failed` };

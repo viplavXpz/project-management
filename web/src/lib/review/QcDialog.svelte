@@ -96,7 +96,7 @@
 		{:else if !colleagues}
 			<p role="status">Loading colleagues</p>
 		{:else}
-			<PersonPicker {people} bind:value={chosen} id="qc-{versionId}" />
+			<PersonPicker {people} bind:value={chosen} id="qc-{versionId}" emptyText="There is no colleague who can check this right now." />
 		{/if}
 		<div class="why">
 			<label for="qc-look-{versionId}">What to look at, if you like</label>

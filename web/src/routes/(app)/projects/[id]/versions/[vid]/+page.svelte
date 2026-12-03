@@ -30,7 +30,6 @@
 		clientFullTitle,
 		clientTitle,
 		fileStatus,
-		shareBlockReason,
 		studioTitle,
 		versionActions,
 		type MilestoneKind
@@ -47,6 +46,7 @@
 	import MarkerLayer from '$lib/review/MarkerLayer.svelte';
 	import RequestCard from '$lib/review/RequestCard.svelte';
 	import QcBar from '$lib/review/QcBar.svelte';
+	import { checkingNow } from '$lib/review/qc-rules';
 	import ReviewActions from '$lib/review/ReviewActions.svelte';
 	import RoundsDialog from '$lib/review/RoundsDialog.svelte';
 	import { type ContentBox } from '$lib/review/anchors';
@@ -71,6 +71,8 @@
 	const mutator = provideMutator();
 
 	const studio = $derived(data.side === 'studio');
+	// By name only: `data` is new after every reload, and the player must not start again for that.
+	const projectId = $derived(data.id);
 	const items = $derived<(ItemStudio | ItemClient)[]>(data.version.items);
 	const sv = $derived(data.side === 'studio' ? (data.version as VersionStudio) : null);
 	// The version names its milestone itself for clients (D9, P-6): never the plan's own copy.
@@ -157,7 +159,7 @@
 	let handle: ManifestHandle | null = null;
 
 	$effect(() => {
-		const project = data.id;
+		const project = projectId;
 		const file = stageFile;
 		void again;
 		if (!file) return;
@@ -208,7 +210,7 @@
 	});
 	$effect(() => {
 		const id = compareWith?.fileId;
-		const project = data.id;
+		const project = projectId;
 		if (!id || untrack(() => recent(id))) return;
 		const t = setTimeout(() => {
 			fetchManifest(fetch, project, id)
@@ -911,7 +913,7 @@
 					madeBy: sv.created_by,
 					madeOn: instantDay(sv.created_at) === istToday() ? 'today' : rowDay(instantDay(sv.created_at)),
 					mayShare: !!acts?.share,
-					shareBlocked: acts?.share ? (shareBlockReason(sv, { archived: data.project.archived, milestoneKind: (data.milestone?.kind ?? 'review') as MilestoneKind }) ?? '') : '',
+					shareBlocked: acts?.shareBlocked ?? '',
 					fixed: fixedCount,
 					mayAssign: writable && can.has('comment.assign'),
 					uploading: sv.uploading ?? [],
@@ -921,6 +923,10 @@
 						shareBy: data.project.share_by === 'lead' ? ('lead' as const) : ('artist' as const),
 						role: can.has('version.share') ? ('lead' as const) : ('artist' as const),
 						mayShare: sv.may_share,
+						mayAsk: sv.may_ask_qc,
+						askedByMe: !!sv.qc && sv.qc.asked_by === data.me.display_name,
+						internal: data.milestone?.kind === 'internal',
+						waitMine: !!sv.share_pending?.asked_by_me,
 						shared: sv.share_pending ? ('waiting' as const) : ('no' as const),
 						waitDue: sv.share_pending?.due_at,
 						mayUndo: !!sv.share_pending && (sv.share_pending.asked_by_me || can.has('version.share'))
@@ -944,7 +950,8 @@
 	});
 	/** Words wait in the checker's box: the box stays after the request ended, with a line saying why. */
 	let qcHolding = $state(false);
-	const checking = $derived(qcMine && !!qc && (qc.state === 'asked' || qcHolding));
+	onMount(() => (qcHolding ||= readDraft(data.viewer, `qc:${data.version.id}`) !== ''));
+	const checking = $derived(checkingNow(qc, qcHolding));
 	/** The checker already wrote a studio comment here since being asked ("Needs work" wants words). */
 	const qcWrote = $derived(
 		!!qc && rows.some((c) => isStudioComment(c) && c.side === 'studio' && c.version_id === data.version.id && c.author.user_id === me && Date.parse(c.created_at) >= Date.parse(qc.asked_at))
@@ -979,6 +986,7 @@
 			requests = [];
 			stepAt = 0;
 			seeAll = choosing = false;
+			qcHolding = readDraft(data.viewer, `qc:${id}`) !== '';
 			if (composing) hide();
 		});
 	});
@@ -1220,7 +1228,7 @@
 					/>
 				{/if}
 			</div>
-			{#if qcMine && qc}
+			{#if checking.box && qc}
 				{#key data.version.id}
 					<QcBar
 						projectId={data.id}
@@ -1235,7 +1243,7 @@
 					/>
 				{/key}
 			{/if}
-			{#if !checking}
+			{#if !checking.answering}
 			{#key data.version.id}
 				<ReviewActions
 					bind:this={actions}

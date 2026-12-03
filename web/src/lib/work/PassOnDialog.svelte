@@ -77,9 +77,9 @@
 		});
 	});
 
-	const call = (to: string, why?: string) => () =>
+	const call = (ids: string[], to: string, why?: string) => () =>
 		sendJson(fetch, 'POST', `/api/projects/${encodeURIComponent(projectId)}/hand-over`, {
-			comment_ids: commentIds,
+			comment_ids: ids,
 			to,
 			...(why ? { reason: why } : {})
 		});
@@ -92,15 +92,18 @@
 		}
 		message = '';
 		const to = chosen;
+		// The toast outlives this dialog, and the page may open it for other comments meanwhile: Undo takes back these.
+		const ids = [...commentIds];
+		const back = undoTo;
 		const why = reason.trim();
-		const result = await mutator.run(call(to, why || undefined), {
+		const result = await mutator.run(call(ids, to, why || undefined), {
 			invalidate: false,
 			messages: PASS_ON_MESSAGES,
-			done: passedOnLine(commentIds.length, chosenName),
+			done: passedOnLine(ids.length, chosenName),
 			// The server takes it back for 30 seconds.
 			toastMs: 30_000,
 			undo: async () => {
-				const res = await call(undoTo)();
+				const res = await call(ids, back)();
 				if (res.ok) onchanged();
 				return res;
 			}
@@ -121,7 +124,7 @@
 		{:else if !colleagues}
 			<p role="status">Loading colleagues</p>
 		{:else}
-			<PersonPicker {people} bind:value={chosen} id="pass-on-{commentIds[0]}" />
+			<PersonPicker {people} bind:value={chosen} id="pass-on-{commentIds[0]}" emptyText="There is nobody to pass this on to right now." />
 		{/if}
 		<div class="why">
 			<label for="pass-on-why-{commentIds[0]}">Reason, if you like</label>

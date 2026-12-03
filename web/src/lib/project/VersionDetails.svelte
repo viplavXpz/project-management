@@ -42,6 +42,8 @@
 		projectWatermark,
 		company,
 		sharing = null,
+		holdsShare = false,
+		me = '',
 		onreplace
 	}: {
 		projectId: string;
@@ -56,6 +58,8 @@
 		projectWatermark: boolean | null;
 		company: string;
 		sharing?: { qcRequired: boolean; shareBy: 'artist' | 'lead' } | null;
+		holdsShare?: boolean;
+		me?: string;
 		onreplace: (item: ItemStudio) => void;
 	} = $props();
 
@@ -152,7 +156,7 @@
 
 <div class="details" data-testid="version-editor">
 	{#if version.kind === 'review'}
-		<ShareBar {projectId} {version} {actions} {projectWatermark} {company} {sharing} milestoneName={milestone.name} />
+		<ShareBar {projectId} {version} {actions} {projectWatermark} {company} {sharing} {holdsShare} {me} internal={milestone.kind === 'internal'} milestoneName={milestone.name} />
 	{/if}
 	{#if arriving}<p class="hint" role="status">{arriving.label}</p>{/if}
 

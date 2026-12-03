@@ -83,6 +83,18 @@ describe('versionActions', () => {
 		const a = versionActions(version({ ever_shared: true }), ctx);
 		expect(a).toMatchObject({ share: true, edit: false, remove: false });
 	});
+	it('whoever may share reads why it is blocked, also without version.share (I4)', () => {
+		const half = version({ may_share: true, items: [item('a', 'processing')] });
+		const a = versionActions(half, { ...ctx, caps: artist });
+		expect(a.share).toBe(false);
+		expect(a.shareBlocked).toMatch(/1 file still processing/);
+		expect(versionActions({ ...half, may_share: false }, { ...ctx, caps: artist }).shareBlocked).toBeNull();
+		expect(versionActions(half, { ...ctx, caps: artist, milestoneKind: 'internal' }).shareBlocked).toBeNull();
+	});
+	it('nothing is added, replaced or deleted while a share waits', () => {
+		const v = version({ share_pending: { asked_by: 'Arjun', asked_by_me: true, due_at: '2026-12-01T10:05:00Z' } });
+		expect(versionActions(v, ctx)).toMatchObject({ edit: false, remove: false });
+	});
 	it('internal_milestone_never_offers_share', () => {
 		expect(versionActions(version(), { ...ctx, milestoneKind: 'internal' }).share).toBe(false);
 	});

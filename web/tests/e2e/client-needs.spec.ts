@@ -79,9 +79,9 @@ test('lead_sees_plan_with_the_date_question_then_the_review', async ({ page }) =
 	await expect(plan).not.toContainText('Modelling');
 	const review = box.getByTestId('action-review');
 	await expect(review).toContainText('Then: review Hero film, Version 1');
-	// The bar says when (it replaces the old "Your answer by" line).
+	// The bar says how long; the answer's date stays beside it.
 	await expect(review.getByTestId('day-bar-words')).toHaveText(/Day \d+ of \d+, \d+ working days? left|Last day, until 18:00 IST|\d+ working days? late/);
-	await expect(review).not.toContainText('Your answer by');
+	await expect(review).toContainText(/Your answer (by|was due) \w{3} \d{1,2} \w{3}, 18:00 IST/);
 	await expect(review.getByTestId('action-drafts')).toHaveText('2 comments not sent yet');
 	await expect(page.getByTestId('cannot-finish')).toHaveCount(0);
 	// Never a lateness word for the client; no horizontal scroll on a phone.

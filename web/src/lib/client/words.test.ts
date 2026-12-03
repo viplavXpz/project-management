@@ -4,6 +4,7 @@ import type { ClientProject } from '$lib/project/types';
 import { finalStarted, releaseSeen, startedFinals, type SmallStore } from './finals-seen';
 import {
 	approvalLine,
+	answerDay,
 	byDay,
 	cannotFinish,
 	lateLine,
@@ -86,18 +87,20 @@ describe('the turn', () => {
 		expect(turnSentence(need({}), TODAY)).toBe('Your turn: review Hero film, Version 1');
 		expect(reviewDue(need({}), TODAY)).toBe('Your answer by Fri 4 Dec, 18:00 IST');
 		const past = need({ due_on: '2026-12-01' });
-		expect(reviewDue(past, TODAY)).toBe('Your answer was due Tue 1 Dec');
+		expect(reviewDue(past, TODAY)).toBe('Your answer was due Tue 1 Dec, 18:00 IST');
 		expect(byDay('2026-12-01', TODAY)).toBe('was due Tue 1 Dec');
 		for (const n of [past, { ...plan, due_on: '2026-12-01' }, { ...change, due_on: '2026-12-01' }])
 			expect(`${turnSentence(n, TODAY)} ${reviewDue(n, TODAY)}`).not.toMatch(/overdue|\blate\b/i);
 	});
 
-	it('leaves the due day to the bar when the item has one, never both', () => {
+	it('keeps the answer date beside the bar, once', () => {
 		const urgency = { day: 3, total: 6, left: 3, late: 0, state: 'on_time' as const };
 		expect(reviewDue(need({ urgency }), TODAY)).toBe('');
+		expect(answerDay('2026-12-07', TODAY)).toBe('Your answer by Mon 7 Dec, 18:00 IST');
+		expect(answerDay(null, TODAY)).toBe('');
 		expect(turnSentence({ ...plan, urgency }, TODAY)).toBe('Your turn: confirm the dates');
 		const rows = things(home([{ ...plan, urgency }, need({ key: 'r', urgency })]), [{ id: 'p1', name: 'Alpha' }]);
-		expect(rows.map((r) => r.detail)).toEqual(['Alpha', 'Alpha']);
+		expect(rows.map((r) => r.detail)).toEqual(['Alpha. Your answer by Thu 3 Dec, 18:00 IST', 'Alpha. Your answer by Fri 4 Dec, 18:00 IST']);
 		expect(rows[1].urgency).toEqual(urgency);
 	});
 

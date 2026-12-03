@@ -71,13 +71,17 @@ async function ask(page: Page, look = 'The logo size, and the last second'): Pro
 	return who;
 }
 
-test('ask_then_the_checker_comments_needs_work_and_new_files_keep_it_and_ask_again_is_offered', async ({ page, browser }) => {
+test('ask_then_the_checker_comments_needs_work_and_new_files_start_the_check_over', async ({ page, browser }) => {
 	await openRoom(page);
 	await expect(page.getByTestId('review-actions').getByText('Not checked yet')).toBeVisible();
 	// One main button: Send for QC, with Share beside it, quiet.
 	await expect(page.locator('[data-testid="review-actions"] .btn:not(.quiet):not(.icon)')).toHaveCount(1);
 	const who = await ask(page);
-	await expect(page.getByTestId('review-actions').getByText(`With ${first(who.name)} for QC`)).toBeVisible();
+	await expect(page.getByTestId('review-actions').getByText(new RegExp(`With ${first(who.name)} for QC since \d\d:\d\d`))).toBeVisible();
+	// The room read the version again by itself: Withdraw is there, the old main button is gone.
+	await expect(page.getByTestId('withdraw-qc')).toBeVisible();
+	await expect(page.getByTestId('ask-qc')).toHaveCount(0);
+	await expect(page.getByTestId('review-actions')).toContainText('You get a message when it is checked.');
 
 	const check = await windowOf(browser, fx.emails[who.name]);
 	await openRoom(check.page);
@@ -98,14 +102,15 @@ test('ask_then_the_checker_comments_needs_work_and_new_files_keep_it_and_ask_aga
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(page.getByTestId('review-actions').getByText(`Needs work, says ${first(who.name)}`)).toBeVisible();
-	// New files do not end a "needs work": Meera asks again from the same bar.
+	await expect(page.getByTestId('ask-qc')).toHaveCount(0);
+	// New files end a "needs work" too: the draft is not checked yet, and Meera asks again.
 	const more = await page.request.post('/api/test/media-fixture', {
 		data: { project_id: fx.project, version_id: draft, fixture: 'image', slot_name: 'Still 08' }
 	});
 	expect(more.ok()).toBeTruthy();
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(page.getByTestId('review-actions').getByText(`Needs work, says ${first(who.name)}`)).toBeVisible();
+	await expect(page.getByTestId('review-actions').getByText('Not checked yet')).toBeVisible();
 	await page.getByTestId('ask-qc').click();
 	await expect(page.getByRole('dialog', { name: 'Send for QC' })).toBeVisible();
 });
@@ -127,15 +132,22 @@ test('a_comment_typed_by_the_checker_is_kept_when_the_request_is_taken_back_and_
 	await openRoom(page);
 	// Somebody on the project keeps the room open when the request is taken back (a guest from outside
 	// loses it: the next test).
-	const who = await ask(page, undefined, true);
+	const who = await ask(page);
 	const check = await windowOf(browser, fx.emails[who.name]);
 	await openRoom(check.page);
 	await check.page.getByTestId('qc-text').fill('Half a sentence about the logo');
 	// The asker takes it back while the checker types.
 	await page.getByTestId('withdraw-qc').click();
 	await expect(page.getByTestId('review-actions').getByText('Not checked yet')).toBeVisible();
-	await expect(check.page.getByTestId('qc-ended')).toContainText('taken back', { timeout: 30_000 });
+	await expect(check.page.getByTestId('qc-ended')).toContainText('withdrawn', { timeout: 30_000 });
 	await expect(check.page.getByTestId('qc-text')).toHaveValue('Half a sentence about the logo');
+	// The words survive a reload, and the room's own bar is back beside them; without words the box goes.
+	await check.page.reload();
+	await check.page.locator('html[data-hydrated]').waitFor();
+	await expect(check.page.getByTestId('qc-text')).toHaveValue('Half a sentence about the logo');
+	await expect(check.page.getByTestId('review-actions')).toBeVisible();
+	await check.page.getByTestId('qc-text').fill('');
+	await expect(check.page.getByTestId('qc-bar')).toHaveCount(0);
 	await check.ctx.close();
 });
 

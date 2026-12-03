@@ -11,10 +11,12 @@
 	 */
 	import { urgencyCost, urgencyWords, type Urgency } from '$lib/urgency';
 
-	let { urgency, today, size = 'full', cost = true }: {
+	let { urgency, today, size = 'full', due = '', cost = true }: {
 		urgency: Urgency;
 		today: string;
 		size?: 'full' | 'mini';
+		/** "Your answer by Mon 7 Dec, 18:00 IST" (client pages). */
+		due?: string;
 		/** The cost sentence (full size, client pages only: it names the delivery). */
 		cost?: boolean;
 	} = $props();
@@ -35,6 +37,7 @@
 		{/if}
 	</span>
 	<span class="words" data-testid="day-bar-words">{words}</span>
+	{#if due}<span class="due" data-testid="day-bar-due">{due}</span>{/if}
 	{#if note}<span class="cost" data-testid="day-bar-cost">{note}</span>{/if}
 </span>
 
@@ -108,6 +111,7 @@
 	.late .words {
 		color: var(--danger);
 	}
+	.due,
 	.cost {
 		font: var(--t-label);
 		color: var(--text-2);

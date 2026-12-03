@@ -9,9 +9,11 @@
 -->
 <script lang="ts">
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { invalidate } from '$app/navigation';
 	import { istToday } from '$lib/format';
 	import { versionDueLine } from '$lib/project/review-summary';
 	import { urgencyWords, type Urgency } from '$lib/urgency';
+	import { answerDay } from '$lib/client/words';
 	import { contactMailto, firstName } from '$lib/project/contact';
 	import type { ClientContact } from '$lib/project/types';
 	import { api, sendJson } from '$lib/api/client';
@@ -31,14 +33,14 @@
 	import SendDialog from './SendDialog.svelte';
 	import QcDialog from './QcDialog.svelte';
 	import ShareDialog from './ShareDialog.svelte';
-	import { QC_MESSAGES } from './qc-rules';
+	import { QC_MESSAGES, WITHDRAWN } from './qc-rules';
 	import { endedWords, goingText, UNDO_MESSAGES } from './share-rules';
 	import { shareClock } from './share-clock.svelte';
 	import { isStudioPanel, type ListedComment, type ListedItem, type RoundPanel, type RoundPanelClient, type RoundPanelStudio } from './dialogs';
 	import { approveLabel, clientBar, count, notMadeText, startTicked, studioBar, type Bar, type BarButton, type Change, type StudioBarInput } from './room-rules';
 	import { isStudioComment, type Comment } from './types';
 
-	type StudioFacts = Omit<StudioBarInput, 'panel' | 'open' | 'unassigned' | 'disputed' | 'done' | 'mine' | 'mineDone' | 'currentNumber' | 'due' | 'person'>;
+	type StudioFacts = Omit<StudioBarInput, 'panel' | 'open' | 'unassigned' | 'disputed' | 'done' | 'mine' | 'mineDone' | 'currentNumber' | 'due' | 'dueOn' | 'person'>;
 
 	let {
 		projectId,
@@ -122,6 +124,9 @@
 	let qcOpen = $state(false);
 	let message = $state('');
 	let due = $state('');
+	let dueOn = $state('');
+	/** What became of a share that waited (not a refusal: said quietly). */
+	let ended = $state('');
 	/** The client's bar for this version (the progress page's item): its words replace the due line. */
 	let barWords = $state('');
 	let adder: AddFiles | undefined = $state();
@@ -140,6 +145,8 @@
 			if (!res.ok) return;
 			const body = (await res.json()) as { milestones?: Parameters<typeof versionDueLine>[0] };
 			due = versionDueLine(body.milestones ?? [], versionId, istToday());
+			const on = body.milestones?.find((m) => m.current_version === versionId && m.state === 'with_client')?.feedback_due_on ?? '';
+			dueOn = on >= istToday() ? on : '';
 		} catch {
 			// Extra information: the bar works without it.
 		}
@@ -151,10 +158,10 @@
 			void api(fetch, `/api/projects/${projectId}/progress`)
 				.then(async (r) => {
 					if (!r.ok) return;
-					const body = (await r.json()) as { contact?: ClientContact | null; needs_you?: { kind: string; version_id?: string | null; urgency?: Urgency | null }[] };
+					const body = (await r.json()) as { contact?: ClientContact | null; needs_you?: { kind: string; version_id?: string | null; due_on?: string | null; urgency?: Urgency | null }[] };
 					contact = body.contact ?? null;
 					const mine = body.needs_you?.find((n) => n.kind === 'review' && n.version_id === versionId && n.urgency);
-					if (mine?.urgency) barWords = urgencyWords(mine.urgency);
+					if (mine?.urgency) barWords = [urgencyWords(mine.urgency), answerDay(mine.due_on, istToday())].filter(Boolean).join('. ');
 				})
 				.catch(() => {});
 		}
@@ -196,7 +203,8 @@
 
 	async function changed() {
 		void loadDue();
-		await refresh();
+		// The studio's facts (QC, who may share, a share that waits) hang on the version itself.
+		await Promise.all([refresh(), studioFacts ? invalidate('app:versions').catch(() => {}) : null]);
 		onchanged?.();
 	}
 
@@ -245,7 +253,7 @@
 		const f = studioFacts.qcFacts;
 		return studioBar({
 			...studioFacts,
-			qcFacts: f && f.shared === 'waiting' && f.waitDue ? { ...f, waitText: goingText(f.waitDue, clock.now, studioFacts.company) } : f,
+			qcFacts: f && f.shared === 'waiting' && f.waitDue ? { ...f, waitText: goingText(f.waitDue, clock.now, studioFacts.company, !!f.waitMine) } : f,
 			panel: studio,
 			currentNumber: currentVersion?.client_number ?? null,
 			open: s.length,
@@ -255,7 +263,8 @@
 			mine: mine.length,
 			mineDone: mine.filter((c) => c.done).length,
 			person: person?.name ?? null,
-			due
+			due,
+			dueOn
 		});
 	});
 
@@ -322,11 +331,15 @@
 	const waitDue = $derived(studioFacts?.qcFacts?.shared === 'waiting' ? (studioFacts.qcFacts.waitDue ?? '') : '');
 	let wasWaiting = false;
 	let lastDue = '';
+	let lastMine = false;
 	$effect(() => {
 		const waiting = !!waitDue;
-		if (waiting) lastDue = waitDue;
-		const said = endedWords({ wasWaiting, waiting, shared: !!studioFacts?.shared, due: lastDue, now: clock.now });
-		if (said) message = said;
+		if (waiting) {
+			lastDue = waitDue;
+			lastMine = !!studioFacts?.qcFacts?.waitMine;
+		}
+		const said = endedWords({ wasWaiting, waiting, shared: !!studioFacts?.shared, due: lastDue, now: clock.now, mine: lastMine });
+		if (said) ended = said;
 		wasWaiting = waiting;
 	});
 	let statusLine: HTMLElement | undefined = $state();
@@ -349,8 +362,9 @@
 			done: 'Not shared. The client saw nothing.'
 		});
 		if (result.status === 'error') message = messageOf(result);
-		else wasWaiting = false;
 		await changed();
+		// The toast said it already.
+		if (result.status === 'ok') ended = '';
 		void focusStatus();
 	}
 
@@ -360,7 +374,7 @@
 		const result = await mutator.run(() => sendJson(fetch, 'POST', `${url}/qc/${encodeURIComponent(q.id)}/withdraw`), {
 			invalidate: false,
 			messages: QC_MESSAGES,
-			done: 'Taken back from the check'
+			done: WITHDRAWN
 		});
 		if (result.status === 'error') message = messageOf(result);
 		await changed();
@@ -369,6 +383,7 @@
 
 	function run(key: BarButton['key']) {
 		message = '';
+		ended = '';
 		switch (key) {
 			case 'send':
 				return void openSend();
@@ -439,6 +454,7 @@
 		<AddFiles bind:this={adder} bare project={projectId} fromVersionId={versionId} {milestoneName} fixes={studioFacts.shared ? fixes : undefined} onadded={() => void changed()} />
 	</div>
 {/if}
+{#if ended}<p class="message ended" role="status" data-testid="share-ended">{ended}</p>{/if}
 {#if message}<div class="message"><FormMessage {message} /></div>{/if}
 {#if bar}
 	<ActionBar label="Review" {note} main={action(bar.main)} second={action(bar.second)} {menu} testid="review-actions" />
@@ -520,6 +536,10 @@
 <style>
 	.message {
 		padding: 0 var(--space-4);
+	}
+	.ended {
+		margin: 0 0 var(--space-2);
+		color: var(--text-strong);
 	}
 	.give {
 		display: grid;

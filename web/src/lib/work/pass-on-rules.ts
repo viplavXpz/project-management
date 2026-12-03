@@ -46,6 +46,7 @@ export function detailOf(c: Colleague, today: string): string {
 					: `free from ${formatDayWithWeekday(c.free_from)}`
 		);
 	} else parts.push(`busy ${c.busy_days} of 5 days`);
+	if (c.checked_last) parts.push('checked the last one');
 	return parts.join(', ');
 }
 
@@ -71,6 +72,11 @@ export function groupPeople(
 	};
 }
 
+/** Under an empty picker: nobody to choose at all (in the dialog's words), or the search found nobody. */
+export function emptyWords(all: number, nobody: string): string {
+	return all > 0 ? 'No one matches.' : nobody || 'There is nobody to choose right now.';
+}
+
 export function firstWord(name: string): string {
 	return name.trim().split(/\s+/)[0] ?? name;
 }
@@ -88,7 +94,7 @@ export function handedOverLine(h: HandedOver): string {
 
 /** What the toast says after a hand-over. */
 export function passedOnLine(count: number, toName: string): string {
-	return `${count === 1 ? '1 comment' : `${count} comments`} passed on to ${firstWord(toName)}`;
+	return `${count === 1 ? '1 comment' : `${count} comments`} passed on to ${toName}`;
 }
 
 /** The server's refusals, in words. */

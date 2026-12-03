@@ -12,6 +12,7 @@
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import ActionBar from '$lib/ui/ActionBar.svelte';
 	import { onDestroy } from 'svelte';
+	import { keepDraft, readDraft } from './draft-store';
 	import { forgetQcSoon, watchQc } from './qc-watch';
 	import type { QcWatch } from './qc-rules';
 	import { endedNote, NEEDS_COMMENT, QC_MESSAGES, type QcView } from './qc-rules';
@@ -40,7 +41,11 @@
 	} = $props();
 
 	const mutator = useMutator();
-	let text = $state('');
+	// Kept in the tab like the composer's text: a reload or a sign-in does not cost it.
+	// svelte-ignore state_referenced_locally
+	const key = `qc:${versionId}`;
+	// svelte-ignore state_referenced_locally
+	let text = $state(readDraft(userId, key));
 	let message = $state('');
 	let box: HTMLTextAreaElement | undefined = $state();
 	const open = $derived(qc.state === 'asked' && qc.checker_is_me);
@@ -50,6 +55,7 @@
 	let watch: QcWatch | null = null;
 	$effect(() => {
 		holding = text.trim() !== '';
+		keepDraft(userId, key, text);
 		watch = { version: versionId, text, user: userId };
 		watchQc(watch);
 	});
@@ -126,11 +132,10 @@
 </script>
 
 <section class="qc" aria-label="Check this draft" data-testid="qc-bar">
-	<p class="only">Only the studio sees this</p>
 	{#if qc.look_at}<p class="look" data-testid="qc-look">Look at: {qc.look_at}</p>{/if}
 	{#if ended}<p class="ended" role="status" data-testid="qc-ended">{ended}</p>{/if}
 	{#if open || text.trim()}
-		<label for="qc-text-{qc.id}">Add a comment. Only the studio sees it.</label>
+		<label for="qc-text-{qc.id}">Add a comment. Only the studio sees this.</label>
 		<textarea id="qc-text-{qc.id}" class="input" rows="2" bind:value={text} bind:this={box} data-testid="qc-text"></textarea>
 		<div class="add">
 			<button type="button" class="btn quiet" aria-disabled={sending ? 'true' : undefined} onclick={() => void add()} data-testid="qc-add">Add comment</button>
@@ -164,10 +169,6 @@
 	.add {
 		display: flex;
 		justify-content: flex-start;
-	}
-	.only {
-		color: var(--text-strong);
-		font-weight: 600;
 	}
 	.look {
 		color: var(--text-strong);

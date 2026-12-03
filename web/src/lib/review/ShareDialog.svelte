@@ -66,7 +66,8 @@
 			checker: qc?.checker ?? null,
 			passed,
 			holdSeconds: check?.hold_seconds ?? 0,
-			dueOn: check?.feedback_due_on ?? ''
+			dueOn: check?.feedback_due_on ?? '',
+			nextNumber: check?.next_client_number ?? null
 		})
 	);
 	const wantsReason = $derived(needsReason({ required, passed, holdsShare }));
@@ -104,7 +105,7 @@
 	/** The client gets it when the wait is over (no wait in the browser tests). */
 	function goesOut(due = ''): string {
 		const now = Date.now() + offset;
-		return Date.parse(due) > now ? goingText(due, now, company) : `${company} has it now. ${told}`;
+		return Date.parse(due) > now ? goingText(due, now, company, true) : `${company} has it now. ${told}`;
 	}
 
 	async function share(discard = false): Promise<void> {
@@ -147,9 +148,9 @@
 	}
 </script>
 
-<Dialog bind:open title="Share {milestoneName} with {company}?" size="md" dismissible={!mutator.busy} class="share-dialog">
-	<p data-testid="share-what">{lines.what}</p>
+<Dialog bind:open title="Share with client" size="md" dismissible={!mutator.busy} class="share-dialog">
 	{#if check}
+		<p data-testid="share-what">{lines.what}</p>
 		{#if lines.deadline}<p data-testid="share-deadline">{lines.deadline}</p>{/if}
 		<p class="where" data-testid="share-wait">{lines.wait}</p>
 	{/if}
@@ -189,7 +190,7 @@
 	{/if}
 	<FormMessage {message} />
 	<div class="ui-dialog__actions">
-		<button type="button" class="btn quiet" onclick={() => (open = false)}>Not yet</button>
+		<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
 		<button type="button" class="btn" aria-disabled={!check || mutator.busy ? 'true' : undefined} onclick={() => share()} data-testid="share-confirm">
 			{mutator.busy ? 'Sharing' : wantsReason ? 'Share without QC' : qc?.state === 'needs_work' ? 'Share anyway' : 'Share with client'}
 		</button>

@@ -41,6 +41,7 @@
 		projectWatermark,
 		company,
 		sharing = null,
+		me = '',
 		readOnly = false
 	}: {
 		projectId: string;
@@ -53,6 +54,8 @@
 		projectWatermark: boolean | null;
 		company: string;
 		sharing?: { qcRequired: boolean; shareBy: 'artist' | 'lead' } | null;
+		/** The caller's name. */
+		me?: string;
 		/** A preview-as session: viewing only (P-15). */
 		readOnly?: boolean;
 	} = $props();
@@ -129,7 +132,7 @@
 				<h2 id="ms-{m.id}">{m.name}</h2>
 				{#if mKind === 'internal'}<p class="meta">Internal, never shown to the client</p>{/if}
 			</div>
-			{#if canCreate && mKind !== 'delivery'}
+			{#if canCreate && mKind !== 'delivery' && !g.versions.some((v) => v.share_pending)}
 				<AddFiles
 					bind:this={adders[m.id]}
 					project={projectId}
@@ -212,6 +215,8 @@
 				{projectWatermark}
 				{company}
 				{sharing}
+				{me}
+				holdsShare={caps.has('version.share') && !readOnly}
 				onreplace={(item) => replaceItem(openGroup, item)}
 			/>
 		</article>

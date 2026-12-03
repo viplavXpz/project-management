@@ -43,8 +43,8 @@ for (const [name, size] of [['phone', { width: 390, height: 844 }], ['desktop', 
 			const words = page.getByTestId('turn-card').getByTestId('day-bar-words');
 			expect(await words.count()).toBeGreaterThan(0);
 			for (const w of await words.allTextContents()) expect(w).toMatch(WORDS);
-			// The old line is replaced, never shown with the new one.
-			await expect(page.getByTestId('turn-card')).not.toContainText('Your answer by');
+			// The answer's date stays beside each bar.
+			await expect(page.getByTestId('turn-card').getByTestId('day-bar-due').first()).toHaveText(/^Your answer (by|was due) \w{3} \d{1,2} \w{3}, 18:00 IST$/);
 			await clean(page);
 		});
 

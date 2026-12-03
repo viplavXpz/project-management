@@ -113,6 +113,7 @@
 				shareBy: (data.project as { share_by?: string }).share_by === 'lead' ? 'lead' : 'artist'
 			}}
 			readOnly={data.previewing}
+			me={data.me.display_name}
 		/>
 	{:else}
 		<div class="client">

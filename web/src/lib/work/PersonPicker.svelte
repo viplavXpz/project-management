@@ -5,7 +5,7 @@
 	choice of a second pair of eyes can use the same list with its own words (`for=qc`).
 -->
 <script lang="ts">
-	import { groupPeople, showSearch, type PickPerson } from './pass-on-rules';
+	import { emptyWords, groupPeople, showSearch, type PickPerson } from './pass-on-rules';
 
 	let {
 		people,
@@ -13,7 +13,7 @@
 		firstLabel = 'Suggested',
 		restLabel = 'Everyone else',
 		searchLabel = 'Search people',
-		emptyText = 'No one matches.',
+		emptyText = '',
 		id
 	}: {
 		people: PickPerson[];
@@ -22,6 +22,7 @@
 		firstLabel?: string;
 		restLabel?: string;
 		searchLabel?: string;
+		/** Said when there is nobody to choose at all. */
 		emptyText?: string;
 		/** Prefix for the ids of its own parts. */
 		id: string;
@@ -39,7 +40,7 @@
 	{/if}
 	{@render section('first', firstLabel, groups.first)}
 	{@render section('rest', restLabel, groups.rest)}
-	{#if none}<p class="empty" role="status">{emptyText}</p>{/if}
+	{#if none}<p class="empty" role="status">{emptyWords(people.length, emptyText)}</p>{/if}
 </div>
 
 {#snippet section(key: string, label: string, list: PickPerson[])}

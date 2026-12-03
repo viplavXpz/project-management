@@ -247,6 +247,10 @@ describe('studio bar by state', () => {
 		const blocked = s({ shared: false, shareBlocked: '2 files are still being prepared', qcFacts: f() });
 		expect(blocked.main?.key).toBe('ask');
 		expect([blocked.second, ...blocked.menu].some((b) => b?.key === 'share')).toBe(false);
+		// The internal milestone and may_ask_qc reach the buttons.
+		const step = s({ shared: false, qcFacts: f({ internal: true, mayShare: true }) });
+		expect([step.main, step.second, ...step.menu].some((b) => b?.key === 'share')).toBe(false);
+		expect(s({ shared: false, qcFacts: f({ mayAsk: false }) }).main?.key).toBe('share');
 	});
 	it('a share that waits: its countdown, Undo sharing only, no main button', () => {
 		const f = { qc: null, required: false, shareBy: 'artist' as const, role: 'artist' as const, shared: 'waiting' as const, waitText: 'The message to the client goes out in 5 minutes.' };
@@ -254,7 +258,9 @@ describe('studio bar by state', () => {
 		expect(wait.main).toBeUndefined();
 		expect(wait.second).toMatchObject({ key: 'undo', label: 'Undo sharing' });
 		expect(wait.note.at(-1)).toBe('The message to the client goes out in 5 minutes.');
-		expect(s({ shared: false, qcFacts: { ...f, mayUndo: false } }).second?.key).not.toBe('undo');
+		// No files are added while it waits.
+		expect(wait.menu).toEqual([]);
+		expect(s({ shared: false, qcFacts: { ...f, mayUndo: false } })).toMatchObject({ second: undefined, menu: [] });
 	});
 	it('follows the version', () => {
 		expect(s({ shared: false, fixed: { made: 7, total: 8 } })).toMatchObject({
@@ -263,6 +269,11 @@ describe('studio bar by state', () => {
 		});
 		expect(s()).toMatchObject({ note: ['With Kestrel since Tue 1 Dec', 'Feedback due Fri 4 Dec'], second: { label: 'Client said…' } });
 		expect(s().main).toBeUndefined();
+		// After sharing: until when the client answers, and who can take it back.
+		expect(s({ dueOn: '2026-12-14' }).note).toEqual([
+			'With Kestrel since Tue 1 Dec',
+			'Kestrel answers by Mon 14 Dec, 18:00 IST. From here only the Lead can take it back.'
+		]);
 		expect(s({ open: 8, unassigned: 8 }).main?.label).toBe('Give all to Meera');
 		expect(s({ open: 12, unassigned: 12 }).main?.key).toBe('choose');
 		expect(s({ open: 8, done: 8 }).main?.label).toBe('New version');

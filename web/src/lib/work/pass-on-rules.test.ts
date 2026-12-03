@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	detailOf,
+	emptyWords,
 	groupPeople,
 	handedOverLine,
 	passedOnLine,
@@ -28,6 +29,14 @@ describe('words under a name', () => {
 		expect(detailOf(c({ busy_days: 1, free_from: '2026-12-04' }), today)).toBe('free from tomorrow');
 		expect(detailOf(c({ suggested: false, busy_days: 3, free_from: null }), today)).toBe('busy 3 of 5 days');
 		expect(detailOf(c({ suggested: false, busy_days: 5, free_from: null }), today)).toBe('busy 5 of 5 days');
+	});
+	it('says who checked the last one', () => {
+		expect(detailOf(c({ checked_last: true }), today)).toBe('free this week, checked the last one');
+	});
+	it('an empty list says so in its own words, a search without a hit in another', () => {
+		expect(emptyWords(0, '')).toBe('There is nobody to choose right now.');
+		expect(emptyWords(0, 'Nobody can check it.')).toBe('Nobody can check it.');
+		expect(emptyWords(4, 'Nobody can check it.')).toBe('No one matches.');
 	});
 	it('puts freelancer and on this project in front', () => {
 		expect(
@@ -69,7 +78,7 @@ describe('lines', () => {
 		expect(handedOverLine({ from_name: 'Arjun Mehta', reason: null })).toBe('From Arjun');
 	});
 	it('says what was passed on', () => {
-		expect(passedOnLine(1, 'Meera Nair')).toBe('1 comment passed on to Meera');
-		expect(passedOnLine(3, 'Meera Nair')).toBe('3 comments passed on to Meera');
+		expect(passedOnLine(1, 'Meera Nair')).toBe('1 comment passed on to Meera Nair');
+		expect(passedOnLine(3, 'Meera Nair')).toBe('3 comments passed on to Meera Nair');
 	});
 });
