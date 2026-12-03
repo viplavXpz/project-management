@@ -128,3 +128,34 @@ test('a_comment_typed_by_the_checker_is_kept_when_the_request_is_taken_back_and_
 	await expect(check.page.getByTestId('qc-text')).toHaveValue('Half a sentence about the logo');
 	await check.ctx.close();
 });
+
+test('a_full_time_artist_from_outside_the_project_opens_the_room_from_my_work_comments_and_answers', async ({ page, browser }) => {
+	await openRoom(page);
+	const list = (await (await page.request.get(`/api/projects/${fx.project}/colleagues?for=qc&version=${draft}`)).json()) as (Colleague & {
+		on_project: boolean;
+		freelancer: boolean;
+	})[];
+	const guest = list.find((c) => !c.on_project && !c.freelancer);
+	expect(guest, 'a full-time artist outside the project is in the list').toBeTruthy();
+	await page.getByTestId('ask-qc').click();
+	const dialog = page.getByRole('dialog', { name: 'Send for QC' });
+	await dialog.locator(`[data-person="${guest!.user_id}"]`).click();
+	await dialog.getByTestId('qc-submit').click();
+	await expect(page.getByText(`Sent to ${guest!.name}`)).toBeVisible();
+
+	const check = await windowOf(browser, fx.emails[guest!.name]);
+	await check.page.goto('/my-work');
+	await check.page.locator('html[data-hydrated]').waitFor();
+	await check.page.getByTestId('check-open').click();
+	await expect(check.page).toHaveURL(new RegExp(`/projects/${fx.project}/versions/${draft}`));
+	await expect(check.page.getByText('Only the studio sees this')).toBeVisible();
+	// Comment, then answer: the access ends with the answer, so the page goes back to My work.
+	await check.page.getByTestId('qc-text').fill('The edge of the logo is soft');
+	await check.page.getByTestId('qc-add').click();
+	await expect(check.page.getByTestId('qc-text')).toHaveValue('');
+	await check.page.getByTestId('qc-needs').click();
+	await expect(check.page).toHaveURL(/\/my-work/);
+	await expect(check.page.getByTestId('work-check')).toHaveCount(0);
+	expect((await check.page.request.get(`/api/projects/${fx.project}`)).status()).toBe(404);
+	await check.ctx.close();
+});

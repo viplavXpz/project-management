@@ -14,7 +14,7 @@
 -->
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
-	import { goto, invalidate } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { flagSentences } from '$lib/admin/errors';
 	import { api, sendJson } from '$lib/api/client';
@@ -1218,11 +1218,8 @@
 						hasComment={qcWrote}
 						bind:holding={qcHolding}
 						onsave={qcSave}
-						onanswered={() => {
-							void store.refresh();
-							void actions?.refresh();
-							void invalidate('app:versions');
-						}}
+						// A checker from outside the project loses the room with the answer, so nothing here reloads: back to My work.
+						onanswered={() => void goto('/my-work')}
 					/>
 				{/key}
 			{/if}
