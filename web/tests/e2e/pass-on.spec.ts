@@ -213,7 +213,7 @@ test('the_lead_hears_it_quietly_and_has_nothing_under_needs_you', async ({ page,
 	await lead.page.locator('html[data-hydrated]').waitFor();
 	await expect(async () => {
 		await lead.page.reload();
-		await expect(lead.page.getByText(new RegExp(`Meera passed 1 comment on Hero review to ${who.name}`))).toBeVisible();
+		await expect(lead.page.getByText(new RegExp(`1 comment on .+ went to ${who.name}`))).toBeVisible();
 	}).toPass({ timeout: 30_000 });
 	await expect(lead.page.getByText('Booked on Halden until Friday')).toBeVisible();
 	await lead.ctx.close();

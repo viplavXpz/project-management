@@ -491,6 +491,11 @@ pub async fn deliver_once(
                 decided.push((send, None, Outcome::Failed("lease_lost".into())));
                 continue;
             }
+            // An erasure took its text while another notifier had it (`app.notify_forget_core`).
+            if send.payload.is_null() {
+                decided.push((send, None, Outcome::Cancelled("privacy")));
+                continue;
+            }
             match still_true(&mut conn, &send, now, (email_live, whatsapp_live)).await? {
                 Relevance::Cancelled(reason) => {
                     decided.push((send, None, Outcome::Cancelled(reason)));
@@ -710,6 +715,21 @@ async fn finish(
     report: &mut DeliverReport,
 ) -> Result<(), sqlx::Error> {
     let mut tx = db.begin().await?;
+    // Erased meanwhile: what this process still holds is not written back, tried again or sent by
+    // email instead. What went out went out.
+    let erased: Option<bool> = sqlx::query_scalar(
+        "select payload is null from app.notify_sends \
+         where id = $1 and status = 'sending' and lease_token = $2 for update",
+    )
+    .bind(send.id)
+    .bind(send.lease_token)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let outcome = match outcome {
+        Outcome::Sent(id) => Outcome::Sent(id),
+        _ if erased == Some(true) => Outcome::Cancelled("privacy"),
+        other => other,
+    };
     // (status, provider id, retry at, error, cancel reason, skip reason)
     type Columns<'a> = (
         &'a str,
@@ -774,7 +794,7 @@ async fn finish(
     // QA-4: what is no longer true leaves the bell too (as S1-R13 at fan-out), unless another
     // message of that notice is going or went.
     if let (Outcome::Cancelled(reason), Some(notice)) = (&outcome, send.notice_id)
-        && !matches!(*reason, "muted" | "recipient_gone")
+        && !matches!(*reason, "muted" | "recipient_gone" | "privacy")
     {
         sqlx::query(
             "delete from app.notifications n where n.id = $1 and not exists ( \

@@ -538,15 +538,8 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
             "comments.handed_over" => vec![E::AssignedToYou, E::HandedOver],
             "qc.requested" => vec![E::QcRequested],
             "qc.answered" => vec![E::QcAnswered],
-            "qc.reset" => vec![E::QcEnded],
-            // Taken back by a person: nobody is told.
-            "qc.withdrawn" => {
-                if data.get("reason").and_then(Value::as_str) == Some("checker_left") {
-                    vec![E::QcEnded]
-                } else {
-                    vec![]
-                }
-            }
+            // The checker, when they had been told; who asked, when the checker left.
+            "qc.reset" | "qc.withdrawn" => vec![E::QcEnded],
             "milestone.assigned" => {
                 let to = data.get("to");
                 let from = data.get("from");
@@ -881,7 +874,7 @@ mod tests {
         assert_eq!(audit("qc.requested", json!({})), vec![E::QcRequested]);
         assert_eq!(audit("qc.answered", json!({})), vec![E::QcAnswered]);
         assert_eq!(audit("qc.reset", json!({})), vec![E::QcEnded]);
-        assert_eq!(audit("qc.withdrawn", json!({})), vec![]);
+        assert_eq!(audit("qc.withdrawn", json!({})), vec![E::QcEnded]);
         assert_eq!(
             audit("qc.withdrawn", json!({"reason": "checker_left"})),
             vec![E::QcEnded]

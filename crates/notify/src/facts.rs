@@ -654,10 +654,18 @@ pub async fn load(
             let Some((first, number, milestone)) = mine.first() else {
                 return Ok(None);
             };
-            let by: String = sqlx::query_scalar("select display_name from app.users where id = $1")
-                .bind(by.as_uuid())
-                .fetch_one(&mut *conn)
-                .await?;
+            let names = match project {
+                Some(p) => recipients::see_names(conn, &[UserId(to)], p, row.at).await?,
+                None => false,
+            };
+            let by: String = if names {
+                sqlx::query_scalar("select display_name from app.users where id = $1")
+                    .bind(by.as_uuid())
+                    .fetch_one(&mut *conn)
+                    .await?
+            } else {
+                "Studio".into()
+            };
             let note = passed_on(&by, str_at(&row.data, &["reason"]).as_deref());
             Some(Loaded {
                 batch_items: mine
@@ -800,8 +808,8 @@ pub async fn load(
                 "/my-work".into(),
             ))
         }
-        // Comments passed on: one line for who gives out work, unless it was undone. The new holder
-        // hears through `comment.assigned`.
+        // Comments passed on: one line for who gives out work, unless it was undone, or brought the
+        // work back to who passed it on. The new holder hears by `AssignedToYou` of the same row.
         EventKey::HandedOver => {
             let (Some(p), Some(label)) = (project, label) else {
                 return Ok(None);
@@ -810,6 +818,9 @@ pub async fn load(
             else {
                 return Ok(None);
             };
+            if by == UserId(to) {
+                return Ok(None);
+            }
             let stand = crate::outbox::standing_comments(conn, row).await?;
             let Some(first) = stand.first().copied() else {
                 return Ok(None);
@@ -824,7 +835,7 @@ pub async fn load(
             .bind(to)
             .fetch_optional(&mut *conn)
             .await?;
-            let Some((milestone, version, by, to_name)) = names else {
+            let Some((milestone, version, mut by, mut to_name)) = names else {
                 return Ok(None);
             };
             let mut exclude = exclude.clone();
@@ -840,6 +851,12 @@ pub async fn load(
                     .filter_map(|v| v.as_str().and_then(|s| Uuid::parse_str(s).ok()))
                     .map(UserId),
             );
+            let leads = [Who::StudioHolders(Cap::CommentAssign)];
+            let told =
+                recipients::resolve(conn, row.studio, project, &leads, &exclude, row.at).await?;
+            if !recipients::see_names(conn, &told, p, row.at).await? {
+                (by, to_name) = ("Studio".into(), "a colleague".into());
+            }
             Some(Loaded {
                 exclude,
                 ..base(
@@ -851,7 +868,7 @@ pub async fn load(
                         to: to_name,
                         reason: str_at(&row.data, &["reason"]),
                     },
-                    vec![Who::StudioHolders(Cap::CommentAssign)],
+                    leads.to_vec(),
                     links::version_page(p, version),
                 )
             })
@@ -948,9 +965,17 @@ pub async fn load(
             let (Some(p), Some(label), Some(request)) = (project, label, row.subject_id) else {
                 return Ok(None);
             };
-            let Some(q) = qc_info(conn, request).await? else {
+            let Some(mut q) = qc_info(conn, request).await? else {
                 return Ok(None);
             };
+            for (reads, other) in [
+                (q.checker.0, &mut q.asked_by.1),
+                (q.asked_by.0, &mut q.checker.1),
+            ] {
+                if !recipients::see_names(conn, &[reads], p, row.at).await? {
+                    *other = "Studio".into();
+                }
+            }
             let page = links::version_page(p, q.version);
             match event {
                 // Taken back, or the files changed, within the 30 seconds: nothing was asked.
@@ -974,21 +999,26 @@ pub async fn load(
                     vec![Who::User(q.asked_by.0)],
                     page,
                 )),
-                EventKey::QcEnded if row.action == "qc.withdrawn" => Some(Loaded {
-                    // Also when who asked is the one who took the checker off the project.
-                    exclude: vec![],
-                    ..base(
-                        EventFacts::QcEnded {
-                            project: label,
-                            draft: q.draft,
-                            why: QcEnd::CheckerLeft {
-                                checker: q.checker.1,
+                EventKey::QcEnded
+                    if str_at(&row.data, &["reason"]).as_deref() == Some("checker_left") =>
+                {
+                    Some(Loaded {
+                        // Also when who asked is the one who took the checker off the project.
+                        exclude: vec![],
+                        ..base(
+                            EventFacts::QcEnded {
+                                project: label,
+                                draft: q.draft,
+                                why: QcEnd::CheckerLeft {
+                                    checker: q.checker.1,
+                                },
                             },
-                        },
-                        vec![Who::User(q.asked_by.0)],
-                        page,
-                    )
-                }),
+                            vec![Who::User(q.asked_by.0)],
+                            page,
+                        )
+                    })
+                }
+                // The files changed, the version went out, or a person took the request back.
                 EventKey::QcEnded => {
                     let passed =
                         str_at(&row.data, &["before", "state"]).as_deref() == Some("passed");
@@ -1003,8 +1033,8 @@ pub async fn load(
                     };
                     Some(Loaded {
                         // A guest's access ended with the request: the notice is theirs, not the
-                        // project's.
-                        project: None,
+                        // project's. After a pass it is for who is still there.
+                        project: project.filter(|_| passed),
                         ..base(
                             EventFacts::QcEnded {
                                 project: label,

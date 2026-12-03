@@ -263,11 +263,11 @@ async fn passed_on_is_said_to_the_new_holder_and_quietly_to_the_lead(pool: PgPoo
         let n = notices_of(&all, user);
         assert_eq!(n.len(), 1);
         assert_eq!(n[0].2, "handed_over");
+        assert_eq!(n[0].3, "2 comments on Kestrel film went to Mia Moss");
         assert_eq!(
-            n[0].3,
-            "Kestrel film: Arjun Artist passed 2 comments on Lighting to Mia Moss"
+            n[0].4,
+            "Lighting. Arjun Artist passed them on: “Out on Friday”"
         );
-        assert_eq!(n[0].4, "“Out on Friday”");
     }
     // The app alone for a Lead; nobody at the client hears anything.
     assert!(s.iter().all(|x| x.user == mia), "{s:?}");
@@ -305,10 +305,7 @@ async fn a_hand_over_undone_in_part_says_the_rest(pool: PgPool) {
     assert_eq!(hers[0].3, "Kestrel film: change #2 on Lighting is yours");
     let lead = notices_of(&all, w.lead);
     assert_eq!(lead.len(), 1, "{lead:?}");
-    assert_eq!(
-        lead[0].3,
-        "Kestrel film: Arjun Artist passed 1 comment on Lighting to Mia Moss"
-    );
+    assert_eq!(lead[0].3, "1 comment on Kestrel film went to Mia Moss");
     assert!(notices_of(&all, w.artist).is_empty());
 }
 
@@ -328,4 +325,120 @@ async fn an_undone_hand_over_tells_nobody(pool: PgPool) {
     fanout(&w, at(120)).await;
     assert!(notices(&w).await.is_empty(), "{:?}", notices(&w).await);
     assert!(sends(&w).await.is_empty());
+}
+
+/// Work that came back to who passed it on, later than an Undo tells nobody: a Lead is not told
+/// that somebody passed something on to themself.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn taken_back_is_no_news_for_the_lead(pool: PgPool) {
+    let w = world(pool).await;
+    let mia = colleague(&w, "Mia Moss", "mia@xperie.nz").await;
+    let round = w.s.round(w.version, 1, w.riya, false, None).await.unwrap();
+    let cs = [sent_comment(&w, round, 1).await];
+    pass_on(&w, w.artist, &cs, (mia, w.artist), t0()).await;
+    fanout(&w, mins(1)).await;
+    assert!(notices(&w).await.is_empty(), "{:?}", notices(&w).await);
+}
+
+/// Who may not see names on the screens reads none in a message either.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn names_only_for_who_may_see_them(pool: PgPool) {
+    let w = world(pool).await;
+    let mia = colleague(&w, "Mia Moss", "mia@xperie.nz").await;
+    sqlx::query("delete from app.role_capabilities where cap_key = 'people.view_artist_names'")
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    let round = w.s.round(w.version, 1, w.riya, false, None).await.unwrap();
+    let cs = [sent_comment(&w, round, 1).await];
+    pass_on(&w, w.artist, &cs, (w.artist, mia), t0()).await;
+    fanout(&w, mins(1)).await;
+    let all = notices(&w).await;
+    let hers = notices_of(&all, mia);
+    assert_eq!(hers[0].4, "Studio passed this on to you: “Out on Friday”");
+    let lead = notices_of(&all, w.lead);
+    assert_eq!(lead[0].3, "1 comment on Kestrel film went to a colleague");
+    assert_eq!(lead[0].4, "Lighting. Studio passed it on: “Out on Friday”");
+}
+
+/// Somebody is erased while a message with a reason about them is with the provider, and the
+/// provider fails: nothing of it is tried again.
+struct ErasesFirst {
+    admin: PgPool,
+    user: UserId,
+}
+
+#[async_trait::async_trait]
+impl providers::EmailSender for ErasesFirst {
+    async fn send(
+        &self,
+        _: providers::EmailMessage,
+    ) -> providers::Result<providers::ProviderMessageId> {
+        sqlx::query("select app.notify_forget_core($1, $2)")
+            .bind(self.user.as_uuid())
+            .bind(t0())
+            .execute(&self.admin)
+            .await
+            .unwrap();
+        Err(providers::ProviderError::Unavailable("down".into()))
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_erasure_during_the_sending_is_not_undone_by_a_retry(pool: PgPool) {
+    let w = world(pool).await;
+    let mia = colleague(&w, "Mia Moss", "mia@xperie.nz").await;
+    let round = w.s.round(w.version, 1, w.riya, false, None).await.unwrap();
+    let cs = [sent_comment(&w, round, 1).await];
+    let copies = async || -> i64 {
+        sqlx::query_scalar(
+            "select count(*) from app.notify_sends \
+             where coalesce(payload::text, '') || batch_items::text like '%Out on Friday%'",
+        )
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap()
+    };
+    pass_on(&w, w.artist, &cs, (w.artist, mia), t0()).await;
+    fanout(&w, mins(1)).await;
+    assert!(copies().await > 0);
+    let mut senders = w.senders.clone();
+    senders.email = std::sync::Arc::new(ErasesFirst {
+        admin: w.db.admin.clone(),
+        user: w.artist,
+    });
+    notify::deliver::deliver_once(&w.notifier, &senders, &w.cfg, mins(10), 20)
+        .await
+        .unwrap();
+    assert_eq!(copies().await, 0);
+    let (status, why): (String, Option<String>) = sqlx::query_as(
+        "select status, cancel_reason from app.notify_sends where channel = 'email'",
+    )
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        (status.as_str(), why.as_deref()),
+        ("cancelled", Some("privacy"))
+    );
+    // The notice says that something was removed; it is not taken away.
+    assert_eq!(notices_of(&notices(&w).await, mia).len(), 1);
+
+    // The notifier died while it was sending: the next one does not send it either.
+    let cs = [sent_comment(&w, round, 2).await];
+    pass_on(&w, w.lead, &cs, (w.artist, mia), mins(20)).await;
+    fanout(&w, mins(21)).await;
+    let claimed = notify::deliver::claim_sends(&w.notifier, mins(30), 20)
+        .await
+        .unwrap();
+    assert_eq!(claimed.len(), 1);
+    sqlx::query("select app.notify_forget_core($1, $2)")
+        .bind(w.lead.as_uuid())
+        .bind(t0())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(copies().await, 0);
+    deliver(&w, mins(120)).await;
+    assert!(w.email.sent().is_empty());
 }

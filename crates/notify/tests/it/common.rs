@@ -51,6 +51,7 @@ const ARTIST: &[Cap] = &[
     Cap::ProjectView,
     Cap::VersionViewInternal,
     Cap::CommentCreate,
+    Cap::PeopleViewArtistNames,
 ];
 
 pub struct World {

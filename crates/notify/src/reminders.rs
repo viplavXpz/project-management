@@ -72,6 +72,22 @@ async fn agreed_deliveries(
     Ok(rows.into_iter().collect())
 }
 
+/// The first name of each project's contact the client may see (the Reply-To person).
+async fn contact_names(
+    conn: &mut PgConnection,
+    projects: &[Uuid],
+) -> Result<HashMap<Uuid, String>, sqlx::Error> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "select p.id, u.display_name from unnest($1::uuid[]) as p (id) \
+         cross join lateral app.notify_project_contact(p.id) c \
+         join app.users u on u.id = c.user_id",
+    )
+    .bind(projects)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().map(|(p, n)| (p, first_name(&n))).collect())
+}
+
 /// The outbox `data` of one reminder (what the wording needs, nothing studio-only).
 fn row_data(
     w: &Waiting,
@@ -162,8 +178,10 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
         }
         let missed = missed_days(&mut conn, studio, today, &cal).await?;
         let deliveries = agreed_deliveries(&mut conn, studio).await?;
-        let mut contacts: HashMap<Uuid, Option<String>> = HashMap::new();
-        for w in client_waiting(&mut conn, studio, &cal, now).await? {
+        let waiting = client_waiting(&mut conn, studio, &cal, now).await?;
+        let projects: Vec<Uuid> = waiting.iter().map(|w| w.project.as_uuid()).collect();
+        let contacts = contact_names(&mut conn, &projects).await?;
+        for w in waiting {
             // Nobody at the client can sign in to the project: nobody to remind.
             if w.to.is_empty() {
                 continue;
@@ -174,27 +192,6 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
                 .find_map(|day| step_for(day, w.due, w.since, &cal))
             else {
                 continue;
-            };
-            let contact = match contacts.get(&w.project.as_uuid()) {
-                Some(c) => c.clone(),
-                None => {
-                    // The contact the client may see (the Reply-To person): the first name only.
-                    let who = db::notify_side::project_contact(&mut conn, w.project).await?;
-                    let c = match who {
-                        Some((user, _)) => {
-                            let name: Option<String> = sqlx::query_scalar(
-                                "select display_name from app.users where id = $1",
-                            )
-                            .bind(user.as_uuid())
-                            .fetch_optional(&mut *conn)
-                            .await?;
-                            name.map(|n| first_name(&n))
-                        }
-                        None => None,
-                    };
-                    contacts.insert(w.project.as_uuid(), c.clone());
-                    c
-                }
             };
             let n = sqlx::query(
                 "insert into app.notify_outbox \
@@ -211,7 +208,7 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
                 step,
                 &cal,
                 deliveries.get(&w.project.as_uuid()).copied(),
-                contact.as_deref(),
+                contacts.get(&w.project.as_uuid()).map(String::as_str),
             ))
             .bind(now)
             .bind(format!("reminder:{}:{}", w.key(), step.as_str()))
@@ -568,7 +565,8 @@ pub fn compose_batch(
     }
 }
 
-/// The items of a day's reminder message that still wait on the client (send-time relevance).
+/// The items of a day's reminder message that still wait on the client (send-time relevance), each
+/// with its project's contact as it is now.
 pub async fn items_left(
     conn: &mut PgConnection,
     send: &SendRow,
@@ -605,6 +603,14 @@ pub async fn items_left(
         }
         if still {
             left.push(item);
+        }
+    }
+    let project = |i: &Value| Uuid::parse_str(i.get("project_id")?.as_str()?).ok();
+    let projects: Vec<Uuid> = left.iter().filter_map(project).collect();
+    let contacts = contact_names(conn, &projects).await?;
+    for item in &mut left {
+        if let Some(p) = project(item) {
+            item["contact"] = json!(contacts.get(&p));
         }
     }
     Ok(left)

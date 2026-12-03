@@ -101,6 +101,20 @@ impl Ctx {
     }
 }
 
+/// Whether all of `users` may see who of the studio does what on `project`
+/// (`people.view_artist_names`), the rule of the screens: else a message says "Studio" too.
+pub async fn see_names(
+    conn: &mut PgConnection,
+    users: &[UserId],
+    project: ProjectId,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    Ok(load_principals(conn, users, now)
+        .await?
+        .iter()
+        .all(|p| can(p, Cap::PeopleViewArtistNames, Some(project))))
+}
+
 /// The recipients of `who` (a union of the rules) for an event in `studio` about `project`,
 /// minus `exclude`. Sorted and unique.
 pub async fn resolve(

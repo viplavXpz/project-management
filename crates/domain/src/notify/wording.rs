@@ -1579,14 +1579,17 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             reason,
         } => (
             format!(
-                "{}: {by} passed {} on {milestone} to {to}",
-                project.name,
-                plural(i64::from(*comments), "comment", "comments")
+                "{} on {} went to {to}",
+                plural(i64::from(*comments), "comment", "comments"),
+                project.name
             ),
-            reason
-                .as_ref()
-                .map(|r| format!("“{}”", defang_links(r)))
-                .unwrap_or_default(),
+            {
+                let them = if *comments == 1 { "it" } else { "them" };
+                let why = reason
+                    .as_ref()
+                    .map_or_else(|| ".".to_string(), |r| format!(": “{}”", defang_links(r)));
+                format!("{milestone}. {by} passed {them} on{why}")
+            },
             None,
         ),
         F::ArtistShared {
