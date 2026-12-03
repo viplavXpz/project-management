@@ -109,7 +109,7 @@ async fn view(
 }
 
 /// What the caller may ask with; `404` when neither, and for a client.
-fn powers(p: &Principal, project: ProjectId) -> Result<Powers, ApiError> {
+pub(crate) fn powers(p: &Principal, project: ProjectId) -> Result<Powers, ApiError> {
     let powers = Powers {
         upload: can(p, Cap::VersionUpload, Some(project)),
         share: can(p, Cap::VersionShare, Some(project)),

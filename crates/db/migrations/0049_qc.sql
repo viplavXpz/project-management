@@ -4,7 +4,7 @@
 --     or "needs work". Studio only. What is wrong is said in the studio comments there are already
 --     (D9), so nothing new has to be hidden from a client.
 --  2. What ends a request without an answer, in triggers so that no writer can forget it: changed
---     files (`reset`, also of a passed one), a version that is shared or deleted and a project that
+--     files (`reset`, also of one that passed or needs work), a version that is shared or deleted and a project that
 --     is archived (`reset` of an open one), a checker who cannot work there any more (`withdrawn`).
 --  3. An open request keeps a guest on the project: `app.guest_has_review_work`.
 --  4. Live hints, notices, privacy.
@@ -130,7 +130,7 @@ declare
     q app.qc_requests;
 begin
     select r.* into q from app.qc_requests r
-    where r.id = p_id and r.state in ('asked', 'passed') for update;
+    where r.id = p_id and r.state in ('asked', 'passed', 'needs_work') for update;
     if not found then
         return;
     end if;
@@ -153,7 +153,7 @@ begin
 end
 $$;
 
--- The files of a version changed: what was checked is not what is there.
+-- The files of a version changed: what was checked, passed or not, is not what is there.
 create function app.qc_items_changed() returns trigger
 language plpgsql security definer
 set search_path = app, pg_temp
@@ -169,7 +169,7 @@ begin
         select q.id from app.qc_requests q
         where q.version_id in (case when tg_op <> 'INSERT' then old.version_id end,
                                case when tg_op <> 'DELETE' then new.version_id end)
-          and q.state in ('asked', 'passed') order by q.id
+          and q.state in ('asked', 'passed', 'needs_work') order by q.id
     loop
         perform app.end_qc(v_id, 'reset', 'files_changed', app.write_time());
     end loop;

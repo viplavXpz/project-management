@@ -1018,6 +1018,12 @@ pub async fn load(
                         )
                     })
                 }
+                // "Needs work" was answered, and the files are being worked on: no news.
+                EventKey::QcEnded
+                    if str_at(&row.data, &["before", "state"]).as_deref() == Some("needs_work") =>
+                {
+                    None
+                }
                 // The files changed, the version went out, or a person took the request back.
                 EventKey::QcEnded => {
                     let passed =

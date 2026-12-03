@@ -49,18 +49,27 @@ pub async fn qc_passed_many(
     Ok(passed_by(conn, versions).await?.into_keys().collect())
 }
 
-/// Which of `versions` have passed QC, and who checked, in one statement (the Lead's row).
-pub async fn qc_passed_named(
+/// Who checked those of `qc` ([`crate::qc::current`]) that passed, by name (the Lead's row).
+pub async fn passed_names(
     conn: &mut PgConnection,
-    versions: &[Uuid],
+    qc: &HashMap<Uuid, crate::qc::QcRow>,
 ) -> Result<HashMap<Uuid, String>, sqlx::Error> {
-    let rows: Vec<(Uuid, String)> = sqlx::query_as(
-        "select x.version_id, u.display_name          from (select distinct on (q.version_id) q.version_id, q.state, q.checker_id                from app.qc_requests q where q.version_id = any($1)                order by q.version_id, q.state = 'withdrawn', q.asked_at desc, q.id desc) x          join app.users u on u.id = x.checker_id where x.state = 'passed'",
-    )
-    .bind(versions)
-    .fetch_all(conn)
-    .await?;
-    Ok(rows.into_iter().collect())
+    let passed: Vec<(Uuid, Uuid)> = qc
+        .iter()
+        .filter(|(_, q)| q.state == QcState::Passed)
+        .map(|(v, q)| (*v, q.checker.as_uuid()))
+        .collect();
+    let ids: Vec<Uuid> = passed.iter().map(|(_, who)| *who).collect();
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("select id, display_name from app.users where id = any($1)")
+            .bind(&ids)
+            .fetch_all(conn)
+            .await?;
+    let names: HashMap<Uuid, String> = rows.into_iter().collect();
+    Ok(passed
+        .into_iter()
+        .filter_map(|(v, who)| Some((v, names.get(&who)?.clone())))
+        .collect())
 }
 
 /// Who passed QC on `version`, for the Lead's note.
