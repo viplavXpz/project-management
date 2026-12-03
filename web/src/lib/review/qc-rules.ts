@@ -31,6 +31,10 @@ export interface DraftInput {
 	mayUpload: boolean;
 	/** Where the share stands: not yet, waiting for its time (it can be undone), or gone to the client. */
 	shared: 'no' | 'waiting' | 'sent';
+	/** The version says the caller may share it (`may_share`); default true. */
+	mayShare?: boolean;
+	/** Waiting: the caller pressed it, or holds `version.share`. Default true. */
+	mayUndo?: boolean;
 }
 
 export interface DraftButtons {
@@ -46,7 +50,8 @@ export const isChecked = (qc: QcState | null) => qc === 'asked' || qc === 'passe
 
 /** Who may press "Share with client" on this draft now, and with which words. */
 function shareButton(i: DraftInput): DraftButton | null {
-	const mine = i.role === 'lead' || i.shareBy === 'artist';
+	// The version's own `may_share` decides when the server sent it; the role only words the button.
+	const mine = i.mayShare ?? (i.role === 'lead' || i.shareBy === 'artist');
 	if (!mine) return null;
 	if (i.qc === 'passed') return { key: 'share', label: 'Share with client' };
 	if (!i.qcRequired) return { key: 'share', label: i.qc === 'needs_work' ? 'Share anyway' : 'Share with client' };
@@ -56,7 +61,7 @@ function shareButton(i: DraftInput): DraftButton | null {
 
 export function draftButtons(i: DraftInput): DraftButtons {
 	if (i.shared === 'waiting') {
-		return { others: [{ key: 'undo', label: 'Undo sharing' }], note: 'The message to the client goes out in a few minutes.' };
+		return { others: i.mayUndo === false ? [] : [{ key: 'undo', label: 'Undo sharing' }], note: 'The message to the client goes out in a few minutes.' };
 	}
 	if (i.shared === 'sent') {
 		return { others: [], note: 'From here only the Lead can take it back.' };
@@ -74,6 +79,9 @@ export function draftButtons(i: DraftInput): DraftButtons {
 			break;
 		case 'needs_work':
 			if (i.mayUpload) main = { key: 'upload', label: 'Upload new files' };
+			else note = 'Only the artists on this draft can upload new files.';
+			// New files do not end a "needs work" (only a pending or passed check ends): ask again when they are in.
+			others.push({ key: 'ask', label: 'Send for QC again' });
 			if (share) others.push(share);
 			break;
 		case 'passed':
@@ -145,6 +153,8 @@ export function endedNote(state: QcState): string {
 export interface QcWatch {
 	version: string;
 	text: string;
+	/** Whose words: another person signing in on this tab never sees them. */
+	user: string;
 }
 
 export const ROOM_ENDED = 'This check ended. Your text is still here, copy it if you need it.';
@@ -153,7 +163,7 @@ export const ROOM_ENDED = 'This check ended. Your text is still here, copy it if
  * The room answered 404 while a check was open (the access of a checker from outside the project ends
  * with the request): `keep` the words on screen, `leave` for My work, or nothing special (`plain`).
  */
-export function whenRoomGone(watch: QcWatch | null, path: string): 'keep' | 'leave' | 'plain' {
-	if (!watch || !path.includes(`/versions/${watch.version}`)) return 'plain';
+export function whenRoomGone(watch: QcWatch | null, path: string, user: string): 'keep' | 'leave' | 'plain' {
+	if (!watch || watch.user !== user || !path.includes(`/versions/${watch.version}`)) return 'plain';
 	return watch.text.trim() ? 'keep' : 'leave';
 }

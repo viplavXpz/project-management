@@ -1177,6 +1177,90 @@ async fn upload_unfinished(
         .is_empty())
 }
 
+/// What a share that passed every check writes.
+struct ReadyToShare {
+    client_number: i32,
+    /// The version the client has now, when they have unsent comments on it that this share
+    /// discards (only with `discard_drafts`).
+    drafts_on: Option<Uuid>,
+}
+
+/// Every check of a share, in one place for the press and for the moment it is carried out: reads
+/// only, under the locks of [`lock_version`]. `Err` is the API code.
+async fn ready_to_share(
+    conn: &mut PgConnection,
+    v: &Locked,
+    id: VersionId,
+    discard_drafts: bool,
+    now: DateTime<Utc>,
+) -> Result<Result<ReadyToShare, &'static str>, sqlx::Error> {
+    if let Err(code) = can_share(&v.facts) {
+        return Ok(Err(code));
+    }
+    if upload_unfinished(conn, id, now).await? {
+        return Ok(Err("upload_unfinished"));
+    }
+    // D19: no new share on a review milestone whose review is Done until a Lead reopens it.
+    let m_status: String = sqlx::query_scalar("select status from app.milestones where id = $1")
+        .bind(v.milestone.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+    if v.facts.milestone_kind == MilestoneKind::Review && m_status == WorkStatus::Done.as_str() {
+        return Ok(Err("review_approved"));
+    }
+    let client_number = match v.client_number {
+        Some(n) => n,
+        None => next_client_number(conn, v.milestone).await?,
+    };
+    // RACE-3: the version the client has now stops being current with this share.
+    let current: Option<Uuid> = sqlx::query_scalar(
+        "select id from app.versions where milestone_id = $1 and id <> $2 and kind = 'review' \
+           and visibility = 'shared' and deleted_at is null order by client_number desc limit 1",
+    )
+    .bind(v.milestone.as_uuid())
+    .bind(id.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let mut drafts_on = None;
+    if let Some(current) = current {
+        let superseded: bool = sqlx::query_scalar(
+            "select client_number < $2 and app.client_has_drafts(id) from app.versions where id = $1",
+        )
+        .bind(current)
+        .bind(client_number)
+        .fetch_one(&mut *conn)
+        .await?;
+        if superseded && !discard_drafts {
+            return Ok(Err("client_drafting"));
+        }
+        drafts_on = superseded.then_some(current);
+    }
+    Ok(Ok(ReadyToShare {
+        client_number,
+        drafts_on,
+    }))
+}
+
+/// The checks of [`share_with`] without sharing (`share_queue::ask`): takes its locks, writes
+/// nothing, answers the version's milestone.
+pub(crate) async fn check_share(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    discard_drafts: bool,
+    now: DateTime<Utc>,
+) -> Result<Outcome<MilestoneId>, sqlx::Error> {
+    let Some(v) = lock_version(conn, project, id).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    Ok(
+        match ready_to_share(conn, &v, id, discard_drafts, now).await? {
+            Ok(_) => Outcome::Done(v.milestone),
+            Err(code) => Outcome::Refused(code),
+        },
+    )
+}
+
 /// Share a review version with the client; answers its client number (assigned at the first
 /// share and kept for good).
 pub async fn share(
@@ -1206,54 +1290,18 @@ pub async fn share_with(
     };
     // RACE-1: the time is taken after the lock, so it follows the commit order.
     let now = history::after_lock(conn, project, now).await?;
-    if let Err(code) = can_share(&v.facts) {
-        return Ok(Outcome::Refused(code));
-    }
-    if upload_unfinished(conn, id, now).await? {
-        return Ok(Outcome::Refused("upload_unfinished"));
-    }
-    // D19: no new share on a review milestone whose review is Done until a Lead reopens it.
-    let (m_status, m_due): (String, chrono::NaiveDate) = sqlx::query_as(
-        "select status, coalesce(agreed_date, planned_end) from app.milestones where id = $1",
-    )
-    .bind(v.milestone.as_uuid())
-    .fetch_one(&mut *conn)
-    .await?;
-    if v.facts.milestone_kind == MilestoneKind::Review && m_status == WorkStatus::Done.as_str() {
-        return Ok(Outcome::Refused("review_approved"));
-    }
-    let client_number = match v.client_number {
-        Some(n) => n,
-        None => next_client_number(conn, v.milestone).await?,
+    let ready = match ready_to_share(conn, &v, id, discard_drafts, now).await? {
+        Ok(ready) => ready,
+        Err(code) => return Ok(Outcome::Refused(code)),
     };
-    // RACE-3: the version the client has now stops being current with this share.
-    let current: Option<Uuid> = sqlx::query_scalar(
-        "select id from app.versions where milestone_id = $1 and id <> $2 and kind = 'review' \
-           and visibility = 'shared' and deleted_at is null order by client_number desc limit 1",
-    )
-    .bind(v.milestone.as_uuid())
-    .bind(id.as_uuid())
-    .fetch_optional(&mut *conn)
-    .await?;
+    let client_number = ready.client_number;
     let mut discarded = 0i32;
-    if let Some(current) = current {
-        let superseded: bool = sqlx::query_scalar(
-            "select client_number < $2 and app.client_has_drafts(id) from app.versions where id = $1",
-        )
-        .bind(current)
-        .bind(client_number)
-        .fetch_one(&mut *conn)
-        .await?;
-        if superseded && !discard_drafts {
-            return Ok(Outcome::Refused("client_drafting"));
-        }
-        if superseded {
-            discarded = sqlx::query_scalar("select app.discard_client_drafts($1, $2)")
-                .bind(current)
-                .bind(now)
-                .fetch_one(&mut *conn)
-                .await?;
-        }
+    if let Some(current) = ready.drafts_on {
+        discarded = sqlx::query_scalar("select app.discard_client_drafts($1, $2)")
+            .bind(current)
+            .bind(now)
+            .fetch_one(&mut *conn)
+            .await?;
     }
     sqlx::query(
         "update app.versions set visibility = 'shared', ever_shared = true, client_number = $2, \
@@ -1267,11 +1315,7 @@ pub async fn share_with(
     .await?;
     // D20: the review opens at the first share, with the client's feedback due on
     // max(milestone due, next working day after the share day); a re-share keeps both.
-    let calendar = crate::calendar::get(conn).await?;
-    let holidays: Vec<chrono::NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
-    let due = feedback_due(m_due, today_ist(now), |d| {
-        is_working_day(d, &calendar.weekdays, &holidays)
-    });
+    let due = feedback_due_at(conn, v.milestone, now).await?;
     sqlx::query(
         "update app.versions set review_opened_at = coalesce(review_opened_at, $2), \
                 feedback_due_on = coalesce(feedback_due_on, $3) where id = $1",
@@ -1308,6 +1352,49 @@ pub async fn share_with(
         apply_review_status(conn, v.milestone, ReviewEvent::Completed, by, now).await?;
     }
     Ok(Outcome::Done(client_number))
+}
+
+/// The day the client's feedback is due when the version is shared at `at` (D20): the milestone's
+/// day, or the next working day after the share day when that is later.
+async fn feedback_due_at(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+    at: DateTime<Utc>,
+) -> Result<chrono::NaiveDate, sqlx::Error> {
+    let m_due: chrono::NaiveDate = sqlx::query_scalar(
+        "select coalesce(agreed_date, planned_end) from app.milestones where id = $1",
+    )
+    .bind(milestone.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    let calendar = crate::calendar::get(conn).await?;
+    let holidays: Vec<chrono::NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
+    Ok(feedback_due(m_due, today_ist(at), |d| {
+        is_working_day(d, &calendar.weekdays, &holidays)
+    }))
+}
+
+/// What the share dialog says before the press: the day the client's feedback would be due if the
+/// share were carried out at `at` (a due day kept by an earlier share wins, as in `share_with`).
+pub async fn feedback_due_if_shared(
+    conn: &mut PgConnection,
+    id: VersionId,
+    at: DateTime<Utc>,
+) -> Result<Option<chrono::NaiveDate>, sqlx::Error> {
+    let kept: Option<(Option<chrono::NaiveDate>, Uuid)> =
+        sqlx::query_as("select feedback_due_on, milestone_id from app.versions where id = $1")
+            .bind(id.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some((kept, milestone)) = kept else {
+        return Ok(None);
+    };
+    match kept {
+        Some(day) => Ok(Some(day)),
+        None => Ok(Some(
+            feedback_due_at(conn, MilestoneId(milestone), at).await?,
+        )),
+    }
 }
 
 /// Take a shared version back from the client. It stays frozen and keeps its client number.
@@ -1371,11 +1458,25 @@ pub async fn unshare(
     Ok(Outcome::Done(()))
 }
 
+/// Whether `user` is a freelancer now (a studio person in the caller's view).
+pub(crate) async fn is_freelancer(
+    conn: &mut PgConnection,
+    user: UserId,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select exists (select 1 from app.studio_memberships                         where user_id = $1 and is_freelancer)",
+    )
+    .bind(user.as_uuid())
+    .fetch_one(conn)
+    .await
+}
+
 /// Release a final version's masters to the client. It gets a client number like a share does
 /// (clients never see studio numbers) and is frozen from then on. A withdrawn final may be
 /// released again (D11): it keeps its client number and the withdrawal columns are cleared.
 /// Appends `finals_released` to the project history; the audit entry carries
-/// `rerelease: true` after a withdrawal.
+/// `rerelease: true` after a withdrawal. `NotFound` for a freelancer, whatever their role holds:
+/// they hand nothing to a client, as with a share.
 pub async fn release(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -1386,6 +1487,9 @@ pub async fn release(
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    if is_freelancer(conn, by).await? {
+        return Ok(Outcome::NotFound);
+    }
     // RACE-1: the time is taken after the lock, so it follows the commit order.
     let now = history::after_lock(conn, project, now).await?;
     if let Err(code) = can_release(&v.facts) {

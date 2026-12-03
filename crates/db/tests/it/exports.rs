@@ -93,6 +93,30 @@ async fn an_open_export_is_found_for_joining(pool: PgPool) {
     // Only the requester's own, and not one older than the job can run (10 minutes).
     assert_eq!(open(w.asha, t0() + Duration::seconds(30)).await, None);
     assert_eq!(open(w.lena, t0() + Duration::minutes(11)).await, None);
+    // Not one that lacks a decision recorded since: the next press makes its own.
+    let rows = async |n: i32| {
+        sqlx::query("update app.decision_exports set rows = $2 where id = $1")
+            .bind(id)
+            .bind(n)
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+    };
+    rows(0).await;
+    assert_eq!(open(w.lena, t0() + Duration::seconds(30)).await, Some(id));
+    sqlx::query(
+        "insert into app.project_history (studio_id, project_id, kind, at, happened_on, \
+         actor_side, subject_id, facts)          values ($1, $2, 'plan_confirmed', $3, '2026-12-01', 'client', $2, '{}')",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(t0())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(open(w.lena, t0() + Duration::seconds(30)).await, None);
+    rows(1).await;
+    assert_eq!(open(w.lena, t0() + Duration::seconds(30)).await, Some(id));
     // A finished export is not open.
     sqlx::query("update app.decision_exports set status = 'failed' where id = $1")
         .bind(id)

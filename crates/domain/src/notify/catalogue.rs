@@ -206,6 +206,10 @@ pub enum EventKey {
     NoLongerYours,
     /// Comments were passed on to a colleague: for who gives out work, in the app only.
     HandedOver,
+    /// An artist shared a version with the client: for who holds `version.share`, in the app only.
+    ArtistShared,
+    /// A share was refused when its 5 minutes were over: for who pressed it, else the Leads.
+    ShareFailed,
     /// A colleague asks the person to check a draft.
     QcRequested,
     /// The checker's answer, for who asked.
@@ -252,6 +256,8 @@ impl EventKey {
             EventKey::DatesChanged => "dates_changed",
             EventKey::NoLongerYours => "no_longer_yours",
             EventKey::HandedOver => "handed_over",
+            EventKey::ArtistShared => "artist_shared",
+            EventKey::ShareFailed => "share_failed",
             EventKey::QcRequested => "qc_requested",
             EventKey::QcAnswered => "qc_answered",
             EventKey::QcEnded => "qc_ended",
@@ -361,6 +367,8 @@ pub fn spec(k: EventKey) -> EventSpec {
         E::NoLongerYours => row(studio, C::MyWork, false, None),
         // Nothing to do for a Lead.
         E::HandedOver => row(studio, C::Feedback, false, None),
+        E::ArtistShared => row(studio, C::Feedback, false, None),
+        E::ShareFailed => row(studio, C::MyWork, true, None),
         // QC is between two colleagues: a Lead hears nothing of it.
         E::QcRequested => row(studio, C::MyWork, true, Some("xp_qc_request")),
         E::QcAnswered => row(studio, C::MyWork, true, Some("xp_qc_answer")),
@@ -421,7 +429,7 @@ pub enum SourceRef<'a> {
 }
 
 /// The audit actions the producer trigger copies into the outbox
-/// (= `app.notify_audit_actions()`).
+/// (= `app.notify_audit_actions()`). `version.share_failed` has a trigger of its own (0050).
 pub const AUDIT_ACTIONS: &[&str] = &[
     "comment.assigned",
     "comments.handed_over",
@@ -485,7 +493,9 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
             }
         }
         SourceRef::Audit { action, data } => match action {
-            "version.shared" => vec![E::ReviewReady],
+            // The fan-out drops `ArtistShared` when a holder of `version.share` shared.
+            "version.shared" => vec![E::ReviewReady, E::ArtistShared],
+            "version.share_failed" => vec![E::ShareFailed],
             "plan.sent" => vec![E::PlanSent],
             "date_change.requested" => vec![E::DateChangeRequested],
             "round.not_counted" => vec![E::RoundNotCounted],
@@ -528,15 +538,8 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
             "comments.handed_over" => vec![E::AssignedToYou, E::HandedOver],
             "qc.requested" => vec![E::QcRequested],
             "qc.answered" => vec![E::QcAnswered],
-            "qc.reset" => vec![E::QcEnded],
-            // Taken back by a person: nobody is told.
-            "qc.withdrawn" => {
-                if data.get("reason").and_then(Value::as_str) == Some("checker_left") {
-                    vec![E::QcEnded]
-                } else {
-                    vec![]
-                }
-            }
+            // The checker, when they had been told; who asked, when the checker left.
+            "qc.reset" | "qc.withdrawn" => vec![E::QcEnded],
             "milestone.assigned" => {
                 let to = data.get("to");
                 let from = data.get("from");
@@ -674,7 +677,10 @@ mod tests {
     #[test]
     fn route_table() {
         use EventKey as E;
-        assert_eq!(audit("version.shared", json!({})), vec![E::ReviewReady]);
+        assert_eq!(
+            audit("version.shared", json!({})),
+            vec![E::ReviewReady, E::ArtistShared]
+        );
         assert_eq!(audit("plan.sent", json!({"version": 2})), vec![E::PlanSent]);
         assert_eq!(
             audit("date_change.requested", json!({})),
@@ -868,7 +874,7 @@ mod tests {
         assert_eq!(audit("qc.requested", json!({})), vec![E::QcRequested]);
         assert_eq!(audit("qc.answered", json!({})), vec![E::QcAnswered]);
         assert_eq!(audit("qc.reset", json!({})), vec![E::QcEnded]);
-        assert_eq!(audit("qc.withdrawn", json!({})), vec![]);
+        assert_eq!(audit("qc.withdrawn", json!({})), vec![E::QcEnded]);
         assert_eq!(
             audit("qc.withdrawn", json!({"reason": "checker_left"})),
             vec![E::QcEnded]

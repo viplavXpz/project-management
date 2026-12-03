@@ -14,6 +14,9 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { count } from './room-rules';
+	import type { QcView } from './qc-rules';
+	import { clientDraftingSentence, goingText, needsReason, qcRequiredMessage, SHARE_MESSAGES, shareDialogLines } from './share-rules';
+	import { serverOffset } from './share-clock.svelte';
 
 	type Check = components['schemas']['ShareCheck'];
 	type Candidate = components['schemas']['AddressCandidate'];
@@ -25,6 +28,10 @@
 		milestoneName,
 		company,
 		items,
+		name = milestoneName,
+		qc = null,
+		required = false,
+		holdsShare = true,
 		onshared
 	}: {
 		open?: boolean;
@@ -33,6 +40,12 @@
 		milestoneName: string;
 		company: string;
 		items: string[];
+		/** "Film, Draft 2": what becomes a version. */
+		name?: string;
+		/** Where the check stands, whether the project wants QC, and whether the caller holds `version.share`. */
+		qc?: QcView | null;
+		required?: boolean;
+		holdsShare?: boolean;
 		onshared: () => void;
 	} = $props();
 
@@ -42,16 +55,34 @@
 	let ticks = $state<Record<string, boolean>>({});
 	let told = $state('');
 	let message = $state('');
+	let reason = $state('');
+	let reasonError = $state('');
+	const passed = $derived(qc?.state === 'passed');
+	let offset = 0;
+	const lines = $derived(
+		shareDialogLines({
+			name,
+			company,
+			checker: qc?.checker ?? null,
+			passed,
+			holdSeconds: check?.hold_seconds ?? 0,
+			dueOn: check?.feedback_due_on ?? ''
+		})
+	);
+	const wantsReason = $derived(needsReason({ required, passed, holdsShare }));
 
 	async function load() {
 		check = null;
 		message = '';
+		reason = '';
+		reasonError = '';
 		const [res, sending, reach] = await Promise.all([
 			api(fetch, `${base}/share-check`).catch(() => null),
 			loadSending(),
 			loadReach(projectId)
 		]);
 		told = clientNotified(sending, reach);
+		offset = await serverOffset();
 		if (!res?.ok) {
 			message = 'Could not check this version. Close this and try again.';
 			return;
@@ -70,10 +101,22 @@
 	const fixed = $derived(list.filter((c) => ticks[c.comment_id]).length);
 	const same = $derived(check?.unchanged_files ?? []);
 
+	/** The client gets it when the wait is over (no wait in the browser tests). */
+	function goesOut(due = ''): string {
+		const now = Date.now() + offset;
+		return Date.parse(due) > now ? goingText(due, now, company) : `${company} has it now. ${told}`;
+	}
+
 	async function share(discard = false): Promise<void> {
 		if (!check || mutator.busy) return;
 		message = '';
-		const result = await mutator.run<{ client_number: number }>(
+		reasonError = '';
+		const why = reason.trim();
+		if (wantsReason && !why) {
+			reasonError = 'Write a short reason.';
+			return;
+		}
+		const result = await mutator.run<{ due_at: string }>(
 			async () => {
 				for (const c of list) {
 					if (c.waiting || c.ticked === !!ticks[c.comment_id]) continue;
@@ -81,13 +124,15 @@
 					if (!res.ok) return res;
 					c.ticked = !!ticks[c.comment_id];
 				}
-				return sendJson(fetch, 'POST', discard ? `${base}/share?discard_drafts=true` : `${base}/share`);
+				return sendJson(fetch, 'POST', discard ? `${base}/share?discard_drafts=true` : `${base}/share`, wantsReason ? { reason: why } : undefined);
 			},
-			{ invalidate: false, done: (d) => `${company} has Version ${d?.client_number ?? ''}. ${told}` }
+			{ invalidate: false, messages: { ...SHARE_MESSAGES, qc_required: qcRequiredMessage(holdsShare) }, done: (d) => goesOut(d?.due_at) }
 		);
 		if (result.status === 'ok') {
 			open = false;
 			onshared();
+		} else if (result.status === 'error' && result.code === 'client_drafting' && !holdsShare) {
+			message = clientDraftingSentence(false);
 		} else if (result.status === 'error' && result.code === 'client_drafting' && !discard) {
 			const go = await confirmAction({
 				title: 'The client is writing feedback',
@@ -103,6 +148,11 @@
 </script>
 
 <Dialog bind:open title="Share {milestoneName} with {company}?" size="md" dismissible={!mutator.busy} class="share-dialog">
+	<p data-testid="share-what">{lines.what}</p>
+	{#if check}
+		{#if lines.deadline}<p data-testid="share-deadline">{lines.deadline}</p>{/if}
+		<p class="where" data-testid="share-wait">{lines.wait}</p>
+	{/if}
 	<p>They will see {items.length > 6 ? count(items.length, 'item') : items.join(', ')}. {told}</p>
 	{#if check}
 		{#if same.length > 0}
@@ -129,11 +179,19 @@
 	{:else if !message}
 		<p role="status">Checking the files and comments</p>
 	{/if}
+	{#if wantsReason}
+		<div class="why">
+			<label for="share-reason-{versionId}">Why without QC?</label>
+			<textarea id="share-reason-{versionId}" class="input" rows="2" maxlength="300" bind:value={reason} data-testid="share-reason"></textarea>
+			<p class="where">It stays in the history. The client never sees it.</p>
+			<FormMessage message={reasonError} />
+		</div>
+	{/if}
 	<FormMessage {message} />
 	<div class="ui-dialog__actions">
 		<button type="button" class="btn quiet" onclick={() => (open = false)}>Not yet</button>
 		<button type="button" class="btn" aria-disabled={!check || mutator.busy ? 'true' : undefined} onclick={() => share()} data-testid="share-confirm">
-			{mutator.busy ? 'Sharing' : 'Share with client'}
+			{mutator.busy ? 'Sharing' : wantsReason ? 'Share without QC' : qc?.state === 'needs_work' ? 'Share anyway' : 'Share with client'}
 		</button>
 	</div>
 </Dialog>
@@ -168,6 +226,11 @@
 	label input {
 		flex: none;
 		margin-top: 3px;
+	}
+	.why {
+		display: grid;
+		gap: var(--space-2);
+		margin-bottom: var(--space-3);
 	}
 	.where {
 		display: block;

@@ -8,7 +8,7 @@
 	uses `invalidate: false` and then calls `onchanged`, so the player never reloads while someone writes.
 -->
 <script lang="ts">
-	import { onDestroy, onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { istToday } from '$lib/format';
 	import { versionDueLine } from '$lib/project/review-summary';
 	import { urgencyWords, type Urgency } from '$lib/urgency';
@@ -32,6 +32,8 @@
 	import QcDialog from './QcDialog.svelte';
 	import ShareDialog from './ShareDialog.svelte';
 	import { QC_MESSAGES } from './qc-rules';
+	import { endedWords, goingText, UNDO_MESSAGES } from './share-rules';
+	import { shareClock } from './share-clock.svelte';
 	import { isStudioPanel, type ListedComment, type ListedItem, type RoundPanel, type RoundPanelClient, type RoundPanelStudio } from './dialogs';
 	import { approveLabel, clientBar, count, notMadeText, startTicked, studioBar, type Bar, type BarButton, type Change, type StudioBarInput } from './room-rules';
 	import { isStudioComment, type Comment } from './types';
@@ -240,8 +242,10 @@
 		);
 		const s = open.filter(isStudioComment);
 		const mine = s.filter((c) => !!me && c.assignee?.user_id === me);
+		const f = studioFacts.qcFacts;
 		return studioBar({
 			...studioFacts,
+			qcFacts: f && f.shared === 'waiting' && f.waitDue ? { ...f, waitText: goingText(f.waitDue, clock.now, studioFacts.company) } : f,
 			panel: studio,
 			currentNumber: currentVersion?.client_number ?? null,
 			open: s.length,
@@ -312,6 +316,44 @@
 		await changed();
 	}
 
+	// A share that waits: the countdown comes from the server's `due_at`; when the wait is over the room
+	// is read again, and what happened is said in words.
+	const clock = shareClock();
+	const waitDue = $derived(studioFacts?.qcFacts?.shared === 'waiting' ? (studioFacts.qcFacts.waitDue ?? '') : '');
+	let wasWaiting = false;
+	let lastDue = '';
+	$effect(() => {
+		const waiting = !!waitDue;
+		if (waiting) lastDue = waitDue;
+		const said = endedWords({ wasWaiting, waiting, shared: !!studioFacts?.shared, due: lastDue, now: clock.now });
+		if (said) message = said;
+		wasWaiting = waiting;
+	});
+	let statusLine: HTMLElement | undefined = $state();
+	/** After Undo or Withdraw the button is gone: the focus goes to the line that says what is now. */
+	async function focusStatus() {
+		await tick();
+		statusLine?.focus();
+	}
+	$effect(() => {
+		if (!waitDue || clock.now < Date.parse(waitDue)) return;
+		// Due: the server carries it out within a few seconds; read again until it has.
+		const id = setInterval(() => void changed(), 4000);
+		return () => clearInterval(id);
+	});
+	async function undoShare() {
+		message = '';
+		const result = await mutator.run(() => sendJson(fetch, 'DELETE', `${url}/share`), {
+			invalidate: false,
+			messages: UNDO_MESSAGES,
+			done: 'Not shared. The client saw nothing.'
+		});
+		if (result.status === 'error') message = messageOf(result);
+		else wasWaiting = false;
+		await changed();
+		void focusStatus();
+	}
+
 	async function withdrawQc() {
 		const q = studioFacts?.qcFacts?.qc;
 		if (!q) return;
@@ -322,6 +364,7 @@
 		});
 		if (result.status === 'error') message = messageOf(result);
 		await changed();
+		void focusStatus();
 	}
 
 	function run(key: BarButton['key']) {
@@ -345,6 +388,8 @@
 				return;
 			case 'withdraw':
 				return void withdrawQc();
+			case 'undo':
+				return void undoShare();
 			case 'give_all':
 				if (person) return void giveAll(person);
 				giveOpen = true;
@@ -372,6 +417,7 @@
 		share_without: 'share-without-qc',
 		ask: 'ask-qc',
 		withdraw: 'withdraw-qc',
+		undo: 'undo-share',
 		give_all: 'give-all',
 		said: 'client-said',
 		record: 'record-round'
@@ -383,7 +429,7 @@
 		return undefined;
 	}
 	const action = (b: BarButton | undefined): Action | undefined =>
-		b && { label: b.label, name: b.name, href: href(b.key), onclick: () => run(b.key), busy: mutator.busy && (b.key === 'ready' || b.key === 'give_all' || b.key === 'withdraw'), testid: TESTID[b.key] };
+		b && { label: b.label, name: b.name, href: href(b.key), onclick: () => run(b.key), busy: mutator.busy && (b.key === 'ready' || b.key === 'give_all' || b.key === 'withdraw' || b.key === 'undo'), testid: TESTID[b.key] };
 	const menu = $derived<MenuEntry[]>((bar?.menu ?? []).map((b) => ({ label: b.label, onselect: () => run(b.key) })));
 	const note = $derived((bar?.note ?? []).join('\n'));
 </script>
@@ -400,7 +446,7 @@
 	<ActionBar label="Review" note="Loading" testid="review-actions" />
 {/if}
 <!-- The state is said when it changes while someone looks (a colleague approved, a newer version came). -->
-<p class="sr-only" role="status" aria-live="polite">{note}</p>
+<p class="sr-only" role="status" aria-live="polite" tabindex="-1" bind:this={statusLine}>{note}</p>
 
 {#if client}
 	<SendDialog
@@ -444,9 +490,19 @@
 		{milestoneName}
 		company={studioFacts.company}
 		items={items.map((i) => i.name)}
+		name={`${milestoneName}, ${versionLabel}`}
+		qc={studioFacts.qcFacts?.qc ?? null}
+		required={studioFacts.qcFacts?.required ?? false}
+		holdsShare={studioFacts.qcFacts?.role === 'lead'}
 		onshared={() => void changed()}
 	/>
-	<QcDialog bind:open={qcOpen} {projectId} {versionId} about={`${milestoneName}, ${versionLabel}`} onasked={() => void changed()} />
+	<QcDialog
+		bind:open={qcOpen}
+		{projectId}
+		{versionId}
+		about={`${milestoneName}, ${versionLabel}`}
+		onasked={() => void changed()}
+	/>
 	<Dialog bind:open={giveOpen} title="Give the comments to" size="sm">
 		<div class="give">
 			<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => giveAll({ user_id: me, name: 'me' })}>Give them to me</button>

@@ -32,7 +32,7 @@ answer is wanted, and studio messages name the project instead of its code. If o
 already submitted with its old text, submit it again before switching WhatsApp on.
 
 New on 3 Dec 2026: `xp_qc_request` and `xp_qc_answer` (for the studio's own people, QC by a colleague).
-There are 21 notification templates now.
+There are 21 notification templates now, and all 21 must be approved before WhatsApp is switched on.
 
 ### `xp_review_ready`
 

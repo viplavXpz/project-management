@@ -148,10 +148,7 @@ async fn reshare_after_unshare_resets_due(pool: PgPool) {
     let v = w.internal_version;
     let share = format!("/api/projects/{}/versions/{v}/share", w.p1);
     let unshare = format!("/api/projects/{}/versions/{v}/unshare", w.p1);
-    assert_eq!(
-        w.call(Method::POST, &share, &w.lead_s, None).await.status(),
-        StatusCode::OK
-    );
+    assert_eq!(w.h.share(&share, &w.lead_s).await.0, StatusCode::OK);
     let due = || async {
         sqlx::query_as::<
             _,
@@ -175,10 +172,7 @@ async fn reshare_after_unshare_resets_due(pool: PgPool) {
     );
     assert_eq!(due().await, (None, None));
     w.h.clock.set(t0() + Duration::days(20));
-    assert_eq!(
-        w.call(Method::POST, &share, &w.lead_s, None).await.status(),
-        StatusCode::OK
-    );
+    assert_eq!(w.h.share(&share, &w.lead_s).await.0, StatusCode::OK);
     let (again, _) = due().await;
     assert!(
         again.unwrap() > first_due.unwrap(),
@@ -207,15 +201,10 @@ async fn share_refused_while_client_drafting(pool: PgPool) {
     let (code, body) = status_of(&w, w.call(Method::POST, &share, &w.lead_s, None).await).await;
     assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"], "client_drafting");
-    let res = w
-        .call(
-            Method::POST,
-            &format!("{share}?discard_drafts=true"),
-            &w.lead_s,
-            None,
-        )
-        .await;
-    assert_eq!(res.status(), StatusCode::OK);
+    let (status, body) =
+        w.h.share(&format!("{share}?discard_drafts=true"), &w.lead_s)
+            .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let left: i64 = sqlx::query_scalar(
         "select count(*) from app.comments where version_id = $1 and status = 'pending' \
          and deleted_at is null",

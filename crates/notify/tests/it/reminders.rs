@@ -604,7 +604,7 @@ async fn a_scanned_reminder_carries_what_the_words_need(pool: PgPool) {
     .unwrap();
     // Late days are counted when the message is made, on the calendar then: no snapshot.
     assert!(!snapshot);
-    assert!(contact.is_null() || contact.is_string());
+    assert!(contact.is_null(), "the project has no contact");
     // Only a delivery date the client agreed to is named, else the key holds null.
     let agreed: Option<NaiveDate> = sqlx::query_scalar(
         "select agreed_date from app.milestones where project_id = $1 and kind = 'delivery'             and not dates_placeholder",
@@ -615,6 +615,62 @@ async fn a_scanned_reminder_carries_what_the_words_need(pool: PgPool) {
     .unwrap()
     .flatten();
     assert_eq!(delivery, serde_json::to_value(agreed).unwrap());
+}
+
+/// The contact a late reminder names is the one the client may see, never a freelancer, and it is
+/// read again when the message goes.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_contact_is_the_one_of_the_day_of_sending(pool: PgPool) {
+    let w = world(pool).await;
+    let contact = async |user: domain::ids::UserId| {
+        sqlx::query("update app.projects set contact_user_id = $2 where id = $1")
+            .bind(w.project.as_uuid())
+            .bind(user.as_uuid())
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+    };
+    let freelancer = async |on: bool| {
+        sqlx::query(
+            "update app.studio_memberships set is_freelancer = $2, \
+             access_ends_on = case when $2 then date '2027-12-01' end where user_id = $1",
+        )
+        .bind(w.lead.as_uuid())
+        .bind(on)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    };
+    let stored = async |day: u32| -> serde_json::Value {
+        sqlx::query("delete from app.notify_outbox")
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+        assert_eq!(scan(&w, ist(day, 9, 31)).await, 1);
+        sqlx::query_scalar(
+            "select data -> 'contact' from app.notify_outbox where action = 'reminder'",
+        )
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap()
+    };
+    open_review_at(&w, ist(1, 9, 0), d(12, 2)).await;
+    contact(w.lead).await;
+    freelancer(true).await;
+    assert!(stored(4).await.is_null(), "never a freelancer");
+    freelancer(false).await;
+    assert_eq!(stored(4).await, "Lena");
+    fanout(&w, ist(4, 9, 32)).await;
+    // Another contact before the message went.
+    contact(w.admin).await;
+    deliver(&w, ist(4, 12, 0)).await;
+    let sent = w.email.sent();
+    assert!(!sent.is_empty());
+    for m in &sent {
+        let html = m.html.as_deref().unwrap_or_default();
+        assert!(html.contains("Ada can help"), "{html}");
+        assert!(!html.contains("Lena"), "{html}");
+    }
 }
 
 fn mon_sat() -> domain::schedule::Calendar<'static> {

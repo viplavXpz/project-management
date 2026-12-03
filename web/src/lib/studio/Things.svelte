@@ -193,7 +193,7 @@
 					>
 					{#if late}<Status kind="late" text={late} />{/if}
 				</p>
-				{#if t.urgency}<p class="bar"><DayBar urgency={t.urgency} {today} size="mini" cost={false} /></p>{/if}
+				{#if t.urgency}<div class="bar"><DayBar urgency={t.urgency} {today} size="mini" cost={false} /></div>{/if}
 			</div>
 			{#if !readOnly && t.actions.length > 0}
 				<div class="acts">

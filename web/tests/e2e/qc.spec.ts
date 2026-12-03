@@ -19,7 +19,6 @@ interface Colleague {
 }
 let fx: Fixture;
 let draft: string;
-let milestone: string;
 
 test.beforeEach(async ({ page, request }) => {
 	expect((await request.post(`${API}/api/test/seed`)).ok()).toBeTruthy();
@@ -32,7 +31,6 @@ test.beforeEach(async ({ page, request }) => {
 	const shared = (await (await page.request.get(`/api/projects/${fx.project}/versions/${fx.fix.version}`)).json()) as { milestone_id: string };
 	const made = await page.request.post(`/api/projects/${fx.project}/versions`, { data: { milestone_id: shared.milestone_id, kind: 'review' } });
 	expect(made.status(), await made.text()).toBe(201);
-	milestone = shared.milestone_id;
 	draft = ((await made.json()) as { id: string }).id;
 	const file = await page.request.post('/api/test/media-fixture', {
 		data: { project_id: fx.project, version_id: draft, fixture: 'image', slot_name: 'Still 07' }
@@ -59,9 +57,10 @@ const today = () =>
 	new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }).replace(',', '');
 
 /** Meera asks the first colleague the picker lists; returns who. */
-async function ask(page: Page, look = 'The logo size, and the last second', onProject = false): Promise<Colleague> {
-	const list = (await (await page.request.get(`/api/projects/${fx.project}/colleagues?for=qc&version=${draft}`)).json()) as Colleague[];
-	const who = onProject ? list.find((c) => c.on_project)! : list[0];
+async function ask(page: Page, look = 'The logo size, and the last second'): Promise<Colleague> {
+	const list = (await (await page.request.get(`/api/projects/${fx.project}/colleagues?for=qc&version=${draft}`)).json()) as (Colleague & { on_project: boolean })[];
+	// Somebody on the project: a checker from outside loses the room with the request (the guest spec covers that).
+	const who = list.find((c) => c.on_project) ?? list[0];
 	await page.getByTestId('ask-qc').click();
 	const dialog = page.getByRole('dialog', { name: 'Send for QC' });
 	await dialog.locator(`[data-person="${who.user_id}"]`).click();
@@ -72,7 +71,7 @@ async function ask(page: Page, look = 'The logo size, and the last second', onPr
 	return who;
 }
 
-test('ask_then_the_checker_comments_needs_work_and_a_new_draft_starts_not_checked_yet', async ({ page, browser }) => {
+test('ask_then_the_checker_comments_needs_work_and_new_files_keep_it_and_ask_again_is_offered', async ({ page, browser }) => {
 	await openRoom(page);
 	await expect(page.getByTestId('review-actions').getByText('Not checked yet')).toBeVisible();
 	// One main button: Send for QC, with Share beside it, quiet.
@@ -84,6 +83,10 @@ test('ask_then_the_checker_comments_needs_work_and_a_new_draft_starts_not_checke
 	await openRoom(check.page);
 	await expect(check.page.getByText('Only the studio sees this')).toBeVisible();
 	await expect(check.page.getByTestId('qc-look')).toHaveText('Look at: The logo size, and the last second');
+	await check.page.screenshot({ path: 'test-results/shots/qc-room-1440.png' });
+	await check.page.setViewportSize({ width: 390, height: 844 });
+	await check.page.screenshot({ path: 'test-results/shots/qc-room-390.png' });
+	await check.page.setViewportSize({ width: 1280, height: 720 });
 	// "Needs work" with nothing written says in words what is missing, and answers nothing.
 	await check.page.getByTestId('qc-needs').click();
 	await expect(check.page.getByText('Write what needs work first, then press Needs work.')).toBeVisible();
@@ -95,18 +98,16 @@ test('ask_then_the_checker_comments_needs_work_and_a_new_draft_starts_not_checke
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(page.getByTestId('review-actions').getByText(`Needs work, says ${first(who.name)}`)).toBeVisible();
-	// A new draft has not been checked yet (the plan's wording). New files in this same draft after
-	// "Needs work" keep the answer: only a pass or an open request is reset by changed files.
-	const next = await page.request.post(`/api/projects/${fx.project}/versions`, { data: { milestone_id: milestone, kind: 'review' } });
-	expect(next.status(), await next.text()).toBe(201);
-	const nextId = ((await next.json()) as { id: string }).id;
+	// New files do not end a "needs work": Meera asks again from the same bar.
 	const more = await page.request.post('/api/test/media-fixture', {
-		data: { project_id: fx.project, version_id: nextId, fixture: 'image', slot_name: 'Still 08' }
+		data: { project_id: fx.project, version_id: draft, fixture: 'image', slot_name: 'Still 08' }
 	});
 	expect(more.ok()).toBeTruthy();
-	await page.goto(`/projects/${fx.project}/versions/${nextId}`);
+	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(page.getByTestId('review-actions').getByText('Not checked yet')).toBeVisible();
+	await expect(page.getByTestId('review-actions').getByText(`Needs work, says ${first(who.name)}`)).toBeVisible();
+	await page.getByTestId('ask-qc').click();
+	await expect(page.getByRole('dialog', { name: 'Send for QC' })).toBeVisible();
 });
 
 test('passed_reads_qc_passed_by_the_checker_with_the_day', async ({ page, browser }) => {
@@ -190,7 +191,8 @@ test('a_guest_checker_whose_request_ends_while_typing_keeps_the_words_on_a_page_
 	await page.getByTestId('withdraw-qc').click();
 	await expect(check.page.getByTestId('qc-gone')).toHaveText('This check ended. Your text is still here, copy it if you need it.', { timeout: 30_000 });
 	await expect(check.page.getByTestId('qc-kept')).toHaveValue('The edge of the logo is soft');
-	await expect(check.page.getByTestId('qc-send-off')).toHaveAttribute('aria-disabled', 'true');
+	await expect(check.page.getByTestId('qc-copy')).toBeVisible();
+	await expect(check.page.getByTestId('qc-send-off')).toHaveCount(0);
 	await check.page.getByTestId('qc-to-work').click();
 	await expect(check.page).toHaveURL(/\/my-work/);
 	await check.ctx.close();

@@ -64,3 +64,4 @@ Branch: from `ux-redesign`, not main, until the owner has merged the redesign.
 
 ## 3 Dec, go-ahead
 Owner: "Yes to all, build". Accepted: D8 whole-project guest access, D12 freelancers do not share, all rules of the Decisions table, separate agents with a fresh reviewer. No merge into main and no push of the branch without the owner.
+- Freelancers and clients (after the reviews): a freelancer hands nothing to a client, finals included, whatever their role holds; taking back (unshare, withdraw) stays with `version.share`. The freelancer mark is read as it is now, not as it was when the work was made: work somebody made as a freelancer follows the normal rule once they are full-time, and the other way round. A guest shares only what they made.

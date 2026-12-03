@@ -96,6 +96,19 @@ as $$
         where q.project_id = p_project and q.checker_id = p_user and q.state = 'asked')
 $$;
 
+-- Whether `p_user` can check on `p_project`: be given work there, open a draft and write a studio
+-- comment on it (`able` in db/src/qc.rs). Runs as the caller.
+create function app.can_check(p_project uuid, p_user uuid, p_today date) returns boolean
+language sql stable
+set search_path = app, pg_temp
+as $$
+    select app.can_have_work(p_project, p_user, p_today)
+       and (select count(*) from app.studio_memberships m
+            join app.role_capabilities rc on rc.role_id = m.role_id
+            where m.user_id = p_user
+              and rc.cap_key in ('project.view', 'version.view_internal', 'comment.create')) = 3
+$$;
+
 -- The time of the write that is under way: what `db::history::after_lock` answered it, which a
 -- trigger cannot be told otherwise. A writer that took no such time gets the server's clock.
 create function app.write_time() returns timestamptz
@@ -106,8 +119,9 @@ as $$
 $$;
 
 -- End one request as `reset` or `withdrawn`, with its audit entry (which is also the notice's
--- source). A guest who has nothing else left loses the access with it; where the caller is nobody
--- (the notifier), app.release_spent_guests ends it on its next run. For the triggers below.
+-- source). A guest who has nothing else left loses the access with it. Where the caller is nobody
+-- (the notifier), or the guest themself (who is still writing, a share for one), or the guest can
+-- still take back a hand-over, app.release_spent_guests ends it on its next run. For the triggers below.
 create function app.end_qc(p_id uuid, p_state text, p_reason text, p_at timestamptz) returns void
 language plpgsql volatile security definer
 set search_path = app, pg_temp
@@ -130,9 +144,10 @@ begin
                                'checker', q.checker_id, 'reason', p_reason,
                                'before', jsonb_build_object('state', q.state),
                                'after', jsonb_build_object('state', p_state)), p_at);
-    if q.state = 'asked' and p_state = 'reset' and app.current_user_id() is not null
+    if q.state = 'asked' and p_state = 'reset' and app.current_user_id() <> q.checker_id
        and coalesce(app.current_side() = 'studio', false)
-       and q.project_id in (select app.visible_project_ids()) then
+       and q.project_id in (select app.visible_project_ids())
+       and not app.hand_over_undo_open(q.project_id, q.checker_id, p_at) then
         perform app.release_spent_guests(p_at, q.project_id, q.checker_id);
     end if;
 end
@@ -207,8 +222,9 @@ create trigger projects_qc after update on app.projects
     for each row when (old.archived_at is null and new.archived_at is not null)
     execute function app.qc_project_archived();
 
--- A checker who is deactivated, or whose membership of the project ends: the request goes back to
--- the asker, unless the person still reaches the project (a role that sees every project).
+-- A checker who is deactivated, gets another role, or whose membership of the project ends: the
+-- request goes back to the asker, unless the person can still check there (a role that sees every
+-- project).
 create function app.qc_checker_left() returns trigger
 language plpgsql security definer
 set search_path = app, pg_temp
@@ -224,13 +240,15 @@ begin
         v_at := coalesce(new.deactivated_at, v_at);
     else
         v_user := new.user_id;
-        v_project := new.project_id;
+        if tg_table_name = 'project_members' then
+            v_project := new.project_id;
+        end if;
     end if;
     for v_id in select q.id from app.qc_requests q
                 where q.checker_id = v_user and q.state = 'asked'
                   and (v_project is null or q.project_id = v_project)
-                  and not app.can_have_work(q.project_id, v_user,
-                                            (v_at at time zone 'Asia/Kolkata')::date)
+                  and not app.can_check(q.project_id, v_user,
+                                        (v_at at time zone 'Asia/Kolkata')::date)
                 order by q.project_id, q.id
     loop
         perform app.end_qc(v_id, 'withdrawn', 'checker_left', v_at);
@@ -244,9 +262,12 @@ create trigger users_qc after update on app.users
 create trigger project_members_qc after update on app.project_members
     for each row when (old.status = 'active' and new.status <> 'active' and new.role_id is null)
     execute function app.qc_checker_left();
+create trigger studio_memberships_qc after update on app.studio_memberships
+    for each row when (old.role_id <> new.role_id)
+    execute function app.qc_checker_left();
 
--- The same for what no write tells of (a freelancer's last day went by) and for a changed role:
--- the notifier asks once a day. Under each project's lock, in id order, like every writer of
+-- The same for what no write tells of (a freelancer's last day went by) and for a role that was
+-- itself changed: the notifier asks once a day. Under each project's lock, in id order, like every writer of
 -- several projects. Answers how many requests ended.
 create function app.end_stranded_qc(p_at timestamptz) returns int
 language plpgsql volatile security definer
@@ -263,14 +284,14 @@ begin
     end if;
     for v_project in
         select distinct q.project_id from app.qc_requests q
-        where q.state = 'asked' and not app.can_have_work(q.project_id, q.checker_id, v_today)
+        where q.state = 'asked' and not app.can_check(q.project_id, q.checker_id, v_today)
         order by 1
     loop
         perform 1 from app.projects p where p.id = v_project for no key update;
         for v_id in
             select q.id from app.qc_requests q
             where q.project_id = v_project and q.state = 'asked'
-              and not app.can_have_work(q.project_id, q.checker_id, v_today)
+              and not app.can_check(q.project_id, q.checker_id, v_today)
             order by q.id
         loop
             perform app.end_qc(v_id, 'withdrawn', 'checker_left', p_at);
@@ -281,6 +302,7 @@ begin
 end
 $$;
 
+revoke all on function app.can_check(uuid, uuid, date) from public;
 revoke all on function app.write_time() from public;
 revoke all on function app.end_qc(uuid, text, text, timestamptz) from public;
 revoke all on function app.qc_items_changed() from public;
@@ -490,6 +512,7 @@ declare
     v_removed text := app.privacy_redaction_text(p_at);
     v_inbound uuid[] := '{}';
     v_asked uuid[] := '{}';
+    v_passed text[];
 begin
     select u.studio_id, u.phone into v_studio, v_phone
     from app.users u where u.id = p_user;
@@ -536,35 +559,38 @@ begin
         set status = 'cancelled', cancel_reason = 'privacy', payload = null,
             updated_at = now(), final_at = coalesce(s.final_at, p_at)
         where s.outbox_id = any(v_asked) and s.status in ('held', 'queued');
+        -- A message without a payload is never sent, tried again or sent another way: one that is
+        -- with the provider at this moment ends there (`finish` of notify/src/deliver.rs).
         update app.notify_sends s set payload = null
-        where s.outbox_id = any(v_asked) and s.status <> 'sending' and s.payload is not null;
+        where s.outbox_id = any(v_asked) and s.payload is not null;
     end if;
 
     -- 0048: the reason of a hand-over they made, gave up or received, in what was said of it. A
     -- notice carries the time of its audit entry, so it is found also when the outbox was pruned.
-    update app.notify_outbox o set data = jsonb_set(o.data, '{reason}', to_jsonb(v_removed))
-    from app.privacy_hand_overs(p_user) h
-    where o.source = 'audit' and o.source_id = h.id::text and o.studio_id = v_studio
-      and o.data ->> 'reason' is distinct from v_removed;
-    update app.notifications n set body = v_removed
-    from app.privacy_hand_overs(p_user) h
-    where n.studio_id = v_studio and n.project_id = h.project_id and n.created_at = h.at
-      and n.event in ('handed_over', 'assigned_to_you') and n.body not in ('', v_removed);
-    -- A message may be about several hand-overs: its items name theirs.
-    update app.notify_sends s
-    set status = case when s.status in ('held', 'queued') then 'cancelled' else s.status end,
-        cancel_reason = case when s.status in ('held', 'queued') then 'privacy'
-                             else s.cancel_reason end,
-        final_at = case when s.status in ('held', 'queued') then coalesce(s.final_at, p_at)
-                        else s.final_at end,
-        payload = null,
-        batch_items = (select coalesce(jsonb_agg(i.e - 'note' order by i.n), '[]'::jsonb)
-                       from jsonb_array_elements(s.batch_items) with ordinality i(e, n)),
-        updated_at = now()
-    where s.studio_id = v_studio and s.event = 'assigned_to_you' and s.status <> 'sending'
-      and exists (select 1 from jsonb_array_elements(s.batch_items) e
-                  join app.privacy_hand_overs(p_user) h on h.id::text = e ->> 'hand_over'
-                  where e ? 'note');
+    select coalesce(array_agg(h.id::text), '{}') into v_passed from app.privacy_hand_overs(p_user) h;
+    if cardinality(v_passed) > 0 then
+        update app.notify_outbox o set data = jsonb_set(o.data, '{reason}', to_jsonb(v_removed))
+        where o.source = 'audit' and o.source_id = any(v_passed) and o.studio_id = v_studio
+          and o.data ->> 'reason' is distinct from v_removed;
+        update app.notifications n set body = v_removed
+        from app.privacy_hand_overs(p_user) h
+        where n.studio_id = v_studio and n.project_id = h.project_id and n.created_at = h.at
+          and n.event in ('handed_over', 'assigned_to_you') and n.body not in ('', v_removed);
+        -- A message may be about several hand-overs: its items name theirs.
+        update app.notify_sends s
+        set status = case when s.status in ('held', 'queued') then 'cancelled' else s.status end,
+            cancel_reason = case when s.status in ('held', 'queued') then 'privacy'
+                                 else s.cancel_reason end,
+            final_at = case when s.status in ('held', 'queued') then coalesce(s.final_at, p_at)
+                            else s.final_at end,
+            payload = null,
+            batch_items = (select coalesce(jsonb_agg(i.e - 'note' order by i.n), '[]'::jsonb)
+                           from jsonb_array_elements(s.batch_items) with ordinality i(e, n)),
+            updated_at = now()
+        where s.studio_id = v_studio and s.event = 'assigned_to_you'
+          and exists (select 1 from jsonb_array_elements(s.batch_items) e
+                      where e ->> 'hand_over' = any(v_passed) and e ? 'note');
+    end if;
 
     -- The person's inbound WhatsApp replies and everything forwarded from them.
     if v_phone is not null then
@@ -583,7 +609,7 @@ begin
             where s.outbox_id = any(v_inbound) and s.status in ('held', 'queued');
             update app.notify_sends s
             set payload = null
-            where s.outbox_id = any(v_inbound) and s.status <> 'sending' and s.payload is not null;
+            where s.outbox_id = any(v_inbound) and s.payload is not null;
             delete from app.notify_outbox o where o.id = any(v_inbound);
         end if;
     end if;

@@ -164,6 +164,65 @@ async fn a_request_that_ended_at_once_tells_nobody(pool: PgPool) {
     );
 }
 
+/// Taken back by a person after the checker was told: they read it in the app, and only there. Not
+/// the one who took it back, nor a checker who was taken off the project since.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_checker_who_was_told_hears_of_a_withdrawal(pool: PgPool) {
+    let w = world(pool).await;
+    let v = draft(&w).await;
+    let q = asked(&w, v, w.admin, at(0)).await;
+    fanout(&w, at(30)).await;
+    let before = sends(&w).await.len();
+    db::tx::with_user(&w.db.app, w.artist, async |c| {
+        withdraw(c, w.project, v, q, w.artist, ALL, at(600)).await
+    })
+    .await
+    .unwrap();
+    fanout(&w, at(600)).await;
+    let all = notices(&w).await;
+    let n = notices_of(&all, w.admin).pop().unwrap();
+    assert_eq!(
+        (n.2.as_str(), n.3.as_str(), n.5.as_str()),
+        (
+            "qc_ended",
+            "Kestrel film: Lighting, Draft 5 no longer waits for your check",
+            "/my-work"
+        )
+    );
+    assert!(notices_of(&all, w.artist).is_empty());
+    assert_eq!(sends(&w).await.len(), before, "in the app only");
+}
+
+/// A checker who passed a draft and was taken off the project since is not told what happens there.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_former_checker_hears_nothing_more(pool: PgPool) {
+    let w = world(pool).await;
+    let v = draft(&w).await;
+    let role: Uuid = sqlx::query_scalar("select id from app.roles where name = 'Artist'")
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    let mia =
+        w.s.staff("Mia Moss", "mia@xperie.nz", domain::ids::RoleId(role))
+            .await
+            .unwrap();
+    w.s.assign(w.project, mia).await.unwrap();
+    let q = asked(&w, v, mia, at(0)).await;
+    fanout(&w, at(30)).await;
+    answered(&w, v, q, mia, at(600)).await;
+    fanout(&w, at(600)).await;
+    sqlx::query("update app.project_members set status = 'removed' where user_id = $1")
+        .bind(mia.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    replaced(&w, v, "six.mp4", at(1200)).await;
+    fanout(&w, at(1200)).await;
+    let hers = notices_of(&notices(&w).await, mia);
+    assert_eq!(hers.len(), 1, "{hers:?}");
+    assert_eq!(hers[0].2, "qc_requested");
+}
+
 /// A guest whose access ended with the request still reads why.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_guest_hears_that_it_ended(pool: PgPool) {

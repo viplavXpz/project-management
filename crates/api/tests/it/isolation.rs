@@ -429,6 +429,8 @@ async fn studio_project_detail_includes_code_and_company_but_client_detail_does_
             "stage": "setting_up",
             "health": "on_track",
             "turn": "studio",
+            "share_by": "artist",
+            "qc_required": false,
         })
     );
 
@@ -468,8 +470,10 @@ async fn admin_sees_all_projects_of_studio_but_not_other_studios(pool: PgPool) {
             "id",
             "name",
             "plan_status",
+            "qc_required",
             "round_limit",
             "rounds_used",
+            "share_by",
             "stage",
             "turn"
         ]

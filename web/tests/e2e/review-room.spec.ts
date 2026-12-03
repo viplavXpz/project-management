@@ -468,7 +468,7 @@ test('the_lead_shares_a_draft_from_the_room_with_only_done_comments_ticked', asy
 	await expect(dialog.getByTestId('unchanged')).toContainText('same as in Version 1');
 	await expect(dialog).toContainText('1 of 3 comments fixed in this version');
 	await dialog.getByTestId('share-confirm').click();
-	await expect(page.getByTestId('toast').first()).toContainText('has Version 2');
+	await expect(page.getByTestId('toast').first()).toContainText('has it now');
 	await expect(page.getByTestId('client-said')).toBeVisible();
 	await signInAs(page, f.client_lead!.email);
 	await openReview(page, { ...f, version_id: next });

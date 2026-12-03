@@ -909,9 +909,7 @@ pub(crate) mod slice_b {
             )
             .await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-        let (status, body) = w
-            .call(Method::POST, &w.vv(v2, "share"), &w.lena_s, None)
-            .await;
+        let (status, body) = w.h.share(&w.vv(v2, "share"), &w.lena_s).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let (_, view) = w
             .call(Method::GET, &w.vv(v2, "addresses"), &w.lena_s, None)
@@ -999,9 +997,7 @@ pub(crate) mod slice_b {
             StatusCode::NO_CONTENT
         );
         assert_eq!(
-            w.call(Method::POST, &w.vv(v2, "share"), &w.lena_s, None)
-                .await
-                .0,
+            w.h.share(&w.vv(v2, "share"), &w.lena_s).await.0,
             StatusCode::OK
         );
         let (status, list) = w
@@ -1083,9 +1079,7 @@ pub(crate) mod slice_b {
             StatusCode::NO_CONTENT
         );
         assert_eq!(
-            w.call(Method::POST, &w.vv(v2, "share"), &w.lena_s, None)
-                .await
-                .0,
+            w.h.share(&w.vv(v2, "share"), &w.lena_s).await.0,
             StatusCode::OK
         );
         assert_eq!(

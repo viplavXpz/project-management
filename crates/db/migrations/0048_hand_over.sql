@@ -191,7 +191,9 @@ alter table app.comment_assignments
 alter table app.project_members
     add column guest boolean not null default false,
     add constraint project_members_guest_check check (not guest or role_id is null);
--- A milestone or a task given by a Lead makes someone who had left a normal member again.
+-- A milestone or a task given by a Lead makes someone who had left a normal member again. Someone
+-- who is here as a guest at that moment stays one: that work keeps them (`guest_is_spent`), and when
+-- it is taken away again they leave with their last comment, as they would have without it.
 grant update (guest) on app.project_members to xp_app;
 
 -- THE rule of what keeps a guest besides a milestone or a task: an open comment, or one the client
@@ -242,6 +244,18 @@ as $$
                       where t.project_id = p_project and t.assignee_user_id = pm.user_id)
       and not (pm.guest and app.guest_has_review_work(p_project, pm.user_id))
     returning pm.user_id
+$$;
+
+-- Whether the minute in which `p_user` can take back a hand-over they made is still running: until
+-- it is over, a guest keeps their access though nothing else is left. Runs as the caller.
+create function app.hand_over_undo_open(p_project uuid, p_user uuid, p_at timestamptz)
+returns boolean
+language sql stable
+set search_path = app, pg_temp
+as $$
+    select exists (select 1 from app.comment_assignments a
+                   where a.project_id = p_project and a.passed_from = p_user
+                     and a.assigned_at > p_at - interval '1 minute')
 $$;
 
 -- The people the caller may pass work of `p_project` on to (D7): every active full-time studio
@@ -304,7 +318,8 @@ $$;
 -- on it already, null when they cannot be picked (D7, or deactivated a moment ago). The caller
 -- holds the project lock and gives them the work in the same transaction. The person's row is
 -- locked after the project, as a deactivation does, and everything is decided after that lock: a
--- deactivation either came first and is seen, or comes after and takes the work away again.
+-- deactivation either came first and is seen, or comes after and takes the work away again. The
+-- caller themself (an Undo, which brings the work back to them) is locked and asked the same.
 create function app.ensure_guest(p_project uuid, p_user uuid, p_at timestamptz) returns boolean
 language plpgsql volatile security definer
 set search_path = app, pg_temp
@@ -322,6 +337,11 @@ begin
     for share;
     if not found then
         return null;
+    end if;
+    if p_user = app.current_user_id() then
+        return case when app.can_have_work(p_project, p_user,
+                                           (p_at at time zone 'Asia/Kolkata')::date)
+                    then false end;
     end if;
     select c.on_project into v_here
     from app.colleagues(p_project, (p_at at time zone 'Asia/Kolkata')::date) c
@@ -372,9 +392,7 @@ begin
           and (p_project is null or (pm.project_id = p_project and pm.user_id = p_user))
           and app.guest_is_spent(pm.project_id, pm.user_id)
           and (p_project is not null
-               or not exists (select 1 from app.comment_assignments a
-                              where a.project_id = pm.project_id and a.passed_from = pm.user_id
-                                and a.assigned_at > p_at - interval '1 minute'))
+               or not app.hand_over_undo_open(pm.project_id, pm.user_id, p_at))
         order by pm.project_id, pm.user_id
     loop
         perform 1 from app.projects p where p.id = g.project_id for no key update skip locked;
@@ -440,12 +458,14 @@ $$;
 
 revoke all on function app.guest_has_review_work(uuid, uuid) from public;
 revoke all on function app.guest_is_spent(uuid, uuid) from public;
+revoke all on function app.hand_over_undo_open(uuid, uuid, timestamptz) from public;
 revoke all on function app.colleagues(uuid, date) from public;
 revoke all on function app.colleagues_busy(uuid, date, date) from public;
 revoke all on function app.ensure_guest(uuid, uuid, timestamptz) from public;
 revoke all on function app.release_spent_guests(timestamptz, uuid, uuid) from public;
 grant execute on function app.guest_has_review_work(uuid, uuid) to xp_app;
 grant execute on function app.guest_is_spent(uuid, uuid) to xp_app;
+grant execute on function app.hand_over_undo_open(uuid, uuid, timestamptz) to xp_app;
 grant execute on function app.colleagues(uuid, date) to xp_app;
 grant execute on function app.colleagues_busy(uuid, date, date) to xp_app;
 grant execute on function app.ensure_guest(uuid, uuid, timestamptz) to xp_app;
@@ -582,6 +602,7 @@ declare
     v_removed text := app.privacy_redaction_text(p_at);
     v_inbound uuid[] := '{}';
     v_asked uuid[] := '{}';
+    v_passed text[];
 begin
     select u.studio_id, u.phone into v_studio, v_phone
     from app.users u where u.id = p_user;
@@ -612,35 +633,38 @@ begin
         set status = 'cancelled', cancel_reason = 'privacy', payload = null,
             updated_at = now(), final_at = coalesce(s.final_at, p_at)
         where s.outbox_id = any(v_asked) and s.status in ('held', 'queued');
+        -- A message without a payload is never sent, tried again or sent another way: one that is
+        -- with the provider at this moment ends there (`finish` of notify/src/deliver.rs).
         update app.notify_sends s set payload = null
-        where s.outbox_id = any(v_asked) and s.status <> 'sending' and s.payload is not null;
+        where s.outbox_id = any(v_asked) and s.payload is not null;
     end if;
 
     -- 0048: the reason of a hand-over they made, gave up or received, in what was said of it. A
     -- notice carries the time of its audit entry, so it is found also when the outbox was pruned.
-    update app.notify_outbox o set data = jsonb_set(o.data, '{reason}', to_jsonb(v_removed))
-    from app.privacy_hand_overs(p_user) h
-    where o.source = 'audit' and o.source_id = h.id::text and o.studio_id = v_studio
-      and o.data ->> 'reason' is distinct from v_removed;
-    update app.notifications n set body = v_removed
-    from app.privacy_hand_overs(p_user) h
-    where n.studio_id = v_studio and n.project_id = h.project_id and n.created_at = h.at
-      and n.event in ('handed_over', 'assigned_to_you') and n.body not in ('', v_removed);
-    -- A message may be about several hand-overs: its items name theirs.
-    update app.notify_sends s
-    set status = case when s.status in ('held', 'queued') then 'cancelled' else s.status end,
-        cancel_reason = case when s.status in ('held', 'queued') then 'privacy'
-                             else s.cancel_reason end,
-        final_at = case when s.status in ('held', 'queued') then coalesce(s.final_at, p_at)
-                        else s.final_at end,
-        payload = null,
-        batch_items = (select coalesce(jsonb_agg(i.e - 'note' order by i.n), '[]'::jsonb)
-                       from jsonb_array_elements(s.batch_items) with ordinality i(e, n)),
-        updated_at = now()
-    where s.studio_id = v_studio and s.event = 'assigned_to_you' and s.status <> 'sending'
-      and exists (select 1 from jsonb_array_elements(s.batch_items) e
-                  join app.privacy_hand_overs(p_user) h on h.id::text = e ->> 'hand_over'
-                  where e ? 'note');
+    select coalesce(array_agg(h.id::text), '{}') into v_passed from app.privacy_hand_overs(p_user) h;
+    if cardinality(v_passed) > 0 then
+        update app.notify_outbox o set data = jsonb_set(o.data, '{reason}', to_jsonb(v_removed))
+        where o.source = 'audit' and o.source_id = any(v_passed) and o.studio_id = v_studio
+          and o.data ->> 'reason' is distinct from v_removed;
+        update app.notifications n set body = v_removed
+        from app.privacy_hand_overs(p_user) h
+        where n.studio_id = v_studio and n.project_id = h.project_id and n.created_at = h.at
+          and n.event in ('handed_over', 'assigned_to_you') and n.body not in ('', v_removed);
+        -- A message may be about several hand-overs: its items name theirs.
+        update app.notify_sends s
+        set status = case when s.status in ('held', 'queued') then 'cancelled' else s.status end,
+            cancel_reason = case when s.status in ('held', 'queued') then 'privacy'
+                                 else s.cancel_reason end,
+            final_at = case when s.status in ('held', 'queued') then coalesce(s.final_at, p_at)
+                            else s.final_at end,
+            payload = null,
+            batch_items = (select coalesce(jsonb_agg(i.e - 'note' order by i.n), '[]'::jsonb)
+                           from jsonb_array_elements(s.batch_items) with ordinality i(e, n)),
+            updated_at = now()
+        where s.studio_id = v_studio and s.event = 'assigned_to_you'
+          and exists (select 1 from jsonb_array_elements(s.batch_items) e
+                      where e ->> 'hand_over' = any(v_passed) and e ? 'note');
+    end if;
 
     -- The person's inbound WhatsApp replies and everything forwarded from them.
     if v_phone is not null then
@@ -659,7 +683,7 @@ begin
             where s.outbox_id = any(v_inbound) and s.status in ('held', 'queued');
             update app.notify_sends s
             set payload = null
-            where s.outbox_id = any(v_inbound) and s.status <> 'sending' and s.payload is not null;
+            where s.outbox_id = any(v_inbound) and s.payload is not null;
             delete from app.notify_outbox o where o.id = any(v_inbound);
         end if;
     end if;

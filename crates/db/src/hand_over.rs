@@ -112,8 +112,9 @@ pub async fn colleagues(
                 None => 0,
                 Some(last) => days.iter().filter(|d| *d <= last).count(),
             };
-            // A freelancer who leaves within these days is nobody to suggest.
-            let leaves = ends.is_some_and(|e| days.last().is_some_and(|d| e < *d));
+            // A freelancer whose access ends within these days, the last one too, is nobody to
+            // suggest.
+            let leaves = ends.is_some_and(|e| days.last().is_some_and(|d| e <= *d));
             Colleague {
                 user_id: UserId(id),
                 name,
@@ -152,8 +153,8 @@ struct Held {
 }
 
 /// Pass `comments` on to `to`, all or nothing; answers how many moved. The holder of all of them
-/// may, whoever holds `comment.assign` (`may_assign`), and for [`undo::HOLD_SECS`] the person who passed them on
-/// back to whom they came from (Undo), while nothing happened to them. Refusals:
+/// may, whoever holds `comment.assign` (`may_assign`), and for [`undo::HOLD_SECS`] the person who
+/// passed them on back to whom they came from (Undo), while nothing happened to them. Refusals:
 /// `project_archived`, `not_yours_anymore`, `not_available` (`to`, D7), `comment_closed` (not open
 /// work, or done already: a finished comment is never opened again by this) and
 /// `extra_round_pending`. The same call again (also of an Undo) answers 0 before any of them.
@@ -229,12 +230,9 @@ pub async fn hand_over(
             return Ok(Outcome::Refused("extra_round_pending"));
         }
     }
-    // Only an Undo brings work back to the caller, who is on the project.
-    let available = if to == by {
-        undoes
-    } else {
-        ensure_guest(conn, project, to, now).await?.is_some()
-    };
+    // Only an Undo brings work back to the caller. Their row is locked like anybody's: they may be
+    // deactivated at this moment.
+    let available = (to != by || undoes) && ensure_guest(conn, project, to, now).await?.is_some();
     if !available {
         return Ok(Outcome::Refused("not_available"));
     }
@@ -359,6 +357,26 @@ pub async fn end_guest_if_spent(
         .fetch_one(conn)
         .await?;
     Ok(n > 0)
+}
+
+/// [`end_guest_if_spent`] for somebody who did not hand work back: the minute in which they can take
+/// back a hand-over of their own is theirs, and [`release_spent_guests`] ends the access after it.
+pub(crate) async fn end_guest_after_undo(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    user: UserId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let open: bool = sqlx::query_scalar("select app.hand_over_undo_open($1, $2, $3)")
+        .bind(project.as_uuid())
+        .bind(user.as_uuid())
+        .bind(now)
+        .fetch_one(&mut *conn)
+        .await?;
+    if !open {
+        end_guest_if_spent(conn, project, user, now).await?;
+    }
+    Ok(())
 }
 
 /// End the access of every guest whose last work on a project is closed. For the periodic runner:

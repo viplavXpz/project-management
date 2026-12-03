@@ -14,7 +14,7 @@
 -->
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { flagSentences } from '$lib/admin/errors';
 	import { api, sendJson } from '$lib/api/client';
@@ -917,9 +917,13 @@
 					uploading: sv.uploading ?? [],
 					qcFacts: {
 						qc: sv.qc ?? null,
-						required: !!(data.project as { qc_required?: boolean }).qc_required,
-						shareBy: (data.project as { share_by?: string }).share_by === 'lead' ? ('lead' as const) : ('artist' as const),
-						role: can.has('version.share') ? ('lead' as const) : ('artist' as const)
+						required: data.project.qc_required,
+						shareBy: data.project.share_by === 'lead' ? ('lead' as const) : ('artist' as const),
+						role: can.has('version.share') ? ('lead' as const) : ('artist' as const),
+						mayShare: sv.may_share,
+						shared: sv.share_pending ? ('waiting' as const) : ('no' as const),
+						waitDue: sv.share_pending?.due_at,
+						mayUndo: !!sv.share_pending && (sv.share_pending.asked_by_me || can.has('version.share'))
 					},
 					mayUpload: writable && can.has('version.upload'),
 					givenOn: sv.shared_at ? rowDay(instantDay(sv.shared_at)) : ''
@@ -932,19 +936,26 @@
 
 	const qc = $derived(sv?.qc ?? null);
 	const qcMine = $derived(!!qc?.checker_is_me);
+	// The checker's request can end under them (taken back, files changed): the page asks again now and then.
+	$effect(() => {
+		if (!qcMine || qc?.state !== 'asked') return;
+		const id = setInterval(() => void invalidate('app:versions').catch(() => {}), 15_000);
+		return () => clearInterval(id);
+	});
 	/** Words wait in the checker's box: the box stays after the request ended, with a line saying why. */
 	let qcHolding = $state(false);
 	const checking = $derived(qcMine && !!qc && (qc.state === 'asked' || qcHolding));
 	/** The checker already wrote a studio comment here since being asked ("Needs work" wants words). */
 	const qcWrote = $derived(
-		!!qc && rows.some((c) => isStudioComment(c) && c.side === 'studio' && c.version_id === data.version.id && c.author.user_id === me && c.created_at >= qc.asked_at)
+		!!qc && rows.some((c) => isStudioComment(c) && c.side === 'studio' && c.version_id === data.version.id && c.author.user_id === me && Date.parse(c.created_at) >= Date.parse(qc.asked_at))
 	);
 	/** Post the checker's comment on the whole draft; '' when saved, else the refusal in words. */
 	async function qcSave(body: string): Promise<string> {
 		const first = items[0];
 		if (!first) return 'This draft has no files to comment on.';
 		const result = await store.create(mutator, { item_id: first.id, body, anchor: { kind: 'whole', frame: null } }, false);
-		return result.status === 'ok' ? '' : messageOf(result);
+		if (result.status === 'ok') return '';
+		return messageOf(result) || 'Another change was still being saved. Press it again.';
 	}
 
 	// ---- Small things around it -------------------------------------------------------------
@@ -1217,6 +1228,7 @@
 						{qc}
 						hasComment={qcWrote}
 						bind:holding={qcHolding}
+						userId={me}
 						onsave={qcSave}
 						// A checker from outside the project loses the room with the answer, so nothing here reloads: back to My work.
 						onanswered={() => void goto('/my-work')}

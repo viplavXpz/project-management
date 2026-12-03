@@ -176,6 +176,16 @@ pub async fn begin(
         if let Err(code) = can_edit_items(&facts) {
             return Ok(Outcome::Refused(code));
         }
+        // Nor to one whose share waits: that file could not get in, and would stop the share.
+        let waits: bool = sqlx::query_scalar(
+            "select exists (select 1 from app.pending_shares where version_id = $1)",
+        )
+        .bind(version.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+        if waits {
+            return Ok(Outcome::Refused("version_share_pending"));
+        }
     }
     let (format, kind) = match classify(u.purpose, u.filename, u.size) {
         Ok(found) => found,

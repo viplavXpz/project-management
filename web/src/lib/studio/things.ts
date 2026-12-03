@@ -118,6 +118,11 @@ export function thingFacts(t: Thing, today: string): string[] {
 			if (t.blocked_by_plan) out.push('after the plan');
 			out.push(due);
 			break;
+		case 'version_ready_to_share':
+			// Where QC stands, for a review version the Lead may share.
+			if (t.qc) out.push(t.qc.passed ? (t.qc.by ? `QC passed by ${t.qc.by.trim().split(/\s+/)[0]}` : 'QC passed') : 'Not checked');
+			out.push(due || (t.overdue_days || t.urgency ? '' : ago(t.since_on, today)));
+			break;
 		default:
 			out.push(due || (t.overdue_days || t.urgency ? '' : ago(t.since_on, today)));
 	}

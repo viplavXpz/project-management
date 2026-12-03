@@ -11,7 +11,9 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import ActionBar from '$lib/ui/ActionBar.svelte';
-	import { watchQc } from './qc-watch';
+	import { onDestroy } from 'svelte';
+	import { forgetQcSoon, watchQc } from './qc-watch';
+	import type { QcWatch } from './qc-rules';
 	import { endedNote, NEEDS_COMMENT, QC_MESSAGES, type QcView } from './qc-rules';
 
 	let {
@@ -20,6 +22,7 @@
 		qc,
 		hasComment = false,
 		holding = $bindable(false),
+		userId,
 		onsave,
 		onanswered
 	}: {
@@ -30,6 +33,8 @@
 		hasComment?: boolean;
 		/** Words are waiting in the box: the page keeps this bar while that is so. */
 		holding?: boolean;
+		/** Who is typing: the words are kept for this person only. */
+		userId: string;
 		onsave: (body: string) => Promise<string>;
 		onanswered: () => void;
 	} = $props();
@@ -40,42 +45,66 @@
 	let box: HTMLTextAreaElement | undefined = $state();
 	const open = $derived(qc.state === 'asked' && qc.checker_is_me);
 	const ended = $derived(open ? '' : endedNote(qc.state));
+	// One flag over the whole of add / answer (the comment, then the answer): a second press waits.
+	let sending = $state(false);
+	let watch: QcWatch | null = null;
 	$effect(() => {
 		holding = text.trim() !== '';
-		watchQc({ version: versionId, text });
+		watch = { version: versionId, text, user: userId };
+		watchQc(watch);
 	});
+	// The room may be taken away under the checker (a guest's access ends with the request): the error
+	// page reads the words first; later they are forgotten.
+	onDestroy(() => forgetQcSoon(watch));
 
+	/** Post the words; they leave the box only when the server has them (a skipped save is not a save). */
 	async function saveText(): Promise<boolean> {
-		const body = text.trim();
+		const sent = text;
+		const body = sent.trim();
 		if (!body) return true;
 		const err = await onsave(body);
 		if (err) {
 			message = err;
 			return false;
 		}
-		text = '';
+		// Words typed meanwhile stay.
+		if (text === sent) text = '';
 		return true;
 	}
 
 	async function add() {
-		if (mutator.busy || !open) return;
+		if (sending || !open) return;
 		message = '';
 		if (!text.trim()) {
 			message = 'Write a comment first.';
 			box?.focus();
 			return;
 		}
-		await saveText();
+		sending = true;
+		try {
+			await saveText();
+		} finally {
+			sending = false;
+		}
 	}
 
 	async function answer(passed: boolean) {
-		if (mutator.busy || !open) return;
+		if (sending || !open) return;
 		message = '';
 		if (!passed && !text.trim() && !hasComment) {
 			message = NEEDS_COMMENT;
 			box?.focus();
 			return;
 		}
+		sending = true;
+		try {
+			await send(passed);
+		} finally {
+			sending = false;
+		}
+	}
+
+	async function send(passed: boolean) {
 		if (!(await saveText())) return;
 		const result = await mutator.run(
 			() =>
@@ -88,6 +117,7 @@
 			{ invalidate: false, messages: QC_MESSAGES, done: `${qc.asked_by.split(/\s+/)[0]} has been told` }
 		);
 		if (result.status === 'error') message = messageOf(result);
+		else if (result.status === 'skipped') message = 'Another change was still being saved. Press it again.';
 		else if (result.status === 'ok') {
 			watchQc(null);
 			onanswered();
@@ -103,7 +133,7 @@
 		<label for="qc-text-{qc.id}">Add a comment. Only the studio sees it.</label>
 		<textarea id="qc-text-{qc.id}" class="input" rows="2" bind:value={text} bind:this={box} data-testid="qc-text"></textarea>
 		<div class="add">
-			<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => void add()} data-testid="qc-add">Add comment</button>
+			<button type="button" class="btn quiet" aria-disabled={sending ? 'true' : undefined} onclick={() => void add()} data-testid="qc-add">Add comment</button>
 		</div>
 		<FormMessage {message} />
 	{/if}
@@ -112,7 +142,7 @@
 	<ActionBar
 		label="Check"
 		note={`Asked by ${qc.asked_by}`}
-		main={{ label: 'Passed', onclick: () => void answer(true), busy: mutator.busy, testid: 'qc-pass' }}
+		main={{ label: 'Passed', onclick: () => void answer(true), busy: sending, testid: 'qc-pass' }}
 		second={{ label: 'Needs work', onclick: () => void answer(false), testid: 'qc-needs' }}
 		testid="qc-actions"
 	/>

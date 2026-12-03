@@ -12,13 +12,13 @@ use auth::session::{SessionToken, session_ttl};
 use axum::{
     Router,
     body::Body,
-    http::{Request, Response, header},
+    http::{Request, Response, StatusCode, header},
 };
 use chrono::{DateTime, TimeZone, Utc};
 use db::roles::{BuiltinRoles, seed_builtin_roles};
 use db::testing::{NewInvitation, NewUser, StudioFixture, TestDb, UserStatus};
 use domain::clock::{Clock, FixedClock};
-use domain::ids::{InvitationId, UserId};
+use domain::ids::{InvitationId, UserId, VersionId};
 use domain::principal::Side;
 use http_body_util::BodyExt;
 use serde_json::Value;
@@ -94,6 +94,8 @@ pub struct Harness {
     pub wa: providers::FakeWhatsApp,
     /// The in-memory object store in the app's state.
     pub storage: Arc<storage::MemoryStore>,
+    /// What the share runner runs on.
+    pub state: api::AppState,
 }
 
 pub async fn harness(pool: PgPool) -> Harness {
@@ -129,7 +131,8 @@ pub async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harn
         storage: storage.clone(),
     };
     Harness {
-        app: build_app(state),
+        app: build_app(state.clone()),
+        state,
         db,
         studio,
         roles,
@@ -217,6 +220,34 @@ impl Harness {
             None => Body::empty(),
         };
         self.send(req.body(body).unwrap()).await
+    }
+
+    /// The clock moves on by the 5 minutes a share waits, and the runner runs once.
+    pub async fn five_minutes_later(&self) -> Vec<(VersionId, db::share_queue::Ran)> {
+        let wait = chrono::Duration::seconds(self.state.config.share_hold_secs);
+        self.clock.set(self.clock.now() + wait);
+        api::share_runner::run_once(&self.state).await
+    }
+
+    /// Press share and let the client have it: what one request did before the 5 minutes. A refusal
+    /// at the press is answered as it is; a refusal at the end fails the test. Answers `200
+    /// {client_number}`, the number the runner gave it.
+    pub async fn share(&self, uri: &str, session: &str) -> (StatusCode, Value) {
+        let res = self
+            .call(axum::http::Method::POST, uri, Some(session), None)
+            .await;
+        let (status, body) = (res.status(), body_json(res).await);
+        if status != StatusCode::OK {
+            return (status, body);
+        }
+        let keys: Vec<&String> = body.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["due_at"]);
+        match self.five_minutes_later().await.as_slice() {
+            [(_, db::share_queue::Ran::Shared(n))] => {
+                (status, serde_json::json!({ "client_number": n }))
+            }
+            other => panic!("{uri}: {other:?}"),
+        }
     }
 
     pub async fn me(&self, session: &str) -> Response<Body> {

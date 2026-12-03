@@ -26,7 +26,7 @@ use domain::principal::{Principal, Side};
 use domain::review::ReviewState;
 use domain::schedule::Calendar;
 use domain::studio_home::{
-    BookedWork, HomeAction, InvitedPerson, MAX_BOOKED, NewDateSuggestion, RunningProject,
+    BookedWork, HomeAction, InvitedPerson, MAX_BOOKED, NewDateSuggestion, QcLine, RunningProject,
     StudioItem, StudioItemKind, pushed_by_delay, sort_needs_you, sort_running, sort_waiting,
 };
 use sqlx::PgConnection;
@@ -84,6 +84,8 @@ struct Ready {
     is_final: bool,
     taken_back: bool,
     ready_at: DateTime<Utc>,
+    qc_required: bool,
+    by_artist: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -136,6 +138,8 @@ struct Loaded {
     needs: HashMap<Uuid, NeedsFacts>,
     unassigned: Vec<Unassigned>,
     ready: Vec<Ready>,
+    /// Who passed QC on the review versions in `ready`.
+    qc_passed: HashMap<Uuid, String>,
     extra: Vec<Extra>,
     delays: Vec<Delay>,
     invited: Vec<Invited>,
@@ -238,7 +242,11 @@ pub async fn load(
     let facts = crate::projects::facts_many(conn, &ids, &reviews).await?;
     let needs =
         crate::client_progress::needs_facts_loaded(conn, &typed, Some(reviews.clone())).await?;
-    let loaded = rows(conn, &ids, needs, now).await?;
+    let mut loaded = rows(conn, &ids, needs, now).await?;
+    // A freelancer hands nothing to a client (D12), whatever their role holds.
+    if crate::versions::is_freelancer(conn, p.user_id).await? {
+        loaded.ready.clear();
+    }
 
     let mut out = StudioHome::default();
     for x in projects.iter().filter(|x| !x.archived) {
@@ -437,6 +445,14 @@ fn one_project(
                 version_number: Some(v.number),
                 client_number: v.client_number,
                 taken_back: v.taken_back.then_some(true),
+                qc: (!v.is_final).then(|| QcLine {
+                    passed: loaded.qc_passed.contains_key(&v.version),
+                    by: loaded
+                        .qc_passed
+                        .get(&v.version)
+                        .filter(|_| may(Cap::PeopleViewArtistNames))
+                        .cloned(),
+                }),
                 since_on: Some(today_ist(v.ready_at)),
                 actions: vec![action],
                 ..item(
@@ -685,12 +701,14 @@ async fn rows(
     let mut ready: Vec<Ready> = sqlx::query_as(
         "select v.project_id, m.id as milestone, m.name as milestone_name, v.id as version, \
                 v.number, v.client_number, v.kind = 'final' as is_final, \
-                v.ever_shared as taken_back, greatest(v.created_at, i.ready_at) as ready_at \
+                v.ever_shared as taken_back, greatest(v.created_at, i.ready_at) as ready_at, \
+                p.qc_required, p.share_by = 'artist' as by_artist \
          from ( \
              select distinct on (milestone_id, kind) * from app.versions \
              where project_id = any($1) and deleted_at is null \
              order by milestone_id, kind, number desc) v \
          join app.milestones m on m.id = v.milestone_id \
+         join app.projects p on p.id = v.project_id \
          join lateral ( \
              select count(*) as items, \
                     count(*) filter (where f.status = 'ready' and f.deleted_at is null) as ready, \
@@ -700,7 +718,8 @@ async fn rows(
              where vi.version_id = v.id) i on true \
          where m.status <> 'done' and m.kind <> 'internal' \
            and i.items > 0 and i.items = i.ready and (i.fresh > 0 or v.ever_shared) \
-           and ((v.kind = 'review' and v.visibility = 'internal') \
+           and ((v.kind = 'review' and v.visibility = 'internal' \
+                 and not exists (select 1 from app.pending_shares s where s.version_id = v.id)) \
                 or (v.kind = 'final' and v.released_at is null and v.withdrawn_at is null))",
     )
     .bind(ids)
@@ -710,6 +729,21 @@ async fn rows(
     let candidates: Vec<Uuid> = ready.iter().map(|r| r.version).collect();
     let unfinished = crate::uploads::unfinished_for(conn, &candidates, now).await?;
     ready.retain(|r| !unfinished.iter().any(|u| u.version_id == r.version));
+    // A review version is the Lead's row where the Lead shares, and where the artists do only when
+    // none of them can share it; not while its share waits; where QC is required, once it passed.
+    let review = |r: &Ready| !r.is_final;
+    let review_ids: Vec<Uuid> = ready
+        .iter()
+        .filter(|r| review(r))
+        .map(|r| r.version)
+        .collect();
+    let leads = crate::share_queue::not_for_artists(conn, &review_ids).await?;
+    let passed = crate::share_queue::qc_passed_named(conn, &review_ids).await?;
+    ready.retain(|r| {
+        !review(r)
+            || ((!r.by_artist || leads.contains(&r.version))
+                && (!r.qc_required || passed.contains_key(&r.version)))
+    });
 
     let extra: Vec<Extra> = sqlx::query_as(
         "select q.project_id, q.id as request, r.number as round, (select count(*) from app.comments c where c.round_id = r.id and c.deleted_at is null)::int as comments, \
@@ -771,6 +805,7 @@ async fn rows(
             .collect(),
         unassigned,
         ready,
+        qc_passed: passed,
         extra,
         delays,
         invited,

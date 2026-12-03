@@ -170,8 +170,8 @@ impl W {
     }
 
     async fn share(&self, v: Uuid) {
-        self.ok(Method::POST, &self.v(v, "share"), &self.lena_s, None)
-            .await;
+        let (status, body) = self.h.share(&self.v(v, "share"), &self.lena_s).await;
+        assert!(status.is_success(), "{status} {body}");
     }
 
     async fn project(&self, s: &str) -> Value {

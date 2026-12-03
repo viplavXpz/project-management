@@ -430,7 +430,7 @@ async fn update(
                 Some(id) => roles::get_role(conn, id).await?,
                 None => None,
             };
-            if !users::set_studio_role(conn, target, role.id).await? {
+            if !users::set_studio_role(conn, target, role.id, now).await? {
                 return Err(ApiError::NotFound);
             }
             record(

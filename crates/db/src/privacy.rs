@@ -66,6 +66,7 @@ pub static SECTIONS: &[SectionFn] = &[
     qc_requests,
     decisions_in_portal,
     hand_over_reasons,
+    share_reasons,
     notes_mentioning,
     audit_as_actor,
     downloads,
@@ -79,6 +80,8 @@ pub static FORGET_HOOKS: &[ForgetFn] = &[
     // Plan 7 (C7-3): preferences, deliveries and notices go; the WhatsApp opt-out tombstone
     // stays.
     crate::notify::forget_person,
+    // The reasons of shares that wait (migration 0050).
+    crate::share_queue::forget_person,
 ];
 
 fn iso(t: DateTime<Utc>) -> String {
@@ -334,14 +337,39 @@ fn decisions_in_portal(
 
 /// Why they passed comments on to a colleague: what they wrote, and when.
 fn hand_over_reasons(c: &mut PgConnection, user: UserId) -> ConnFuture<'_, (&'static str, Value)> {
+    reasons(
+        c,
+        user,
+        ["hand_over_reasons", "comments.handed_over", "reason"],
+    )
+}
+
+/// Why they shared a version without QC, where the project wants one.
+fn share_reasons(c: &mut PgConnection, user: UserId) -> ConnFuture<'_, (&'static str, Value)> {
+    let what = [
+        "share_reasons",
+        "version.share_requested",
+        "without_qc_reason",
+    ];
+    reasons(c, user, what)
+}
+
+/// The export's `section`: the text under `key` of the person's own `action` entries.
+fn reasons<'c>(
+    c: &'c mut PgConnection,
+    user: UserId,
+    [section, action, key]: [&'static str; 3],
+) -> ConnFuture<'c, (&'static str, Value)> {
     Box::pin(async move {
         let rows = sqlx::query(
-            "select p.code, a.at, a.data ->> 'reason' as reason from app.audit_events a \
+            "select p.code, a.at, a.data ->> $3 as reason from app.audit_events a \
              join app.projects p on p.id = a.project_id \
-             where a.actor_user_id = $1 and a.action = 'comments.handed_over' \
-               and a.data ->> 'reason' is not null order by a.at, a.id",
+             where a.actor_user_id = $1 and a.action = $2 \
+               and a.data ->> $3 is not null order by a.at, a.id",
         )
         .bind(user.as_uuid())
+        .bind(action)
+        .bind(key)
         .fetch_all(&mut *c)
         .await?;
         let out = rows
@@ -354,7 +382,7 @@ fn hand_over_reasons(c: &mut PgConnection, user: UserId) -> ConnFuture<'_, (&'st
                 }))
             })
             .collect::<Result<Vec<_>, sqlx::Error>>()?;
-        Ok(("hand_over_reasons", rows_to_array(out)))
+        Ok((section, rows_to_array(out)))
     })
 }
 

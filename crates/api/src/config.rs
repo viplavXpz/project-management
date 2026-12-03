@@ -116,6 +116,9 @@ pub struct Config {
     /// After the last request on shutdown, how long background sends may still run
     /// (`SHUTDOWN_GRACE_SECS`, 0..=120, default 10).
     pub shutdown_grace_secs: u64,
+    /// How long a share waits before the client gets it, so it can be undone
+    /// (`SHARE_HOLD_SECONDS`, 1..=3600, default 300; 0 only with the `test-endpoints` feature).
+    pub share_hold_secs: i64,
     /// First retry delay of a failed message delivery; the second retry waits four times as
     /// long (`DELIVERY_RETRY_BASE_MS`, default 2000).
     pub delivery_retry_base_ms: u64,
@@ -198,6 +201,7 @@ impl std::fmt::Debug for Config {
             .field("db_pool_size", &self.db_pool_size)
             .field("request_timeout_secs", &self.request_timeout_secs)
             .field("shutdown_grace_secs", &self.shutdown_grace_secs)
+            .field("share_hold_secs", &self.share_hold_secs)
             .field("delivery_retry_base_ms", &self.delivery_retry_base_ms)
             .field("storage_provider", &self.storage_provider)
             .field("storage_endpoint", &self.storage_endpoint)
@@ -452,6 +456,12 @@ impl Config {
                 10,
                 0..=120,
             )?,
+            share_hold_secs: number(
+                "SHARE_HOLD_SECONDS",
+                get("SHARE_HOLD_SECONDS"),
+                300,
+                i64::from(!cfg!(feature = "test-endpoints"))..=3600,
+            )?,
             delivery_retry_base_ms: number(
                 "DELIVERY_RETRY_BASE_MS",
                 get("DELIVERY_RETRY_BASE_MS"),
@@ -686,6 +696,19 @@ mod tests {
             _ => Some("x".into()),
         });
         assert!(matches!(r, Err(ConfigError::Invalid("OTP_HMAC_SECRET", _))));
+    }
+
+    /// No wait at all only where the test endpoints are compiled in.
+    #[test]
+    fn a_share_waits_five_minutes_unless_told() {
+        let hold = |v: Option<&'static str>| {
+            let extra: Vec<_> = v.map(|v| ("SHARE_HOLD_SECONDS", v)).into_iter().collect();
+            Config::from_lookup(lookup(&extra)).map(|c| c.share_hold_secs)
+        };
+        assert_eq!(hold(None).ok(), Some(300));
+        assert_eq!(hold(Some("1")).ok(), Some(1));
+        assert_eq!(hold(Some("0")).is_ok(), cfg!(feature = "test-endpoints"));
+        assert!(hold(Some("3601")).is_err() && hold(Some("-1")).is_err());
     }
 
     fn lookup(extra: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {

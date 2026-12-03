@@ -265,6 +265,9 @@ const APPEND_ONLY_WRITERS: &[&str] = &[
     // Gate C-6: the 0030 backfill sets `project_id` on entries that had none (owner only, run
     // once by the migration; never callable by the runtime roles).
     "audit_backfill_projects",
+    // 0050: the words of an erased person about sharing without QC, when their row is erased (a
+    // trigger on app.users; nothing calls it).
+    "forget_share_reasons",
 ];
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
