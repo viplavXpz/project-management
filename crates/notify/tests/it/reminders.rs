@@ -551,7 +551,8 @@ fn reminder_template_reads_well_for_one_or_many() {
             "Riya",
             ORIGIN,
             d(12, 3),
-            d(12, 3)
+            d(12, 3),
+            &mon_sat()
         )),
         "Hi Riya, a friendly reminder about Kestrel film: your feedback on Lighting V3, due \
          tomorrow. Tap the button to open the portal."
@@ -579,6 +580,7 @@ fn reminder_template_reads_well_for_one_or_many() {
         ORIGIN,
         d(12, 3),
         d(12, 3),
+        &mon_sat(),
     ));
     assert_eq!(
         text,
@@ -587,21 +589,22 @@ fn reminder_template_reads_well_for_one_or_many() {
     );
 }
 
-/// The words are made on the day of sending from what the row carries: the working days after
-/// the due day and the agreed delivery date, written when the reminder was scanned.
+/// The row carries the agreed delivery date and the contact the client may see, written when the
+/// reminder was scanned; the late days are not stored.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_scanned_reminder_carries_what_the_words_need(pool: PgPool) {
     let w = world(pool).await;
     open_review_at(&w, ist(1, 9, 0), d(12, 4)).await;
     assert_eq!(scan(&w, ist(3, 9, 31)).await, 1);
-    let (after, delivery): (serde_json::Value, serde_json::Value) = sqlx::query_as(
-        "select data -> 'working_after', data -> 'delivery_on' from app.notify_outbox           where action = 'reminder'",
+    let (delivery, contact, snapshot): (serde_json::Value, serde_json::Value, bool) = sqlx::query_as(
+        "select data -> 'delivery_on', data -> 'contact', data ? 'working_after'            from app.notify_outbox where action = 'reminder'",
     )
     .fetch_one(&w.db.admin)
     .await
     .unwrap();
-    let after: Vec<NaiveDate> = serde_json::from_value(after).unwrap();
-    assert!(after.first().is_some_and(|f| *f > d(12, 4)), "{after:?}");
+    // Late days are counted when the message is made, on the calendar then: no snapshot.
+    assert!(!snapshot);
+    assert!(contact.is_null() || contact.is_string());
     // Only a delivery date the client agreed to is named, else the key holds null.
     let agreed: Option<NaiveDate> = sqlx::query_scalar(
         "select agreed_date from app.milestones where project_id = $1 and kind = 'delivery'             and not dates_placeholder",
@@ -614,37 +617,50 @@ async fn a_scanned_reminder_carries_what_the_words_need(pool: PgPool) {
     assert_eq!(delivery, serde_json::to_value(agreed).unwrap());
 }
 
+fn mon_sat() -> domain::schedule::Calendar<'static> {
+    use chrono::Weekday::*;
+    domain::schedule::Calendar {
+        weekdays: &[Mon, Tue, Wed, Thu, Fri, Sat],
+        holidays: &[],
+    }
+}
+
 /// One message a day, also with several items: each line and the single message are worded for
-/// the day of sending, from the due day and the working days after it.
+/// the day of sending, on the calendar then.
 #[test]
 fn reminder_items_are_worded_on_the_day_of_sending() {
     use serde_json::json;
-    let after: Vec<String> = (8..=12)
-        .chain(14..=19)
-        .map(|n| format!("2026-12-{n:02}"))
-        .collect();
-    let item = |action: &str, due: &str, delivery: serde_json::Value| {
+    let item = |action: &str,
+                due: &str,
+                delivery: serde_json::Value,
+                contact: serde_json::Value| {
         json!({
             "project": "Kestrel film", "what": "x", "action": action, "ask": "Please send your feedback",
-            "nobody": null, "due_on": due, "working_after": after, "delivery_on": delivery,
+            "nobody": null, "due_on": due, "delivery_on": delivery, "contact": contact,
             "title": "old", "when": "old", "body": "old"
         })
     };
-    let one = [item("review Hero film", "2026-12-07", json!("2026-12-22"))];
-    let c = reminders::compose_batch(&one, "Riya", ORIGIN, d(12, 9), d(12, 9));
+    let one = [item(
+        "review Hero film",
+        "2026-12-07",
+        json!("2026-12-22"),
+        json!("Lena"),
+    )];
+    let c = reminders::compose_batch(&one, "Riya", ORIGIN, d(12, 9), d(12, 9), &mon_sat());
     assert_eq!(c.title, "2 days late: review Hero film");
     assert!(c.body.contains("may move by 2 working days"), "{}", c.body);
+    assert!(c.body.contains("Lena can help"), "{}", c.body);
     let wa = c.whatsapp.unwrap();
     assert_eq!(wa.params[3], "2 working days late, your delivery may move");
     // The same message read on its day: the last day.
-    let c = reminders::compose_batch(&one, "Riya", ORIGIN, d(12, 7), d(12, 7));
+    let c = reminders::compose_batch(&one, "Riya", ORIGIN, d(12, 7), d(12, 7), &mon_sat());
     assert_eq!(c.title, "Last day: review Hero film by 18:00 IST");
     // Several items: one email, one line each, with the project.
     let many = [
         one[0].clone(),
-        item("confirm the plan", "2026-12-09", json!(null)),
+        item("confirm the plan", "2026-12-09", json!(null), json!(null)),
     ];
-    let c = reminders::compose_batch(&many, "Riya", ORIGIN, d(12, 8), d(12, 8));
+    let c = reminders::compose_batch(&many, "Riya", ORIGIN, d(12, 8), d(12, 8), &mon_sat());
     assert_eq!(c.title, "2 things are waiting for you");
     assert!(
         c.email_text
@@ -657,5 +673,30 @@ fn reminder_items_are_worded_on_the_day_of_sending() {
             .contains("Tomorrow: confirm the plan by 18:00 IST (Kestrel film)"),
         "{}",
         c.email_text
+    );
+    // One WhatsApp message for several: the most urgent item, in plain words, with its own
+    // delivery words only.
+    assert_eq!(
+        c.whatsapp.unwrap().params[3],
+        "the most urgent is 1 working day late, your delivery may move"
+    );
+    let c = reminders::compose_batch(&many, "Riya", ORIGIN, d(12, 9), d(12, 9), &mon_sat());
+    assert_eq!(
+        c.whatsapp.unwrap().params[3],
+        "the most urgent is 2 working days late, your delivery may move"
+    );
+    let other = [
+        item("review Hero film", "2026-12-07", json!(null), json!(null)),
+        item(
+            "confirm the plan",
+            "2026-12-09",
+            json!("2026-12-22"),
+            json!(null),
+        ),
+    ];
+    let c = reminders::compose_batch(&other, "Riya", ORIGIN, d(12, 9), d(12, 9), &mon_sat());
+    assert_eq!(
+        c.whatsapp.unwrap().params[3],
+        "the most urgent is 2 working days late"
     );
 }

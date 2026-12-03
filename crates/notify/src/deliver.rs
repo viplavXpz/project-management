@@ -513,13 +513,16 @@ pub async fn deliver_once(
                 let left = crate::reminders::items_left(&mut conn, &send, now).await?;
                 if !left.is_empty() {
                     let first = text(&send.payload, "first_name");
-                    let days = fanout::DayCtx::at(&cfg.app_origin, contact.tz.as_deref(), now);
+                    let calendar = crate::waiting::studio_calendar(&mut conn, send.studio).await?;
+                    let days =
+                        fanout::DayCtx::at(&cfg.app_origin, &calendar, contact.tz.as_deref(), now);
                     let fresh = crate::reminders::compose_batch(
                         &left,
                         &first,
                         days.origin,
                         days.today,
                         days.local_today,
+                        &calendar.cal(),
                     );
                     let project = send.payload.get("project").cloned();
                     send.payload = fanout::payload(&fresh, &first, project.as_ref());

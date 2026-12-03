@@ -1115,7 +1115,10 @@ pub async fn load(
             ))
         }
         // The scanners' events (S4): their facts ride in the outbox row's data.
-        EventKey::Reminder => crate::reminders::load(row, project, label),
+        EventKey::Reminder => {
+            let cal = crate::waiting::studio_calendar(conn, row.studio).await?;
+            crate::reminders::load(row, project, label, &cal)
+        }
         EventKey::DoubleBooked => crate::clashes::load(row),
         EventKey::Digest => crate::digest::load(row),
         // The WhatsApp reply (S3) brings its own facts.

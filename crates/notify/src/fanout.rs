@@ -392,15 +392,23 @@ async fn already_announced(
 #[derive(Debug, Clone, Copy)]
 pub struct DayCtx<'a> {
     pub origin: &'a str,
+    /// The studio's calendar now (a reminder counts its late days on it).
+    pub calendar: &'a crate::waiting::StudioCalendar,
     pub today: chrono::NaiveDate,
     pub local_today: chrono::NaiveDate,
 }
 
 impl<'a> DayCtx<'a> {
     /// The days at `at` for a person whose stored zone is `tz` (IST when unknown).
-    pub fn at(origin: &'a str, tz: Option<&str>, at: DateTime<Utc>) -> Self {
+    pub fn at(
+        origin: &'a str,
+        calendar: &'a crate::waiting::StudioCalendar,
+        tz: Option<&str>,
+        at: DateTime<Utc>,
+    ) -> Self {
         DayCtx {
             origin,
+            calendar,
             today: domain::planning::today_ist(at),
             local_today: at.with_timezone(&quiet::time_zone(tz)).date_naive(),
         }
@@ -490,6 +498,7 @@ fn batch_payload(
             days.origin,
             days.today,
             days.local_today,
+            &days.calendar.cal(),
         );
         // Several projects: the footer names none.
         let one_project = items
@@ -656,6 +665,7 @@ async fn fan_event(
         .project()
         .map(|project| json!({"code": project.code, "name": project.name}));
     let mut inbox_done = false;
+    let calendar = crate::waiting::studio_calendar(conn, row.studio).await?;
     for c in contacts(conn, &users, now).await? {
         // S-8: a message speaks to one side; anyone else resolved by mistake hears nothing.
         if spec.audience.is_some_and(|a| a != c.side) {
@@ -675,7 +685,7 @@ async fn fan_event(
         let first = c.first_name().to_string();
         let composed = compose(&loaded.facts, side, &first, 1);
         let batch_key = batch_key(event, c.user, loaded.project, row.at);
-        let days = DayCtx::at(&cfg.app_origin, c.tz.as_deref(), row.at.max(now));
+        let days = DayCtx::at(&cfg.app_origin, &calendar, c.tz.as_deref(), row.at.max(now));
         let notice_id = if spec.in_app {
             let (id, new) = notice(
                 conn,
