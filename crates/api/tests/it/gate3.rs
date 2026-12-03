@@ -949,14 +949,24 @@ async fn briefs_have_a_byte_budget(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(begin(&w, &w.lena_s, brief(1)).await.0, StatusCode::CREATED);
-    // Review files are not briefs.
+    // Review files are not briefs: they have their own 2 GiB limit (small-server S2), and the
+    // quota above does not apply to them.
     let (status, _) = begin(
         &w,
         &w.lena_s,
-        json!({ "purpose": "review", "filename": "a.mp4", "size": 3 * GIB }),
+        json!({ "purpose": "review", "filename": "a.mp4", "size": 2 * GIB }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        begin(
+            &w,
+            &w.lena_s,
+            json!({ "purpose": "review", "filename": "a.mp4", "size": 3 * GIB })
+        )
+        .await,
+        refused("file_too_large")
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
