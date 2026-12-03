@@ -24,14 +24,19 @@ pub const OPEN_FOR: chrono::Duration = chrono::Duration::minutes(10);
 
 /// The caller's own PDF export of `project` that is still being made (queued, made less than
 /// [`OPEN_FOR`] ago, not expired), newest first: a second press joins it instead of queuing
-/// another print. Row-level security shows the requester their own exports only.
+/// another print. Not one that lacks a decision recorded since it was asked for (the history only
+/// grows). Row-level security shows the requester their own exports only.
 pub async fn open_pdf(
     conn: &mut PgConnection,
     project: ProjectId,
     now: DateTime<Utc>,
 ) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
-        "select id from app.decision_exports          where project_id = $1 and format = 'pdf' and status = 'queued'            and created_at > $2 and expires_at > $3          order by created_at desc limit 1",
+        "select e.id from app.decision_exports e \
+         where e.project_id = $1 and e.format = 'pdf' and e.status = 'queued' \
+           and e.created_at > $2 and e.expires_at > $3 \
+           and e.rows >= (select count(*) from app.project_history h where h.project_id = $1) \
+         order by e.created_at desc limit 1",
     )
     .bind(project.as_uuid())
     .bind(now - OPEN_FOR)

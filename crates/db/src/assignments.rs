@@ -339,7 +339,30 @@ pub struct FixRow {
 /// recorded yet (status `logged`) is never listed (Plan 4 D38).
 pub async fn fixes_for(conn: &mut PgConnection, user: UserId) -> Result<Vec<FixRow>, sqlx::Error> {
     let rows = sqlx::query(&format!(
-        "select c.id, c.project_id, p.name, m.name, c.version_id, c.version_item_id, c.file_id,                 c.number, c.status, c.body, c.frame_index, c.anchor_kind = 'pin',                 exists (select 1 from app.comment_snapshots cs where cs.comment_id = c.id),                 coalesce(v.feedback_due_on, m.planned_end),                 (v.feedback_due_on is null and m.dates_placeholder),                 case when c.logged_by is not null then ob.via end,                 case when c.logged_by is not null then ob.agreed_on end,                 ca.assigned_at, p.code, exists (select 1 from app.comment_done d where d.comment_id = c.id) as done, app.disputed_by(c.id) as disputed_by, (ca.auto and ca.assignee_id = (select f.uploaded_by from app.files f where f.id = c.file_id)) as auto,                 (select max(dv.number) from app.comment_addresses da                    join app.versions dv on dv.id = da.version_id                  where da.comment_id = c.id and dv.deleted_at is null                    and dv.visibility <> 'shared' and dv.released_at is null) as in_draft,                 (select k.display_name from app.project_contact(p.id) k limit 1) as draft_with, {HANDED_OVER}          from app.comment_assignments ca          join app.comments c on c.id = ca.comment_id          join app.projects p on p.id = c.project_id          join app.milestones m on m.id = c.milestone_id          join app.versions v on v.id = c.version_id          left join app.rounds r on r.id = c.round_id          left join app.on_behalf_records ob on ob.id = r.on_behalf_id          where ca.assignee_id = $1 and $1 = app.current_user_id()            and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened')            and p.archived_at is null          order by ca.assigned_at, c.id",
+        "select c.id, c.project_id, p.name, m.name, c.version_id, c.version_item_id, c.file_id, \
+         c.number, c.status, c.body, c.frame_index, c.anchor_kind = 'pin', \
+         exists (select 1 from app.comment_snapshots cs where cs.comment_id = c.id), \
+         coalesce(v.feedback_due_on, m.planned_end), \
+         (v.feedback_due_on is null and m.dates_placeholder), \
+         case when c.logged_by is not null then ob.via end, \
+         case when c.logged_by is not null then ob.agreed_on end, \
+         ca.assigned_at, p.code,          exists (select 1 from app.comment_done d where d.comment_id = c.id) as done,          app.disputed_by(c.id) as disputed_by,          (ca.auto and ca.assignee_id = (select f.uploaded_by from app.files f                                         where f.id = c.file_id)) as auto, \
+         (select max(dv.number) from app.comment_addresses da \
+         join app.versions dv on dv.id = da.version_id \
+         where da.comment_id = c.id and dv.deleted_at is null \
+         and dv.visibility <> 'shared' and dv.released_at is null) as in_draft, \
+         (select k.display_name from app.project_contact(p.id) k limit 1) as draft_with,          {HANDED_OVER} \
+         from app.comment_assignments ca \
+         join app.comments c on c.id = ca.comment_id \
+         join app.projects p on p.id = c.project_id \
+         join app.milestones m on m.id = c.milestone_id \
+         join app.versions v on v.id = c.version_id \
+         left join app.rounds r on r.id = c.round_id \
+         left join app.on_behalf_records ob on ob.id = r.on_behalf_id \
+         where ca.assignee_id = $1 and $1 = app.current_user_id() \
+         and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened') \
+         and p.archived_at is null \
+         order by ca.assigned_at, c.id",
     ))
     .bind(user.as_uuid())
     .fetch_all(conn)

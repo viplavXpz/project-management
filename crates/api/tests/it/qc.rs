@@ -642,6 +642,214 @@ async fn a_checker_who_leaves_withdraws_the_request(pool: PgPool) {
     assert_eq!(t.w.n(withdrawn).await, 3);
 }
 
+/// The users trigger alone: somebody who reaches every project is on none, so no membership ends
+/// with the deactivation. What it writes has the writer's time, not the server's.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_deactivated_lead_gives_the_request_back(pool: PgPool) {
+    let t = t(pool).await;
+    let h = &t.w.h;
+    let uma = h
+        .studio
+        .staff("Uma", "uma@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let q = t.asked(uma).await;
+    assert_eq!(t.member(uma).await, None);
+    t.tick(600);
+    let uri = format!("/api/admin/users/{uma}");
+    let body = json!({ "status": "deactivated" });
+    let (status, body) = t.w.call(Method::PATCH, &uri, &t.w.asha_s, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(t.state(q).await, "withdrawn");
+    let at: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("select answered_at from app.qc_requests where id = $1")
+            .bind(q)
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(at, domain::clock::Clock::now(&*h.clock));
+}
+
+/// A checker whose new role can no longer check gives the request back at once; one whose role
+/// itself was narrowed, with the morning scan.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_checker_who_can_no_longer_check_gives_it_back(pool: PgPool) {
+    use domain::capability::Cap;
+    use domain::principal::{ProjectScope, Side};
+    let t = t(pool).await;
+    let s = &t.w.h.studio;
+    let caps = [
+        Cap::ProjectView,
+        Cap::VersionViewInternal,
+        Cap::CommentCreate,
+    ];
+    let role = async |name: &str, caps: &[Cap]| {
+        s.role(Side::Studio, name, Some(ProjectScope::Assigned), caps)
+            .await
+            .unwrap()
+    };
+    let checks = role("Checks", &caps).await;
+    let looks = role("Looks", &caps[..2]).await;
+    let omar = s.staff("Omar", "omar@xperie.nz", checks).await.unwrap();
+    s.assign(t.w.p1, omar).await.unwrap();
+    let q = t.asked(omar).await;
+    let uri = format!("/api/admin/users/{omar}");
+    let patch = async |role: domain::ids::RoleId| {
+        let body = json!({ "role_id": role });
+        let (status, body) = t.w.call(Method::PATCH, &uri, &t.w.asha_s, Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    };
+    patch(looks).await;
+    assert_eq!(t.state(q).await, "withdrawn");
+    patch(checks).await;
+    let q = t.asked(omar).await;
+    patch(checks).await;
+    assert_eq!(t.state(q).await, "asked");
+    s.set_role_caps(checks, &caps[..2]).await.unwrap();
+    let ended: i32 = sqlx::query_scalar("select app.end_stranded_qc($1)")
+        .bind(t0())
+        .fetch_one(&t.w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!((ended, t.state(q).await.as_str()), (1, "withdrawn"));
+}
+
+/// The same request again is the same request (a retry after a lost answer); another one is not.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn asking_again_the_same_changes_nothing(pool: PgPool) {
+    let t = t(pool).await;
+    let a = &t.w.arun_s;
+    let body = json!({ "checker": t.mia, "look_at": "The label" });
+    let (first, one) = t.ask_of(a, t.v, body.clone()).await;
+    assert_eq!(first, StatusCode::CREATED, "{one}");
+    t.tick(5);
+    let (again, two) = t.ask_of(a, t.v, body.clone()).await;
+    assert_eq!(again, StatusCode::CREATED, "{two}");
+    assert_eq!(one, two);
+    assert_eq!(t.audits("qc.requested").await, 1);
+    let open = unprocessable("qc_open");
+    assert_eq!(t.ask(a, t.mia).await, open, "other words");
+    assert_eq!(t.ask(a, t.w.lena).await, open, "another checker");
+    assert_eq!(
+        t.ask_of(&t.w.lena_s, t.v, body).await,
+        open,
+        "another asker"
+    );
+}
+
+/// Passed, asked once more, and the version shared meanwhile: the files are those that passed.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_request_that_fell_away_does_not_hide_a_pass(pool: PgPool) {
+    let t = t(pool).await;
+    let q = t.asked(t.w.lena).await;
+    assert_eq!(t.answer(&t.w.lena_s, q, true).await.0, StatusCode::OK);
+    t.tick(60);
+    let q2 = t.asked(t.mia).await;
+    assert!(!t.passed().await, "an open question counts");
+    sqlx::query(
+        "update app.versions set visibility = 'shared', ever_shared = true, client_number = 9, \
+         shared_at = now(), shared_by = created_by where id = $1",
+    )
+    .bind(t.v)
+    .execute(&t.w.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(t.state(q2).await, "reset");
+    assert!(t.passed().await);
+    assert_eq!(t.qc().await["state"], "passed");
+}
+
+/// A guest who passed their last comment on keeps the minute of its Undo, also when a QC request
+/// ends meanwhile, answered or not.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_guest_checker_keeps_the_undo_of_a_hand_over(pool: PgPool) {
+    let t = t(pool).await;
+    t.comment_on(&t.w.arun_s, t.item).await;
+    for answered in [true, false] {
+        let q = t.asked(t.mia).await;
+        sqlx::query(
+            "insert into app.comment_assignments (comment_id, studio_id, project_id, assignee_id, \
+             assigned_by, assigned_at, passed_from) \
+             select id, studio_id, project_id, $1, $2, $3, $2 from app.comments \
+             where project_id = $4 and deleted_at is null limit 1 \
+             on conflict (comment_id) do update set assignee_id = excluded.assignee_id, \
+             assigned_at = excluded.assigned_at, passed_from = excluded.passed_from",
+        )
+        .bind(t.arun.as_uuid())
+        .bind(t.mia.as_uuid())
+        .bind(domain::clock::Clock::now(&*t.w.h.clock))
+        .bind(t.w.p1.as_uuid())
+        .execute(&t.w.h.db.admin)
+        .await
+        .unwrap();
+        assert_eq!(
+            t.w.n("select count(*) from app.comment_assignments where passed_from is not null")
+                .await,
+            1
+        );
+        t.tick(10);
+        if answered {
+            assert_eq!(t.answer(&t.mia_s, q, true).await.0, StatusCode::OK);
+        } else {
+            t.replace(t.w.slots[1], "b3.png").await;
+            assert_eq!(t.state(q).await, "reset");
+        }
+        assert_eq!(t.member(t.mia).await.as_deref(), Some("active"));
+        t.tick(60);
+        let now = domain::clock::Clock::now(&*t.w.h.clock);
+        let mut tx = t.w.h.db.app.begin().await.unwrap();
+        let n = db::hand_over::release_spent_guests(&mut tx, now)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(n, 1, "then it ends");
+    }
+}
+
+/// A freelancer may ask for QC of their own draft; a preview of them asks and answers nothing.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_freelancer_asks_and_a_preview_does_not(pool: PgPool) {
+    let t = t(pool).await;
+    let ends = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+    let h = &t.w.h;
+    let fon = h
+        .studio
+        .freelancer("Fon", "fon@mail.com", h.roles.freelancer, ends)
+        .await
+        .unwrap();
+    h.studio.assign(t.w.p1, fon).await.unwrap();
+    let fon_s = h.session_for(fon).await;
+    let f = file(&t.w, "f.png", fon).await;
+    let v = version(&t.w, 3, fon, &[(t.w.slots[0], f)]).await;
+    let mia = json!({ "checker": t.mia });
+    // Only people of the project (D7).
+    let got = t.ask_of(&fon_s, v, mia.clone()).await;
+    assert_eq!(got, unprocessable("not_available"));
+    // A preview of them by the Admin changes nothing.
+    let uri = format!("/api/admin/preview/{fon}");
+    let res = h.call(Method::POST, &uri, Some(&t.w.asha_s), None).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let cookies = set_cookies(&res);
+    let [token, admin] =
+        ["xp_session", "xp_session_admin"].map(|n| cookie_value(&cookies, n).unwrap());
+    let req = axum::http::Request::builder()
+        .method(Method::POST)
+        .uri(t.w.vv(v, "qc"))
+        .header(
+            axum::http::header::COOKIE,
+            format!("xp_session={token}; xp_session_admin={admin}"),
+        )
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(
+            json!({ "checker": t.arun }).to_string(),
+        ))
+        .unwrap();
+    assert_eq!(h.send(req).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(t.w.n("select count(*) from app.qc_requests").await, 0);
+    let (status, body) = t.ask_of(&fon_s, v, json!({ "checker": t.arun })).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
 // ---------------------------------------------------------------------------------------------
 // Races (Review Focus 4)
 // ---------------------------------------------------------------------------------------------
@@ -849,18 +1057,11 @@ async fn erasure_and_export_cover_what_to_look_at(pool: PgPool) {
     t.tick(60);
     let q2 = ask(&t.w.lena_s, t.mia, "Arun Prakash did shot 3").await;
 
-    let asha: Uuid = sqlx::query_scalar("select id from app.users where display_name = 'Asha'")
-        .fetch_one(&t.w.h.db.admin)
-        .await
-        .unwrap_or_default();
     let export = async |who: UserId| {
-        db::tx::with_user(&t.w.h.db.app, UserId(asha), async |c| {
-            db::privacy::export_person(c, who).await
-        })
-        .await
-        .unwrap()
-        .unwrap()["qc_requests"]
-            .clone()
+        let uri = format!("/api/admin/people/{who}/data-export");
+        let (status, body) = t.w.call(Method::GET, &uri, &t.w.asha_s, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["sections"]["qc_requests"].clone()
     };
     let mine = export(t.arun).await;
     assert_eq!(mine.as_array().unwrap().len(), 1);
@@ -870,12 +1071,47 @@ async fn erasure_and_export_cover_what_to_look_at(pool: PgPool) {
     assert_eq!(hers.as_array().unwrap().len(), 2);
     assert!(!hers.to_string().contains("secret"), "another's text");
 
-    sqlx::query("select app.notify_forget_core($1, $2)")
-        .bind(t.arun.as_uuid())
-        .bind(t0())
+    // What the notifier made of it: one message that waits, one that is with the provider; and a
+    // notice whose outbox row was pruned.
+    for (n, status) in ["queued", "sending"].into_iter().enumerate() {
+        sqlx::query(
+            "insert into app.notify_sends (studio_id, outbox_id, event, user_id, channel, \
+             idempotency_key, status, send_after, payload, lease_token, lease_expires_at) \
+             select studio_id, id, 'qc_requested', $1, 'email', 'k' || $2, $3, now(), \
+                    jsonb_build_object('body', 'My secret reason'), \
+                    case when $3 = 'sending' then gen_random_uuid() end, \
+                    case when $3 = 'sending' then now() end \
+             from app.notify_outbox where action = 'qc.requested' and subject_id = $4",
+        )
+        .bind(t.mia.as_uuid())
+        .bind(n.to_string())
+        .bind(status)
+        .bind(q1)
         .execute(&t.w.h.db.admin)
         .await
         .unwrap();
+    }
+    sqlx::query(
+        "insert into app.notifications (studio_id, user_id, event, category, project_id, title, \
+         body, created_at) select studio_id, checker_id, 'qc_requested', 'my_work', project_id, \
+         'Check it', 'Look at: My secret reason', asked_at from app.qc_requests where id = $1",
+    )
+    .bind(q1)
+    .execute(&t.w.h.db.admin)
+    .await
+    .unwrap();
+    let copies = "select (select count(*) from app.notify_sends where payload::text like '%secret%') \
+         + (select count(*) from app.notifications where body like '%secret%') \
+         + (select count(*) from app.notify_outbox where data::text like '%secret%') \
+         + (select count(*) from app.audit_events where data::text like '%secret%') \
+         + (select count(*) from app.qc_requests where look_at like '%secret%')";
+    assert_eq!(t.w.n(copies).await, 4, "two sends, a notice, the request");
+    let uri = format!("/api/admin/people/{}/erase", t.arun);
+    let body = json!({ "confirm_name": "Arun Prakash", "reason": "Asked by email",
+                       "redact_notes": [] });
+    let (status, body) = t.w.call(Method::POST, &uri, &t.w.asha_s, Some(body)).await;
+    assert!(status.is_success(), "{status} {body}");
+    assert_eq!(t.w.n(copies).await, 0);
     let text = async |q: Uuid| -> String {
         sqlx::query_scalar("select look_at from app.qc_requests where id = $1")
             .bind(q)

@@ -162,7 +162,8 @@ pub async fn find_by_google_sub<'e>(
     sub: &str,
 ) -> Result<Option<UserLookup>, sqlx::Error> {
     let row: Option<LookupRow> = sqlx::query_as(
-        "select user_id, side, status, is_freelancer, access_ends_on          from app.auth_find_user_by_google_sub($1, $2) limit 1",
+        "select user_id, side, status, is_freelancer, access_ends_on \
+         from app.auth_find_user_by_google_sub($1, $2) limit 1",
     )
     .bind(studio.as_uuid())
     .bind(sub)
@@ -236,7 +237,11 @@ pub async fn deactivate(
     let newly = previous.as_deref().filter(|s| *s != "deactivated");
     if let Some(previous) = newly {
         sqlx::query(
-            "insert into app.audit_events              (studio_id, actor_user_id, action, target_type, target_id, data, at)              select app.current_studio_id(), app.current_user_id(), 'user.deactivated', 'user', $1,                     jsonb_build_object('before', jsonb_build_object('status', $3::text),                                        'after', jsonb_build_object('status', 'deactivated')), $2",
+            "insert into app.audit_events \
+             (studio_id, actor_user_id, action, target_type, target_id, data, at) \
+             select app.current_studio_id(), app.current_user_id(), 'user.deactivated', 'user', $1, \
+             jsonb_build_object('before', jsonb_build_object('status', $3::text), \
+             'after', jsonb_build_object('status', 'deactivated')), $2",
         )
         .bind(user.as_uuid())
         .bind(now)
@@ -253,7 +258,8 @@ pub async fn deactivate(
     }
     if newly.is_some() {
         sqlx::query(
-            "update app.users set status = 'deactivated', deactivated_at = $2              where id = $1 and status <> 'deactivated'",
+            "update app.users set status = 'deactivated', deactivated_at = $2 \
+             where id = $1 and status <> 'deactivated'",
         )
         .bind(user.as_uuid())
         .bind(now)
@@ -513,12 +519,16 @@ pub async fn delete_invitee_checked(
     })
 }
 
-/// Give a studio user another studio role. Returns whether a membership was updated.
+/// Give a studio user another studio role. Returns whether a membership was updated. QC requests
+/// they can no longer check end with it (migration 0049), so their projects are locked first.
 pub async fn set_studio_role(
     conn: &mut sqlx::PgConnection,
     user: UserId,
     role: RoleId,
+    now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
+    lock_projects_of(conn, user).await?;
+    crate::history::set_write_time(conn, now).await?;
     let res = sqlx::query(
         "update app.studio_memberships set role_id = $2 \
          where user_id = $1 and studio_id = app.current_studio_id()",

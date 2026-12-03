@@ -1307,6 +1307,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             // UX redesign (0046): a trigger.
             "note_moved_dates",
             // 0049: triggers of QC requests and their core; the daily scan is the notifier's.
+            "can_check",
             "end_qc",
             "end_stranded_qc",
             "qc_checker_left",

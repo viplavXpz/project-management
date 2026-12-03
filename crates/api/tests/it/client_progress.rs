@@ -278,6 +278,21 @@ async fn hrefs_follow_d5(pool: PgPool) {
     }
 }
 
+/// Takes the late count and the state out of every bar (`urgency`), and of nothing else.
+fn without_bars(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            if let Some(Value::Object(bar)) = o.get_mut("urgency") {
+                assert!(bar.remove("late").is_some_and(|n| n.is_u64()));
+                assert!(bar.remove("state").is_some_and(|s| s.is_string()));
+            }
+            o.values_mut().for_each(without_bars);
+        }
+        Value::Array(a) => a.iter_mut().for_each(without_bars),
+        _ => {}
+    }
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn no_overdue_wording_in_api(pool: PgPool) {
     let w = world(pool).await;
@@ -288,12 +303,9 @@ async fn no_overdue_wording_in_api(pool: PgPool) {
     // S3's field `latest_seen` holds "late" in its name; the rule is about wording. The bar
     // (`urgency`) is where the client is told how many working days late, so it is read apart.
     // Only the bar's own `late` count and state may say the word; "overdue" and "penalty" never.
-    let text = body
-        .to_string()
-        .to_lowercase()
-        .replace("latest_seen", "")
-        .replace("\"late\":", "")
-        .replace("\"state\":\"late\"", "");
+    let mut rest = body.clone();
+    without_bars(&mut rest);
+    let text = rest.to_string().to_lowercase().replace("latest_seen", "");
     for word in ["overdue", "late", "penalty"] {
         assert!(!text.contains(word), "{word} in {text}");
     }

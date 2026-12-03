@@ -65,7 +65,9 @@ fn row(r: Raw) -> Result<QcRow, sqlx::Error> {
 }
 
 /// The request that counts for each of `versions`: the latest, and one that was withdrawn only when
-/// there is no other. Versions nobody asked about are left out.
+/// there is no other. Versions nobody asked about are left out. Changed files end a pass as well as
+/// an open request, so beside a pass that stands a request that ended says nothing about the files
+/// (the version was shared, say): the pass counts.
 pub async fn current(
     conn: &mut PgConnection,
     versions: &[Uuid],
@@ -73,7 +75,10 @@ pub async fn current(
     let rows: Vec<Raw> = sqlx::query_as(&format!(
         "select distinct on (q.version_id) {COLS} from app.qc_requests q \
          where q.version_id = any($1) \
-         order by q.version_id, q.state = 'withdrawn', q.asked_at desc, q.id desc"
+         order by q.version_id, q.state = 'withdrawn', \
+                  q.state = 'reset' and exists (select 1 from app.qc_requests p \
+                      where p.version_id = q.version_id and p.state = 'passed'), \
+                  q.asked_at desc, q.id desc"
     ))
     .bind(versions)
     .fetch_all(conn)
@@ -232,7 +237,8 @@ fn may_ask(by: UserId, powers: Powers, makers: &[UserId]) -> bool {
 /// Ask `checker` to check `version`. Someone from outside the project becomes a guest of it (D8).
 /// Refusals: `project_archived`, `version_frozen`, `empty_version`, `files_not_ready` (one is still
 /// being made ready, or on its way), `qc_open`, `own_work`, `not_available` (D7, or someone who
-/// could not open it). The caller must roll back unless the answer is `Done`.
+/// could not open it). The same request again (a retry) answers the open one and changes nothing.
+/// The caller must roll back unless the answer is `Done`.
 #[allow(clippy::too_many_arguments)]
 pub async fn ask(
     conn: &mut PgConnection,
@@ -254,6 +260,19 @@ pub async fn ask(
     if !may_ask(by, powers, &makers) {
         return Ok(Outcome::NotFound);
     }
+    let open: Option<Raw> = sqlx::query_as(&format!(
+        "select {COLS} from app.qc_requests q where q.version_id = $1 and q.state = 'asked'"
+    ))
+    .bind(version.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let open = open.map(row).transpose()?;
+    if let Some(q) = open
+        .as_ref()
+        .filter(|q| (q.asked_by, q.checker, q.look_at.as_deref()) == (by, checker, look_at))
+    {
+        return Ok(Outcome::Done(q.clone()));
+    }
     let Some(facts) = crate::versions::facts(conn, version).await? else {
         return Ok(Outcome::NotFound);
     };
@@ -271,13 +290,7 @@ pub async fn ask(
     {
         return Ok(Outcome::Refused("files_not_ready"));
     }
-    let open: bool = sqlx::query_scalar(
-        "select exists (select 1 from app.qc_requests where version_id = $1 and state = 'asked')",
-    )
-    .bind(version.as_uuid())
-    .fetch_one(&mut *conn)
-    .await?;
-    if open {
+    if open.is_some() {
         return Ok(Outcome::Refused("qc_open"));
     }
     if makers.contains(&checker) {
@@ -383,7 +396,7 @@ async fn close(
         return Ok(None);
     };
     log(conn, project, &done, action, Some(q.state), by, now).await?;
-    hand_over::end_guest_if_spent(conn, project, q.checker, now).await?;
+    hand_over::end_guest_after_undo(conn, project, q.checker, now).await?;
     Ok(Some(done))
 }
 

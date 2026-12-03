@@ -697,6 +697,52 @@ async fn a_hand_over_against_a_deactivation(pool: PgPool) {
     );
 }
 
+/// An Undo by somebody who is being deactivated waits for that, and brings them nothing back. They
+/// reach every project without being on it, so no lock of a project makes the two wait.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_undo_against_a_deactivation(pool: PgPool) {
+    let t = t(pool, 1).await;
+    let h = &t.w.h;
+    let uma = h
+        .studio
+        .staff("Uma", "uma@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let uma_s = h.session_for(uma).await;
+    sqlx::query("update app.comment_assignments set assignee_id = $1")
+        .bind(uma.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(t.pass(&uma_s, &t.comments, t.mia).await, moved(1));
+    let admin: Uuid = sqlx::query_scalar(
+        "select m.user_id from app.studio_memberships m join app.roles r on r.id = m.role_id \
+         where r.name = 'Admin' limit 1",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    let mut tx = h.db.app.begin().await.unwrap();
+    db::tx::set_local_user(&mut tx, UserId(admin))
+        .await
+        .unwrap();
+    assert!(db::users::deactivate(&mut tx, uma, t0()).await.unwrap());
+    let undo = async {
+        let got = t.pass(&uma_s, &t.comments, uma).await;
+        (got, std::time::Instant::now())
+    };
+    let (got, committed) = tokio::join!(undo, async {
+        // Long enough for an Undo that does not wait to be through.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let at = std::time::Instant::now();
+        tx.commit().await.unwrap();
+        at
+    });
+    assert!(got.1 > committed, "it waited");
+    assert_eq!(got.0, unprocessable("not_available"));
+    assert_eq!(t.holder(t.comments[0]).await, Some(t.mia.as_uuid()));
+}
+
 /// The same call again answers 0, also once it would be refused; the same for an Undo.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_same_call_again_moves_nothing(pool: PgPool) {
@@ -847,7 +893,7 @@ async fn a_comment_the_client_has_not_checked_keeps_the_guest(pool: PgPool) {
     assert_eq!(t.run_release(86_400).await, 1);
 }
 
-/// A freelancer who leaves within the five days is listed, never suggested, and never free after
+/// A freelancer whose access ends within the five days is listed, never suggested, and never free after
 /// they are gone.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_leaving_freelancer_is_not_suggested(pool: PgPool) {
@@ -864,9 +910,14 @@ async fn a_leaving_freelancer_is_not_suggested(pool: PgPool) {
         )
         .await
         .unwrap();
-    for (n, (name, ends)) in [("Fay", d(12, 4)), ("Gus", d(12, 4)), ("Hal", d(12, 5))]
-        .into_iter()
-        .enumerate()
+    for (n, (name, ends)) in [
+        ("Fay", d(12, 4)),
+        ("Gus", d(12, 4)),
+        ("Hal", d(12, 5)),
+        ("Ivy", d(12, 7)),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let mail = format!("{}@mail.com", name.to_lowercase());
         let f = s
@@ -887,7 +938,9 @@ async fn a_leaving_freelancer_is_not_suggested(pool: PgPool) {
     };
     assert_eq!(row("Fay"), json!(["2026-12-01", false]));
     assert_eq!(row("Gus"), json!([null, false]));
-    assert_eq!(row("Hal"), json!(["2026-12-01", true]));
+    // The last of the five days is within them too.
+    assert_eq!(row("Hal"), json!(["2026-12-01", false]));
+    assert_eq!(row("Ivy"), json!(["2026-12-01", true]));
 }
 
 // ---------------------------------------------------------------------------------------------

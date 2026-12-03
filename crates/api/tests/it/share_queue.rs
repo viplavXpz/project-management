@@ -812,7 +812,7 @@ async fn the_two_choices_per_project(pool: PgPool) {
 
 /// Erasing a person covers the reason they wrote, and their contacts in a colleague's.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn erasure_covers_the_reason(pool: PgPool) {
+async fn erasure_and_export_cover_the_reason(pool: PgPool) {
     let t = s(pool).await;
     t.settings("artist", true).await;
     let why = Some(json!({ "reason": "arjun@xperie.nz says it is fine" }));
@@ -820,6 +820,16 @@ async fn erasure_covers_the_reason(pool: PgPool) {
         .call(Method::POST, &t.uri("/share"), &t.w.lead_s, why)
         .await;
     assert_eq!(got.0, StatusCode::OK, "{}", got.1);
+    for (who, texts) in [(t.w.lead, 1), (t.w.artist, 0)] {
+        let uri = format!("/api/admin/people/{who}/data-export");
+        let (status, data) = t.call(Method::GET, &uri, &t.w.admin_s, None).await;
+        assert_eq!(status, StatusCode::OK, "{data}");
+        let reasons = data["sections"]["share_reasons"].as_array().unwrap();
+        assert_eq!(reasons.len(), texts, "only what they wrote: {data}");
+        if let Some(r) = reasons.first() {
+            assert_eq!(r["text"], "arjun@xperie.nz says it is fine");
+        }
+    }
     for (who, name, left) in [
         (t.w.artist, "Arjun", "says it is fine"),
         (t.w.lead, "Lena", "[Removed at the person's request"),
@@ -1213,4 +1223,137 @@ async fn a_waiting_share_keeps_its_guest(pool: PgPool) {
     assert_eq!(h.five_minutes_later().await[0].1, Ran::Shared(2));
     api::share_runner::end_guests(&h.state, &Mutex::new(None)).await;
     assert_eq!(t.one::<String>(&status).await, "removed");
+}
+
+/// A guest who is there to check is not one of the project's artists: a freelancer's draft is not
+/// theirs to share, and the Lead's row does not go away because of them.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_guest_checker_does_not_share_a_freelancers_draft(pool: PgPool) {
+    let mut t = s(pool).await;
+    let h = &t.w.h;
+    let ends = chrono::NaiveDate::from_ymd_opt(2027, 12, 1).unwrap();
+    let fay = h
+        .studio
+        .freelancer("Fay", "fay@free.example", h.roles.freelancer, ends)
+        .await
+        .unwrap();
+    h.studio.assign(t.w.p1, fay).await.unwrap();
+    let (mia, mia_s) = t.staff("Mia", false).await;
+    t.v = t.version(4, fay, Some(t.file(fay).await)).await;
+    let off = "update app.project_members set status = 'removed' where user_id = $1";
+    t.sql(off, t.w.artist.as_uuid()).await;
+    assert_eq!(ready_rows(&t).await, 1, "no full-time artist is there");
+
+    let body = Some(json!({ "checker": mia }));
+    let got = t.call(Method::POST, &t.uri("/qc"), &t.w.lead_s, body).await;
+    assert_eq!(got.0, StatusCode::CREATED, "{}", got.1);
+    let guest = format!(
+        "select guest and status = 'active' from app.project_members where user_id = '{mia}'"
+    );
+    assert!(t.one::<bool>(&guest).await, "a guest with an open request");
+    assert_eq!(t.press(&mia_s).await, not_found());
+    let (_, seen) = t.call(Method::GET, &t.uri(""), &mia_s, None).await;
+    assert_eq!(seen["may_share"], false);
+    assert_eq!(ready_rows(&t).await, 1, "still the Lead's");
+    assert_eq!(t.pending().await, 0);
+}
+
+/// A guest who made the draft shares it. The share ends what was asked of them about it, and their
+/// access with it only after the share is written.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_guest_maker_stays_until_the_share_is_written(pool: PgPool) {
+    let t = s(pool).await;
+    let h = &t.w.h;
+    let (mia, _) = t.staff("Mia", true).await;
+    let make = "update app.project_members set guest = true where user_id = $1";
+    t.sql(make, t.w.artist.as_uuid()).await;
+    let status =
+        |u: UserId| format!("select status from app.project_members where user_id = '{u}'");
+    let insert = "insert into app.qc_requests (studio_id, project_id, version_id, asked_by, \
+                  checker_id, asked_at) select studio_id, project_id, id, $2, $3, $4 \
+                  from app.versions where id = $1";
+    // Once the request is one they made, once one they answer.
+    let (arjun, v2) = (
+        t.w.artist,
+        t.version(3, t.w.artist, Some(t.file(t.w.artist).await))
+            .await,
+    );
+    for (v, by, checker) in [(t.v, arjun, mia), (v2, mia, arjun)] {
+        t.sql(make, arjun.as_uuid()).await;
+        sqlx::query(insert)
+            .bind(v)
+            .bind(by.as_uuid())
+            .bind(checker.as_uuid())
+            .bind(t.now())
+            .execute(&h.db.admin)
+            .await
+            .unwrap();
+        let uri = t.uri_of(v, "/share");
+        let got = t.call(Method::POST, &uri, &t.w.artist_s, None).await;
+        assert_eq!(got.0, StatusCode::OK, "{}", got.1);
+        let ran = h.five_minutes_later().await;
+        assert!(matches!(ran[0].1, Ran::Shared(_)), "{ran:?}");
+        assert_eq!(t.visibility(v).await, "shared");
+        assert_eq!(t.one::<String>(&status(arjun)).await, "active");
+        let open = "select count(*) from app.qc_requests where state = 'asked'";
+        assert_eq!(t.one::<i64>(open).await, 0, "the share ended it");
+    }
+    api::share_runner::end_guests(&h.state, &Mutex::new(None)).await;
+    assert_eq!(t.one::<String>(&status(arjun)).await, "removed");
+}
+
+/// Freelancers hand nothing to a client, finals included, whatever their role holds; and nothing
+/// of it is on their home. Taking files back stays with `version.share`.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_freelancer_never_releases_finals(pool: PgPool) {
+    let t = s(pool).await;
+    let h = &t.w.h;
+    h.studio.ready_to_release(t.w.p1, t.w.lead).await.unwrap();
+    let master = NewFile::ready(t.w.p1, "final", "m.mp4", t.w.lead);
+    let master = h.studio.file(master).await.unwrap();
+    let slot = h
+        .studio
+        .slot(t.w.delivery_ms, 1, "Master", t.w.lead)
+        .await
+        .unwrap();
+    let fin = NewVersion {
+        kind: "final",
+        items: &[(slot, master)],
+        ..NewVersion::internal(t.w.delivery_ms, 1, t.w.lead)
+    };
+    let fin = h.studio.version(fin).await.unwrap();
+    // The Lead's role, in full.
+    let pia = h
+        .studio
+        .staff("Pia", "pia@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    h.studio.assign(t.w.p1, pia).await.unwrap();
+    let pia_s = h.session_for(pia).await;
+    let ready = async || {
+        let (status, home) = t.call(Method::GET, "/api/home/studio", &pia_s, None).await;
+        assert_eq!(status, StatusCode::OK, "{home}");
+        let rows = home["needs_you"].as_array().unwrap();
+        rows.iter()
+            .filter(|r| r["kind"] == "version_ready_to_share")
+            .count()
+    };
+    t.settings("lead", false).await;
+    assert!(ready().await >= 1, "full-time, hers to do");
+    let set = "update app.studio_memberships set is_freelancer = true, \
+               access_ends_on = '2027-12-01' where user_id = $1";
+    t.sql(set, pia.as_uuid()).await;
+    assert_eq!(ready().await, 0);
+    let release = t.uri_of(fin, "/release");
+    let got = t.call(Method::POST, &release, &pia_s, None).await;
+    assert_eq!(got, not_found());
+    let out = format!("select released_at is not null from app.versions where id = '{fin}'");
+    assert!(!t.one::<bool>(&out).await);
+
+    let got = t.call(Method::POST, &release, &t.w.lead_s, None).await;
+    assert_eq!(got.0, StatusCode::NO_CONTENT, "{}", got.1);
+    let body = Some(json!({ "reason": "Wrong grade" }));
+    let uri = t.uri_of(fin, "/withdraw");
+    let got = t.call(Method::POST, &uri, &pia_s, body).await;
+    assert_eq!(got.0, StatusCode::NO_CONTENT, "{}", got.1);
 }
