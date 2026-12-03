@@ -1,13 +1,22 @@
 //! Sharing, release, withdrawal and watermarks (Plan 3, Task 13; Plan 3B Task 8).
 //!
-//! - `POST /api/projects/{id}/versions/{vid}/share` (`version.share`): `200 {client_number}`;
-//!   `422 project_archived | final_not_shareable | internal_milestone | already_shared |
+//! - `POST /api/projects/{id}/versions/{vid}/share {reason?}` (`app.may_share_review`: `version.share`, or
+//!   an artist's own review version while the project's artists share): `200 {due_at}`. The client
+//!   gets it then (`share_runner`), and nothing of it before; every check runs again at that time.
+//!   `422 share_pending` while a share of the milestone waits; `qc_required` where the project wants
+//!   QC and nobody passed it (a holder of `version.share` sends a `reason`, kept in the audit log;
+//!   `share_reason_too_long`); `project_archived | final_not_shareable | internal_milestone | already_shared |
 //!   empty_version | files_not_ready | upload_unfinished (a file is still on its way to it) |
 //!   review_approved` (Plan 4 D19), or `422 client_drafting`
 //!   while the client has unsent comments or checks on another shared version of the milestone
-//!   (RACE-3), unless `?discard_drafts=true` (the Lead confirmed it). The first share of a
+//!   (RACE-3), unless `?discard_drafts=true` (the Lead confirmed it; from an artist it counts for
+//!   nothing). The first share of a
 //!   review version opens the review: feedback due date (D20), milestone In progress (D18).
-//! - `GET …/versions/{vid}/share-check` (`version.share`, UX redesign S1): what to check before the
+//! - `DELETE …/versions/{vid}/share` (who pressed, or `version.share`): `204`, the share that waited is
+//!   undone; `422 already_shared` when it has reached the client. Allowed on archived projects.
+//! - `PUT /api/projects/{id}/sharing {share_by, qc_required}` (`version.share`): `204`;
+//!   `422 project_archived | invalid_share_by`.
+//! - `GET …/versions/{vid}/share-check` (who may share it, UX redesign S1): what to check before the
 //!   share ([`ShareCheck`]): the items whose file the client already has, and the comments this
 //!   version may address, done ones apart. Reads only: a comment is addressed by the ticks
 //!   (`PUT …/addresses/{cid}`), which the share applies.
@@ -39,6 +48,7 @@
 
 use axum::{
     Json, Router,
+    body::Bytes,
     extract::{Path, Query, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -49,7 +59,9 @@ use db::versions::Outcome;
 use domain::capability::Cap;
 use domain::ids::{MilestoneId, ProjectId, VersionId};
 use domain::media::WatermarkMode;
+use domain::principal::Principal;
 use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
@@ -58,12 +70,18 @@ use crate::{
     extract::Authed,
     routes::addresses::AddressCandidate,
     routes::media::outcome,
-    scope::{parse_id, parse_project_id, require_in},
+    routes::uploads::optional_json,
+    scope::{instant, parse_id, parse_project_id, require_in},
+    share_runner,
 };
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/projects/{id}/versions/{vid}/share", post(share))
+        .route(
+            "/api/projects/{id}/versions/{vid}/share",
+            post(share).delete(undo_share),
+        )
+        .route("/api/projects/{id}/sharing", put(project_sharing))
         .route(
             "/api/projects/{id}/versions/{vid}/share-check",
             get(share_check),
@@ -87,9 +105,9 @@ fn ids(raw_project: &str, raw_version: &str) -> Result<(ProjectId, VersionId), A
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
-pub struct Shared {
-    /// The number the client knows this version by (kept across unshare and share).
-    pub client_number: i32,
+pub struct ShareAsked {
+    /// When the client gets it. Until then it can be undone, and they see nothing.
+    pub due_at: String,
 }
 
 /// An item whose file is the same as in the version the client has now.
@@ -133,8 +151,8 @@ async fn share_check(
     Path((raw_project, raw_version)): Path<(String, String)>,
 ) -> Result<Json<ShareCheck>, ApiError> {
     let (project, version) = ids(&raw_project, &raw_version)?;
-    require_in(&p, Cap::VersionShare, project)?;
     let check = with_user_read_only(&state.db, p.user_id, async |c| {
+        require_may_share(&p, c, version).await?;
         let v = db::versions::get_studio(c, project, version)
             .await?
             .ok_or(ApiError::NotFound)?;
@@ -174,6 +192,28 @@ struct ShareQuery {
     discard_drafts: Option<bool>,
 }
 
+/// Why it goes without QC.
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(default)]
+pub struct ShareBody {
+    /// 1 to 300 characters; read only where the project wants QC, nobody passed it, and the caller
+    /// holds `version.share`.
+    pub reason: Option<String>,
+}
+
+/// Who may share `version`, otherwise the uniform `404`. Nobody in a preview.
+async fn require_may_share(
+    p: &Principal,
+    c: &mut PgConnection,
+    version: VersionId,
+) -> Result<(), ApiError> {
+    if p.preview_of.is_none() && db::share_queue::may_share(c, version).await? {
+        Ok(())
+    } else {
+        Err(ApiError::NotFound)
+    }
+}
+
 #[utoipa::path(
     post, path = "/api/projects/{id}/versions/{vid}/share", tag = "media",
     security(("session" = [])),
@@ -182,23 +222,115 @@ struct ShareQuery {
         ("vid" = uuid::Uuid, Path, description = "Version id"),
         ("discard_drafts" = Option<bool>, Query, description = "Share although the client has unsent comments on the version they have now (they can no longer be sent)"),
     ),
-    responses((status = 200, body = Shared), (status = 404), (status = 422))
+    request_body(content = Option<ShareBody>, description = "Needed only to share without the QC the project wants"),
+    responses((status = 200, body = ShareAsked), (status = 404),
+              (status = 422, description = "share_pending, qc_required, share_reason_too_long, client_drafting and the other refusals"))
 )]
 async fn share(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path((raw_project, raw_version)): Path<(String, String)>,
     Query(query): Query<ShareQuery>,
-) -> Result<Json<Shared>, ApiError> {
+    bytes: Bytes,
+) -> Result<Json<ShareAsked>, ApiError> {
     let (project, version) = ids(&raw_project, &raw_version)?;
-    require_in(&p, Cap::VersionShare, project)?;
     let discard = query.discard_drafts.unwrap_or(false);
     let now = state.clock.now();
-    let client_number = with_user(&state.db, p.user_id, async |c| {
-        outcome(db::versions::share_with(c, project, version, discard, p.user_id, now).await?)
+    let hold = share_runner::hold(&state);
+    let due = with_user(&state.db, p.user_id, async |c| {
+        require_may_share(&p, c, version).await?;
+        let body: ShareBody = optional_json(&bytes)?;
+        outcome(
+            db::share_queue::ask(
+                c,
+                project,
+                version,
+                discard,
+                body.reason.as_deref(),
+                p.user_id,
+                hold,
+                now,
+            )
+            .await?,
+        )
     })
     .await?;
-    Ok(Json(Shared { client_number }))
+    // Only where a wait of 0 is allowed (the browser tests): do not wait for the next run either.
+    if hold.is_zero() {
+        share_runner::run_once(&state).await;
+    }
+    Ok(Json(ShareAsked {
+        due_at: instant(due),
+    }))
+}
+
+#[utoipa::path(
+    delete, path = "/api/projects/{id}/versions/{vid}/share", tag = "media",
+    security(("session" = [])),
+    params(
+        ("id" = uuid::Uuid, Path, description = "Project id"),
+        ("vid" = uuid::Uuid, Path, description = "Version id"),
+    ),
+    responses((status = 204), (status = 404), (status = 422, description = "already_shared: the client has it"))
+)]
+async fn undo_share(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw_project, raw_version)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let (project, version) = ids(&raw_project, &raw_version)?;
+    if p.preview_of.is_some() {
+        return Err(ApiError::NotFound);
+    }
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        outcome(db::share_queue::undo(c, project, version, p.user_id, now).await?)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct SharingBody {
+    /// `artist`: artists share their own review versions. `lead`: holders of `version.share` do.
+    pub share_by: String,
+    /// Sharing waits for a colleague's QC.
+    pub qc_required: bool,
+}
+
+#[utoipa::path(
+    put, path = "/api/projects/{id}/sharing", tag = "media",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    request_body = SharingBody,
+    responses((status = 204), (status = 400), (status = 404),
+              (status = 422, description = "project_archived, invalid_share_by"))
+)]
+async fn project_sharing(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<SharingBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let project = parse_project_id(&raw)?;
+    require_in(&p, Cap::VersionShare, project)?;
+    let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    with_user(&state.db, p.user_id, async |c| {
+        outcome(
+            db::share_queue::set_sharing(
+                c,
+                project,
+                &body.share_by,
+                body.qc_required,
+                p.user_id,
+                now,
+            )
+            .await?,
+        )
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// How many unfinished uploads were ended.
@@ -434,6 +566,8 @@ async fn version_watermark(
 #[openapi(
     paths(
         share,
+        undo_share,
+        project_sharing,
         share_check,
         stop_uploads,
         unshare,
@@ -443,7 +577,9 @@ async fn version_watermark(
         version_watermark
     ),
     components(schemas(
-        Shared,
+        ShareAsked,
+        ShareBody,
+        SharingBody,
         UnchangedFile,
         ShareCheck,
         WithdrawBody,

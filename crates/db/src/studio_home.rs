@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::can::{can, sees_artist_names};
 use domain::capability::Cap;
-use domain::ids::{ProjectId, UserId};
+use domain::ids::{ProjectId, UserId, VersionId};
 use domain::needs_you::{Need, NeedDetail, NeedPowers, NeedsFacts, needs, required_caps};
 use domain::planning::{self, MilestoneKind, PlanStatus, Stage, stage, today_ist};
 use domain::principal::{Principal, Side};
@@ -84,6 +84,7 @@ struct Ready {
     is_final: bool,
     taken_back: bool,
     ready_at: DateTime<Utc>,
+    qc_required: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -685,12 +686,14 @@ async fn rows(
     let mut ready: Vec<Ready> = sqlx::query_as(
         "select v.project_id, m.id as milestone, m.name as milestone_name, v.id as version, \
                 v.number, v.client_number, v.kind = 'final' as is_final, \
-                v.ever_shared as taken_back, greatest(v.created_at, i.ready_at) as ready_at \
+                v.ever_shared as taken_back, greatest(v.created_at, i.ready_at) as ready_at, \
+                p.qc_required \
          from ( \
              select distinct on (milestone_id, kind) * from app.versions \
              where project_id = any($1) and deleted_at is null \
              order by milestone_id, kind, number desc) v \
          join app.milestones m on m.id = v.milestone_id \
+         join app.projects p on p.id = v.project_id \
          join lateral ( \
              select count(*) as items, \
                     count(*) filter (where f.status = 'ready' and f.deleted_at is null) as ready, \
@@ -700,7 +703,8 @@ async fn rows(
              where vi.version_id = v.id) i on true \
          where m.status <> 'done' and m.kind <> 'internal' \
            and i.items > 0 and i.items = i.ready and (i.fresh > 0 or v.ever_shared) \
-           and ((v.kind = 'review' and v.visibility = 'internal') \
+           and ((v.kind = 'review' and v.visibility = 'internal' and p.share_by = 'lead' \
+                 and not exists (select 1 from app.pending_shares s where s.version_id = v.id)) \
                 or (v.kind = 'final' and v.released_at is null and v.withdrawn_at is null))",
     )
     .bind(ids)
@@ -710,6 +714,17 @@ async fn rows(
     let candidates: Vec<Uuid> = ready.iter().map(|r| r.version).collect();
     let unfinished = crate::uploads::unfinished_for(conn, &candidates, now).await?;
     ready.retain(|r| !unfinished.iter().any(|u| u.version_id == r.version));
+    // A review version is the Lead's row only where the Lead shares, not while its share waits,
+    // and where QC is required only once it passed.
+    let mut offered = Vec::with_capacity(ready.len());
+    for r in ready {
+        if r.is_final
+            || !r.qc_required
+            || crate::share_queue::qc_passed(conn, VersionId(r.version)).await?
+        {
+            offered.push(r);
+        }
+    }
 
     let extra: Vec<Extra> = sqlx::query_as(
         "select q.project_id, q.id as request, r.number as round, (select count(*) from app.comments c where c.round_id = r.id and c.deleted_at is null)::int as comments, \
@@ -770,7 +785,7 @@ async fn rows(
             .map(|f| (f.project.as_uuid(), f))
             .collect(),
         unassigned,
-        ready,
+        ready: offered,
         extra,
         delays,
         invited,

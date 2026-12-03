@@ -116,6 +116,9 @@ pub struct Config {
     /// After the last request on shutdown, how long background sends may still run
     /// (`SHUTDOWN_GRACE_SECS`, 0..=120, default 10).
     pub shutdown_grace_secs: u64,
+    /// How long a share waits before the client gets it, so it can be undone
+    /// (`SHARE_HOLD_SECONDS`, 1..=3600, default 300; 0 only with the `test-endpoints` feature).
+    pub share_hold_secs: i64,
     /// First retry delay of a failed message delivery; the second retry waits four times as
     /// long (`DELIVERY_RETRY_BASE_MS`, default 2000).
     pub delivery_retry_base_ms: u64,
@@ -198,6 +201,7 @@ impl std::fmt::Debug for Config {
             .field("db_pool_size", &self.db_pool_size)
             .field("request_timeout_secs", &self.request_timeout_secs)
             .field("shutdown_grace_secs", &self.shutdown_grace_secs)
+            .field("share_hold_secs", &self.share_hold_secs)
             .field("delivery_retry_base_ms", &self.delivery_retry_base_ms)
             .field("storage_provider", &self.storage_provider)
             .field("storage_endpoint", &self.storage_endpoint)
@@ -451,6 +455,12 @@ impl Config {
                 get("SHUTDOWN_GRACE_SECS"),
                 10,
                 0..=120,
+            )?,
+            share_hold_secs: number(
+                "SHARE_HOLD_SECONDS",
+                get("SHARE_HOLD_SECONDS"),
+                300,
+                i64::from(!cfg!(feature = "test-endpoints"))..=3600,
             )?,
             delivery_retry_base_ms: number(
                 "DELIVERY_RETRY_BASE_MS",

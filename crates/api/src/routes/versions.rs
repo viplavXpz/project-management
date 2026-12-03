@@ -237,6 +237,15 @@ pub struct ItemClient {
     pub file: FileClient,
 }
 
+/// A share that waits for its time.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SharePending {
+    pub due_at: String,
+    /// The name with `people.view_artist_names`, otherwise `"Studio"`.
+    pub asked_by: String,
+    pub asked_by_me: bool,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct VersionStudio {
     pub id: Uuid,
@@ -268,6 +277,13 @@ pub struct VersionStudio {
     /// `people.view_artist_names`). Sharing is refused (`upload_unfinished`) until it is empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub uploading: Vec<String>,
+    /// Shared, and not yet with the client: who pressed and when it goes. Until then it can be
+    /// undone (`DELETE …/share`) and the version does not change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_pending: Option<SharePending>,
+    /// Whether the caller may share this review version with the client (D11, D12). What sharing
+    /// needs besides (ready files, QC) is checked when they press.
+    pub may_share: bool,
     pub items: Vec<ItemStudio>,
 }
 
@@ -317,6 +333,9 @@ struct Around {
     names: HashMap<Uuid, String>,
     /// The people with an unfinished upload, per version.
     uploading: HashMap<Uuid, Vec<Uuid>>,
+    pending: HashMap<Uuid, db::share_queue::Pending>,
+    /// The review versions the caller may share.
+    may_share: Vec<Uuid>,
 }
 
 impl Around {
@@ -336,8 +355,15 @@ fn studio_view(v: VersionRow, around: &Around, me: UserId) -> VersionStudio {
             uploading.push(name);
         }
     }
+    let id = v.id.as_uuid();
     VersionStudio {
         uploading,
+        share_pending: around.pending.get(&id).map(|s| SharePending {
+            due_at: instant(s.due_at),
+            asked_by: around.name(s.asked_by),
+            asked_by_me: s.asked_by == me.as_uuid(),
+        }),
+        may_share: around.may_share.contains(&id),
         created_by_me: v.created_by == me,
         id: v.id.as_uuid(),
         milestone_id: v.milestone_id.as_uuid(),
@@ -448,11 +474,19 @@ async fn around(
     for u in db::uploads::unfinished_for(c, &open, now).await? {
         uploading.entry(u.version_id).or_default().push(u.user_id);
     }
+    let pending = db::share_queue::pending_of(c, project).await?;
+    let review: Vec<Uuid> = rows
+        .iter()
+        .filter(|v| v.kind == VersionKind::Review && p.preview_of.is_none())
+        .map(|v| v.id.as_uuid())
+        .collect();
+    let may_share = db::share_queue::may_share_many(c, &review).await?;
     let names = if can(p, Cap::PeopleViewArtistNames, Some(project)) {
         let mut ids: Vec<Uuid> = rows
             .iter()
             .map(|v| v.created_by.as_uuid())
             .chain(uploading.values().flatten().copied())
+            .chain(pending.values().map(|s| s.asked_by))
             .collect();
         ids.sort_unstable();
         ids.dedup();
@@ -460,7 +494,12 @@ async fn around(
     } else {
         HashMap::new()
     };
-    Ok(Around { names, uploading })
+    Ok(Around {
+        names,
+        uploading,
+        pending,
+        may_share,
+    })
 }
 
 /// Whether a studio caller may see this version: everything with `version.view_internal`,

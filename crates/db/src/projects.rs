@@ -29,6 +29,10 @@ pub struct StudioProject {
     pub job_type: Option<String>,
     pub round_limit: i32,
     pub feedback_send_mode: String,
+    /// Who shares review versions: `artist` or `lead`.
+    pub share_by: String,
+    /// Sharing waits for a colleague's QC.
+    pub qc_required: bool,
     pub plan_status: String,
     pub archived_at: Option<DateTime<Utc>>,
     /// The IST day the project was created.
@@ -48,7 +52,7 @@ pub struct ClientProject {
 }
 
 const STUDIO_SELECT: &str = "select p.id, p.code, p.name, p.client_company_id, c.name as client_company_name, \
-     p.job_type, p.round_limit, p.feedback_send_mode, p.plan_status, p.archived_at, \
+     p.job_type, p.round_limit, p.feedback_send_mode, p.share_by, p.qc_required, p.plan_status, p.archived_at, \
      (p.created_at at time zone 'Asia/Kolkata')::date as created_on \
      from app.projects p \
      join app.client_companies c on c.id = p.client_company_id and c.studio_id = p.studio_id";

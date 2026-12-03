@@ -76,6 +76,8 @@ pub static FORGET_HOOKS: &[ForgetFn] = &[
     // Plan 7 (C7-3): preferences, deliveries and notices go; the WhatsApp opt-out tombstone
     // stays.
     crate::notify::forget_person,
+    // The reasons of shares that wait (migration 0050).
+    crate::share_queue::forget_person,
 ];
 
 fn iso(t: DateTime<Utc>) -> String {

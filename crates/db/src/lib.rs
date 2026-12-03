@@ -65,6 +65,7 @@ pub mod schedule;
 pub mod schedule_change;
 pub mod sessions;
 pub mod share_check;
+pub mod share_queue;
 pub mod slots;
 pub mod studio_home;
 pub mod tasks;
