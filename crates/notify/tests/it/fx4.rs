@@ -82,8 +82,8 @@ async fn day_before_reminder_over_weekend_says_the_date(pool: PgPool) {
     assert_eq!(
         titles,
         vec![
-            "Kestrel film: your feedback on Lighting V3 is due Mon 7 Dec",
-            "Kestrel film: your feedback on Lighting V3 is due today",
+            "Due Mon 7 Dec: review Lighting by 18:00 IST",
+            "Last day: review Lighting by 18:00 IST",
         ],
         "{titles:?}"
     );
@@ -105,11 +105,11 @@ async fn day_before_reminder_before_a_holiday_says_the_date(pool: PgPool) {
         fanout(&w, ist(day, 9, 31)).await;
     }
     let titles = riya_titles(&notices(&w).await, &w);
+    assert!(titles.iter().all(|t| !t.contains("Tomorrow")), "{titles:?}");
     assert!(
-        titles.iter().all(|t| !t.contains("due tomorrow")),
+        titles[0].starts_with("Due Thu 10 Dec: review"),
         "{titles:?}"
     );
-    assert!(titles[0].ends_with("is due Thu 10 Dec"), "{titles:?}");
 }
 
 /// NOTIFY-2 (a): the scan was missed on the due day; Friday's catch-up says it was due Thursday.
@@ -122,13 +122,10 @@ async fn catch_up_reminder_says_it_was_due(pool: PgPool) {
     fanout(&w, ist(4, 9, 41)).await;
     let titles = riya_titles(&notices(&w).await, &w);
     assert!(
-        titles.iter().any(|t| t.ends_with("was due Thu 3 Dec")),
+        titles.iter().any(|t| t == "1 day late: review Lighting"),
         "{titles:?}"
     );
-    assert!(
-        !titles.iter().any(|t| t.contains("due today")),
-        "{titles:?}"
-    );
+    assert!(!titles.iter().any(|t| t.contains("Last day")), "{titles:?}");
 }
 
 /// NOTIFY-2 (b): email paused over the due day; after the resume the client gets one email that
@@ -156,11 +153,7 @@ async fn reminders_held_by_an_email_pause_go_out_once_and_true(pool: PgPool) {
         .filter(|m| m.to == "riya@kestrel.com")
         .map(|m| m.subject)
         .collect();
-    assert_eq!(
-        mails,
-        vec!["Kestrel film: your feedback on Lighting V3 was due Thu 3 Dec"],
-        "{mails:?}"
-    );
+    assert_eq!(mails, vec!["1 day late: review Lighting"], "{mails:?}");
 }
 
 /// NOTIFY-16: a client in Los Angeles is reminded on the evening before IST's due day: the
@@ -186,7 +179,7 @@ async fn reminder_for_a_far_time_zone_names_the_date(pool: PgPool) {
         .collect();
     assert_eq!(
         lou,
-        vec!["Kestrel film: your feedback on Lighting V3 is due Thu 3 Dec"],
+        vec!["Due Thu 3 Dec: review Lighting by 18:00 IST"],
         "{lou:?}"
     );
     let riya: Vec<String> = w
@@ -196,10 +189,7 @@ async fn reminder_for_a_far_time_zone_names_the_date(pool: PgPool) {
         .filter(|m| m.to == "riya@kestrel.com")
         .map(|m| m.subject)
         .collect();
-    assert_eq!(
-        riya,
-        vec!["Kestrel film: your feedback on Lighting V3 is due today"]
-    );
+    assert_eq!(riya, vec!["Last day: review Lighting by 18:00 IST"]);
 }
 
 /// Owner answer: with nobody at the client who can finish it, every client member is reminded

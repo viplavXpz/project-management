@@ -323,7 +323,7 @@ async fn reminder_goes_to_people_who_can_act_else_all(pool: PgPool) {
     assert_eq!(all[0].2, "reminder");
     assert_eq!(
         notices_of(&all, w.riya)[0].3,
-        "Kestrel film: your feedback on Lighting V3 is due tomorrow"
+        "Tomorrow: review Lighting by 18:00 IST"
     );
     assert_eq!(
         notices_of(&all, w.riya)[0].5,
@@ -343,7 +343,7 @@ async fn reminder_goes_to_people_who_can_act_else_all(pool: PgPool) {
     let all = notices(&w).await;
     let plan: Vec<&NoticeRow> = all
         .iter()
-        .filter(|n| n.3.contains("confirming the plan"))
+        .filter(|n| n.3.contains("confirm the plan"))
         .collect();
     let users: Vec<UserId> = plan.iter().map(|n| UserId(n.1)).collect();
     assert_eq!(users.len(), 2, "{all:?}");
@@ -584,5 +584,78 @@ fn reminder_template_reads_well_for_one_or_many() {
         text,
         "Hi Riya, a friendly reminder about Kestrel film and Lumen film: 3 things are waiting \
          for you, the earliest was due Tue 1 Dec. Tap the button to open the portal."
+    );
+}
+
+/// The words are made on the day of sending from what the row carries: the working days after
+/// the due day and the agreed delivery date, written when the reminder was scanned.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_scanned_reminder_carries_what_the_words_need(pool: PgPool) {
+    let w = world(pool).await;
+    open_review_at(&w, ist(1, 9, 0), d(12, 4)).await;
+    assert_eq!(scan(&w, ist(3, 9, 31)).await, 1);
+    let (after, delivery): (serde_json::Value, serde_json::Value) = sqlx::query_as(
+        "select data -> 'working_after', data -> 'delivery_on' from app.notify_outbox           where action = 'reminder'",
+    )
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    let after: Vec<NaiveDate> = serde_json::from_value(after).unwrap();
+    assert!(after.first().is_some_and(|f| *f > d(12, 4)), "{after:?}");
+    // Only a delivery date the client agreed to is named, else the key holds null.
+    let agreed: Option<NaiveDate> = sqlx::query_scalar(
+        "select agreed_date from app.milestones where project_id = $1 and kind = 'delivery'             and not dates_placeholder",
+    )
+    .bind(w.project.as_uuid())
+    .fetch_optional(&w.db.admin)
+    .await
+    .unwrap()
+    .flatten();
+    assert_eq!(delivery, serde_json::to_value(agreed).unwrap());
+}
+
+/// One message a day, also with several items: each line and the single message are worded for
+/// the day of sending, from the due day and the working days after it.
+#[test]
+fn reminder_items_are_worded_on_the_day_of_sending() {
+    use serde_json::json;
+    let after: Vec<String> = (8..=12)
+        .chain(14..=19)
+        .map(|n| format!("2026-12-{n:02}"))
+        .collect();
+    let item = |action: &str, due: &str, delivery: serde_json::Value| {
+        json!({
+            "project": "Kestrel film", "what": "x", "action": action, "ask": "Please send your feedback",
+            "nobody": null, "due_on": due, "working_after": after, "delivery_on": delivery,
+            "title": "old", "when": "old", "body": "old"
+        })
+    };
+    let one = [item("review Hero film", "2026-12-07", json!("2026-12-22"))];
+    let c = reminders::compose_batch(&one, "Riya", ORIGIN, d(12, 9), d(12, 9));
+    assert_eq!(c.title, "2 days late: review Hero film");
+    assert!(c.body.contains("may move by 2 working days"), "{}", c.body);
+    let wa = c.whatsapp.unwrap();
+    assert_eq!(wa.params[3], "2 working days late, your delivery may move");
+    // The same message read on its day: the last day.
+    let c = reminders::compose_batch(&one, "Riya", ORIGIN, d(12, 7), d(12, 7));
+    assert_eq!(c.title, "Last day: review Hero film by 18:00 IST");
+    // Several items: one email, one line each, with the project.
+    let many = [
+        one[0].clone(),
+        item("confirm the plan", "2026-12-09", json!(null)),
+    ];
+    let c = reminders::compose_batch(&many, "Riya", ORIGIN, d(12, 8), d(12, 8));
+    assert_eq!(c.title, "2 things are waiting for you");
+    assert!(
+        c.email_text
+            .contains("1 day late: review Hero film (Kestrel film)"),
+        "{}",
+        c.email_text
+    );
+    assert!(
+        c.email_text
+            .contains("Tomorrow: confirm the plan by 18:00 IST (Kestrel film)"),
+        "{}",
+        c.email_text
     );
 }
