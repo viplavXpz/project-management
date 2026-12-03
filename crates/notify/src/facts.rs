@@ -518,7 +518,19 @@ pub async fn load(
             // The team runs itself: whoever got the comments hears that; a Lead with nothing to
             // give out reads it in the app.
             exclude.extend(assigned_by_itself(conn, row, round).await?);
-            let went_to = all_with(conn, row).await?;
+            let who = vec![
+                Who::StudioHolders(Cap::CommentAssign),
+                Who::MilestonePeople(MilestoneId(milestone_id)),
+            ];
+            let mut went_to = all_with(conn, row).await?;
+            if !went_to.is_empty() {
+                let told =
+                    recipients::resolve(conn, row.studio, project, &who, &exclude, row.at).await?;
+                if !recipients::see_names(conn, &told, p, row.at).await? {
+                    let one = went_to.len() == 1;
+                    went_to = vec![if one { "a colleague" } else { "colleagues" }.into()];
+                }
+            }
             let in_app_only = if !went_to.is_empty() {
                 recipients::resolve(
                     conn,
@@ -553,10 +565,7 @@ pub async fn load(
                         added,
                         went_to,
                     },
-                    vec![
-                        Who::StudioHolders(Cap::CommentAssign),
-                        Who::MilestonePeople(MilestoneId(milestone_id)),
-                    ],
+                    who,
                     links::version_page(p, version),
                 )
             })
@@ -898,9 +907,15 @@ pub async fn load(
             .bind(by.as_uuid())
             .fetch_optional(&mut *conn)
             .await?;
-            let Some((milestone, number, company, by)) = names else {
+            let Some((milestone, number, company, mut by)) = names else {
                 return Ok(None);
             };
+            let mut qc_by =
+                db::share_queue::qc_passed_by(conn, domain::ids::VersionId(version)).await?;
+            if !recipients::see_names(conn, &holders, p, row.at).await? {
+                by = "Studio".into();
+                qc_by = qc_by.map(|_| "a colleague".into());
+            }
             Some(base(
                 EventFacts::ArtistShared {
                     project: label,
@@ -908,8 +923,7 @@ pub async fn load(
                     version: number,
                     company,
                     by,
-                    qc_by: db::share_queue::qc_passed_by(conn, domain::ids::VersionId(version))
-                        .await?,
+                    qc_by,
                 },
                 vec![leads],
                 links::version_page(p, version),
@@ -936,13 +950,21 @@ pub async fn load(
             .bind(by)
             .fetch_optional(&mut *conn)
             .await?;
-            let Some((milestone, draft, company, name)) = names else {
+            let Some((milestone, draft, company, mut name)) = names else {
                 return Ok(None);
             };
             let sharer = Who::User(UserId(by));
             let reached =
                 recipients::resolve(conn, row.studio, project, &[sharer], &[], row.at).await?;
             let told_lead = reached.is_empty();
+            if told_lead {
+                let leads = [Who::StudioHolders(Cap::VersionShare)];
+                let told =
+                    recipients::resolve(conn, row.studio, project, &leads, &[], row.at).await?;
+                if !recipients::see_names(conn, &told, p, row.at).await? {
+                    name = "Studio".into();
+                }
+            }
             Some(base(
                 EventFacts::ShareFailed {
                     project: label,

@@ -23,8 +23,13 @@ export const say = (t) => console.log(`${new Date().toISOString().slice(11, 19)}
 export const name = (service, n = 1) => `${PROJECT}-${service}-${n}`;
 export const PRODUCT = ['postgres', 'api', 'web', 'worker-video', 'worker-general', 'render', 'notifier', 'watchdog', 'caddy'];
 
+// The harness belongs on this machine's own Docker: never on a server somebody's shell points at.
+for (const k of ['DOCKER_HOST', 'DOCKER_CONTEXT']) if (process.env[k]) throw new Error(`${k} is set: unset it first. The load test runs only on this machine's own Docker.`);
+/** What Docker needs of the shell, and nothing else: a variable of the shell would win over the secrets file in Compose. */
+const ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(path|pathext|comspec|systemroot|systemdrive|windir|temp|tmp|tmpdir|home|homedrive|homepath|userprofile|username|user|appdata|localappdata|programdata|programfiles.*|docker_config|lang)$/i.test(k)));
+
 export function run(cmd, args, { input, ok = false, maxBuffer = 1 << 28 } = {}) {
-	const r = spawnSync(cmd, args, { input, encoding: 'utf8', maxBuffer, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+	const r = spawnSync(cmd, args, { input, env: ENV, encoding: 'utf8', maxBuffer, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
 	if (r.error) throw r.error;
 	if (r.status !== 0 && !ok) throw new Error(`${cmd} ${args.slice(0, 10).join(' ')} failed:\n${(r.stderr || r.stdout || '').trim().slice(-3000)}`);
 	return r;

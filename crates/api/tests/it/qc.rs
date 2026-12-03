@@ -822,6 +822,38 @@ async fn a_guest_checker_keeps_the_undo_of_a_hand_over(pool: PgPool) {
     }
 }
 
+/// Final review O6: whoever ends a person's access waits for the projects they uploaded files to as
+/// well, as for those they have work on.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_deactivation_waits_for_the_projects_of_their_files(pool: PgPool) {
+    let t = t(pool).await;
+    let asha: Uuid = sqlx::query_scalar(
+        "select m.user_id from app.studio_memberships m join app.roles r on r.id = m.role_id          where r.builtin_key = 'admin' limit 1",
+    )
+    .fetch_one(&t.w.h.db.admin)
+    .await
+    .unwrap();
+    let ended = async || {
+        db::tx::with_user(&t.w.h.db.app, UserId(asha), async |c| {
+            sqlx::query("select set_config('lock_timeout', '300ms', true)")
+                .execute(&mut *c)
+                .await?;
+            db::users::deactivate(c, t.mia, t0()).await
+        })
+        .await
+    };
+    file(&t.w, "m.png", t.mia).await;
+    let mut holder = t.w.h.db.admin.begin().await.unwrap();
+    sqlx::query("select 1 from app.projects where id = $1 for no key update")
+        .bind(t.w.p1.as_uuid())
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    assert!(ended().await.is_err(), "it waits for the project");
+    holder.rollback().await.unwrap();
+    assert!(ended().await.unwrap());
+}
+
 /// `may_ask_qc` (I2): whoever may ask and take a request back, while the files may still change.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_version_says_who_may_ask(pool: PgPool) {

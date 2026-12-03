@@ -24,6 +24,10 @@ use crate::history::after_lock;
 use crate::privacy::ConnFuture;
 use crate::versions::{Outcome, audit_entry, check_share, lock_media_project, share_with};
 
+/// A share that could not be carried out this long after its time is refused (`not_in_time`): the
+/// client never gets an old one by surprise, after an outage or a restore.
+pub const MAX_OVERDUE_MINUTES: i64 = 60;
+
 /// The longest reason for sharing without QC.
 pub const MAX_REASON_CHARS: usize = 300;
 
@@ -412,6 +416,7 @@ struct Claimed {
     version_id: Uuid,
     project_id: Uuid,
     asked_by: Uuid,
+    due_at: DateTime<Utc>,
     discard_drafts: bool,
     reason: Option<String>,
 }
@@ -433,7 +438,7 @@ pub async fn carry_out(
     .execute(&mut *tx)
     .await?;
     let claimed: Option<Claimed> = sqlx::query_as(
-        "select version_id, project_id, asked_by, discard_drafts, reason \
+        "select version_id, project_id, asked_by, due_at, discard_drafts, reason \
          from app.claim_share($1, $2)",
     )
     .bind(version.as_uuid())
@@ -511,6 +516,9 @@ async fn share_claimed(
     c: &Claimed,
     now: DateTime<Utc>,
 ) -> Result<Result<i32, &'static str>, sqlx::Error> {
+    if now - c.due_at > Duration::minutes(MAX_OVERDUE_MINUTES) {
+        return Ok(Err("not_in_time"));
+    }
     let (project, version) = (ProjectId(c.project_id), VersionId(c.version_id));
     let may: bool =
         sqlx::query_scalar("select app.can_have_work($1, $2, $3) and app.may_share_review($4)")

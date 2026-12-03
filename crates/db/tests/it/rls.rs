@@ -1194,6 +1194,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "projects_default_contact",
         // 0049: the triggers of QC requests.
         "qc_checker_left",
+        "qc_file_view_changed",
         "qc_items_changed",
         "qc_project_archived",
         "qc_version_gone",
@@ -1311,6 +1312,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "end_qc",
             "end_stranded_qc",
             "qc_checker_left",
+            "qc_file_view_changed",
             "qc_items_changed",
             "qc_project_archived",
             "qc_version_gone",

@@ -149,10 +149,65 @@ async fn the_note_names_who_passed_qc(pool: PgPool) {
     fanout(&w, t0()).await;
     let all = notices(&w).await;
     let lead = notices_of(&all, w.lead);
-    let first = checker.split(' ').next().unwrap();
     assert!(
-        lead[0].3.ends_with(&format!(", QC passed by {first}")),
+        lead[0].3.ends_with(&format!(", QC passed by {checker}")),
         "{lead:?}"
     );
     assert!(notices_of(&all, w.riya).iter().all(|n| !n.3.contains("QC")));
+    // An erasure finds the name: nothing that was stored keeps a part of it.
+    sqlx::query("select app.notify_forget_core($1, $2)")
+        .bind(w.lead.as_uuid())
+        .bind(t0())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    let title = notices_of(&notices(&w).await, w.admin)[0].3.clone();
+    assert!(
+        title.ends_with(", QC passed by Former studio member"),
+        "{title}"
+    );
+}
+
+/// Who may not see names on the screens reads none here either.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn names_only_for_who_may_see_them(pool: PgPool) {
+    let w = world(pool).await;
+    sqlx::query("delete from app.role_capabilities where cap_key = 'people.view_artist_names'")
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into app.qc_requests (studio_id, project_id, version_id, asked_by, checker_id, \
+         state, asked_at, answered_at) select studio_id, project_id, id, $2, $3, 'passed', $4, $4 \
+         from app.versions where id = $1",
+    )
+    .bind(w.version)
+    .bind(w.artist.as_uuid())
+    .bind(w.lead.as_uuid())
+    .bind(t0())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    shared_by(&w, w.artist).await;
+    fanout(&w, t0()).await;
+    let title = notices_of(&notices(&w).await, w.admin)[0].3.clone();
+    assert!(title.starts_with("Studio shared "), "{title}");
+    assert!(title.ends_with(", QC passed by a colleague"), "{title}");
+
+    sqlx::query(
+        "update app.users set status = 'deactivated', deactivated_at = now() where id = $1",
+    )
+    .bind(w.artist.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    fail(&w, "not_in_time").await;
+    fanout(&w, t0()).await;
+    let all = notices(&w).await;
+    let lead = notices_of(&all, w.lead);
+    let failed = lead.iter().find(|n| n.2 == "share_failed").unwrap();
+    assert_eq!(
+        failed.4,
+        "Studio pressed share. It was not sent in time. Share it again. The client saw nothing of it."
+    );
 }

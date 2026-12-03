@@ -186,7 +186,7 @@ pub async fn bind_google_sub<'e>(
         .await
 }
 
-/// Lock the projects `user` has work on or is a member of, in id order: before the user's row, as
+/// Lock the projects `user` has work on, uploaded files to or is a member of, in id order: before the user's row, as
 /// every writer does (a hand-over locks the person it gives work to after the project).
 pub(crate) async fn lock_projects_of(
     conn: &mut sqlx::PgConnection,
@@ -197,7 +197,8 @@ pub(crate) async fn lock_projects_of(
          union select project_id from app.milestone_assignees where user_id = $1 \
          union select project_id from app.tasks where assignee_user_id = $1 \
          union select project_id from app.comment_assignments where assignee_id = $1 \
-         union select project_id from app.qc_requests where checker_id = $1 and state = 'asked'",
+         union select project_id from app.qc_requests where checker_id = $1 and state = 'asked' \
+         union select project_id from app.files where uploaded_by = $1",
     )
     .bind(user.as_uuid())
     .fetch_all(&mut *conn)

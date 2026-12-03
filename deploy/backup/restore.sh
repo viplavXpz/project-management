@@ -20,7 +20,8 @@
 # the restore), THEN take a safety dump of what is about to be replaced and copy the privacy log,
 # replace the database, carry the
 # privacy log across and re-apply every recorded erasure and note redaction (a restore brings old
-# personal data back; app.privacy_reapply puts the erasures back), then start the writers again
+# personal data back; app.privacy_reapply puts the erasures back), end the shares
+# that waited for their 5 minutes (listed: share them again), then start the writers again
 # on the release recorded in deploy/.env (XP_IMAGE_TAG, written by release.sh; never :latest).
 # The roles (xp_app, xp_migrator, xp_worker) are not part of a dump: they exist from the first
 # initialisation of the data directory (or deploy/roles/add-worker-role.sql); a point-in-time
@@ -38,11 +39,17 @@ env_file="$deploy/.env"
 # XP_DOCKER (default docker): the self-test (deploy/tests/release-selftest.sh) uses a fake.
 dk="${XP_DOCKER:-docker}"
 compose=("$dk" compose -f "$deploy/docker-compose.yml" --env-file "$env_file")
+# The same files as release.sh (lib/release-common.sh), so the workers keep their disk priority.
+if [[ "$(grep -E '^XP_IO_WEIGHT=' "$env_file" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d ' "')" == 1 ]]; then
+	compose=("$dk" compose -f "$deploy/docker-compose.yml" -f "$deploy/docker-compose.ioweight.yml" --env-file "$env_file")
+fi
 rclone_image="rclone/rclone:1.71@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6407af124d8c56b4f49cbaa51" # rclone/rclone:1.71
 # Everything that writes to the database: stopped before the restore, started after it.
 writers=(web api worker-video worker-general)
 # shellcheck source=../lib/backup-common.sh
 . "$deploy/lib/backup-common.sh"
+# shellcheck source=../lib/shares.sh
+. "$deploy/lib/shares.sh"
 
 # The bucket's key travels in the environment, never on a command line (fix round S-8): `-e NAME`
 # copies the value from this subshell's environment.
@@ -320,6 +327,8 @@ else
 	echo "WARNING: this restore predates the privacy ledger (migration 0030). Once the API has migrated it," >&2
 	echo "load $ledger into app.privacy_requests and run 'select app.privacy_reapply()' (see docs/operations/personal-data.md)." >&2
 fi
+# Before a writer starts: a share that waited at the restored moment must not reach the client now.
+end_waiting_shares || { echo "restore: the shares that wait could not be ended (app.pending_shares)" >&2; exit 1; }
 stopped=false
 "${compose[@]}" up -d "${writers[@]}"
 if [[ "$mode" == "pitr" ]]; then

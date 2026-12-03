@@ -16,6 +16,10 @@
 -- `app.notify_forget_core` (0045). `app.live_query` (0043) is unchanged: a hand-over
 -- writes comment_assignments, which has its hints.
 
+-- Both tables are changed below, and every writer of the running release takes them in this order
+-- (or only one): taken at once, the migration never waits for a writer that waits for it.
+lock table app.project_members, app.comment_assignments in access exclusive mode;
+
 ------------------------------------------------------------------------------------------
 -- 1. Feedback assigns itself
 ------------------------------------------------------------------------------------------
