@@ -1095,6 +1095,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             added,
             went_to,
         } => {
+            let count = changes;
             let changes = if *added {
                 plural(i64::from(*changes), "more change", "more changes")
             } else {
@@ -1108,7 +1109,8 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 body.push_str(" Over the limit: the client asks for an extra round.");
             }
             if !went_to.is_empty() {
-                body.push_str(&format!(" With {}.", went_to.join(", ")));
+                let it = if *count == 1 { "It" } else { "They" };
+                body.push_str(&format!(" {it} went to {}.", went_to.join(", ")));
             }
             (
                 if *added {

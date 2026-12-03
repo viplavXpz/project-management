@@ -736,14 +736,20 @@ async fn the_new_holder_reads_why(pool: PgPool) {
     let zoe_s = t.w.h.session_for(zoe).await;
     let one = format!("/api/projects/{}/comments/{c}", t.w.p1);
     let list = t.w.v("comments");
-    // In the room, the same in the list and alone. The key is always there.
+    // In the room, on the assignee; the same in the list and alone. The key is always there.
     let room = async |s: &str| {
         let (status, a) = t.w.call(Method::GET, &one, s, None).await;
         assert_eq!(status, StatusCode::OK, "{a}");
         let (_, l) = t.w.call(Method::GET, &list, s, None).await;
-        assert_eq!(l["comments"][0]["handed_over"], a["handed_over"]);
-        assert!(a.as_object().unwrap().contains_key("handed_over"));
-        a["handed_over"].clone()
+        assert_eq!(l["comments"][0]["assignee"], a["assignee"]);
+        assert!(
+            a["assignee"]
+                .as_object()
+                .unwrap()
+                .contains_key("handed_over")
+        );
+        assert!(!a.as_object().unwrap().contains_key("handed_over"));
+        a["assignee"]["handed_over"].clone()
     };
     let work = async |s: &str| {
         let (_, v) = t.w.call(Method::GET, "/api/me/work", s, None).await;

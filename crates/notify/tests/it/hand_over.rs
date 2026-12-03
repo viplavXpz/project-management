@@ -82,7 +82,10 @@ async fn a_round_that_assigned_itself_is_said_once(pool: PgPool) {
         let n = notices_of(&all, user);
         assert_eq!(n.len(), 1);
         assert_eq!(n[0].3, "Kestrel film: round 1 arrived on Lighting V3");
-        assert_eq!(n[0].4, "5 changes from Riya Rao. With Arjun Artist.");
+        assert_eq!(
+            n[0].4,
+            "5 changes from Riya Rao. They went to Arjun Artist."
+        );
         assert!(of(&s, user, "email").is_empty() && of(&s, user, "whatsapp").is_empty());
     }
     assert_eq!((all.len(), s.len()), (3, 2));
@@ -94,6 +97,19 @@ async fn a_round_that_assigned_itself_is_said_once(pool: PgPool) {
     let s = sends(&w).await;
     let one = of(&s, w.artist, "email");
     assert_eq!((one.len(), one[0].batch_count), (1, 6));
+    // One line for a Lead per send, never a second one about the assignment, and nothing outside
+    // the app.
+    let all = notices(&w).await;
+    for user in [w.lead, w.admin] {
+        let n = notices_of(&all, user);
+        assert_eq!(n.len(), 2);
+        assert!(n.iter().all(|x| x.2 == "feedback_arrived"));
+        assert_eq!(
+            n[1].4,
+            "1 more change from Riya Rao. It went to Arjun Artist."
+        );
+    }
+    assert!(s.iter().all(|x| x.user == w.artist));
     deliver(&w, mins(10)).await;
     let sent = w.email.sent();
     assert_eq!(sent.len(), 1);
