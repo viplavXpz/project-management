@@ -1425,11 +1425,25 @@ pub async fn unshare(
     Ok(Outcome::Done(()))
 }
 
+/// Whether `user` is a freelancer now (a studio person in the caller's view).
+pub(crate) async fn is_freelancer(
+    conn: &mut PgConnection,
+    user: UserId,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select exists (select 1 from app.studio_memberships                         where user_id = $1 and is_freelancer)",
+    )
+    .bind(user.as_uuid())
+    .fetch_one(conn)
+    .await
+}
+
 /// Release a final version's masters to the client. It gets a client number like a share does
 /// (clients never see studio numbers) and is frozen from then on. A withdrawn final may be
 /// released again (D11): it keeps its client number and the withdrawal columns are cleared.
 /// Appends `finals_released` to the project history; the audit entry carries
-/// `rerelease: true` after a withdrawal.
+/// `rerelease: true` after a withdrawal. `NotFound` for a freelancer, whatever their role holds:
+/// they hand nothing to a client, as with a share.
 pub async fn release(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -1440,6 +1454,9 @@ pub async fn release(
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    if is_freelancer(conn, by).await? {
+        return Ok(Outcome::NotFound);
+    }
     // RACE-1: the time is taken after the lock, so it follows the commit order.
     let now = history::after_lock(conn, project, now).await?;
     if let Err(code) = can_release(&v.facts) {

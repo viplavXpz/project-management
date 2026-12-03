@@ -240,7 +240,11 @@ pub async fn load(
     let facts = crate::projects::facts_many(conn, &ids, &reviews).await?;
     let needs =
         crate::client_progress::needs_facts_loaded(conn, &typed, Some(reviews.clone())).await?;
-    let loaded = rows(conn, &ids, needs, now).await?;
+    let mut loaded = rows(conn, &ids, needs, now).await?;
+    // A freelancer hands nothing to a client (D12), whatever their role holds.
+    if crate::versions::is_freelancer(conn, p.user_id).await? {
+        loaded.ready.clear();
+    }
 
     let mut out = StudioHome::default();
     for x in projects.iter().filter(|x| !x.archived) {

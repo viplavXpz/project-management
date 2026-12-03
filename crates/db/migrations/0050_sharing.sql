@@ -35,8 +35,10 @@ $$;
 -- Whether `p_user` may share `p_version` as an artist (D11), whatever the project's setting: an
 -- active full-time person on the project whose role uploads versions, for a review version that was
 -- not taken back from the client, that they made or uploaded a file to (a file carried over from an earlier
--- version is not one), or that only freelancers made and uploaded to: nobody of them may. Runs as
--- the caller: the Lead's home and the daily summary ask it for other people.
+-- version is not one), or that only freelancers made and uploaded to: nobody of them may. A guest
+-- shares what they made, never a freelancer's. Whether somebody is a freelancer is read as it is
+-- now, not as it was when the work was made. Runs as the caller: the Lead's home and the daily
+-- summary ask it for other people.
 create function app.artist_may_share(p_version uuid, p_user uuid) returns boolean
 language sql stable
 set search_path = app, pg_temp
@@ -60,9 +62,11 @@ as $$
           and not (v.ever_shared and v.visibility = 'internal')
           and u.side = 'studio' and u.status = 'active' and not m.is_freelancer
           and (p_user = any(makers.ids)
-               or not exists (select 1 from unnest(makers.ids) as maker(id)
-                              where not exists (select 1 from app.studio_memberships fm
-                                                where fm.user_id = maker.id and fm.is_freelancer))))
+               or (not pm.guest
+                   and not exists (select 1 from unnest(makers.ids) as maker(id)
+                                   where not exists (select 1 from app.studio_memberships fm
+                                                     where fm.user_id = maker.id
+                                                       and fm.is_freelancer)))))
 $$;
 
 -- `version.share` on the project, or an artist while the project's artists share. A version that was
@@ -87,7 +91,8 @@ as $$
 $$;
 
 -- Of `p_versions`, those no artist can share: the Lead's home has a row for them also where the
--- artists share. Somebody who holds `version.share` is not an artist here. Runs as the caller.
+-- artists share. Somebody who holds `version.share` is not an artist here, nor is a guest, who
+-- leaves with their last work. Runs as the caller.
 create function app.not_for_artists(p_versions uuid[]) returns setof uuid
 language sql stable
 set search_path = app, pg_temp
@@ -98,6 +103,7 @@ as $$
           select 1 from app.project_members pm
           join app.studio_memberships m on m.user_id = pm.user_id
           where pm.project_id = v.project_id and pm.role_id is null and pm.status = 'active'
+            and not pm.guest
             and not exists (select 1 from app.role_capabilities rc
                             where rc.role_id = m.role_id and rc.cap_key = 'version.share')
             and app.artist_may_share(v.id, pm.user_id))
