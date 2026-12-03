@@ -161,6 +161,8 @@ pub enum EventFacts {
         over_limit: bool,
         /// The comments joined a round that had arrived already (owner answer 1).
         added: bool,
+        /// Who has the comments, when every one of them has somebody (nothing to give out).
+        went_to: Vec<String>,
     },
     ClientApproved {
         project: ProjectLabel,
@@ -1070,6 +1072,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             recorded_by,
             over_limit,
             added,
+            went_to,
         } => {
             let changes = if *added {
                 plural(i64::from(*changes), "more change", "more changes")
@@ -1082,6 +1085,9 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             };
             if *over_limit {
                 body.push_str(" Over the limit: the client asks for an extra round.");
+            }
+            if !went_to.is_empty() {
+                body.push_str(&format!(" With {}.", went_to.join(", ")));
             }
             (
                 if *added {
@@ -1585,6 +1591,7 @@ mod tests {
                 recorded_by: None,
                 over_limit: false,
                 added: false,
+                went_to: vec![],
             },
             Side::Studio,
             "Lena",
@@ -1603,6 +1610,7 @@ mod tests {
                 recorded_by: None,
                 over_limit: false,
                 added: true,
+                went_to: vec![],
             },
             Side::Studio,
             "Lena",
@@ -1923,6 +1931,7 @@ mod tests {
                 recorded_by: None,
                 over_limit: false,
                 added: false,
+                went_to: vec![],
             },
             Side::Studio,
             "Lena",

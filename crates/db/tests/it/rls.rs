@@ -1036,6 +1036,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "auth_touch_session",
         // FX1 (SEC-1): with the throttles. The older overloads are gone (XSEC-13).
         "auth_verify_otp",
+        // The team runs itself (0048): a client's send gives the comments to their artists.
+        "auto_assign_round",
         "can_create_projects",
         "clear_comment_done",
         // Final review S1 (0047): how active client people are told, for studio users.

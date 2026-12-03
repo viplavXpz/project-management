@@ -304,19 +304,21 @@ async fn assigned_by_itself(
     Ok(ids.into_iter().map(UserId).collect())
 }
 
-/// Whether every comment `row` names has a holder: then nobody has to give them out.
-async fn all_held(conn: &mut PgConnection, row: &OutboxRow) -> Result<bool, sqlx::Error> {
+/// Who has the comments `row` names, when every one has a holder: then nobody has to give them
+/// out. Empty otherwise.
+async fn all_with(conn: &mut PgConnection, row: &OutboxRow) -> Result<Vec<String>, sqlx::Error> {
     let comments = comments_of(row);
-    if comments.is_empty() {
-        return Ok(false);
-    }
-    sqlx::query_scalar(
-        "select count(*) = cardinality($1::uuid[]) from app.comment_assignments \
-         where comment_id = any($1)",
+    let mut names: Vec<String> = sqlx::query_scalar(
+        "select u.display_name from app.comment_assignments a          join app.users u on u.id = a.assignee_id where a.comment_id = any($1)          order by lower(u.display_name), u.id",
     )
     .bind(&comments)
-    .fetch_one(conn)
-    .await
+    .fetch_all(conn)
+    .await?;
+    if names.len() < comments.len() {
+        return Ok(vec![]);
+    }
+    names.dedup();
+    Ok(names)
 }
 
 /// The facts, recipients and target of `event` for `row` (about `project`), or `None` when
@@ -463,7 +465,8 @@ pub async fn load(
             // The team runs itself: whoever got the comments hears that; a Lead with nothing to
             // give out reads it in the app.
             exclude.extend(assigned_by_itself(conn, row, round).await?);
-            let in_app_only = if all_held(conn, row).await? {
+            let went_to = all_with(conn, row).await?;
+            let in_app_only = if !went_to.is_empty() {
                 recipients::resolve(
                     conn,
                     row.studio,
@@ -495,6 +498,7 @@ pub async fn load(
                         recorded_by,
                         over_limit,
                         added,
+                        went_to,
                     },
                     vec![
                         Who::StudioHolders(Cap::CommentAssign),

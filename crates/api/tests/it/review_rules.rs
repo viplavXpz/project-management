@@ -1019,9 +1019,11 @@ async fn an_automatic_assignment_never_reaches_a_client(pool: PgPool) {
     assert_eq!(hints(from).await, vec![], "no hint of its own");
     // The artist's My work and the studio's comment list do hear.
     assert_eq!(
-        w.n("select count(*) from app.live_events where audience = 'user' and topic = 'work' \
-             and user_id = (select id from app.users where display_name = 'Arun')")
-            .await,
+        w.n(
+            "select count(*) from app.live_events where audience = 'user' and topic = 'work' \
+             and user_id = (select id from app.users where display_name = 'Arun')"
+        )
+        .await,
         1
     );
 

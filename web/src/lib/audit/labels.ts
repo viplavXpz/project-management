@@ -69,6 +69,7 @@ export const LABELS: Record<string, string> = {
 	'comment.logged': 'Logged a comment for the client',
 	'comment.status_changed': 'Changed a comment status',
 	'comment.assigned': 'Assigned a comment',
+	'comment.auto_assigned': 'Gave a comment to its artist automatically',
 	'comment.unassigned': 'Unassigned a comment',
 	'comment.addressed_marked': 'Marked a comment as addressed',
 	'comment.addressed_unmarked': 'Unmarked a comment as addressed',

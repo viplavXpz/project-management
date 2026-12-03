@@ -40,12 +40,16 @@ async fn send(w: &World, round: Uuid, comments: &[Uuid], action: &str, at: DateT
 }
 
 async fn colleague(w: &World, name: &str, email: &str) -> UserId {
-    let role: Uuid = sqlx::query_scalar("select role_id from app.studio_memberships where user_id = $1")
-        .bind(w.artist.as_uuid())
-        .fetch_one(&w.db.admin)
-        .await
-        .unwrap();
-    let user = w.s.staff(name, email, domain::ids::RoleId(role)).await.unwrap();
+    let role: Uuid =
+        sqlx::query_scalar("select role_id from app.studio_memberships where user_id = $1")
+            .bind(w.artist.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    let user =
+        w.s.staff(name, email, domain::ids::RoleId(role))
+            .await
+            .unwrap();
     w.s.assign(w.project, user).await.unwrap();
     user
 }
@@ -78,6 +82,7 @@ async fn a_round_that_assigned_itself_is_said_once(pool: PgPool) {
         let n = notices_of(&all, user);
         assert_eq!(n.len(), 1);
         assert_eq!(n[0].3, "Kestrel film: round 1 arrived on Lighting V3");
+        assert_eq!(n[0].4, "5 changes from Riya Rao. With Arjun Artist.");
         assert!(of(&s, user, "email").is_empty() && of(&s, user, "whatsapp").is_empty());
     }
     assert_eq!((all.len(), s.len()), (3, 2));
@@ -161,5 +166,8 @@ async fn a_comment_given_away_is_not_counted(pool: PgPool) {
     deliver(&w, t0() + Duration::minutes(10)).await;
     let sent = w.email.sent();
     assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].subject, "Kestrel film: change #2 on Lighting is yours");
+    assert_eq!(
+        sent[0].subject,
+        "Kestrel film: change #2 on Lighting is yours"
+    );
 }
