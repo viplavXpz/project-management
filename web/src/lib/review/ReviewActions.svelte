@@ -447,6 +447,16 @@
 		b && { label: b.label, name: b.name, href: href(b.key), onclick: () => run(b.key), busy: mutator.busy && (b.key === 'ready' || b.key === 'give_all' || b.key === 'withdraw' || b.key === 'undo'), testid: TESTID[b.key] };
 	const menu = $derived<MenuEntry[]>((bar?.menu ?? []).map((b) => ({ label: b.label, onselect: () => run(b.key) })));
 	const note = $derived((bar?.note ?? []).join('\n'));
+	// On a phone the bar has no room for a draft's whole state beside two buttons: it stands above the bar.
+	let phone = $state(false);
+	onMount(() => {
+		const q = matchMedia('(max-width: 767px)');
+		const read = () => (phone = q.matches);
+		read();
+		q.addEventListener('change', read);
+		return () => q.removeEventListener('change', read);
+	});
+	const above = $derived(phone && (studioFacts ? !studioFacts.shared || note.length > 70 : note.length > 110));
 </script>
 
 {#if studio && studioFacts?.mayUpload}
@@ -457,7 +467,8 @@
 {#if ended}<p class="message ended" role="status" data-testid="share-ended">{ended}</p>{/if}
 {#if message}<div class="message"><FormMessage {message} /></div>{/if}
 {#if bar}
-	<ActionBar label="Review" {note} main={action(bar.main)} second={action(bar.second)} {menu} testid="review-actions" />
+	{#if above}<p class="message state" data-testid="review-state">{note}</p>{/if}
+	<ActionBar label="Review" note={above ? undefined : note} main={action(bar.main)} second={action(bar.second)} {menu} testid="review-actions" />
 {:else}
 	<ActionBar label="Review" note="Loading" testid="review-actions" />
 {/if}
@@ -536,6 +547,14 @@
 <style>
 	.message {
 		padding: 0 var(--space-4);
+	}
+	.state {
+		margin: 0;
+		padding-block: var(--space-2);
+		border-top: 1px solid var(--border);
+		font: var(--t-label);
+		font-weight: 400;
+		white-space: pre-line;
 	}
 	.ended {
 		margin: 0 0 var(--space-2);
