@@ -13,3 +13,7 @@ web/playwright-report/
 deploy/backup/local/
 /deploy/render/dist/
 /deploy/render/node_modules/
+
+# S4 load proof: generated secrets, media and results
+deploy/load/.secrets.env
+deploy/load/out/

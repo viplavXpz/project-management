@@ -1,0 +1,77 @@
+# S4 proof (small-server plan): the production stack of ../docker-compose.yml, unchanged, as its
+# own Compose project `xperienz-load` (own names, network and volumes), plus the few differences a
+# proof on one laptop needs. Start it with deploy/load/start.mjs, never by hand:
+#
+#   docker compose -p xperienz-load --env-file deploy/load/.secrets.env \
+#       -f deploy/docker-compose.yml -f deploy/load/docker-compose.load.yml ...
+#
+# What is the same as production: every image, memory limit, memswap limit, cpus, cpu_shares,
+# blkio weight, oom_score_adj, pids limit, read-only roots, the Caddyfile and TLS (Caddy's own
+# local CA instead of Let's Encrypt), the Postgres tuning. What is different, and why:
+#  - cpuset 0,1 on every product container: together they compete for two CPUs as on the 2 vCPU
+#    server (cpu_shares only matter when the containers share the same CPUs). Garage and the load
+#    generator run on other CPUs.
+#  - Caddy publishes one port on 127.0.0.1 only (production: 80, 443, 443/udp).
+#  - Postgres archives WAL with /bin/true (no backup bucket here); the watchdog does not expect
+#    backups and checks the certificate on Caddy's port.
+#  - Object storage is Garage in an extra container (production: Backblaze B2), outside the 8 GB.
+#  - Email and WhatsApp are the capture/fake providers (ALLOW_FAKE_PROVIDERS=1, in the env file).
+
+x-cpus: &cpus
+  cpuset: "0,1"
+
+services:
+  postgres:
+    <<: *cpus
+    # The image's own command (config_file ...) with WAL archiving that needs no bucket.
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf", "-c", "archive_command=/bin/true"]
+  migrate:
+    <<: *cpus
+  api:
+    <<: *cpus
+  web:
+    <<: *cpus
+  worker-video:
+    <<: *cpus
+  worker-general:
+    <<: *cpus
+  notifier:
+    <<: *cpus
+  watchdog:
+    <<: *cpus
+    environment:
+      WATCHDOG_TLS_ADDR: caddy:8099
+  render:
+    <<: *cpus
+  caddy:
+    <<: *cpus
+    ports: !override
+      - "127.0.0.1:8099:8099"
+  bootstrap:
+    <<: *cpus
+
+  # Extra, outside the product's memory budget: the S3 API that B2 is in production.
+  garage:
+    image: dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5
+    restart: unless-stopped
+    cpuset: "2,3"
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:8098:3900"
+    volumes:
+      - ./load/garage.toml:/etc/garage.toml:ro
+      - garage_meta:/var/lib/garage/meta
+      - garage_data:/var/lib/garage/data
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?run deploy/load/start.mjs}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:?run deploy/load/start.mjs}
+      GARAGE_ALLOW_WORLD_READABLE_SECRETS: "true"
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  garage_meta:
+  garage_data:
