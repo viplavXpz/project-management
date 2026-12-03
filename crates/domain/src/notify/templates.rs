@@ -21,8 +21,8 @@ pub const BUTTON_LABEL: &str = "Open";
 pub const BUTTON_URL: &str = "https://<APP_HOST>/n/{{1}}";
 
 /// The 17 templates of the plan's table as the fix round left them (the date-change answer is
-/// split into approved and declined, P-6), `xp_client_ready` (UX redesign S1), then `xp_test`
-/// (ruling F-R4): 19 in all.
+/// split into approved and declined, P-6), `xp_client_ready` (UX redesign S1), `xp_qc_request` and
+/// `xp_qc_answer` (the team runs itself), then `xp_test` (ruling F-R4): 21 in all.
 pub const ALL: &[Template] = &[
     Template {
         name: "xp_review_ready",
@@ -164,6 +164,23 @@ pub const ALL: &[Template] = &[
         samples: &["Riya", "Dev", "Hero film V1", "Lumen film"],
     },
     Template {
+        name: "xp_qc_request",
+        params: 4,
+        body: "Hi {{1}}, {{2}} asks you to check {{3}} in {{4}}. Tap the button to open it.",
+        samples: &["Meera", "Arjun Mehta", "Film, Draft 2", "Lumen film"],
+    },
+    Template {
+        name: "xp_qc_answer",
+        params: 4,
+        body: "Hi {{1}}, the QC of {{2}} in {{3}} is done: {{4}}. Tap the button to open it.",
+        samples: &[
+            "Arjun",
+            "Film, Draft 2",
+            "Lumen film",
+            "passed by Meera Nair",
+        ],
+    },
+    Template {
         name: "xp_test",
         params: 1,
         body: "Hi {{1}}, this is a test message from the Xperienz studio portal. If you can read it, messages reach you here. Tap the button to open your notification settings.",
@@ -279,6 +296,14 @@ mod tests {
             "xp_client_ready",
             "Hi {{1}}, {{2}} has finished commenting on {{3}} in {{4}}. Tap the button to read the comments and send them to the studio.",
         ),
+        (
+            "xp_qc_request",
+            "Hi {{1}}, {{2}} asks you to check {{3}} in {{4}}. Tap the button to open it.",
+        ),
+        (
+            "xp_qc_answer",
+            "Hi {{1}}, the QC of {{2}} in {{3}} is done: {{4}}. Tap the button to open it.",
+        ),
     ];
 
     /// Templates an event picks by its facts: the catalogue names one, the wording picks.
@@ -296,7 +321,7 @@ mod tests {
         assert_eq!(
             ALL.len(),
             PLAN.len() + 1,
-            "the plan's 17, xp_client_ready and xp_test"
+            "the plan's 17, xp_client_ready, the two of QC and xp_test"
         );
         for (t, (name, body)) in ALL.iter().zip(PLAN) {
             assert_eq!(t.name, *name);

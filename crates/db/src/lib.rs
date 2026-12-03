@@ -55,6 +55,7 @@ pub mod pool;
 pub mod principal_loader;
 pub mod project_people;
 pub mod projects;
+pub mod qc;
 pub mod ready;
 pub mod renditions;
 pub mod review_core;

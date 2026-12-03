@@ -27,6 +27,15 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
     if !due_now(now) {
         return Ok(0);
     }
+    // Who waits for a checker whose last day went by, or whose role no longer reaches the project,
+    // gets the request back (migration 0049; a deactivation ends it at once).
+    let ended: i32 = sqlx::query_scalar("select app.end_stranded_qc($1)")
+        .bind(now)
+        .fetch_one(db)
+        .await?;
+    if ended > 0 {
+        tracing::info!(requests = ended, "QC requests without a checker ended");
+    }
     let today = today_ist(now);
     let until = today
         .checked_add_days(Days::new(DAYS_BEFORE))

@@ -34,6 +34,9 @@
 //! `POST .../versions` takes `copy_items_from` (a version of the same milestone and kind): the
 //! new version starts with every item of it as a carry-over.
 //!
+//! A studio version carries `qc`, the request to a colleague that counts for it
+//! ([`crate::routes::qc`]); a client's never does.
+//!
 //! The creator's name appears only with `people.view_artist_names`, otherwise `"Studio"`.
 //! Anything the caller may not see (another project's version, an internal version for a
 //! client or a shared-only viewer, a deleted one) is the uniform `404`.
@@ -67,6 +70,7 @@ use crate::{
     error::ApiError,
     extract::Authed,
     routes::milestones::present,
+    routes::qc::QcView,
     routes::uploads::{optional_json, outcome_of},
     scope::{has_control, instant, parse_id, parse_project_id, require_in},
 };
@@ -268,6 +272,8 @@ pub struct VersionStudio {
     /// `people.view_artist_names`). Sharing is refused (`upload_unfinished`) until it is empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub uploading: Vec<String>,
+    /// The QC request that counts for this version: the latest. `null` when nobody was asked.
+    pub qc: Option<QcView>,
     pub items: Vec<ItemStudio>,
 }
 
@@ -317,6 +323,8 @@ struct Around {
     names: HashMap<Uuid, String>,
     /// The people with an unfinished upload, per version.
     uploading: HashMap<Uuid, Vec<Uuid>>,
+    /// The QC request that counts, per version.
+    qc: HashMap<Uuid, db::qc::QcRow>,
 }
 
 impl Around {
@@ -336,8 +344,13 @@ fn studio_view(v: VersionRow, around: &Around, me: UserId) -> VersionStudio {
             uploading.push(name);
         }
     }
+    let qc = around
+        .qc
+        .get(&v.id.as_uuid())
+        .map(|q| QcView::of(q, &around.names, me));
     VersionStudio {
         uploading,
+        qc,
         created_by_me: v.created_by == me,
         id: v.id.as_uuid(),
         milestone_id: v.milestone_id.as_uuid(),
@@ -448,11 +461,17 @@ async fn around(
     for u in db::uploads::unfinished_for(c, &open, now).await? {
         uploading.entry(u.version_id).or_default().push(u.user_id);
     }
+    let all: Vec<Uuid> = rows.iter().map(|v| v.id.as_uuid()).collect();
+    let qc = db::qc::current(c, &all).await?;
     let names = if can(p, Cap::PeopleViewArtistNames, Some(project)) {
         let mut ids: Vec<Uuid> = rows
             .iter()
             .map(|v| v.created_by.as_uuid())
             .chain(uploading.values().flatten().copied())
+            .chain(
+                qc.values()
+                    .flat_map(|q| [q.asked_by.as_uuid(), q.checker.as_uuid()]),
+            )
             .collect();
         ids.sort_unstable();
         ids.dedup();
@@ -460,7 +479,11 @@ async fn around(
     } else {
         HashMap::new()
     };
-    Ok(Around { names, uploading })
+    Ok(Around {
+        names,
+        uploading,
+        qc,
+    })
 }
 
 /// Whether a studio caller may see this version: everything with `version.view_internal`,

@@ -7,11 +7,12 @@
 //! The scanners' events (`Reminder`, `DoubleBooked`, `Digest`) are S4's and the WhatsApp reply
 //! is S3's (done): until their arms exist they announce nothing ([`load`] returns `None`).
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use domain::capability::Cap;
 use domain::ids::{HistoryEntryId, MilestoneId, ProjectId, UserId};
 use domain::notify::catalogue::EventKey;
-use domain::notify::wording::{EventFacts, ProjectLabel, RECORDABLE_KINDS, decision_phrase};
+use domain::notify::undo;
+use domain::notify::wording::{EventFacts, ProjectLabel, QcEnd, RECORDABLE_KINDS, decision_phrase};
 use domain::on_behalf::Channel as Via;
 use domain::principal::Side;
 use domain::review::ReviewState;
@@ -82,6 +83,7 @@ pub async fn resolve_project(
         "delay_flag" => "client_delay_flags",
         "approval_request" => "approval_requests",
         "plan_snapshot" => "plan_snapshots",
+        "qc_request" => "qc_requests",
         "project" => return Ok(Some(ProjectId(id))),
         _ => return Ok(None),
     };
@@ -319,6 +321,55 @@ async fn all_with(conn: &mut PgConnection, row: &OutboxRow) -> Result<Vec<String
     }
     names.dedup();
     Ok(names)
+}
+
+/// A QC request as its messages name it.
+struct QcInfo {
+    version: Uuid,
+    /// "Film, Draft 2".
+    draft: String,
+    state: String,
+    asked_by: (UserId, String),
+    checker: (UserId, String),
+    look_at: Option<String>,
+    asked_at: DateTime<Utc>,
+}
+
+async fn qc_info(conn: &mut PgConnection, request: Uuid) -> Result<Option<QcInfo>, sqlx::Error> {
+    type R = (
+        Uuid,
+        String,
+        i32,
+        String,
+        Uuid,
+        String,
+        Uuid,
+        String,
+        Option<String>,
+        DateTime<Utc>,
+    );
+    let r: Option<R> = sqlx::query_as(
+        "select v.id, m.name, v.number, q.state, a.id, a.display_name, c.id, c.display_name, \
+                q.look_at, q.asked_at \
+         from app.qc_requests q join app.versions v on v.id = q.version_id \
+         join app.milestones m on m.id = v.milestone_id \
+         join app.users a on a.id = q.asked_by join app.users c on c.id = q.checker_id \
+         where q.id = $1",
+    )
+    .bind(request)
+    .fetch_optional(conn)
+    .await?;
+    Ok(r.map(
+        |(version, milestone, number, state, a, a_name, c, c_name, look_at, asked_at)| QcInfo {
+            version,
+            draft: format!("{milestone}, Draft {number}"),
+            state,
+            asked_by: (UserId(a), a_name),
+            checker: (UserId(c), c_name),
+            look_at,
+            asked_at,
+        },
+    ))
 }
 
 /// The facts, recipients and target of `event` for `row` (about `project`), or `None` when
@@ -746,6 +797,82 @@ pub async fn load(
                     links::version_page(p, version),
                 )
             })
+        }
+        // QC is between who asked and the checker; nobody else is told, and never a client.
+        EventKey::QcRequested | EventKey::QcAnswered | EventKey::QcEnded => {
+            let (Some(p), Some(label), Some(request)) = (project, label, row.subject_id) else {
+                return Ok(None);
+            };
+            let Some(q) = qc_info(conn, request).await? else {
+                return Ok(None);
+            };
+            let page = links::version_page(p, q.version);
+            match event {
+                // Taken back, or the files changed, within the 30 seconds: nothing was asked.
+                EventKey::QcRequested if q.state == "asked" => Some(base(
+                    EventFacts::QcRequested {
+                        project: label,
+                        draft: q.draft,
+                        asked_by: q.asked_by.1,
+                        look_at: q.look_at,
+                    },
+                    vec![Who::User(q.checker.0)],
+                    page,
+                )),
+                EventKey::QcAnswered => Some(base(
+                    EventFacts::QcAnswered {
+                        project: label,
+                        draft: q.draft,
+                        checker: q.checker.1,
+                        passed: str_at(&row.data, &["after", "state"]).as_deref() == Some("passed"),
+                    },
+                    vec![Who::User(q.asked_by.0)],
+                    page,
+                )),
+                EventKey::QcEnded if row.action == "qc.withdrawn" => Some(Loaded {
+                    // Also when who asked is the one who took the checker off the project.
+                    exclude: vec![],
+                    ..base(
+                        EventFacts::QcEnded {
+                            project: label,
+                            draft: q.draft,
+                            why: QcEnd::CheckerLeft {
+                                checker: q.checker.1,
+                            },
+                        },
+                        vec![Who::User(q.asked_by.0)],
+                        page,
+                    )
+                }),
+                EventKey::QcEnded => {
+                    let passed =
+                        str_at(&row.data, &["before", "state"]).as_deref() == Some("passed");
+                    // Ended before the checker was told of it.
+                    if !passed && row.at - q.asked_at < chrono::Duration::seconds(undo::HOLD_SECS) {
+                        return Ok(None);
+                    }
+                    let why = match str_at(&row.data, &["reason"]).as_deref() {
+                        Some("files_changed") if passed => QcEnd::ChangedAfterPass,
+                        Some("files_changed") => QcEnd::Changed,
+                        _ => QcEnd::Gone,
+                    };
+                    Some(Loaded {
+                        // A guest's access ended with the request: the notice is theirs, not the
+                        // project's.
+                        project: None,
+                        ..base(
+                            EventFacts::QcEnded {
+                                project: label,
+                                draft: q.draft,
+                                why,
+                            },
+                            vec![Who::User(q.checker.0)],
+                            "/my-work".into(),
+                        )
+                    })
+                }
+                _ => None,
+            }
         }
         // The project's contact Lead; without one, the studio people who can change and send the
         // plan.

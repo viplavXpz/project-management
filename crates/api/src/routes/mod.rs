@@ -45,6 +45,7 @@ pub mod preview;
 pub mod project_people;
 pub mod projects;
 // UX redesign S1
+pub mod qc;
 pub mod record;
 pub mod requests;
 pub mod review_state;

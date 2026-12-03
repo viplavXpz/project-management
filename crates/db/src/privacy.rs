@@ -62,6 +62,8 @@ pub static SECTIONS: &[SectionFn] = &[
     sessions,
     comments_authored,
     plan_questions_asked,
+    // The team runs itself (0049).
+    qc_requests,
     decisions_in_portal,
     notes_mentioning,
     audit_as_actor,
@@ -266,6 +268,38 @@ fn plan_questions_asked(
             })
             .collect::<Result<Vec<_>, sqlx::Error>>()?;
         Ok(("plan_questions_asked", rows_to_array(out)))
+    })
+}
+
+/// Drafts they asked a colleague to check, with what to look at, and drafts they were asked to
+/// check (what to look at is the other person's text).
+fn qc_requests(c: &mut PgConnection, user: UserId) -> ConnFuture<'_, (&'static str, Value)> {
+    Box::pin(async move {
+        let rows = sqlx::query(
+            "select p.code, v.number, q.asked_by = $1 as mine, q.state, q.asked_at, \
+                    q.answered_at, case when q.asked_by = $1 then q.look_at end as look_at \
+             from app.qc_requests q join app.projects p on p.id = q.project_id \
+             left join app.versions v on v.id = q.version_id \
+             where $1 in (q.asked_by, q.checker_id) order by q.asked_at, q.id",
+        )
+        .bind(user.as_uuid())
+        .fetch_all(&mut *c)
+        .await?;
+        let out = rows
+            .iter()
+            .map(|r| {
+                Ok(json!({
+                    "project_code": r.try_get::<String, _>("code")?,
+                    "version": r.try_get::<Option<i32>, _>("number")?,
+                    "as": if r.try_get::<bool, _>("mine")? { "asked" } else { "checker" },
+                    "state": r.try_get::<String, _>("state")?,
+                    "asked_at": iso(r.try_get("asked_at")?),
+                    "answered_at": r.try_get::<Option<DateTime<Utc>>, _>("answered_at")?.map(iso),
+                    "look_at": r.try_get::<Option<String>, _>("look_at")?,
+                }))
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        Ok(("qc_requests", rows_to_array(out)))
     })
 }
 

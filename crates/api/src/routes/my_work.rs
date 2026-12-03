@@ -14,6 +14,8 @@
 //! - Client fixes assigned to the caller (Plan 4's `db::assignments::fixes_for`) ride in each
 //!   group's `fixes`, grouped by the version's feedback day, else the milestone's end (D17).
 //!   Unrecorded logged comments never appear.
+//! - Drafts a colleague asked the caller to check (`checks`, oldest first): they have no due day, so
+//!   they stand beside the groups.
 //! - Work whose dates are a template's placeholder is listed under Later with `is_placeholder`
 //!   ("Dates not set yet"), never Overdue (gate C-6).
 //!   `422 has_tasks | plan_not_confirmed | milestone_done` as on the project page.
@@ -48,7 +50,7 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
-    scope::{parse_id, require_in},
+    scope::{instant, parse_id, require_in},
 };
 
 /// The most items one answer carries; beyond it `truncated` is true and Later is cut.
@@ -154,6 +156,24 @@ pub struct WorkFixRecorded {
     pub agreed_on: NaiveDate,
 }
 
+/// A draft a colleague waits for the caller to check.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WorkCheck {
+    pub request_id: Uuid,
+    pub project: WorkProject,
+    pub milestone_name: String,
+    pub version_id: Uuid,
+    /// The studio's number: "Film, Draft 2".
+    pub draft: i32,
+    /// Who asked (`"Studio"` without `people.view_artist_names`).
+    pub asked_by: String,
+    pub asked_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look_at: Option<String>,
+    /// `/projects/{p}/versions/{v}`.
+    pub link: String,
+}
+
 /// "In Draft 2, with Lena".
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct WorkFixDraft {
@@ -229,6 +249,8 @@ pub struct WorkView {
     pub truncated: bool,
     /// Overdue, Today, This week, Later, in that order.
     pub groups: Vec<WorkGroupView>,
+    /// What waits for the caller to check, oldest first.
+    pub checks: Vec<WorkCheck>,
 }
 
 fn item(
@@ -347,6 +369,29 @@ fn fix(
     }
 }
 
+fn check(p: &domain::principal::Principal, r: db::qc::CheckRow) -> WorkCheck {
+    let project = ProjectId(r.project_id);
+    WorkCheck {
+        request_id: r.request_id,
+        project: WorkProject {
+            id: project,
+            code: r.project_code,
+            name: r.project_name,
+        },
+        milestone_name: r.milestone_name,
+        version_id: r.version_id,
+        draft: r.number,
+        asked_by: if can(p, Cap::PeopleViewArtistNames, Some(project)) {
+            r.asked_by
+        } else {
+            "Studio".to_string()
+        },
+        asked_at: instant(r.asked_at),
+        look_at: r.look_at,
+        link: format!("/projects/{project}/versions/{}", r.version_id),
+    }
+}
+
 #[utoipa::path(
     get, path = "/api/me/work", tag = "my_work",
     security(("session" = [])),
@@ -361,7 +406,7 @@ async fn read(
     }
     let now = state.clock.now();
     let today = today_ist(now);
-    let (rows, truncated, calendar, fix_rows, held) =
+    let (rows, truncated, calendar, fix_rows, held, checks) =
         with_user_read_only(&state.db, p.user_id, async |c| {
             let (rows, truncated) = db::my_work::mine(c, p.user_id, MAX_ITEMS, now).await?;
             let calendar = db::calendar::get(c).await?;
@@ -379,7 +424,8 @@ async fn read(
                     .filter(|r| r.state == ReviewState::WithClient)
                     .filter_map(|r| Some((r.milestone_id.as_uuid(), r.with_client_since?)))
                     .collect();
-            Ok::<_, ApiError>((rows, truncated, calendar, fix_rows, held))
+            let checks = db::qc::mine(c, p.user_id).await?;
+            Ok::<_, ApiError>((rows, truncated, calendar, fix_rows, held, checks))
         })
         .await?;
     let holidays: Vec<NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
@@ -425,6 +471,7 @@ async fn read(
         week_end: week_end(today),
         truncated,
         groups,
+        checks: checks.into_iter().map(|r| check(&p, r)).collect(),
     }))
 }
 
@@ -524,6 +571,7 @@ async fn set_milestone_status(
         WorkFix,
         WorkFixRecorded,
         WorkFixDraft,
+        WorkCheck,
         WorkItemKind,
         WorkProject,
         WorkMilestone,

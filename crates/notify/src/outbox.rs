@@ -102,7 +102,7 @@ fn row(r: Raw) -> OutboxRow {
 /// The outbox rows that give work to someone or take it away ([`undo`]): they wait
 /// [`undo::HOLD_SECS`] before anyone hears of them, so an Undo in that time tells nobody. A
 /// change of a task's dates alone does not wait.
-const CHANGES_ASSIGNEE: &str = "(action in ('comment.assigned', 'comments.handed_over', 'milestone.assigned', 'task.created') \
+const CHANGES_ASSIGNEE: &str = "(action in ('comment.assigned', 'comments.handed_over', 'milestone.assigned', 'qc.requested', 'task.created') \
      or (action = 'task.updated' \
          and data #>> '{before,assignee}' is distinct from data #>> '{after,assignee}'))";
 

@@ -210,7 +210,8 @@ pub async fn deactivate(
     let projects: Vec<Uuid> = sqlx::query_scalar(
         "select project_id from app.project_members where user_id = $1 \
          union select project_id from app.milestone_assignees where user_id = $1 \
-         union select project_id from app.tasks where assignee_user_id = $1",
+         union select project_id from app.tasks where assignee_user_id = $1 \
+         union select project_id from app.qc_requests where checker_id = $1 and state = 'asked'",
     )
     .bind(user.as_uuid())
     .fetch_all(&mut *conn)

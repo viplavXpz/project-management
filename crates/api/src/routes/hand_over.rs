@@ -1,7 +1,8 @@
 //! Pass on (the team runs itself, slice 2). Studio only; nothing of it reaches a client.
 //!
 //! - `GET /api/projects/{id}/colleagues?for=hand_over|qc`: who work can be passed on to, the
-//!   suggested ones first. How busy someone is comes from every project, as a count of days and
+//!   suggested ones first. With `for=qc` (and `version`, whose makers are left out) who can be
+//!   asked to check, the last checker of the project first. How busy someone is comes from every project, as a count of days and
 //!   the first free one: never which project or what work.
 //! - `POST /api/projects/{id}/hand-over {comment_ids, to, reason?}` (the holder of all of them, or
 //!   `comment.assign`): `{moved}`; `422 project_archived | comment_closed | extra_round_pending |
@@ -17,7 +18,7 @@ use chrono::NaiveDate;
 use db::tx::{with_user, with_user_read_only};
 use domain::can::can;
 use domain::capability::Cap;
-use domain::ids::{CommentId, ProjectId, UserId};
+use domain::ids::{CommentId, ProjectId, UserId, VersionId};
 use domain::principal::Principal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -48,10 +49,13 @@ pub enum PickFor {
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub struct ColleaguesQuery {
-    /// What the picker is for. Both list the same people today.
+    /// What the picker is for. `qc` lists only people who can open a draft and comment on it.
     #[serde(rename = "for")]
     #[param(rename = "for")]
     pub pick_for: PickFor,
+    /// For `qc`: the version to check. Its creator and everybody who uploaded one of its files are
+    /// left out.
+    pub version: Option<Uuid>,
 }
 
 /// Someone work can be passed on to.
@@ -68,8 +72,10 @@ pub struct Colleague {
     pub free_from: Option<NaiveDate>,
     /// On how many of the next 5 working days something is booked (0 to 5).
     pub busy_days: u8,
-    /// Free today or from the next working day.
+    /// Free today or from the next working day; for `qc` also who checked last.
     pub suggested: bool,
+    /// For `qc`: of these people, the last one asked to check on this project.
+    pub checked_last: bool,
 }
 
 /// Who can have comments to fix, or give them out.
@@ -95,6 +101,8 @@ async fn colleagues(
         return Err(ApiError::NotFound);
     }
     let today = domain::planning::today_ist(state.clock.now());
+    // Read after the caller is known to see the project: the picker's own answer is a 404 then.
+    let asked = query.map(|Query(q)| q);
     let people = with_user_read_only(&state.db, p.user_id, async |c| {
         let visible: bool =
             sqlx::query_scalar("select exists (select 1 from app.projects where id = $1)")
@@ -104,16 +112,31 @@ async fn colleagues(
         if !visible {
             return Err(ApiError::NotFound);
         }
-        Ok(db::hand_over::colleagues(c, project, today).await?)
+        let asked = asked.map_err(|_| ApiError::InvalidRequest)?;
+        match asked.pick_for {
+            PickFor::HandOver => Ok(db::hand_over::colleagues(c, project, today)
+                .await?
+                .into_iter()
+                .map(|c| (c, false))
+                .collect::<Vec<_>>()),
+            PickFor::Qc => {
+                let version = asked.version.map(VersionId);
+                let people = db::qc::colleagues(c, project, version, today)
+                    .await?
+                    .ok_or(ApiError::NotFound)?;
+                Ok(people
+                    .into_iter()
+                    .map(|c| (c.person, c.checked_last))
+                    .collect())
+            }
+        }
     })
     .await?;
-    let Query(ColleaguesQuery {
-        pick_for: PickFor::HandOver | PickFor::Qc,
-    }) = query.map_err(|_| ApiError::InvalidRequest)?;
     Ok(Json(
         people
             .into_iter()
-            .map(|c| Colleague {
+            .map(|(c, checked_last)| Colleague {
+                checked_last,
                 user_id: c.user_id.as_uuid(),
                 name: c.name,
                 freelancer: c.freelancer,

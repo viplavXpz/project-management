@@ -506,8 +506,7 @@ async fn a_changed_version_counts_as_not_checked(pool: PgPool) {
                 assert_eq!(t.put(s0, f0).await, StatusCode::OK);
                 let body = json!({ "items": [{ "slot_id": s1, "file_id": f1 },
                                               { "slot_id": s0, "file_id": f0 }] });
-                let (status, body) =
-                    t.w.call(Method::PUT, &items, &t.w.arun_s, Some(body)).await;
+                let (status, body) = t.w.call(Method::PUT, &items, &t.w.arun_s, Some(body)).await;
                 assert_eq!(status, StatusCode::OK, "{body}");
                 assert!(t.passed().await);
                 t.replace(s0, "d.png").await;
@@ -816,5 +815,75 @@ async fn qc_never_reaches_a_client(pool: PgPool) {
             assert!(word == "Lena" || !r.contains(word), "{word}: {r}");
         }
     }
-    assert_eq!(t.state(q).await, "passed", "the pass stays with the version");
+    assert_eq!(
+        t.state(q).await,
+        "passed",
+        "the pass stays with the version"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Privacy
+// ---------------------------------------------------------------------------------------------
+
+/// What someone was asked to look at is free text: exported to its writer, gone with them, and
+/// without the name of anybody else who is forgotten.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn erasure_and_export_cover_what_to_look_at(pool: PgPool) {
+    let t = t(pool).await;
+    for (who, name) in [(t.arun, "Arun Prakash"), (t.mia, "Mia Moss")] {
+        sqlx::query("update app.users set display_name = $2 where id = $1")
+            .bind(who.as_uuid())
+            .bind(name)
+            .execute(&t.w.h.db.admin)
+            .await
+            .unwrap();
+    }
+    let ask = async |s: &str, checker: UserId, text: &str| -> Uuid {
+        let body = json!({ "checker": checker, "look_at": text });
+        let (status, body) = t.ask_of(s, t.v, body).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        body["id"].as_str().unwrap().parse().unwrap()
+    };
+    let q1 = ask(&t.w.arun_s, t.mia, "My secret reason").await;
+    assert_eq!(t.withdraw(&t.w.arun_s, q1).await.0, StatusCode::OK);
+    t.tick(60);
+    let q2 = ask(&t.w.lena_s, t.mia, "Arun Prakash did shot 3").await;
+
+    let asha: Uuid = sqlx::query_scalar("select id from app.users where display_name = 'Asha'")
+        .fetch_one(&t.w.h.db.admin)
+        .await
+        .unwrap_or_default();
+    let export = async |who: UserId| {
+        db::tx::with_user(&t.w.h.db.app, UserId(asha), async |c| {
+            db::privacy::export_person(c, who).await
+        })
+        .await
+        .unwrap()
+        .unwrap()["qc_requests"]
+            .clone()
+    };
+    let mine = export(t.arun).await;
+    assert_eq!(mine.as_array().unwrap().len(), 1);
+    assert_eq!(mine[0]["look_at"], "My secret reason");
+    assert_eq!(mine[0]["as"], "asked");
+    let hers = export(t.mia).await;
+    assert_eq!(hers.as_array().unwrap().len(), 2);
+    assert!(!hers.to_string().contains("secret"), "another's text");
+
+    sqlx::query("select app.notify_forget_core($1, $2)")
+        .bind(t.arun.as_uuid())
+        .bind(t0())
+        .execute(&t.w.h.db.admin)
+        .await
+        .unwrap();
+    let text = async |q: Uuid| -> String {
+        sqlx::query_scalar("select look_at from app.qc_requests where id = $1")
+            .bind(q)
+            .fetch_one(&t.w.h.db.admin)
+            .await
+            .unwrap()
+    };
+    assert!(text(q1).await.starts_with("[Removed at the person"));
+    assert_eq!(text(q2).await, "Former studio member did shot 3");
 }

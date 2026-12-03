@@ -100,6 +100,7 @@ impl ActionGroup {
                     "items",
                     "verdicts",
                     "review",
+                    "qc",
                 ],
             ),
             ActionGroup::Files => (
