@@ -102,7 +102,7 @@ pub const ALL: &[Template] = &[
             "Asha",
             "Lumen film",
             "your feedback on Lighting V3",
-            "due tomorrow",
+            "2 working days late, your delivery may move",
         ],
     },
     Template {

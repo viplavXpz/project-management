@@ -1174,3 +1174,29 @@ async fn progress_says_whose_turn_and_lists_every_step_once(pool: PgPool) {
     assert!(files[0]["file_id"].is_string());
     assert!(!beta.to_string().contains("new.mp4"));
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn waiting_rows_carry_the_bar_of_their_due_day(pool: PgPool) {
+    let w = world(pool).await;
+    let home = w.home().await;
+    let rows = home["waiting"].as_array().unwrap();
+    assert!(!rows.is_empty());
+    for row in rows {
+        let u = &row["urgency"];
+        assert!(u["total"].as_u64().unwrap() >= 1, "{row}");
+        assert!(
+            u["day"].as_u64().unwrap() <= u["total"].as_u64().unwrap(),
+            "{row}"
+        );
+        // Late for the client is the studio's number too: the same days as `overdue_days`
+        // allow, never the other way round.
+        assert_eq!(
+            u["state"] == json!("late"),
+            u["late"].as_u64().unwrap() > 0,
+            "{row}"
+        );
+        if u["state"] == json!("late") {
+            assert!(row["overdue_days"].as_i64().unwrap() >= 1, "{row}");
+        }
+    }
+}

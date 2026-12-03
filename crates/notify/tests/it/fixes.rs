@@ -936,8 +936,7 @@ async fn reminders_are_one_message_per_person_per_day(pool: PgPool) {
         .collect();
     assert_eq!(mails.len(), 1);
     assert!(
-        mails[0].text.contains("your feedback on Lighting V3")
-            && mails[0].text.contains("confirming the plan"),
+        mails[0].text.contains("review Lighting") && mails[0].text.contains("confirm the plan"),
         "{}",
         mails[0].text
     );

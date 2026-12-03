@@ -13,13 +13,15 @@
 //!   of the last [`CATCH_UP_WORKING_DAYS`] with no marker was missed (the notifier was down):
 //!   the latest step that fell on a missed day goes today, once (the step's dedupe key).
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use domain::ids::{ProjectId, StudioId};
 use domain::notify::params::wa_param;
 use domain::notify::remind::{Step, effective_due, step_for};
 use domain::notify::wording::{
-    Composed, EventFacts, ReminderWhat, WaMessage, email_html, reminder_body, reminder_line,
-    reminder_what_text,
+    Composed, EventFacts, ReminderText, ReminderTiming, ReminderWhat, WaMessage, email_html,
+    reminder_action, reminder_ask, reminder_body, reminder_line, reminder_text, reminder_what_text,
 };
 use domain::planning::today_ist;
 use domain::schedule::Calendar;
@@ -32,7 +34,7 @@ use crate::deliver::SendRow;
 use crate::facts::Loaded;
 use crate::links;
 use crate::outbox::OutboxRow;
-use crate::waiting::{Waiting, WaitingKind, client_waiting, studio_calendar};
+use crate::waiting::{StudioCalendar, Waiting, WaitingKind, client_waiting, studio_calendar};
 
 /// How many working days before today a missed scan is caught up from.
 pub const CATCH_UP_WORKING_DAYS: usize = 2;
@@ -53,8 +55,32 @@ fn kind_text(kind: WaitingKind) -> &'static str {
     }
 }
 
+/// The delivery date each project's client agreed to (a planned date promises nothing).
+async fn agreed_deliveries(
+    conn: &mut PgConnection,
+    studio: StudioId,
+) -> Result<HashMap<Uuid, NaiveDate>, sqlx::Error> {
+    let rows: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
+        "select m.project_id, m.agreed_date from app.milestones m \
+           join app.projects p on p.id = m.project_id \
+          where p.studio_id = $1 and m.kind = 'delivery' \
+            and m.agreed_date is not null and not m.dates_placeholder",
+    )
+    .bind(studio.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
 /// The outbox `data` of one reminder (what the wording needs, nothing studio-only).
-fn row_data(w: &Waiting, step: Step, cal: &Calendar<'_>) -> Value {
+fn row_data(
+    w: &Waiting,
+    step: Step,
+    cal: &Calendar<'_>,
+    delivery_on: Option<NaiveDate>,
+    contact: Option<&str>,
+) -> Value {
+    let due = effective_due(w.due, cal);
     json!({
         "event": "reminder",
         "key": w.key(),
@@ -62,8 +88,12 @@ fn row_data(w: &Waiting, step: Step, cal: &Calendar<'_>) -> Value {
         "step": step.as_str(),
         // A due day that is not a working day is the next working day for every reminder, so
         // the words and the dates agree (NOTIFY-1, NOTIFY-11).
-        "due_on": effective_due(w.due, cal),
+        "due_on": due,
         "since": w.since,
+        // The words name the delivery only when the client agreed to a date, and the contact
+        // the client may already see; late days are counted when the message is made.
+        "delivery_on": delivery_on,
+        "contact": contact,
         // Nobody at the client can finish it: all of them are told and the text says who must.
         "cannot_finish": w.nobody_can_finish,
         "milestone": w.milestone,
@@ -131,6 +161,8 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             continue;
         }
         let missed = missed_days(&mut conn, studio, today, &cal).await?;
+        let deliveries = agreed_deliveries(&mut conn, studio).await?;
+        let mut contacts: HashMap<Uuid, Option<String>> = HashMap::new();
         for w in client_waiting(&mut conn, studio, &cal, now).await? {
             // Nobody at the client can sign in to the project: nobody to remind.
             if w.to.is_empty() {
@@ -143,6 +175,27 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             else {
                 continue;
             };
+            let contact = match contacts.get(&w.project.as_uuid()) {
+                Some(c) => c.clone(),
+                None => {
+                    // The contact the client may see (the Reply-To person): the first name only.
+                    let who = db::notify_side::project_contact(&mut conn, w.project).await?;
+                    let c = match who {
+                        Some((user, _)) => {
+                            let name: Option<String> = sqlx::query_scalar(
+                                "select display_name from app.users where id = $1",
+                            )
+                            .bind(user.as_uuid())
+                            .fetch_optional(&mut *conn)
+                            .await?;
+                            name.map(|n| first_name(&n))
+                        }
+                        None => None,
+                    };
+                    contacts.insert(w.project.as_uuid(), c.clone());
+                    c
+                }
+            };
             let n = sqlx::query(
                 "insert into app.notify_outbox \
                    (studio_id, source, action, project_id, subject_type, subject_id, data, at, dedupe_key) \
@@ -153,7 +206,13 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             .bind(w.project.as_uuid())
             .bind(kind_text(w.kind))
             .bind(w.subject)
-            .bind(row_data(&w, step, &cal))
+            .bind(row_data(
+                &w,
+                step,
+                &cal,
+                deliveries.get(&w.project.as_uuid()).copied(),
+                contact.as_deref(),
+            ))
             .bind(now)
             .bind(format!("reminder:{}:{}", w.key(), step.as_str()))
             .execute(&mut *conn)
@@ -176,6 +235,11 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
     Ok(written)
 }
 
+/// The first word of a name ("Lena Fischer" is "Lena").
+fn first_name(name: &str) -> String {
+    name.split_whitespace().next().unwrap_or(name).to_string()
+}
+
 fn date(v: &Value, key: &str) -> Option<NaiveDate> {
     v.get(key)?.as_str()?.parse().ok()
 }
@@ -186,6 +250,7 @@ pub fn load(
     row: &OutboxRow,
     project: Option<ProjectId>,
     label: Option<domain::notify::wording::ProjectLabel>,
+    studio_cal: &StudioCalendar,
 ) -> Option<Loaded> {
     let (Some(project), Some(label)) = (project, label) else {
         return None;
@@ -254,6 +319,8 @@ pub fn load(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let today = today_ist(row.at);
+    let delivery_on = date(d, "delivery_on");
+    let contact = d.get("contact").and_then(Value::as_str).map(str::to_string);
     let facts = EventFacts::Reminder {
         project: label.clone(),
         what: what.clone(),
@@ -262,12 +329,34 @@ pub fn load(
         cannot_act,
         today,
         local_today: today,
+        weekdays: studio_cal.weekdays.clone(),
+        holidays: studio_cal.holidays.clone(),
+        delivery_on,
+        contact: contact.clone(),
     };
     // The day's list of a person is built from these items (one message per person per day).
     // An item carries what the wording needs, so the message is worded when it is sent, from
     // the due day and that day's date (NOTIFY-2), never from the scan's step.
     let what_text = reminder_what_text(&what, cannot_act);
-    let (title, when) = reminder_line(&label.name, &what_text, due_on, today, today);
+    let action = reminder_action(&what, cannot_act);
+    let ask = reminder_ask(&what);
+    let nobody = cannot_act.then(|| reminder_body(&what, true));
+    let cal = studio_cal.cal();
+    let text = reminder_text(
+        &label.name,
+        &action,
+        ask,
+        nobody.as_deref(),
+        &ReminderTiming {
+            due: due_on,
+            today,
+            local_today: today,
+            cal: &cal,
+            delivery_on,
+            contact: contact.as_deref(),
+        },
+    );
+    let (title, when) = (text.title.clone(), text.when.clone());
     let wait_key = d.get("key").and_then(Value::as_str).unwrap_or_default();
     let item = json!({
         "key": format!("reminder:{wait_key}"),
@@ -281,7 +370,13 @@ pub fn load(
         "when": when,
         "due_on": due_on,
         "cannot_act": cannot_act,
-        "body": reminder_body(&what, cannot_act),
+        "body": text.body,
+        // What the words of the day of sending are made from (see `item_text`).
+        "action": action,
+        "ask": ask,
+        "nobody": nobody,
+        "delivery_on": delivery_on,
+        "contact": contact,
         // The app path of this item, for the line of a list (SPEC-9).
         "target": target,
     });
@@ -316,8 +411,44 @@ fn and_list(items: &[String]) -> String {
     }
 }
 
-/// The wording of one item of a day's list, from its due day and the day it is read.
-fn item_line(i: &Value, today: NaiveDate, local_today: NaiveDate) -> (String, String) {
+/// The words of one item of a day's list, from its due day, the day it is read and the studio's
+/// calendar as it is then (the same count as the bar). `None` only for an item written before
+/// this release and already waiting in a batch: it has no action to word, so it says what it
+/// said when it was written (its outbox row, if not yet fanned out, is worded afresh).
+fn item_text(
+    i: &Value,
+    today: NaiveDate,
+    local_today: NaiveDate,
+    cal: &Calendar<'_>,
+) -> Option<ReminderText> {
+    let action = i.get("action")?.as_str()?;
+    Some(reminder_text(
+        &text(i, "project"),
+        action,
+        &text(i, "ask"),
+        i.get("nobody").and_then(Value::as_str),
+        &ReminderTiming {
+            due: date(i, "due_on")?,
+            today,
+            local_today,
+            cal,
+            delivery_on: date(i, "delivery_on"),
+            contact: i.get("contact").and_then(Value::as_str),
+        },
+    ))
+}
+
+/// The wording of one item of a day's list: its line (with the project, as a list shows several)
+/// and its "when".
+fn item_line(
+    i: &Value,
+    today: NaiveDate,
+    local_today: NaiveDate,
+    cal: &Calendar<'_>,
+) -> (String, String) {
+    if let Some(t) = item_text(i, today, local_today, cal) {
+        return (format!("{} ({})", t.title, text(i, "project")), t.when);
+    }
     match (date(i, "due_on"), i.get("project").and_then(Value::as_str)) {
         (Some(due), Some(project)) if i.get("what").is_some() => {
             reminder_line(project, &text(i, "what"), due, today, local_today)
@@ -339,20 +470,27 @@ pub fn compose_batch(
     origin: &str,
     today: NaiveDate,
     local_today: NaiveDate,
+    cal: &Calendar<'_>,
 ) -> Composed {
     let n = items.len().max(1);
     let lines: Vec<(String, String)> = items
         .iter()
-        .map(|i| item_line(i, today, local_today))
+        .map(|i| item_line(i, today, local_today, cal))
         .collect();
     let (title, body, project, what, when) = if let ([one], [(line, when)]) = (items, &lines[..]) {
-        let body = one
-            .get("body")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        // The single reminder reads as its own title and sentence, worded for this day.
+        let now = item_text(one, today, local_today, cal);
+        let body = now.as_ref().map_or_else(
+            || {
+                one.get("body")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            },
+            |t| t.body.clone(),
+        );
         (
-            line.clone(),
+            now.map_or_else(|| line.clone(), |t| t.title),
             body,
             text(one, "project"),
             text(one, "what"),
@@ -366,13 +504,24 @@ pub fn compose_batch(
                 projects.push(p);
             }
         }
-        // The most pressing: the oldest due day.
-        let mut by_due: Vec<(&Value, &(String, String))> = items.iter().zip(&lines).collect();
-        by_due.sort_by_key(|(i, _)| text(i, "due_on"));
-        let when = by_due.first().map_or_else(
-            || "the earliest soon".to_string(),
-            |(_, (_, w))| format!("the earliest {w}"),
-        );
+        // The most pressing: the most working days late, then the earliest due day. Its own
+        // words, so the delivery is named only when it belongs to that item.
+        let mut ranked: Vec<(std::cmp::Reverse<u32>, String, String)> = items
+            .iter()
+            .zip(&lines)
+            .map(|(i, (_, w))| match item_text(i, today, local_today, cal) {
+                Some(t) => (std::cmp::Reverse(t.late), text(i, "due_on"), t.among),
+                None => (
+                    std::cmp::Reverse(0),
+                    text(i, "due_on"),
+                    format!("the earliest {w}"),
+                ),
+            })
+            .collect();
+        ranked.sort();
+        let when = ranked
+            .first()
+            .map_or_else(|| "the earliest soon".to_string(), |(_, _, w)| w.clone());
         (
             format!("{n} things are waiting for you"),
             lines

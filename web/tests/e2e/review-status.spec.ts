@@ -90,14 +90,14 @@ test('home_says_how_late_the_client_is', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await open(page, '/');
 	const row = page.getByTestId('waiting').getByTestId('thing').filter({ hasText: 'review Review fixture' });
-	await expect(row).toContainText(`${f.overdue_days} days late`);
+	await expect(row.getByTestId('day-bar-words')).toHaveText(/^\d+ working days? late$/);
 	await open(page, `/projects/${f.project_id}`);
 	await expect(page.getByTestId('rounds-used')).toContainText('Rounds used 0 of 3');
 	await expect(rowOf(page, 'Review fixture')).toContainText(`Client ${f.overdue_days} days late`);
-	// The client reads when feedback was due, never how late.
+	// The client reads the bar's words: how many working days late, as a fact.
 	await signInAs(page, f.client_lead!.email);
 	await open(page, `/projects/${f.project_id}`);
-	await expect(page.getByRole('region', { name: 'Your turn' })).toContainText('Your answer was due');
+	await expect(page.getByRole('region', { name: 'Your turn' }).getByTestId('day-bar-words').first()).toHaveText(/working days? late/);
 	await expect(page.locator('body')).not.toContainText('overdue');
 });
 

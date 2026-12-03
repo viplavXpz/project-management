@@ -101,7 +101,9 @@ Samples: `{{1}}` Asha; `{{2}}` Lumen film; `{{3}}` Lighting moves to Monday beca
 Hi {{1}}, a friendly reminder about {{2}}: {{3}}, {{4}}. Tap the button to open the portal.
 ```
 
-Samples: `{{1}}` Asha; `{{2}}` Lumen film; `{{3}}` your feedback on Lighting V3; `{{4}}` due tomorrow
+Samples: `{{1}}` Asha; `{{2}}` Lumen film; `{{3}}` your feedback on Lighting V3; `{{4}}` 2 working days late, your delivery may move
+
+`{{4}}` is worded on the day of sending: `due Mon 7 Dec` before the last day, `last day, until 18:00 IST` on it, then `2 working days late` (`1 working day late`), with `, your delivery may move` only when the client agreed to a delivery date. The template itself does not change.
 
 ### `xp_feedback_arrived`
 

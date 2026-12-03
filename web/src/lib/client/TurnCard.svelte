@@ -9,6 +9,7 @@
 	import { rowDay } from '$lib/format';
 	import type { ClientProgress, NeedItem } from '$lib/home/types';
 	import type { ClientMilestone, ClientPlan, DateChange } from '$lib/project/types';
+	import DayBar from '$lib/ui/DayBar.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator, type MutateResult } from '$lib/ui/mutate.svelte';
@@ -199,6 +200,7 @@
 		>
 			{#if i === 0}<h2 tabindex="-1" bind:this={heading}>{turnSentence(n, today)}</h2>
 			{:else}<h3>{turnSentence(n, today).replace('Your turn: ', 'Then: ')}</h3>{/if}
+			{#if n.urgency}<div class="bar"><DayBar urgency={n.urgency} {today} /></div>{/if}
 			{#if n.kind === 'confirm_plan'}
 				{#if n.can_finish}
 					<PlanAnswer
@@ -280,6 +282,9 @@
 	}
 	.item {
 		scroll-margin-top: calc(var(--top) + var(--space-4));
+	}
+	.bar {
+		margin: var(--space-2) 0 var(--space-3);
 	}
 	.item + .item {
 		margin-top: var(--space-4);

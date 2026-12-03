@@ -15,6 +15,7 @@ use crate::needs_you::NeedKind;
 use crate::notify::remind::effective_due;
 use crate::planning::{ChangeKind, Health, MilestoneFacts, MilestoneKind, Stage, WorkStatus};
 use crate::schedule::Calendar;
+use crate::urgency::Urgency;
 
 /// What a row is about. The last three wait on the client; the others need the studio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, utoipa::ToSchema)]
@@ -222,6 +223,9 @@ pub struct StudioItem {
     /// The day it is (or was) due.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_on: Option<NaiveDate>,
+    /// Waiting rows: the bar of `due_on` in working days (`crate::urgency`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub urgency: Option<Urgency>,
     /// `client_late`: the day the answer came.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arrived_on: Option<NaiveDate>,
@@ -277,6 +281,7 @@ impl StudioItem {
             blocked_by_plan: None,
             since_on: None,
             due_on: None,
+            urgency: None,
             arrived_on: None,
             overdue_days: None,
             new_date: None,

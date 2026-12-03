@@ -20,6 +20,7 @@ pub mod schedule;
 pub mod spread;
 pub mod studio_home;
 pub mod text;
+pub mod urgency;
 
 pub use ids::{
     ApprovalId, ApprovalRequestId, CommentId, ConflictFlagId, FileId, HistoryEntryId, JobId,

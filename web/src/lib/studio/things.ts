@@ -82,7 +82,8 @@ export function thingSentence(t: Thing, today: string): string {
 /** The quiet line under it, without the project (the row draws that as a link). */
 export function thingFacts(t: Thing, today: string): string[] {
 	const out: string[] = [];
-	const due = dueText(t.due_on, today);
+	// The bar (`DayBar`) says when a waiting row is due; it replaces the day here and the late word.
+	const due = t.urgency ? '' : dueText(t.due_on, today);
 	switch (t.kind) {
 		case 'late_work':
 			out.push(`agreed for ${rowDay(t.due_on, today)}`, t.client_reason ? `the client reads: “${t.client_reason}”` : t.client_told ? 'the client was told why' : 'the client was not told why');
@@ -118,7 +119,7 @@ export function thingFacts(t: Thing, today: string): string[] {
 			out.push(due);
 			break;
 		default:
-			out.push(due || (t.overdue_days ? '' : ago(t.since_on, today)));
+			out.push(due || (t.overdue_days || t.urgency ? '' : ago(t.since_on, today)));
 	}
 	if (t.client_can_answer === false) {
 		const invited = t.waiting_for ?? [];
@@ -129,7 +130,7 @@ export function thingFacts(t: Thing, today: string): string[] {
 
 /** "2 days late", for the things that were due; its own word so it can carry a shape and colour. */
 export function lateText(t: Thing): string {
-	if (!t.overdue_days || t.kind === 'late_work' || t.kind === 'client_late') return '';
+	if (t.urgency || !t.overdue_days || t.kind === 'late_work' || t.kind === 'client_late') return '';
 	return `${n(t.overdue_days, 'day')} late`;
 }
 
