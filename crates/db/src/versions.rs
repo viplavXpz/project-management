@@ -13,6 +13,8 @@
 //! sequential among the milestone's client-visible versions. Clients read through
 //! [`list_client`] / [`get_client`], which never select `number`, the creator or file names.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use domain::ids::{
     FileId, MilestoneId, ProjectId, SlotId, StudioId, UserId, VersionId, VersionItemId,
@@ -430,7 +432,8 @@ pub async fn get_client(
         .pop())
 }
 
-type FactsRaw = (
+type StandingRaw = (
+    Uuid,
     String,
     String,
     bool,
@@ -442,56 +445,88 @@ type FactsRaw = (
     bool,
     i64,
     i64,
+    bool,
+    bool,
 );
+
+/// Where a version stands for one person.
+#[derive(Debug, Clone)]
+pub struct Standing {
+    pub facts: VersionFacts,
+    pub milestone_done: bool,
+    /// They created it, or uploaded one of its files (`qc::makers`).
+    pub theirs: bool,
+}
+
+/// The facts the version rules need, for each of `ids` the caller can see, in one statement.
+pub async fn standing(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+    person: UserId,
+) -> Result<HashMap<Uuid, Standing>, sqlx::Error> {
+    let rows: Vec<StandingRaw> = sqlx::query_as(
+        "select v.id, v.kind, m.kind, v.ever_shared, v.visibility = 'shared', v.released_at is not null, \
+                v.ever_released, v.withdrawn_at is not null, v.deleted_at is not null, p.archived_at is not null, \
+                (select count(*) from app.version_items vi where vi.version_id = v.id), \
+                (select count(*) from app.version_items vi join app.files f on f.id = vi.file_id \
+                 where vi.version_id = v.id and f.status = 'ready'), \
+                m.status = 'done', \
+                v.created_by = $2 \
+                or exists (select 1 from app.version_items vi join app.files f on f.id = vi.file_id \
+                           where vi.version_id = v.id and f.uploaded_by = $2) \
+         from app.versions v \
+         join app.milestones m on m.id = v.milestone_id \
+         join app.projects p on p.id = v.project_id \
+         where v.id = any($1)",
+    )
+    .bind(ids)
+    .bind(person.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(|r| {
+            let facts = VersionFacts {
+                kind: decode("version kind", VersionKind::from_key(&r.1))?,
+                milestone_kind: decode("milestone kind", MilestoneKind::parse(&r.2))?,
+                ever_shared: r.3,
+                shared_now: r.4,
+                released: r.5,
+                ever_released: r.6,
+                withdrawn: r.7,
+                deleted: r.8,
+                project_archived: r.9,
+                items_total: usize::try_from(r.10).unwrap_or(0),
+                items_ready: usize::try_from(r.11).unwrap_or(0),
+            };
+            let standing = Standing {
+                facts,
+                milestone_done: r.12,
+                theirs: r.13,
+            };
+            Ok((r.0, standing))
+        })
+        .collect()
+}
 
 /// The facts the version rules need, or `None` when the caller cannot see the version.
 pub async fn facts(
     conn: &mut PgConnection,
     id: VersionId,
 ) -> Result<Option<VersionFacts>, sqlx::Error> {
-    let row: Option<FactsRaw> = sqlx::query_as(
-        "select v.kind, m.kind, v.ever_shared, v.visibility = 'shared', v.released_at is not null, \
-                v.ever_released, v.withdrawn_at is not null, v.deleted_at is not null, p.archived_at is not null, \
-                (select count(*) from app.version_items vi where vi.version_id = v.id), \
-                (select count(*) from app.version_items vi join app.files f on f.id = vi.file_id \
-                 where vi.version_id = v.id and f.status = 'ready') \
-         from app.versions v \
-         join app.milestones m on m.id = v.milestone_id \
-         join app.projects p on p.id = v.project_id \
-         where v.id = $1",
-    )
-    .bind(id.as_uuid())
-    .fetch_optional(conn)
-    .await?;
-    let Some((
-        kind,
-        m_kind,
-        ever_shared,
-        shared_now,
-        released,
-        ever_released,
-        withdrawn,
-        deleted,
-        archived,
-        total,
-        ready,
-    )) = row
-    else {
-        return Ok(None);
-    };
-    Ok(Some(VersionFacts {
-        kind: decode("version kind", VersionKind::from_key(&kind))?,
-        milestone_kind: decode("milestone kind", MilestoneKind::parse(&m_kind))?,
-        ever_shared,
-        shared_now,
-        released,
-        ever_released,
-        withdrawn,
-        deleted,
-        items_total: usize::try_from(total).unwrap_or(0),
-        items_ready: usize::try_from(ready).unwrap_or(0),
-        project_archived: archived,
-    }))
+    let mut found = standing(conn, &[id.as_uuid()], UserId(Uuid::nil())).await?;
+    Ok(found.remove(&id.as_uuid()).map(|s| s.facts))
+}
+
+/// Why a version the client does not have cannot be shared now, as [`ready_to_share`] would refuse
+/// it: what whoever may share is told before they press. `uploading`: a file is on its way to it.
+pub fn share_blocked(s: &Standing, uploading: bool) -> Option<&'static str> {
+    match can_share(&s.facts) {
+        Err("already_shared") => None,
+        Err(code) => Some(code),
+        Ok(()) if uploading => Some("upload_unfinished"),
+        Ok(()) => (s.facts.milestone_kind == MilestoneKind::Review && s.milestone_done)
+            .then_some("review_approved"),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1152,7 +1187,7 @@ pub async fn delete(
 
 /// The milestone's next client number: max + 1 under the project lock. Versions that hold one
 /// are never deleted, so every one is visible here.
-async fn next_client_number(
+pub async fn next_client_number(
     conn: &mut PgConnection,
     milestone: MilestoneId,
 ) -> Result<i32, sqlx::Error> {

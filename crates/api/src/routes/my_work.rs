@@ -16,6 +16,8 @@
 //!   Unrecorded logged comments never appear.
 //! - Drafts a colleague asked the caller to check (`checks`, oldest first): they have no due day, so
 //!   they stand beside the groups.
+//! - Drafts that came back from QC and the client does not have (`drafts`): those the caller made
+//!   or may share, so also a freelancer's draft for the artist who shares it.
 //! - Work whose dates are a template's placeholder is listed under Later with `is_placeholder`
 //!   ("Dates not set yet"), never Overdue (gate C-6).
 //!   `422 has_tasks | plan_not_confirmed | milestone_done` as on the project page.
@@ -174,6 +176,27 @@ pub struct WorkCheck {
     pub link: String,
 }
 
+/// A draft that needs work, or passed QC and is not shared.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WorkDraft {
+    pub project: WorkProject,
+    pub milestone: WorkMilestone,
+    pub version_id: Uuid,
+    /// The studio's number: "Film, Draft 2".
+    pub draft: i32,
+    /// `needs_work | passed`.
+    pub state: domain::qc::QcState,
+    /// Who checked (`"Studio"` without `people.view_artist_names`).
+    pub checker: String,
+    pub answered_at: Option<String>,
+    /// The caller created it or uploaded a file to it.
+    pub made_by_me: bool,
+    /// The caller may share it with the client.
+    pub may_share: bool,
+    /// `/projects/{p}/versions/{v}`.
+    pub link: String,
+}
+
 /// "In Draft 2, with Lena".
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct WorkFixDraft {
@@ -259,6 +282,8 @@ pub struct WorkView {
     pub groups: Vec<WorkGroupView>,
     /// What waits for the caller to check, oldest first.
     pub checks: Vec<WorkCheck>,
+    /// The caller's drafts that came back from QC, oldest answer first.
+    pub drafts: Vec<WorkDraft>,
 }
 
 fn item(
@@ -408,6 +433,38 @@ fn check(p: &domain::principal::Principal, r: db::qc::CheckRow) -> WorkCheck {
     }
 }
 
+fn draft(
+    p: &domain::principal::Principal,
+    names: &HashMap<Uuid, String>,
+    r: db::qc::DraftRow,
+) -> Option<WorkDraft> {
+    let project = ProjectId(r.project_id);
+    let name = names
+        .get(&r.qc.checker.as_uuid())
+        .filter(|_| can(p, Cap::PeopleViewArtistNames, Some(project)));
+    Some(WorkDraft {
+        link: format!("/projects/{project}/versions/{}", r.version_id),
+        project: WorkProject {
+            id: project,
+            code: r.project_code,
+            name: r.project_name,
+        },
+        milestone: WorkMilestone {
+            id: MilestoneId(r.milestone_id),
+            name: r.milestone_name,
+            kind: MilestoneKind::parse(&r.milestone_kind)?,
+        },
+        version_id: r.version_id,
+        draft: r.number,
+        state: r.qc.state,
+        checker: name.cloned().unwrap_or_else(|| "Studio".to_string()),
+        answered_at: r.qc.answered_at.map(instant),
+        made_by_me: r.made_by_me,
+        // A preview shares nothing (`may_share` of the version says the same).
+        may_share: r.may_share && p.preview_of.is_none(),
+    })
+}
+
 #[utoipa::path(
     get, path = "/api/me/work", tag = "my_work",
     security(("session" = [])),
@@ -422,7 +479,7 @@ async fn read(
     }
     let now = state.clock.now();
     let today = today_ist(now);
-    let (rows, truncated, calendar, fix_rows, held, checks) =
+    let (rows, truncated, calendar, fix_rows, held, checks, drafts, checkers) =
         with_user_read_only(&state.db, p.user_id, async |c| {
             let (rows, truncated) = db::my_work::mine(c, p.user_id, MAX_ITEMS, now).await?;
             let calendar = db::calendar::get(c).await?;
@@ -441,7 +498,12 @@ async fn read(
                     .filter_map(|r| Some((r.milestone_id.as_uuid(), r.with_client_since?)))
                     .collect();
             let checks = db::qc::mine(c, p.user_id).await?;
-            Ok::<_, ApiError>((rows, truncated, calendar, fix_rows, held, checks))
+            let drafts = db::qc::my_drafts(c, p.user_id).await?;
+            let checkers: Vec<Uuid> = drafts.iter().map(|d| d.qc.checker.as_uuid()).collect();
+            let checkers = db::tasks::display_names(c, &checkers).await?;
+            Ok::<_, ApiError>((
+                rows, truncated, calendar, fix_rows, held, checks, drafts, checkers,
+            ))
         })
         .await?;
     let holidays: Vec<NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
@@ -488,6 +550,10 @@ async fn read(
         truncated,
         groups,
         checks: checks.into_iter().map(|r| check(&p, r)).collect(),
+        drafts: drafts
+            .into_iter()
+            .filter_map(|r| draft(&p, &checkers, r))
+            .collect(),
     }))
 }
 
@@ -588,6 +654,7 @@ async fn set_milestone_status(
         WorkFixRecorded,
         WorkFixDraft,
         WorkCheck,
+        WorkDraft,
         WorkItemKind,
         WorkProject,
         WorkMilestone,

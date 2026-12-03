@@ -126,6 +126,83 @@ pub async fn mine(conn: &mut PgConnection, me: UserId) -> Result<Vec<CheckRow>, 
     .await
 }
 
+/// A draft that came back from QC and the client does not have (My work).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftRow {
+    pub project_id: Uuid,
+    pub project_code: String,
+    pub project_name: String,
+    pub milestone_id: Uuid,
+    pub milestone_name: String,
+    pub milestone_kind: String,
+    pub version_id: Uuid,
+    pub number: i32,
+    /// The caller created it or uploaded a file to it.
+    pub made_by_me: bool,
+    pub may_share: bool,
+    /// `NeedsWork` or `Passed`.
+    pub qc: QcRow,
+}
+
+/// The newest draft of each milestone that needs work, or passed and is not shared, where `me` made
+/// it or may share it; oldest answer first. Not while its share waits, and a pass on an internal
+/// milestone leaves nothing to do. Four statements at most, however many there are. Always the
+/// caller's own.
+pub async fn my_drafts(conn: &mut PgConnection, me: UserId) -> Result<Vec<DraftRow>, sqlx::Error> {
+    type Raw = (Uuid, String, String, Uuid, String, String, Uuid, i32, bool);
+    let rows: Vec<Raw> = sqlx::query_as(
+        "select p.id, p.code, p.name, m.id, m.name, m.kind, v.id, v.number, \
+                v.created_by = $1 or exists ( \
+                    select 1 from app.version_items vi join app.files f on f.id = vi.file_id \
+                    where vi.version_id = v.id and f.uploaded_by = $1 \
+                      and vi.carried_from_version_id is null) \
+         from app.versions v \
+         join app.milestones m on m.id = v.milestone_id and m.status <> 'done' \
+         join app.projects p on p.id = v.project_id and p.archived_at is null \
+         where $1 = app.current_user_id() and app.current_side() = 'studio' \
+           and v.kind = 'review' and v.deleted_at is null and not v.ever_shared \
+           and exists (select 1 from app.qc_requests q \
+                       where q.version_id = v.id and q.state in ('needs_work', 'passed')) \
+           and not exists (select 1 from app.pending_shares s where s.version_id = v.id) \
+           and not exists (select 1 from app.versions n \
+                           where n.milestone_id = v.milestone_id and n.kind = v.kind \
+                             and n.deleted_at is null and n.number > v.number)",
+    )
+    .bind(me.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    let ids: Vec<Uuid> = rows.iter().map(|r| r.6).collect();
+    let mut qc = current(conn, &ids).await?;
+    let may_share = crate::share_queue::may_share_many(conn, &ids).await?;
+    let mut out: Vec<DraftRow> = rows
+        .into_iter()
+        .filter_map(|r| {
+            let qc = qc.remove(&r.6)?;
+            let waits = match qc.state {
+                QcState::NeedsWork => true,
+                QcState::Passed => r.5 != "internal",
+                _ => false,
+            };
+            let may_share = may_share.contains(&r.6);
+            (waits && (r.8 || may_share)).then_some(DraftRow {
+                project_id: r.0,
+                project_code: r.1,
+                project_name: r.2,
+                milestone_id: r.3,
+                milestone_name: r.4,
+                milestone_kind: r.5,
+                version_id: r.6,
+                number: r.7,
+                made_by_me: r.8,
+                may_share,
+                qc,
+            })
+        })
+        .collect();
+    out.sort_by_key(|d| (d.qc.answered_at, d.version_id));
+    Ok(out)
+}
+
 /// Whose work a version is: its creator and everybody who uploaded one of its files. `None` when
 /// the caller cannot see it, and for a final (the Lead's alone).
 async fn makers(
@@ -229,9 +306,10 @@ pub struct Powers {
     pub share: bool,
 }
 
-/// Whether `by` may ask for QC of this version, and take a request back.
-fn may_ask(by: UserId, powers: Powers, makers: &[UserId]) -> bool {
-    powers.share || (powers.upload && makers.contains(&by))
+/// Whether someone may ask for QC of a version, and take a request back; `theirs`: they are one of
+/// its makers.
+pub fn may_ask(powers: Powers, theirs: bool) -> bool {
+    powers.share || (powers.upload && theirs)
 }
 
 /// Ask `checker` to check `version`. Someone from outside the project becomes a guest of it (D8).
@@ -257,7 +335,7 @@ pub async fn ask(
     let Some(makers) = makers(conn, project, version).await? else {
         return Ok(Outcome::NotFound);
     };
-    if !may_ask(by, powers, &makers) {
+    if !may_ask(powers, makers.contains(&by)) {
         return Ok(Outcome::NotFound);
     }
     let open: Option<Raw> = sqlx::query_as(&format!(
@@ -479,7 +557,7 @@ pub async fn withdraw(
     let Some(q) = get(conn, project, version, id).await? else {
         return Ok(Outcome::NotFound);
     };
-    if !makers.is_some_and(|m| may_ask(by, powers, &m)) {
+    if !makers.is_some_and(|m| may_ask(powers, m.contains(&by))) {
         return Ok(Outcome::NotFound);
     }
     if q.state == QcState::Withdrawn {

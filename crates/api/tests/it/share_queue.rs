@@ -1254,6 +1254,9 @@ async fn a_guest_checker_does_not_share_a_freelancers_draft(pool: PgPool) {
     assert_eq!(t.press(&mia_s).await, not_found());
     let (_, seen) = t.call(Method::GET, &t.uri(""), &mia_s, None).await;
     assert_eq!(seen["may_share"], false);
+    assert_eq!(ready_rows(&t).await, 0, "a colleague checks it (I9)");
+    t.sql("delete from app.qc_requests where version_id = $1", t.v)
+        .await;
     assert_eq!(ready_rows(&t).await, 1, "still the Lead's");
     assert_eq!(t.pending().await, 0);
 }
@@ -1418,4 +1421,94 @@ async fn the_leads_row_says_the_qc_state(pool: PgPool) {
         .call(Method::GET, "/api/home/studio", &t.w.lead_s, None)
         .await;
     assert_eq!(row(&home)["qc"], json!({ "passed": true, "by": "Lena" }));
+}
+
+/// I9: a draft that is with a colleague, or came back with "needs work", is not ready.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_leads_row_leaves_out_what_is_in_qc(pool: PgPool) {
+    let t = s(pool).await;
+    t.settings("lead", false).await;
+    assert_eq!(ready_rows(&t).await, 1);
+    for (state, answered, rows) in [
+        ("asked", None, 0),
+        ("needs_work", Some(t0()), 0),
+        ("passed", Some(t0()), 1),
+    ] {
+        sqlx::query("delete from app.qc_requests")
+            .execute(&t.w.h.db.admin)
+            .await
+            .unwrap();
+        sqlx::query(
+            "insert into app.qc_requests (studio_id, project_id, version_id, asked_by, checker_id, \
+             state, asked_at, answered_at) \
+             select studio_id, project_id, id, $2, $3, $4, $5, $6 from app.versions where id = $1",
+        )
+        .bind(t.v)
+        .bind(t.w.artist.as_uuid())
+        .bind(t.w.lead.as_uuid())
+        .bind(state)
+        .bind(t0())
+        .bind(answered)
+        .execute(&t.w.h.db.admin)
+        .await
+        .unwrap();
+        assert_eq!(ready_rows(&t).await, rows, "{state}");
+    }
+}
+
+/// I4: whoever may share reads why they cannot now, on the version and in the check; and which
+/// number the client will see.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn who_may_share_reads_why_not(pool: PgPool) {
+    let t = s(pool).await;
+    let read = async |s: &str| {
+        let (status, v) = t.call(Method::GET, &t.uri(""), s, None).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        let (status, check) = t.call(Method::GET, &t.uri("/share-check"), s, None).await;
+        assert_eq!(status, StatusCode::OK, "{check}");
+        assert_eq!(v["share_blocked"], check["share_blocked"]);
+        (v["share_blocked"].clone(), check["becomes"].clone())
+    };
+    assert_eq!(read(&t.w.artist_s).await, (Value::Null, json!(2)));
+    let ms = t.w.review_ms.as_uuid();
+    let file: Uuid = t
+        .one(&format!(
+            "select file_id from app.version_items where version_id = '{}' limit 1",
+            t.v
+        ))
+        .await;
+    for (on, off, id, code) in [
+        (
+            "update app.files set status = 'processing' where id = $1",
+            "update app.files set status = 'ready' where id = $1",
+            file,
+            "files_not_ready",
+        ),
+        (
+            "update app.milestones set status = 'done', completed_at = now() where id = $1",
+            "update app.milestones set status = 'in_progress', completed_at = null where id = $1",
+            ms,
+            "review_approved",
+        ),
+        (
+            "update app.milestones set kind = 'internal' where id = $1",
+            "update app.milestones set kind = 'review' where id = $1",
+            ms,
+            "internal_milestone",
+        ),
+        (ARCHIVE, UNARCHIVE, t.w.p1.as_uuid(), "project_archived"),
+    ] {
+        t.sql(on, id).await;
+        for s in [&t.w.artist_s, &t.w.lead_s] {
+            assert_eq!(read(s).await.0, code);
+        }
+        t.sql(off, id).await;
+    }
+    // Nothing of it for who may not share.
+    let (_, other) = t.staff("Omar", true).await;
+    t.settings("lead", false).await;
+    t.sql(ARCHIVE, t.w.p1.as_uuid()).await;
+    let (_, v) = t.call(Method::GET, &t.uri(""), &other, None).await;
+    assert_eq!(v["may_share"], false);
+    assert!(v.get("share_blocked").is_none());
 }

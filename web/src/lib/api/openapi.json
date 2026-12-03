@@ -21767,12 +21767,18 @@
         "required": [
           "items_total",
           "unchanged_files",
+          "becomes",
           "done_comments",
           "open_comments",
           "feedback_due_on",
           "hold_seconds"
         ],
         "properties": {
+          "becomes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "\"Version N\": what the client will call it."
+          },
           "compared_with": {
             "type": [
               "integer",
@@ -21809,6 +21815,13 @@
               "$ref": "#/components/schemas/AddressCandidate"
             },
             "description": "The other comments still to make. `ticked` ones are addressed by the share already."
+          },
+          "share_blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why sharing would be refused now, as on the version (`share_blocked`)."
           },
           "unchanged_files": {
             "type": "array",
@@ -23561,6 +23574,7 @@
           "created_by_me",
           "created_at",
           "may_share",
+          "may_ask_qc",
           "items"
         ],
         "properties": {
@@ -23605,6 +23619,10 @@
               "null"
             ]
           },
+          "may_ask_qc": {
+            "type": "boolean",
+            "description": "Whether the caller may send it for QC and withdraw a request now: their own work\n(`version.upload`) or any (`version.share`), while its files may still change. Never in a\npreview."
+          },
           "may_share": {
             "type": "boolean",
             "description": "Whether the caller may share this review version with the client (D11, D12). What sharing\nneeds besides (ready files, QC) is checked when they press."
@@ -23640,6 +23658,13 @@
               "string",
               "null"
             ]
+          },
+          "share_blocked": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why sharing would be refused now, for whoever may share; absent when nothing is in the way\nand when the client has it: `project_archived | internal_milestone | empty_version |\nfiles_not_ready | upload_unfinished | review_approved`."
           },
           "share_pending": {
             "oneOf": [
@@ -23926,6 +23951,64 @@
           "request_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "WorkDraft": {
+        "type": "object",
+        "description": "A draft that needs work, or passed QC and is not shared.",
+        "required": [
+          "project",
+          "milestone",
+          "version_id",
+          "draft",
+          "state",
+          "checker",
+          "made_by_me",
+          "may_share",
+          "link"
+        ],
+        "properties": {
+          "answered_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checker": {
+            "type": "string",
+            "description": "Who checked (`\"Studio\"` without `people.view_artist_names`)."
+          },
+          "draft": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The studio's number: \"Film, Draft 2\"."
+          },
+          "link": {
+            "type": "string",
+            "description": "`/projects/{p}/versions/{v}`."
+          },
+          "made_by_me": {
+            "type": "boolean",
+            "description": "The caller created it or uploaded a file to it."
+          },
+          "may_share": {
+            "type": "boolean",
+            "description": "The caller may share it with the client."
+          },
+          "milestone": {
+            "$ref": "#/components/schemas/WorkMilestone"
+          },
+          "project": {
+            "$ref": "#/components/schemas/WorkProject"
+          },
+          "state": {
+            "$ref": "#/components/schemas/QcState",
+            "description": "`needs_work | passed`."
           },
           "version_id": {
             "type": "string",
@@ -24333,7 +24416,8 @@
           "week_end",
           "truncated",
           "groups",
-          "checks"
+          "checks",
+          "drafts"
         ],
         "properties": {
           "checks": {
@@ -24342,6 +24426,13 @@
               "$ref": "#/components/schemas/WorkCheck"
             },
             "description": "What waits for the caller to check, oldest first."
+          },
+          "drafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkDraft"
+            },
+            "description": "The caller's drafts that came back from QC, oldest answer first."
           },
           "groups": {
             "type": "array",

@@ -58,7 +58,7 @@ use db::versions::{FileRef, ItemInput, VersionClientRow, VersionRow};
 use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::{FileId, MilestoneId, ProjectId, SlotId, UserId, VersionId};
-use domain::media::{FilePurpose, Fps, MediaKind, VersionKind, WatermarkMode};
+use domain::media::{FilePurpose, Fps, MediaKind, VersionKind, WatermarkMode, can_edit_items};
 use domain::planning::MilestoneKind;
 use domain::principal::{Principal, Side};
 use serde::{Deserialize, Serialize};
@@ -70,7 +70,7 @@ use crate::{
     error::ApiError,
     extract::Authed,
     routes::milestones::present,
-    routes::qc::QcView,
+    routes::qc::{QcView, powers},
     routes::uploads::{optional_json, outcome_of},
     scope::{has_control, instant, parse_id, parse_project_id, require_in},
 };
@@ -288,6 +288,15 @@ pub struct VersionStudio {
     /// Whether the caller may share this review version with the client (D11, D12). What sharing
     /// needs besides (ready files, QC) is checked when they press.
     pub may_share: bool,
+    /// Why sharing would be refused now, for whoever may share; absent when nothing is in the way
+    /// and when the client has it: `project_archived | internal_milestone | empty_version |
+    /// files_not_ready | upload_unfinished | review_approved`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_blocked: Option<String>,
+    /// Whether the caller may send it for QC and withdraw a request now: their own work
+    /// (`version.upload`) or any (`version.share`), while its files may still change. Never in a
+    /// preview.
+    pub may_ask_qc: bool,
     /// The QC request that counts for this version: the latest. `null` when nobody was asked.
     pub qc: Option<QcView>,
     pub items: Vec<ItemStudio>,
@@ -342,6 +351,10 @@ struct Around {
     pending: HashMap<Uuid, db::share_queue::Pending>,
     /// The review versions the caller may share.
     may_share: Vec<Uuid>,
+    /// Those that cannot be shared now, and why.
+    blocked: HashMap<Uuid, &'static str>,
+    /// The versions the caller may send for QC.
+    may_ask: Vec<Uuid>,
     /// The QC request that counts, per version.
     qc: HashMap<Uuid, db::qc::QcRow>,
 }
@@ -377,6 +390,12 @@ fn studio_view(v: VersionRow, around: &Around, me: UserId) -> VersionStudio {
             asked_by_me: s.asked_by == me.as_uuid(),
         }),
         may_share: around.may_share.contains(&id),
+        share_blocked: around
+            .blocked
+            .get(&id)
+            .filter(|_| around.may_share.contains(&id))
+            .map(|c| (*c).to_string()),
+        may_ask_qc: around.may_ask.contains(&id),
         created_by_me: v.created_by == me,
         id: v.id.as_uuid(),
         milestone_id: v.milestone_id.as_uuid(),
@@ -494,6 +513,24 @@ async fn around(
         .map(|v| v.id.as_uuid())
         .collect();
     let may_share = db::share_queue::may_share_many(c, &review).await?;
+    let standing = db::versions::standing(c, &review, p.user_id).await?;
+    let blocked = standing
+        .iter()
+        .filter_map(|(id, s)| {
+            Some((
+                *id,
+                db::versions::share_blocked(s, uploading.contains_key(id))?,
+            ))
+        })
+        .collect();
+    let may_ask = match powers(p, project) {
+        Ok(powers) => standing
+            .iter()
+            .filter(|(_, s)| db::qc::may_ask(powers, s.theirs) && can_edit_items(&s.facts).is_ok())
+            .map(|(id, _)| *id)
+            .collect(),
+        Err(_) => vec![],
+    };
     let all: Vec<Uuid> = rows.iter().map(|v| v.id.as_uuid()).collect();
     let qc = db::qc::current(c, &all).await?;
     let names = if can(p, Cap::PeopleViewArtistNames, Some(project)) {
@@ -518,6 +555,8 @@ async fn around(
         uploading,
         pending,
         may_share,
+        blocked,
+        may_ask,
         qc,
     })
 }
