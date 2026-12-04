@@ -186,7 +186,18 @@ fn invitation_email(state: &AppState, d: &Delivery, invite: Option<&Invite>) -> 
         text: format!(
             "{inviter} has invited you to Xperienz.\n\n{how}\nThis invitation expires in 7 days."
         ),
-        html: None,
+        html: Some(domain::notify::wording::email_html(
+            &format!("{inviter} invited you to Xperienz"),
+            match d.kind {
+                SignInKind::Google => "Sign in with your Google Workspace account.",
+                SignInKind::Code => {
+                    "Open the sign-in page and enter this email address: we email you a one-time code."
+                }
+            },
+            "Sign in",
+            &link,
+            "This invitation expires in 7 days.",
+        )),
         configuration_set: None,
         ..Default::default()
     }

@@ -13,6 +13,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { inviteRoles } from './invite-roles';
 
 	type Role = components['schemas']['RoleView'];
 
@@ -32,12 +33,11 @@
 	const studioRoles = $derived(roles.filter((r) => r.side === 'studio'));
 	const picked = $derived(studioRoles.find((r) => r.id === roleId));
 	const phoneOnly = $derived(identifier.trim() !== '' && !identifier.includes('@'));
-	/** A freelancer signs in with a code and has an end date; the API only gives them a role
-	 *  limited to assigned projects (never Admin or Lead): the list offers just those. */
-	const freelancer = $derived(picked?.builtin_key === 'freelancer' || phoneOnly || mustFreelance);
-	const offered = $derived(
-		freelancer ? studioRoles.filter((r) => r.project_scope === 'assigned' && !r.caps_fixed) : studioRoles
-	);
+	/** A freelancer signs in with a code and has an end date. Only someone who must be one (a
+	 *  phone number, or an email off the company domain) gets the narrowed list. */
+	const roleChoice = $derived(inviteRoles(studioRoles, picked, phoneOnly || mustFreelance));
+	const freelancer = $derived(roleChoice.freelancer);
+	const offered = $derived(roleChoice.offered);
 
 	function remembered(): string {
 		try {
@@ -65,7 +65,7 @@
 		});
 	});
 
-	// A phone number (or the Freelancer role) narrows the roles: keep the choice valid.
+	// A phone number (or an email off the company domain) narrows the roles: keep the choice valid.
 	$effect(() => {
 		if (offered.length > 0 && !offered.some((r) => r.id === roleId)) {
 			const free = offered.find((r) => r.builtin_key === 'freelancer');

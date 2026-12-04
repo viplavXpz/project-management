@@ -962,10 +962,15 @@ fn digest_item(row: &str, own: Option<&str>) -> String {
 /// The body of an email as HTML. A digest (its first line is a section heading) becomes a
 /// heading and a list per section; any other text is one escaped paragraph.
 fn body_html(body: &str, own: Option<&str>) -> String {
-    const P: &str = "font-size:15px;line-height:1.5;margin:0 0 16px";
+    const P: &str = "margin:0 0 16px;font-size:15px;line-height:1.6;color:#3d3a36";
     let first = body.lines().next().unwrap_or_default();
     if !DIGEST_HEADINGS.contains(&first) {
-        return format!("<p style=\"{P}\">{}</p>", escape_html(body));
+        // One paragraph per line, so a body written in several lines keeps its breaks.
+        return body
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| format!("<p style=\"{P}\">{}</p>", escape_html(l.trim())))
+            .collect();
     }
     let mut out = String::new();
     let mut open = false;
@@ -975,7 +980,7 @@ fn body_html(body: &str, own: Option<&str>) -> String {
                 out.push_str("</ul>");
             }
             out.push_str(&format!(
-                "<h2 style=\"font-size:15px;margin:16px 0 8px\">{}</h2><ul style=\"padding-left:20px;margin:0 0 8px;font-size:14px;line-height:1.4\">",
+                "<h2 style=\"font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#c25a17;margin:24px 0 8px\">{}</h2><ul style=\"padding-left:20px;margin:0 0 8px;font-size:14px;line-height:1.5;color:#3d3a36\">",
                 escape_html(line)
             ));
             open = true;
@@ -1038,37 +1043,141 @@ fn footer_html(footer: &str, own: Option<&str>) -> String {
     out
 }
 
-/// The one email layout (single column, light background, orange button). Every value is
-/// HTML-escaped. An empty `url` leaves the button out; an empty `footer` leaves the footer out.
-/// The notifier builds the footer ("You get this because you're on {Project}. Change what you
-/// get: {settings} · Stop these emails: {one-click}"); the two links show as words, not URLs.
-pub fn email_html(title: &str, body: &str, button_label: &str, url: &str, footer: &str) -> String {
-    let mut out = String::from(
-        "<!doctype html><html><body style=\"margin:0;padding:24px;background:#f6f4f1;         font-family:Arial,Helvetica,sans-serif;color:#1d1b19\">         <div style=\"max-width:560px;margin:0 auto;background:#ffffff;padding:24px;         border-radius:8px\">",
+/// The line under every email: who sends it and where the studio is.
+pub const BRAND_LINE: &str = "Xperienz \u{b7} Bengaluru, India \u{b7} xperie.nz";
+
+/// Fonts: Inter where the reader has it (the studio's site uses it), else the system's own.
+const FONT: &str = "font-family:Inter,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+const ACCENT: &str = "#E26F26";
+
+/// The text the inbox shows next to the subject: the body's first words, hidden in the email.
+fn preheader(body: &str) -> String {
+    let flat: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = flat.chars().take(140).collect();
+    // The padding keeps the inbox from filling the preview with the email's later text.
+    format!(
+        "<div style=\"display:none;max-height:0;overflow:hidden;mso-hide:all\">{}{}</div>",
+        escape_html(&cut),
+        "&#847;&zwnj;&nbsp;".repeat(40)
+    )
+}
+
+/// The page every email shares: a light 600px column, the logo and name on top, a white card,
+/// and the footer. Built with tables and inline styles, which every mail app draws the same; the
+/// colour scheme is fixed to light, because mail apps recolour dark emails unpredictably.
+/// `origin` is the portal's own (for the logo); without it the name stands alone.
+fn email_page(origin: Option<&str>, preview: &str, card: &str, footer: &str) -> String {
+    let logo = origin.map_or_else(String::new, |o| {
+        format!(
+            "<td style=\"padding-right:10px\"><img src=\"{}/brand/logo.png\" width=\"30\" height=\"32\" alt=\"\" style=\"display:block;border:0\"></td>",
+            escape_html(o)
+        )
+    });
+    let mut out = format!(
+        "<!doctype html><html lang=\"en\" xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\"><head>\
+<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+<meta name=\"color-scheme\" content=\"light\"><meta name=\"supported-color-schemes\" content=\"light\">\
+<title>Xperienz</title></head>\
+<body style=\"margin:0;padding:0;background:#f3f1ee;-webkit-text-size-adjust:100%\">{}\
+<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background:#f3f1ee\"><tr><td align=\"center\" style=\"padding:32px 12px\">\
+<table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;max-width:600px;{FONT};color:#1a1a1a\">\
+<tr><td style=\"padding:0 4px 16px\"><table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>{logo}\
+<td style=\"{FONT};font-size:17px;font-weight:bold;letter-spacing:.02em;color:#1a1a1a\">Xperienz</td></tr></table></td></tr>\
+<tr><td style=\"background:#ffffff;border:1px solid #e4e0da;border-radius:12px;padding:36px 32px 32px\">{card}</td></tr>",
+        preheader(preview)
     );
-    out.push_str(&format!(
-        "<h1 style=\"font-size:18px;margin:0 0 12px\">{}</h1>",
-        escape_html(title)
-    ));
-    if !body.is_empty() {
-        out.push_str(&body_html(body, origin_of(url)));
-    }
-    if !url.is_empty() {
-        out.push_str(&format!(
-            "<p style=\"margin:0 0 8px\"><a href=\"{}\" style=\"display:inline-block;             background:#E26F26;color:#ffffff;text-decoration:none;padding:10px 18px;             border-radius:6px;font-weight:bold\">{}</a></p>",
-            escape_html(url),
-            escape_html(button_label)
-        ));
-    }
-    out.push_str("</div>");
+    out.push_str("<tr><td style=\"padding:20px 8px 0;text-align:center;font-size:12px;line-height:1.6;color:#8a847d\">");
     if !footer.is_empty() {
+        out.push_str(footer);
+        out.push_str("<br>");
+    }
+    out.push_str(BRAND_LINE);
+    out.push_str("</td></tr></table></td></tr></table></body></html>");
+    out
+}
+
+/// The main button: a table cell for most mail apps and a VML shape for Outlook on Windows,
+/// then the link written out for when neither works.
+fn button(label: &str, url: &str) -> String {
+    let (label, url) = (escape_html(label), escape_html(url));
+    format!(
+        "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"margin:8px 0 0\"><tr><td>\
+<!--[if mso]><v:roundrect xmlns:v=\"urn:schemas-microsoft-com:vml\" href=\"{url}\" style=\"height:48px;v-text-anchor:middle;width:220px\" arcsize=\"17%\" stroke=\"f\" fillcolor=\"{ACCENT}\"><center style=\"color:#ffffff;font-family:Arial,sans-serif;font-size:15px;font-weight:bold\">{label}</center></v:roundrect><![endif]-->\
+<!--[if !mso]><!--><a href=\"{url}\" style=\"display:inline-block;background:{ACCENT};color:#ffffff;text-decoration:none;padding:14px 28px;border-radius:8px;font-size:15px;font-weight:bold;line-height:20px\">{label}</a><!--<![endif]-->\
+</td></tr></table>\
+<p style=\"margin:20px 0 0;font-size:13px;line-height:1.5;color:#6b6560\">Button not working? Copy this link: <a href=\"{url}\" style=\"color:#c25a17;word-break:break-all\">{url}</a></p>"
+    )
+}
+
+/// Key facts (dates, a round) as a small two-column box.
+fn facts_html(facts: &[(String, String)]) -> String {
+    if facts.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(
+        "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background:#f7f5f2;border-radius:8px;margin:0 0 24px\">",
+    );
+    for (label, value) in facts {
         out.push_str(&format!(
-            "<p style=\"max-width:560px;margin:12px auto 0;font-size:12px;color:#6b6560\">{}</p>",
-            footer_html(footer, origin_of(url))
+            "<tr><td style=\"padding:10px 18px;font-size:13px;color:#6b6560;width:40%\">{}</td><td style=\"padding:10px 18px;font-size:14px;font-weight:bold;color:#1a1a1a\">{}</td></tr>",
+            escape_html(label),
+            escape_html(value)
         ));
     }
-    out.push_str("</body></html>");
+    out.push_str("</table>");
     out
+}
+
+/// The one email layout. Every value is HTML-escaped. An empty `url` leaves the button out; an
+/// empty `footer` leaves the "why you get this" line out. The notifier builds the footer ("You
+/// get this because you're on {Project}. Change what you get: {settings} · Stop these emails:
+/// {one-click}"); the two links show as words, not URLs.
+pub fn email_html(title: &str, body: &str, button_label: &str, url: &str, footer: &str) -> String {
+    email_html_facts(title, body, &[], button_label, url, footer)
+}
+
+/// [`email_html`] with key facts in a small box under the body.
+pub fn email_html_facts(
+    title: &str,
+    body: &str,
+    facts: &[(String, String)],
+    button_label: &str,
+    url: &str,
+    footer: &str,
+) -> String {
+    let own = origin_of(url);
+    let mut card = format!(
+        "<h1 style=\"margin:0 0 16px;font-size:22px;line-height:1.3;font-weight:bold;color:#1a1a1a\">{}</h1>",
+        escape_html(title)
+    );
+    if !body.is_empty() {
+        card.push_str(&body_html(body, own));
+    }
+    card.push_str(&facts_html(facts));
+    if !url.is_empty() {
+        card.push_str(&button(button_label, url));
+    }
+    let footer = if footer.is_empty() {
+        String::new()
+    } else {
+        footer_html(footer, own)
+    };
+    let preview = if body.is_empty() { title } else { body };
+    email_page(own, preview, &card, &footer)
+}
+
+/// The sign-in code email: the code large, how long it works, and no links at all (a code
+/// email that links anywhere teaches people to click links in such emails).
+pub fn sign_in_code_html(origin: &str, code: &str) -> String {
+    let shown = escape_html(code);
+    let card = format!(
+        "<h1 style=\"margin:0 0 12px;font-size:22px;line-height:1.3;font-weight:bold;color:#1a1a1a\">Your sign-in code</h1>\
+<p style=\"margin:0 0 24px;font-size:15px;line-height:1.6;color:#3d3a36\">Enter this code on the Xperienz sign-in page.</p>\
+<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"margin:0 0 24px\"><tr><td style=\"background:#f7f5f2;border:1px solid #e4e0da;border-radius:8px;padding:16px 28px;font-family:'Courier New',Courier,monospace;font-size:32px;font-weight:bold;letter-spacing:8px;color:#1a1a1a\">{shown}</td></tr></table>\
+<p style=\"margin:0;font-size:13px;line-height:1.5;color:#6b6560\">It works for 10 minutes. If you didn't ask for it, you can ignore this email: nobody can sign in without the code.</p>"
+    );
+    let preview = format!("{code} is your Xperienz sign-in code. It works for 10 minutes.");
+    email_page(origin_of(origin), &preview, &card, "")
 }
 
 /// Compose `f` for one recipient on side `to`. `batch_count > 1` selects the counted form of a
@@ -2743,5 +2852,66 @@ mod tests {
         )
         .email_html;
         assert!(!html.contains("<script>"));
+    }
+
+    #[test]
+    fn layout_has_logo_preheader_paragraphs_and_brand_line() {
+        let h = email_html(
+            "Title",
+            "First line of the body.\nSecond <line>.",
+            "Open",
+            "https://p.x/n/1",
+            "",
+        );
+        assert!(h.contains("src=\"https://p.x/brand/logo.png\""), "{h}");
+        // The preview line the inbox shows, hidden in the email itself.
+        assert!(h.contains("display:none"));
+        assert!(h.contains(">First line of the body. Second &lt;line&gt;."));
+        // One paragraph per line, escaped.
+        assert!(h.contains(">First line of the body.</p>"));
+        assert!(h.contains(">Second &lt;line&gt;.</p>"));
+        // A button Outlook on Windows also draws, and the link written out.
+        assert!(h.contains("<!--[if mso]>") && h.contains("v:roundrect"));
+        assert!(h.contains("Button not working? Copy this link:"));
+        assert!(h.contains(BRAND_LINE));
+        assert!(h.contains("<meta name=\"color-scheme\" content=\"light\">"));
+    }
+
+    #[test]
+    fn layout_without_a_link_names_the_brand_in_text() {
+        let h = email_html("t", "b", "", "", "");
+        assert!(!h.contains("<img") && !h.contains("<a "), "{h}");
+        assert!(h.contains(">Xperienz</td>"));
+    }
+
+    #[test]
+    fn facts_show_as_a_small_table_and_are_escaped() {
+        let h = email_html_facts(
+            "t",
+            "b",
+            &[
+                ("First draft".into(), "Tue 8 Dec".into()),
+                ("<i>x</i>".into(), "y".into()),
+            ],
+            "Open",
+            "https://p.x/projects/1",
+            "",
+        );
+        assert!(
+            h.contains(">First draft</td>") && h.contains(">Tue 8 Dec</td>"),
+            "{h}"
+        );
+        assert!(h.contains("&lt;i&gt;x&lt;/i&gt;") && !h.contains("<i>"));
+        assert!(!email_html("t", "b", "Open", "https://p.x/n/1", "").contains(">First draft<"));
+    }
+
+    #[test]
+    fn sign_in_code_email_shows_the_code_large_and_has_no_links() {
+        let h = sign_in_code_html("https://p.x", "482913");
+        assert!(h.contains(">482913</td>"), "{h}");
+        assert!(h.contains("src=\"https://p.x/brand/logo.png\""));
+        assert!(h.contains("10 minutes"));
+        assert!(!h.contains("<a "));
+        assert!(h.contains(">482913 is your Xperienz sign-in code."));
     }
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { browser } from '$app/env';
+	import Brand from '$lib/ui/Brand.svelte';
 
 	let { data, children } = $props();
 
@@ -24,7 +25,7 @@
 		</div>
 	{/if}
 	<main class="center">
-		<p class="brand">Xperienz</p>
+		<p class="brand"><Brand size={44} /></p>
 		{@render children()}
 	</main>
 </div>
@@ -57,7 +58,7 @@
 	}
 	.brand {
 		color: var(--text-strong);
-		font: var(--t-strong);
+		font: var(--t-head);
 		margin: 0 0 var(--space-6);
 	}
 	/* A large screen: in the middle, a little above it. A phone keeps it at the top (the keyboard). */

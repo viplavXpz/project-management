@@ -309,7 +309,7 @@ async fn plan_send(
     Ok((id, delivery))
 }
 
-fn otp_email(to: String, code: &str, configuration_set: &str) -> EmailMessage {
+fn otp_email(to: String, code: &str, configuration_set: &str, origin: &str) -> EmailMessage {
     EmailMessage {
         to,
         subject: "Your Xperienz sign-in code".into(),
@@ -317,11 +317,7 @@ fn otp_email(to: String, code: &str, configuration_set: &str) -> EmailMessage {
             "Your Xperienz sign-in code is {code}.\n\n\
              It expires in 10 minutes. If you did not ask for it, you can ignore this email."
         ),
-        html: Some(format!(
-            "<p>Your Xperienz sign-in code is</p><p style=\"font-size:24px;letter-spacing:4px\">\
-             <strong>{code}</strong></p><p>It expires in 10 minutes. If you did not ask for \
-             it, you can ignore this email.</p>"
-        )),
+        html: Some(domain::notify::wording::sign_in_code_html(origin, code)),
         configuration_set: (!configuration_set.is_empty()).then(|| configuration_set.to_string()),
         ..Default::default()
     }
@@ -344,7 +340,12 @@ fn deliver(state: &AppState, d: Delivery) {
         async move {
             match channel {
                 Channel::Email => {
-                    let msg = otp_email(to, &code, &config.ses_otp_configuration_set);
+                    let msg = otp_email(
+                        to,
+                        &code,
+                        &config.ses_otp_configuration_set,
+                        &config.app_origin,
+                    );
                     email.send(msg).await
                 }
                 Channel::WhatsApp => {

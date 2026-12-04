@@ -9,6 +9,7 @@
 	 * ```
 	 */
 	import type { Snippet } from 'svelte';
+	import Brand from './Brand.svelte';
 	import Icon from './Icon.svelte';
 	import Menu from './Menu.svelte';
 	import { BACK, CHEVRON_DOWN } from './icons';
@@ -59,7 +60,7 @@
 			{/if}
 		{/if}
 	{:else}
-		<a class="brand" href="/">Xperienz</a>
+		<a class="brand" href="/"><Brand size={26} /></a>
 		{#if links.length}
 			<nav aria-label="Main">
 				{#each links as l (l.href)}

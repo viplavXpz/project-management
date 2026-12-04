@@ -103,6 +103,11 @@
 
 html {
 	-webkit-text-size-adjust: 100%;
+	/* The scrollbar's space is always kept. A dialog or dropdown hides the page's scrollbar
+	   while it is open; without this the whole page (and every fixed bar) jumped sideways by
+	   the scrollbar's width on open and close, which read as a blink on Windows. Bits UI sees
+	   the stable gutter and then adds no padding of its own. */
+	scrollbar-gutter: stable;
 }
 
 body {

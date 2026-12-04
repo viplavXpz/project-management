@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::ids::ProjectId;
 use crate::notify::params::wa_param;
-use crate::notify::wording::{day, defang_links, email_html, sentence};
+use crate::notify::wording::{day, defang_links, email_html_facts, sentence};
 
 /// The first thing that waits for the invited person.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,26 +144,28 @@ impl Invite {
         let project = defang_links(&self.project_name);
         let inviter = defang_links(&self.inviter);
         let title = format!("{inviter} invited you to {project}");
-        let mut body = format!(
+        let body = format!(
             "You see each version of {} here, say what to change, and find the dates and files. First: {}.",
             sentence(&project),
             sentence(&self.first.phrase())
         );
         let mut text = format!("{title}\n\n{body}\n");
+        // The plan's dates: a list in the text email, a small box in the HTML one.
+        let mut facts: Vec<(String, String)> = vec![];
         if let First::Plan { dates, .. } = &self.first
             && !dates.is_empty()
         {
-            let lines: Vec<String> = dates
+            facts = dates
                 .iter()
-                .map(|(name, d)| format!("{}: {}", defang_links(name), day(*d)))
+                .map(|(name, d)| (defang_links(name), day(*d)))
                 .collect();
+            let lines: Vec<String> = facts.iter().map(|(n, d)| format!("{n}: {d}")).collect();
             text.push_str(&format!("\nThe plan:\n- {}\n", lines.join("\n- ")));
-            body.push_str(&format!(" The plan: {}.", lines.join("; ")));
         }
         let how = "Sign in with this email address: we email you a one-time code. This invitation expires in 7 days.";
         text.push_str(&format!("\nOpen it: {link}\n\n{how}\n"));
         InviteEmail {
-            html: email_html(&title, &body, "Open the project", &link, how),
+            html: email_html_facts(&title, &body, &facts, "Open the project", &link, how),
             subject: title,
             text,
         }
@@ -246,7 +248,7 @@ mod tests {
         );
         assert!(m.text.contains("- Hero film: Wed 9 Dec\n"));
         assert!(m.text.contains("- Final delivery: Tue 22 Dec\n"));
-        assert!(m.html.contains("Final delivery: Tue 22 Dec"));
+        assert!(m.html.contains(">Final delivery</td>") && m.html.contains(">Tue 22 Dec</td>"));
         assert!(i.path().ends_with("#plan"));
         // Someone who cannot confirm is not asked to.
         let see = invite(First::Plan {
