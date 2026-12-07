@@ -37,9 +37,9 @@ export function dueLabel(end: string, today: string, workingDaysLeft: number): s
 	return `${workingDaysLeft} working ${workingDaysLeft === 1 ? 'day' : 'days'} left`;
 }
 
-/** "◆ client date 12 Dec": the date the client agreed (Plan 5 wording: never "agreed_date"). */
+/** "client date 12 Dec": the date the client agreed (Plan 5 wording: never "agreed_date"). */
 export function clientDateLabel(agreed: string): string {
-	return `◆ client date ${formatDay(agreed)}`;
+	return `client date ${formatDay(agreed)}`;
 }
 
 /** What a status button needs of a work item: whether Done may be chosen and, if not, why. */

@@ -45,6 +45,11 @@ const colleagues = async (page: Page) =>
 	);
 const fixCard = (page: Page, id = fx.fix.comment) => page.locator(`[data-work-fix="${id}"]`);
 const first = (name: string) => name.split(' ')[0];
+/** "Pass on…" waits in the fix row's "⋯" menu. */
+async function openPassOn(page: Page, id = fx.fix.comment) {
+	await fixCard(page, id).getByRole('button', { name: /^More for/ }).click();
+	await page.getByRole('menuitem', { name: /^Pass on/ }).click();
+}
 const roomUrl = () =>
 	`/projects/${fx.project}/versions/${fx.fix.version}?item=${fx.fix.file}&comment=${fx.fix.comment}`;
 
@@ -66,7 +71,7 @@ async function reassign(browser: Browser, to: string, comment = fx.fix.comment) 
 test('pass_one_with_a_reason_then_the_new_holder_sees_who_and_why_and_undo_takes_it_back', async ({ page, browser }) => {
 	await openMyWork(page);
 	const who = (await colleagues(page))[0];
-	await fixCard(page).getByTestId('fix-pass-on').click();
+	await openPassOn(page);
 	const dialog = page.getByRole('dialog', { name: 'Pass on' });
 	await expect(dialog.getByText('Suggested')).toBeVisible();
 	await expect(dialog.getByTestId('pass-on-submit')).toBeDisabled();
@@ -115,7 +120,10 @@ test('keyboard_only_and_axe_at_390_and_1440_for_the_page_the_dialog_and_the_room
 		await page.setViewportSize(size);
 		await page.goto('/my-work');
 		await page.locator('html[data-hydrated]').waitFor();
-		await fixCard(page).getByTestId('fix-pass-on').focus();
+		// "Pass on…" is in the row's "⋯" menu: reached and opened by keyboard alone.
+		await fixCard(page).getByRole('button', { name: /^More for/ }).focus();
+		await page.keyboard.press('Enter');
+		await expect(page.getByRole('menuitem', { name: /^Pass on/ })).toBeVisible();
 		await page.keyboard.press('Enter');
 		const dialog = page.getByRole('dialog', { name: 'Pass on' });
 		await expect(dialog).toBeVisible();
@@ -146,7 +154,7 @@ test('keyboard_only_and_axe_at_390_and_1440_for_the_page_the_dialog_and_the_room
 test('a_refusal_keeps_the_dialog_the_reason_and_says_so_when_somebody_else_took_it_first', async ({ page, browser }) => {
 	await openMyWork(page);
 	const people = await colleagues(page);
-	await fixCard(page).getByTestId('fix-pass-on').click();
+	await openPassOn(page);
 	const dialog = page.getByRole('dialog', { name: 'Pass on' });
 	await dialog.locator(`[data-person="${people[0].user_id}"]`).click();
 	await dialog.getByLabel('Reason, if you like').fill('Kept');
@@ -203,7 +211,7 @@ test('the_lead_hears_it_quietly_and_has_nothing_under_needs_you', async ({ page,
 	// Meera passes it on, with a reason; Lena reads the note and has no row for it.
 	await openMyWork(page);
 	const who = (await colleagues(page))[0];
-	await fixCard(page).getByTestId('fix-pass-on').click();
+	await openPassOn(page);
 	const dialog = page.getByRole('dialog', { name: 'Pass on' });
 	await dialog.locator(`[data-person="${who.user_id}"]`).click();
 	await dialog.getByLabel('Reason, if you like').fill('Booked on Halden until Friday');

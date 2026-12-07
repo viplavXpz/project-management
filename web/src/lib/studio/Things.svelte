@@ -1,7 +1,8 @@
 <!--
 	Rows of things to do, on the studio home and in a project's "Now": one sentence, one quiet line,
-	and the buttons that do it here (assign, answer, ask for a date, record, copy a message). The
-	first row of `main` has the page's one orange button. Every row keeps its own error beside it.
+	and the one button that does it here (assign, answer, ask for a date, record); the other actions
+	of the row wait in its "⋯" menu (Copy message always there). Row buttons are never orange. Every
+	row keeps its own error beside it. Inside a `List` (`inList`) it draws only the rows.
 -->
 <script lang="ts">
 	import { page } from '$app/state';
@@ -9,7 +10,9 @@
 	import type { components } from '$lib/api/schema';
 	import ClientSaid from '$lib/said/ClientSaid.svelte';
 	import type { Subject } from '$lib/said/said';
+	import ActionButton from '$lib/ui/ActionButton.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
@@ -21,15 +24,17 @@
 	import NoteDialog from './NoteDialog.svelte';
 	import { messageFor } from './message';
 	import { sendPlan } from './send-plan';
-	import { actionLabel, lateText, subjectOf, thingFacts, thingSentence, type HomeAction, type Thing } from './things';
+	import { actionLabel, lateText, orderActions, splitActions, subjectOf, thingFacts, thingSentence, thingTone, type HomeAction, type Thing } from './things';
 
-	let { label, rows, today, main = false, showProject = true, limit, waiting = [], planHere, readOnly = false, testid }: {
+	let { label, rows, today, main = false, inList = false, showProject = true, limit, waiting = [], planHere, readOnly = false, testid }: {
 		/** Names the list. */
 		label: string;
 		rows: Thing[];
 		today: string;
-		/** The first row's button is the page's main one. */
+		/** Kept for callers; row buttons are never orange. */
 		main?: boolean;
+		/** The rows go inside a `List` (which draws the box and the `ul`). */
+		inList?: boolean;
 		/** The project as a link in each row (the home). */
 		showProject?: boolean;
 		/** At most this many at first; the rest behind one button. */
@@ -46,6 +51,7 @@
 	const mutator = useMutator();
 	let all = $state(false);
 	const shown = $derived(limit && !all ? rows.slice(0, limit) : rows);
+	const waitingKeys = $derived(new Set(waiting.map((w) => w.key)));
 
 	let assigning = $state<Thing | null>(null);
 	let extra = $state<Thing | null>(null);
@@ -177,16 +183,19 @@
 	}
 </script>
 
-<!-- The role is written out: Safari drops it from a list without bullets. -->
-<!-- svelte-ignore a11y_no_redundant_roles -->
-<ul role="list" aria-label={label} data-testid={testid}>
-	{#each shown as t, i (t.key)}
+{#snippet items()}
+	{#each shown as t (t.key)}
 		{@const facts = thingFacts(t, today)}
 		{@const late = lateText(t)}
 		{@const sentence = thingSentence(t, today)}
-		<li data-testid="thing" data-kind={t.kind}>
-			<div class="text">
+		{@const split = splitActions(readOnly ? [] : orderActions(t.actions))}
+		{@const more = split.more}
+		<li class="row" class:has-menu={more.length > 0} data-testid="thing" data-kind={t.kind}>
+			<div class="name">
+				<span class="dot {thingTone(t, waitingKeys)}" aria-hidden="true"></span>
 				<a class="what" href={hrefOf(t)}>{sentence}</a>
+			</div>
+			<div class="detail">
 				<p class="facts">
 					{#if showProject && t.project_id}<a class="project" href="/projects/{t.project_id}">{t.project_name}</a>{facts.length > 0 ? ', ' : late ? ' ' : ''}{/if}<span
 						>{showProject ? facts.join(', ') : capital(facts.join(', '))}</span
@@ -195,29 +204,47 @@
 				</p>
 				{#if t.urgency}<div class="bar"><DayBar urgency={t.urgency} {today} size="mini" cost={false} /></div>{/if}
 			</div>
-			{#if !readOnly && t.actions.length > 0}
-				<div class="acts">
-					{#each [...t.actions].reverse() as a (a)}
-						{@const first = a === t.actions[0]}
-						{@const look = !first ? 'text' : main && i === 0 ? '' : 'quiet'}
-						{@const name = `${actionLabel(a, t)}${t.project_name ? `, ${t.project_name}` : ''}`}
-						{@const href = linkOf(a, t)}
-						{#if href}
-							<a class="btn {look}" {href} aria-label={name}>{actionLabel(a, t)}</a>
-						{:else}
-							<button type="button" class="btn {look}" aria-label={name} aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => void act(a, t)}
-								>{actionLabel(a, t)}</button
-							>
-						{/if}
-					{/each}
+			{#if split.shown}
+				{@const a = split.shown}
+				{@const href = linkOf(a, t)}
+				<div class="action">
+					<ActionButton
+						look="quiet"
+						class="small"
+						action={{
+							label: actionLabel(a, t),
+							name: `${actionLabel(a, t)}${t.project_name ? `, ${t.project_name}` : ''}`,
+							href,
+							onclick: () => void act(a, t),
+							busy: href ? false : mutator.busy
+						}}
+					/>
+				</div>
+			{/if}
+			{#if more.length > 0}
+				<div class="menu">
+					<OverflowMenu
+						label="More for {sentence}"
+						items={more.map((a) => ({ label: actionLabel(a, t), href: linkOf(a, t), onselect: () => void act(a, t), disabled: mutator.busy }))}
+					/>
 				</div>
 			{/if}
 			{#if problems[t.key]}<div class="problem"><FormMessage message={problems[t.key]} /></div>{/if}
 		</li>
 	{/each}
-</ul>
-{#if shown.length < rows.length}
-	<button type="button" class="btn text more" onclick={() => (all = true)}>Show {rows.length - shown.length} more</button>
+	{#if shown.length < rows.length}
+		<li class="more-row"><button type="button" class="btn text more" onclick={() => (all = true)}>Show {rows.length - shown.length} more</button></li>
+	{/if}
+{/snippet}
+
+{#if inList}
+	{@render items()}
+{:else}
+	<!-- The role is written out: Safari drops it from a list without bullets. -->
+	<!-- svelte-ignore a11y_no_redundant_roles -->
+	<ul role="list" aria-label={label} data-testid={testid}>
+		{@render items()}
+	</ul>
 {/if}
 
 <AssignDialog thing={assigning} onclose={() => (assigning = null)} />
@@ -232,68 +259,137 @@
 		margin: 0;
 		padding: 0;
 	}
-	li {
+	.row {
+		position: relative;
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.6fr) auto;
 		align-items: center;
 		gap: 0 var(--space-4);
 		min-height: var(--row);
-		padding: var(--space-2) 0;
+		padding: var(--space-3) var(--space-4);
 		border-bottom: 1px solid var(--border);
+		transition: background-color var(--fast);
 	}
-	.text {
+	.row.has-menu {
+		grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.6fr) auto var(--hit);
+	}
+	.row:hover {
+		background: var(--surface-2);
+	}
+	.name {
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-2);
 		min-width: 0;
 		hyphens: auto;
 		overflow-wrap: anywhere;
+	}
+	.dot {
+		flex: none;
+		align-self: center;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+	}
+	.dot.red {
+		background: var(--danger);
+	}
+	.dot.orange {
+		background: var(--tone-orange);
+	}
+	.dot.blue {
+		background: var(--client);
 	}
 	.what {
 		font: var(--t-strong);
 		color: var(--text-strong);
 		text-decoration: none;
 	}
-	.what:hover {
-		text-decoration: underline;
+	/* The whole row is the target; the project link, the button and the menu lie above it. */
+	.what::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+	}
+	.what:focus-visible {
+		outline: none;
+	}
+	.what:focus-visible::after {
+		outline: 2px solid var(--focus);
+		outline-offset: -2px;
+	}
+	.detail {
+		min-width: 0;
+		hyphens: auto;
+		overflow-wrap: anywhere;
 	}
 	.facts {
 		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
 		color: var(--text-2);
 	}
 	.bar {
 		margin: var(--space-1) 0 0;
 	}
 	.project {
+		position: relative;
+		z-index: 1;
 		color: var(--text);
 	}
-	.acts {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
+	.action,
+	.menu {
+		position: relative;
+		z-index: 1;
+	}
+	.action {
+		justify-self: end;
+		max-width: 100%;
 	}
 	.problem {
 		grid-column: 1 / -1;
+		position: relative;
+		z-index: 1;
+	}
+	.more-row {
+		padding: 0 var(--space-4);
+		list-style: none;
 	}
 	.more {
-		margin-top: var(--space-2);
 		padding: 0;
 	}
 	@media (max-width: 767px) {
-		li {
-			grid-template-columns: minmax(0, 1fr);
-			gap: var(--space-2);
-			padding: var(--space-3) 0;
+		.row,
+		.row.has-menu {
+			grid-template-columns: minmax(0, 1fr) var(--hit);
+			grid-template-areas: 'name menu' 'detail detail' 'action action';
+			gap: 0 var(--space-3);
+			padding: var(--space-3);
 		}
-		.what,
+		.row:not(.has-menu) {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-areas: 'name' 'detail' 'action';
+		}
+		.name {
+			grid-area: name;
+		}
+		.detail {
+			grid-area: detail;
+		}
+		.action {
+			grid-area: action;
+			justify-self: stretch;
+		}
+		.action :global(.btn) {
+			width: 100%;
+			margin-top: var(--space-2);
+		}
+		.menu {
+			grid-area: menu;
+		}
 		.project {
 			display: inline-block;
 			padding: 2px 0;
-		}
-		.acts {
-			flex-direction: row-reverse;
-			flex-wrap: wrap;
-			justify-content: flex-end;
-		}
-		.acts > .btn:not(.text) {
-			flex: 1 1 auto;
 		}
 	}
 </style>

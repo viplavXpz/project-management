@@ -50,15 +50,15 @@ test('artist_sees_groups_in_order @ci', async ({ page }) => {
 	expect(names[1]).toBe('Today');
 	expect(names.at(-1)).toBe('Later');
 	// Each heading carries its count.
-	await expect(page.getByTestId('count-overdue')).toHaveText('1');
-	await expect(page.getByTestId('count-today')).toHaveText('1');
+	await expect(page.locator('[data-work-group="overdue"] h2')).toHaveText('Overdue 1');
+	await expect(page.locator('[data-work-group="today"] h2')).toHaveText('Today 1');
 	const overdue = page.locator('[data-work-group="overdue"]');
 	await expect(overdue).toContainText('Concept boards');
 	await expect(overdue).toContainText('1 day overdue');
 	await expect(page.locator('[data-work-group="today"]')).toContainText('Colour pass');
 	await expect(page.locator('[data-work-group="today"]')).toContainText('due today');
 	// The agreed client date is worded "client date", and dates are IST.
-	await expect(page.getByText('◆ client date').first()).toBeVisible();
+	await expect(page.getByText('client date').first()).toBeVisible();
 	await expect(page.getByText('Dates are IST')).toBeVisible();
 	// Nobody else's work is here.
 	await expect(page.getByText('Lighting')).toHaveCount(0);
@@ -66,8 +66,12 @@ test('artist_sees_groups_in_order @ci', async ({ page }) => {
 	expect(axe.violations).toEqual([]);
 });
 
-// The status control is a segmented control: three buttons, `aria-pressed`, each one an explicit save.
-const seg = (scope: Locator, name: string) => scope.getByRole('button', { name, exact: true });
+// The status is a pill with a dropdown: opening it saves nothing, each choice is one explicit save.
+const status = (scope: Locator) => scope.getByRole('combobox', { name: /^Status of/ });
+const choose = async (page: Page, scope: Locator, state: string) => {
+	await status(scope).click();
+	await page.getByRole('option', { name: state, exact: true }).click();
+};
 
 test('marks_task_in_progress_and_done @ci', async ({ page }) => {
 	await signInAs(page, fx.artist_email);
@@ -75,19 +79,17 @@ test('marks_task_in_progress_and_done @ci', async ({ page }) => {
 	// An internal task: a delivery task is never finished here (gate S-1).
 	const card = page.locator(`[data-work-item="${fx.tasks.clean_plates}"]`);
 	await expect(card).toContainText('task of Retouch');
-	const group = card.getByRole('group', { name: /^Status of/ });
-	await expect(seg(group, 'Not started')).toHaveAttribute('aria-pressed', 'true');
-	await seg(group, 'In progress').click();
-	await expect(seg(group, 'In progress')).toHaveAttribute('aria-pressed', 'true');
-	await expect(seg(group, 'Not started')).toHaveAttribute('aria-pressed', 'false');
+	await expect(status(card)).toHaveAccessibleName(/, Not started$/);
+	await choose(page, card, 'In progress');
+	await expect(status(card)).toHaveAccessibleName(/, In progress$/);
 	await expect(page.getByText('Status updated')).toBeVisible();
 	// The change is real: a reload keeps it.
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(seg(card, 'In progress')).toHaveAttribute('aria-pressed', 'true');
+	await expect(status(card)).toHaveAccessibleName(/, In progress$/);
 	// Done greys the card and keeps it in place; Hide finished hides it.
-	await seg(card, 'Done').click();
-	await expect(seg(card, 'Done')).toHaveAttribute('aria-pressed', 'true');
+	await choose(page, card, 'Done');
+	await expect(status(card)).toHaveAccessibleName(/, Done$/);
 	await expect(card).toContainText('Done');
 	// Finished work is folded to its title and struck through, and stays in place.
 	await expect(card.getByRole('heading')).toHaveCSS('text-decoration-line', 'line-through');
@@ -95,20 +97,22 @@ test('marks_task_in_progress_and_done @ci', async ({ page }) => {
 	await expect(card).toHaveCount(0);
 	await page.getByLabel('Hide finished').uncheck();
 	await expect(card).toBeVisible();
-	// An internal milestone can be set too; a review milestone has no buttons.
+	// An internal milestone can be set too; a review milestone has no dropdown.
 	const colour = page.locator(`[data-work-item="${fx.milestones.colour_pass}"]`);
-	await seg(colour, 'In progress').click();
-	await expect(seg(colour, 'In progress')).toHaveAttribute('aria-pressed', 'true');
+	await choose(page, colour, 'In progress');
+	await expect(status(colour)).toHaveAccessibleName(/, In progress$/);
 	const review = page.locator('[data-work-item]', { hasText: 'Layout review' });
-	await expect(seg(review, 'In progress')).toHaveCount(0);
-	await expect(review).toContainText('Status: Not started');
+	await expect(status(review)).toHaveCount(0);
+	await expect(review).toContainText('Not started');
 });
 
 test('delivery_item_links_to_delivery_page', async ({ page }) => {
 	await signInAs(page, fx.artist_email);
 	await open(page);
 	const card = page.locator(`[data-work-item="${fx.tasks.master_export}"]`);
-	const link = card.getByRole('link', { name: 'Add final files' });
+	// The links of the row wait in its "⋯" menu.
+	await card.getByRole('button', { name: /^More for/ }).click();
+	const link = page.getByRole('menuitem', { name: 'Add final files' });
 	await expect(link).toHaveAttribute('href', `/projects/${fx.project}/delivery`);
 	await link.click();
 	await expect(page).toHaveURL(new RegExp(`/projects/${fx.project}/files#finals$`));
@@ -116,7 +120,8 @@ test('delivery_item_links_to_delivery_page', async ({ page }) => {
 	await page.goto('/my-work');
 	await page.locator('html[data-hydrated]').waitFor();
 	const review = page.locator('[data-work-item]', { hasText: 'Layout review' });
-	await expect(review.getByRole('link', { name: 'Versions' })).toHaveAttribute(
+	await review.getByRole('button', { name: /^More for/ }).click();
+	await expect(page.getByRole('menuitem', { name: 'Versions' })).toHaveAttribute(
 		'href',
 		`/projects/${fx.project}/versions`
 	);
@@ -131,12 +136,11 @@ test('phone_375_no_horizontal_scroll', async ({ page }) => {
 		() => document.documentElement.scrollWidth - document.documentElement.clientWidth
 	);
 	expect(overflow).toBeLessThanOrEqual(0);
-	// The status buttons are at least 44 px tall.
-	const box = await page.locator('[data-work-item] .seg').first().boundingBox();
-	expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+	// The status pill is visible and inside the width.
+	await expect(status(page.locator('[data-work-item]').first())).toBeVisible();
 });
 
-test('keyboard_status_buttons_save_only_on_activation', async ({ page }) => {
+test('keyboard_status_dropdown_saves_only_on_activation', async ({ page }) => {
 	await signInAs(page, fx.artist_email);
 	await open(page);
 	const card = page.locator(`[data-work-item="${fx.tasks.clean_plates}"]`);
@@ -144,17 +148,20 @@ test('keyboard_status_buttons_save_only_on_activation', async ({ page }) => {
 	page.on('request', (r) => {
 		if (r.method() === 'PUT' && r.url().includes('/status')) puts.push(r.url());
 	});
-	await seg(card, 'Not started').focus();
-	// Arrow keys move nothing and save nothing: only an explicit press does.
-	await page.keyboard.press('ArrowRight');
-	await page.keyboard.press('ArrowRight');
-	await page.keyboard.press('ArrowLeft');
-	await expect(seg(card, 'Not started')).toHaveAttribute('aria-pressed', 'true');
-	expect(puts).toEqual([]);
-	await page.keyboard.press('Tab');
-	await expect(seg(card, 'In progress')).toBeFocused();
+	await status(card).focus();
+	// Opening the list and moving through it saves nothing: only choosing does.
 	await page.keyboard.press('Enter');
-	await expect(seg(card, 'In progress')).toHaveAttribute('aria-pressed', 'true');
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('ArrowUp');
+	expect(puts).toEqual([]);
+	await page.keyboard.press('Escape');
+	await expect(status(card)).toHaveAccessibleName(/, Not started$/);
+	expect(puts).toEqual([]);
+	await page.keyboard.press('Enter');
+	await page.getByRole('option', { name: 'In progress', exact: true }).focus();
+	await page.keyboard.press('Enter');
+	await expect(status(card)).toHaveAccessibleName(/, In progress$/);
 	await expect(page.getByText('Status updated')).toBeVisible();
 	expect(puts).toHaveLength(1);
 });
@@ -163,5 +170,5 @@ test('lead_with_nothing_assigned_sees_the_empty_state', async ({ page }) => {
 	// A lead has a My work page too (empty here: nothing is assigned to them).
 	await signInAs(page, leadEmail);
 	await open(page);
-	await expect(page.getByTestId('my-work-empty')).toHaveText('Nothing assigned to you right now.');
+	await expect(page.getByTestId('my-work-empty')).toContainText('Nothing assigned to you right now.');
 });

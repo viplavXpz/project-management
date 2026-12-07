@@ -30,7 +30,7 @@ describe('dueLabel', () => {
 
 describe('clientDateLabel', () => {
 	it('names the client date', () => {
-		expect(clientDateLabel('2026-12-12')).toBe('◆ client date 12 Dec');
+		expect(clientDateLabel('2026-12-12')).toBe('client date 12 Dec');
 	});
 });
 
