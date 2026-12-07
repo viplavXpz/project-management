@@ -36,6 +36,43 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/auth/google/start", get(start))
         .route("/api/auth/google/callback", get(callback))
+        .route("/api/auth/sign-in-options", get(sign_in_options))
+}
+
+/// What the sign-in page needs to know before anyone is signed in.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct SignInOptions {
+    /// Google sign-in is set up on this deployment.
+    google: bool,
+    /// The Workspace domains whose members sign in with Google (lower case).
+    team_domains: Vec<String>,
+}
+
+/// The comma-separated `GOOGLE_WORKSPACE_DOMAIN` setting as a list: trimmed, lower case,
+/// empty entries dropped.
+fn team_domains(config: &str) -> Vec<String> {
+    config
+        .split(',')
+        .map(|d| d.trim().to_lowercase())
+        .filter(|d| !d.is_empty())
+        .collect()
+}
+
+/// `GET /api/auth/sign-in-options`: public, no session. The domains are already visible on the
+/// Google button's hint; no account is looked up.
+#[utoipa::path(
+    get, path = "/api/auth/sign-in-options", tag = "auth",
+    responses((status = 200, description = "What the sign-in page offers", body = SignInOptions))
+)]
+async fn sign_in_options(State(state): State<AppState>) -> Response {
+    let mut res = axum::Json(SignInOptions {
+        google: state.config.google_configured(),
+        team_domains: team_domains(&state.config.google_workspace_domain),
+    })
+    .into_response();
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
 }
 
 /// Where every sign-in failure goes. One value for every reason.
@@ -298,5 +335,24 @@ async fn callback(
 
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(start, callback))]
+#[openapi(paths(start, callback, sign_in_options), components(schemas(SignInOptions)))]
 pub struct Doc;
+
+#[cfg(test)]
+mod tests {
+    use super::team_domains;
+
+    #[test]
+    fn team_domains_are_trimmed_lower_case_and_without_empties() {
+        assert_eq!(
+            team_domains("Xperie.nz, xplorazzi.com ,"),
+            vec!["xperie.nz".to_string(), "xplorazzi.com".to_string()]
+        );
+    }
+
+    #[test]
+    fn team_domains_of_an_empty_setting_is_empty() {
+        assert!(team_domains("").is_empty());
+        assert!(team_domains(" , ").is_empty());
+    }
+}

@@ -4,6 +4,11 @@
 	import { page } from '$app/state';
 	import { postJson } from '$lib/api/client';
 	import { safeReturnTo, withFragment } from '$lib/auth/return-to';
+	import { SIGN_IN_TAB_KEY, initialTab, isTeamAddress, type SignInTab } from '$lib/auth/sign-in-tab';
+	import Field from '$lib/ui/Field.svelte';
+	import Tabs from '$lib/ui/Tabs.svelte';
+
+	let { data } = $props();
 
 	let identifier = $state('');
 	let busy = $state(false);
@@ -12,11 +17,27 @@
 	// The button stays disabled until the page is interactive: a native form submit before
 	// that would put the person's email or number into the URL.
 	let ready = $state(false);
+	// What the person has chosen: a click on a tab wins over what the browser remembers.
+	let chosen = false;
+	let tab = $state<SignInTab>(
+		initialTab(null, page.url.searchParams.get('error'))
+	);
+	function pick(value: SignInTab) {
+		chosen = true;
+		tab = value;
+	}
 	// The link's #fragment (#plan, #change-…) never reaches the server: carry it through sign-in.
 	let hash = $state('');
 	onMount(() => {
 		hash = location.hash;
 		ready = true;
+		if (!chosen) {
+			try {
+				tab = initialTab(localStorage.getItem(SIGN_IN_TAB_KEY), page.url.searchParams.get('error'));
+			} catch {
+				// Storage can be blocked in in-app browsers: the client tab stays.
+			}
+		}
 		// Back from the code page ("Use another address"): what was typed is still there.
 		try {
 			identifier ||= JSON.parse(sessionStorage.getItem('xp_signin') ?? 'null')?.identifier ?? '';
@@ -27,7 +48,19 @@
 
 	const returnTo = $derived(withFragment(safeReturnTo(page.url.searchParams.get('return_to')), hash));
 	const notInvited = $derived(page.url.searchParams.get('error') === 'not_invited');
+	const teamDomains = $derived(data.options.team_domains);
+	/** Only the domain is looked at: the same line for an address that exists and one that does not. */
+	const teamAddress = $derived(isTeamAddress(identifier, teamDomains));
 	const googleHref = $derived(`/api/auth/google/start?return_to=${encodeURIComponent(returnTo)}`);
+
+	/** Remembers on this browser that its person signs in with Google. */
+	function rememberTeam() {
+		try {
+			localStorage.setItem(SIGN_IN_TAB_KEY, 'team');
+		} catch {
+			// Storage can be blocked: the next visit opens the client tab.
+		}
+	}
 
 	/** The channel follows from what was typed, as the server decides it: an @ is an email. */
 	const byEmail = (value: string) => value.includes('@');
@@ -82,59 +115,131 @@
 	<title>Sign in · Xperienz</title>
 </svelte:head>
 
-<h1>Sign in</h1>
-
-{#if notInvited}
-	<p class="error-text" role="alert">That account has no access yet. Ask your contact at the studio to invite you.</p>
-{/if}
-
-<form onsubmit={submit} novalidate>
-	<label for="identifier">Email or WhatsApp number</label>
-	<input
-		id="identifier"
-		class="input"
-		type="text"
-		name="identifier"
-		autocomplete="username"
-		autocapitalize="off"
-		spellcheck="false"
-		required
-		aria-invalid={message ? 'true' : undefined}
-		aria-describedby={message ? 'identifier-error' : undefined}
-		bind:this={input}
-		bind:value={identifier}
-		oninput={() => (message = '')}
-	/>
-	{#if message}
-		<p class="error-text" role="alert" id="identifier-error">{message}</p>
-	{/if}
-	<button class="btn" type="submit" disabled={!ready} aria-disabled={busy ? 'true' : undefined}>{busy ? 'Sending' : 'Send code'}</button>
-</form>
-
-<p class="google"><a href={googleHref}>Studio team: sign in with Google</a></p>
+<div class="segments">
+<Tabs
+	bind:value={tab}
+	onValueChange={() => (chosen = true)}
+	label="Sign in as"
+	tabs={[
+		{ value: 'client', label: 'Client or freelancer' },
+		{ value: 'team', label: 'Xperienz team' }
+	]}
+>
+	{#snippet panel(which)}
+		{#if which === 'client'}
+			<h1>Welcome</h1>
+			<form onsubmit={submit} novalidate>
+				<Field label="Email or WhatsApp number" width="full" error={message || null}>
+					{#snippet children(a)}
+						<input
+							class="input"
+							type="text"
+							name="identifier"
+							autocomplete="username"
+							autocapitalize="off"
+							spellcheck="false"
+							required
+							{...a.input}
+							bind:this={input}
+							bind:value={identifier}
+							oninput={() => (message = '')}
+						/>
+					{/snippet}
+				</Field>
+				{#if teamAddress}
+					<div class="team-note" role="status">
+						<p>This is a team address. Team members sign in with Google.</p>
+						<button type="button" class="btn quiet" onclick={() => pick('team')}>Use the team sign-in</button>
+					</div>
+				{/if}
+				<button class="btn" type="submit" disabled={!ready} aria-disabled={busy ? 'true' : undefined}>{busy ? 'Sending' : 'Send me a code'}</button>
+			</form>
+		{:else}
+			<h1>Welcome back</h1>
+			{#if notInvited}
+				<p class="error-text" role="alert">That account has no access yet. Ask your contact at the studio to invite you.</p>
+			{/if}
+			<p class="sub">Sign in with your company Google account.</p>
+			<a class="google-btn" href={googleHref} onclick={rememberTeam}>
+				<svg class="g" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.9 6.2C12.4 13.7 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C.9 16.5 0 20.1 0 24s.9 7.5 2.6 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.2 1.5-5 2.3-8.2 2.3-6.3 0-11.6-4.2-13.5-10l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></svg>
+				<span>Sign in with Google</span>
+			</a>
+			{#if teamDomains.length}
+				<p class="hint">Use your @{teamDomains[0]} account.</p>
+			{/if}
+		{/if}
+	{/snippet}
+</Tabs>
+</div>
 
 <style>
+	h1 {
+		margin: 0 0 var(--space-4);
+	}
 	form {
 		display: grid;
 		gap: var(--space-1);
-		margin-top: var(--space-5);
-	}
-	label {
-		font: var(--t-label);
-		color: var(--text-2);
 	}
 	.btn {
 		margin-top: var(--space-3);
 	}
+	.team-note {
+		display: grid;
+		justify-items: start;
+		gap: var(--space-2);
+		margin-top: var(--space-2);
+		padding: var(--space-3);
+		background: var(--surface-1);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+	}
+	.team-note p {
+		margin: 0;
+		color: var(--text-strong);
+	}
+	.team-note .btn {
+		margin-top: 0;
+	}
+	.sub,
+	.hint {
+		margin: 0 0 var(--space-4);
+		color: var(--text-2);
+	}
+	.hint {
+		margin: var(--space-2) 0 0;
+		font: var(--t-label);
+	}
 	.error-text {
-		margin: var(--space-1) 0;
+		margin: 0 0 var(--space-3);
 	}
-	.google {
-		margin: var(--space-6) 0 0;
-	}
-	.google a {
-		display: inline-flex;
+	/* The one white button: Google's own look, on the dark page. */
+	.google-btn {
+		display: flex;
 		align-items: center;
-		min-height: var(--hit);
+		justify-content: center;
+		gap: var(--space-2);
+		min-height: 44px;
+		padding: 0 var(--space-4);
+		border-radius: var(--radius-input);
+		background: var(--text-strong);
+		color: var(--bg);
+		font-weight: 600;
+		text-decoration: none;
+	}
+	.google-btn:hover {
+		background: var(--text);
+	}
+	.g {
+		width: 18px;
+		height: 18px;
+		flex: none;
+	}
+	/* The two tabs fill the row, as segments. */
+	.segments :global(.ui-tabs__list) {
+		width: 100%;
+	}
+	.segments :global(.ui-tabs__tab) {
+		flex: 1 1 0;
+		padding: 0 var(--space-2);
 	}
 </style>

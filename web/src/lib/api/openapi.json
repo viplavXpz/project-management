@@ -1449,6 +1449,27 @@
         }
       }
     },
+    "/api/auth/sign-in-options": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`GET /api/auth/sign-in-options`: public, no session. The domains are already visible on the\nGoogle button's hint; no account is looked up.",
+        "operationId": "sign_in_options",
+        "responses": {
+          "200": {
+            "description": "What the sign-in page offers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInOptions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/sign-out": {
       "post": {
         "tags": [
@@ -21886,6 +21907,27 @@
           "cleared": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "SignInOptions": {
+        "type": "object",
+        "description": "What the sign-in page needs to know before anyone is signed in.",
+        "required": [
+          "google",
+          "team_domains"
+        ],
+        "properties": {
+          "google": {
+            "type": "boolean",
+            "description": "Google sign-in is set up on this deployment."
+          },
+          "team_domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The Workspace domains whose members sign in with Google (lower case)."
           }
         }
       },

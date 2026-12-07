@@ -39,7 +39,7 @@ async function open(page: Page, url: string) {
 async function requestCode(page: Page, request: APIRequestContext, identifier: string) {
 	const before = await latestCode(request, identifier);
 	await page.getByLabel('Email or WhatsApp number').fill(identifier);
-	await page.getByRole('button', { name: 'Send code' }).click();
+	await page.getByRole('button', { name: 'Send me a code' }).click();
 	await expect(page).toHaveURL(/\/sign-in\/code/);
 	for (let i = 0; i < 40; i++) {
 		const now = await latestCode(request, identifier);
@@ -80,7 +80,7 @@ test.describe('on a 375px phone', () => {
 
 			await open(page, '/sign-in');
 			await page.getByLabel('Email or WhatsApp number').fill(identifier);
-			await page.getByRole('button', { name: 'Send code' }).click();
+			await page.getByRole('button', { name: 'Send me a code' }).click();
 			await expect(page).toHaveURL(/\/sign-in\/code\?challenge=[0-9a-f-]{36}/);
 			await expect(page.getByLabel('6-digit code')).toBeVisible();
 			// Everything on the page but the address itself (and the resend countdown) must match.
@@ -106,7 +106,7 @@ test.describe('on a 375px phone', () => {
 	test('a pasted code with a space keeps all six digits', async ({ page }) => {
 		await open(page, '/sign-in');
 		await page.getByLabel('Email or WhatsApp number').fill('nobody@example.com');
-		await page.getByRole('button', { name: 'Send code' }).click();
+		await page.getByRole('button', { name: 'Send me a code' }).click();
 		await expect(page).toHaveURL(/\/sign-in\/code/);
 		await page.locator('html[data-hydrated]').waitFor();
 		const input = page.getByLabel('6-digit code');
@@ -133,11 +133,23 @@ test('studio button starts the Google flow @ci', async ({ page }) => {
 		route.fulfill({ status: 200, contentType: 'text/plain', body: 'google' })
 	);
 	await open(page, '/sign-in?return_to=/projects/abc');
+	// The client tab is open first; the Google button is on the team tab.
+	await page.getByRole('tab', { name: 'Xperienz team' }).click();
 	const [req] = await Promise.all([
 		page.waitForRequest(/\/api\/auth\/google\/start/),
-		page.getByRole('link', { name: /sign in with Google/ }).click()
+		page.getByRole('link', { name: 'Sign in with Google' }).click()
 	]);
 	expect(new URL(req.url()).searchParams.get('return_to')).toBe('/projects/abc');
+});
+
+test('the client tab is open first; a refused Google account opens the team tab @ci', async ({ page }) => {
+	await open(page, '/sign-in');
+	await expect(page.getByRole('tab', { name: 'Client or freelancer' })).toHaveAttribute('data-state', 'active');
+	await expect(page.getByLabel('Email or WhatsApp number')).toBeVisible();
+
+	await open(page, '/sign-in?error=not_invited');
+	await expect(page.getByRole('tab', { name: 'Xperienz team' })).toHaveAttribute('data-state', 'active');
+	await expect(page.getByText('That account has no access yet')).toBeVisible();
 });
 
 test('keyboard-only sign-in with a visible focus ring on every control', async ({
@@ -146,7 +158,7 @@ test('keyboard-only sign-in with a visible focus ring on every control', async (
 }) => {
 	await open(page, '/sign-in');
 	const id = page.getByLabel('Email or WhatsApp number');
-	const submit = page.getByRole('button', { name: 'Send code' });
+	const submit = page.getByRole('button', { name: 'Send me a code' });
 
 	// Tab until the identifier field has focus, then type.
 	for (let i = 0; i < 10 && !(await id.evaluate((el) => el === document.activeElement)); i++) {
@@ -258,7 +270,7 @@ test('a slowed-down sign-in says how long to wait and keeps the code', async ({ 
 	);
 	await open(page, '/sign-in');
 	await page.getByLabel('Email or WhatsApp number').fill('nobody@example.com');
-	await page.getByRole('button', { name: 'Send code' }).click();
+	await page.getByRole('button', { name: 'Send me a code' }).click();
 	await expect(page).toHaveURL(/\/sign-in\/code/);
 	await page.locator('html[data-hydrated]').waitFor();
 	await page.getByLabel('6-digit code').fill('123456');

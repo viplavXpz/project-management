@@ -514,6 +514,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/sign-in-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/auth/sign-in-options`: public, no session. The domains are already visible on the
+         *     Google button's hint; no account is looked up.
+         */
+        get: operations["sign_in_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/sign-out": {
         parameters: {
             query?: never;
@@ -6677,6 +6697,13 @@ export interface components {
             /** Format: int32 */
             cleared: number;
         };
+        /** @description What the sign-in page needs to know before anyone is signed in. */
+        SignInOptions: {
+            /** @description Google sign-in is set up on this deployment. */
+            google: boolean;
+            /** @description The Workspace domains whose members sign in with Google (lower case). */
+            team_domains: string[];
+        };
         SignedPart: {
             expires_at: string;
             /** Format: int32 */
@@ -8791,6 +8818,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    sign_in_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the sign-in page offers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInOptions"];
+                };
             };
         };
     };
