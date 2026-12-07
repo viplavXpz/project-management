@@ -111,6 +111,10 @@ html {
 	   the stable gutter and then adds no padding of its own. */
 	scrollbar-gutter: stable;
 }
+/* Something in fullscreen fills the whole screen: no room is kept for a scrollbar then. */
+html:has(:fullscreen) {
+	scrollbar-gutter: auto;
+}
 
 body {
 	margin: 0;

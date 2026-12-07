@@ -880,12 +880,14 @@ async fn invitation_message_has_no_token_or_query_params(pool: PgPool) {
     let mut texts = vec![mail[0].subject.clone(), mail[0].text.clone()];
     texts.extend(wa[0].2.clone());
     // The HTML part has the same link and no other (its styles have colours, hence no `#` check).
+    // The layout repeats it (the button, Outlook's drawing of the button, the written-out link).
     let html = mail[0].html.as_deref().unwrap();
-    let hrefs: Vec<&str> = html
+    let mut hrefs: Vec<&str> = html
         .split("href=\"")
         .skip(1)
         .map(|r| r.split('"').next().unwrap())
         .collect();
+    hrefs.dedup();
     assert_eq!(hrefs, [project_link(w.p1)]);
     assert!(!html.contains("token") && !html.contains('?'));
     for t in &texts {
