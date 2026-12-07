@@ -15,6 +15,7 @@ import { dirname } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page, type TestInfo } from '@playwright/test';
 import { API, WEB } from './stack';
+import { pickOption } from './controls';
 
 // This worker's own web server (see stack.ts and playwright.config.ts).
 test.use({ baseURL: WEB });
@@ -444,7 +445,7 @@ test('an_uploaded_file_is_added_from_the_version (P-3)', async ({ page }) => {
 	await detail.getByTestId('attach-uploaded').click();
 	await expect(detail.getByRole('group', { name: 'Your uploaded files that no version holds' })).toBeVisible();
 	const panel = detail.getByTestId('attach-panel');
-	await panel.getByLabel('Into the item').selectOption({ label: 'A new item…' });
+	await pickOption(panel.getByLabel('Into the item'), 'A new item…');
 	await panel.getByLabel('Name of the new item').fill('Hero 16:9');
 	await panel.getByRole('button', { name: `Add to Draft ${v.number}` }).click();
 	await expect(detail.getByTestId('version-item')).toHaveCount(1);

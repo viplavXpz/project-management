@@ -13,6 +13,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
+import { pickOption } from './controls';
 
 // This worker's own web server (see stack.ts and playwright.config.ts).
 test.use({ baseURL: WEB });
@@ -176,7 +177,7 @@ test('quality_switch_keeps_frame', async ({ page }) => {
 	const before = await quality.inputValue();
 	const other = before === 'video_1080' ? '720p' : '1080p';
 	const srcBefore = await page.evaluate(() => document.querySelector('video')!.currentSrc);
-	await quality.selectOption({ label: other });
+	await pickOption(quality, other);
 	await expect.poll(() => page.evaluate(() => document.querySelector('video')!.currentSrc)).not.toBe(srcBefore);
 	await videoReady(page);
 	await expectFrame(page, 25);

@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
 import { API, WEB } from './stack';
 import { addMilestone, chooseFrom, openMilestone, openPeople, panelOf, pickPeople, rowOf } from './studio-helpers';
+import { pickDate, pickOption } from './controls';
 
 // This worker's own web server (see stack.ts and playwright.config.ts).
 test.use({ baseURL: WEB });
@@ -78,8 +79,8 @@ test('a second click while a save runs sends nothing more and is not reported as
 		await route.continue();
 	});
 	await chooseFrom(page, 'Alpha', 'Client delays');
-	await page.getByLabel('Expected on').fill('2030-03-04');
-	await page.getByLabel('Arrived on').fill('2030-03-06');
+	await pickDate(page.getByLabel('Expected on'), '2030-03-04');
+	await pickDate(page.getByLabel('Arrived on'), '2030-03-06');
 	const record = panelOf(page).locator('button[type="submit"]');
 	await record.click();
 	// Busy: the button stays focusable (aria-disabled), so a second click reaches it and is skipped.
@@ -253,7 +254,7 @@ test('the new-milestone kind the person chose survives a reload of the page data
 	const kind = panelOf(page).getByLabel('Kind');
 	await expect(kind).toHaveValue('delivery');
 	// …but once the person picks a kind, reloads (any save, anyone's) never change it back.
-	await kind.selectOption('review');
+	await pickOption(kind, 'Review');
 	const other = await session(playwright, seed.lead_email);
 	expect((await other.put(`/api/projects/${id}/note`, { data: { body: 'Reload trigger' } })).ok()).toBeTruthy();
 	await other.dispose();
@@ -268,7 +269,7 @@ test('a project goes to the client that is typed, never to one that was there be
 	await client.fill('Kestrel Films');
 	await client.fill('Falcon Films');
 	await page.getByLabel('Project name').fill('Right company');
-	await page.getByLabel('Delivery date').fill('2030-03-29');
+	await pickDate(page.getByLabel('Delivery date'), '2030-03-29');
 	const [req] = await Promise.all([
 		page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/projects')),
 		page.getByRole('button', { name: 'Create' }).click()
@@ -357,7 +358,7 @@ test('an archived project is never among what waits or runs', async ({ page }) =
 test('a holiday saves by itself, Enter in its field adds it, and Undo takes it back', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/calendar');
-	await page.getByLabel('Holiday date').fill('2030-12-25');
+	await pickDate(page.getByLabel('Holiday date'), '2030-12-25');
 	await page.getByLabel('Holiday name').fill('Christmas');
 	await page.getByLabel('Holiday name').press('Enter');
 	// Saved the moment it is added: no second Save, nothing to forget.

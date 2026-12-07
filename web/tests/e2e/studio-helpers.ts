@@ -1,5 +1,6 @@
 /** The studio's project page in the browser specs: rows, the side panel, "Client said…". */
 import { expect, type Locator, type Page } from '@playwright/test';
+import { pickDate, pickOption } from './controls';
 
 /** A milestone's row (exact name). */
 export const rowOf = (page: Page, name: string): Locator =>
@@ -65,8 +66,8 @@ export async function addMilestone(page: Page, m: { name: string; kind: 'review'
 		await page.getByRole('button', { name: 'Add milestone' }).first().click();
 	}
 	await panel.getByLabel('Name').fill(m.name);
-	await panel.getByLabel('Kind').selectOption(m.kind);
-	await panel.getByLabel('Starts').fill(m.start);
-	await panel.getByLabel('Ends').fill(m.end);
+	await pickOption(panel.getByLabel('Kind'), { review: 'Review', internal: 'Internal', delivery: 'Final delivery' }[m.kind]);
+	await pickDate(panel.getByLabel('Starts'), m.start);
+	await pickDate(panel.getByLabel('Ends'), m.end);
 	await panel.getByRole('button', { name: 'Add milestone' }).click();
 }

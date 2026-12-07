@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
 import { chooseFrom, openMilestone, openPeople, openSaid, recordSaid, rowOf, said } from './studio-helpers';
+import { pickDate } from './controls';
 
 // Plan 3B Task 10: a Lead records the client's decisions made outside the portal (a call, a
 // meeting, email, WhatsApp) with "Client said…". Every test starts from the test seed
@@ -192,7 +193,7 @@ test('lead_records_an_agreed_change_in_one_step', async ({ page }) => {
 	await chooseFrom(page, 'Layout review', 'Ask for a new date');
 	const dialog = page.getByRole('dialog', { name: 'New date for Layout review' });
 	await dialog.getByRole('radio', { name: 'They already agreed' }).check();
-	await dialog.getByLabel('New date').fill('2030-03-17');
+	await pickDate(dialog.getByLabel('New date'), '2030-03-17');
 	await dialog.getByLabel('Reason for the client').fill('More time for layout');
 	await expect(dialog.getByTestId('date-effect')).toContainText('Layout review moves from Thu 14 Mar 2030 to Sun 17 Mar 2030');
 	await expect(dialog.getByTestId('record-permanent')).toBeVisible();
@@ -288,7 +289,7 @@ test('client_said_validates_like_the_server', async ({ page }) => {
 	await expect(dialog).toContainText('Choose how they told you.');
 	await dialog.getByRole('radio', { name: 'Call' }).check();
 	await dialog.getByRole('button', { name: 'Change when they told you' }).click();
-	await dialog.getByLabel('When?').fill(localDay(1));
+	await pickDate(dialog.getByLabel('When?'), localDay(1));
 	await dialog.getByLabel('Note for the record').fill('   ');
 	await record.click();
 
@@ -300,7 +301,7 @@ test('client_said_validates_like_the_server', async ({ page }) => {
 	expect(sent, 'nothing is sent until the fields pass').toEqual([]);
 
 	// Fixed, it records.
-	await dialog.getByLabel('When?').fill(localDay(0));
+	await pickDate(dialog.getByLabel('When?'), localDay(0));
 	await dialog.getByLabel('Note for the record').fill('Agreed by phone.');
 	await record.click();
 	await expect(dialog).toBeHidden();

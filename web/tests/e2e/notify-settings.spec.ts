@@ -7,6 +7,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
 import { reviewFixture, seed, signInAs, type ReviewFixture } from './review-helpers';
+import { pickOption } from './controls';
 
 test.use({ baseURL: WEB });
 
@@ -63,7 +64,7 @@ test('category_filter_waits_for_apply', async ({ page, request }) => {
 	const f = await setup(request);
 	await signInAs(page, f.client_lead!.email);
 	await open(page, '/notifications');
-	await page.getByLabel('Show').selectOption('reviews');
+	await pickOption(page.getByLabel('Show'), 'Reviews');
 	// Choosing does nothing by itself (a keyboard user can arrow through the list).
 	await expect(page).toHaveURL(/\/notifications$/);
 	await page.getByRole('button', { name: 'Apply' }).click();
@@ -175,7 +176,7 @@ test('time_zone_is_taken_from_the_browser', async ({ browser, request }) => {
 
 	// A zone chosen on the settings page is kept over what the browser says.
 	await open(page, '/settings/notifications');
-	await page.getByLabel('Your time zone').selectOption('Asia/Dubai');
+	await pickOption(page.getByLabel('Your time zone'), /^Dubai/);
 	await expect(page.getByText('You chose this time zone.')).toBeVisible();
 	await open(page, '/');
 	const tz = (await (await page.request.get('/api/me/notify')).json()).time_zone;

@@ -6,6 +6,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
+import { pickDate } from './controls';
 
 // This worker's own web server (see stack.ts and playwright.config.ts).
 test.use({ baseURL: WEB });
@@ -58,7 +59,7 @@ test('admin invites a freelancer with an end date in a dialog @ci', async ({ pag
 	await dialog.getByRole('combobox', { name: 'Role' }).click();
 	await page.getByRole('option', { name: 'Freelancer', exact: true }).click();
 	// Choosing the Freelancer role asks for the end date.
-	await dialog.getByLabel('Access ends on').fill('2027-03-31');
+	await pickDate(dialog.getByLabel('Access ends on'), '2027-03-31');
 	await dialog.getByRole('button', { name: 'Send invitation' }).click();
 
 	await expect(toast(page, 'Invited Fay Freelance. The invitation lasts 7 days')).toBeVisible();

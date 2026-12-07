@@ -1,6 +1,7 @@
 import { expect, test, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
 import { API, WEB } from './stack';
 import { addMilestone, chooseFrom, openMilestone, openPeople, panelOf, pickPeople, rowOf } from './studio-helpers';
+import { pickDate, pickOption } from './controls';
 
 // This worker's own web server (see stack.ts and playwright.config.ts).
 test.use({ baseURL: WEB });
@@ -53,7 +54,7 @@ test('lead creates a project in five fields @ci', async ({ page }) => {
 
 	await page.getByLabel('Client', { exact: true }).fill('kestrel films');
 	await page.getByLabel('Project name').fill('Spring film');
-	await page.getByLabel('Delivery date').fill('2030-03-29');
+	await pickDate(page.getByLabel('Delivery date'), '2030-03-29');
 	await page.getByLabel(/Client person/).fill('Maya Shah');
 	await page.getByLabel(/Their email/).fill('maya@kestrel.com');
 	// Everything else is one line of defaults; the code is made by itself and never asked for.
@@ -212,12 +213,12 @@ test('an agreed date is locked after the client confirms @ci', async ({ page, pl
 	await expect(review.getByLabel('Kind')).toBeDisabled();
 	await expect(review.getByRole('button', { name: 'Ask for a new date' })).toBeVisible();
 	// A later end never saves by itself: it opens the question to the client.
-	await review.getByLabel('Ends').fill('2030-03-18');
+	await pickDate(review.getByLabel('Ends'), '2030-03-18');
 	await review.getByRole('button', { name: 'Save milestone' }).click();
 	const ask = page.getByRole('dialog', { name: 'New date for Layout review' });
 	await expect(ask.getByLabel('New date')).toHaveValue('2030-03-18');
 	await ask.getByRole('button', { name: 'Cancel' }).click();
-	await review.getByLabel('Ends').fill('2030-03-14');
+	await pickDate(review.getByLabel('Ends'), '2030-03-14');
 	// The internal milestone has nothing locked.
 	const modelling = await openMilestone(page, 'Modelling');
 	await expect(modelling.getByTestId('agreed-date')).toHaveCount(0);
@@ -230,7 +231,7 @@ test('editing a sent plan shows the withdrawn banner', async ({ page }) => {
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 
 	const review = await openMilestone(page, 'Layout review');
-	await review.getByLabel('Ends').fill('2030-03-13');
+	await pickDate(review.getByLabel('Ends'), '2030-03-13');
 	await review.getByRole('button', { name: 'Save milestone' }).click();
 	// Saving a change the client sees warns first that it takes the plan back to Draft.
 	const dialog = page.getByRole('dialog');
@@ -249,7 +250,7 @@ test('lead raises a date-change request', async ({ page, playwright }) => {
 	await open(page, `/projects/${seed.project_visible}`);
 	await chooseFrom(page, 'Layout review', 'Ask for a new date');
 	const ask = page.getByRole('dialog', { name: 'New date for Layout review' });
-	await ask.getByLabel('New date').fill('2030-03-18');
+	await pickDate(ask.getByLabel('New date'), '2030-03-18');
 	await ask.getByLabel('Reason for the client').fill('Assets arrived late');
 	await ask.getByRole('button', { name: 'Send request' }).click();
 
@@ -287,8 +288,8 @@ test('a client delay can be recorded and is listed', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
 	await chooseFrom(page, 'Alpha', 'Client delays');
-	await page.getByLabel('Expected on').fill('2030-03-04');
-	await page.getByLabel('Arrived on').fill('2030-03-06');
+	await pickDate(page.getByLabel('Expected on'), '2030-03-04');
+	await pickDate(page.getByLabel('Arrived on'), '2030-03-06');
 	await page.getByLabel(/^Note/).fill('Feedback two days late');
 	await page.getByRole('button', { name: 'Record delay' }).click();
 	await expect(page.getByTestId('delay-flag')).toContainText('2 days late');
@@ -428,7 +429,7 @@ test('admin edits the working calendar and adds a holiday, each change saving by
 	await expect(page.getByLabel('Sunday')).not.toBeChecked();
 	await page.getByLabel('Saturday').uncheck();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Working days saved' })).toBeVisible();
-	await page.getByLabel('Holiday date').fill('2030-12-25');
+	await pickDate(page.getByLabel('Holiday date'), '2030-12-25');
 	await page.getByLabel('Holiday name').fill('Christmas');
 	await page.getByRole('button', { name: 'Add holiday' }).click();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Christmas added' })).toBeVisible();
@@ -476,9 +477,9 @@ test('a lead takes a project with no template all the way to the client', async 
 	await open(page, '/projects/new');
 	await page.getByLabel('Client', { exact: true }).fill('Kestrel Films');
 	await page.getByLabel('Project name').fill('Hand-built plan');
-	await page.getByLabel('Delivery date').fill('2030-04-10');
+	await pickDate(page.getByLabel('Delivery date'), '2030-04-10');
 	await page.getByRole('button', { name: /^Change template/ }).click();
-	await page.getByLabel('Template').selectOption('');
+	await pickOption(page.getByLabel('Template'), 'No template');
 	await page.getByRole('button', { name: 'Create' }).click();
 	await expect(page.getByRole('heading', { name: 'Hand-built plan' })).toBeVisible();
 	await page.locator('html[data-hydrated]').waitFor();
@@ -499,7 +500,7 @@ test('a lead takes a project with no template all the way to the client', async 
 	// Invite one from the project page.
 	await people.getByLabel('Name').fill('Kim Client');
 	await people.getByLabel('Email or WhatsApp number').fill('kim@kestrel.example');
-	await people.getByLabel('Role', { exact: true }).selectOption({ label: 'Client lead' });
+	await pickOption(people.getByLabel('Role', { exact: true }), 'Client lead');
 	await people.getByRole('button', { name: 'Send invitation' }).click();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Invitation sent to Kim Client' })).toBeVisible();
 	await expect(people.getByTestId('project-person')).toContainText('Kim Client');
@@ -527,8 +528,8 @@ test('an error appears next to the card that caused it and keeps what was typed'
 	await open(page, `/projects/${seed.project_visible}`);
 	const card = await openMilestone(page, 'Final delivery');
 	await card.getByLabel('Name').fill('Final delivery (renamed)');
-	await card.getByLabel('Starts').fill('2030-03-25');
-	await card.getByLabel('Ends').fill('2030-03-21');
+	await pickDate(card.getByLabel('Starts'), '2030-03-25');
+	await pickDate(card.getByLabel('Ends'), '2030-03-21');
 	await card.getByRole('button', { name: 'Save milestone' }).click();
 	await expect(card.getByRole('alert')).toContainText('start date must not be after the end date');
 	await expect(card.getByLabel('Name')).toHaveValue('Final delivery (renamed)');

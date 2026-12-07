@@ -10,6 +10,7 @@
 import { expect, test, type APIRequestContext, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
 import { API, WEB } from './stack';
 import { addMilestone, chooseFrom, openMilestone, openPeople, openSaid, panelOf, recordSaid, rowOf, said } from './studio-helpers';
+import { pickDate, pickOption } from './controls';
 
 test.use({ baseURL: WEB });
 
@@ -254,7 +255,7 @@ test('a_backdated_record_says_when_it_was_recorded_to_both_audiences', async ({ 
 	const agreed = istDay(-3);
 	const dialog = await openSaid(page);
 	await dialog.getByRole('button', { name: 'Change when they told you' }).click();
-	await dialog.getByLabel('When?').fill(agreed);
+	await pickDate(dialog.getByLabel('When?'), agreed);
 	await recordSaid(dialog, [PLAN], 'Meeting', 'Agreed in the Monday meeting.');
 	// A project made today: agreeing three days earlier is within the one-year rule (owner answer P-1).
 	await expect(dialog).toBeHidden();
@@ -314,7 +315,7 @@ test('the_internal_kind_says_clients_see_its_name_and_status', async ({ page }) 
 	await page.getByRole('button', { name: 'Add milestone' }).click();
 	const add = panelOf(page);
 	await expect(add).not.toContainText('Clients see this name and its status');
-	await add.getByLabel('Kind').selectOption('internal');
+	await pickOption(add.getByLabel('Kind'), 'Internal');
 	await expect(add).toContainText('Clients see this name and its status');
 	// The panel of an internal milestone says it too; a client one does not.
 	await expect(await openMilestone(page, 'Modelling')).toContainText('Clients see this name and its status');

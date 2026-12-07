@@ -7,6 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
 import { reviewFixture, seed as reseed, signInAs } from './review-helpers';
 import { chooseFrom, openMilestone, openSaid, recordSaid, rowOf, said } from './studio-helpers';
+import { pickDate, pickOption } from './controls';
 
 test.use({ baseURL: WEB });
 
@@ -80,7 +81,7 @@ test('three_comments_from_whatsapp_then_assigned_both_from_the_home @ci', async 
 	const assign = page.getByRole('dialog', { name: 'Assign 3 comments' });
 	await expect(assign.getByTestId('assign-row')).toHaveCount(3);
 	await expect(assign).toContainText('Make the cap darker');
-	await assign.getByLabel('Give them to').selectOption({ index: 1 });
+	await pickOption(assign.getByLabel('Give them to'), /^(?!Choose a person)/);
 	await assign.getByTestId('give-all').click();
 	await expect(toast(page, /3 comments given to/)).toBeVisible();
 	await expect(needs).toHaveCount(0);
@@ -152,7 +153,7 @@ test('new_project_to_plan_sent_takes_four_presses', async ({ page }) => {
 	await page.getByRole('link', { name: 'New project' }).click();
 	await page.getByLabel('Client', { exact: true }).fill('Acme Foods');
 	await page.getByLabel('Project name').fill('Bottle film');
-	await page.getByLabel('Delivery date').fill('2030-03-29');
+	await pickDate(page.getByLabel('Delivery date'), '2030-03-29');
 	await page.getByLabel(/Client person/).fill('Maya Shah');
 	await page.getByLabel(/Their email/).fill('maya@acme.example');
 	await page.getByRole('button', { name: 'Create' }).click();
@@ -172,14 +173,14 @@ test('the_plan_table_saves_several_rows_at_once_and_names_a_refused_one', async 
 	await page.getByRole('button', { name: 'Edit the plan' }).click();
 	const table = page.getByTestId('plan-table');
 	await table.getByLabel('Name of Modelling').fill('Model');
-	await table.getByLabel('Layout review ends').fill('2030-03-08');
+	await pickDate(table.getByLabel('Layout review ends'), '2030-03-08');
 	await table.getByRole('button', { name: 'Save plan' }).click();
 	// The start lies after the end: the row is named and nothing is saved.
 	await expect(table.getByRole('alert')).toContainText('Layout review:');
 	expect((await (await page.request.get(`/api/projects/${seed.project_visible}/milestones`)).json())[0].name).toBe('Modelling');
 
-	await table.getByLabel('Layout review ends').fill('2030-03-13');
-	await table.getByLabel('Give all to').selectOption({ label: 'Arjun' });
+	await pickDate(table.getByLabel('Layout review ends'), '2030-03-13');
+	await pickOption(table.getByLabel('Give all to'), 'Arjun');
 	await table.getByRole('button', { name: 'Add milestone' }).click();
 	await page.keyboard.type('Colour');
 	const [put] = await Promise.all([

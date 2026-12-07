@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
 import { chooseFrom, panelOf } from './studio-helpers';
+import { pickOption } from './controls';
 
 // Plan 4 Slice E (E3), redesign W1: what the studio's feedback board did, in the review room (the old
 // address lands there with the project's whole list): assignment, several at once, status actions, filters,
@@ -112,7 +113,7 @@ test('artist_ticks_addresses_and_share_marks_addressed', async ({ page }) => {
 	await board(page, f);
 	// Eight of the nine comments were ticked and shared: the list shows them fixed.
 	await page.getByTestId('more-filters').click();
-	await page.getByRole('combobox', { name: 'Status' }).selectOption('addressed');
+	await pickOption(page.getByRole('combobox', { name: 'Status' }), 'Fixed');
 	await expect(cards(page)).toHaveCount(8);
 });
 

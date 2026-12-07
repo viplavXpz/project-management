@@ -13,6 +13,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { WEB } from './stack';
 import { needsRealStorage, openReview, reviewFixture, seed, signInAs, type ReviewFixture } from './review-helpers';
+import { pickOption } from './controls';
 
 test.use({ baseURL: WEB, channel: 'chrome' });
 
@@ -171,7 +172,7 @@ test('studio_look_saved_is_what_client_sees', async ({ page, request, browser })
 	await openReview(page, f);
 	await needsRealStorage(page, f, test.skip);
 	await waitForModel(page);
-	await page.getByTestId('lighting-select').selectOption('daylight');
+	await pickOption(page.getByTestId('lighting-select'), 'Daylight');
 	await page.getByTestId('exposure-slider').fill('2');
 	await page.getByTestId('save-look').click();
 	await expect(page.getByText('Clients now see the model with this lighting.')).toBeVisible();

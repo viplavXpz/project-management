@@ -6,6 +6,7 @@
 import { expect, test } from '@playwright/test';
 import { WEB } from './stack';
 import { expectGrey, needsRealStorage, openReview, reviewFixture, seed, signInAs } from './review-helpers';
+import { pickOption } from './controls';
 
 test.use({ baseURL: WEB, channel: 'chrome' });
 
@@ -50,7 +51,7 @@ test('exact_survives_url_refresh', async ({ page, request }) => {
 	const quality = page.getByLabel('Quality');
 	if (await quality.count()) {
 		const options = await quality.locator('option').allTextContents();
-		await quality.selectOption({ label: options[options.length - 1] });
+		await pickOption(quality, options[options.length - 1]);
 	}
 	await expect(page.getByTestId('video-player')).toHaveAttribute('data-frame', '12');
 	await expectGrey(page, 12);

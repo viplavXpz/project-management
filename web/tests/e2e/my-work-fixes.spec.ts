@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
+import { pickOption } from './controls';
 
 // Plan 5 S5: client fixes in My work. The fixture gives Meera one fix: comment #4 on the
 // "Hero review" milestone, logged by the studio and recorded on a call yesterday.
@@ -109,7 +110,7 @@ test('upload_sheet_ticks_only_what_is_done_and_the_button_names_its_result', asy
 	await expect(sheet.getByTestId('add-files-start')).toHaveText('Add Draft 2, 1 of 1 fixed');
 	// One file and one item: it replaces it, and the item name is never the file's.
 	await expect(sheet).toContainText('Make the cap darker');
-	await sheet.getByTestId('file-target').selectOption('__new__');
+	await pickOption(sheet.getByTestId('file-target'), 'A new item');
 	await expect(sheet.getByTestId('item-name-input')).toHaveValue(/^Item \d+$/);
 	await expect(sheet).not.toContainText('cap_by_meera_v2 as the name');
 	const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
@@ -166,7 +167,7 @@ test('upload_runs_in_the_background_makes_the_draft_and_ticks_the_fix', async ({
 	await group.getByTestId('add-files-input').setInputFiles(file);
 	const sheet = page.getByTestId('add-files-sheet');
 	await expect(sheet.getByTestId('add-files-start')).toHaveText('Add Draft 2, 1 of 1 fixed');
-	await sheet.getByTestId('file-target').selectOption('__new__');
+	await pickOption(sheet.getByTestId('file-target'), 'A new item');
 	await sheet.getByTestId('add-files-start').click();
 	// The sheet is gone at once; the card carries the progress and the file's own row.
 	await expect(page.getByTestId('add-files-sheet')).toHaveCount(0);

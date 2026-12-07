@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { PROD_API } from './stack';
+import { pickOption } from './controls';
 
 // Task 15 (D22): the production build's Content-Security-Policy lets media come from exactly the
 // configured storage origin, WebAssembly compile and blob: workers start, and nothing else.
@@ -289,7 +290,7 @@ test('prod_build_media_has_no_csp_violations', async ({ page }) => {
 	await add.getByTestId('add-files-input').setInputFiles({ name: 'csp-20mib.mp4', mimeType: 'video/mp4', buffer });
 	const sheet = page.getByTestId('add-files-sheet');
 	await expect(sheet.getByTestId('add-files-start')).not.toHaveAttribute('aria-disabled', 'true', { timeout: 15_000 });
-	await sheet.getByTestId('file-target').selectOption({ label: 'A new item' });
+	await pickOption(sheet.getByTestId('file-target'), 'A new item');
 	await sheet.getByTestId('item-name-input').fill('Upload check');
 	await sheet.getByTestId('add-files-start').click();
 	await expect(add.getByTestId('upload-row').first()).toHaveAttribute('data-state', /processing|ready/, {
