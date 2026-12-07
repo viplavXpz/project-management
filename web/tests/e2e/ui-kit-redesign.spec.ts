@@ -104,7 +104,7 @@ for (const [name, size] of [
 			await axe(page, 'open panel');
 			if (phone) {
 				await expect(page.getByRole('dialog', { name: 'Hero film' })).toBeVisible();
-				expect((await panel.boundingBox())!.width).toBe(390);
+				expect((await panel.boundingBox())!.width).toBe(await page.evaluate(() => document.documentElement.clientWidth));
 			} else {
 				// Not modal: the list moved over, and another row swaps the content.
 				await expect(page.getByRole('complementary', { name: 'Hero film' })).toBeVisible();

@@ -58,7 +58,8 @@ test('when nothing is wrong the page says All fine and shows no row @ci', async 
 	await report(request, FINE);
 	await signInAs(page, seed.admin_email);
 	await open(page);
-	await expect(page.getByRole('heading', { name: 'All fine', level: 1 })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'System health', level: 1 })).toBeVisible();
+	await expect(page.getByTestId('health-verdict')).toContainText('All fine');
 	await expect(page.getByTestId('problem-row')).toHaveCount(0);
 	// No mark on the initials, and the menu says just Admin.
 	await expect(page.getByTestId('account-mark')).toHaveCount(0);
@@ -160,7 +161,8 @@ test('paused email is a row with a button, and resuming asks first', async ({ pa
 	await row.getByRole('button', { name: /Resume email/ }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Resume email' }).click();
 	await expect(page.getByTestId('problem-row').filter({ hasText: 'Notification email is paused' })).toHaveCount(0);
-	await expect(page.getByRole('heading', { name: 'All fine', level: 1 })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'System health', level: 1 })).toBeVisible();
+	await expect(page.getByTestId('health-verdict')).toContainText('All fine');
 	await page.getByRole('button', { name: 'Details' }).click();
 	// The page keeps showing the people list to an Admin (users.manage).
 	await expect(page.getByTestId('people-none')).toBeVisible();

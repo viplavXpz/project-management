@@ -403,21 +403,17 @@
 					onclick={() => (mode = mode === 'wireframe' ? 'shaded' : 'wireframe')}>Wireframe</button
 				>
 				<div class="inline lighting">
-					{#if fullscreen}
-						<!-- A list in the page's body is hidden while the stage is fullscreen: the browser's own list shows. -->
-						<select class="input" aria-label="Lighting" bind:value={lighting} disabled={phase !== 'ready'} data-testid="lighting-select">
-							{#each LIGHTINGS as l (l)}<option value={l}>{LIGHTING_LABEL[l]}</option>{/each}
-						</select>
-					{:else}
-						<Select
-							id="lighting-select"
-							label="Lighting"
-							value={lighting}
-							onValueChange={(v) => (lighting = v as LookSetting['lighting'])}
-							disabled={phase !== 'ready'}
-							options={LIGHTINGS.map((l) => ({ value: l, label: LIGHTING_LABEL[l] }))}
-						/>
-					{/if}
+					<!-- In fullscreen the list opens in place: anything outside the stage is not shown then. -->
+					<Select
+						id="lighting-select"
+						label="Lighting"
+						testid="lighting-select"
+						inline={fullscreen}
+						value={lighting}
+						onValueChange={(v) => (lighting = v as LookSetting['lighting'])}
+						disabled={phase !== 'ready'}
+						options={LIGHTINGS.map((l) => ({ value: l, label: LIGHTING_LABEL[l] }))}
+					/>
 				</div>
 				<label class="inline">
 					<span>Exposure</span>

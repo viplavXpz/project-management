@@ -538,6 +538,8 @@ test('versions_axe_clean', async ({ page, browser }) => {
 	await page.request.post(`${projectApi()}/versions/${v.id}/share`);
 	const draft = await newVersion(page.request);
 	const scan = async (p: Page, path: string) => {
+		// Buttons fade their colour when they change; scan with motion reduced so none is caught mid-fade.
+		await p.emulateMedia({ reducedMotion: 'reduce' });
 		await open(p, path);
 		const result = await new AxeBuilder({ page: p })
 			.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])

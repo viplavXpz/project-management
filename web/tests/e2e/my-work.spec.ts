@@ -159,7 +159,8 @@ test('keyboard_status_dropdown_saves_only_on_activation', async ({ page }) => {
 	await expect(status(card)).toHaveAccessibleName(/, Not started$/);
 	expect(puts).toEqual([]);
 	await page.keyboard.press('Enter');
-	await page.getByRole('option', { name: 'In progress', exact: true }).focus();
+	await expect(page.getByRole('option', { name: 'In progress', exact: true })).toBeVisible();
+	await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('Enter');
 	await expect(status(card)).toHaveAccessibleName(/, In progress$/);
 	await expect(page.getByText('Status updated')).toBeVisible();

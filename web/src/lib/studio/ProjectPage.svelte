@@ -606,11 +606,16 @@
 			</Field>
 			<Field label="Kind" width="full" hint={add.kind === 'internal' ? 'Clients see this name and its status' : undefined}>
 				{#snippet children(a)}
-					<select class="input" bind:value={add.kind} {...a.input}>
-						<option value="review">Review</option>
-						<option value="internal">Internal</option>
-						{#if !hasDelivery}<option value="delivery">Final delivery</option>{/if}
-					</select>
+					<Select
+						bind:value={add.kind}
+						options={[
+							{ value: 'review', label: 'Review' },
+							{ value: 'internal', label: 'Internal' },
+							...(hasDelivery ? [] : [{ value: 'delivery', label: 'Final delivery' }])
+						]}
+						onValueChange={() => (addMessage = '')}
+						{...a.kit}
+					/>
 				{/snippet}
 			</Field>
 			<Field label="Starts" width="date" error={addTried && !add.start ? 'Choose the first day.' : ''}>

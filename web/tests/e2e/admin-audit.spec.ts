@@ -117,8 +117,9 @@ test('alert_link_opens_prefiltered', async ({ page }) => {
 	await expect(page.getByLabel('Recorded for the client')).toBeChecked();
 	await expect(page.getByRole('button', { name: 'Plans' })).toHaveAttribute('aria-pressed', 'true');
 	await expect(page.getByRole('button', { name: 'Review', exact: true })).toHaveAttribute('aria-pressed', 'false');
-	await expect(page.getByLabel('Project')).toHaveValue(seed.project_visible);
-	await expect(page.getByLabel('Source')).toHaveValue('schedule');
+	// The filters are the app's dropdowns: they show the chosen option's words.
+	await expect(page.getByLabel('Project')).toContainText('Alpha');
+	await expect(page.getByLabel('Source')).toContainText('Schedule screen');
 });
 
 // Plain words: the project is its name, never its code.

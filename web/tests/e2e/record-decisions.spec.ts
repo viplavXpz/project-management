@@ -289,14 +289,15 @@ test('client_said_validates_like_the_server', async ({ page }) => {
 	await expect(dialog).toContainText('Choose how they told you.');
 	await dialog.getByRole('radio', { name: 'Call' }).check();
 	await dialog.getByRole('button', { name: 'Change when they told you' }).click();
-	await pickDate(dialog.getByLabel('When?'), localDay(1));
+	// A later day than today cannot be chosen at all.
+	await dialog.getByLabel('When?').click();
+	await expect(page.locator(`.ui-cal__day[data-value="${localDay(1)}"]`)).toHaveAttribute('data-disabled', /.*/);
+	await page.keyboard.press('Escape');
 	await dialog.getByLabel('Note for the record').fill('   ');
 	await record.click();
 
 	await expect(dialog).toBeVisible();
-	await expect(dialog).toContainText("The day they told you can't be later than today.");
 	await expect(dialog).toContainText('Add a short note saying how and when they told you.');
-	await expect(dialog.getByLabel('When?')).toHaveAttribute('aria-describedby', /day-err/);
 	await expect(dialog.getByLabel('Note for the record')).toHaveAttribute('aria-describedby', /note-err/);
 	expect(sent, 'nothing is sent until the fields pass').toEqual([]);
 

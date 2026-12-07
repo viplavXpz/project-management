@@ -285,5 +285,5 @@ test('home_skip_link_jumps_past_needs_you', async ({ page }) => {
 	await skip.focus();
 	await expect(skip).toBeVisible();
 	await page.keyboard.press('Enter');
-	await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeFocused();
+	await expect(page.getByRole('heading', { name: /^Projects/ })).toBeFocused();
 });

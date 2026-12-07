@@ -107,7 +107,9 @@ test('settings_wording_and_limit_zero_help', async ({ page }) => {
 	await open(page, `/projects/${f.project_id}`);
 	await chooseFrom(page.locator('header'), 'Review fixture', 'Project details');
 	await expect(page.getByLabel('Who can send feedback')).toContainText('Anyone at the client (default)');
-	await expect(page.getByLabel('Who can send feedback')).toContainText('Only client leads');
+	await page.getByLabel('Who can send feedback').click();
+	await expect(page.getByRole('option', { name: 'Only client leads' })).toBeVisible();
+	await page.keyboard.press('Escape');
 	await expect(panelOf(page)).toContainText('Every feedback round needs your OK');
 	await open(page, '/projects/new');
 	await page.getByRole('button', { name: /^Change template/ }).click();

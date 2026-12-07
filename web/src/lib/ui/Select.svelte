@@ -32,6 +32,8 @@
 		required = false,
 		invalid = false,
 		describedBy,
+		inline = false,
+		testid,
 		onValueChange
 	}: {
 		/** The chosen option's value; '' when nothing is chosen. Bind it. */
@@ -51,6 +53,11 @@
 		invalid?: boolean;
 		/** Id(s) of the hint or error text that describes the field. */
 		describedBy?: string;
+		/** Open the list in place instead of at the end of the page: for a control inside an
+		 *  element in fullscreen, where anything outside that element is not shown. */
+		inline?: boolean;
+		/** `data-testid` of the button. */
+		testid?: string;
 		onValueChange?: (value: string) => void;
 	} = $props();
 
@@ -58,11 +65,11 @@
 </script>
 
 <Select.Root type="single" bind:value {name} {disabled} {required} items={options} {onValueChange}>
-	<Select.Trigger {id} class="ui-field" aria-label={label} aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy} aria-required={required ? 'true' : undefined} title={selected?.label}>
+	<Select.Trigger {id} class="ui-field" aria-label={label} aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy} aria-required={required ? 'true' : undefined} title={selected?.label} data-testid={testid}>
 		<span class="ui-value" class:ui-placeholder={!selected}>{selected ? selected.label : placeholder}</span>
 		<span class="ui-chevron"><Icon path={CHEVRON_DOWN} /></span>
 	</Select.Trigger>
-	<Select.Portal>
+	<Select.Portal disabled={inline}>
 		<Select.Content class="ui-panel ui-list" sideOffset={4} collisionPadding={8}>
 			<Select.Viewport>
 				{#each options as option (option.value)}

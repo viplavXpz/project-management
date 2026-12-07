@@ -35,7 +35,7 @@ async function axe(page: Page, ...without: string[]) {
 
 /** Nothing scrolls but the comments: the page itself never does. */
 async function fits(page: Page) {
-	expect(await page.evaluate(() => [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight])).toEqual([0, 0]);
+	expect(await page.evaluate(() => [document.documentElement.scrollWidth - document.documentElement.clientWidth, document.documentElement.scrollHeight - document.documentElement.clientHeight])).toEqual([0, 0]);
 }
 
 test('three_comments_and_send_on_a_laptop', async ({ page, request }) => {

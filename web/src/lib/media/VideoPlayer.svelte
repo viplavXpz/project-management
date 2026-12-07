@@ -511,23 +511,16 @@
 				{#if options.length > 1}
 					<div class="quality">
 						<span aria-hidden="true">Quality</span>
-						{#if fullscreen}
-							<!-- A list in the page's body is hidden while the stage is fullscreen: the browser's own list shows. -->
-							<select class="input" aria-label="Quality" value={rendition} onchange={(e) => chooseQuality(e.currentTarget.value)}>
-								{#each options as o (o.rendition)}
-									<option value={o.rendition}>{qualityLabel(o.rendition)}</option>
-								{/each}
-							</select>
-						{:else}
-							<div class="quality-select">
-								<Select
-									label="Quality"
-									value={rendition ?? ''}
-									options={options.map((o) => ({ value: o.rendition, label: qualityLabel(o.rendition) }))}
-									onValueChange={chooseQuality}
-								/>
-							</div>
-						{/if}
+						<!-- In fullscreen the list opens in place: anything outside the stage is not shown then. -->
+						<div class="quality-select">
+							<Select
+								label="Quality"
+								inline={fullscreen}
+								value={rendition ?? ''}
+								options={options.map((o) => ({ value: o.rendition, label: qualityLabel(o.rendition) }))}
+								onValueChange={chooseQuality}
+							/>
+						</div>
 					</div>
 				{/if}
 				{#if ontogglefullscreen}
@@ -684,11 +677,6 @@
 	}
 	.quality-select {
 		width: 6.5rem;
-	}
-	.quality .input {
-		width: auto;
-		min-height: 44px;
-		padding: 0 var(--space-3);
 	}
 	.keys {
 		margin-top: var(--space-2);
