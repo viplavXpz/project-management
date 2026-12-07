@@ -35,6 +35,8 @@
 	--warning: #e3b461;
 	--danger: #f2888a;
 	--client: #a3b5f7;
+	/* The "your move" dot of a list row (ListRow tone orange). A dot only, never a fill or a button. */
+	--tone-orange: #e26f26;
 
 	--radius-s: 6px;
 	--radius-input: 8px;
@@ -255,26 +257,24 @@ textarea {
 	color: var(--on-accent);
 }
 
-/* Inactive, but still readable. `aria-disabled` is used while a save runs: it keeps focus. */
+/* Inactive, but still readable: the button keeps its own look (orange stays orange, outlined stays
+   outlined) at half strength. No grey fill. `aria-disabled` is used while a save runs: it keeps focus. */
+.btn:disabled,
+.btn[aria-disabled='true'] {
+	opacity: 0.5;
+}
 .btn:disabled {
 	cursor: not-allowed;
 }
 .btn[aria-disabled='true'] {
 	cursor: progress;
 }
-.btn[aria-disabled='true'],
-.btn[aria-disabled='true']:hover,
-.btn:disabled {
-	background: var(--surface-3);
-	color: var(--text-2);
-	border-color: var(--border);
-}
-.btn.text[aria-disabled='true'],
-.btn.text:disabled,
-.btn.icon[aria-disabled='true'],
-.btn.icon:disabled {
-	background: transparent;
-	border-color: transparent;
+/* The small button: row actions, calendar shortcuts, viewer bars. */
+.btn.small {
+	min-height: 32px;
+	padding: 0 var(--space-3);
+	font: var(--t-label);
+	font-weight: 600;
 }
 
 /* ---- Fields ---------------------------------------------------------------------------------
@@ -302,6 +302,19 @@ textarea.input {
 .input::placeholder {
 	color: var(--text-2);
 	opacity: 1;
+}
+
+/* A time field looks like every other field (the browser draws its own box and clock otherwise). */
+input[type='time'].input {
+	appearance: none;
+	-webkit-appearance: none;
+	min-width: 0;
+	font: inherit;
+	font-variant-numeric: tabular-nums;
+	color-scheme: dark;
+}
+input[type='time'].input::-webkit-datetime-edit {
+	padding: 0;
 }
 
 input[type='checkbox'],

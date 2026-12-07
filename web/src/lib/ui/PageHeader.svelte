@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
-	 * PageHeader: the one head of every page. One `h1` (the focus target after a navigation or a
-	 * save), the status and a short meta line beside it, the rare actions in "...". Sub-pages show
-	 * their parent as a small link above the title. No breadcrumbs, no back arrows.
+	 * PageHeader: the one head of every page. A breadcrumb line (`parent`, small, when the page is
+	 * inside something), one `h1` (the focus target after a navigation or a save) with its status
+	 * beside it, one meta line on its own row under the title, and the page's buttons and the rare
+	 * actions in "..." at the right. No back arrows.
 	 *
 	 * ```svelte
 	 * <PageHeader title="Alpha" meta="Kestrel, delivery Tue 22 Dec" menu={[{ label: 'Archive', onselect: archive }]}>
@@ -33,8 +34,10 @@
 	{#if parent}<a class="parent" href={parent.href}>{parent.label}</a>{/if}
 	<div class="line">
 		<div class="text">
-			<h1 tabindex="-1">{title}</h1>
-			{#if status}<div class="status">{@render status()}</div>{/if}
+			<div class="title">
+				<h1 tabindex="-1">{title}</h1>
+				{#if status}<div class="status">{@render status()}</div>{/if}
+			</div>
 			{#if typeof meta === 'string'}<p class="meta">{meta}</p>{:else if meta}<div class="meta">{@render meta()}</div>{/if}
 		</div>
 		{#if side || menu?.length}
@@ -51,7 +54,8 @@
 		margin: 0 0 var(--space-5);
 	}
 	.parent {
-		display: inline-flex;
+		display: flex;
+		width: fit-content;
 		align-items: center;
 		min-height: var(--hit);
 		font: var(--t-label);
@@ -69,6 +73,8 @@
 	.text {
 		flex: 1;
 		min-width: 0;
+	}
+	.title {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -82,6 +88,7 @@
 	h1:focus:not(:focus-visible) {
 		outline: none;
 	}
+	/* Always its own line under the title, never beside it. */
 	.meta {
 		margin: 0;
 		color: var(--text-2);
@@ -105,9 +112,6 @@
 			flex: 0 1 auto;
 			max-width: 100%;
 			flex-wrap: wrap;
-		}
-		.meta {
-			flex-basis: 100%;
 		}
 	}
 </style>

@@ -1,13 +1,16 @@
 <script lang="ts">
 	/**
-	 * List: a group of `ListRow`s under a small heading with a count. No box round it, a hairline
-	 * between rows. The container owns the space after it.
+	 * List: a box (surface, hairline edge, rounded) holding a header row (the name, the count as a grey
+	 * pill, an optional `note` and `side` at the right) and `ListRow`s separated by hairlines. `empty`
+	 * shows inside the box. The container owns the space after it.
 	 *
 	 * ```svelte
 	 * <List label="Needs you" count={rows.length}>
 	 *   {#each rows as r (r.id)}<ListRow name={r.name} href={r.href} />{/each}
 	 * </List>
 	 * ```
+	 *
+	 * `<List label="Waiting on clients" count={n} note="oldest first">`.
 	 *
 	 * `empty` (a snippet with an `EmptyState`) shows when `count` is 0. `bind:folded` makes the
 	 * heading a button that folds the rows away ("Finished").
@@ -16,10 +19,12 @@
 	import Icon from './Icon.svelte';
 	import { CHEVRON_DOWN, CHEVRON_RIGHT } from './icons';
 
-	let { label, count, hideLabel = false, level = 2, foldable = false, folded = $bindable(false), empty, side, children, testid }: {
+	let { label, count, note, hideLabel = false, level = 2, foldable = false, folded = $bindable(false), empty, side, children, testid }: {
 		/** The group's name; also the list's name for a screen reader. */
 		label: string;
 		count?: number;
+		/** A few words at the right of the heading ("oldest first"). */
+		note?: string;
 		/** Keep the heading for screen readers only (the page's title already says it). */
 		hideLabel?: boolean;
 		level?: 2 | 3;
@@ -47,6 +52,8 @@
 				{label}{#if count !== undefined}{' '}<span class="num">{count}</span>{/if}
 			{/if}
 		</svelte:element>
+		{#if note}<span class="note">{note}</span>{/if}
+		<span class="gap"></span>
 		{@render side?.()}
 	</div>
 	{#if count === 0 && empty}
@@ -63,24 +70,53 @@
 <style>
 	.group {
 		margin: 0 0 var(--space-6);
+		background: var(--surface-1);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		overflow: clip;
 	}
 	.head {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
 		gap: var(--space-3);
-		min-height: var(--space-6);
+		min-height: var(--hit);
+		padding: 0 var(--space-4);
 		border-bottom: 1px solid var(--border);
 	}
+	/* Nothing under the header (folded): no line. */
+	.head:last-child {
+		border-bottom: 0;
+	}
+	.gap {
+		flex: 1;
+	}
 	.label {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
 		margin: 0;
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.num {
+		display: inline-flex;
+		align-items: center;
+		min-height: 20px;
+		padding: 0 var(--space-2);
+		border-radius: var(--radius-round);
+		background: var(--surface-3);
+		color: var(--text-2);
+		font: var(--t-tiny);
+	}
+	.note {
 		font: var(--t-label);
+		font-weight: 400;
 		color: var(--text-2);
 	}
 	button {
 		display: inline-flex;
 		align-items: center;
-		gap: var(--space-1);
+		gap: var(--space-2);
 		min-height: var(--hit);
 		padding: 0 var(--space-2) 0 0;
 		border: 0;
@@ -96,5 +132,9 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
+	}
+	/* The last row needs no line: the box has its own edge. */
+	ul > :global(li:last-child) {
+		border-bottom: 0;
 	}
 </style>

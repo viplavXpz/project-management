@@ -7,6 +7,11 @@
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import List from '$lib/ui/List.svelte';
+	import ListRow from '$lib/ui/ListRow.svelte';
+	import Status from '$lib/ui/Status.svelte';
+	import type { StatusKind } from '$lib/ui/icons';
 	import Menu from '$lib/ui/Menu.svelte';
 	import Popover from '$lib/ui/Popover.svelte';
 	import Select from '$lib/ui/Select.svelte';
@@ -25,6 +30,16 @@
 		{ value: 'ben', label: 'Ben Mathew', hint: 'ben@xplorazzi.com' },
 		{ value: 'chitra', label: 'Chitra Nair', hint: 'chitra@xperie.nz' }
 	];
+
+	const LONG = 'Concept boards for the Lumen launch film, second pass';
+	const longOptions = [
+		{ value: 'long', label: LONG },
+		{ value: 'short', label: 'Final delivery' }
+	];
+	const statusKinds: StatusKind[] = ['not_started', 'in_progress', 'with_client', 'done', 'at_risk', 'late', 'neutral'];
+	let longValue = $state('long');
+	let longDay = $state('2026-12-23');
+	let boxStatus = $state<StatusKind>('in_progress');
 
 	let role = $state('');
 	let person = $state('');
@@ -151,6 +166,41 @@
 		<DateRangePicker bind:value={window} label="Delivery window" clearable />
 		<p>Chosen: <span data-testid="range-value">{window.start || 'none'} to {window.end || 'none'}</span></p>
 	</section>
+
+	<section aria-labelledby="k-long" data-testid="kit-long">
+		<h2 id="k-long">Long values</h2>
+		<p class="muted">A 60-character name in a 220 px box: it ends in "…", the arrow stays inside, the full text shows on hover.</p>
+		<div class="narrow">
+			<label class="field-label" for="kit-long-select">Milestone</label>
+			<Select id="kit-long-select" bind:value={longValue} options={longOptions} />
+			<p class="field-label">Delivery day</p>
+			<DatePicker bind:value={longDay} label="Delivery day" text={LONG} clearable min="2026-12-01" max="2026-12-31" />
+		</div>
+	</section>
+
+	<section aria-labelledby="k-pills" data-testid="kit-pills">
+		<h2 id="k-pills">Status pills</h2>
+		<p class="pills">
+			{#each statusKinds as k (k)}<Status kind={k} text={k === 'neutral' ? 'Built-in' : undefined} />{/each}
+			<Status kind={boxStatus} label="Status of Modelling" options={['not_started', 'in_progress', 'done']} onchange={(k) => (boxStatus = k)} />
+		</p>
+	</section>
+
+	<section aria-labelledby="k-lists" data-testid="kit-lists">
+		<h2 id="k-lists">Lists</h2>
+		<List label="Needs you" count={4} note="oldest first">
+			<ListRow name="Meera is double-booked" tone="red" detail="28 Nov to 7 Dec, Lumen film and Orbit spot" href="#fix" />
+			<ListRow name="Send the plan" tone="orange" detail="Alpha" href="#plan" action={{ label: 'Send', onclick: () => (last = 'send') }} menu={[{ label: 'Copy message', onselect: () => (last = 'copy') }]} />
+			<ListRow name="Lumen Studios" tone="blue" detail="new date for Final delivery, day 1 of 3" href="#date" />
+			<ListRow name="Atlas reel" tone="green" detail="on track" href="#atlas">
+				{#snippet status()}<Status kind="done" />{/snippet}
+			</ListRow>
+			<ListRow name="Plain row without a dot" detail="no tone" href="#plain" />
+		</List>
+		<List label="Finished" count={0}>
+			{#snippet empty()}<EmptyState line="Nothing finished yet." />{/snippet}
+		</List>
+	</section>
 </div>
 <div class="redesign"><Redesign /></div>
 
@@ -179,6 +229,18 @@
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-6);
+	}
+	.narrow {
+		width: 220px;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-2);
+	}
+	.pills {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-3);
+		align-items: center;
 	}
 	.label-gap {
 		margin: var(--space-3) 0 0;

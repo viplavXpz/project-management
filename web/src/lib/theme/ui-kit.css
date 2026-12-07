@@ -203,6 +203,27 @@
 .ui-placeholder {
 	color: var(--text-2);
 }
+/* A value that is too long ends in "…"; the arrow or icon beside it never moves. The full text is
+   in the `title` of the button. */
+.ui-value {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ui-item__text {
+	flex: 1;
+	min-width: 0;
+}
+.ui-item__text > .ui-value {
+	display: block;
+}
+.ui-item__hint {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 .ui-chevron {
 	flex: none;
 	color: var(--text-2);
@@ -398,14 +419,14 @@ input.ui-field {
 }
 .ui-cal__foot {
 	display: flex;
-	justify-content: space-between;
+	flex-wrap: wrap;
+	justify-content: flex-start;
 	gap: var(--space-2);
 	margin-top: var(--space-2);
 }
 
-/* ---- Editable text at rest (InlineEdit pickers, Status) ------------------------------------- */
-.ui-inline,
-.ui-status {
+/* ---- Editable text at rest (InlineEdit pickers) ---------------------------------------------- */
+.ui-inline {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
@@ -420,43 +441,79 @@ input.ui-field {
 	text-align: start;
 	cursor: pointer;
 }
-.ui-inline > span,
-.ui-status > span {
+.ui-inline > span {
 	border-bottom: 1px dotted transparent;
 }
 .ui-inline:hover > span,
 .ui-inline:focus-visible > span,
-.ui-inline[data-state='open'] > span,
-.ui-status:hover > span,
-.ui-status:focus-visible > span {
+.ui-inline[data-state='open'] > span {
 	border-bottom-color: currentColor;
 }
 .ui-inline.none {
 	color: var(--text-2);
 }
-.ui-status {
+
+/* ---- Status pill (Status.svelte): the kind's colour at 14% behind its own text colour --------- */
+.ui-pill {
+	--tone: var(--text-2);
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	max-width: 100%;
+	height: 22px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: var(--radius-round);
+	background: color-mix(in srgb, var(--tone) 14%, transparent);
+	color: var(--tone);
 	font: var(--t-label);
-	color: var(--text-2);
+	white-space: nowrap;
+}
+.ui-pill > svg {
+	flex: none;
+}
+.ui-pill.red {
+	--tone: var(--danger);
+}
+.ui-pill.amber {
+	--tone: var(--warning);
+}
+.ui-pill.blue {
+	--tone: var(--client);
+}
+.ui-pill.green {
+	--tone: var(--success);
+}
+/* The same pill as a button: the box is 44 px tall (a touch target), the pill 22 px inside it. */
+button.ui-pill {
+	box-sizing: border-box;
+	height: var(--hit);
+	border-block: 11px solid transparent;
+	background-clip: padding-box;
+	cursor: pointer;
+}
+button.ui-pill:hover {
+	background-color: color-mix(in srgb, var(--tone) 24%, transparent);
+}
+button.ui-pill:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
 }
 .ui-status-option {
 	display: inline-flex;
 	align-items: center;
 	gap: var(--space-2);
 }
-.ui-status.with_client,
-.ui-status-option.with_client > svg {
+.ui-status-option.blue > svg {
 	color: var(--client);
 }
-.ui-status.done,
-.ui-status-option.done > svg {
+.ui-status-option.green > svg {
 	color: var(--success);
 }
-.ui-status.at_risk,
-.ui-status-option.at_risk > svg {
+.ui-status-option.amber > svg {
 	color: var(--warning);
 }
-.ui-status.late,
-.ui-status-option.late > svg {
+.ui-status-option.red > svg {
 	color: var(--danger);
 }
 
@@ -524,4 +581,24 @@ input.ui-field {
 	.ui-side__foot > .btn {
 		flex: 1;
 	}
+}
+
+/* ---- Forms ---------------------------------------------------------------------------------
+   `.ui-form`: one column of full-width fields, the form's main button at its end at normal size. */
+.ui-form {
+	display: grid;
+	gap: var(--space-4);
+	max-width: 32rem;
+}
+.ui-form :is(.input, .ui-field, .ui-combo, select, textarea, input:not([type='checkbox'], [type='radio'], [type='hidden'])) {
+	width: 100%;
+}
+.ui-form > :is(.btn, button[type='submit']):last-child,
+.ui-form > .actions {
+	justify-self: end;
+}
+.ui-form > .actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-3);
 }

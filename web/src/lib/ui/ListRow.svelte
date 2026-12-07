@@ -11,6 +11,10 @@
 	 * </ListRow>
 	 * ```
 	 *
+	 * `tone` puts a coloured dot before the name (red fix, orange your move, blue waiting on the client,
+	 * green on track; none when unset). The name is plain bold text, never underlined; the row lightens
+	 * on hover. `action` is always a quiet small button, never orange.
+	 *
 	 * Columns: name, `detail`, `date`, `status`, `action`, menu; a column exists when its prop is
 	 * given. Give every row of one list the same props ('' or [] keeps an empty cell), so they line
 	 * up.
@@ -20,12 +24,14 @@
 	import OverflowMenu from './OverflowMenu.svelte';
 	import type { Action, MenuEntry } from './types';
 
-	let { name, href, onopen, detail, date, status, action, menu, lead, selected = false, dense = false, id, testid }: {
+	let { name, href, onopen, tone, detail, date, status, action, menu, lead, selected = false, dense = false, id, testid }: {
 		name: string;
 		/** Where the name leads. */
 		href?: string;
 		/** Or what pressing it does (opens the side panel). */
 		onopen?: () => void;
+		/** A dot before the name for the kind of item. */
+		tone?: 'red' | 'orange' | 'blue' | 'green';
 		/** A sentence, or a snippet with an InlineEdit. */
 		detail?: string | Snippet;
 		date?: string | Snippet;
@@ -63,6 +69,7 @@
 <li class="row" class:selected class:dense class:opens={href || onopen} class:has-menu={menu} class:has-lead={lead} {id} data-testid={testid} style:--columns={columns}>
 	{#if lead}<div class="lead">{@render lead()}</div>{/if}
 	<div class="name">
+		{#if tone}<span class="dot {tone}" aria-hidden="true"></span>{/if}
 		{#if href}<a {href} aria-current={selected ? 'true' : undefined}>{name}</a>
 		{:else if onopen}<button type="button" aria-expanded={selected} onclick={onopen}>{name}</button>
 		{:else}<span>{name}</span>{/if}
@@ -70,7 +77,7 @@
 	{#if detail !== undefined}<div class="detail">{#if typeof detail === 'string'}{detail}{:else}{@render detail()}{/if}</div>{/if}
 	{#if date !== undefined}<div class="date num">{#if typeof date === 'string'}{date}{:else}{@render date()}{/if}</div>{/if}
 	{#if status}<div class="status">{@render status()}</div>{/if}
-	{#if action !== undefined}<div class="action">{#if action}<ActionButton {action} look="quiet" />{/if}</div>{/if}
+	{#if action !== undefined}<div class="action">{#if action}<ActionButton {action} look="quiet" class="small" />{/if}</div>{/if}
 	{#if menu}<div class="menu">{#if menu.length}<OverflowMenu label="More for {name}" items={menu} />{/if}</div>{/if}
 </li>
 
@@ -82,17 +89,17 @@
 		gap: 0 var(--space-4);
 		align-items: center;
 		min-height: var(--row);
-		padding: var(--space-1) 0;
+		padding: var(--space-3) var(--space-4);
 		border-bottom: 1px solid var(--border);
 		scroll-margin-top: calc(var(--top) + var(--space-4));
 		transition: background-color var(--fast);
 	}
 	.dense {
 		min-height: var(--row-dense);
-		padding: 0;
+		padding-block: var(--space-1);
 	}
 	.opens:hover {
-		background: var(--surface-1);
+		background: var(--surface-2);
 	}
 	/* Selected has an edge too: surfaces vanish in forced colours. */
 	.selected,
@@ -106,21 +113,45 @@
 		border-left: 2px solid var(--text-strong);
 	}
 	.selected .name {
-		padding-left: var(--space-3);
+		padding-left: var(--space-1);
 	}
 	.row:target {
 		outline: 2px solid var(--focus);
 	}
 	.name {
+		display: flex;
+		align-items: baseline;
+		gap: var(--space-2);
 		min-width: 0;
 		hyphens: auto;
 		overflow-wrap: anywhere;
 		font: var(--t-strong);
 		color: var(--text-strong);
 	}
+	.dot {
+		flex: none;
+		align-self: center;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--text-2);
+	}
+	.dot.red {
+		background: var(--danger);
+	}
+	.dot.orange {
+		background: var(--tone-orange);
+	}
+	.dot.blue {
+		background: var(--client);
+	}
+	.dot.green {
+		background: var(--success);
+	}
 	.name a,
 	.name button {
 		display: inline;
+		min-width: 0;
 		padding: 0;
 		border: 0;
 		background: none;
@@ -182,7 +213,7 @@
 			grid-template-areas: 'name status' 'detail date' 'action action';
 			gap: 0 var(--space-3);
 			align-content: center;
-			padding: var(--space-2) 0;
+			padding: var(--space-3) var(--space-3);
 		}
 		.has-menu {
 			grid-template-columns: minmax(0, 1fr) fit-content(55%) var(--hit);

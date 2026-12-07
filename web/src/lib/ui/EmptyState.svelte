@@ -25,6 +25,7 @@
 		align-items: center;
 		gap: var(--space-2) var(--space-4);
 		min-height: var(--row);
+		padding: var(--space-3) var(--space-4);
 	}
 	p {
 		margin: 0;

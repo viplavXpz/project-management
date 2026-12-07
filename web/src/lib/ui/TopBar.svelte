@@ -60,7 +60,7 @@
 			{/if}
 		{/if}
 	{:else}
-		<a class="brand" href="/"><Brand size={26} /></a>
+		<a class="brand" href="/" aria-label="Xperienz"><Brand size={26} /></a>
 		{#if links.length}
 			<nav aria-label="Main">
 				{#each links as l (l.href)}
@@ -213,8 +213,13 @@
 		nav {
 			gap: var(--space-4);
 		}
-		.brand:has(+ nav) {
+		/* The menu bar needs the room: the logo mark stays, the name goes. */
+		.brand:has(+ nav) :global(.ui-brand > span) {
 			display: none;
+		}
+		.brand:has(+ nav) {
+			min-width: var(--hit);
+			justify-content: center;
 		}
 	}
 </style>

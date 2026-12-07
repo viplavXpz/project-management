@@ -24,6 +24,7 @@
 	import { formatDay, istToday } from '$lib/format';
 	import Icon from './Icon.svelte';
 	import { CALENDAR, CHEVRON_LEFT, CHEVRON_RIGHT } from './icons';
+	import { plusWeek } from './date-picker';
 
 	let {
 		value = $bindable(''),
@@ -91,6 +92,7 @@
 	const minDate = $derived(toDate(min));
 	const maxDate = $derived(toDate(max));
 	const todayAllowed = $derived((!min || today >= min) && (!max || today <= max));
+	const nextWeek = $derived(plusWeek(today, min, max));
 
 	function choose(day: string) {
 		value = day;
@@ -100,8 +102,8 @@
 </script>
 
 <Popover.Root bind:open>
-	<Popover.Trigger {id} {disabled} class={look === 'inline' ? 'ui-inline' : 'ui-field'} aria-label="{label}, {shown || (value ? formatDay(value) : placeholder || 'no date chosen')}" aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy}>
-		<span class:ui-placeholder={!value}>{shown || (value ? formatDay(value) : placeholder)}</span>
+	<Popover.Trigger {id} {disabled} class={look === 'inline' ? 'ui-inline' : 'ui-field'} aria-label="{label}, {shown || (value ? formatDay(value) : placeholder || 'no date chosen')}" aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy} title={look === 'field' ? shown || (value ? formatDay(value) : undefined) : undefined}>
+		<span class="ui-value" class:ui-placeholder={!value}>{shown || (value ? formatDay(value) : placeholder)}</span>
 		{#if look === 'field'}<span class="ui-chevron"><Icon path={CALENDAR} /></span>{/if}
 	</Popover.Trigger>
 	{#if name}<input type="hidden" {name} {value} />{/if}
@@ -154,9 +156,10 @@
 				{/snippet}
 			</Calendar.Root>
 			<div class="ui-cal__foot">
-				<button type="button" class="btn quiet" disabled={!todayAllowed} onclick={() => choose(today)}>Today</button>
+				<button type="button" class="btn quiet small" disabled={!todayAllowed} onclick={() => choose(today)}>Today</button>
+				<button type="button" class="btn quiet small" disabled={!nextWeek} onclick={() => nextWeek && choose(nextWeek)}>+1 week</button>
 				{#if clearable && value}
-					<button type="button" class="btn quiet" onclick={() => choose('')}>Clear</button>
+					<button type="button" class="btn quiet small" onclick={() => choose('')}>Clear</button>
 				{/if}
 			</div>
 		</Popover.Content>

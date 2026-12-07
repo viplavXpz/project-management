@@ -58,18 +58,18 @@
 </script>
 
 <Select.Root type="single" bind:value {name} {disabled} {required} items={options} {onValueChange}>
-	<Select.Trigger {id} class="ui-field" aria-label={label} aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy} aria-required={required ? 'true' : undefined}>
-		<span class:ui-placeholder={!selected}>{selected ? selected.label : placeholder}</span>
+	<Select.Trigger {id} class="ui-field" aria-label={label} aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy} aria-required={required ? 'true' : undefined} title={selected?.label}>
+		<span class="ui-value" class:ui-placeholder={!selected}>{selected ? selected.label : placeholder}</span>
 		<span class="ui-chevron"><Icon path={CHEVRON_DOWN} /></span>
 	</Select.Trigger>
 	<Select.Portal>
 		<Select.Content class="ui-panel ui-list" sideOffset={4} collisionPadding={8}>
 			<Select.Viewport>
 				{#each options as option (option.value)}
-					<Select.Item value={option.value} label={option.label} disabled={option.disabled} class="ui-item">
+					<Select.Item value={option.value} label={option.label} disabled={option.disabled} class="ui-item" title={option.label}>
 						{#snippet children({ selected: isSelected })}
-							<span>
-								{option.label}
+							<span class="ui-item__text">
+								<span class="ui-value">{option.label}</span>
 								{#if option.hint}<span class="ui-item__hint">{option.hint}</span>{/if}
 							</span>
 							{#if isSelected}<span class="ui-item__check"><Icon path={CHECK} size={18} /></span>{/if}
