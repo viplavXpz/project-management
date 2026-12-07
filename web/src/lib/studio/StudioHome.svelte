@@ -93,7 +93,7 @@
 							{#if r.stage === 'delivered'}
 								<Status kind="done" text="Delivered" />
 							{:else if flagged}
-								<Status kind={r.health} text={r.health === 'late' ? 'Late' : 'At risk'} />
+								<Status kind={r.health === 'late' ? 'late' : 'at_risk'} text={r.health === 'late' ? 'Late' : 'At risk'} />
 							{/if}
 						</span>
 					{/snippet}
