@@ -8,6 +8,7 @@
 	import { postJson } from '$lib/api/client';
 	import type { components } from '$lib/api/schema';
 	import { istToday } from '$lib/format';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -116,7 +117,7 @@
 </script>
 
 <Dialog bind:open title="Invite someone" size="sm">
-	<form onsubmit={submit} novalidate>
+	<form class="ui-form" onsubmit={submit} novalidate>
 		<Field label="Name">
 			{#snippet children(a)}<input class="input" type="text" bind:value={name} autocomplete="off" required {...a.input} />{/snippet}
 		</Field>
@@ -144,8 +145,8 @@
 			{/snippet}
 		</Field>
 		{#if freelancer}
-			<Field label="Access ends on" width="date" hint="Access stops at the end of that day, India time.">
-				{#snippet children(a)}<input class="input" type="date" min={today} bind:value={endsOn} required {...a.input} />{/snippet}
+			<Field label="Access ends on" hint="Access stops at the end of that day, India time.">
+				{#snippet children(a)}<DatePicker bind:value={endsOn} label="Access ends on" min={today} {...a.kit} />{/snippet}
 			</Field>
 		{/if}
 		<p class="note">Client people are invited from their project.</p>
@@ -158,9 +159,8 @@
 </Dialog>
 
 <style>
-	form {
-		display: grid;
-		gap: var(--space-3);
+	form :global(.fld + .fld) {
+		margin-top: 0;
 	}
 	.note {
 		margin: 0;

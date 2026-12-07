@@ -45,7 +45,7 @@
 	<p>{STATUS[bar.status]}{bar.datesPlaceholder ? ', dates not set yet (from the template)' : ''}</p>
 	{#if bar.doubleBooked}<p class="warn">Double-booked: overlaps other work of the same person.</p>{/if}
 	{#if bar.agreedDate}
-		<p><span aria-hidden="true">◆</span> Client date {formatRange(bar.agreedDate, bar.agreedDate)}: {agreedSentence(bar.agreedHow)}</p>
+		<p>Client date {formatRange(bar.agreedDate, bar.agreedDate)}: {agreedSentence(bar.agreedHow)}</p>
 	{/if}
 	{#if bar.pendingChange}<p>{pendingSentence(bar.pendingChange)}</p>{/if}
 	<p><a href="/projects/{bar.projectId}">Open the project</a></p>

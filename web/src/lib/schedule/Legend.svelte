@@ -1,5 +1,7 @@
 <script lang="ts">
 	/** What the marks on the timeline mean, in words, and the holidays in view (D9, D10). */
+	import Icon from '$lib/ui/Icon.svelte';
+	import { DIAMOND, HOURGLASS } from '$lib/ui/icons';
 	import { formatDay } from './dates';
 
 	let { holidays }: { holidays: { date: string; name: string }[] } = $props();
@@ -9,8 +11,8 @@
 	<span><span class="swatch bar" aria-hidden="true"></span> Work, one colour per project</span>
 	<span><span class="swatch done" aria-hidden="true"></span> Done</span>
 	<span><span class="swatch double" aria-hidden="true"></span> Double-booked</span>
-	<span><span aria-hidden="true">◆</span> Client date</span>
-	<span><span aria-hidden="true">⧗</span> Change waiting for the client</span>
+	<span><span class="glyph"><Icon path={DIAMOND} size={14} /></span> Client date</span>
+	<span><span class="glyph"><Icon path={HOURGLASS} size={14} /></span> Change waiting for the client</span>
 	<span><span class="swatch off" aria-hidden="true"></span> Non-working day</span>
 	<span class="muted">Dates are IST.</span>
 	<span class="hint muted">Use arrow keys to move between bars; Enter to change.</span>
@@ -29,6 +31,10 @@
 		margin: var(--space-3) 0;
 		font-size: 13px;
 		color: var(--text-2);
+	}
+	.glyph {
+		display: inline-flex;
+		vertical-align: middle;
 	}
 	.swatch {
 		display: inline-block;

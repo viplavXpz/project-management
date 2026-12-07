@@ -15,7 +15,8 @@
 	import { DragController, finePointer } from '$lib/schedule/drag.svelte';
 	import ClashPicker from '$lib/schedule/ClashPicker.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
-	import { CHEVRON_LEFT, CHEVRON_RIGHT, INFO } from '$lib/ui/icons';
+	import { CHEVRON_LEFT, CHEVRON_RIGHT, INFO, LIST } from '$lib/ui/icons';
+	import Select from '$lib/ui/Select.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import Legend from '$lib/schedule/Legend.svelte';
 	import ScheduleList from '$lib/schedule/ScheduleList.svelte';
@@ -243,12 +244,18 @@
 		<button type="button" class="btn quiet" onclick={() => timeline?.scrollToDay(dayNumber(schedule.today))}>Today</button>
 		<button type="button" class="btn quiet icon" aria-label="Later" onclick={() => go(1)}><Icon path={CHEVRON_RIGHT} /></button>
 	</div>
-	<label class="zoom timeline-only" class:hidden={listForced}>
-		<span>Zoom</span>
-		<select class="input" bind:value={zoom}>
-			{#each ZOOMS as z (z)}<option value={z}>{ZOOM_LABEL[z]}</option>{/each}
-		</select>
-	</label>
+	<div class="zoom timeline-only" class:hidden={listForced}>
+		<span aria-hidden="true">Zoom</span>
+		<div class="zoom-select">
+			<Select
+				id="zoom-select"
+				label="Zoom"
+				value={zoom}
+				onValueChange={(v) => (zoom = v as Zoom)}
+				options={ZOOMS.map((z) => ({ value: z, label: ZOOM_LABEL[z] }))}
+			/>
+		</div>
+	</div>
 	<label class="check">
 		<input type="checkbox" checked={hideFinished} onchange={(e) => setHideFinished(e.currentTarget.checked)} />
 		Hide finished
@@ -257,7 +264,7 @@
 		type="button"
 		class="btn quiet list-toggle"
 		aria-pressed={listForced}
-		onclick={() => (listForced = !listForced)}>List</button
+		onclick={() => (listForced = !listForced)}><Icon path={LIST} size={18} /> List</button
 	>
 	<button type="button" class="btn quiet icon" aria-label="Legend" aria-expanded={legendOpen} aria-controls="schedule-legend" onclick={() => (legendOpen = !legendOpen)} data-testid="legend-toggle"><Icon path={INFO} /></button>
 	{#if store.loading}<span class="muted small" role="status">Loading…</span>{/if}
@@ -274,16 +281,14 @@
 {#if clashes.length > 0}
 	<ul class="clashes" aria-label="Double-bookings" data-testid="clash-list">
 		{#each showAllClashes ? clashes : clashes.slice(0, 3) as c (c.key)}
-			<li>
-				<button type="button" class="clash" onclick={() => openClash(c)} data-testid="clash-row">
-					<span class="who">{c.person}</span>
-					<span class="what">{c.jobs.length} jobs, {formatRange(c.start, c.end)}</span>
-					<span class="fix">Fix</span>
-				</button>
+			<li class="clash" data-testid="clash-row">
+				<span class="who">{c.person}</span>
+				<span class="what">{c.jobs.length} jobs, {formatRange(c.start, c.end)}</span>
+				<button type="button" class="btn quiet small" onclick={() => openClash(c)}>Fix</button>
 			</li>
 		{/each}
 		{#if clashes.length > 3 && !showAllClashes}
-			<li><button type="button" class="btn text" onclick={() => (showAllClashes = true)}>{clashes.length - 3} more</button></li>
+			<li><button type="button" class="btn quiet small" onclick={() => (showAllClashes = true)}>{clashes.length - 3} more</button></li>
 		{/if}
 	</ul>
 {/if}
@@ -407,31 +412,15 @@
 		grid-template-columns: minmax(6rem, 10rem) minmax(0, 1fr) auto;
 		gap: var(--space-3);
 		align-items: center;
-		width: 100%;
 		min-height: var(--hit);
-		padding: 0 var(--space-2);
-		border: 0;
+		padding: var(--space-1) var(--space-2);
 		border-bottom: 1px solid var(--border);
-		background: transparent;
 		color: var(--text);
 		font: var(--t-body);
-		text-align: left;
-		cursor: pointer;
-	}
-	.clash:hover {
-		background: var(--surface-1);
-	}
-	.clash:focus-visible {
-		outline: 2px solid var(--focus);
-		outline-offset: -2px;
 	}
 	.clash .who {
 		color: var(--text-strong);
 		font-weight: 600;
-	}
-	.clash .fix {
-		color: var(--danger);
-		font: var(--t-label);
 	}
 	.zoom {
 		display: inline-flex;
@@ -440,15 +429,16 @@
 		flex: none;
 		white-space: nowrap;
 	}
-	.zoom :global(select) {
-		width: auto;
+	.zoom-select {
+		width: 9rem;
 	}
 	.check {
 		display: inline-flex;
 		align-items: center;
 		gap: var(--space-2);
 	}
-	.small {
+	p.small,
+	span.small {
 		font-size: 13px;
 	}
 	.error {

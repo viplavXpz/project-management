@@ -7,6 +7,8 @@
 	 * The visible text sits over the button, outside it: the button's name is the full sentence
 	 * and holds no text of its own to contradict it (WCAG 2.5.3, label in name).
 	 */
+	import Icon from '$lib/ui/Icon.svelte';
+	import { HOURGLASS } from '$lib/ui/icons';
 	import { projectColour } from './colour';
 	import type { BarModel } from './layout';
 
@@ -96,7 +98,7 @@
 		aria-hidden="true"
 		style="left:{left}px;width:{width}px;top:{top}px;--bar-text:{colour.text};{dy ? `transform:translateY(${dy}px);` : ''}"
 	>
-		<span class="inner" style:max-width={labelMax !== undefined ? `${labelMax}px` : undefined} style:display={labelMax !== undefined && labelMax < 28 ? 'none' : undefined}>{#if saving}<span class="tag">Saving…</span>{/if}{#if bar.done}<span class="tag">Done</span>{/if}{#if bar.pendingChange}<span class="tag">⧗</span>{/if}{text}</span>
+		<span class="inner" style:max-width={labelMax !== undefined ? `${labelMax}px` : undefined} style:display={labelMax !== undefined && labelMax < 28 ? 'none' : undefined}>{#if saving}<span class="tag">Saving…</span>{/if}{#if bar.done}<span class="tag">Done</span>{/if}{#if bar.pendingChange}<span class="tag"><Icon path={HOURGLASS} size={12} /></span>{/if}{text}</span>
 	</span>
 {/if}
 

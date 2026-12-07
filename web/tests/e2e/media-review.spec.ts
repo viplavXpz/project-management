@@ -174,8 +174,9 @@ test('quality_switch_keeps_frame', async ({ page }) => {
 	await expectFrame(page, 25);
 
 	const quality = page.getByLabel('Quality');
-	const before = await quality.inputValue();
-	const other = before === 'video_1080' ? '720p' : '1080p';
+	// The app's list shows the label ("1080p"), not the rendition's name.
+	const before = ((await quality.textContent()) ?? '').trim();
+	const other = before === '1080p' ? '720p' : '1080p';
 	const srcBefore = await page.evaluate(() => document.querySelector('video')!.currentSrc);
 	await pickOption(quality, other);
 	await expect.poll(() => page.evaluate(() => document.querySelector('video')!.currentSrc)).not.toBe(srcBefore);

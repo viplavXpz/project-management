@@ -102,7 +102,7 @@
 					{#if n.redacted}
 						<span class="muted">(removed)</span>
 					{:else if !previewing}
-						<button type="button" class="btn text" onclick={() => removeNote(n)} data-testid="remove-note"
+						<button type="button" class="btn quiet small" onclick={() => removeNote(n)} data-testid="remove-note"
 							>Remove this note…</button
 						>
 					{/if}

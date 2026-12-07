@@ -347,10 +347,6 @@
 {/if}
 
 {#if data.canInvite}
-	<p class="roles"><a href="/admin/roles">What each role can do</a></p>
-{/if}
-
-{#if data.canInvite}
 	<InviteDialog bind:open={inviting} roles={data.roles} />
 {/if}
 
@@ -369,8 +365,5 @@
 		color: var(--text-2);
 		font: var(--t-label);
 		font-weight: 400;
-	}
-	.roles {
-		margin: var(--space-6) 0 0;
 	}
 </style>

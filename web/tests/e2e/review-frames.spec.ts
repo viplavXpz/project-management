@@ -50,8 +50,10 @@ test('exact_survives_url_refresh', async ({ page, request }) => {
 	// A quality switch loads another URL: the same frame stays exact.
 	const quality = page.getByLabel('Quality');
 	if (await quality.count()) {
-		const options = await quality.locator('option').allTextContents();
-		await pickOption(quality, options[options.length - 1]);
+		await quality.click();
+		const options = await page.getByRole('option').allTextContents();
+		await page.keyboard.press('Escape');
+		await pickOption(quality, options[options.length - 1].trim());
 	}
 	await expect(page.getByTestId('video-player')).toHaveAttribute('data-frame', '12');
 	await expectGrey(page, 12);

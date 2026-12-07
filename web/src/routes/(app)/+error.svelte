@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { goto } from '$app/navigation';
 	import { qcWatch } from '$lib/review/qc-watch';
 	import { ROOM_ENDED, whenRoomGone } from '$lib/review/qc-rules';
@@ -30,7 +31,7 @@
 
 <div class="box">
 	{#if gone === 'keep'}
-		<h1>Only the studio sees this</h1>
+		<PageHeader title="Only the studio sees this" />
 		<p class="muted" role="status" data-testid="qc-gone">{ROOM_ENDED}</p>
 		<textarea class="input" rows="4" readonly value={kept} aria-label="Your comment" data-testid="qc-kept"></textarea>
 		<p class="muted" role="status">{copied}</p>
@@ -41,12 +42,12 @@
 	{:else if gone === 'leave'}
 		<p class="muted" role="status">This check ended. Taking you to My work.</p>
 	{:else if page.status === 404}
-		<h1>Not found</h1>
+		<PageHeader title="Not found" />
 		<p class="muted">
 			This page doesn't exist, or you don't have access to it.{#if client}{' '}If you could open it before, ask your contact at the studio.{/if}
 		</p>
 	{:else}
-		<h1>Something went wrong</h1>
+		<PageHeader title="Something went wrong" />
 		<p class="muted">Please try again in a moment. Check your connection if it keeps happening.</p>
 		<p><a class="btn" href={page.url.pathname + page.url.search} data-sveltekit-reload>Try again</a></p>
 	{/if}

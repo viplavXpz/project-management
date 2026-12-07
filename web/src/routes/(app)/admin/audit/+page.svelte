@@ -8,6 +8,8 @@
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import Select from '$lib/ui/Select.svelte';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 
 	let { data } = $props();
 
@@ -74,37 +76,40 @@
 	{#if data.people}
 		<Field label="Person" width="text">
 			{#snippet children(a)}
-				<select class="input" value={filters.actor} onchange={(e) => setField('actor', e.currentTarget.value)} {...a.input}>
-					<option value="">Everyone</option>
-					{#each data.people as p (p.id)}
-						<option value={p.id}>{p.name}{p.side === 'client' ? ' (client)' : ''}{p.deactivated ? ' (deactivated)' : ''}</option>
-					{/each}
-				</select>
+				<Select
+					value={filters.actor}
+					options={[
+						{ value: '', label: 'Everyone' },
+						...(data.people ?? []).map((p) => ({ value: p.id, label: `${p.name}${p.side === 'client' ? ' (client)' : ''}${p.deactivated ? ' (deactivated)' : ''}` }))
+					]}
+					onValueChange={(v) => setField('actor', v)}
+					{...a.kit}
+				/>
 			{/snippet}
 		</Field>
 	{/if}
 	<Field label="Project" width="text">
 		{#snippet children(a)}
-			<select class="input" value={filters.project} onchange={(e) => setField('project', e.currentTarget.value)} {...a.input}>
-				<option value="">All projects</option>
-				{#each data.projects as p (p.id)}
-					<option value={p.id}>{p.name}</option>
-				{/each}
-			</select>
+			<Select
+				value={filters.project}
+				options={[{ value: '', label: 'All projects' }, ...data.projects.map((p) => ({ value: p.id, label: p.name }))]}
+				onValueChange={(v) => setField('project', v)}
+				{...a.kit}
+			/>
 		{/snippet}
 	</Field>
 	<Field label="From" width="date">
 		{#snippet children(a)}
-			<input class="input" type="date" value={filters.from} onchange={(e) => setField('from', e.currentTarget.value)} {...a.input} />
+			<DatePicker value={filters.from} label="From" clearable onValueChange={(v) => setField('from', v)} {...a.kit} />
 		{/snippet}
 	</Field>
 	<Field label="To" width="date">
 		{#snippet children(a)}
-			<input class="input" type="date" value={filters.to} onchange={(e) => setField('to', e.currentTarget.value)} {...a.input} />
+			<DatePicker value={filters.to} label="To" clearable onValueChange={(v) => setField('to', v)} {...a.kit} />
 		{/snippet}
 	</Field>
 	<div class="row-end">
-		<button type="button" class="btn text" aria-expanded={showMore} aria-controls="audit-more" onclick={() => (moreOpen = !showMore)}>
+		<button type="button" class="btn quiet" aria-expanded={showMore} aria-controls="audit-more" onclick={() => (moreOpen = !showMore)}>
 			{showMore ? 'Fewer filters' : 'More filters'}
 		</button>
 		{#if isFiltered(filters)}
@@ -120,12 +125,12 @@
 			</label>
 			<Field label="Source" width="text">
 				{#snippet children(a)}
-					<select class="input" value={filters.source} onchange={(e) => setField('source', e.currentTarget.value)} {...a.input}>
-						<option value="">Any source</option>
-						{#each SOURCES as s (s.value)}
-							<option value={s.value}>{s.label}</option>
-						{/each}
-					</select>
+					<Select
+						value={filters.source}
+						options={[{ value: '', label: 'Any source' }, ...SOURCES.map((s) => ({ value: s.value, label: s.label }))]}
+						onValueChange={(v) => setField('source', v)}
+						{...a.kit}
+					/>
 				{/snippet}
 			</Field>
 			<div class="chips" role="group" aria-label="Kind of action">

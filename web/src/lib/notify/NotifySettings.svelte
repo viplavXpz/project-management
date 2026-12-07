@@ -9,6 +9,7 @@
 	import { sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Field from '$lib/ui/Field.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { CATEGORIES, CHANNEL_LABEL, switchLabel } from './labels';
 	import {
@@ -69,13 +70,15 @@
 		);
 	}
 
-	function setZone(el: HTMLSelectElement) {
-		const tz = el.value;
-		const before = zone;
+	/** Bumped to draw the time zone list afresh when a choice was not kept. */
+	let zoneDraw = $state(0);
+
+	function setZone(tz: string) {
+		if (!tz || tz === zone) return;
 		void run(
 			() => sendJson(fetch, 'PUT', '/api/me/time-zone', { tz, source: 'manual' }),
 			'Time zone saved',
-			() => (el.value = before)
+			() => zoneDraw++
 		);
 	}
 
@@ -90,10 +93,10 @@
 		<ul class="ways">
 			<li>
 				<div class="what">
-					<span class="name">Email</span>
+					<label for="email-switch" class="name">Email</label>
 					<span class="detail">{settings.email.address ?? 'No address on your account'}</span>
 				</div>
-				<span class="state" class:warn={!!settings.email.suppressed}>{settings.email.suppressed ? 'Stopped' : settings.email.address ? 'On' : ''}</span>
+				<input id="email-switch" type="checkbox" role="switch" class="switch" checked disabled aria-describedby="email-always" />
 			</li>
 			<li>
 				<div class="what">
@@ -112,6 +115,7 @@
 				/>
 			</li>
 		</ul>
+		<p id="email-always" class="note">Email is always on: sign-in codes and alerts use it.</p>
 		<!-- Only when something is off: the sentence says what, and why. -->
 		{#if !settings.whatsapp.available || !settings.whatsapp.on || settings.whatsapp.unreachable || settings.whatsapp.opted_out_by_reply}
 			<p id="wa-status" class="note">{whatsappStatus(settings)}</p>
@@ -126,7 +130,7 @@
 		{/if}
 		<FormMessage {message} {attempt} />
 		<p class="topics">
-			<button type="button" class="btn text" aria-expanded={topics} aria-controls="topics" onclick={() => (topics = !topics)}>
+			<button type="button" class="btn quiet" aria-expanded={topics} aria-controls="topics" onclick={() => (topics = !topics)}>
 				{topics ? 'Hide topics' : 'Choose topics'}
 			</button>
 		</p>
@@ -189,19 +193,11 @@
 
 	<section aria-labelledby="when">
 		<h2 id="when" class="label">When we send</h2>
-		<Field label="Your time zone" width="text" hint={settings.time_zone.source === 'default' && detected !== zone ? 'We have not seen your time zone yet, so we use India time (IST).' : settings.time_zone.source === 'manual' ? 'You chose this time zone.' : 'Taken from your browser. Choose another one to keep it.'}>
+		<Field label="Your time zone" width="full" hint={settings.time_zone.source === 'default' && detected !== zone ? 'We have not seen your time zone yet, so we use India time (IST).' : settings.time_zone.source === 'manual' ? 'You chose this time zone.' : 'Taken from your browser. Choose another one to keep it.'}>
 			{#snippet children(a)}
-				<select
-					class="input"
-					value={zone}
-					disabled={readOnly}
-					onchange={(e) => setZone(e.currentTarget)}
-					{...a.input}
-				>
-					{#each zones as z (z.value)}
-						<option value={z.value}>{z.label}</option>
-					{/each}
-				</select>
+				{#key zoneDraw}
+					<Select value={zone} disabled={readOnly} options={zones} onValueChange={setZone} {...a.kit} />
+				{/key}
 			{/snippet}
 		</Field>
 		<p class="note" data-testid="quiet-hours">
@@ -225,8 +221,8 @@
 	}
 	.label {
 		margin: 0 0 var(--space-2);
-		font: var(--t-label);
-		color: var(--text-2);
+		font: var(--t-head);
+		color: var(--text-strong);
 	}
 	.note {
 		margin: var(--space-3) 0 0;
@@ -271,15 +267,8 @@
 		color: var(--text-2);
 		overflow-wrap: anywhere;
 	}
-	.state {
-		font: var(--t-label);
-		color: var(--text-2);
-	}
 	.topics {
 		margin: var(--space-3) 0 0;
-	}
-	.topics .btn {
-		padding: 0;
 	}
 	.prefs {
 		width: 100%;

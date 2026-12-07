@@ -13,6 +13,7 @@
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { modelSources } from './player';
 	import type { MediaSource } from './types';
 	import type { Viewer } from './model/core';
@@ -401,12 +402,23 @@
 					disabled={phase !== 'ready'}
 					onclick={() => (mode = mode === 'wireframe' ? 'shaded' : 'wireframe')}>Wireframe</button
 				>
-				<label class="inline">
-					<span class="sr-only">Lighting</span>
-					<select class="input" bind:value={lighting} disabled={phase !== 'ready'} data-testid="lighting-select">
-						{#each LIGHTINGS as l (l)}<option value={l}>{LIGHTING_LABEL[l]}</option>{/each}
-					</select>
-				</label>
+				<div class="inline lighting">
+					{#if fullscreen}
+						<!-- A list in the page's body is hidden while the stage is fullscreen: the browser's own list shows. -->
+						<select class="input" aria-label="Lighting" bind:value={lighting} disabled={phase !== 'ready'} data-testid="lighting-select">
+							{#each LIGHTINGS as l (l)}<option value={l}>{LIGHTING_LABEL[l]}</option>{/each}
+						</select>
+					{:else}
+						<Select
+							id="lighting-select"
+							label="Lighting"
+							value={lighting}
+							onValueChange={(v) => (lighting = v as LookSetting['lighting'])}
+							disabled={phase !== 'ready'}
+							options={LIGHTINGS.map((l) => ({ value: l, label: LIGHTING_LABEL[l] }))}
+						/>
+					{/if}
+				</div>
 				<label class="inline">
 					<span>Exposure</span>
 					<input
@@ -477,6 +489,9 @@
 	}
 	.tools {
 		flex-wrap: wrap;
+	}
+	.lighting {
+		width: 9rem;
 	}
 	.inline {
 		display: inline-flex;

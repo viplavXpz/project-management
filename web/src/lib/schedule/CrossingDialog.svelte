@@ -14,6 +14,8 @@
 	 */
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { ARROW_RIGHT } from '$lib/ui/icons';
 	import Select from '$lib/ui/Select.svelte';
 	import AgreedFields from '$lib/said/AgreedFields.svelte';
 	import Permanent from '$lib/said/Permanent.svelte';
@@ -236,7 +238,7 @@
 					</div>
 				{/if}
 				{#if split}
-					<p class="muted"><a href={projectLink}>Split it into tasks →</a></p>
+					<p class="muted"><a href={projectLink}>Split it into tasks <Icon path={ARROW_RIGHT} size={16} /></a></p>
 				{/if}
 			</div>
 		{/if}
