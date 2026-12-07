@@ -58,7 +58,7 @@
 			<button type="button" class="btn quiet" aria-disabled={mutator.busy} onclick={() => !mutator.busy && decide('approve')}>
 				Accept extra round
 			</button>
-			<button type="button" class="btn text" onclick={() => (declining = true)}>Decline</button>
+			<button type="button" class="btn quiet small" onclick={() => (declining = true)}>Decline</button>
 		</div>
 	{/if}
 	{#if !declining}<FormMessage {message} />{/if}

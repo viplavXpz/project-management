@@ -216,7 +216,7 @@ test('an agreed date is locked after the client confirms @ci', async ({ page, pl
 	await pickDate(review.getByLabel('Ends'), '2030-03-18');
 	await review.getByRole('button', { name: 'Save milestone' }).click();
 	const ask = page.getByRole('dialog', { name: 'New date for Layout review' });
-	await expect(ask.getByLabel('New date')).toHaveValue('2030-03-18');
+	await expect(ask.getByLabel('New date')).toContainText('18 Mar 2030');
 	await ask.getByRole('button', { name: 'Cancel' }).click();
 	await pickDate(review.getByLabel('Ends'), '2030-03-14');
 	// The internal milestone has nothing locked.
@@ -486,7 +486,10 @@ test('a lead takes a project with no template all the way to the client', async 
 	// The plan is its final delivery on that day; a second one is not offered.
 	await expect(rowOf(page, 'Final delivery')).toContainText('10 Apr 2030');
 	await page.getByRole('button', { name: 'Add milestone' }).click();
-	await expect(panelOf(page).getByLabel('Kind')).not.toContainText('Final delivery');
+	await panelOf(page).getByLabel('Kind').click();
+	await expect(page.getByRole('option', { name: 'Internal' })).toBeVisible();
+	await expect(page.getByRole('option', { name: 'Final delivery' })).toHaveCount(0);
+	await page.getByRole('option', { name: 'Review' }).click();
 	await page.getByRole('button', { name: 'Close New milestone' }).click();
 
 	// No client login yet: the plan still goes (Plan 3B D8), and the page says the studio can

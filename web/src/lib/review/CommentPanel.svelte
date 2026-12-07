@@ -13,6 +13,8 @@
 	import { sendJson } from '$lib/api/client';
 	import type { Fps } from '$lib/media/frames';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import AssigneePicker from './AssigneePicker.svelte';
 	import BoardThumb from './BoardThumb.svelte';
@@ -317,30 +319,17 @@
 			<div class="more" role="group" aria-label="Filter the comments">
 				{#if rounds.length}
 					<label><span>Round</span>
-						<select class="input" bind:value={more.round}>
-							<option value="">All rounds</option>
-							{#each rounds as r (r.id)}<option value={r.id}>Round {r.number}, {r.milestone_name}</option>{/each}
-						</select>
+						<Select bind:value={more.round} label="Round" options={[{ value: '', label: 'All rounds' }, ...rounds.map((r) => ({ value: r.id, label: `Round ${r.number}, ${r.milestone_name}` }))]} />
 					</label>
 				{/if}
 				<label><span>Status</span>
-					<select class="input" bind:value={more.status}>
-						<option value="">Any status</option>
-						{#each STATUSES as s (s)}<option value={s}>{studioStatusText(s)}</option>{/each}
-					</select>
+					<Select bind:value={more.status} label="Status" options={[{ value: '', label: 'Any status' }, ...STATUSES.map((s) => ({ value: s, label: studioStatusText(s) }))]} />
 				</label>
 				<label><span>Person</span>
-					<select class="input" bind:value={more.assignee}>
-						<option value="">Anyone</option>
-						<option value="none">Nobody yet</option>
-						{#each people ?? [] as p (p.user_id)}<option value={p.user_id}>{p.name}</option>{/each}
-					</select>
+					<Select bind:value={more.assignee} label="Person" options={[{ value: '', label: 'Anyone' }, { value: 'none', label: 'Nobody yet' }, ...(people ?? []).map((p) => ({ value: p.user_id, label: p.name }))]} />
 				</label>
 				<label><span>Item</span>
-					<select class="input" bind:value={more.item}>
-						<option value="">All items</option>
-						{#each itemNames as [id, name] (id)}<option value={id}>{name}</option>{/each}
-					</select>
+					<Select bind:value={more.item} label="Item" options={[{ value: '', label: 'All items' }, ...itemNames.map(([id, name]) => ({ value: id, label: name }))]} />
 				</label>
 			</div>
 		{/if}
@@ -364,7 +353,7 @@
 		{#if visible.length === 0}
 			<p class="line" data-testid="panel-empty">
 				No comments match.
-				<button type="button" class="btn text" onclick={() => ((filter = 'all'), (more = { round: '', status: '', assignee: '', item: '', mine: false }))}>Clear</button>
+				<button type="button" class="btn quiet small" onclick={() => ((filter = 'all'), (more = { round: '', status: '', assignee: '', item: '', mine: false }))}>Clear</button>
 			</p>
 		{:else if active || filter !== 'all'}
 			<p class="line" role="status">{visible.length} of {all.length}</p>
@@ -423,9 +412,7 @@
 	{/if}
 
 	{#if all.length === 0 && changes.length === 0}
-		<p class="line" data-testid="no-comments">
-			{rows ? 'No feedback has been sent yet.' : 'No comments yet.'}
-		</p>
+		<EmptyState testid="no-comments" line={rows ? 'No feedback has been sent yet.' : 'No comments yet.'} />
 	{/if}
 </div>
 

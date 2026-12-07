@@ -14,6 +14,7 @@
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
 
 	let {
@@ -235,9 +236,7 @@
 				</Field>
 				<Field label="Role" width="full">
 					{#snippet children(a)}
-						<select class="input" bind:value={roleId} {...a.input}>
-							{#each people.roles as r (r.id)}<option value={r.id}>{r.name}</option>{/each}
-						</select>
+						<Select bind:value={roleId} options={people.roles.map((r) => ({ value: r.id, label: r.name }))} onValueChange={() => (message = '')} {...a.kit} />
 					{/snippet}
 				</Field>
 				<FormMessage {message} />

@@ -11,10 +11,13 @@
 	import { rowDay } from '$lib/format';
 	import { askAccessEnds } from '$lib/project/access-ends';
 	import type { Person, StudioMilestone } from '$lib/project/types';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import Select from '$lib/ui/Select.svelte';
+	import type { Option } from '$lib/ui/types';
 	import { addRow, fromMilestones, isDirty, payloadOf, shownToClient, type TableRow } from './plan-table';
 	import { askPlanChange } from './plan-change';
 
@@ -135,6 +138,16 @@
 	});
 	const locked = (r: TableRow) => before.find((m) => m.id === r.id)?.agreed_date;
 	const hasDelivery = $derived(rows.some((r) => r.kind === 'delivery'));
+	const kindOptions = (r: TableRow): Option[] => [
+		{ value: 'review', label: 'Review' },
+		{ value: 'internal', label: 'Internal' },
+		...(r.kind === 'delivery' || !hasDelivery ? [{ value: 'delivery', label: 'Final delivery' }] : [])
+	];
+	const personChoices = (r: TableRow): Option[] => [
+		{ value: '', label: 'Nobody' },
+		...(r.people.length > 1 ? [{ value: 'several', label: peopleOf(r) }] : []),
+		...people.map((p) => ({ value: p.user_id, label: p.name }))
+	];
 	const peopleOf = (r: TableRow) => people.filter((p) => r.people.includes(p.user_id)).map((p) => p.name).join(', ');
 	const taskCount = (r: TableRow) => before.find((m) => m.id === r.id)?.tasks?.length ?? 0;
 </script>
@@ -157,29 +170,23 @@
 			{@const day = locked(r)}
 			<li data-row={i} class:bad={badRow === i}>
 				<input class="input name" type="text" maxlength="120" aria-label="Name of {name}" aria-invalid={badRow === i ? 'true' : undefined} bind:value={r.name} />
-				<select class="input kind" aria-label="Kind of {name}" bind:value={r.kind} disabled={!!day || (r.kind === 'delivery' && !!r.id)}>
-					<option value="review">Review</option>
-					<option value="internal">Internal</option>
-					{#if r.kind === 'delivery' || !hasDelivery}<option value="delivery">Final delivery</option>{/if}
-				</select>
-				<input class="input from" type="date" aria-label="{name} starts" bind:value={r.start} oninput={() => (r.touched = true)} />
-				<input class="input to" type="date" aria-label="{name} ends" max={day ?? undefined} bind:value={r.end} oninput={() => (r.touched = true)} />
+				<div class="kind"><Select label="Kind of {name}" bind:value={r.kind} options={kindOptions(r)} disabled={!!day || (r.kind === 'delivery' && !!r.id)} /></div>
+				<div class="from"><DatePicker label="{name} starts" bind:value={r.start} onValueChange={() => (r.touched = true)} /></div>
+				<div class="to"><DatePicker label="{name} ends" max={day ?? undefined} bind:value={r.end} onValueChange={() => (r.touched = true)} /></div>
 				{#if taskCount(r) > 0}
 					<span class="small who">Its tasks have people</span>
 				{:else}
-					<select
-						class="input who"
-						aria-label="People on {name}"
-						disabled={!canAssign}
-						value={r.people.length > 1 ? 'several' : (r.people[0] ?? '')}
-						onchange={(e) => {
-							if (e.currentTarget.value !== 'several') r.people = e.currentTarget.value ? [e.currentTarget.value] : [];
-						}}
-					>
-						<option value="">Nobody</option>
-						{#if r.people.length > 1}<option value="several">{peopleOf(r)}</option>{/if}
-						{#each people as p (p.user_id)}<option value={p.user_id}>{p.name}</option>{/each}
-					</select>
+					<div class="who">
+						<Select
+							label="People on {name}"
+							disabled={!canAssign}
+							value={r.people.length > 1 ? 'several' : (r.people[0] ?? '')}
+							options={personChoices(r)}
+							onValueChange={(v) => {
+								if (v !== 'several') r.people = v ? [v] : [];
+							}}
+						/>
+					</div>
 				{/if}
 				<OverflowMenu
 					label="More for {name}"
@@ -196,22 +203,21 @@
 		{/each}
 	</ul>
 	<div class="tools">
-		<button type="button" class="btn text start" onclick={add}>Add milestone</button>
+		<button type="button" class="btn quiet small start" onclick={add}>Add milestone</button>
 		{#if canAssign && people.length > 0}
 			<label>
 				<span class="small">Give all to</span>
-				<select
-					class="input"
+				<Select
 					bind:value={all}
-					onchange={() => {
-						if (!all) return;
-						for (const r of rows) if (taskCount(r) === 0) r.people = [all];
+					label="Give all to"
+					placeholder="Choose"
+					options={people.map((p) => ({ value: p.user_id, label: p.name }))}
+					onValueChange={(v) => {
+						if (!v) return;
+						for (const r of rows) if (taskCount(r) === 0) r.people = [v];
 						all = '';
 					}}
-				>
-					<option value="">Choose</option>
-					{#each people as p (p.user_id)}<option value={p.user_id}>{p.name}</option>{/each}
-				</select>
+				/>
 			</label>
 		{/if}
 	</div>
@@ -223,9 +229,6 @@
 </form>
 
 <style>
-	.start {
-		padding: 0;
-	}
 	.head,
 	li {
 		display: grid;
@@ -256,6 +259,12 @@
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);
+	}
+	.kind,
+	.from,
+	.to,
+	.who {
+		min-width: 0;
 	}
 	.note {
 		grid-column: 1 / -1;

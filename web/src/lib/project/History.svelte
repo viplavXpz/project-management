@@ -6,6 +6,7 @@
 	 * (Plan 6 D14; Plan 7's messages link here).
 	 */
 	import { CORRECTION_HELP } from '$lib/help/links';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import { dayText, historyLine } from './history';
 	import type { HistoryEntryClient, HistoryEntryStudio, HistoryTrace } from './types';
 
@@ -69,7 +70,7 @@
 		{/each}
 	</ol>
 {:else}
-	<p class="muted">Nothing has been decided yet.</p>
+	<EmptyState line="Nothing has been decided yet." />
 {/if}
 
 <style>

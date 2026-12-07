@@ -24,6 +24,8 @@
 	import { recordNotice } from '$lib/review/round-lines';
 	import type { CommentStudio } from '$lib/review/types';
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import Select from '$lib/ui/Select.svelte';
+	import type { Option } from '$lib/ui/types';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction, confirmState } from '$lib/ui/confirm.svelte';
 	import { createMutator, messageOf, NETWORK_ERROR } from '$lib/ui/mutate.svelte';
@@ -254,6 +256,10 @@
 		event.preventDefault();
 		take();
 	}
+	/** "The whole version", then the version's items. */
+	function itemOptions(items: { id: string; name: string }[]): Option[] {
+		return [{ value: '', label: 'The whole version' }, ...items.map((i) => ({ value: i.id, label: i.name }))];
+	}
 	function setAbout(item: string) {
 		about = item;
 		lines = lines.map((l) => ({ ...l, item }));
@@ -462,10 +468,7 @@
 		{#if forChanges.items.length > 1 && lines.length > 0}
 			<label class="about">
 				<span class="lbl">About</span>
-				<select class="input" value={about} onchange={(e) => setAbout(e.currentTarget.value)}>
-					<option value="">The whole version</option>
-					{#each forChanges.items as i (i.id)}<option value={i.id}>{i.name}</option>{/each}
-				</select>
+				<Select value={about} label="About" options={itemOptions(forChanges.items)} onValueChange={setAbout} />
 			</label>
 		{/if}
 		{#if lines.length > 0 || noted.length > 0}
@@ -480,10 +483,7 @@
 							<textarea class="input" rows="1" aria-label="Comment {i + 1}" bind:value={line.text} disabled={!line.on}></textarea>
 							{#if !line.on}<span class="small">Not a comment</span>{/if}
 							{#if line.on && forChanges.items.length > 1}
-								<select class="input" aria-label="Comment {i + 1} is about" bind:value={line.item}>
-									<option value="">The whole version</option>
-									{#each forChanges.items as it (it.id)}<option value={it.id}>{it.name}</option>{/each}
-								</select>
+								<Select label="Comment {i + 1} is about" options={itemOptions(forChanges.items)} bind:value={line.item} />
 							{/if}
 						</div>
 					</li>
@@ -539,7 +539,7 @@
 					{#if showAll || rest.some((c) => ticked.includes(c.key))}
 						<ul class="choices">{#each rest as c (c.key)}{@render answer(c)}{/each}</ul>
 					{:else}
-						<button type="button" class="btn text" onclick={() => (showAll = true)}>Something else too?</button>
+						<button type="button" class="btn quiet small" onclick={() => (showAll = true)}>Something else too?</button>
 					{/if}
 				{/if}
 			</fieldset>

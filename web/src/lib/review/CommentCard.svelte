@@ -9,6 +9,7 @@
 	import type { Fps } from '$lib/media/frames';
 	import { istToday } from '$lib/format';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
+	import Tooltip from '$lib/ui/Tooltip.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
 	import { MAX_BODY } from './composer-rules';
 	import { nameList, whereText } from './room-rules';
@@ -165,11 +166,15 @@
 			></textarea>
 			<div class="row">
 				<button type="button" class="btn quiet" aria-disabled={busy || !text.trim() ? 'true' : undefined} onclick={saveEdit}>Save</button>
-				<button type="button" class="btn text" onclick={() => (editing = false)}>Cancel</button>
+				<button type="button" class="btn quiet small" onclick={() => (editing = false)}>Cancel</button>
 			</div>
 		{:else}
 			{#if mayEdit}
-				<button type="button" class="body own" class:open-text={open} use:fold onclick={edit} title="Click to edit">{c.body || 'No words yet. Say what is missing'}<span class="sr-only"> (edit)</span></button>
+				<Tooltip text="Click to edit">
+					{#snippet children({ props })}
+						<button {...props} type="button" class="body own" class:open-text={open} use:fold onclick={edit}>{c.body || 'No words yet. Say what is missing'}<span class="sr-only"> (edit)</span></button>
+					{/snippet}
+				</Tooltip>
 			{:else}
 				<p class="body" class:open-text={open} use:fold>{c.no_text ? 'no text' : c.body}</p>
 			{/if}

@@ -31,6 +31,7 @@
 	import { loadReach, loadSending, planNotified, type Reach, type Sending } from '$lib/notify/sending';
 	import AgreedFields from '$lib/said/AgreedFields.svelte';
 	import { decisionEffect } from '$lib/said/said';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -140,7 +141,7 @@
 
 <Dialog open={request !== null} {title} class="new-date" dismissible={false}>
 	{#if request}
-		<form onsubmit={submit} oninput={() => (message = '')} onchange={() => (message = '')} novalidate>
+		<form class="ui-form" onsubmit={submit} oninput={() => (message = '')} onchange={() => (message = '')} novalidate>
 			{#if canRecord}
 				<fieldset>
 					<legend class="sr-only">How the client approves it</legend>
@@ -150,7 +151,7 @@
 			{/if}
 			{#if kind === 'move'}
 				<Field label="New date" width="date" hint="Agreed now: {rowDay(request.agreed)}" error={tried ? toError : ''}>
-					{#snippet children(a)}<input class="input" type="date" bind:value={to} {...a.input} />{/snippet}
+					{#snippet children(a)}<DatePicker bind:value={to} label="New date" onValueChange={() => (message = '')} {...a.kit} />{/snippet}
 				</Field>
 			{/if}
 			<Field label="Reason for the client" width="full" error={tried ? reasonError : ''}>

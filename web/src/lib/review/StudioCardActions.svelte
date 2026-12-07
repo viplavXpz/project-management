@@ -155,7 +155,7 @@
 		{:else}
 			<div class="row">
 				{#if actions.assign}
-					<button type="button" class="btn text who" aria-expanded={picking} onclick={openPicker} data-testid="assign">
+					<button type="button" class="btn quiet small who" aria-expanded={picking} onclick={openPicker} data-testid="assign">
 						<span data-testid="assignee-line">{comment.assignee ? comment.assignee.name : 'Assign'}</span><span class="sr-only">, {what}</span>
 						<Icon path={CHEVRON_DOWN} size={16} />
 					</button>
@@ -169,7 +169,7 @@
 			{/if}
 			{#if handedOver}<p data-testid="handed-over">{handedOverLine(handedOver)}</p>{/if}
 			{#if mayPass && !comment.done}
-				<button type="button" class="btn text who" data-testid="pass-on" onclick={() => ((passFrom = assigneeId ?? ''), (passOpen = true))}>Pass on…<span class="sr-only"> {what}</span></button>
+				<button type="button" class="btn quiet small who" data-testid="pass-on" onclick={() => ((passFrom = assigneeId ?? ''), (passOpen = true))}>Pass on…<span class="sr-only"> {what}</span></button>
 			{/if}
 			{#if isMine && mayAct && workable}
 				<div class="steps" role="group" aria-label="State of {what}" data-testid="work-strip">
@@ -200,7 +200,7 @@
 						<button type="button" class="btn quiet" aria-disabled={mutator.busy || reason.trim() === '' || movedTo ? 'true' : undefined} onclick={() => !movedTo && notChanging()}>
 							Not changing it
 						</button>
-						<button type="button" class="btn text" onclick={() => ((reasoning = false), (reason = ''))}>Cancel</button>
+						<button type="button" class="btn quiet small" onclick={() => ((reasoning = false), (reason = ''))}>Cancel</button>
 					</div>
 				</div>
 			{/if}
@@ -236,9 +236,6 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-	}
-	.who {
-		padding-left: 0;
 	}
 	.steps {
 		display: grid;

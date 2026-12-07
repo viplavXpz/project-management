@@ -8,6 +8,7 @@
 	import { onMount } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import type { AddressesView } from './dialogs';
 
@@ -62,7 +63,7 @@
 			</p>
 		{/if}
 		{#if view.candidates.length === 0}
-			<p class="muted">No open client comments from earlier versions.</p>
+			<EmptyState line="No open client comments from earlier versions." />
 		{:else}
 			<ul class="list">
 				{#each view.candidates as c (c.comment_id)}

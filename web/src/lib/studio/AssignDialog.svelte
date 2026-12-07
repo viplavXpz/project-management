@@ -12,6 +12,7 @@
 	import type { CommentStudio } from '$lib/review/types';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf, NETWORK_ERROR } from '$lib/ui/mutate.svelte';
 	import { versionName, type Thing } from './things';
 
@@ -74,6 +75,7 @@
 	});
 	const nameOf = (id: string) => people.find((p) => p.user_id === id)?.name ?? 'them';
 	const count = (n: number) => `${n} ${n === 1 ? 'comment' : 'comments'}`;
+	const personOptions = $derived(people.map((p) => ({ value: p.user_id, label: p.name })));
 	const idOf = (a: Assignee): string => (a && 'user_id' in a ? ((a.user_id as string | null) ?? '') : '');
 	const assigned = (person: string): Assignee => (person ? ({ user_id: person, name: nameOf(person) } as Assignee) : null);
 	const giveAllLabel = $derived(
@@ -151,7 +153,7 @@
 					<div class="group">
 						<h3>{name} <span class="num">{rows.length}</span></h3>
 						{#if many && to && open.length > 0}
-							<button type="button" class="btn text" onclick={() => give(open.map((c) => c.id), to)}>Give {open.length} to {nameOf(to)}</button>
+							<button type="button" class="btn quiet small" onclick={() => give(open.map((c) => c.id), to)}>Give {open.length} to {nameOf(to)}</button>
 						{/if}
 					</div>
 				{/if}
@@ -174,10 +176,7 @@
 									<p class="warn">{c.disputed_by.length ? `${c.disputed_by.join(', ')} disagrees. Ask first` : 'The client team disagrees on this. Ask first'}</p>
 								{/if}
 							</div>
-							<select class="input" aria-label="Who makes comment {c.number}" value={idOf(c.assignee)} onchange={(e) => giveOne(c, e.currentTarget.value)}>
-								<option value="">Nobody yet</option>
-								{#each people as p (p.user_id)}<option value={p.user_id}>{p.name}</option>{/each}
-							</select>
+							<Select label="Who makes comment {c.number}" value={idOf(c.assignee)} options={[{ value: '', label: 'Nobody yet' }, ...personOptions]} onValueChange={(v) => giveOne(c, v)} />
 						</li>
 					{/each}
 				</ul>
@@ -187,10 +186,7 @@
 				{#if people.length > 1}
 					<label>
 						<span>Give them to</span>
-						<select class="input" bind:value={to}>
-							<option value="" disabled>Choose a person</option>
-							{#each people as p (p.user_id)}<option value={p.user_id}>{p.name}</option>{/each}
-						</select>
+						<Select bind:value={to} label="Give them to" options={personOptions} placeholder="Choose a person" />
 					</label>
 				{/if}
 				<div class="ui-dialog__actions">
@@ -289,7 +285,7 @@
 		li:has(.tick) {
 			grid-template-columns: 28px minmax(0, 1fr);
 		}
-		li:has(.tick) select {
+		li:has(.tick) > :global(.ui-field) {
 			grid-column: 2;
 		}
 		.foot {

@@ -6,11 +6,18 @@
 	import { acceptFor } from '$lib/upload/plan';
 	import { formatBytes } from '$lib/media/format';
 	import { keepBrief } from '$lib/studio/pending-brief';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import type { components } from '$lib/api/schema';
+
+	const SEND_MODES = [
+		{ value: 'any_member', label: 'Anyone at the client (default)' },
+		{ value: 'client_lead_only', label: 'Only client leads' }
+	];
 
 	let { data } = $props();
 
@@ -119,7 +126,7 @@
 
 <div class="narrow">
 	<PageHeader title="New project" parent={{ label: 'Home', href: '/' }} />
-	<form onsubmit={create} oninput={() => (message = '')} novalidate>
+	<form class="ui-form" onsubmit={create} oninput={() => (message = '')} novalidate>
 		<Field label="Client" width="full" error={tried ? errors.client : ''} hint={client.trim() ? (known ? undefined : `${client.trim()} is a new client`) : undefined}>
 			{#snippet children(a)}
 				<input class="input" type="text" list="clients" maxlength="120" autocomplete="off" bind:value={client} {...a.input} />
@@ -129,8 +136,8 @@
 		<Field label="Project name" width="full" error={tried ? errors.name : ''}>
 			{#snippet children(a)}<input class="input" type="text" maxlength="120" autocomplete="off" bind:value={name} {...a.input} />{/snippet}
 		</Field>
-		<Field label="Delivery date" width="date" error={tried ? errors.delivery : ''}>
-			{#snippet children(a)}<input class="input" type="date" min={istToday()} bind:value={delivery} {...a.input} />{/snippet}
+		<Field label="Delivery date" width="full" error={tried ? errors.delivery : ''}>
+			{#snippet children(a)}<DatePicker bind:value={delivery} label="Delivery date" min={istToday()} onValueChange={() => (message = '')} {...a.kit} />{/snippet}
 		</Field>
 		{#if data.canInvite}
 			<Field label="Client person's name" optional width="full" error={tried ? errors.person : ''}>
@@ -144,15 +151,12 @@
 		{#if more}
 			<Field label="Template" width="full">
 				{#snippet children(a)}
-					<select class="input" bind:value={templateId} {...a.input}>
-						<option value="">No template</option>
-						{#each data.templates as t (t.id)}<option value={t.id}>{t.name}</option>{/each}
-					</select>
+					<Select bind:value={templateId} options={[{ value: '', label: 'No template' }, ...data.templates.map((t) => ({ value: t.id, label: t.name }))]} onValueChange={() => (message = '')} {...a.kit} />
 				{/snippet}
 			</Field>
 			<Field
 				label="Review rounds included"
-				width="date"
+				width="full"
 				error={errors.rounds}
 				hint={rounds === 0
 					? 'Every feedback round needs your OK: each send arrives as an extra round for a Lead to accept.'
@@ -162,10 +166,7 @@
 			</Field>
 			<Field label="Who can send feedback" width="full">
 				{#snippet children(a)}
-					<select class="input" bind:value={sendMode} {...a.input}>
-						<option value="any_member">Anyone at the client (default)</option>
-						<option value="client_lead_only">Only client leads</option>
-					</select>
+					<Select bind:value={sendMode} options={SEND_MODES} onValueChange={() => (message = '')} {...a.kit} />
 				{/snippet}
 			</Field>
 			<Field label="Kind of job" optional width="full">
@@ -174,7 +175,7 @@
 		{:else}
 			<p class="defaults">
 				{defaults}
-				<button type="button" class="btn text start" aria-label="Change template, rounds and who can send" onclick={() => (more = true)}>Change</button>
+				<button type="button" class="btn quiet small" aria-label="Change template, rounds and who can send" onclick={() => (more = true)}>Change</button>
 			</p>
 		{/if}
 
@@ -195,7 +196,7 @@
 			}}
 		>
 			<span>Drop the brief here</span>
-			<button type="button" class="btn text" disabled={!ready} onclick={() => picker?.click()}>Choose files</button>
+			<button type="button" class="btn quiet small" disabled={!ready} onclick={() => picker?.click()}>Choose files</button>
 			<input bind:this={picker} type="file" multiple hidden accept={acceptFor('brief')} data-testid="brief-files" onchange={(e) => take(e.currentTarget.files)} />
 		</div>
 		{#if files.length > 0}
@@ -203,7 +204,7 @@
 				{#each files as f, i (`${f.name}-${i}`)}
 					<li>
 						<span>{f.name}, {formatBytes(f.size)}</span>
-						<button type="button" class="btn text" aria-label="Remove {f.name}" onclick={() => (files = files.filter((_, j) => j !== i))}>Remove</button>
+						<button type="button" class="btn quiet small" aria-label="Remove {f.name}" onclick={() => (files = files.filter((_, j) => j !== i))}>Remove</button>
 					</li>
 				{/each}
 			</ul>
@@ -211,7 +212,7 @@
 		{/if}
 
 		<FormMessage {message} />
-		<p class="end">
+		<p class="actions end">
 			<button class="btn" type="submit" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined}>{mutator.busy ? 'Creating' : 'Create'}</button>
 			<span>Nothing is sent yet</span>
 		</p>
@@ -219,16 +220,9 @@
 </div>
 
 <style>
-	.start {
-		padding: 0;
-	}
 	.narrow {
-		max-width: 480px;
+		max-width: 32rem;
 		margin: 0 auto;
-	}
-	form {
-		display: grid;
-		gap: var(--space-4);
 	}
 	form :global(.fld + .fld) {
 		margin: 0;

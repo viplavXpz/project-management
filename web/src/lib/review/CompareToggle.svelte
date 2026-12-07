@@ -17,6 +17,8 @@
 </script>
 
 <script lang="ts">
+	import Tooltip from '$lib/ui/Tooltip.svelte';
+
 	let {
 		comparing = $bindable(false),
 		otherLabel
@@ -53,28 +55,32 @@
 
 <svelte:window onkeydown={onkey} />
 
-<button
-	type="button"
-	class="btn quiet compare"
-	aria-pressed={comparing}
-	aria-keyshortcuts="C"
-	title="Hold to see {otherLabel}"
-	onpointerdown={down}
-	onpointerup={up}
-	onpointercancel={() => {
-		pressed = null;
-		comparing = false;
-	}}
-	oncontextmenu={(e) => e.preventDefault()}
-	onkeydown={(e) => {
-		if (e.key !== 'Enter' && e.key !== ' ') return;
-		e.preventDefault();
-		if (!e.repeat) comparing = !comparing;
-	}}
-	data-testid="compare-toggle"
->
-	Before<span class="sr-only">: {comparing ? `showing ${otherLabel}` : `show ${otherLabel}`}</span>
-</button>
+<Tooltip text="Hold to see {otherLabel}">
+	{#snippet children({ props })}
+	<button
+		{...props}
+		type="button"
+		class="btn quiet compare"
+		aria-pressed={comparing}
+		aria-keyshortcuts="C"
+		onpointerdown={down}
+		onpointerup={up}
+		onpointercancel={() => {
+			pressed = null;
+			comparing = false;
+		}}
+		oncontextmenu={(e) => e.preventDefault()}
+		onkeydown={(e) => {
+			if (e.key !== 'Enter' && e.key !== ' ') return;
+			e.preventDefault();
+			if (!e.repeat) comparing = !comparing;
+		}}
+		data-testid="compare-toggle"
+	>
+		Before<span class="sr-only">: {comparing ? `showing ${otherLabel}` : `show ${otherLabel}`}</span>
+	</button>
+	{/snippet}
+</Tooltip>
 
 <style>
 	.compare {

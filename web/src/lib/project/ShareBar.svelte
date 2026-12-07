@@ -12,6 +12,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator, type MutateResult } from '$lib/ui/mutate.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { uploadActivity } from '$lib/upload/activity.svelte';
 	import ShareDialog from '$lib/review/ShareDialog.svelte';
 	import QcDialog from '$lib/review/QcDialog.svelte';
@@ -213,15 +214,21 @@
 		await settle(result, true);
 	}
 
-	async function setWatermark(e: Event) {
+	/** The watermark choice shown; it goes back to the saved one when a save is refused. */
+	let watermark = $state<string>(untrack(() => version.watermark_mode));
+	$effect(() => {
+		watermark = version.watermark_mode;
+	});
+	let watermarkBox = $state<HTMLElement>();
+	async function setWatermark(value: string) {
+		if (value === version.watermark_mode) return;
 		message = '';
-		const select = e.currentTarget as HTMLSelectElement;
-		const mode = select.value as WatermarkMode;
+		const mode = value as WatermarkMode;
 		const result = await mutator.run(() => sendJson(fetch, 'PUT', `${base}/watermark`, { mode }), {
 			done: mode === 'off' ? `Watermark off for ${listTitle(version)}.` : `${listTitle(version)} follows the project’s watermark setting.`,
-			trigger: select
+			trigger: watermarkBox?.querySelector('button') ?? null
 		});
-		if (result.status !== 'ok') select.value = version.watermark_mode;
+		if (result.status !== 'ok') watermark = version.watermark_mode;
 		await settle(result, false);
 	}
 
@@ -283,16 +290,22 @@
 			</button>
 		{/if}
 		{#if actions.watermark && version.kind === 'review'}
-			<label class="watermark">
+			<div class="watermark" bind:this={watermarkBox} data-testid="version-watermark">
 				<span>Watermark</span>
-				<select class="input" value={version.watermark_mode} onchange={setWatermark} aria-disabled={waiting} data-testid="version-watermark">
-					<option value="inherit">{inheritLabel}</option>
-					<option value="off">Off for this version</option>
-				</select>
-			</label>
+				<Select
+					bind:value={watermark}
+					label="Watermark"
+					options={[
+						{ value: 'inherit', label: inheritLabel },
+						{ value: 'off', label: 'Off for this version' }
+					]}
+					disabled={!!waiting}
+					onValueChange={setWatermark}
+				/>
+			</div>
 		{/if}
 		{#if actions.remove}
-			<button type="button" class="btn text danger-link" aria-disabled={waiting} onclick={remove} data-testid="delete-version">
+			<button type="button" class="btn quiet small danger-link" aria-disabled={waiting} onclick={remove} data-testid="delete-version">
 				Delete<span class="sr-only"> {listTitle(version)}</span>
 			</button>
 		{/if}
@@ -322,7 +335,7 @@
 			{blocked}
 		</p>
 		{#if !arriving && version.uploading?.length}
-			<button type="button" class="btn text stop" aria-disabled={waiting} onclick={stop} data-testid="stop-uploads">
+			<button type="button" class="btn quiet small stop" aria-disabled={waiting} onclick={stop} data-testid="stop-uploads">
 				Stop waiting for {uploaderNames(version.uploading)}
 			</button>
 		{/if}
@@ -368,13 +381,12 @@
 		gap: var(--space-2);
 		color: var(--text-2);
 	}
-	.watermark .input {
+	.watermark :global(.ui-field) {
 		width: auto;
-		min-height: 44px;
+		min-width: 14rem;
 	}
 	.stop {
 		justify-self: start;
-		padding: 0;
 	}
 	.danger-link {
 		color: var(--danger);

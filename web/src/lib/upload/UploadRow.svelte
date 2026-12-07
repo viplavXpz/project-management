@@ -142,7 +142,7 @@
 				</button>
 			{/if}
 			{#if canRemove}
-				<button type="button" class="btn text" onclick={onremove}>
+				<button type="button" class="btn quiet small" onclick={onremove}>
 					Remove<span class="sr-only"> {item.name} from the list</span>
 				</button>
 			{/if}
