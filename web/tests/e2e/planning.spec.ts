@@ -573,7 +573,7 @@ test('a very long name never makes the page scroll sideways', async ({ page }) =
 test('the sign-in form checks the address before claiming a code was sent', async ({ page }) => {
 	await open(page, '/sign-in');
 	await page.getByLabel('Email or WhatsApp number').fill('not an email');
-	await page.getByRole('button', { name: 'Send code' }).click();
+	await page.getByRole('button', { name: 'Send me a code' }).click();
 	await expect(page.getByRole('alert')).toContainText('Enter your email address');
 	await expect(page).toHaveURL(/\/sign-in(\?|$)/);
 	// The code page without a request goes back to sign-in.

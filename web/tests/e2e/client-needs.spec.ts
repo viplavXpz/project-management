@@ -255,7 +255,7 @@ test('signed_out_deep_link_keeps_its_fragment_through_sign_in', async ({ page, r
 	};
 	const before = await emailOf(fx.client_lead_email);
 	await page.getByLabel('Email or WhatsApp number').fill(fx.client_lead_email);
-	await page.getByRole('button', { name: 'Send code' }).click();
+	await page.getByRole('button', { name: 'Send me a code' }).click();
 	await expect(page).toHaveURL(/\/sign-in\/code/);
 	let code: string | null = before;
 	for (let i = 0; i < 40 && (!code || code === before); i++) {
