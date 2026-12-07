@@ -546,7 +546,7 @@
 				}} />
 			{/if}
 		</div>
-		<div class="ui-dialog__actions"><button type="button" class="btn text" onclick={() => (giveOpen = false)}>Cancel</button></div>
+		<div class="ui-dialog__actions"><button type="button" class="btn quiet small" onclick={() => (giveOpen = false)}>Cancel</button></div>
 	</Dialog>
 {/if}
 

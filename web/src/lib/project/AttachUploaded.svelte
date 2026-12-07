@@ -11,6 +11,7 @@
 	import type { FilePurpose, SlotView, VersionStudio } from '$lib/media/types';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { itemNameProblem, MAX_ITEM_NAME } from '$lib/upload/plan';
 	import { kindLabel } from './files';
 	import { listTitle } from './versions';
@@ -170,12 +171,7 @@
 					</fieldset>
 					<div class="field-row">
 						<label for="{uid}-slot">Into the item</label>
-						<select id="{uid}-slot" class="input" bind:value={choice}>
-							{#each free as s (s.id)}
-								<option value={s.id}>{s.name}</option>
-							{/each}
-							<option value={NEW}>A new item…</option>
-						</select>
+						<Select id="{uid}-slot" bind:value={choice} options={[...free.map((s) => ({ value: s.id, label: s.name })), { value: NEW, label: 'A new item…' }]} />
 					</div>
 					{#if choice === NEW}
 						<div class="field-row">

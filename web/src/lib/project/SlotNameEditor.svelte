@@ -110,7 +110,7 @@
 		</div>
 	</form>
 {:else}
-	<button type="button" class="btn text" bind:this={opener} onclick={start} data-testid="rename-item-button">
+	<button type="button" class="btn quiet small" bind:this={opener} onclick={start} data-testid="rename-item-button">
 		Rename<span class="sr-only">{' '}{slot.name}</span>
 	</button>
 {/if}

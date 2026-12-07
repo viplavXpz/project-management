@@ -132,7 +132,7 @@
 							>
 								Choose file<span class="sr-only">{' '}to continue {u.name}</span>
 							</button>
-							<button type="button" class="btn text" onclick={() => discard(u)}>
+							<button type="button" class="btn quiet small" onclick={() => discard(u)}>
 								Discard<span class="sr-only">{' '}unfinished upload of {u.name}</span>
 							</button>
 						</div>

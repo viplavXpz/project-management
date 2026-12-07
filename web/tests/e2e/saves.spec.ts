@@ -173,7 +173,7 @@ test('a field nobody touched follows another producer, and a save sends only wha
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
 	const card = await openMilestone(page, 'Layout review');
-	const endBefore = await card.getByLabel('Ends').inputValue();
+	const endBefore = (await card.getByLabel('Ends').textContent()) ?? '';
 
 	// Another producer moves the end date.
 	const other = await session(playwright, seed.lead_email);
@@ -183,12 +183,12 @@ test('a field nobody touched follows another producer, and a save sends only wha
 	});
 	expect(moved.ok()).toBeTruthy();
 	await other.dispose();
-	expect(endBefore).not.toBe('2030-03-13');
+	expect(endBefore).not.toContain('13 Mar 2030');
 
 	// Any save on the page reloads the data: the untouched End field follows.
 	await (await writeNote(page, 'Reload trigger')).getByRole('button', { name: 'Save note' }).click();
 	await expect(toast(page, 'Note saved')).toBeVisible();
-	await expect(card.getByLabel('Ends')).toHaveValue('2030-03-13');
+	await expect(card.getByLabel('Ends')).toContainText('13 Mar 2030');
 
 	// Renaming sends the name only: never the dates this page loaded earlier.
 	await card.getByLabel('Name').fill('Layout review (final)');
@@ -198,7 +198,7 @@ test('a field nobody touched follows another producer, and a save sends only wha
 	]);
 	expect(Object.keys(req.postDataJSON())).toEqual(['name']);
 	await expect(card.getByRole('heading', { name: 'Layout review (final)' })).toBeVisible();
-	await expect(card.getByLabel('Ends')).toHaveValue('2030-03-13');
+	await expect(card.getByLabel('Ends')).toContainText('13 Mar 2030');
 });
 
 test('a status saves only when one is chosen, and a refusal shows the real status', async ({ page }) => {
@@ -252,14 +252,14 @@ test('the new-milestone kind the person chose survives a reload of the page data
 	await page.getByRole('button', { name: 'Close New milestone' }).click();
 	await page.getByRole('button', { name: 'Add milestone' }).click();
 	const kind = panelOf(page).getByLabel('Kind');
-	await expect(kind).toHaveValue('delivery');
+	await expect(kind).toContainText('Final delivery');
 	// …but once the person picks a kind, reloads (any save, anyone's) never change it back.
 	await pickOption(kind, 'Review');
 	const other = await session(playwright, seed.lead_email);
 	expect((await other.put(`/api/projects/${id}/note`, { data: { body: 'Reload trigger' } })).ok()).toBeTruthy();
 	await other.dispose();
 	await expect(page.getByText('Reload trigger')).toBeVisible();
-	await expect(kind).toHaveValue('review');
+	await expect(kind).toContainText('Review');
 });
 
 test('a project goes to the client that is typed, never to one that was there before', async ({ page }) => {

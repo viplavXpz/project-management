@@ -11,12 +11,14 @@
 	import { loadReach, loadSending, planTold } from '$lib/notify/sending';
 	import { withConsent, askAccessEnds } from '$lib/project/access-ends';
 	import { viaPhrase } from '$lib/project/history';
+	import ProjectTabs from '$lib/project/ProjectTabs.svelte';
 	import type { ChangeKind, DateChange, MilestoneKind, StudioMilestone } from '$lib/project/types';
 	import { roundsUsedLine } from '$lib/review/round-lines';
 	import ClientSaid from '$lib/said/ClientSaid.svelte';
 	import type { Subject } from '$lib/said/said';
 	import type { StudioProjectData } from '$lib/server/studio-project';
 	import AddFiles from '$lib/upload/AddFiles.svelte';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Field from '$lib/ui/Field.svelte';
@@ -24,6 +26,7 @@
 	import Icon from '$lib/ui/Icon.svelte';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import SidePanel from '$lib/ui/SidePanel.svelte';
 	import Status from '$lib/ui/Status.svelte';
@@ -31,7 +34,7 @@
 	import { PLUS } from '$lib/ui/icons';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { usePanel } from '$lib/ui/panel.svelte';
-	import type { MenuEntry } from '$lib/ui/types';
+	import type { MenuEntry, Option } from '$lib/ui/types';
 	import BriefUpload from './BriefUpload.svelte';
 	import DatesCell from './DatesCell.svelte';
 	import DelaysPanel from './DelaysPanel.svelte';
@@ -303,6 +306,11 @@
 	// ---- a new milestone
 	const hasDelivery = $derived(milestones.some((m) => m.kind === 'delivery'));
 	const fresh = () => ({ name: '', kind: (hasDelivery || milestones.length === 0 ? 'review' : 'delivery') as MilestoneKind, start: '', end: '' });
+	const kindOptions = $derived<Option[]>([
+		{ value: 'review', label: 'Review' },
+		{ value: 'internal', label: 'Internal' },
+		...(hasDelivery ? [] : [{ value: 'delivery', label: 'Final delivery' }])
+	]);
 	let add = $state({ name: '', kind: 'review' as MilestoneKind, start: '', end: '' });
 	let addTried = $state(false);
 	let addMessage = $state('');
@@ -406,14 +414,22 @@
 	{/snippet}
 	{#snippet side()}
 		{#if allowed.people}
-			<button type="button" class="people" aria-label="People: {everyone.join(', ') || 'nobody yet'}" aria-expanded={key === 'people'} onclick={() => panel.open('people')}>
-				{#each everyone.slice(0, 4) as name (name)}<span class="face" data-i={initials(name)} aria-hidden="true"></span>{/each}
-				<span class="face" data-i={everyone.length > 4 ? `+${everyone.length - 4}` : undefined} aria-hidden="true">{#if everyone.length <= 4}<Icon path={PLUS} size={16} />{/if}</span>
+			<button type="button" class="btn quiet people" aria-label="People: {everyone.join(', ') || 'nobody yet'}" aria-expanded={key === 'people'} onclick={() => panel.open('people')}>
+				{#if everyone.length > 0}
+					<span class="faces" aria-hidden="true">
+						{#each everyone.slice(0, 4) as name (name)}<span class="face" data-i={initials(name)}></span>{/each}
+						{#if everyone.length > 4}<span class="face" data-i="+{everyone.length - 4}"></span>{/if}
+					</span>
+					People
+				{:else}
+					<Icon path={PLUS} size={18} />Add people
+				{/if}
 			</button>
 		{/if}
 		{#if canRecord && !data.previewing}<button type="button" class="btn quiet" onclick={() => clientSaid()}>Client said…</button>{/if}
 	{/snippet}
 </PageHeader>
+<ProjectTabs {id} side="studio" />
 
 {#if project.archived}
 	<div class="archived">
@@ -430,9 +446,9 @@
 		<Things label="Now" rows={now} {today} main={(!unsent || !maySend) && !editing && toDo > 0} showProject={false} limit={3} waiting={overview.waiting} readOnly={data.previewing} />
 	</section>
 {:else if !project.archived && !unsent}
-	<p class="nothing" data-testid="now">
-		Nothing for you.{nextDate ? ` Next: ${nextDate.name}, ${rowDay(nextDate.agreed_date ?? nextDate.planned_end, today)}` : ''}
-	</p>
+	<div class="nothing">
+		<EmptyState testid="now" line={`Nothing for you.${nextDate ? ` Next: ${nextDate.name}, ${rowDay(nextDate.agreed_date ?? nextDate.planned_end, today)}` : ''}`} />
+	</div>
 {/if}
 
 <section id="plan" aria-label="Plan">
@@ -440,7 +456,7 @@
 		<h2 tabindex="-1">Milestones</h2>
 		<p data-testid="plan-status">{planLine}</p>
 		{#if canEdit && !project.archived && !editing && milestones.length > 0}
-			<button type="button" class="btn text" disabled={!ready} onclick={() => ((editing = true), panel.close())}>Edit the plan</button>
+			<button type="button" class="btn quiet small" disabled={!ready} onclick={() => ((editing = true), panel.close())}>Edit the plan</button>
 		{/if}
 	</div>
 	{#if plan.plan_status === 'confirmed' && plan.snapshot?.on_behalf}
@@ -498,7 +514,7 @@
 			{#snippet empty()}<EmptyState line="No milestones yet. The last one is the final delivery." />{/snippet}
 			{#if finished.length > 0}
 				<li class="fold">
-					<button type="button" class="btn text" aria-expanded={showFinished} onclick={() => (showFinished = !showFinished)}>
+					<button type="button" class="btn quiet small" aria-expanded={showFinished} onclick={() => (showFinished = !showFinished)}>
 						{showFinished ? 'Hide' : 'Show'} {finished.length} finished
 					</button>
 				</li>
@@ -507,7 +523,7 @@
 			{@render rows(live)}
 		</List>
 		{#if canEdit && !project.archived}
-			<button type="button" class="btn text add" disabled={!ready} onclick={() => panel.open('new')}><Icon path={PLUS} size={18} />Add milestone</button>
+			<button type="button" class="btn quiet small add" disabled={!ready} onclick={() => panel.open('new')}><Icon path={PLUS} size={18} />Add milestone</button>
 			{#if !hasDelivery}<p class="small">The plan needs its final delivery before it can be sent.</p>{/if}
 		{/if}
 	{/if}
@@ -532,14 +548,9 @@
 	<p>
 		{#if project.studio_note}Note to the client: “{project.studio_note.body}”{:else}No note to the client.{/if}
 		{#if has('studio_note.post') && !data.previewing}
-			<button type="button" class="btn text" aria-label={project.studio_note ? 'Change the note to the client' : 'Write a note to the client'} onclick={() => (note = { id, name: project.name })}>{project.studio_note ? 'Change' : 'Write'}</button>
+			<button type="button" class="btn quiet small" aria-label={project.studio_note ? 'Change the note to the client' : 'Write a note to the client'} onclick={() => (note = { id, name: project.name })}>{project.studio_note ? 'Change' : 'Write'}</button>
 		{/if}
 	</p>
-	<nav aria-label="Project pages">
-		{#if has('version.view_internal') || has('version.view_shared')}<a href="/projects/{id}/versions" data-testid="versions-link">Versions</a>{/if}
-		<a href="/projects/{id}/files">Files</a>
-		<a href="/projects/{id}/history">History</a>
-	</nav>
 </footer>
 
 <SidePanel {key} title={panelTitle} onclose={panel.close} footer={foot}>
@@ -588,7 +599,7 @@
 	{:else if key === 'rounds'}
 		<RoundsPanel projectId={id} canMarkNotCounted={has('round.mark_not_counted')} onchanged={() => {}} />
 	{:else if key === 'new'}
-		<form id={FORM} class="new" onsubmit={addMilestone} oninput={() => (addMessage = '')} onchange={() => (addMessage = '')} novalidate>
+		<form id={FORM} class="new ui-form" onsubmit={addMilestone} oninput={() => (addMessage = '')} onchange={() => (addMessage = '')} novalidate>
 			<Field label="Name" width="full" error={addTried && !add.name.trim() ? 'Give it a name.' : ''}>
 				{#snippet children(a)}<input class="input" type="text" maxlength="120" bind:value={add.name} {...a.input} />{/snippet}
 			</Field>
@@ -602,10 +613,10 @@
 				{/snippet}
 			</Field>
 			<Field label="Starts" width="date" error={addTried && !add.start ? 'Choose the first day.' : ''}>
-				{#snippet children(a)}<input class="input" type="date" bind:value={add.start} {...a.input} />{/snippet}
+				{#snippet children(a)}<DatePicker bind:value={add.start} label="Starts" {...a.kit} />{/snippet}
 			</Field>
 			<Field label="Ends" width="date" error={addTried && !add.end ? 'Choose the last day.' : ''}>
-				{#snippet children(a)}<input class="input" type="date" bind:value={add.end} {...a.input} />{/snippet}
+				{#snippet children(a)}<DatePicker bind:value={add.end} label="Ends" {...a.kit} />{/snippet}
 			</Field>
 			<FormMessage message={addMessage} />
 		</form>
@@ -645,20 +656,15 @@
 </Dialog>
 
 <style>
-	.people {
+	.faces {
 		display: inline-flex;
-		align-items: center;
-		min-height: var(--hit);
-		padding: 0 var(--space-1);
-		border: 0;
-		background: none;
-		cursor: pointer;
+		padding-left: 4px;
 	}
 	.face {
 		display: grid;
 		place-items: center;
-		width: 32px;
-		height: 32px;
+		width: 26px;
+		height: 26px;
 		margin-left: -4px;
 		border: 2px solid var(--bg);
 		border-radius: var(--radius-round);
@@ -671,7 +677,7 @@
 		content: attr(data-i);
 	}
 	.people:hover .face {
-		background: var(--surface-2);
+		border-color: var(--surface-2);
 	}
 	.archived {
 		margin: 0 0 var(--space-5);
@@ -744,8 +750,7 @@
 		align-items: start;
 		gap: 0 var(--space-4);
 	}
-	.links a,
-	footer nav a {
+	.links a {
 		display: inline-flex;
 		align-items: center;
 		min-height: var(--hit);
@@ -753,9 +758,11 @@
 	.fold {
 		border-bottom: 1px solid var(--border);
 	}
-	.fold .btn,
+	.fold {
+		padding: var(--space-2) 0;
+	}
 	.add {
-		padding: 0;
+		margin-top: var(--space-3);
 	}
 	.send {
 		display: flex;
@@ -786,10 +793,6 @@
 	}
 	footer p {
 		margin: 0;
-	}
-	footer nav {
-		display: flex;
-		gap: var(--space-5);
 	}
 	.new {
 		display: grid;
@@ -831,9 +834,6 @@
 		}
 	}
 	@media (max-width: 767px) {
-		.plan-head .btn {
-			padding: 0;
-		}
 		.more {
 			padding-left: 0;
 		}

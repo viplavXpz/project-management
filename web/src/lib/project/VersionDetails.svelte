@@ -15,6 +15,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { uploadActivity } from '$lib/upload/activity.svelte';
 	import AttachUploaded from './AttachUploaded.svelte';
 	import ShareBar from './ShareBar.svelte';
@@ -194,10 +195,10 @@
 						{/if}
 						<div class="item-actions">
 							{#if actions.edit}
-								<button type="button" class="btn text" onclick={() => onreplace(item)} data-testid="replace-file">
+								<button type="button" class="btn quiet small" onclick={() => onreplace(item)} data-testid="replace-file">
 									Replace file<span class="sr-only"> of {item.slot_name}</span>
 								</button>
-								<button type="button" class="btn text danger-link" aria-disabled={waiting} onclick={() => removeItem(item)}>
+								<button type="button" class="btn quiet small danger-link" aria-disabled={waiting} onclick={() => removeItem(item)}>
 									Remove<span class="sr-only"> {item.slot_name} from {listTitle(version)}</span>
 								</button>
 							{/if}
@@ -212,14 +213,17 @@
 							{/if}
 							{#if actions.reprocess && (item.file.status === 'ready' || item.file.status === 'failed')}
 								{#if isExr(item.file)}
-									<label class="exr">
+									<div class="exr" data-testid="exr-view">
 										<span>Colour view</span>
-										<select class="input" value={exrView[item.id] ?? currentExrView(item.file)} onchange={(e) => (exrView[item.id] = e.currentTarget.value)} data-testid="exr-view">
-											{#each EXR_VIEWS as view (view.value)}<option value={view.value}>{view.label}</option>{/each}
-										</select>
-									</label>
+										<Select
+											label="Colour view of {item.slot_name}"
+											value={exrView[item.id] ?? currentExrView(item.file)}
+											options={EXR_VIEWS.map((view) => ({ value: view.value, label: view.label }))}
+											onValueChange={(v) => (exrView[item.id] = v)}
+										/>
+									</div>
 								{/if}
-								<button type="button" class="btn text" aria-disabled={waiting} onclick={() => reprocess(item)} data-testid="reprocess">
+								<button type="button" class="btn quiet small" aria-disabled={waiting} onclick={() => reprocess(item)} data-testid="reprocess">
 									{item.file.status === 'failed' ? 'Try again' : 'Prepare again'}<span class="sr-only">{item.file.status === 'failed' ? ' preparing' : ''} {item.slot_name}</span>
 								</button>
 							{/if}
@@ -338,10 +342,10 @@
 		gap: 2px;
 		color: var(--text-2);
 	}
-	.exr .input {
+	.exr :global(.ui-field) {
 		width: auto;
+		min-width: 12rem;
 		max-width: 100%;
-		min-height: var(--hit);
 	}
 	.flags p {
 		margin: 0;

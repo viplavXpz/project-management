@@ -6,9 +6,11 @@
 	import { sendJson } from '$lib/api/client';
 	import { rowDay } from '$lib/format';
 	import type { DelayFlag, StudioMilestone } from '$lib/project/types';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import Select from '$lib/ui/Select.svelte';
 
 	let { projectId, flags, milestones, canAdd, formId, dirty = $bindable(false) }: {
 		projectId: string;
@@ -19,6 +21,7 @@
 		dirty?: boolean;
 	} = $props();
 
+	const milestoneOptions = $derived([{ value: '', label: 'None' }, ...milestones.map((m) => ({ value: m.id, label: m.name }))]);
 	const mutator = useMutator();
 	let milestone = $state('');
 	let expected = $state('');
@@ -78,22 +81,19 @@
 	</ul>
 {/if}
 {#if canAdd}
-	<form id={formId} onsubmit={add} oninput={() => (message = '')} onchange={() => (message = '')} novalidate>
+	<form id={formId} class="ui-form" onsubmit={add} oninput={() => (message = '')} onchange={() => (message = '')} novalidate>
 		<h3>Record a delay</h3>
 		<Field label="Milestone" optional width="full">
 			{#snippet children(a)}
-				<select class="input" value={milestone} onchange={(e) => choose(e.currentTarget.value)} {...a.input}>
-					<option value="">None</option>
-					{#each milestones as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
-				</select>
+				<Select value={milestone} options={milestoneOptions} onValueChange={(v) => ((message = ''), choose(v))} {...a.kit} />
 			{/snippet}
 		</Field>
 		<div class="two">
 			<Field label="Expected on" width="full" error={tried && !expected ? 'When was it due?' : ''}>
-				{#snippet children(a)}<input class="input" type="date" bind:value={expected} {...a.input} />{/snippet}
+				{#snippet children(a)}<DatePicker bind:value={expected} label="Expected on" onValueChange={() => (message = '')} {...a.kit} />{/snippet}
 			</Field>
 			<Field label="Arrived on" width="full" error={tried && !arrived ? 'When did it come?' : ''}>
-				{#snippet children(a)}<input class="input" type="date" bind:value={arrived} {...a.input} />{/snippet}
+				{#snippet children(a)}<DatePicker bind:value={arrived} label="Arrived on" onValueChange={() => (message = '')} {...a.kit} />{/snippet}
 			</Field>
 		</div>
 		<Field label="Note" optional width="full">

@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { sendJson } from '$lib/api/client';
@@ -69,7 +70,7 @@
 
 <section class="round-history" aria-label="Feedback rounds">
 	{#if rounds.length === 0}
-		<p class="muted">No feedback rounds yet.</p>
+		<EmptyState line="No feedback rounds yet." />
 	{:else}
 		<ol class="rounds">
 			{#each rounds as r (r.id)}
@@ -79,7 +80,7 @@
 						<span class="detail" data-testid="round-note">{noteDetail(row(r).on_behalf?.note)}</span>
 					{/if}
 					{#if audience === 'studio' && canMarkNotCounted && r.counted && !(r.extra && r.extra_status === 'pending')}
-						<button type="button" class="btn text" onclick={() => ask(r.id)}>
+						<button type="button" class="btn quiet small" onclick={() => ask(r.id)}>
 							Mark not counted<span class="sr-only"> (round {r.number})</span>
 						</button>
 					{/if}
@@ -119,9 +120,6 @@
 	}
 	.rounds li > span {
 		display: block;
-	}
-	.rounds .btn {
-		padding: 0;
 	}
 	.detail {
 		font: var(--t-label);

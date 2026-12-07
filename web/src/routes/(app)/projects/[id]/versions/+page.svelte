@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
 	import type { VersionClient, VersionStudio } from '$lib/media/types';
+	import ProjectTabs from '$lib/project/ProjectTabs.svelte';
 	import VersionList from '$lib/project/VersionList.svelte';
 	import UnfinishedUploads from '$lib/upload/UnfinishedUploads.svelte';
 	import type { UnfinishedUpload } from '$lib/upload/client.svelte';
@@ -89,6 +90,7 @@
 {#key data.id}
 	{#if data.side === 'studio'}
 		<PageHeader title="Versions" parent={{ label: data.project.name, href: `/projects/${data.id}` }} meta={data.project.client_company_name ?? ""} />
+		<ProjectTabs id={data.id} side="studio" />
 		{#if archived}
 			<p class="banner" role="status">This project is archived: versions can be viewed and unshared, but not changed or shared.</p>
 		{/if}

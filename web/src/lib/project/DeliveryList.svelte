@@ -22,6 +22,9 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import { CHECK, INFO } from '$lib/ui/icons';
 	import { downloadFile } from './download';
 	import ClientSaid from '$lib/said/ClientSaid.svelte';
 	import {
@@ -268,10 +271,10 @@
 		document.querySelector<HTMLInputElement>('[data-testid="final-version"] .upload input[type="file"]')?.click();
 	}
 
-	function statusIcon(status: string): string {
-		if (status === 'ready') return '✓';
-		if (status === 'failed' || status === 'corrupt' || status === 'rejected') return '!';
-		return '…';
+	function statusIcon(status: string): 'ready' | 'bad' | 'busy' {
+		if (status === 'ready') return 'ready';
+		if (status === 'failed' || status === 'corrupt' || status === 'rejected') return 'bad';
+		return 'busy';
 	}
 
 	function slotOf(fileId: string): string {
@@ -297,7 +300,7 @@
 	{/if}
 
 	{#if s.finals.length === 0}
-		<p class="muted" data-testid="no-finals">No final files yet.</p>
+		<EmptyState testid="no-finals" line="No final files yet." />
 	{/if}
 
 	{#each s.finals as v (v.id)}
@@ -328,7 +331,7 @@
 			</header>
 
 			{#if v.items.length === 0}
-				<p class="muted">No files yet.</p>
+				<EmptyState line="No files yet." />
 			{:else}
 				<ul class="items" aria-label="Final files">
 					{#each v.items as item (item.file_id)}
@@ -337,8 +340,10 @@
 							<div class="main">
 								<h4 class="slot" data-testid="slot-name">{item.slot_name}</h4>
 								<p class="muted facts">{item.original_name}, {kindLabel(item.media_kind)}, {formatBytes(item.size_bytes)}</p>
-								<p class="status" class:bad={statusIcon(item.status) === '!'}>
-									<span aria-hidden="true">{statusIcon(item.status)}</span>
+								<p class="status" class:bad={statusIcon(item.status) === 'bad'}>
+									<span aria-hidden="true" class="mark">
+										{#if statusIcon(item.status) === 'ready'}<Icon path={CHECK} size={16} />{:else if statusIcon(item.status) === 'bad'}<Icon path={INFO} size={16} />{:else}…{/if}
+									</span>
 									{finalStatusText(item.status, item.failure_code)}
 								</p>
 							</div>
@@ -362,7 +367,7 @@
 									{/if}
 									<button
 										type="button"
-										class="btn text"
+										class="btn quiet small"
 										aria-expanded={replacing[rkey] ? 'true' : 'false'}
 										aria-disabled={replacing[rkey] && replaceBusy[rkey] ? 'true' : undefined}
 										onclick={() => {
@@ -375,7 +380,7 @@
 									>
 										{replacing[rkey] ? 'Close' : 'Replace'}<span class="sr-only">{' '}{item.slot_name}</span>
 									</button>
-									<button type="button" class="btn text danger-link" aria-disabled={busy} onclick={() => removeMaster(v, item)} data-testid="remove-master">
+									<button type="button" class="btn quiet small danger-link" aria-disabled={busy} onclick={() => removeMaster(v, item)} data-testid="remove-master">
 										Remove<span class="sr-only">{' '}{item.slot_name}</span>
 									</button>
 								</div>
@@ -432,7 +437,7 @@
 					{/if}
 					{#if !v.ever_released}
 						<!-- P-2: a mistaken final version (empty, or with the wrong masters) can go. -->
-						<button type="button" class="btn text danger-link" aria-disabled={busy} onclick={() => deleteFinal(v, `release-${v.id}`)} data-testid="delete-final">
+						<button type="button" class="btn quiet small danger-link" aria-disabled={busy} onclick={() => deleteFinal(v, `release-${v.id}`)} data-testid="delete-final">
 							Delete Final {v.number}
 						</button>
 					{/if}
@@ -708,5 +713,9 @@
 		.item .side .btn {
 			width: 100%;
 		}
+	}
+	.mark {
+		display: inline-flex;
+		vertical-align: middle;
 	}
 </style>

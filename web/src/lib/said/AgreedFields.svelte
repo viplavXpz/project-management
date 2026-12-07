@@ -7,6 +7,7 @@
 	import { tick, untrack } from 'svelte';
 	import { codeText } from '$lib/admin/errors';
 	import { rowDay } from '$lib/format';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import { CHANNELS, CHANNEL_LABEL } from '$lib/project/history';
 	import type { AgreementBody, Channel } from '$lib/project/types';
 	import {
@@ -86,15 +87,14 @@
 	{#if changeDay}
 		<div class="day">
 			<label for="{uid}-day">When?</label>
-			<input
+			<DatePicker
 				id="{uid}-day"
-				class="input"
-				type="date"
+				label="When?"
 				max={today}
 				{min}
 				bind:value={agreedOn}
-				aria-invalid={problems.agreed_on ? 'true' : undefined}
-				aria-describedby={problems.agreed_on ? `${uid}-day-err` : undefined}
+				invalid={!!problems.agreed_on}
+				describedBy={problems.agreed_on ? `${uid}-day-err` : undefined}
 			/>
 			{#if problems.agreed_on}<p class="err" id="{uid}-day-err" role="alert">{say(problems.agreed_on)}</p>{/if}
 		</div>
@@ -103,7 +103,7 @@
 			<span>When: <strong>{agreedOn === today ? 'Today' : rowDay(agreedOn)}</strong></span>
 			<button
 				type="button"
-				class="btn text"
+				class="btn quiet small"
 				aria-label="Change when they told you"
 				onclick={async () => {
 					changeDay = true;

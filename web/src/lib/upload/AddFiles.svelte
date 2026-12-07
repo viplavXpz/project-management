@@ -35,6 +35,7 @@
 	import { UPLOAD } from '$lib/ui/icons';
 	import { NETWORK_ERROR, useMutator } from '$lib/ui/mutate.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { uploadActivity } from './activity.svelte';
 	import {
 		addLabel,
@@ -406,17 +407,15 @@
 								<p class="to">Replaces {target.name}</p>
 							{:else}
 								<div class="to">
-									<select
-										id="{uid}-target-{i}"
-										class="input"
-										aria-label={`What ${file.name} becomes`}
-										value={t.kind === 'new' ? '__new__' : t.slotId}
-										onchange={(e) => setKind(i, e.currentTarget.value)}
-										data-testid="file-target"
-									>
-										<option value="__new__">A new item</option>
-										{#each slots as s (s.id)}<option value={s.id}>Replaces {s.name}</option>{/each}
-									</select>
+									<div data-testid="file-target">
+										<Select
+											id="{uid}-target-{i}"
+											label={`What ${file.name} becomes`}
+											value={t.kind === 'new' ? '__new__' : t.slotId}
+											options={[{ value: '__new__', label: 'A new item' }, ...slots.map((s) => ({ value: s.id, label: `Replaces ${s.name}` }))]}
+											onValueChange={(v) => setKind(i, v)}
+										/>
+									</div>
 									{#if t.kind === 'new'}
 										<input
 											class="input"
@@ -439,7 +438,7 @@
 			{#if fixes.length > 0}
 				<fieldset class="fixes">
 					<legend>Which comments does this fix?</legend>
-					<button type="button" class="btn text" onclick={() => (ticks = allTickable(fixes))} data-testid="tick-all">Tick all</button>
+					<button type="button" class="btn quiet small" onclick={() => (ticks = allTickable(fixes))} data-testid="tick-all">Tick all</button>
 					<ul>
 						{#each fixes as f (f.id)}
 							<li>
@@ -514,7 +513,8 @@
 		gap: var(--space-2);
 		margin: var(--space-2) 0 0;
 	}
-	.to .input {
+	.to .input,
+	.to > div {
 		flex: 1 1 12rem;
 		min-width: 0;
 		width: auto;

@@ -71,6 +71,8 @@
 	const canManageSlots = $derived(caps.has('version.upload') && !archived && !readOnly);
 
 	const openVersion = $derived(versions.find((v) => v.id === panel.id) ?? null);
+	/** "No versions yet" once for the page when no milestone has one; else a quiet line per milestone. */
+	const allEmpty = $derived(groups.length > 0 && groups.every((g) => g.versions.length === 0));
 	const openGroup = $derived(openVersion ? groups.find((g) => g.milestone.id === openVersion.milestone_id) : undefined);
 
 	/** Remove an item from the milestone altogether (only one no version holds, P-1). */
@@ -122,7 +124,11 @@
 	}
 </script>
 
-{#each groups as g, gi (g.milestone.id)}
+{#if allEmpty}
+	<EmptyState line="No versions yet." />
+{/if}
+
+{#each groups as g (g.milestone.id)}
 	{@const m = g.milestone}
 	{@const mKind = m.kind as MilestoneKind}
 	{@const msSlots = slots[m.id] ?? []}
@@ -140,7 +146,6 @@
 					milestoneId={m.id}
 					milestoneName={m.name}
 					label="Add files"
-					main={gi === 0}
 					bare={g.versions.some((v) => v.share_pending)}
 				/>
 			{/if}
@@ -153,10 +158,10 @@
 			</p>
 		{/if}
 
+		{#if g.versions.length === 0}
+			{#if !allEmpty}<p class="meta quiet">No versions yet.</p>{/if}
+		{:else}
 		<List label={`Versions of ${m.name}`} hideLabel count={g.versions.length}>
-			{#snippet empty()}
-				<EmptyState line="No versions yet." />
-			{/snippet}
 			{#each g.versions as v (v.id)}
 				{@const st = standing(v)}
 				<ListRow
@@ -176,6 +181,7 @@
 				</ListRow>
 			{/each}
 		</List>
+		{/if}
 
 		{#if canManageSlots && msSlots.length > 0}
 			{@const held = holders(g)}
@@ -188,7 +194,7 @@
 							<span class="slot-name">{s.name}</span>
 							<span class="meta">{users.length === 0 ? 'In no version' : `In ${users.map((v) => listTitle(v)).join(', ')}`}</span>
 							{#if users.length === 0}
-								<button type="button" class="btn text danger-link" aria-disabled={waiting} onclick={() => removeSlot(m, s)}>
+								<button type="button" class="btn quiet small danger-link" aria-disabled={waiting} onclick={() => removeSlot(m, s)}>
 									Remove<span class="sr-only">{' '}the item {s.name}</span>
 								</button>
 							{/if}

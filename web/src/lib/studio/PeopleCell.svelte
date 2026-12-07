@@ -36,7 +36,30 @@
 {#if tasks.length > 0}
 	<span>{fromTasks.join(', ') || (canAssign ? 'Nobody on its tasks yet' : '')}</span>
 {:else if canAssign}
-	<InlineEdit as="people" label="People on {milestone.name}" value={mine.map((a) => a.user_id)} {options} placeholder="Nobody: assign" {save} done="People saved" />
+	<!-- Nobody yet: the cell is a quiet small button (one line), not a bare word. -->
+	<span class="assign" class:empty={mine.length === 0}>
+		<InlineEdit as="people" label="People on {milestone.name}" value={mine.map((a) => a.user_id)} {options} placeholder="Nobody: assign" {save} done="People saved" />
+	</span>
 {:else}
 	<span>{mine.map((a) => a.name).join(', ')}</span>
 {/if}
+
+<style>
+	.assign.empty :global(.ui-inline) {
+		min-height: 32px;
+		min-width: 0;
+		padding: 0 var(--space-3);
+		border: 1px solid var(--control-line);
+		border-radius: var(--radius-input);
+		color: var(--text-strong);
+		font: var(--t-label);
+		font-weight: 600;
+		white-space: nowrap;
+	}
+	.assign.empty :global(.ui-inline:hover) {
+		background: var(--surface-2);
+	}
+	.assign.empty :global(.ui-inline > span) {
+		border-bottom: 0;
+	}
+</style>

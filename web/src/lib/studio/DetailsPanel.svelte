@@ -10,6 +10,7 @@
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { fieldCopy, messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import Select from '$lib/ui/Select.svelte';
 
 	let { project, formId, offerCompany, dirty = $bindable(false), onsaved }: {
 		project: StudioProject;
@@ -19,6 +20,11 @@
 		dirty?: boolean;
 		onsaved: () => void;
 	} = $props();
+
+	const SEND_MODES = [
+		{ value: 'any_member', label: 'Anyone at the client (default)' },
+		{ value: 'client_lead_only', label: 'Only client leads' }
+	];
 
 	const mutator = useMutator();
 	let companies = $state<components['schemas']['CompanyView'][]>([]);
@@ -77,16 +83,14 @@
 	}
 </script>
 
-<form id={formId} onsubmit={save} oninput={() => (message = '')} novalidate>
+<form id={formId} class="ui-form" onsubmit={save} oninput={() => (message = '')} novalidate>
 	<Field label="Project name" width="full" error={tried && !f.name.trim() ? 'Enter a project name.' : ''}>
 		{#snippet children(a)}<input class="input" type="text" maxlength="120" bind:value={f.name} {...a.input} />{/snippet}
 	</Field>
 	{#if companies.length > 1}
 		<Field label="Client" width="full" hint="Can change until something is sent or shared">
 			{#snippet children(a)}
-				<select class="input" bind:value={f.company} {...a.input}>
-					{#each companies as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
-				</select>
+				<Select bind:value={f.company} options={companies.map((c) => ({ value: c.id, label: c.name }))} onValueChange={() => (message = '')} {...a.kit} />
 			{/snippet}
 		</Field>
 	{/if}
@@ -105,10 +109,7 @@
 	</Field>
 	<Field label="Who can send feedback" width="full">
 		{#snippet children(a)}
-			<select class="input" bind:value={f.mode} {...a.input}>
-				<option value="any_member">Anyone at the client (default)</option>
-				<option value="client_lead_only">Only client leads</option>
-			</select>
+			<Select bind:value={f.mode} options={SEND_MODES} onValueChange={() => (message = '')} {...a.kit} />
 		{/snippet}
 	</Field>
 	<FormMessage {message} />

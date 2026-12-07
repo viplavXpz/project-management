@@ -10,20 +10,27 @@
 	import { askAccessEnds, withConsent } from '$lib/project/access-ends';
 	import { viaPhrase } from '$lib/project/history';
 	import type { ChangeKind, DateChange, MilestoneKind, Person, StudioMilestone, Task } from '$lib/project/types';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import InlineEdit from '$lib/ui/InlineEdit.svelte';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import type { StatusKind } from '$lib/ui/icons';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { fieldCopy, messageOf, useMutator, type MutateOptions, type MutateResult } from '$lib/ui/mutate.svelte';
 	import { createQueue } from '$lib/ui/queue';
-	import type { DayRange } from '$lib/ui/types';
+	import type { DayRange, Option } from '$lib/ui/types';
 	import PeopleCell from './PeopleCell.svelte';
 	import StatusCell from './StatusCell.svelte';
 	import { reviewFacts, versionTitle, type Row } from './milestones';
 	import { askPlanChange } from './plan-change';
+
+	const KINDS: Option[] = [
+		{ value: 'review', label: 'Review' },
+		{ value: 'internal', label: 'Internal' }
+	];
 
 	let {
 		milestone,
@@ -229,7 +236,7 @@
 			<p>Waiting for the client: you asked to {askedFor(pending)}.</p>
 			<div class="acts">
 				{#if onsaid}<button type="button" class="btn quiet" onclick={() => onsaid(pending)}>Client said…</button>{/if}
-				{#if canRequest}<button type="button" class="btn text" onclick={() => onwithdraw(pending)}>Withdraw request</button>{/if}
+				{#if canRequest}<button type="button" class="btn quiet small" onclick={() => onwithdraw(pending)}>Withdraw request</button>{/if}
 			</div>
 		</div>
 	{/if}
@@ -241,16 +248,16 @@
 			</Field>
 			<div class="two">
 				<Field label="Starts" width="full">
-					{#snippet children(a)}<input class="input" type="date" bind:value={f.start} oninput={() => (datesTouched = true)} {...a.input} aria-invalid={message ? 'true' : undefined} />{/snippet}
+					{#snippet children(a)}<DatePicker bind:value={f.start} label="Starts" onValueChange={() => ((datesTouched = true), (message = ''))} {...a.kit} invalid={!!message} />{/snippet}
 				</Field>
 				<Field label="Ends" width="full">
-					{#snippet children(a)}<input class="input" type="date" bind:value={f.end} oninput={() => (datesTouched = true)} {...a.input} aria-invalid={message ? 'true' : undefined} />{/snippet}
+					{#snippet children(a)}<DatePicker bind:value={f.end} label="Ends" onValueChange={() => ((datesTouched = true), (message = ''))} {...a.kit} invalid={!!message} />{/snippet}
 				</Field>
 			</div>
 			{#if milestone.dates_placeholder}
 				<p class="warn" data-testid="dates-placeholder">
 					These dates came from the template.
-					<button type="button" class="btn text" aria-label="Keep these dates for {milestone.name}" disabled={!ready || datesChanged} onclick={keepDates}>Keep these dates</button>
+					<button type="button" class="btn quiet small" aria-label="Keep these dates for {milestone.name}" disabled={!ready || datesChanged} onclick={keepDates}>Keep these dates</button>
 				</p>
 			{/if}
 			{#if locked}
@@ -270,10 +277,7 @@
 			{#if !isDelivery}
 				<Field label="Kind" hint={locked ? 'Agreed with the client: ask them to make it internal' : f.kind === 'internal' ? 'Clients see this name and its status' : undefined} width="full">
 					{#snippet children(a)}
-						<select class="input" bind:value={f.kind} disabled={locked} {...a.input}>
-							<option value="review">Review</option>
-							<option value="internal">Internal</option>
-						</select>
+						<Select bind:value={f.kind} options={KINDS} disabled={locked} onValueChange={() => (message = '')} {...a.kit} />
 					{/snippet}
 				</Field>
 			{/if}
@@ -405,9 +409,9 @@
 	{#if canEdit && !isDelivery && (!locked || (canRequest && !pending && !planSent))}
 		<div class="acts end">
 			{#if locked}
-				<button type="button" class="btn text" onclick={() => onrequest('make_internal')}>Ask to make it internal</button>
+				<button type="button" class="btn quiet small" onclick={() => onrequest('make_internal')}>Ask to make it internal</button>
 			{/if}
-			<button type="button" class="btn text" onclick={() => (locked ? onrequest('remove') : onremove())}>{locked ? 'Ask to remove' : 'Remove'}</button>
+			<button type="button" class="btn quiet small" onclick={() => (locked ? onrequest('remove') : onremove())}>{locked ? 'Ask to remove' : 'Remove'}</button>
 		</div>
 	{/if}
 </article>
