@@ -686,15 +686,10 @@
 	.now {
 		margin: 0 0 var(--space-6);
 	}
-	.now h2,
 	.plan-head h2 {
 		margin: 0;
 		font: var(--t-label);
 		color: var(--text-2);
-	}
-	.now h2 {
-		padding-bottom: var(--space-2);
-		border-bottom: 1px solid var(--border);
 	}
 	.nothing {
 		margin: 0 0 var(--space-6);
