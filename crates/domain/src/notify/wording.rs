@@ -1105,7 +1105,7 @@ fn button(label: &str, url: &str) -> String {
 <!--[if mso]><v:roundrect xmlns:v=\"urn:schemas-microsoft-com:vml\" href=\"{url}\" style=\"height:48px;v-text-anchor:middle;width:220px\" arcsize=\"17%\" stroke=\"f\" fillcolor=\"{ACCENT}\"><center style=\"color:#ffffff;font-family:Arial,sans-serif;font-size:15px;font-weight:bold\">{label}</center></v:roundrect><![endif]-->\
 <!--[if !mso]><!--><a href=\"{url}\" style=\"display:inline-block;background:{ACCENT};color:#ffffff;text-decoration:none;padding:14px 28px;border-radius:8px;font-size:15px;font-weight:bold;line-height:20px\">{label}</a><!--<![endif]-->\
 </td></tr></table>\
-<p style=\"margin:20px 0 0;font-size:13px;line-height:1.5;color:#6b6560\">Button not working? Copy this link: <a href=\"{url}\" style=\"color:#c25a17;word-break:break-all\">{url}</a></p>"
+<p style=\"margin:20px 0 0;font-size:13px;line-height:1.5;color:#6b6560\">If the button does not work, copy this link: <a href=\"{url}\" style=\"color:#c25a17;word-break:break-all\">{url}</a></p>"
     )
 }
 
@@ -2872,7 +2872,7 @@ mod tests {
         assert!(h.contains(">Second &lt;line&gt;.</p>"));
         // A button Outlook on Windows also draws, and the link written out.
         assert!(h.contains("<!--[if mso]>") && h.contains("v:roundrect"));
-        assert!(h.contains("Button not working? Copy this link:"));
+        assert!(h.contains("If the button does not work, copy this link:"));
         assert!(h.contains(BRAND_LINE));
         assert!(h.contains("<meta name=\"color-scheme\" content=\"light\">"));
     }

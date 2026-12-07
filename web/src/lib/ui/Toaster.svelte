@@ -18,6 +18,24 @@
 		void toasts.length;
 		measure();
 	});
+	// While a toast shows, a bar that appears or changes size a moment later (the page settling
+	// after the action) moves the stack too; nothing watches when there is no toast.
+	$effect(() => {
+		if (toasts.length === 0) return;
+		const sizes = new ResizeObserver(measure);
+		const watch = () => {
+			sizes.disconnect();
+			for (const el of document.querySelectorAll<HTMLElement>('[data-bottom-bar]')) sizes.observe(el);
+			measure();
+		};
+		const added = new MutationObserver(watch);
+		added.observe(document.body, { childList: true, subtree: true });
+		watch();
+		return () => {
+			added.disconnect();
+			sizes.disconnect();
+		};
+	});
 	onNavigate(() => {
 		requestAnimationFrame(measure);
 	});

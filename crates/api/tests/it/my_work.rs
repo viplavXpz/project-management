@@ -383,7 +383,10 @@ async fn moved_dates_say_where_they_were(pool: PgPool) {
     move_to(2, 4).await;
     assert_eq!(moved().await, Value::Null, "back where it was");
     move_to(3, 5).await;
-    sqlx::query("update app.milestones set moved_at = moved_at - interval '8 days'")
+    // Eight days before the test's own clock (the database stamps moves with the real time, and
+    // the test clock stays on its fixed day).
+    sqlx::query("update app.milestones set moved_at = $1 - interval '8 days'")
+        .bind(w.h.clock.now())
         .execute(&w.h.db.admin)
         .await
         .unwrap();
