@@ -429,7 +429,7 @@
 		{#if canRecord && !data.previewing}<button type="button" class="btn quiet" onclick={() => clientSaid()}>Client said…</button>{/if}
 	{/snippet}
 </PageHeader>
-<ProjectTabs {id} side="studio" />
+<ProjectTabs {id} side="studio" people={allowed.people} />
 
 {#if project.archived}
 	<div class="archived">
@@ -608,11 +608,7 @@
 				{#snippet children(a)}
 					<Select
 						bind:value={add.kind}
-						options={[
-							{ value: 'review', label: 'Review' },
-							{ value: 'internal', label: 'Internal' },
-							...(hasDelivery ? [] : [{ value: 'delivery', label: 'Final delivery' }])
-						]}
+						options={kindOptions}
 						onValueChange={() => (addMessage = '')}
 						{...a.kit}
 					/>

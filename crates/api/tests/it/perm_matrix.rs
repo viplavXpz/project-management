@@ -37,6 +37,7 @@ const OPEN: &[(&str, &str)] = &[
     ("POST", "/api/auth/sign-out"),
     ("GET", "/api/auth/google/start"),
     ("GET", "/api/auth/google/callback"),
+    ("GET", "/api/auth/sign-in-options"),
     ("POST", "/api/hooks/ses"),
     ("GET", "/api/hooks/whatsapp"),
     ("POST", "/api/hooks/whatsapp"),

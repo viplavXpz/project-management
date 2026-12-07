@@ -15,7 +15,12 @@
 	import { projectTabs } from './tabs';
 	import { projectCaps } from './versions';
 
-	let { id, side }: { id: string; side: 'studio' | 'client' } = $props();
+	let { id, side, people }: {
+		id: string;
+		side: 'studio' | 'client';
+		/** Whether the People panel can open for this person (the project page knows); default: the studio sees it. */
+		people?: boolean;
+	} = $props();
 
 	// What the person may open decides which tabs exist: versions for the studio's people who
 	// may see them, People for a client who may invite (the studio's People is always there).
@@ -23,7 +28,7 @@
 	const tabs = $derived(
 		projectTabs(id, page.url.pathname, side, {
 			versions: caps.has('version.view_internal') || caps.has('version.view_shared'),
-			people: side === 'studio' || caps.has('client.invite')
+			people: people ?? (side === 'studio' || caps.has('client.invite'))
 		})
 	);
 </script>

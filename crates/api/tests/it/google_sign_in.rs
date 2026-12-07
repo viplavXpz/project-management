@@ -862,3 +862,38 @@ async fn google_iat_in_future_refused(pool: PgPool) {
     .await;
     assert_eq!(location(&res), "/", "within the clock skew");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Sign-in options (the sign-in page's tabs)
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn sign_in_options_lists_the_team_domains(pool: PgPool) {
+    let h = harness_with(pool, |c| {
+        c.google_workspace_domain = "Xperie.nz, xplorazzi.com ,".into()
+    })
+    .await;
+    let res = h.get("/api/auth/sign-in-options", None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        res.headers()
+            .get("cache-control")
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    let body = body_json(res).await;
+    assert_eq!(body["google"], true);
+    assert_eq!(
+        body["team_domains"],
+        serde_json::json!(["xperie.nz", "xplorazzi.com"])
+    );
+    // Nothing else: no account, no studio, no settings.
+    assert_eq!(body.as_object().unwrap().len(), 2);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn sign_in_options_without_google(pool: PgPool) {
+    let h = harness_with(pool, |c| c.google_client_id = String::new()).await;
+    let body = body_json(h.get("/api/auth/sign-in-options", None).await).await;
+    assert_eq!(body["google"], false);
+}

@@ -24,6 +24,7 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         ("/api/auth/sign-out", &["post"]),
         ("/api/auth/google/start", &["get"]),
         ("/api/auth/google/callback", &["get"]),
+        ("/api/auth/sign-in-options", &["get"]),
         ("/api/me", &["get"]),
         ("/api/projects", &["get"]),
         ("/api/projects/{id}", &["get"]),

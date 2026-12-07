@@ -34,6 +34,8 @@
 	const detected = detectTimeZone();
 	const zone = $derived(canonicalZone(settings.time_zone.tz));
 	const zones = $derived(zoneOptions(zone, detected));
+	/** Email reaches this person: an address, and mail to it has not stopped (bounces). */
+	const emailOn = $derived(!!settings.email.address && !settings.email.suppressed);
 	const channels: ChannelKey[] = ['email', 'whatsapp'];
 
 	// One at a time, in order: a second switch clicked while the first is still saving waits its
@@ -96,7 +98,8 @@
 					<label for="email-switch" class="name">Email</label>
 					<span class="detail">{settings.email.address ?? 'No address on your account'}</span>
 				</div>
-				<input id="email-switch" type="checkbox" role="switch" class="switch" checked disabled aria-describedby="email-always" />
+				<!-- On only when there is an address that mail reaches; it cannot be switched off here. -->
+				<input id="email-switch" type="checkbox" role="switch" class="switch" checked={emailOn} disabled aria-describedby={emailOn ? 'email-always' : settings.email.suppressed ? 'email-stopped' : undefined} />
 			</li>
 			<li>
 				<div class="what">
@@ -115,12 +118,12 @@
 				/>
 			</li>
 		</ul>
-		<p id="email-always" class="note">Email is always on: sign-in codes and alerts use it.</p>
+		{#if emailOn}<p id="email-always" class="note">Email is always on: sign-in codes and alerts use it.</p>{/if}
 		<!-- Only when something is off: the sentence says what, and why. -->
 		{#if !settings.whatsapp.available || !settings.whatsapp.on || settings.whatsapp.unreachable || settings.whatsapp.opted_out_by_reply}
 			<p id="wa-status" class="note">{whatsappStatus(settings)}</p>
 		{/if}
-		{#if settings.email.suppressed}<p class="note warn">{emailStatus(settings)}</p>{/if}
+		{#if settings.email.suppressed}<p id="email-stopped" class="note warn">{emailStatus(settings)}</p>{/if}
 		{#if outsideSentence(settings)}
 			<p class="note" role="status" data-testid="sending-off">{outsideSentence(settings)}</p>
 		{:else if !settings.reachable}

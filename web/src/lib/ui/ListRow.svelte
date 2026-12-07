@@ -210,22 +210,22 @@
 	   (a long date beside the detail squeezed the name to a few letters); the button last. */
 	@media (max-width: 767px) {
 		.row {
-			grid-template-columns: minmax(0, 1fr) auto;
+			grid-template-columns: minmax(0, 1fr) fit-content(60%);
 			grid-template-areas: 'name status' 'detail detail' 'date date' 'action action';
 			gap: 0 var(--space-3);
 			align-content: center;
 			padding: var(--space-3) var(--space-3);
 		}
 		.has-menu {
-			grid-template-columns: minmax(0, 1fr) auto var(--hit);
+			grid-template-columns: minmax(0, 1fr) fit-content(60%) var(--hit);
 			grid-template-areas: 'name status menu' 'detail detail menu' 'date date menu' 'action action action';
 		}
 		.has-lead {
-			grid-template-columns: var(--hit) minmax(0, 1fr) auto;
+			grid-template-columns: var(--hit) minmax(0, 1fr) fit-content(60%);
 			grid-template-areas: 'lead name status' 'lead detail detail' 'lead date date' 'action action action';
 		}
 		.has-lead.has-menu {
-			grid-template-columns: var(--hit) minmax(0, 1fr) auto var(--hit);
+			grid-template-columns: var(--hit) minmax(0, 1fr) fit-content(60%) var(--hit);
 			grid-template-areas: 'lead name status menu' 'lead detail detail menu' 'lead date date menu' 'action action action action';
 		}
 		.lead {

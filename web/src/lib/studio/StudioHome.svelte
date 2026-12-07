@@ -60,7 +60,7 @@
 
 {#if needs.length > 0}
 	<List label="Needs you" count={needs.length} testid="needs-you">
-		<Things label="Needs you" inList rows={needs} today={home.today} main waiting={home.waiting} readOnly={data.previewing} />
+		<Things label="Needs you" inList rows={needs} today={home.today} waiting={home.waiting} readOnly={data.previewing} />
 	</List>
 {/if}
 
@@ -84,7 +84,7 @@
 				<ListRow
 					name={r.name}
 					href="/projects/{r.project_id}"
-					detail={flagged ? `${r.client_company_name} · ${healthText(r.health, r.health_reason, home.today).replace(/^(Late|At risk): /, '')}` : r.client_company_name}
+					detail={flagged ? [r.client_company_name, healthText(r.health, r.health_reason, home.today).replace(/^(Late|At risk)(: )?/, '')].filter(Boolean).join(' · ') : r.client_company_name}
 					date={next(r)}
 					testid="running-row"
 				>

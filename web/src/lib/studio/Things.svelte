@@ -26,13 +26,11 @@
 	import { sendPlan } from './send-plan';
 	import { actionLabel, lateText, orderActions, splitActions, subjectOf, thingFacts, thingSentence, thingTone, type HomeAction, type Thing } from './things';
 
-	let { label, rows, today, main = false, inList = false, showProject = true, limit, waiting = [], planHere, readOnly = false, testid }: {
+	let { label, rows, today, inList = false, showProject = true, limit, waiting = [], planHere, readOnly = false, testid }: {
 		/** Names the list. */
 		label: string;
 		rows: Thing[];
 		today: string;
-		/** Kept for callers; row buttons are never orange. */
-		main?: boolean;
 		/** The rows go inside a `List` (which draws the box and the `ul`). */
 		inList?: boolean;
 		/** The project as a link in each row (the home). */

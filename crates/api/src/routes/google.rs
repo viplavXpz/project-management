@@ -335,7 +335,10 @@ async fn callback(
 
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(start, callback, sign_in_options), components(schemas(SignInOptions)))]
+#[openapi(
+    paths(start, callback, sign_in_options),
+    components(schemas(SignInOptions))
+)]
 pub struct Doc;
 
 #[cfg(test)]

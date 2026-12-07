@@ -72,5 +72,5 @@
 		</Select.Portal>
 	</Select.Root>
 {:else}
-	<span class="ui-pill {tone}" data-testid={testid}>{@render shape(kind)}<span>{word}</span></span>
+	<span class="ui-pill {tone}" data-testid={testid} title={word}>{@render shape(kind)}<span>{word}</span></span>
 {/if}

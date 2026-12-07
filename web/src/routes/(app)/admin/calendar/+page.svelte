@@ -160,7 +160,7 @@
 
 <form class="add ui-form" onsubmit={addHoliday} novalidate aria-label="Add a holiday">
 	<Field label="Holiday date" width="full">
-		{#snippet children(a)}<DatePicker bind:value={newDate} label="Holiday date" min={istToday()} {...a.kit} />{/snippet}
+		{#snippet children(a)}<DatePicker bind:value={newDate} label="Holiday date" {...a.kit} />{/snippet}
 	</Field>
 	<Field label="Holiday name" width="full">
 		{#snippet children(a)}<input class="input" type="text" bind:value={newName} {...a.input} />{/snippet}

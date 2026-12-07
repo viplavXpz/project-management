@@ -35,7 +35,7 @@
 	function onkey(e: KeyboardEvent) {
 		if (e.key.toLowerCase() !== 'c' || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
 		const t = e.target as HTMLElement | null;
-		if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
+		if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || t.closest('[role="combobox"], [role="listbox"]'))) return;
 		if (document.querySelector('[role="dialog"]')) return;
 		comparing = !comparing;
 	}

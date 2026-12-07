@@ -468,6 +468,12 @@ input.ui-field {
 	color: var(--tone);
 	font: var(--t-label);
 	white-space: nowrap;
+	min-width: 0;
+}
+.ui-pill > span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 .ui-pill > svg {
 	flex: none;

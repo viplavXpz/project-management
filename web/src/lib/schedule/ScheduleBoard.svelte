@@ -284,7 +284,7 @@
 			<li class="clash" data-testid="clash-row">
 				<span class="who">{c.person}</span>
 				<span class="what">{c.jobs.length} jobs, {formatRange(c.start, c.end)}</span>
-				<button type="button" class="btn quiet small" onclick={() => openClash(c)}>Fix</button>
+				<button type="button" class="btn quiet small" aria-label="Fix {c.person}, {c.jobs.length} jobs, {formatRange(c.start, c.end)}" onclick={() => openClash(c)}>Fix</button>
 			</li>
 		{/each}
 		{#if clashes.length > 3 && !showAllClashes}
