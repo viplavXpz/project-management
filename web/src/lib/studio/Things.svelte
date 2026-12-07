@@ -262,16 +262,15 @@
 	.row {
 		position: relative;
 		display: grid;
-		grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.6fr) auto;
+		/* Every row has the same columns (each row is its own grid): a fixed one for the button and
+		   room for "⋯" even when a row has none, so the detail starts at the same place on every row. */
+		grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.6fr) 10rem var(--hit);
 		align-items: center;
 		gap: 0 var(--space-4);
 		min-height: var(--row);
 		padding: var(--space-3) var(--space-4);
 		border-bottom: 1px solid var(--border);
 		transition: background-color var(--fast);
-	}
-	.row.has-menu {
-		grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.6fr) auto var(--hit);
 	}
 	.row:hover {
 		background: var(--surface-2);

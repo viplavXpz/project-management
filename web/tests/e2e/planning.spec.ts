@@ -257,7 +257,9 @@ test('lead raises a date-change request', async ({ page, playwright }) => {
 	await expect(ask).toBeHidden();
 	await expect(rowOf(page, 'Layout review')).toContainText('Asked: Mon 18 Mar 2030');
 	// The header says why, not only that.
-	await expect(page.getByTestId('health')).toContainText('At risk: the move of Layout review to Mon 18 Mar 2030 is not answered yet');
+	// The label says it in a word; the reason reads in the row after the client's name.
+	await expect(page.getByTestId('health')).toContainText('At risk');
+	await expect(page.getByTestId('running-row').filter({ has: page.getByTestId('health') })).toContainText('the move of Layout review to Mon 18 Mar 2030 is not answered yet');
 });
 
 test('the studio note saves and clears', async ({ page }) => {

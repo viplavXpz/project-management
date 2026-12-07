@@ -79,13 +79,21 @@
 				<EmptyState line="No projects yet." action={data.canCreate ? { label: 'New project', href: '/projects/new' } : undefined} />
 			{/snippet}
 			{#each (allRunning ? running : running.slice(0, RUNNING_FOLD)) as r (r.project_id)}
-				<ListRow name={r.name} href="/projects/{r.project_id}" detail={r.client_company_name} date={next(r)} testid="running-row">
+				{@const flagged = r.stage !== 'delivered' && r.health !== 'on_track'}
+				<!-- The label says how it stands in a word; the reason reads after the client's name. -->
+				<ListRow
+					name={r.name}
+					href="/projects/{r.project_id}"
+					detail={flagged ? `${r.client_company_name} · ${healthText(r.health, r.health_reason, home.today).replace(/^(Late|At risk): /, '')}` : r.client_company_name}
+					date={next(r)}
+					testid="running-row"
+				>
 					{#snippet status()}
 						<span data-testid="health">
 							{#if r.stage === 'delivered'}
 								<Status kind="done" text="Delivered" />
-							{:else if r.health !== 'on_track'}
-								<Status kind={r.health} text={healthText(r.health, r.health_reason, home.today)} />
+							{:else if flagged}
+								<Status kind={r.health} text={r.health === 'late' ? 'Late' : 'At risk'} />
 							{/if}
 						</span>
 					{/snippet}

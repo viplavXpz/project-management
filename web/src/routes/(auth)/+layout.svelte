@@ -96,12 +96,14 @@
 		color: var(--text-strong);
 		font: var(--t-head);
 	}
+	/* The content starts at a fixed height, not centred: switching tabs changes its height, and a
+	   centred block would move the tabs up and down. */
 	.form {
 		display: flex;
 		flex-direction: column;
-		justify-content: center;
+		justify-content: flex-start;
 		min-width: 0;
-		padding: var(--space-6) var(--space-5);
+		padding: max(var(--space-6), 28vh) var(--space-5) var(--space-6);
 	}
 	.center {
 		width: 100%;
