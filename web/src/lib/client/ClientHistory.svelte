@@ -6,6 +6,7 @@
 	import type { HistoryEntryClient } from '$lib/project/types';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import ProjectTabs from '$lib/project/ProjectTabs.svelte';
 
 	let { id, name, entries, more, loading, failed, missing, searching, onolder, notice = $bindable() }: {
 		id: string;
@@ -24,6 +25,7 @@
 
 <div class="page">
 	<PageHeader title="History" parent={{ label: name, href: `/projects/${id}` }} />
+	<ProjectTabs id={id} side="client" />
 	{#if missing}
 		<p role="status" tabindex="-1" bind:this={notice} data-testid="entry-missing">This entry is no longer available.</p>
 	{:else if searching}

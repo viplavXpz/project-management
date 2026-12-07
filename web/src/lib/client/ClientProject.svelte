@@ -12,6 +12,7 @@
 	import type { ClientProgress } from '$lib/home/types';
 	import type { ClientMilestone, ClientPlan, ClientProject, DateChange } from '$lib/project/types';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import ProjectTabs from '$lib/project/ProjectTabs.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import FinalsCard from './FinalsCard.svelte';
 	import Steps from './Steps.svelte';
@@ -80,6 +81,7 @@
 		{parent}
 		meta={deliveryLine(project, finals?.released_on, today)}
 	/>
+	<ProjectTabs id={id} side="client" />
 
 	{#if project.late}
 		<p class="late" data-testid="late"><Status kind="late" text="Late" /> <span>{lateLine(project.late, today)}</span></p>
@@ -147,11 +149,6 @@
 		<p class="agreed" data-testid="rounds-used">{roundsLine(project, asked)}</p>
 	</section>
 
-	<nav aria-label="More about this project">
-		<a href="/projects/{id}/files">Files</a>
-		{#if can.includes('client.invite')}<a href="/projects/{id}/people">People</a>{/if}
-		<a href="/projects/{id}/history">History</a>
-	</nav>
 </div>
 
 <style>
@@ -185,8 +182,7 @@
 	}
 	.facts a,
 	.early,
-	.agreed a,
-	nav a {
+	.agreed a {
 		display: inline-flex;
 		align-items: center;
 		min-height: var(--hit);
@@ -229,11 +225,5 @@
 		.head {
 			grid-template-columns: minmax(0, 1fr) auto;
 		}
-	}
-	nav {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0 var(--space-5);
-		margin-top: var(--space-6);
 	}
 </style>

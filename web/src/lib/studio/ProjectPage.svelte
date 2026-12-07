@@ -441,9 +441,10 @@
 <BriefUpload projectId={id} />
 
 {#if now.length > 0}
-	<section class="now" aria-labelledby="now-h" data-testid="now">
-		<h2 id="now-h">Now</h2>
-		<Things label="Now" rows={now} {today} main={(!unsent || !maySend) && !editing && toDo > 0} showProject={false} limit={3} waiting={overview.waiting} readOnly={data.previewing} />
+	<section class="now" data-testid="now">
+		<List label="Now" count={now.length}>
+			<Things label="Now" rows={now} {today} inList showProject={false} limit={3} waiting={overview.waiting} readOnly={data.previewing} />
+		</List>
 	</section>
 {:else if !project.archived && !unsent}
 	<div class="nothing">

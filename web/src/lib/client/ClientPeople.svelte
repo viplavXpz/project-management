@@ -15,6 +15,7 @@
 	import Icon from '$lib/ui/Icon.svelte';
 	import { PLUS } from '$lib/ui/icons';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import ProjectTabs from '$lib/project/ProjectTabs.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { keepDraft, readDraft } from '$lib/review/draft-store';
 	import { mailTo, roleFor, roleWords } from './words';
@@ -114,6 +115,7 @@
 
 <div class="page">
 	<PageHeader title="People" parent={{ label: data.name, href: `/projects/${data.id}` }} />
+	<ProjectTabs id={data.id} side="client" />
 	<!-- svelte-ignore a11y_no_redundant_roles -->
 	<ul role="list" aria-label="People on this project">
 		{#each data.people.people as p, i (i)}

@@ -8,6 +8,7 @@
 	import Icon from '$lib/ui/Icon.svelte';
 	import { DOWNLOAD } from '$lib/ui/icons';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import ProjectTabs from '$lib/project/ProjectTabs.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
 	import BriefFiles from '$lib/files/BriefFiles.svelte';
 	import { downloadFile } from '$lib/project/download';
@@ -43,6 +44,7 @@
 
 <div class="page">
 	<PageHeader title="Files" parent={{ label: data.name, href: `/projects/${data.id}` }} />
+	<ProjectTabs id={data.id} side="client" />
 	{#if data.previewing}
 		<p data-testid="preview-note">You're previewing, so files can be viewed but not uploaded, downloaded or removed.</p>
 	{/if}
