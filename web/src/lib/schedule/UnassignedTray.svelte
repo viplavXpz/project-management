@@ -54,7 +54,7 @@
 			{/each}
 			{#if count > LIMIT}
 				<li>
-					<button type="button" class="btn text" aria-expanded={showAll} onclick={() => (showAll = !showAll)} data-testid="tray-more">
+					<button type="button" class="btn quiet small" aria-expanded={showAll} onclick={() => (showAll = !showAll)} data-testid="tray-more">
 						{showAll ? 'Show fewer' : `${count - LIMIT} more`}
 					</button>
 				</li>

@@ -1,9 +1,11 @@
 <script lang="ts">
 	/**
-	 * The ◆ of a client date on the timeline, with how it was agreed on hover and focus (D7):
+	 * The diamond of a client date on the timeline, with how it was agreed on hover and focus (D7):
 	 * "Client date 12 Dec · Agreed for the client on a call, 2 Dec". Out of the tab order (the
 	 * bar's own name and details carry the same words for keyboard and screen-reader users).
 	 */
+	import Icon from '$lib/ui/Icon.svelte';
+	import { DIAMOND } from '$lib/ui/icons';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
 	import { formatDay } from './dates';
 	import { agreedSentence } from './layout';
@@ -24,7 +26,7 @@
 			tabindex="-1"
 			data-agreed={date}
 			aria-label={text}
-			style="left:{left - 8}px">◆</button
+			style="left:{left - 8}px"><Icon path={DIAMOND} size={14} /></button
 		>
 	{/snippet}
 </Tooltip>
@@ -39,6 +41,9 @@
 		pointer-events: none;
 		z-index: 1;
 	}
+	.diamond :global(path) {
+		fill: currentColor;
+	}
 	.diamond {
 		position: absolute;
 		top: -2px;
@@ -48,8 +53,9 @@
 		border: 0;
 		background: transparent;
 		color: var(--text-strong);
-		font-size: 13px;
-		line-height: 16px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
 		cursor: help;
 		z-index: 3;
 	}

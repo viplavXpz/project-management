@@ -6,6 +6,7 @@
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import Status from '$lib/ui/Status.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { NETWORK_ERROR, createMutator, messageOf } from '$lib/ui/mutate.svelte';
@@ -73,7 +74,7 @@
 	<title>Roles · Xperienz</title>
 </svelte:head>
 
-<PageHeader title="Roles" parent={data.access.people ? { label: 'People', href: '/admin/people' } : undefined}>
+<PageHeader title="Roles">
 	{#snippet side()}
 		<a class="btn" href={`/admin/roles/new?side=${data.side}`}>New {sideLabel} role</a>
 	{/snippet}
@@ -90,7 +91,7 @@
 <List label={`${data.side === 'client' ? 'Client' : 'Studio'} roles`} count={data.roles.length} hideLabel>
 	{#each data.roles as r (r.id)}
 		<ListRow name={r.name} href={`/admin/roles/${r.id}`} detail={detail(r)} menu={menu(r)} testid="role-row">
-			{#snippet status()}<span class="kind">{r.is_builtin ? 'Built-in' : 'Custom'}</span>{/snippet}
+			{#snippet status()}{#if r.is_builtin}<Status kind="neutral" text="Built-in" />{:else}<span class="kind">Custom</span>{/if}{/snippet}
 		</ListRow>
 	{/each}
 </List>

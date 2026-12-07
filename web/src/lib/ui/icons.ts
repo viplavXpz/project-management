@@ -17,6 +17,10 @@ export const PLAY = 'M8 5l11 7-11 7z';
 export const PAUSE = 'M8 5v14M16 5v14';
 export const FULLSCREEN = 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5';
 export const COMPARE = 'M12 3v18M4 6h5v12H4zM15 6h5v12h-5z';
+export const LIST = 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01';
+export const DIAMOND = 'M12 3l8 9-8 9-8-9z';
+export const HOURGLASS = 'M6 3h12M6 21h12M7 3c0 5 5 6 5 9s-5 4-5 9M17 3c0 5-5 6-5 9s5 4 5 9';
+export const ARROW_RIGHT = 'M4 12h15M13 6l6 6-6 6';
 export const INFO = 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5v.01';
 
 /** The states a thing can be in. Each (but `neutral`, a plain grey label) has its own shape, so colour is never the only signal. */

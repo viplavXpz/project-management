@@ -1,7 +1,11 @@
+<script lang="ts">
+	import PageHeader from '$lib/ui/PageHeader.svelte';
+</script>
+
 <svelte:head><title>Sharing and QC · Xperienz</title></svelte:head>
 
 <article class="doc" data-testid="help-sharing">
-	<h1>Sharing and QC</h1>
+	<PageHeader title="Sharing and QC" />
 	<p>Two choices per project, set by the Lead or an Admin under "Sharing and QC" in the project's menu.</p>
 
 	<h2>Who shares with the client</h2>
@@ -33,7 +37,6 @@
 		margin: var(--space-6) auto;
 		padding: 0 var(--space-4);
 	}
-	h1,
 	h2 {
 		color: var(--text-strong);
 	}

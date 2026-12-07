@@ -237,7 +237,8 @@ test('a client sees the plain not-found page in the admin area', async ({ page }
 test('a custom role can be created and deleted; built-in roles cannot be deleted', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/people');
-	await page.getByRole('link', { name: 'What each role can do' }).click();
+	// "What each role can do" is now the Roles tab of the admin strip.
+	await page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'Roles' }).click();
 	await expect(page.getByRole('heading', { name: 'Roles', level: 1 })).toBeVisible();
 	await expect(page.getByRole('link', { name: 'People', exact: true }).first()).toBeVisible();
 

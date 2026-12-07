@@ -29,6 +29,7 @@
 		VIDEO_SHORTCUTS
 	} from './player';
 	import { attachGestures, type Marking } from './gestures';
+	import Select from '$lib/ui/Select.svelte';
 	import Scrubber from './Scrubber.svelte';
 	import type { MediaSource, MediaSprite } from './types';
 
@@ -360,7 +361,7 @@
 
 	function onkeydown(e: KeyboardEvent) {
 		const target = e.target as HTMLElement;
-		if (target.closest('select, input, textarea, summary')) return;
+		if (target.closest('select, input, textarea, summary, [role="combobox"]')) return;
 		if (onrangekey && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'i' || e.key === 'I' || e.key === 'o' || e.key === 'O')) {
 			e.preventDefault();
 			onrangekey(e.key.toLowerCase() === 'i' ? 'in' : 'out');
@@ -394,8 +395,7 @@
 		}
 	}
 
-	function chooseQuality(e: Event) {
-		const next = (e.currentTarget as HTMLSelectElement).value;
+	function chooseQuality(next: string) {
 		const source = sources.find((s) => s.rendition === next);
 		if (!source || next === rendition) return;
 		rendition = next;
@@ -509,14 +509,26 @@
 					>
 				{/if}
 				{#if options.length > 1}
-					<label class="quality">
-						<span>Quality</span>
-						<select class="input" value={rendition} onchange={chooseQuality}>
-							{#each options as o (o.rendition)}
-								<option value={o.rendition}>{qualityLabel(o.rendition)}</option>
-							{/each}
-						</select>
-					</label>
+					<div class="quality">
+						<span aria-hidden="true">Quality</span>
+						{#if fullscreen}
+							<!-- A list in the page's body is hidden while the stage is fullscreen: the browser's own list shows. -->
+							<select class="input" aria-label="Quality" value={rendition} onchange={(e) => chooseQuality(e.currentTarget.value)}>
+								{#each options as o (o.rendition)}
+									<option value={o.rendition}>{qualityLabel(o.rendition)}</option>
+								{/each}
+							</select>
+						{:else}
+							<div class="quality-select">
+								<Select
+									label="Quality"
+									value={rendition ?? ''}
+									options={options.map((o) => ({ value: o.rendition, label: qualityLabel(o.rendition) }))}
+									onValueChange={chooseQuality}
+								/>
+							</div>
+						{/if}
+					</div>
 				{/if}
 				{#if ontogglefullscreen}
 					<button
@@ -669,6 +681,9 @@
 		gap: var(--space-2);
 		color: var(--text-2);
 		font-size: 13px;
+	}
+	.quality-select {
+		width: 6.5rem;
 	}
 	.quality .input {
 		width: auto;

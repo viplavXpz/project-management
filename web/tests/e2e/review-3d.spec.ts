@@ -172,7 +172,7 @@ test('studio_look_saved_is_what_client_sees', async ({ page, request, browser })
 	await openReview(page, f);
 	await needsRealStorage(page, f, test.skip);
 	await waitForModel(page);
-	await pickOption(page.getByTestId('lighting-select'), 'Daylight');
+	await pickOption(page.getByLabel('Lighting'), 'Daylight');
 	await page.getByTestId('exposure-slider').fill('2');
 	await page.getByTestId('save-look').click();
 	await expect(page.getByText('Clients now see the model with this lighting.')).toBeVisible();

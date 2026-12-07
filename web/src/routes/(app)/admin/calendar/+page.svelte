@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { sendJson } from '$lib/api/client';
-	import { rowDay } from '$lib/format';
+	import { istToday, rowDay } from '$lib/format';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -157,11 +158,11 @@
 	{/each}
 </List>
 
-<form class="add" onsubmit={addHoliday} novalidate aria-label="Add a holiday">
-	<Field label="Holiday date" width="date">
-		{#snippet children(a)}<input class="input" type="date" bind:value={newDate} {...a.input} />{/snippet}
+<form class="add ui-form" onsubmit={addHoliday} novalidate aria-label="Add a holiday">
+	<Field label="Holiday date" width="full">
+		{#snippet children(a)}<DatePicker bind:value={newDate} label="Holiday date" min={istToday()} {...a.kit} />{/snippet}
 	</Field>
-	<Field label="Holiday name">
+	<Field label="Holiday name" width="full">
 		{#snippet children(a)}<input class="input" type="text" bind:value={newName} {...a.input} />{/snippet}
 	</Field>
 	<button type="submit" class="btn quiet" aria-disabled={!newDate || !newName.trim() ? 'true' : undefined}>Add holiday</button>
@@ -198,10 +199,6 @@
 		margin-top: 0;
 	}
 	.add {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-4);
-		align-items: end;
 		margin-top: var(--space-5);
 	}
 	.add :global(.fld + .fld) {

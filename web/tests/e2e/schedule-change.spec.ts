@@ -341,7 +341,7 @@ test('a_double_booking_is_one_row_and_fixed_by_picking_someone_free_in_two_click
 	await expect(page.getByTestId('clash-row')).toHaveCount(1);
 	await expect(page.getByTestId('clash-row')).toContainText('Meera');
 	// Click 1: the clash row. Click 2: a free person under one of its jobs.
-	await page.getByTestId('clash-row').click();
+	await page.getByTestId('clash-row').getByRole('button', { name: 'Fix' }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByTestId('clash-jobs').locator('li')).toHaveCount(2);
 	await dialog.getByTestId('give-job').first().click();

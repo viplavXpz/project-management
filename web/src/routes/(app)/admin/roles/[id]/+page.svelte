@@ -8,6 +8,7 @@
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import CapabilityGroups from '$lib/components/CapabilityGroups.svelte';
 
 	let { data } = $props();
@@ -74,18 +75,23 @@
 <PageHeader title={heading} parent={{ label: 'Roles', href: `/admin/roles?side=${data.side}` }} />
 
 <form onsubmit={save} novalidate>
-	<div class="top">
-		<Field label="Name" hint="Up to 80 characters.">
+	<div class="top ui-form">
+		<Field label="Name" width="full" hint="Up to 80 characters.">
 			{#snippet children(a)}<input class="input" type="text" bind:value={name} maxlength="80" required {...a.input} />{/snippet}
 		</Field>
 
 		{#if data.side === 'studio'}
-			<Field label="Project access" hint={scopeFixed ? "A built-in role's project access can't be changed." : undefined}>
+			<Field label="Project access" width="full" hint={scopeFixed ? "A built-in role's project access can't be changed." : undefined}>
 				{#snippet children(a)}
-					<select class="input" bind:value={scope} disabled={scopeFixed} {...a.input}>
-						<option value="all">All projects</option>
-						<option value="assigned">Assigned projects only</option>
-					</select>
+					<Select
+						bind:value={scope}
+						disabled={scopeFixed}
+						options={[
+							{ value: 'all', label: 'All projects' },
+							{ value: 'assigned', label: 'Assigned projects only' }
+						]}
+						{...a.kit}
+					/>
 				{/snippet}
 			</Field>
 		{/if}
@@ -123,9 +129,10 @@
 
 <style>
 	.top {
-		display: grid;
-		gap: var(--space-3);
 		margin-bottom: var(--space-6);
+	}
+	.top :global(.fld + .fld) {
+		margin-top: 0;
 	}
 	.label {
 		margin: 0 0 var(--space-2);

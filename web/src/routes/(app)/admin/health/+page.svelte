@@ -28,6 +28,7 @@
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import List from '$lib/ui/List.svelte';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
@@ -98,15 +99,12 @@
 </script>
 
 <svelte:head>
-	<title>Health · Admin · Xperienz</title>
+	<title>System health · Admin · Xperienz</title>
 </svelte:head>
 
-<header class="head">
-	<h1 tabindex="-1" data-testid="health-verdict">{verdict(problems.length, problems.length - faults(problems))}</h1>
-	{#if problems.length === 0 && s}
-		<p class="meta">Checked {s.checks.length > 0 ? formatInstant(s.checks[0].checked_at) : 'just now'}.</p>
-	{/if}
-</header>
+<PageHeader title="System health">
+	{#snippet meta()}<span data-testid="health-verdict">{verdict(problems.length, problems.length - faults(problems))}</span>{#if problems.length === 0 && s}. Checked {s.checks.length > 0 ? formatInstant(s.checks[0].checked_at) : 'just now'}.{/if}{/snippet}
+</PageHeader>
 
 <FormMessage {message} />
 
@@ -119,7 +117,7 @@
 {/if}
 
 <div class="more">
-	<button type="button" class="btn text" aria-expanded={details} aria-controls="health-details" onclick={() => (details = !details)}>
+	<button type="button" class="btn quiet" aria-expanded={details} aria-controls="health-details" onclick={() => (details = !details)}>
 		{details ? 'Hide details' : 'Details'}
 	</button>
 </div>
@@ -280,29 +278,8 @@
 {/if}
 
 <style>
-	.head {
-		margin: 0 0 var(--space-5);
-	}
-	h1 {
-		margin: 0;
-		font: var(--t-title);
-		color: var(--text-strong);
-	}
-	h1:focus {
-		outline: none;
-	}
-	.meta {
-		margin: var(--space-1) 0 0;
-		font: var(--t-label);
-		font-weight: 400;
-		color: var(--text-2);
-	}
 	.more {
 		margin-top: var(--space-5);
-	}
-	/* A text button keeps its padding for the hit area; its words line up with the list. */
-	.more :global(.btn.text) {
-		margin-left: calc(var(--space-2) * -1);
 	}
 	.details {
 		display: grid;

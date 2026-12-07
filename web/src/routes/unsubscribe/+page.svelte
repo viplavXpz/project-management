@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
 
 	let { data, form } = $props();
 	const q = $derived(page.url.searchParams);
@@ -13,20 +14,20 @@
 
 <main class="wrap">
 	{#if form?.done}
-		<h1 data-testid="unsub-done">Done</h1>
+		<div data-testid="unsub-done"><PageHeader title="Done" /></div>
 		<p>You will not get {what} from the studio portal any more. Everything else stays as it was.</p>
 		<p class="muted">You can change this in Settings after you sign in.</p>
 	{:else if form?.lastChannel}
-		<h1 data-testid="unsub-last-channel">We cannot stop these emails</h1>
+		<div data-testid="unsub-last-channel"><PageHeader title="We cannot stop these emails" /></div>
 		<p>
 			They are the only way we can reach you about an answer the studio added for you. Sign in to the portal and
 			turn on another way of reaching you (WhatsApp) in Settings first.
 		</p>
 	{:else if !data.valid || form?.done === false}
-		<h1 data-testid="unsub-invalid">This link does not work</h1>
+		<div data-testid="unsub-invalid"><PageHeader title="This link does not work" /></div>
 		<p>It may be old or incomplete. Sign in and use Settings to choose what you get.</p>
 	{:else}
-		<h1>Stop {what}?</h1>
+		<PageHeader title="Stop {what}?" />
 		<p>You will still get everything else.</p>
 		<form method="POST">
 			{#each ['u', 'c', 'ch', 't'] as k (k)}
@@ -42,11 +43,6 @@
 		max-width: 32rem;
 		margin: var(--space-8) auto;
 		padding: 0 var(--space-4);
-	}
-	h1 {
-		margin: 0 0 var(--space-3);
-		font: var(--t-title);
-		color: var(--text-strong);
 	}
 	p {
 		margin: 0 0 var(--space-4);

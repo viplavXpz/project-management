@@ -81,7 +81,7 @@
 			b.projectName,
 			`${formatRange(b.start, b.end)} (${days} working ${days === 1 ? 'day' : 'days'})`
 		];
-		if (b.agreedDate) parts.push(`◆ client date ${formatDay(b.agreedDate)}`);
+		if (b.agreedDate) parts.push(`Client date ${formatDay(b.agreedDate)}`);
 		if (b.doubleBooked) parts.push('Double-booked');
 		if (b.pendingChange) parts.push('Change waiting for the client');
 		if (b.done) parts.push('Done');

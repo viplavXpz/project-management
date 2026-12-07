@@ -1,7 +1,11 @@
 <script lang="ts">
 	import type { Span } from '$lib/help/markdown';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
 
 	let { data } = $props();
+
+	const first = $derived(data.blocks.find((b) => b.kind === 'heading' && b.level === 1));
+	const title = $derived(first && first.kind === 'heading' ? first.spans.map((s) => s.text).join('') : 'Correcting a recorded decision');
 </script>
 
 <svelte:head><title>Correcting a recorded decision · Xperienz</title></svelte:head>
@@ -13,12 +17,11 @@
 {/snippet}
 
 <article class="doc" data-testid="help-correcting">
-	{#if data.canAudit}
-		<p class="back"><a href="/admin/audit?recorded=1">Back to the audit log</a></p>
-	{/if}
+	<PageHeader {title} parent={data.canAudit ? { label: 'Back to the audit log', href: '/admin/audit?recorded=1' } : undefined} />
 	{#each data.blocks as b, i (i)}
 		{#if b.kind === 'heading'}
-			{#if b.level === 1}<h1>{@render line(b.spans)}</h1>
+			{#if b.level === 1}
+				<!-- The page's heading is the PageHeader above. -->
 			{:else if b.level === 2}<h2>{@render line(b.spans)}</h2>
 			{:else}<h3>{@render line(b.spans)}</h3>{/if}
 		{:else if b.kind === 'paragraph'}
@@ -39,9 +42,6 @@
 	.doc {
 		max-width: 46rem;
 		line-height: 1.55;
-	}
-	.back {
-		margin: 0 0 var(--space-3);
 	}
 	h2 {
 		margin-top: var(--space-5, 2rem);
