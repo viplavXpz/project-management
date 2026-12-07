@@ -5,6 +5,7 @@
 	import DeliveryList from '$lib/project/DeliveryList.svelte';
 	import type { UnfinishedUpload } from '$lib/upload/client.svelte';
 	import UnfinishedUploads from '$lib/upload/UnfinishedUploads.svelte';
+	import ProjectTabs from '$lib/project/ProjectTabs.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 
 	let { data }: {
@@ -43,6 +44,7 @@
 
 <div class="page">
 	<PageHeader title="Files" parent={{ label: data.name, href: `/projects/${data.id}` }} />
+	<ProjectTabs id={data.id} side="studio" />
 	{#if data.previewing}
 		<p data-testid="preview-note">You're previewing, so files can be viewed but not uploaded, delivered, downloaded or removed.</p>
 	{/if}

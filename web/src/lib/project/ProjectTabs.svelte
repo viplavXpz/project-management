@@ -1,0 +1,53 @@
+<script lang="ts">
+	/**
+	 * ProjectTabs: the pages of one project as a row of links under its title (Overview, Versions,
+	 * Files, History, People). Each tab is its own page, so these are links, drawn like `Tabs`; the
+	 * current one has `aria-current="page"`. On a phone the row scrolls sideways.
+	 *
+	 * ```svelte
+	 * <PageHeader … />
+	 * <ProjectTabs id={data.id} side="studio" />
+	 *
+	 * Which tabs exist follows the person's rights on this project.
+	 * ```
+	 */
+	import { page } from '$app/state';
+	import { projectTabs } from './tabs';
+	import { projectCaps } from './versions';
+
+	let { id, side }: { id: string; side: 'studio' | 'client' } = $props();
+
+	// What the person may open decides which tabs exist: versions for the studio's people who
+	// may see them, People for a client who may invite (the studio's People is always there).
+	const caps = $derived(projectCaps(page.data.me ?? null, id));
+	const tabs = $derived(
+		projectTabs(id, page.url.pathname, side, {
+			versions: caps.has('version.view_internal') || caps.has('version.view_shared'),
+			people: side === 'studio' || caps.has('client.invite')
+		})
+	);
+</script>
+
+<nav class="ui-tabs__list project-tabs" aria-label="Project pages">
+	{#each tabs as tab (tab.href)}
+		<a
+			class="ui-tabs__tab"
+			href={tab.href}
+			aria-current={tab.current ? 'page' : undefined}
+			data-state={tab.current ? 'active' : 'inactive'}
+			data-testid="project-tab-{tab.label.toLowerCase()}">{tab.label}</a
+		>
+	{/each}
+</nav>
+
+<style>
+	.project-tabs {
+		margin: 0 0 var(--space-5);
+	}
+	.project-tabs a {
+		display: inline-flex;
+		align-items: center;
+		text-decoration: none;
+		white-space: nowrap;
+	}
+</style>
