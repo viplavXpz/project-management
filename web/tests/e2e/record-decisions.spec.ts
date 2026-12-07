@@ -292,7 +292,10 @@ test('client_said_validates_like_the_server', async ({ page }) => {
 	// A later day than today cannot be chosen at all.
 	await dialog.getByLabel('When?').click();
 	await expect(page.locator(`.ui-cal__day[data-value="${localDay(1)}"]`)).toHaveAttribute('data-disabled', /.*/);
+	// Escape closes only the calendar: the dialog does not ask to close.
 	await page.keyboard.press('Escape');
+	await expect(page.locator('.ui-cal__day').first()).toBeHidden();
+	await expect(page.getByRole('dialog', { name: 'Close without recording?' })).toHaveCount(0);
 	await dialog.getByLabel('Note for the record').fill('   ');
 	await record.click();
 

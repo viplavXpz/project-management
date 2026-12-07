@@ -1374,7 +1374,11 @@
 </Dialog>
 
 <style>
-	/* The room takes the whole window under the head: nothing scrolls but the comments and the strip. */
+	/* The room takes the whole window under the head: nothing scrolls but the comments and the strip.
+	   The page never scrolls, so it keeps no room for a scrollbar either (an empty strip otherwise). */
+	:global(html:has(.room)) {
+		scrollbar-gutter: auto;
+	}
 	:global(body:has(.room)) {
 		height: 100dvh;
 		overflow: hidden;

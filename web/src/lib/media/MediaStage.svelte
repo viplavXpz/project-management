@@ -153,7 +153,8 @@
 			}
 		}
 		const onkey = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') pseudo = false;
+			// An open list (quality, lighting) takes this Escape for itself.
+			if (e.key === 'Escape' && !document.querySelector('.ui-panel[data-state="open"]')) pseudo = false;
 		};
 		window.addEventListener('keydown', onkey);
 		return () => {

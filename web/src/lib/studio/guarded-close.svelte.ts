@@ -22,6 +22,8 @@ export function guardedClose(of: { open: () => boolean; busy: () => boolean; dir
 	}
 	function escape(event: KeyboardEvent) {
 		if (event.key !== 'Escape' || !of.open() || confirmState.current) return;
+		// An open list or calendar inside the dialog takes this Escape for itself.
+		if (document.querySelector('.ui-panel[data-state="open"]')) return;
 		event.preventDefault();
 		event.stopPropagation();
 		void cancel();
