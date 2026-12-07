@@ -13,6 +13,8 @@
 	import AddFiles from '$lib/upload/AddFiles.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import List from '$lib/ui/List.svelte';
+	import ListRow from '$lib/ui/ListRow.svelte';
 	import {
 		draftLine,
 		fixState,
@@ -233,13 +235,19 @@
 </script>
 
 {#if total === 0}
-	<div class="empty" data-testid="my-work-empty-wrap">
-		{#if hideFinished}
-			<EmptyState line="Nothing left to do: finished work is hidden." />
-		{:else}
-			<p class="empty-title" data-testid="my-work-empty">Nothing assigned to you right now.</p>
-			<p class="muted">A milestone, a task or a client comment from a lead shows up here.</p>
-		{/if}
+	<div data-testid="my-work-empty-wrap">
+		<List label="My work" hideLabel count={0}>
+			{#snippet empty()}
+				{#if hideFinished}
+					<EmptyState line="Nothing left to do: finished work is hidden." />
+				{:else}
+					<EmptyState
+						testid="my-work-empty"
+						line="Nothing assigned to you right now. A milestone, a task or a client comment from a lead shows up here."
+					/>
+				{/if}
+			{/snippet}
+		</List>
 	</div>
 {/if}
 {#if view.truncated}
@@ -252,7 +260,7 @@
 		{#each fixGroups as g, gi (g.key)}
 			{@const shown = g.fixes.filter((f) => !(hideFinished && finishedFix(f)))}
 			{#if shown.length > 0}
-				<div class="fix-group" data-fix-group={g.key}>
+				<div class="fix-group box" data-fix-group={g.key}>
 					<div class="group-head">
 						<div class="gtext">
 							<h3>{g.projectName}, {g.milestone}</h3>
@@ -291,39 +299,36 @@
 {/if}
 
 {#if checks.length}
-	<section class="block" aria-labelledby="g-checks" data-testid="work-checks">
-		<h2 id="g-checks">To check <span class="count num">{checks.length}</span></h2>
-		{#each checks as c, ci (c.request_id)}
-			<div class="check" data-testid="work-check">
-				<div class="gtext">
-					<h3>{c.milestone_name}, Draft {c.draft}</h3>
-					<p>{c.project.name}. Asked by {c.asked_by}.</p>
-					{#if c.look_at}<p>Look at: {c.look_at}</p>{/if}
-				</div>
-				<a class="btn" class:quiet={ci > 0 || mainGroup >= 0} href={c.link} data-testid="check-open">
-					Check<span class="sr-only"> {c.milestone_name}, Draft {c.draft}</span>
-				</a>
-			</div>
-		{/each}
-	</section>
+	<div data-testid="work-checks">
+		<List label="To check" count={checks.length}>
+			{#each checks as c (c.request_id)}
+				<ListRow
+					name="{c.milestone_name}, Draft {c.draft}"
+					href={c.link}
+					detail="{c.project.name}. Asked by {c.asked_by}.{c.look_at ? ` Look at: ${c.look_at}` : ''}"
+					action={{ label: 'Check', name: `Check ${c.milestone_name}, Draft ${c.draft}`, href: c.link, testid: 'check-open' }}
+					testid="work-check"
+				/>
+			{/each}
+		</List>
+	</div>
 {/if}
 
 {#if drafts.length}
-	<section class="block" aria-labelledby="g-drafts" data-testid="work-drafts">
-		<h2 id="g-drafts">Your drafts <span class="count num">{drafts.length}</span></h2>
-		{#each drafts as d, di (d.version_id)}
-			<div class="check" data-testid="work-draft">
-				<div class="gtext">
-					<h3>{d.milestone.name}, Draft {d.draft}</h3>
-					<p>{d.project.name}</p>
-					<p class:warn={d.state === 'needs_work'} class:ok={d.state === 'passed'}>{draftLine(d)}</p>
-				</div>
-				<a class="btn" class:quiet={di > 0 || checks.length > 0 || mainGroup >= 0} href={d.link} data-testid="draft-open">
-					Open<span class="sr-only"> {d.milestone.name}, Draft {d.draft}</span>
-				</a>
-			</div>
-		{/each}
-	</section>
+	<div data-testid="work-drafts">
+		<List label="Your drafts" count={drafts.length}>
+			{#each drafts as d (d.version_id)}
+				<ListRow
+					name="{d.milestone.name}, Draft {d.draft}"
+					href={d.link}
+					tone={d.state === 'needs_work' ? 'orange' : d.state === 'passed' ? 'green' : undefined}
+					detail="{d.project.name}. {draftLine(d)}"
+					action={{ label: 'Open', name: `Open ${d.milestone.name}, Draft ${d.draft}`, href: d.link, testid: 'draft-open' }}
+					testid="work-draft"
+				/>
+			{/each}
+		</List>
+	</div>
 {/if}
 
 {#if passing}
@@ -339,23 +344,21 @@
 
 {#each groups as g (g.key)}
 	{#if g.items.length}
-		<section class="block" aria-labelledby={`g-${g.key}`} data-work-group={g.key}>
-			<h2 id={`g-${g.key}`}>
-				{GROUP_LABEL[g.key]}
-				<span class="count num" data-testid={`count-${g.key}`}>{g.items.length}</span>
-			</h2>
-			{#each g.items as item (item.id)}
-				<WorkRow
-					{item}
-					today={view.today}
-					status={statusOf(item)}
-					moved={item.moved_from ? `Moved from ${formatRange(item.moved_from.start, item.moved_from.end)}` : null}
-					error={errors[item.id] ?? ''}
-					busy={busyId === item.id || mutator.busy}
-					onstatus={(s) => change(g.key, item, s)}
-				/>
-			{/each}
-		</section>
+		<div data-work-group={g.key}>
+			<List label={GROUP_LABEL[g.key]} count={g.items.length}>
+				{#each g.items as item (item.id)}
+					<WorkRow
+						{item}
+						today={view.today}
+						status={statusOf(item)}
+						moved={item.moved_from ? `Moved from ${formatRange(item.moved_from.start, item.moved_from.end)}` : null}
+						error={errors[item.id] ?? ''}
+						busy={busyId === item.id || mutator.busy}
+						onstatus={(s) => change(g.key, item, s)}
+					/>
+				{/each}
+			</List>
+		</div>
 	{/if}
 {/each}
 
@@ -368,24 +371,22 @@
 
 <style>
 	.block {
-		margin-top: var(--space-7);
-	}
-	.block:first-of-type {
-		margin-top: 0;
+		margin: 0 0 var(--space-6);
 	}
 	h2 {
 		margin: 0 0 var(--space-3);
 		font: var(--t-head);
 		color: var(--text-strong);
 	}
-	.count {
-		margin-left: var(--space-2);
-		font: var(--t-tiny);
-		color: var(--text-2);
+	.box {
+		margin: 0 0 var(--space-4);
+		background: var(--surface-1);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		overflow: clip;
 	}
-	.fix-group {
-		margin-top: var(--space-5);
-		border-top: 1px solid var(--border);
+	.box > :global(article:last-child) {
+		border-bottom: 0;
 	}
 	.group-head {
 		display: flex;
@@ -393,7 +394,8 @@
 		align-items: flex-start;
 		justify-content: space-between;
 		gap: var(--space-3);
-		padding: var(--space-4) 0 var(--space-2);
+		padding: var(--space-3) var(--space-4);
+		border-bottom: 1px solid var(--border);
 	}
 	.gtext {
 		min-width: 0;
@@ -416,21 +418,6 @@
 		font: var(--t-label);
 		font-weight: 400;
 	}
-	.check {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-3);
-		padding: var(--space-3) 0;
-		border-top: 1px solid var(--border);
-	}
-	.gtext .warn {
-		color: var(--warning);
-	}
-	.gtext .ok {
-		color: var(--text-strong);
-	}
 	.pass-all {
 		margin-top: var(--space-2);
 	}
@@ -439,19 +426,7 @@
 		align-items: center;
 		gap: var(--space-2);
 		min-height: var(--hit);
-		margin-top: var(--space-6);
 		font: var(--t-label);
 		color: var(--text-2);
-	}
-	.empty {
-		margin-bottom: var(--space-5);
-	}
-	.empty p {
-		margin: 0;
-	}
-	.empty-title {
-		font: var(--t-head);
-		color: var(--text-strong);
-		margin-bottom: var(--space-2) !important;
 	}
 </style>

@@ -55,6 +55,13 @@ test('three_comments_from_whatsapp_then_assigned_both_from_the_home @ci', async 
 	const clicks = await countClicks(page);
 
 	const row = page.getByTestId('waiting').getByTestId('thing').filter({ hasText: 'review Review fixture' });
+	// "Copy message" waits in the row's "⋯" menu: reached, opened and chosen with the keyboard alone.
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+	await row.getByRole('button', { name: /^More for/ }).focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('menuitem', { name: 'Copy message' })).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(toast(page, 'Message copied')).toBeVisible();
 	await row.getByRole('button', { name: /^Client said/ }).click();
 	const dialog = said(page);
 	// The pressed row first, the rest behind one button.

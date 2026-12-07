@@ -5,6 +5,7 @@
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
 	import NoticeList from '$lib/notify/NoticeList.svelte';
 	import { CATEGORIES, categoriesFor } from '$lib/notify/labels';
@@ -18,13 +19,15 @@
 	const hasUnread = $derived(data.page.items.some((n) => !n.read));
 	const now = $derived(new Date());
 
-	// Choosing an option does nothing by itself (arrow keys would reload the list at every step);
-	// the Apply button submits. Without scripts the form is a plain GET.
-	function apply(e: SubmitEvent) {
-		e.preventDefault();
-		const category = new FormData(e.currentTarget as HTMLFormElement).get('category');
-		const q = category ? `?category=${encodeURIComponent(String(category))}` : '';
-		void goto(`/notifications${q}`);
+	// Choosing a category shows it at once (the list is a link: no button to press).
+	let category = $derived(data.category);
+	const options = $derived([
+		{ value: '', label: 'All notifications' },
+		...categoriesFor(side).map((key) => ({ value: key, label: CATEGORIES[key].label }))
+	]);
+	function choose(value: string) {
+		if (value === data.category) return;
+		void goto(value ? `/notifications?category=${encodeURIComponent(value)}` : '/notifications');
 	}
 
 	async function markAll() {
@@ -62,18 +65,10 @@
 	</PageHeader>
 	<FormMessage {message} />
 
-	<form class="filter" method="get" action="/notifications" onsubmit={apply}>
-		<label>
-			<span class="sr-only">Show</span>
-			<select class="input" name="category" value={data.category}>
-				<option value="">All notifications</option>
-				{#each categoriesFor(side) as key (key)}
-					<option value={key}>{CATEGORIES[key].label}</option>
-				{/each}
-			</select>
-		</label>
-		<button type="submit" class="btn quiet">Apply</button>
-	</form>
+	<div class="filter">
+		<label for="category" class="sr-only">Show</label>
+		<Select id="category" value={category} {options} onValueChange={choose} />
+	</div>
 
 	{#if data.page.items.length === 0}
 		<EmptyState
@@ -84,7 +79,7 @@
 					: 'Nothing yet. When something needs you, it shows up here.'}
 		/>
 	{:else}
-		<NoticeList items={data.page.items} group {now} />
+		<NoticeList items={data.page.items} group boxed {now} />
 	{/if}
 
 	<nav class="paging" aria-label="Pages">
@@ -105,15 +100,8 @@
 		margin: 0 auto;
 	}
 	.filter {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2);
-		align-items: center;
+		max-width: 20rem;
 		margin-bottom: var(--space-4);
-	}
-	.filter label {
-		flex: 0 1 20rem;
-		min-width: 0;
 	}
 	.paging {
 		display: flex;

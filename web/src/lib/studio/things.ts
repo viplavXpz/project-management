@@ -208,3 +208,19 @@ export function matches(query: string, ...text: (string | null | undefined)[]): 
 	const hay = text.filter(Boolean).join(' ').toLowerCase();
 	return query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 }
+
+/** One visible action per row: the first is shown, the rest wait in the row's "⋯" menu. */
+export function splitActions<T>(actions: T[]): { shown: T | null; more: T[] } {
+	return { shown: actions[0] ?? null, more: actions.slice(1) };
+}
+
+/** The order a row shows its actions in: the server's, but "Copy message" goes last (it is a helper, never the row's main action). */
+export function orderActions(actions: HomeAction[]): HomeAction[] {
+	return [...actions.filter((a) => a !== 'copy_message'), ...actions.filter((a) => a === 'copy_message')];
+}
+
+/** The dot of a row: red when something is wrong or late, blue when a client holds it, else orange (the person's move). */
+export function thingTone(t: Pick<Thing, 'kind' | 'key'>, waitingKeys: ReadonlySet<string>): 'red' | 'orange' | 'blue' {
+	if (t.kind === 'late_work' || t.kind === 'client_late' || t.kind === 'double_booking') return 'red';
+	return waitingKeys.has(t.key) ? 'blue' : 'orange';
+}

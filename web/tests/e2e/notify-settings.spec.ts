@@ -60,14 +60,13 @@ test('bell_shows_unread_and_marks_read', async ({ page, request }) => {
 	await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible();
 });
 
-test('category_filter_waits_for_apply', async ({ page, request }) => {
+test('category_filter_applies_at_once', async ({ page, request }) => {
 	const f = await setup(request);
 	await signInAs(page, f.client_lead!.email);
 	await open(page, '/notifications');
+	await expect(page.getByRole('button', { name: 'Apply' })).toHaveCount(0);
 	await pickOption(page.getByLabel('Show'), 'Reviews');
-	// Choosing does nothing by itself (a keyboard user can arrow through the list).
-	await expect(page).toHaveURL(/\/notifications$/);
-	await page.getByRole('button', { name: 'Apply' }).click();
+	// Choosing shows that category at once: there is no button to press.
 	await expect(page).toHaveURL(/\/notifications\?category=reviews$/);
 });
 

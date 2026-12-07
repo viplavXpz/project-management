@@ -10,6 +10,8 @@
 	import type { ClientProject } from '$lib/project/types';
 	import DayBar from '$lib/ui/DayBar.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import List from '$lib/ui/List.svelte';
+	import ListRow from '$lib/ui/ListRow.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { releaseSeen } from './finals-seen';
@@ -32,6 +34,15 @@
 	const rows = $derived(
 		things(home, projects).filter((t) => !t.files || !hydrated || !releaseSeen(userId, t.key.split(':')[1], t.files))
 	);
+	let projectsBox = $state<HTMLElement>();
+	/** The skip link lands on the "Projects" heading itself, past the things to do. */
+	function toProjects(e: MouseEvent) {
+		const heading = projectsBox?.querySelector<HTMLElement>('h2');
+		if (!heading) return;
+		e.preventDefault();
+		heading.tabIndex = -1;
+		heading.focus();
+	}
 	const waits = $derived(home.needs_you.filter((n) => !n.can_act));
 	const released = (id: string) => home.projects.find((v) => v.project_id === id)?.files_ready_on;
 </script>
@@ -41,43 +52,40 @@
 		<PageHeader title="No projects" />
 		<EmptyState line="You are not on a project right now. If you should be, ask the person at the studio who invited you." />
 	{:else}
-		{#if rows.length > 0}<a class="skip-link inner" href="#projects-h">Skip to your projects</a>{/if}
+		{#if rows.length > 0}<a class="skip-link inner" href="#projects-box" onclick={toProjects}>Skip to your projects</a>{/if}
 		<PageHeader title={thingsHeading(rows.length)} />
-		<section id="needs-you" aria-label="Things for you">
-			<!-- svelte-ignore a11y_no_redundant_roles -->
-			<ul role="list">
-				{#each rows as t, i (t.key)}
-					<li data-testid="need" data-key={t.key}>
-						<div class="what">
-							<strong>{t.title}</strong>
-							<span>{t.detail}</span>
-							{#if t.urgency}<DayBar urgency={t.urgency} today={home.today} size="mini" due={t.due} />{/if}
-						</div>
-						<a class="btn" class:quiet={i > 0} href={t.href} aria-label={t.name}>{t.button}</a>
-					</li>
-				{/each}
-			</ul>
-		</section>
+		{#if rows.length > 0}
+			<section id="needs-you" aria-label="Things for you">
+				<List label="Things for you" hideLabel count={rows.length}>
+					{#each rows as t, i (t.key)}
+						<li class="need" data-testid="need" data-key={t.key}>
+							<div class="what">
+								<strong>{t.title}</strong>
+								<span>{t.detail}</span>
+								{#if t.urgency}<DayBar urgency={t.urgency} today={home.today} size="mini" due={t.due} />{/if}
+							</div>
+							<a class="btn" class:quiet={i > 0} href={t.href} aria-label={t.name}>{t.button}</a>
+						</li>
+					{/each}
+				</List>
+			</section>
+		{/if}
 		{#if waits.length > 0}
 			<section id="waiting-for-lead" aria-label="With your team">
 				{#each waits as n (n.key)}<p data-key={n.key}>{n.project_name}: {waitingLine(n, home.today, null)}</p>{/each}
 			</section>
 		{/if}
 
-		<section aria-labelledby="projects-h">
-			<h2 id="projects-h" tabindex="-1">Projects</h2>
-			<!-- svelte-ignore a11y_no_redundant_roles -->
-			<ul role="list" class="projects">
+		<div id="projects-box" bind:this={projectsBox}>
+			<List label="Projects" count={projects.length}>
 				{#each projects as p (p.id)}
 					{@const s = projectStatus(p, home.needs_you, !!released(p.id))}
-					<li data-testid="project-card">
-						<a class="name" href="/projects/{p.id}">{p.name}</a>
-						<span class="state"><Status kind={s.kind} text={s.text} /></span>
-						<span class="when num">{deliveryLine(p, released(p.id), home.today)}</span>
-					</li>
+					<ListRow name={p.name} href="/projects/{p.id}" detail={deliveryLine(p, released(p.id), home.today)} testid="project-card">
+						{#snippet status()}<Status kind={s.kind} text={s.text} />{/snippet}
+					</ListRow>
 				{/each}
-			</ul>
-		</section>
+			</List>
+		</div>
 	{/if}
 </div>
 
@@ -93,22 +101,14 @@
 	section {
 		margin: 0 0 var(--space-6);
 	}
-	ul {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-	}
-	#needs-you li {
+	.need {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-4);
 		min-height: var(--row);
-		padding: var(--space-3) 0;
+		padding: var(--space-3) var(--space-4);
 		border-bottom: 1px solid var(--border);
-	}
-	#needs-you li:first-child {
-		border-top: 1px solid var(--border);
 	}
 	.what {
 		display: grid;
@@ -126,80 +126,18 @@
 		color: var(--text);
 		hyphens: auto;
 	}
-	.btn {
+	.need .btn {
 		flex: none;
 		min-width: 88px;
 	}
 	#waiting-for-lead p {
 		margin: 0 0 var(--space-1);
 	}
-	h2 {
-		margin: 0;
-		padding-bottom: var(--space-2);
-		border-bottom: 1px solid var(--border);
-		font: var(--t-label);
-		color: var(--text-2);
-	}
-	.projects li {
-		position: relative;
-		display: grid;
-		grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr);
-		grid-template-areas: 'name when state';
-		align-items: center;
-		gap: 0 var(--space-4);
-		min-height: var(--row);
-		padding: var(--space-2) 0;
-		border-bottom: 1px solid var(--border);
-	}
-	.projects li:hover {
-		background: var(--surface-1);
-	}
-	.name {
-		grid-area: name;
-		font: var(--t-strong);
-		color: var(--text-strong);
-		text-decoration: none;
-		hyphens: auto;
-	}
-	/* The whole row is the link. */
-	.name::after {
-		content: '';
-		position: absolute;
-		inset: 0;
-	}
-	.name:focus-visible {
-		outline: none;
-	}
-	.name:focus-visible::after {
-		outline: 2px solid var(--focus);
-		outline-offset: -2px;
-	}
-	.state {
-		grid-area: state;
-	}
-	.when {
-		grid-area: when;
-		color: var(--text);
-	}
-	/* A long name never runs into the state: two lines of its own, then when and state below. */
 	@media (max-width: 767px) {
 		/* Every row alike: the bar on its own line, the words under it, however many days it has. */
 		.what :global(.daybar) {
 			display: grid;
 			justify-items: start;
-		}
-		.projects li {
-			grid-template-columns: minmax(0, 1fr) auto;
-			grid-template-areas: 'name name' 'when state';
-			gap: var(--space-1) var(--space-3);
-			padding: var(--space-3) 0;
-		}
-		.name {
-			display: -webkit-box;
-			-webkit-box-orient: vertical;
-			-webkit-line-clamp: 2;
-			line-clamp: 2;
-			overflow: hidden;
 		}
 	}
 </style>

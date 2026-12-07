@@ -8,6 +8,7 @@
 	import { onMount, tick } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
 	import { onLive } from '$lib/live/connection.svelte';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { BELL } from '$lib/ui/icons';
 	import Popover from '$lib/ui/Popover.svelte';
@@ -102,7 +103,7 @@
 		<div class="head">
 			<h2 tabindex="-1" bind:this={heading}>Notifications</h2>
 			{#if !readOnly && unread > 0}
-				<button type="button" class="btn text" onclick={markAll}>Mark all as read</button>
+				<button type="button" class="btn quiet small" onclick={markAll}>Mark all as read</button>
 			{/if}
 		</div>
 		{#if failed}
@@ -110,7 +111,7 @@
 		{:else if !loaded}
 			<p class="muted pad" role="status">Loading…</p>
 		{:else if items.length === 0}
-			<p class="muted pad">Nothing yet. When something needs you, it shows up here.</p>
+			<EmptyState line="Nothing yet. When something needs you, it shows up here." />
 		{:else}
 			<NoticeList {items} compact {now} {zone} onopen={() => (open = false)} />
 		{/if}

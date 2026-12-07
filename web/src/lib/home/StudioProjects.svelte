@@ -37,7 +37,7 @@
 			testid="project-row"
 		>
 			{#snippet status()}
-				{#if p.archived}<Status kind="not_started" text="Archived" />
+				{#if p.archived}<Status kind="neutral" text="Archived" />
 				{:else if p.stage === 'delivered'}<Status kind="done" text="Delivered" />
 				{:else if p.health !== 'on_track'}<Status kind={p.health} text={healthText(p.health, p.health_reason)} />{/if}
 			{/snippet}

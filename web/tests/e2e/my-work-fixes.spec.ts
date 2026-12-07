@@ -51,7 +51,9 @@ test('fix_card_deep_link_opens_the_frame', async ({ page }) => {
 	await page.goto('/my-work');
 	await page.locator('html[data-hydrated]').waitFor();
 	const card = page.locator(`[data-work-fix="${fx.fix.comment}"]`);
-	await card.getByTestId('fix-link').click();
+	// "Open frame" waits in the fix row's "⋯" menu.
+	await card.getByRole('button', { name: /^More for/ }).click();
+	await page.getByRole('menuitem', { name: 'Open frame' }).click();
 	const want = `/projects/${fx.project}/versions/${fx.fix.version}?item=${fx.fix.file}&comment=${fx.fix.comment}`;
 	await page.waitForURL((u) => u.pathname + u.search === want);
 	await page.locator('html[data-hydrated]').waitFor();
@@ -60,7 +62,12 @@ test('fix_card_deep_link_opens_the_frame', async ({ page }) => {
 
 const MIB = 1024 * 1024;
 const card = (page: Page, fx: Fixture) => page.locator(`[data-work-fix="${fx.fix.comment}"]`);
-const strip = (page: Page, fx: Fixture) => card(page, fx).getByRole('group', { name: /^Status of Fix #4/ });
+/** The status dropdown of the fix (a pill; its name says the state it shows). */
+const strip = (page: Page, fx: Fixture) => card(page, fx).getByRole('combobox', { name: /^Status of Fix #4/ });
+const setTo = async (page: Page, fx: Fixture, state: string) => {
+	await strip(page, fx).click();
+	await page.getByRole('option', { name: state, exact: true }).click();
+};
 
 async function openMyWork(page: Page, fx: Fixture) {
 	await signInAs(page, fx.artist_email);
@@ -70,8 +77,8 @@ async function openMyWork(page: Page, fx: Fixture) {
 
 test('done_waits_for_the_next_version_folds_the_card_and_undo_takes_it_back', async ({ page }) => {
 	await openMyWork(page, fx);
-	await expect(strip(page, fx).getByRole('button', { name: 'Not started' })).toHaveAttribute('aria-pressed', 'true');
-	await strip(page, fx).getByRole('button', { name: 'Done', exact: true }).click();
+	await expect(strip(page, fx)).toHaveAccessibleName(/, Not started$/);
+	await setTo(page, fx, 'Done');
 	await expect(page.getByText('Marked done, waiting for the next version')).toBeVisible();
 	await expect(card(page, fx).getByTestId('fix-done-hint')).toHaveText('Done, waiting for the next version');
 	// It is one folded line now: no frame.
@@ -79,14 +86,14 @@ test('done_waits_for_the_next_version_folds_the_card_and_undo_takes_it_back', as
 	// The mark is the server's (S1), and it stays after a reload; the comment itself is not closed.
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(strip(page, fx).getByRole('button', { name: 'Done', exact: true })).toHaveAttribute('aria-pressed', 'true');
+	await expect(strip(page, fx)).toHaveAccessibleName(/, Done$/);
 	const fixes = (await (await page.request.get('/api/me/fixes')).json()) as { comment_id: string; done: boolean; status: string }[];
 	const mine = fixes.find((f) => f.comment_id === fx.fix.comment);
 	expect(mine?.done).toBe(true);
 	expect(mine?.status).not.toBe('addressed');
 	// Not done after all: one press.
-	await strip(page, fx).getByRole('button', { name: 'Not started' }).click();
-	await expect(strip(page, fx).getByRole('button', { name: 'Not started' })).toHaveAttribute('aria-pressed', 'true');
+	await setTo(page, fx, 'Not started');
+	await expect(strip(page, fx)).toHaveAccessibleName(/, Not started$/);
 	await expect(card(page, fx).getByTestId('fix-done-hint')).toHaveCount(0);
 });
 
@@ -117,7 +124,7 @@ test('upload_sheet_ticks_only_what_is_done_and_the_button_names_its_result', asy
 	expect(axe.violations).toEqual([]);
 	await sheet.getByRole('button', { name: 'Cancel' }).click();
 	// Marked Done first: now it starts ticked.
-	await strip(page, fx).getByRole('button', { name: 'Done', exact: true }).click();
+	await setTo(page, fx, 'Done');
 	await expect(card(page, fx).getByTestId('fix-done-hint')).toBeVisible();
 	await group.getByTestId('add-files-input').setInputFiles(file);
 	await expect(page.getByTestId('add-files-sheet').getByRole('checkbox', { name: /Make the cap darker/ })).toBeChecked();
@@ -156,7 +163,7 @@ test('upload_runs_in_the_background_makes_the_draft_and_ticks_the_fix', async ({
 	test.skip(process.env.E2E_STORAGE !== 'garage', 'real uploads need the API on Garage');
 	test.setTimeout(180_000);
 	await openMyWork(page, fx);
-	await strip(page, fx).getByRole('button', { name: 'Done', exact: true }).click();
+	await setTo(page, fx, 'Done');
 	await expect(card(page, fx).getByTestId('fix-done-hint')).toBeVisible();
 	const file = info.outputPath('cap.mp4');
 	mkdirSync(dirname(file), { recursive: true });

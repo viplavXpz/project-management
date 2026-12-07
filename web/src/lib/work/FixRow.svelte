@@ -1,16 +1,17 @@
 <script lang="ts">
 	/**
 	 * One client comment to fix: the frame large enough to read, the comment in full, where it
-	 * came from, and the same status strip as a task. "Done" means "made, waiting for the next
+	 * came from, and the same status dropdown as a task; "Pass on…" and "Open frame" are in its "..." menu. "Done" means "made, waiting for the next
 	 * version": the client sees it fixed only once the version is shared. A done fix folds to one
 	 * line. No client name except those who disagree (the artist's card shows a dispute, M3), and
 	 * never an artist name.
 	 */
 	import BoardThumb from '$lib/review/BoardThumb.svelte';
+	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
+	import Status from '$lib/ui/Status.svelte';
 	import { fixPlaceLabel, inDraftLabel, fixSourceLabel, FIX_OPTIONS, type FixState } from './labels';
 	import { handedOverLine } from './pass-on-rules';
 	import type { WorkFixData } from './types';
-	import StatusStrip from './StatusStrip.svelte';
 
 	let {
 		fix,
@@ -34,6 +35,10 @@
 	const inDraft = $derived(fix.in_draft ?? null);
 	const done = $derived(state === 'done' || !!inDraft);
 	const disputed = $derived(fix.disputed_by ?? []);
+	const menu = $derived([
+		...(!inDraft && !done && fix.can_pass_on ? [{ label: 'Pass on…', onselect: onpass }] : []),
+		{ label: 'Open frame', href: fix.link }
+	]);
 </script>
 
 <article class="fix" class:done id="item-{fix.comment_id}" data-work-fix={fix.comment_id} aria-label={`${place}${inDraft ? `, ${inDraftLabel(inDraft)}` : done ? ', done' : ''}`}>
@@ -55,9 +60,14 @@
 			</p>
 		{/if}
 		<div class="controls">
-			{#if inDraft}<p class="hint" data-testid="fix-in-draft">{inDraftLabel(inDraft)}</p>{:else}<StatusStrip label={`Status of ${place}`} options={FIX_OPTIONS} value={state} {busy} onselect={(v) => onstate(v as FixState)} />{/if}
-			{#if !inDraft && !done && fix.can_pass_on}<button type="button" class="btn text" data-testid="fix-pass-on" onclick={onpass}>Pass on…<span class="sr-only"> {place}</span></button>{/if}
-			<a class="open" href={fix.link} data-testid="fix-link">Open frame<span class="sr-only"> for {place}</span></a>
+			{#if inDraft}<p class="hint" data-testid="fix-in-draft">{inDraftLabel(inDraft)}</p>{:else}<Status
+					kind={state}
+					label={`Status of ${place}`}
+					options={FIX_OPTIONS.map((o) => o.value)}
+					disabled={busy}
+					onchange={(k) => onstate(k as FixState)}
+				/>{/if}
+			<OverflowMenu label="More for {place}" items={menu} />
 		</div>
 		{#if done && !inDraft}<p class="hint" data-testid="fix-done-hint">Done, waiting for the next version</p>{/if}
 		{#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -69,13 +79,13 @@
 		display: grid;
 		grid-template-columns: minmax(0, 224px) minmax(0, 1fr);
 		gap: var(--space-5);
-		padding: var(--space-4) 0;
+		padding: var(--space-4);
 		border-bottom: 1px solid var(--border);
 		align-items: start;
 	}
 	.fix.done {
 		grid-template-columns: minmax(0, 1fr);
-		padding: var(--space-3) 0;
+		padding: var(--space-3) var(--space-4);
 	}
 	.fix:target {
 		outline: 2px solid var(--focus);
@@ -144,12 +154,6 @@
 		align-items: center;
 		gap: var(--space-2) var(--space-4);
 		margin-top: var(--space-2);
-	}
-	.open {
-		display: inline-flex;
-		align-items: center;
-		min-height: var(--hit);
-		color: var(--text-strong);
 	}
 	@media (max-width: 767px) {
 		.fix {

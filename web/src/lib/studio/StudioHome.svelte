@@ -21,6 +21,8 @@
 	provideMutator();
 
 	let query = $state('');
+	const RUNNING_FOLD = 5;
+	let allRunning = $state(false);
 	const home = $derived(data.home);
 	const found = (t: Thing) =>
 		matches(query, t.project_name, t.client_company_name, ...(t.booked ?? []).map((b) => b.project_name));
@@ -57,16 +59,17 @@
 {/if}
 
 {#if needs.length > 0}
-	<div class="group">
-		<Things label="Needs you" rows={needs} today={home.today} main waiting={home.waiting} readOnly={data.previewing} testid="needs-you" />
-	</div>
+	<List label="Needs you" count={needs.length} testid="needs-you">
+		<Things label="Needs you" inList rows={needs} today={home.today} main waiting={home.waiting} readOnly={data.previewing} />
+	</List>
 {/if}
 
 {#if waiting.length > 0}
-	<section class="group" id="waiting" aria-labelledby="waiting-h">
-		<h2 id="waiting-h">Waiting on clients <span class="num">{waiting.length}</span></h2>
-		<Things label="Waiting on clients" rows={waiting} today={home.today} waiting={home.waiting} readOnly={data.previewing} testid="waiting" />
-	</section>
+	<div id="waiting">
+		<List label="Waiting on clients" count={waiting.length} note="oldest first" testid="waiting">
+			<Things label="Waiting on clients" inList rows={waiting} today={home.today} waiting={home.waiting} readOnly={data.previewing} />
+		</List>
+	</div>
 {/if}
 
 {#if running.length > 0 || query.trim() === ''}
@@ -75,22 +78,22 @@
 			{#snippet empty()}
 				<EmptyState line="No projects yet." action={data.canCreate ? { label: 'New project', href: '/projects/new' } : undefined} />
 			{/snippet}
-			{#each running as r (r.project_id)}
-				<li class="run" data-testid="running-row">
-					<div class="name">
-						<a href="/projects/{r.project_id}">{r.name}</a>
-						<span>{r.client_company_name}</span>
-					</div>
-					<div class="why" data-testid="health">
-						{#if r.stage === 'delivered'}
-							<Status kind="done" text="Delivered" />
-						{:else if r.health !== 'on_track'}
-							<Status kind={r.health} text={healthText(r.health, r.health_reason, home.today)} />
-						{/if}
-					</div>
-					<div class="next num">{next(r)}</div>
-				</li>
+			{#each (allRunning ? running : running.slice(0, RUNNING_FOLD)) as r (r.project_id)}
+				<ListRow name={r.name} href="/projects/{r.project_id}" detail={r.client_company_name} date={next(r)} testid="running-row">
+					{#snippet status()}
+						<span data-testid="health">
+							{#if r.stage === 'delivered'}
+								<Status kind="done" text="Delivered" />
+							{:else if r.health !== 'on_track'}
+								<Status kind={r.health} text={healthText(r.health, r.health_reason, home.today)} />
+							{/if}
+						</span>
+					{/snippet}
+				</ListRow>
 			{/each}
+			{#if running.length > RUNNING_FOLD && !allRunning}
+				<li class="fold"><button type="button" class="btn text" onclick={() => (allRunning = true)}>Show all {running.length}</button></li>
+			{/if}
 		</List>
 	</div>
 {/if}
@@ -111,62 +114,15 @@
 	.find {
 		width: 200px;
 	}
-	.group {
-		margin: 0 0 var(--space-6);
-	}
-	.group:not(section) {
-		border-top: 1px solid var(--border);
-	}
-	h2 {
+	.fold {
 		display: flex;
 		align-items: center;
-		gap: 6px;
-		min-height: var(--space-6);
-		margin: 0;
-		border-bottom: 1px solid var(--border);
-		font: var(--t-label);
-		color: var(--text-2);
+		min-height: var(--hit);
+		padding: 0 var(--space-4);
+		border-top: 1px solid var(--border);
 	}
-	.run {
-		position: relative;
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 16rem);
-		align-items: center;
-		gap: 0 var(--space-4);
-		min-height: var(--row);
-		padding: var(--space-2) 0;
-		border-bottom: 1px solid var(--border);
-	}
-	.run:hover {
-		background: var(--surface-1);
-	}
-	.name {
-		display: grid;
-		min-width: 0;
-		hyphens: auto;
-		overflow-wrap: anywhere;
-		color: var(--text-2);
-	}
-	.name a {
-		font: var(--t-strong);
-		text-decoration: none;
-	}
-	.name a::after {
-		content: '';
-		position: absolute;
-		inset: 0;
-	}
-	.name a:focus-visible {
-		outline: none;
-	}
-	.name a:focus-visible::after {
-		outline: 2px solid var(--focus);
-		outline-offset: -2px;
-	}
-	.next {
-		color: var(--text-2);
-		text-align: right;
-		overflow-wrap: break-word;
+	.fold .btn {
+		padding: 0;
 	}
 	.switch a {
 		display: inline-flex;
@@ -177,13 +133,6 @@
 	@media (max-width: 767px) {
 		.find {
 			flex: 1 1 11rem;
-		}
-		/* The name on its own line, however long; then why, then the next date. */
-		.run {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.next {
-			text-align: left;
 		}
 	}
 </style>

@@ -11,6 +11,7 @@
 		items,
 		group = false,
 		compact = false,
+		boxed = false,
 		now = new Date(),
 		zone,
 		onopen
@@ -18,6 +19,8 @@
 		items: NoticeItem[];
 		group?: boolean;
 		compact?: boolean;
+		/** A box (surface, edge, rounded) like the other lists: for the page, not the bell's panel. */
+		boxed?: boolean;
 		now?: Date;
 		/** The person's IANA zone, for dates older than a day. */
 		zone?: string;
@@ -55,7 +58,7 @@
 	</a>
 {/snippet}
 
-<ul class="notices" class:compact>
+<ul class="notices" class:compact class:boxed>
 	{#each entries as e (e.head.id)}
 		<li>
 			{@render notice(e.head)}
@@ -80,6 +83,12 @@
 		padding: 0;
 		display: flex;
 		flex-direction: column;
+	}
+	.boxed {
+		background: var(--surface-1);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		overflow: clip;
 	}
 	.notices > li {
 		border-bottom: 1px solid var(--border);
