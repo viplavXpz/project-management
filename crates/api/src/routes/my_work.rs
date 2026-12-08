@@ -470,7 +470,7 @@ fn draft(
     security(("session" = [])),
     responses((status = 200, body = WorkView), (status = 404))
 )]
-async fn read(
+pub(crate) async fn read(
     State(state): State<AppState>,
     Authed(p): Authed,
 ) -> Result<Json<WorkView>, ApiError> {

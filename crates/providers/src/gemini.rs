@@ -1,8 +1,7 @@
 //! The AI helper's model (Gemini), behind a trait so tests never call Google.
 //!
-//! Task 0 defines the trait and its types, and [`NotConfigured`], which refuses every turn; lane 2
-//! adds the real adapter (`GEMINI_API_KEY`, `GEMINI_MODEL`) and a scripted fake. The request
-//! types may grow there.
+//! [`GeminiHttp`] is the real adapter (`GEMINI_API_KEY`, `GEMINI_MODEL`); [`NotConfigured`]
+//! refuses every turn when no key is set; [`FakeGemini`] is the scripted model of the tests.
 
 use std::fmt;
 use std::sync::Mutex;
@@ -63,6 +62,11 @@ pub enum ChatError {
 #[async_trait]
 pub trait Chat: Send + Sync {
     async fn turn(&self, req: &ChatRequest) -> Result<ChatReply, ChatError>;
+
+    /// Whether a model is set up at all (a key is present). Only [`NotConfigured`] says no.
+    fn is_configured(&self) -> bool {
+        true
+    }
 }
 
 /// The model when none is configured: every turn is refused.
@@ -73,6 +77,10 @@ pub struct NotConfigured;
 impl Chat for NotConfigured {
     async fn turn(&self, _req: &ChatRequest) -> Result<ChatReply, ChatError> {
         Err(ChatError::NotConfigured)
+    }
+
+    fn is_configured(&self) -> bool {
+        false
     }
 }
 
@@ -170,9 +178,15 @@ fn build_body(req: &ChatRequest) -> Value {
         let decls: Vec<Value> = req
             .tools
             .iter()
-            .map(
-                |t| json!({ "name": t.name, "description": t.description, "parameters": t.params }),
-            )
+            .map(|t| {
+                let mut decl = json!({ "name": t.name, "description": t.description });
+                // A tool without arguments sends no `parameters` at all (Gemini refuses an
+                // empty object schema).
+                if let Some(params) = &t.params {
+                    decl["parameters"] = params.clone();
+                }
+                decl
+            })
             .collect();
         body["tools"] = json!([{ "functionDeclarations": decls }]);
     }
@@ -232,7 +246,8 @@ fn parse_reply(v: &Value) -> Result<ChatReply, ChatError> {
         text: (!text.is_empty()).then_some(text),
         tool_calls,
         tokens_in: count("promptTokenCount"),
-        tokens_out: count("candidatesTokenCount"),
+        // Thinking tokens are billed as output.
+        tokens_out: count("candidatesTokenCount").saturating_add(count("thoughtsTokenCount")),
     })
 }
 
@@ -281,19 +296,35 @@ fn classify_send_error(e: reqwest::Error) -> ChatError {
     }
 }
 
-/// A scripted model for tests: replies come out in order, and every request is kept.
+/// A scripted model for tests: replies (or failures) come out in order, and every request is
+/// kept. More can be queued at any time, so a test can script a fake the app already holds.
 #[derive(Debug, Default)]
 pub struct FakeGemini {
-    script: Mutex<std::collections::VecDeque<ChatReply>>,
+    script: Mutex<std::collections::VecDeque<Result<ChatReply, ChatError>>>,
     requests: Mutex<Vec<ChatRequest>>,
 }
 
 impl FakeGemini {
     pub fn new(script: Vec<ChatReply>) -> Self {
         Self {
-            script: Mutex::new(script.into()),
+            script: Mutex::new(script.into_iter().map(Ok).collect()),
             requests: Mutex::default(),
         }
+    }
+
+    /// Queue a reply.
+    pub fn push(&self, reply: ChatReply) {
+        self.script.lock().unwrap().push_back(Ok(reply));
+    }
+
+    /// Queue a failure.
+    pub fn push_err(&self, err: ChatError) {
+        self.script.lock().unwrap().push_back(Err(err));
+    }
+
+    /// How many queued replies are left.
+    pub fn left(&self) -> usize {
+        self.script.lock().unwrap().len()
     }
 
     /// Every request seen so far, oldest first.
@@ -306,15 +337,12 @@ impl FakeGemini {
 impl Chat for FakeGemini {
     async fn turn(&self, req: &ChatRequest) -> Result<ChatReply, ChatError> {
         self.requests.lock().unwrap().push(req.clone());
-        Ok(self
-            .script
-            .lock()
-            .unwrap()
-            .pop_front()
-            .unwrap_or_else(|| ChatReply {
+        self.script.lock().unwrap().pop_front().unwrap_or_else(|| {
+            Ok(ChatReply {
                 text: Some("(no more scripted replies)".into()),
                 ..ChatReply::default()
-            }))
+            })
+        })
     }
 }
 
@@ -391,7 +419,7 @@ mod tests {
                 name: "find_jobs",
                 kind: ToolKind::Read,
                 description: "Finds jobs.",
-                params: json!({"type": "object", "properties": {"q": {"type": "string"}}}),
+                params: Some(json!({"type": "object", "properties": {"q": {"type": "string"}}})),
             }],
             max_output_tokens: 256,
         }
@@ -455,6 +483,34 @@ mod tests {
         let (base, _) = mock(200, reply, Duration::ZERO).await;
         let r = client(&base).turn(&request()).await.unwrap();
         assert_eq!((r.tokens_in, r.tokens_out), (11, 7));
+    }
+
+    #[tokio::test]
+    async fn thinking_tokens_count_as_output() {
+        let mut reply = ok_text("hi");
+        reply["usageMetadata"] =
+            json!({"promptTokenCount": 11, "candidatesTokenCount": 7, "thoughtsTokenCount": 30});
+        let (base, _) = mock(200, reply, Duration::ZERO).await;
+        let r = client(&base).turn(&request()).await.unwrap();
+        assert_eq!((r.tokens_in, r.tokens_out), (11, 37));
+    }
+
+    #[tokio::test]
+    async fn a_tool_without_arguments_sends_no_parameters() {
+        let (base, seen) = mock(200, ok_text("hi"), Duration::ZERO).await;
+        let mut req = request();
+        req.tools.push(ToolSpec {
+            name: "my_work",
+            kind: ToolKind::Read,
+            description: "Your work.",
+            params: None,
+        });
+        client(&base).turn(&req).await.unwrap();
+        let s = seen.lock().unwrap();
+        let decls = &s.body.as_ref().unwrap()["tools"][0]["functionDeclarations"];
+        assert!(decls[0].get("parameters").is_some());
+        assert_eq!(decls[1]["name"], "my_work");
+        assert!(decls[1].get("parameters").is_none());
     }
 
     #[tokio::test]
@@ -533,6 +589,13 @@ mod tests {
             Some("(no more scripted replies)")
         );
         assert_eq!(fake.requests().len(), 2);
+        // More can be queued later, failures too.
+        fake.push_err(ChatError::Timeout);
+        assert_eq!(fake.left(), 1);
+        assert!(matches!(
+            fake.turn(&request()).await,
+            Err(ChatError::Timeout)
+        ));
     }
 
     #[tokio::test]
@@ -541,5 +604,7 @@ mod tests {
             NotConfigured.turn(&request()).await,
             Err(ChatError::NotConfigured)
         ));
+        assert!(!NotConfigured.is_configured());
+        assert!(FakeGemini::default().is_configured());
     }
 }

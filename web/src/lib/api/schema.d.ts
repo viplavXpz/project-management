@@ -451,7 +451,23 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["chat"];
+        post: operations["assistant_chat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["assistant_status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3108,10 +3124,29 @@ export interface components {
             accept_access_ends?: boolean;
             user_ids: string[];
         };
-        AssistantChatBody: {
-            /** @description What the person asked. */
-            message: string;
+        AssistantChatAnswer: {
+            guide?: null | components["schemas"]["GuideRef"];
+            /** @description The conversation to send back next time: text only, at most 40 messages. */
+            history: components["schemas"]["ChatMessage"][];
+            /** @description What the helper says. */
+            reply: string;
         };
+        AssistantChatBody: {
+            context: components["schemas"]["PageContext"];
+            /** @description The conversation so far, as the panel kept it (at most 40 messages). */
+            history?: components["schemas"]["ChatMessage"][];
+            /** @description What the person asked (1 to 4,000 characters). */
+            text: string;
+        };
+        AssistantStatus: {
+            available: boolean;
+            reason?: null | components["schemas"]["AssistantUnavailable"];
+        };
+        /**
+         * @description Why the helper is not available to the caller.
+         * @enum {string}
+         */
+        AssistantUnavailable: "off" | "not_allowed" | "freelancer" | "preview" | "not_configured";
         /** @description A decision recorded for the client (Plan 3B). The recorder is the row's `actor`. */
         AuditOnBehalf: {
             /** Format: date */
@@ -3442,6 +3477,26 @@ export interface components {
             email?: boolean | null;
             /** @description Whether WhatsApp is on for the category; absent when the category has none. */
             whatsapp?: boolean | null;
+        };
+        /** @description One message of the conversation, as the panel keeps it. */
+        ChatMessage: {
+            /** @enum {string} */
+            role: "user";
+            text: string;
+        } | {
+            /** @enum {string} */
+            role: "model";
+            text: string;
+        } | {
+            args: Record<string, never>;
+            name: string;
+            /** @enum {string} */
+            role: "tool_call";
+        } | {
+            name: string;
+            result: Record<string, never>;
+            /** @enum {string} */
+            role: "tool_result";
         };
         /** @description The client home. */
         ClientHome: {
@@ -4449,6 +4504,11 @@ export interface components {
             /** Format: int32 */
             num: number;
         };
+        /** @description The walk-through the answer points to. */
+        GuideRef: {
+            id: string;
+            title: string;
+        };
         HandOverAnswer: {
             /**
              * Format: int32
@@ -5386,6 +5446,24 @@ export interface components {
             number: number;
             /** @description The client has it now (shared, or released). */
             with_client: boolean;
+        };
+        /** @description The page the person is on (the web's `PageContext`). */
+        PageContext: {
+            /** @description The walk-throughs the helper may offer. */
+            guides?: components["schemas"]["PageGuide"][];
+            /** Format: uuid */
+            projectId?: string | null;
+            /** @description The route pattern, e.g. `/projects/[id]/versions`. */
+            route: string;
+            /** @description The page's title as the person sees it. */
+            title: string;
+        };
+        /** @description A walk-through the page offers (`GUIDES` on the web). */
+        PageGuide: {
+            id: string;
+            title: string;
+            /** @description One line the model reads to choose it. */
+            when: string;
         };
         PartsRequest: {
             /** @description Part numbers (1-based), 1 to 50 distinct ones. */
@@ -8731,7 +8809,7 @@ export interface operations {
             };
         };
     };
-    chat: {
+    assistant_chat: {
         parameters: {
             query?: never;
             header?: never;
@@ -8744,32 +8822,65 @@ export interface operations {
             };
         };
         responses: {
+            /** @description The answer; also a switched-off helper, a limit reached or a model that failed, in words */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantChatAnswer"];
+                };
+            };
+            /** @description invalid_request */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
+            /** @description signed_out */
             401: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
+            /** @description preview_read_only */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
+            /** @description not_found: no assistant.use, a freelancer, or a client */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Not built yet */
-            501: {
+        };
+    };
+    assistant_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the Ask button shows, and why not */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantStatus"];
+                };
+            };
+            /** @description signed_out */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

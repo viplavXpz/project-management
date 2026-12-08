@@ -624,7 +624,7 @@ pub struct ListQuery {
            ("milestone" = Option<uuid::Uuid>, Query, description = "Only this milestone's versions")),
     responses((status = 200, body = VersionListDoc), (status = 400), (status = 404))
 )]
-async fn list(
+pub(crate) async fn list(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path(raw): Path<String>,

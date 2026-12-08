@@ -2,14 +2,16 @@
 //! this module merges them, so `build_app` and the OpenAPI document each name the helper once.
 //!
 //! - [`chat`]: `POST /api/assistant/chat` (lane 2).
+//! - [`status`]: `GET /api/assistant/status`, whether the web shows the Ask button (lane 2).
 //! - [`settings`]: the studio's switch and limits on Admin > System (lane 2).
 //! - [`cards`]: change cards and Confirm (lane 3).
 //!
-//! Every route asks [`may_use`] first.
+//! Every route asks [`may_use`] (or [`refusal`]) first.
 
 pub mod cards;
 pub mod chat;
 pub mod settings;
+pub mod status;
 
 use axum::Router;
 use db::tx::with_user;
@@ -21,20 +23,31 @@ use crate::{AppState, error::ApiError};
 
 pub fn router() -> Router<AppState> {
     chat::router()
+        .merge(status::router())
         .merge(settings::router())
         .merge(cards::router())
 }
 
-/// Who may use the helper (design 5.5): not in a preview (`403 preview_read_only`, as every
-/// change there; the preview guard already refuses any write), a person holding `assistant.use`
+/// Why a person may not use the helper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// An Admin viewing as someone else.
+    Preview,
+    /// Their role lacks `assistant.use`, or they are a client.
+    NotAllowed,
+    /// Marked as a freelancer, whatever their role.
+    Freelancer,
+}
+
+/// Who may use the helper (design 5.5): not in a preview, a person holding `assistant.use`
 /// (studio-side only, studio-wide), and nobody marked as a freelancer, whatever their role,
-/// because of the data the helper sends out. Anyone else gets the uniform `404`.
-pub(crate) async fn may_use(state: &AppState, p: &Principal) -> Result<(), ApiError> {
+/// because of the data the helper sends out. `None`: they may.
+pub(crate) async fn refusal(state: &AppState, p: &Principal) -> Result<Option<Refused>, ApiError> {
     if p.preview_of.is_some() {
-        return Err(ApiError::PreviewReadOnly);
+        return Ok(Some(Refused::Preview));
     }
     if !can(p, Cap::AssistantUse, None) {
-        return Err(ApiError::NotFound);
+        return Ok(Some(Refused::NotAllowed));
     }
     let freelancer: bool = with_user(&state.db, p.user_id, async |c| {
         sqlx::query_scalar("select app.current_user_is_freelancer()")
@@ -42,10 +55,17 @@ pub(crate) async fn may_use(state: &AppState, p: &Principal) -> Result<(), ApiEr
             .await
     })
     .await?;
-    if freelancer {
-        return Err(ApiError::NotFound);
+    Ok(freelancer.then_some(Refused::Freelancer))
+}
+
+/// [`refusal`] as the routes answer it: a preview gets `403 preview_read_only` (as every change
+/// there; the preview guard already refuses any write), anyone else refused the uniform `404`.
+pub(crate) async fn may_use(state: &AppState, p: &Principal) -> Result<(), ApiError> {
+    match refusal(state, p).await? {
+        None => Ok(()),
+        Some(Refused::Preview) => Err(ApiError::PreviewReadOnly),
+        Some(Refused::NotAllowed | Refused::Freelancer) => Err(ApiError::NotFound),
     }
-    Ok(())
 }
 
 /// The helper's slice of the OpenAPI contract: its modules' slices, merged.
@@ -54,6 +74,7 @@ pub struct Doc;
 impl utoipa::OpenApi for Doc {
     fn openapi() -> utoipa::openapi::OpenApi {
         let mut doc = chat::Doc::openapi();
+        doc.merge(status::Doc::openapi());
         doc.merge(settings::Doc::openapi());
         doc.merge(cards::Doc::openapi());
         doc

@@ -5,6 +5,8 @@ compile_error!("the `test-endpoints` feature must never be enabled in a release 
 
 // Plan 8 H4: rate limits and the burst alert.
 pub mod abuse;
+/// The AI helper's chat engine: its instructions, read tools and limits (routes in `routes::assistant`).
+pub mod assistant;
 pub mod bootstrap;
 pub mod config;
 pub mod cookies;
