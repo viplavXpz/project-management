@@ -579,6 +579,7 @@ mod tests {
             studio_role: None,
             memberships: HashMap::from([(project, grant(caps))]),
             preview_of: None,
+            sales_role: None,
         }
     }
 

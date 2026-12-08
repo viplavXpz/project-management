@@ -11,6 +11,15 @@ pub fn can(p: &Principal, cap: Cap, project: Option<ProjectId>) -> bool {
     if p.preview_of.is_some() && meta.mutating {
         return false;
     }
+    // Sales capabilities (contract C1): studio-side people only, through the studio role or the
+    // sales grant. The sales grant never counts for anything else.
+    if cap.is_sales() {
+        return p.side == Side::Studio
+            && [&p.studio_role, &p.sales_role]
+                .into_iter()
+                .flatten()
+                .any(|grant| grant.caps.contains(cap));
+    }
     match p.side {
         Side::Studio => {
             let Some(role) = &p.studio_role else {
@@ -89,7 +98,7 @@ mod tests {
 
     /// Rows in the catalogue table of the brief (Plan 8: + `history.export`; after a merge with
     /// Plans 6/7 this is the merged total).
-    const CATALOGUE_ROWS: usize = 47; // 44 + Plan 7 notify.digest, alerts.receive + Plan 8 history.export
+    const CATALOGUE_ROWS: usize = 55; // 44 + Plan 7 notify.digest, alerts.receive + Plan 8 history.export + 8 sales
 
     fn grant(caps: impl IntoIterator<Item = Cap>, scope: ProjectScope) -> RoleGrant {
         RoleGrant {
@@ -107,6 +116,7 @@ mod tests {
             studio_role: Some(role),
             memberships,
             preview_of: None,
+            sales_role: None,
         }
     }
 
@@ -118,6 +128,7 @@ mod tests {
             studio_role: None,
             memberships,
             preview_of: None,
+            sales_role: None,
         }
     }
 
@@ -268,6 +279,81 @@ mod tests {
             assert_eq!(json, format!("\"{}\"", c.key()));
             assert_eq!(serde_json::from_str::<Cap>(&json).unwrap(), c);
         }
+    }
+
+    fn sales_only(caps: impl IntoIterator<Item = Cap>) -> Principal {
+        Principal {
+            user_id: UserId::new(),
+            studio_id: StudioId::new(),
+            side: Side::Studio,
+            studio_role: None,
+            memberships: HashMap::new(),
+            preview_of: None,
+            sales_role: Some(grant(caps, ProjectScope::All)),
+        }
+    }
+
+    #[test]
+    fn sales_cap_passes_through_either_grant() {
+        // Studio role without it, sales role with it.
+        let mut p = studio_principal(grant([Cap::ProjectView], ProjectScope::All), HashMap::new());
+        p.sales_role = Some(grant([Cap::SalesUse], ProjectScope::All));
+        assert!(can(&p, Cap::SalesUse, None));
+        // Studio role with it, no sales role.
+        let q = studio_principal(grant([Cap::SalesUse], ProjectScope::All), HashMap::new());
+        assert!(can(&q, Cap::SalesUse, None));
+        // Neither.
+        let r = studio_principal(grant([Cap::ProjectView], ProjectScope::All), HashMap::new());
+        assert!(!can(&r, Cap::SalesUse, None));
+        // A sales-only user.
+        assert!(can(&sales_only([Cap::SalesUse]), Cap::SalesUse, None));
+        assert!(!can(&sales_only([Cap::SalesUse]), Cap::SalesSeeAll, None));
+    }
+
+    #[test]
+    fn sales_cap_never_for_a_client() {
+        let mut p = client_principal(HashMap::new());
+        p.sales_role = Some(grant([Cap::SalesUse], ProjectScope::All));
+        assert!(!can(&p, Cap::SalesUse, None));
+        assert!(!can(&p, Cap::SalesUse, Some(ProjectId::new())));
+    }
+
+    #[test]
+    fn preview_cannot_use_a_mutating_sales_cap() {
+        let mut p = sales_only([Cap::SalesAssign, Cap::SalesNumbers]);
+        p.preview_of = Some(UserId::new());
+        assert!(!can(&p, Cap::SalesAssign, None));
+        assert!(can(&p, Cap::SalesNumbers, None));
+    }
+
+    #[test]
+    fn a_sales_role_grants_no_studio_cap() {
+        let p = sales_only([Cap::SalesUse, Cap::SalesSeeAll]);
+        assert!(!can(&p, Cap::ProjectCreate, None));
+        assert!(!can(&p, Cap::ProjectView, Some(ProjectId::new())));
+        // Even a studio key stored on the sales role does not count on the studio side.
+        let q = sales_only([Cap::ProjectCreate, Cap::ScheduleViewAll]);
+        assert!(!can(&q, Cap::ProjectCreate, None));
+        assert!(!can(&q, Cap::ScheduleViewAll, None));
+    }
+
+    #[test]
+    fn sales_caps_are_the_eight_keys() {
+        let keys: Vec<&str> = Cap::iter().filter(|c| c.is_sales()).map(Cap::key).collect();
+        assert_eq!(
+            keys,
+            [
+                "sales.use",
+                "sales.see_all",
+                "sales.assign",
+                "sales.import",
+                "sales.settings",
+                "sales.numbers",
+                "sales.recordings_all",
+                "sales.calling_admin"
+            ]
+        );
+        assert!(!Cap::ProjectView.is_sales());
     }
 
     #[test]

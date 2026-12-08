@@ -152,6 +152,7 @@ pub async fn load_principals(
                     studio_role: Some(grant),
                     memberships,
                     preview_of: None,
+                    sales_role: None,
                 }
             }
             Side::Client => Principal {
@@ -161,6 +162,7 @@ pub async fn load_principals(
                 studio_role: None,
                 memberships: client_members.remove(&id).unwrap_or_default(),
                 preview_of: None,
+                sales_role: None,
             },
         };
         out.insert(id, principal);

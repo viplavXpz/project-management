@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 
 use axum::{Json, Router, extract::State, routing::get};
 use db::tx::with_user;
-use domain::capability::CapSet;
+use domain::can::can;
+use domain::capability::{Cap, CapSet};
+use strum::IntoEnumIterator;
 use domain::ids::{ProjectId, UserId};
 use domain::principal::{Principal, Side};
 use serde::Serialize;
@@ -33,6 +35,8 @@ pub struct MeResponse {
     pub studio_caps: Vec<String>,
     /// Dotted capability keys held on each project the caller is an active member of.
     pub project_caps: BTreeMap<ProjectId, Vec<String>>,
+    /// Sales capability keys the caller holds through either grant (sales CRM); empty when none.
+    pub sales_caps: Vec<String>,
     pub preview_of: Option<PreviewInfo>,
     /// Freelancers: the last day (IST) they can sign in and work. Absent for everyone else.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,6 +67,14 @@ pub fn build_me(p: &Principal, display_name: String) -> MeResponse {
             .iter()
             .map(|(id, grant)| (*id, keys(&grant.caps)))
             .collect(),
+        sales_caps: {
+            let mut keys: Vec<String> = Cap::iter()
+                .filter(|c| c.is_sales() && can(p, *c, None))
+                .map(|c| c.key().to_string())
+                .collect();
+            keys.sort();
+            keys
+        },
         preview_of: p.preview_of.map(|admin_user_id| PreviewInfo {
             admin_user_id,
             role_name: None,

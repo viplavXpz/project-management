@@ -122,6 +122,7 @@ mod tests {
                 .map(|p| (*p, grant(&[], ProjectScope::Assigned)))
                 .collect(),
             preview_of: None,
+            sales_role: None,
         }
     }
 
@@ -136,6 +137,7 @@ mod tests {
                 .map(|p| (*p, grant(&[Cap::ProjectView], ProjectScope::Assigned)))
                 .collect::<HashMap<_, _>>(),
             preview_of: None,
+            sales_role: None,
         }
     }
 

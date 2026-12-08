@@ -332,6 +332,7 @@ fn client_with(caps: &[Cap], project: ProjectId) -> Principal {
         studio_role: None,
         memberships: HashMap::from([(project, grant)]),
         preview_of: None,
+        sales_role: None,
     }
 }
 

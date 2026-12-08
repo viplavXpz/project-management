@@ -329,6 +329,7 @@ pub(super) async fn waiting_for(
         studio_role: None,
         memberships: [(project, grant)].into_iter().collect(),
         preview_of: None,
+        sales_role: None,
     };
     let items = needs(&facts, powers_of(&person, project, facts.send_mode));
     let first = match items.iter().find(|n| n.can_act && n.can_open) {

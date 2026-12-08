@@ -579,6 +579,36 @@ impl StudioFixture {
         Ok(())
     }
 
+    /// `app.sales_grants` row: `user` (studio side) holds the sales-area `role`.
+    pub async fn sales_grant(&self, user: UserId, role: RoleId) -> sqlx::Result<()> {
+        sqlx::query(
+            "insert into app.sales_grants (user_id, studio_id, role_id) values ($1, $2, $3)              on conflict (user_id) do update set role_id = excluded.role_id",
+        )
+        .bind(user.as_uuid())
+        .bind(self.id.as_uuid())
+        .bind(role.as_uuid())
+        .execute(&self.admin)
+        .await?;
+        Ok(())
+    }
+
+    /// Active, Google-bound studio-side user with a sales grant and no studio membership.
+    pub async fn sales_staff(&self, name: &str, email: &str, role: RoleId) -> sqlx::Result<UserId> {
+        let sub = format!("google-sub-{}", Uuid::now_v7());
+        let user = self
+            .user(NewUser {
+                side: Side::Studio,
+                display_name: name,
+                email: Some(email),
+                phone: None,
+                google_sub: Some(&sub),
+                status: UserStatus::Active,
+            })
+            .await?;
+        self.sales_grant(user, role).await?;
+        Ok(user)
+    }
+
     /// Active staff member (Google-bound, not a freelancer) holding `role`.
     pub async fn staff(&self, name: &str, email: &str, role: RoleId) -> sqlx::Result<UserId> {
         let sub = format!("google-sub-{}", Uuid::now_v7());

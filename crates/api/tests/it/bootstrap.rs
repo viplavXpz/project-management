@@ -40,7 +40,7 @@ async fn bootstrap_is_idempotent(pool: PgPool) {
     assert_eq!(count(&pool, "select count(*) from app.studios").await, 1);
     assert_eq!(
         count(&pool, "select count(*) from app.roles where is_builtin").await,
-        6
+        8 // six studio built-ins + the two sales roles (sales CRM C1)
     );
     assert_eq!(count(&pool, "select count(*) from app.users").await, 1);
     assert_eq!(

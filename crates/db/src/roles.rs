@@ -36,9 +36,11 @@ impl BuiltinRole {
     pub fn caps(&self) -> Vec<Cap> {
         match self.caps {
             BuiltinCaps::AllStudio => studio_offerable_caps(),
+            // Sales capabilities come with a sales grant (or Admin's fixed set), never with a
+            // studio built-in such as Lead.
             BuiltinCaps::AllStudioExcept(excluded) => studio_offerable_caps()
                 .into_iter()
-                .filter(|c| !excluded.contains(c))
+                .filter(|c| !excluded.contains(c) && !c.is_sales())
                 .collect(),
             BuiltinCaps::Exactly(caps) => caps.to_vec(),
         }
@@ -140,6 +142,27 @@ pub const BUILTIN_ROLES: [BuiltinRole; 6] = [
     },
 ];
 
+/// The two built-in sales roles (sales CRM, contract C1): area `sales`, side studio, scope all.
+/// They are held through `app.sales_grants`, never a studio membership. Their capability sets
+/// stay editable like the other non-Admin built-ins.
+pub const SALES_BUILTIN_ROLES: [(&str, &str, &[Cap]); 2] = [
+    ("sales_rep", "Sales rep", &[Cap::SalesUse]),
+    (
+        "sales_lead",
+        "Sales lead",
+        &[
+            Cap::SalesUse,
+            Cap::SalesSeeAll,
+            Cap::SalesAssign,
+            Cap::SalesImport,
+            Cap::SalesSettings,
+            Cap::SalesNumbers,
+            Cap::SalesRecordingsAll,
+            Cap::SalesCallingAdmin,
+        ],
+    ),
+];
+
 /// Ids of a studio's built-in roles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuiltinRoles {
@@ -149,6 +172,8 @@ pub struct BuiltinRoles {
     pub freelancer: RoleId,
     pub client_lead: RoleId,
     pub client_reviewer: RoleId,
+    pub sales_rep: RoleId,
+    pub sales_lead: RoleId,
 }
 
 fn side_str(side: Side) -> &'static str {
@@ -229,6 +254,45 @@ pub async fn seed_builtin_roles(
         }
         ids.push(RoleId(id));
     }
+    for (key, name, caps) in SALES_BUILTIN_ROLES {
+        let created: Option<Uuid> = sqlx::query_scalar(
+            "insert into app.roles (studio_id, side, name, project_scope, is_builtin, builtin_key, area)              values ($1, 'studio', $2, 'all', true, $3, 'sales')              on conflict (studio_id, builtin_key) do nothing              returning id",
+        )
+        .bind(studio_id.as_uuid())
+        .bind(name)
+        .bind(key)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let id = match created {
+            Some(id) => {
+                let keys: Vec<&str> = caps.iter().map(|c| c.key()).collect();
+                sqlx::query(
+                    "insert into app.role_capabilities (role_id, studio_id, cap_key)                      select $1, $2, k from unnest($3::text[]) as k                      on conflict (role_id, cap_key) do nothing",
+                )
+                .bind(id)
+                .bind(studio_id.as_uuid())
+                .bind(&keys)
+                .execute(&mut *tx)
+                .await?;
+                id
+            }
+            None => {
+                sqlx::query_scalar(
+                    "select id from app.roles where studio_id = $1 and builtin_key = $2",
+                )
+                .bind(studio_id.as_uuid())
+                .bind(key)
+                .fetch_one(&mut *tx)
+                .await?
+            }
+        };
+        ids.push(RoleId(id));
+    }
+    // The sales statuses of a new studio (sales CRM contract C2), idempotent.
+    sqlx::query("select app.sales_seed_studio($1)")
+        .bind(studio_id.as_uuid())
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(BuiltinRoles {
         admin: ids[0],
@@ -237,6 +301,8 @@ pub async fn seed_builtin_roles(
         freelancer: ids[3],
         client_lead: ids[4],
         client_reviewer: ids[5],
+        sales_rep: ids[6],
+        sales_lead: ids[7],
     })
 }
 
@@ -279,7 +345,7 @@ const ROLE_SELECT: &str = "select r.id, r.side, r.name, r.project_scope, r.is_bu
      (select count(*) from app.studio_memberships m where m.role_id = r.id) \
        + (select count(*) from app.project_members pm where pm.role_id = r.id) \
        + (select count(*) from app.invitations i where i.role_id = r.id) as refs \
-     from app.roles r where r.studio_id = app.current_studio_id()";
+     from app.roles r where r.studio_id = app.current_studio_id() and r.area = 'studio'";
 
 type RoleRow = (
     Uuid,
