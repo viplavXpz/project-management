@@ -11,6 +11,9 @@
 //!    the history as it was.
 //! 4. Otherwise the model runs with the person's read tools, at most 5 tool rounds, and the answer
 //!    is `200 {reply, guide?, history}`. A model that fails says so in a `200` too.
+//! 5. Bounds per message: its own deadline inside the request timeout (each turn gets at most
+//!    30 s of what is left), 200,000 tokens, 120,000 characters of tool results, and the studio's
+//!    monthly cap checked again between turns. Each turn's tokens are counted as it ends.
 
 use axum::{
     Json, Router,
@@ -25,6 +28,7 @@ use domain::principal::Principal;
 use providers::gemini::{ChatError, ChatRequest, Message};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::{Duration, Instant};
 
 use crate::assistant::read_tools::{self, Guide};
 use crate::assistant::{limits, prompt};
@@ -42,8 +46,19 @@ pub const MAX_TEXT_CHARS: usize = 4_000;
 pub const MAX_TOOL_ROUNDS: usize = 5;
 /// Tool calls run per round; any more in one answer are refused.
 const MAX_CALLS_PER_ROUND: usize = 8;
+/// What one message may cost in Gemini tokens, all its turns together.
+pub const MAX_MESSAGE_TOKENS: i64 = 200_000;
+/// How much tool output one message may read, in characters of JSON.
+pub const MAX_TOOL_RESULT_CHARS: usize = 120_000;
+/// The longest one turn may take (the adapter's own limit).
+const TURN_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long before the request timeout the chat stops itself, so it answers in words (and keeps
+/// its count) instead of the timeout's `503`.
+const DEADLINE_MARGIN: Duration = Duration::from_secs(3);
+/// The tokens the model may think with; the rest of [`MAX_OUTPUT_TOKENS`] is the answer.
+const THINKING_BUDGET: u32 = 512;
 /// The model's answer length.
-const MAX_OUTPUT_TOKENS: u32 = 1_024;
+const MAX_OUTPUT_TOKENS: u32 = 2_048;
 
 pub const TOO_MANY_ROUNDS: &str =
     "I couldn't finish that in one go. Please ask a smaller question.";
@@ -52,6 +67,34 @@ const BUSY: &str = "The helper is busy right now. Please try again in a minute."
 const REFUSED: &str = "The helper couldn't answer that. Try asking another way.";
 const NOT_CONFIGURED: &str = "The helper isn't set up yet. An admin needs to add the Gemini key.";
 const NO_ANSWER: &str = "I don't have an answer to that.";
+pub const TOO_BIG: &str = "That needed more reading than one message allows. Please ask about one \
+                           project, or a shorter period.";
+
+/// The chat's own time limit: the request timeout less a margin, at least one second.
+fn chat_deadline(request_timeout_secs: u64) -> Duration {
+    Duration::from_secs(request_timeout_secs)
+        .saturating_sub(DEADLINE_MARGIN)
+        .max(Duration::from_secs(1))
+}
+
+/// Count one turn's tokens, in a short transaction of its own; the 80% notice with it. A failure
+/// is logged: the answer still goes out.
+async fn record(
+    state: &AppState,
+    p: &Principal,
+    tokens: i64,
+    settings: &db::assistant::Settings,
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    let origin = &state.config.app_origin;
+    let recorded = with_user(&state.db, p.user_id, async |c| {
+        limits::record_tokens(c, p.studio_id, p.user_id, tokens, settings, now, origin).await
+    })
+    .await;
+    if let Err(e) = recorded {
+        tracing::error!(error = %e, tokens, "assistant usage could not be recorded");
+    }
+}
 
 /// A walk-through the page offers (`GUIDES` on the web).
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
@@ -260,6 +303,7 @@ async fn chat(
     Authed(p): Authed,
     body: Result<Json<AssistantChatBody>, JsonRejection>,
 ) -> Result<Json<AssistantChatAnswer>, ApiError> {
+    let started = Instant::now();
     super::may_use(&state, &p).await?;
     let Json(body) = body.map_err(ApiError::bad_json)?;
     let caps = caps_of(&p);
@@ -311,21 +355,33 @@ async fn chat(
 
     let mut convo = earlier.clone();
     convo.push(Message::User(body.text.trim().to_string()));
-    let mut tokens: i64 = 0;
+    let mut spent: i64 = 0;
+    let mut read_chars: usize = 0;
     let mut guide: Option<Guide> = None;
     let mut rounds = 0;
+    let deadline = started + chat_deadline(state.config.request_timeout_secs);
     let outcome: Result<String, ChatError> = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break Err(ChatError::Timeout);
+        }
         let req = ChatRequest {
             system: system.clone(),
             history: convo.clone(),
             tools: offered.clone(),
             max_output_tokens: MAX_OUTPUT_TOKENS,
+            thinking_budget: Some(THINKING_BUDGET),
         };
-        let reply = match state.assistant.gemini.turn(&req).await {
-            Ok(r) => r,
-            Err(e) => break Err(e),
+        let turn = tokio::time::timeout(left.min(TURN_TIMEOUT), state.assistant.gemini.turn(&req));
+        let reply = match turn.await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => break Err(e),
+            Err(_) => break Err(ChatError::Timeout),
         };
-        tokens += i64::from(reply.tokens_in) + i64::from(reply.tokens_out);
+        // Counted turn by turn, so a later failure or timeout loses nothing already billed.
+        let cost = i64::from(reply.tokens_in) + i64::from(reply.tokens_out);
+        spent += cost;
+        record(&state, &p, cost, &settings, now).await;
         if reply.tool_calls.is_empty() {
             break Ok(reply
                 .text
@@ -335,10 +391,16 @@ async fn chat(
         if rounds == MAX_TOOL_ROUNDS {
             break Ok(TOO_MANY_ROUNDS.to_string());
         }
+        if spent >= MAX_MESSAGE_TOKENS {
+            break Ok(TOO_BIG.to_string());
+        }
         rounds += 1;
         if let Some(t) = reply.text.filter(|t| !t.trim().is_empty()) {
             convo.push(Message::Model(t));
         }
+        // All of the round's calls, then all of their results: one model turn with parallel
+        // calls, as Gemini expects.
+        let mut results = Vec::new();
         for (i, (name, args)) in reply.tool_calls.into_iter().enumerate() {
             let result = if i < MAX_CALLS_PER_ROUND {
                 let out = read_tools::run(&state, &p, &offered, &guides, &name, &args).await;
@@ -349,23 +411,27 @@ async fn chat(
             } else {
                 serde_json::json!({ "error": "too_many_calls" })
             };
+            read_chars += result.to_string().chars().count();
             convo.push(Message::ToolCall {
                 name: name.clone(),
                 args,
             });
-            convo.push(Message::ToolResult { name, result });
+            results.push(Message::ToolResult { name, result });
+        }
+        convo.extend(results);
+        if read_chars > MAX_TOOL_RESULT_CHARS {
+            break Ok(TOO_BIG.to_string());
+        }
+        // The studio's month so far (this message's turns included) and another turn like the
+        // last must stay inside the cap; several messages at once are each held to it here.
+        let used = with_user_read_only(&state.db, p.user_id, async |c| {
+            limits::month_used(c, today).await
+        })
+        .await?;
+        if used.saturating_add(cost) > settings.monthly_tokens {
+            break Ok(limits::LimitHit::Monthly.sentence(&settings));
         }
     };
-
-    // What the message cost, counted whatever the outcome; the 80% notice with it.
-    let origin = state.config.app_origin.clone();
-    let recorded = with_user(&state.db, p.user_id, async |c| {
-        limits::record_tokens(c, p.studio_id, p.user_id, tokens, &settings, now, &origin).await
-    })
-    .await;
-    if let Err(e) = recorded {
-        tracing::error!(error = %e, tokens, "assistant usage could not be recorded");
-    }
 
     match outcome {
         Ok(reply) => {
@@ -403,6 +469,12 @@ pub struct Doc;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_deadline_sits_inside_the_request_timeout() {
+        assert_eq!(chat_deadline(30), Duration::from_secs(27));
+        assert_eq!(chat_deadline(2), Duration::from_secs(1));
+    }
 
     #[test]
     fn the_kept_history_is_text_only_and_the_last_40() {

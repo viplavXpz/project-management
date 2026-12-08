@@ -156,3 +156,85 @@ async fn monthly_cap_notifies_admins_at_80_percent_once(pool: PgPool) {
     assert_eq!(alerts(&h).await.len(), 2);
     assert_eq!(usage(&h, ari, d(2027, 1, 1)).await, (2, 901));
 }
+
+const TOO_BIG: &str = "That needed more reading than one message allows. Please ask about one \
+                       project, or a shorter period.";
+
+async fn lead(h: &Harness) -> (domain::ids::UserId, String) {
+    let lena = h
+        .studio
+        .staff("Lena Lead", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    (lena, h.session_for(lena).await)
+}
+
+fn costly(tokens_in: u32, call: &str) -> providers::gemini::ChatReply {
+    providers::gemini::ChatReply {
+        text: None,
+        tool_calls: vec![(call.to_string(), json!({}))],
+        tokens_in,
+        tokens_out: 0,
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn one_message_stops_at_its_token_budget(pool: PgPool) {
+    let h = harness(pool).await;
+    switch_on(&h, 100, 20_000_000).await;
+    let (lena, s) = lead(&h).await;
+    for _ in 0..4 {
+        h.gemini.push(costly(150_000, "my_work"));
+    }
+    let (status, body) = chat(&h, &s, ask("Read everything")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["reply"], TOO_BIG);
+    // 150,000 then 300,000: past the 200,000 of one message, so no third turn.
+    assert_eq!(h.gemini.requests().len(), 2);
+    assert_eq!(usage(&h, lena, d(2026, 12, 1)).await, (1, 300_000));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn one_message_stops_at_its_tool_result_budget(pool: PgPool) {
+    let h = harness(pool).await;
+    switch_on(&h, 100, 20_000_000).await;
+    let (_, s) = lead(&h).await;
+    let kestrel = h.studio.client_company("Kestrel").await.unwrap();
+    for i in 0..40 {
+        h.studio
+            .project(
+                kestrel,
+                &format!("KES-{i}"),
+                &format!("A project with a long name, number {i}"),
+            )
+            .await
+            .unwrap();
+    }
+    // One round asking for the whole list eight times over.
+    h.gemini.push(providers::gemini::ChatReply {
+        tool_calls: (0..8)
+            .map(|_| ("list_projects".to_string(), json!({})))
+            .collect(),
+        ..costly(10, "my_work")
+    });
+    h.gemini.push(say("never asked"));
+    let (status, body) = chat(&h, &s, ask("Read everything")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["reply"], TOO_BIG);
+    assert_eq!(h.gemini.requests().len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_monthly_cap_stops_a_message_midway(pool: PgPool) {
+    let h = harness(pool).await;
+    switch_on(&h, 100, 1_000).await;
+    let (lena, s) = lead(&h).await;
+    // 600 of 1,000 after the first turn; another like it would pass the cap.
+    h.gemini.push(costly(600, "my_work"));
+    h.gemini.push(say("never asked"));
+    let (status, body) = chat(&h, &s, ask("Read everything")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["reply"], MONTHLY);
+    assert_eq!(h.gemini.requests().len(), 1);
+    assert_eq!(usage(&h, lena, d(2026, 12, 1)).await, (1, 600));
+}

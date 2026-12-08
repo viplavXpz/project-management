@@ -30,7 +30,11 @@ pub struct ChatRequest {
     pub system: String,
     pub history: Vec<Message>,
     pub tools: Vec<ToolSpec>,
+    /// The answer's length, thinking included (Gemini 2.5 counts thinking in it).
     pub max_output_tokens: u32,
+    /// The most tokens the model may think with, so thinking cannot eat the answer. `None`:
+    /// the model's default.
+    pub thinking_budget: Option<u32>,
 }
 
 /// What the model answered: text, tool calls, or both, and what the turn cost.
@@ -174,6 +178,9 @@ fn build_body(req: &ChatRequest) -> Value {
         "contents": contents,
         "generationConfig": { "maxOutputTokens": req.max_output_tokens },
     });
+    if let Some(budget) = req.thinking_budget {
+        body["generationConfig"]["thinkingConfig"] = json!({ "thinkingBudget": budget });
+    }
     if !req.tools.is_empty() {
         let decls: Vec<Value> = req
             .tools
@@ -300,26 +307,40 @@ fn classify_send_error(e: reqwest::Error) -> ChatError {
 /// kept. More can be queued at any time, so a test can script a fake the app already holds.
 #[derive(Debug, Default)]
 pub struct FakeGemini {
-    script: Mutex<std::collections::VecDeque<Result<ChatReply, ChatError>>>,
+    /// Each answer, after an optional wait.
+    script: Mutex<std::collections::VecDeque<(Duration, Result<ChatReply, ChatError>)>>,
     requests: Mutex<Vec<ChatRequest>>,
 }
 
 impl FakeGemini {
     pub fn new(script: Vec<ChatReply>) -> Self {
         Self {
-            script: Mutex::new(script.into_iter().map(Ok).collect()),
+            script: Mutex::new(
+                script
+                    .into_iter()
+                    .map(|r| (Duration::ZERO, Ok(r)))
+                    .collect(),
+            ),
             requests: Mutex::default(),
         }
     }
 
     /// Queue a reply.
     pub fn push(&self, reply: ChatReply) {
-        self.script.lock().unwrap().push_back(Ok(reply));
+        self.push_slow(reply, Duration::ZERO);
+    }
+
+    /// Queue a reply that comes only after `wait`.
+    pub fn push_slow(&self, reply: ChatReply, wait: Duration) {
+        self.script.lock().unwrap().push_back((wait, Ok(reply)));
     }
 
     /// Queue a failure.
     pub fn push_err(&self, err: ChatError) {
-        self.script.lock().unwrap().push_back(Err(err));
+        self.script
+            .lock()
+            .unwrap()
+            .push_back((Duration::ZERO, Err(err)));
     }
 
     /// How many queued replies are left.
@@ -337,12 +358,17 @@ impl FakeGemini {
 impl Chat for FakeGemini {
     async fn turn(&self, req: &ChatRequest) -> Result<ChatReply, ChatError> {
         self.requests.lock().unwrap().push(req.clone());
-        self.script.lock().unwrap().pop_front().unwrap_or_else(|| {
-            Ok(ChatReply {
+        let next = self.script.lock().unwrap().pop_front();
+        let Some((wait, answer)) = next else {
+            return Ok(ChatReply {
                 text: Some("(no more scripted replies)".into()),
                 ..ChatReply::default()
-            })
-        })
+            });
+        };
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
+        answer
     }
 }
 
@@ -422,6 +448,7 @@ mod tests {
                 params: Some(json!({"type": "object", "properties": {"q": {"type": "string"}}})),
             }],
             max_output_tokens: 256,
+            thinking_budget: None,
         }
     }
 
@@ -441,6 +468,8 @@ mod tests {
         assert_eq!(decl["description"], "Finds jobs.");
         assert_eq!(decl["parameters"]["type"], "object");
         assert_eq!(body["generationConfig"]["maxOutputTokens"], 256);
+        // No budget given: Gemini's own default.
+        assert!(body["generationConfig"].get("thinkingConfig").is_none());
         assert_eq!(body["contents"][0]["role"], "user");
         assert_eq!(body["contents"][1]["role"], "model");
         assert_eq!(
@@ -483,6 +512,27 @@ mod tests {
         let (base, _) = mock(200, reply, Duration::ZERO).await;
         let r = client(&base).turn(&request()).await.unwrap();
         assert_eq!((r.tokens_in, r.tokens_out), (11, 7));
+    }
+
+    #[tokio::test]
+    async fn a_thinking_budget_is_sent_so_thinking_cannot_eat_the_answer() {
+        let (base, seen) = mock(200, ok_text("hi"), Duration::ZERO).await;
+        let mut req = request();
+        req.max_output_tokens = 2_048;
+        req.thinking_budget = Some(512);
+        client(&base).turn(&req).await.unwrap();
+        let s = seen.lock().unwrap();
+        let config = &s.body.as_ref().unwrap()["generationConfig"];
+        assert_eq!(config["maxOutputTokens"], 2_048);
+        assert_eq!(config["thinkingConfig"]["thinkingBudget"], 512);
+    }
+
+    #[tokio::test]
+    async fn the_fake_can_answer_slowly() {
+        let fake = FakeGemini::default();
+        fake.push_slow(ChatReply::default(), Duration::from_secs(5));
+        let r = tokio::time::timeout(Duration::from_millis(100), fake.turn(&request())).await;
+        assert!(r.is_err(), "still waiting");
     }
 
     #[tokio::test]

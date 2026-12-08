@@ -13,8 +13,9 @@ reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# The scripted fake can answer slowly.
+tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 aws-sdk-sesv2.workspace = true
 axum.workspace = true
-tokio.workspace = true

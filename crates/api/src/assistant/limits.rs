@@ -63,6 +63,12 @@ fn ist_midnight(day: NaiveDate) -> DateTime<Utc> {
         .unwrap_or_else(|| day.and_time(NaiveTime::MIN).and_utc())
 }
 
+/// The studio's tokens so far in `today`'s IST month, everyone's.
+pub async fn month_used(c: &mut PgConnection, today: NaiveDate) -> Result<i64, sqlx::Error> {
+    let (first, last) = month_of(today);
+    db::assistant::studio_tokens(c, first, last).await
+}
+
 /// Check the switch and both limits, and count the message when it may go. Run as the person,
 /// before the model is asked; a refused message is not counted. The daily count is taken in one
 /// statement, so two messages at once cannot both take the last place.

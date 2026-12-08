@@ -488,3 +488,75 @@ async fn history_is_checked_and_client_tool_results_are_dropped(pool: PgPool) {
         ]
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_rounds_calls_go_first_then_their_results(pool: PgPool) {
+    let w = world(pool).await;
+    w.h.gemini.push(providers::gemini::ChatReply {
+        tool_calls: vec![
+            ("my_work".to_string(), json!({})),
+            ("list_projects".to_string(), json!({})),
+        ],
+        ..say("Looking.")
+    });
+    w.h.gemini.push(say("Done."));
+    let (status, _) = chat(&w.h, &w.lead, ask("Anything?")).await;
+    assert_eq!(status, StatusCode::OK);
+    // One model turn with both calls, then one turn with both results, as Gemini expects.
+    let shape: Vec<String> = w.h.gemini.requests()[1]
+        .history
+        .iter()
+        .map(|m| match m {
+            Message::User(_) => "user".to_string(),
+            Message::Model(_) => "model".to_string(),
+            Message::ToolCall { name, .. } => format!("call {name}"),
+            Message::ToolResult { name, .. } => format!("result {name}"),
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            "user",
+            "model",
+            "call my_work",
+            "call list_projects",
+            "result my_work",
+            "result list_projects"
+        ]
+    );
+    // Room to answer after thinking.
+    let req = &w.h.gemini.requests()[0];
+    assert_eq!(
+        (req.max_output_tokens, req.thinking_budget),
+        (2_048, Some(512))
+    );
+}
+
+/// The chat keeps its own deadline inside the request timeout: a slow model ends in the "try
+/// again" sentence with a `200`, never the timeout's `503`, and the turns already made are
+/// counted.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_slow_model_ends_within_the_deadline_and_keeps_the_tokens(pool: PgPool) {
+    // A 4-second request timeout: the chat stops itself at 1 second.
+    let h = harness_with(pool, |c| c.request_timeout_secs = 4).await;
+    switch_on(&h, 100, 20_000_000).await;
+    let lena = h
+        .studio
+        .staff("Lena Lead", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let s = h.session_for(lena).await;
+    h.gemini.push(calls("my_work", json!({})));
+    h.gemini
+        .push_slow(say("Too late."), std::time::Duration::from_secs(30));
+    let started = std::time::Instant::now();
+    let (status, body) = chat(&h, &s, ask("What's mine?")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["reply"],
+        "The helper took too long to answer. Please try again."
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
+    // The first turn's 15 tokens were counted.
+    assert_eq!(usage(&h, lena, d(12, 1)).await, (1, 15));
+}
