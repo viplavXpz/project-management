@@ -2,6 +2,8 @@
 //! (a request cancelled mid-transaction), where `RESET app.user_id` kept postponing the server's
 //! 30 s idle-in-transaction guard and the stuck transaction held locks and a pool slot.
 
+use std::future::Future;
+use std::task::Poll;
 use std::time::Duration;
 
 use db::testing::TestDb;
@@ -87,12 +89,15 @@ async fn a_request_cancelled_while_beginning_leaves_no_open_transaction(pool: Pg
     let mut cancelled = 0;
     for _ in 0..60 {
         let mut conn = runtime.acquire().await.unwrap();
-        // Polls `begin` exactly once, then drops it.
-        if tokio::time::timeout(Duration::ZERO, conn.begin())
-            .await
-            .is_err()
         {
-            cancelled += 1;
+            // Polls `begin` exactly once, then drops it. (A zero timeout does not do that: its
+            // timer fires on the next millisecond tick, and a fast server answers `BEGIN` first.)
+            let mut begin = std::pin::pin!(conn.begin());
+            let pending =
+                std::future::poll_fn(|cx| Poll::Ready(begin.as_mut().poll(cx).is_pending())).await;
+            if pending {
+                cancelled += 1;
+            }
         }
         drop(conn);
         let mut next = runtime.acquire().await.unwrap();
