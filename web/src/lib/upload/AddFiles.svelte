@@ -28,7 +28,6 @@
 	import { errorText } from '$lib/admin/errors';
 	import { formatBytes } from '$lib/media/format';
 	import type { SlotView, VersionStudio } from '$lib/media/types';
-	import { itemsEditable } from '$lib/project/versions';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
@@ -43,6 +42,8 @@
 		defaultTargets,
 		defaultTicks,
 		draftName,
+		pendingItems,
+		pickDraft,
 		progressSentence,
 		targetProblems,
 		type FileTarget,
@@ -108,6 +109,8 @@
 	let draft = $state<VersionStudio | null>(null);
 	let nextNumber = $state(1);
 	let source = $state<VersionStudio | null>(null);
+	/** The draft whose share is waiting to go out, when that is why these files start a new one. */
+	let waiting = $state('');
 	let dragging = $state(false);
 
 	interface Batch {
@@ -145,7 +148,7 @@
 
 	// The card's own line: "Draft 2 is uploading, 34%", and the share block (uploadActivity).
 	function pendingOf(b: Batch): UploadItem[] {
-		return b.uploader.items.filter((i) => i.state !== 'processing' && i.state !== 'ready');
+		return pendingItems(b.uploader.items);
 	}
 	function percentOf(b: Batch): number {
 		const size = b.uploader.items.reduce((n, i) => n + i.size, 0);
@@ -203,11 +206,12 @@
 				return;
 			}
 			const mine = versions.filter((v) => v.milestone_id === mid && v.kind === 'review').sort((a, b) => b.number - a.number);
-			// Replace goes past a draft whose share waits (that one is refused) to the one it was pressed on.
-			const free = target ? mine.find((v) => itemsEditable(v) && !v.share_pending) : undefined;
-			draft = free ?? mine.find((v) => itemsEditable(v)) ?? null;
-			source = draft ? null : (mine.find((v) => v.items.length > 0) ?? null);
-			nextNumber = (mine[0]?.number ?? 0) + 1;
+			// A draft whose share waits takes no files (the server refuses them): they start the next draft.
+			const pick = pickDraft(mine);
+			draft = pick.draft;
+			source = pick.source;
+			nextNumber = pick.nextNumber;
+			waiting = pick.waiting ? draftName(pick.waiting.number) : '';
 			const s = await api(fetch, `/api/projects/${encodeURIComponent(project)}/milestones/${encodeURIComponent(mid)}/slots`);
 			slots = s.ok ? ((await s.json()) as SlotView[]) : [];
 			found = [];
@@ -348,6 +352,7 @@
 
 <div
 	class="add-files"
+	class:busy={batches.some((b) => b.uploader.items.length > 0)}
 	class:dragging
 	role="group"
 	aria-label={`Add files to ${milestoneName}`}
@@ -397,6 +402,9 @@
 		{#if loading}
 			<p class="muted" role="status">Looking at {milestoneName}</p>
 		{:else}
+			{#if waiting}
+				<p class="muted" data-testid="add-files-waiting">{waiting} goes to the client in a few minutes and can’t change now, so these files start {title}.</p>
+			{/if}
 			<ul class="files">
 				{#each chosen as file, i (i)}
 					{@const t = targets[i]}
@@ -561,5 +569,10 @@
 	.fixes .tag {
 		margin-left: auto;
 		flex: none;
+	}
+	/* With uploads showing, the panel takes a whole row of a header that lines it up beside a
+	   title, instead of squeezing the list into the right-hand corner. */
+	.add-files.busy {
+		flex: 1 1 100%;
 	}
 </style>

@@ -28,6 +28,15 @@ export function isOpen(m: Row): boolean {
 	return m.status === 'in_progress' || !!m.latest_version || (m.comments?.open ?? 0) > 0;
 }
 
+/**
+ * Whether a milestone row has its second line (its files, and Add files). Someone who may add files
+ * gets it on every milestone that is not done, started or not, so Add files is always where they
+ * look; the final delivery has its own place (Files). Otherwise only open rows have it.
+ */
+export function showsWork(m: Row, kind: string, canAdd: boolean): boolean {
+	return isOpen(m) || (canAdd && kind !== 'delivery' && m.status !== 'done');
+}
+
 /** "Version 1, shared yesterday" or "Draft 2, not shared". */
 export function versionTitle(m: Row, today: string): string {
 	const v = m.latest_version;

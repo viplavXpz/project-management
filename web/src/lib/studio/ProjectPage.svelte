@@ -50,7 +50,7 @@
 	import RoundsPanel from './RoundsPanel.svelte';
 	import StatusCell from './StatusCell.svelte';
 	import Things from './Things.svelte';
-	import { initials, isOpen, reviewFacts, versionTitle, type Row } from './milestones';
+	import { initials, showsWork, reviewFacts, versionTitle, type Row } from './milestones';
 	import { askPlanChange } from './plan-change';
 	import { sendPlan } from './send-plan';
 	import { healthText, type Thing } from './things';
@@ -490,7 +490,7 @@
 					{/snippet}
 					{#snippet status()}<StatusCell milestone={m} row={r} projectId={id} canEdit={has('task.edit') && !project.archived} />{/snippet}
 				</ListRow>
-				{#if isOpen(r) && (has('version.view_internal') || has('version.view_shared'))}
+				{#if showsWork(r, m.kind, has('version.upload') && !project.archived && !data.previewing) && (has('version.view_internal') || has('version.view_shared'))}
 					<li class="more" data-testid="milestone-work" aria-label="Work on {m.name}">
 						<div>
 							{#if r.latest_version}

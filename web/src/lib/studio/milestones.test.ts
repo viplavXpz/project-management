@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { initials, isOpen, reviewFacts, stateOf, versionTitle, type Row } from './milestones';
+import { initials, isOpen, showsWork, reviewFacts, stateOf, versionTitle, type Row } from './milestones';
 
 const today = '2026-12-02';
 const row = (over: object): Row => ({ id: 'm', name: 'Hero', kind: 'review', status: 'in_progress', position: 0, dates_placeholder: false, planned_start: today, planned_end: today, ...over }) as unknown as Row;
@@ -29,5 +29,20 @@ describe('a milestone row', () => {
 			reviewFacts(row({ latest_version: { id: 'b' }, review: { state: 'with_client', version_id: 'a', client_number: 1, feedback_due_on: '2026-12-04' }, comments: { open: 2, unassigned: 1, done: 1 } }), today)
 		).toEqual(['the client has Version 1', 'feedback due Fri 4 Dec', '2 open comments', '1 not assigned', '1 done, waiting for the next version']);
 		expect([initials('Riya Kapoor'), initials('Lena'), initials('Ana de la Cruz')]).toEqual(['RK', 'L', 'AC']);
+	});
+});
+
+describe('showsWork: the second line of a milestone with its files and Add files', () => {
+	it('shows on every review milestone for someone who may add files, started or not', () => {
+		expect(showsWork(row({ status: 'not_started' }), 'review', true)).toBe(true);
+		expect(showsWork(row({ status: 'not_started' }), 'internal', true)).toBe(true);
+	});
+	it('stays as before for someone who may not add files', () => {
+		expect(showsWork(row({ status: 'not_started' }), 'review', false)).toBe(false);
+		expect(showsWork(row({}), 'review', false)).toBe(true);
+	});
+	it('a done milestone stays one line, and the delivery keeps its own place', () => {
+		expect(showsWork(row({ status: 'done', latest_version: {} }), 'review', true)).toBe(false);
+		expect(showsWork(row({ status: 'not_started' }), 'delivery', true)).toBe(false);
 	});
 });

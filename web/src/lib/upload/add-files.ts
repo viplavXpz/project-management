@@ -130,3 +130,28 @@ export function addLabel(draft: string, ticked: number, total: number): string {
 export function progressSentence(draft: string, files: number, percent: number): string {
 	return files > 1 ? `${draft} is uploading, ${files} files, ${percent}%` : `${draft} is uploading, ${percent}%`;
 }
+
+type DraftCandidate = { number: number; ever_shared: boolean; released_at?: string | null; share_pending?: unknown; items: readonly unknown[] };
+
+/**
+ * Where new files go, from the milestone's review versions: the draft nobody shared, unless its
+ * share is waiting to go out (the server refuses files for it, `version_share_pending`); then the
+ * next draft, starting with the items of the newest version that has some. `waiting` is the
+ * version whose share is waiting, so the sheet can say why the files start a new draft.
+ */
+export function pickDraft<V extends DraftCandidate>(versions: readonly V[]): { draft: V | null; source: V | null; nextNumber: number; waiting: V | null } {
+	const mine = [...versions].sort((a, b) => b.number - a.number);
+	const editable = (v: V) => !v.ever_shared && !v.released_at;
+	const draft = mine.find((v) => editable(v) && !v.share_pending) ?? null;
+	return {
+		draft,
+		source: draft ? null : (mine.find((v) => v.items.length > 0) ?? null),
+		nextNumber: (mine[0]?.number ?? 0) + 1,
+		waiting: draft ? null : (mine.find((v) => editable(v) && !!v.share_pending) ?? null)
+	};
+}
+
+/** The files still on their way: not arrived, and not failed (a failed one says so in its own row). */
+export function pendingItems<I extends { state: string }>(items: readonly I[]): I[] {
+	return items.filter((i) => !['processing', 'ready', 'failed'].includes(i.state));
+}
