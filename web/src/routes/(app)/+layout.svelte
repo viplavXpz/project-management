@@ -27,6 +27,8 @@
 	import Loading from '$lib/client/Loading.svelte';
 	// AI helper: the Ask button (lane 2) and the walk-through overlay (lane 1).
 	import AskButton from '$lib/assistant/AskButton.svelte';
+	import AskPanel from '$lib/assistant/Panel.svelte';
+	import { assistant } from '$lib/assistant/instance';
 	import GuideOverlay from '$lib/guides/Overlay.svelte';
 
 	let { data, children } = $props();
@@ -40,6 +42,14 @@
 		void refreshHealthDot();
 		const timer = setInterval(() => void refreshHealthDot(), 5 * 60_000);
 		return () => clearInterval(timer);
+	});
+
+	// The Ask button shows only when the API says the helper is available to this person: asked
+	// once per page load (and again when an admin changes the switch). What this tab said to the
+	// helper is forgotten when the layout goes (sign-out, or the session ended).
+	onMount(() => {
+		void assistant.refreshStatus();
+		return () => assistant.clear();
 	});
 
 	// A Lead sees My work in the menu only with work of their own: asked once, and again on a hint.
@@ -98,6 +108,7 @@
 		// The next person on this tab must not find what this one was typing (XSEC-11).
 		clearDrafts();
 		watchQc(null);
+		assistant.clear();
 		await invalidateAll();
 	}
 
@@ -137,6 +148,7 @@
 	</main>
 </div>
 
+<AskPanel />
 <GuideOverlay />
 
 <style>

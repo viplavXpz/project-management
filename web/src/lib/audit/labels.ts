@@ -140,7 +140,9 @@ export const LABELS: Record<string, string> = {
 
 	// Operations
 	'job.replayed': 'Ran a background job again',
-	'ops.test_alert': 'Sent a test alert from the System page'
+	'ops.test_alert': 'Sent a test alert from the System page',
+	// AI helper
+	'assistant.settings_changed': 'Changed the AI helper settings'
 };
 
 /**

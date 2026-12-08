@@ -25,6 +25,7 @@
 		testAlertSentence,
 		watchdogSentence
 	} from '$lib/admin/system-text';
+	import AiHelperSettings from '$lib/admin/AiHelperSettings.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import List from '$lib/ui/List.svelte';
@@ -271,6 +272,10 @@
 			</section>
 		{/if}
 	</div>
+{/if}
+
+{#if data.assistant}
+	<AiHelperSettings settings={data.assistant} readOnly={!data.canAct} />
 {/if}
 
 {#if !s && !n}
