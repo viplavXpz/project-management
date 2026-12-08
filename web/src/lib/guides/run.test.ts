@@ -23,12 +23,15 @@ interface FakeEl {
 	addEventListener: (type: string, fn: () => void) => void;
 	removeEventListener: (type: string, fn: () => void) => void;
 	click(): void;
+	getClientRects(): unknown[];
 }
-function el(): FakeEl {
+/** A stand-in element; `shown: false` is one in the page but not drawn (display: none). */
+function el(shown = true): FakeEl {
 	let listeners: (() => void)[] = [];
 	return {
 		focus: vi.fn(),
 		isConnected: true,
+		getClientRects: () => (shown ? [{}] : []),
 		addEventListener: (_t, fn) => void listeners.push(fn),
 		removeEventListener: (_t, fn) => void (listeners = listeners.filter((l) => l !== fn)),
 		click: () => listeners.forEach((l) => l())
@@ -154,6 +157,37 @@ describe('guides', () => {
 		g.stop();
 	});
 
+	it('a_target_that_is_not_shown_counts_as_missing', () => {
+		const g = createGuides(TEST_GUIDES);
+		// In the page but hidden (a phone-only layout, a closed menu, hidden by role).
+		onScreen = { milestone: el(false) };
+		g.start('add-files');
+		expect(g.target).toBeNull();
+		vi.advanceTimersByTime(MISSING_AFTER_MS + 100);
+		expect(g.missing).toBe(true);
+		expect(g.target).toBeNull();
+		// It is shown later: the note points at it.
+		onScreen = { milestone: el() };
+		vi.advanceTimersByTime(300);
+		expect(g.missing).toBe(false);
+		expect(g.target).toBe(onScreen.milestone);
+		g.stop();
+	});
+
+	it('a_page_change_restarts_the_2s', () => {
+		const g = createGuides(TEST_GUIDES);
+		g.start('add-files');
+		vi.advanceTimersByTime(1500);
+		// A slow page load: the address changes, the target comes later.
+		(location as { pathname: string }).pathname = '/projects/7/versions';
+		vi.advanceTimersByTime(1500);
+		expect(g.missing).toBe(false);
+		// Seen at the next look (within 250 ms of the change), then 2 s.
+		vi.advanceTimersByTime(1000);
+		expect(g.missing).toBe(true);
+		g.stop();
+	});
+
 	it('escape_ends_and_returns_focus', () => {
 		const g = createGuides(TEST_GUIDES);
 		onScreen = { milestone: el() };
@@ -168,6 +202,50 @@ describe('guides', () => {
 		// Ended: no more polling, nothing else happens.
 		vi.advanceTimersByTime(5000);
 		expect(g.missing).toBe(false);
+	});
+});
+
+describe('escape while a walk-through is on screen', () => {
+	function escape(key = 'Escape'): Event {
+		const e = new Event('keydown', { cancelable: true });
+		Object.defineProperty(e, 'key', { value: key });
+		return e;
+	}
+
+	it('listens_first_in_the_capture_phase', () => {
+		const g = createGuides(TEST_GUIDES);
+		const win = new EventTarget();
+		const add = vi.spyOn(win, 'addEventListener');
+		const stopListening = g.listen(win);
+		expect(add).toHaveBeenCalledWith('keydown', expect.any(Function), { capture: true });
+		stopListening();
+	});
+
+	it('escape_ends_only_the_walk_through', () => {
+		const g = createGuides(TEST_GUIDES);
+		onScreen = { milestone: el() };
+		const win = new EventTarget();
+		const stopListening = g.listen(win);
+		// An open dialog, menu or combobox that closes on Escape too.
+		const dialog = vi.fn();
+		win.addEventListener('keydown', dialog);
+
+		g.start('add-files');
+		const other = escape('Enter');
+		win.dispatchEvent(other);
+		expect(dialog).toHaveBeenCalledTimes(1); // other keys pass through
+		expect(other.defaultPrevented).toBe(false);
+
+		const esc = escape();
+		win.dispatchEvent(esc);
+		expect(g.active).toBeNull();
+		expect(esc.defaultPrevented).toBe(true);
+		expect(dialog).toHaveBeenCalledTimes(1); // the dialog never saw it
+
+		// No walk-through: Escape is the page's again.
+		win.dispatchEvent(escape());
+		expect(dialog).toHaveBeenCalledTimes(2);
+		stopListening();
 	});
 });
 

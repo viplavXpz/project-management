@@ -30,6 +30,9 @@ export class GuideRun {
 	#catalogue: GuideDef[];
 	#timer: ReturnType<typeof setInterval> | null = null;
 	#since = 0;
+	/** The address the 2 s count started on. */
+	#seen = '';
+	/** The address the step's target was found on (for `waitFor: 'navigation'`). */
 	#path = '';
 	#clicked: Element | null = null;
 	#returnFocus: HTMLElement | null = null;
@@ -106,12 +109,28 @@ export class GuideRun {
 		return true;
 	}
 
+	/**
+	 * Listen for Escape on `target` (the window) in the capture phase, before anything on the page.
+	 * While a walk-through is on screen Escape ends only the walk-through: an open dialog, menu or
+	 * combobox never sees it. Returns the function that stops listening.
+	 */
+	listen(target: EventTarget): () => void {
+		const onkeydown = (e: Event) => {
+			if (!this.onKey(e as KeyboardEvent)) return;
+			e.preventDefault();
+			e.stopImmediatePropagation();
+		};
+		target.addEventListener('keydown', onkeydown, { capture: true });
+		return () => target.removeEventListener('keydown', onkeydown, { capture: true });
+	}
+
 	#go(index: number): void {
 		this.#halt();
 		this.step = index;
 		this.target = null;
 		this.missing = false;
 		this.#since = Date.now();
+		this.#seen = here();
 		this.#path = '';
 		this.#look();
 		this.#timer = setInterval(() => this.#look(), POLL_MS);
@@ -133,7 +152,14 @@ export class GuideRun {
 			this.next();
 			return;
 		}
-		const found = typeof document === 'undefined' ? null : document.querySelector(`[data-guide="${step.target}"]`);
+		// A new address (a page still loading) gives the target its full 2 s again.
+		if (here() !== this.#seen) {
+			this.#seen = here();
+			this.#since = Date.now();
+		}
+		const el = typeof document === 'undefined' ? null : document.querySelector(`[data-guide="${step.target}"]`);
+		// In the page but not drawn (display: none, hidden for this role or on a phone) is not found.
+		const found = el && shown(el) ? el : null;
 		if (found && !this.#path) this.#path = here();
 		if (found !== this.target) {
 			this.target = found;
@@ -155,6 +181,12 @@ export class GuideRun {
 		this.#clicked?.removeEventListener('click', this.#onClick);
 		this.#clicked = null;
 	}
+}
+
+/** The element is drawn: it has boxes (not `display: none` itself or inside), and is not `visibility: hidden`. */
+function shown(el: Element): boolean {
+	if (el.getClientRects().length === 0) return false;
+	return typeof el.checkVisibility === 'function' ? el.checkVisibility({ visibilityProperty: true }) : true;
 }
 
 function here(): string {

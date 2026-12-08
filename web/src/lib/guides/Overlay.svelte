@@ -3,7 +3,8 @@
 	 * Overlay: draws the walk-through on screen (`guides.active`) over the page (AI helper design
 	 * 5.4). It dims the page, cuts a clear window round the step's target, and draws a numbered note
 	 * with an arrow. Mounted once by the app layout. The page under the dim stays usable: the
-	 * person may click the real button through the window.
+	 * person may click the real button through the window. A step may point into an open dialog:
+	 * the dialog stops trapping focus while a walk-through is on screen, so the note stays reachable.
 	 */
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -96,12 +97,13 @@
 		void tick().then(() => note?.focus({ preventScroll: true }));
 	});
 
-	function onkeydown(e: KeyboardEvent) {
-		if (guides.onKey(e)) e.preventDefault();
-	}
+	// Escape ends only the walk-through: caught on the window before an open dialog, menu or
+	// combobox sees it (an open dialog also stops trapping focus meanwhile, see ui/Dialog.svelte).
+	$effect(() => {
+		if (!guides.active) return;
+		return guides.listen(window);
+	});
 </script>
-
-<svelte:window {onkeydown} />
 
 {#if guides.active && step}
 	<div class="guide">
@@ -140,13 +142,15 @@
 				<p class="count num">{guides.step + 1} of {guides.count}</p>
 				<button type="button" class="btn icon" aria-label="Close" onclick={() => guides.stop()}><Icon path={CLOSE} /></button>
 			</div>
+			<!-- One live element, so a step's text and the missing message are both read out. -->
+			<p id="guide-text" class="text" aria-live="polite">
+				{guides.missing ? "This isn't on your screen. You may not have access to it." : step.text}
+			</p>
 			{#if guides.missing}
-				<p id="guide-text" class="text">This isn't on your screen. You may not have access to it.</p>
 				<div class="actions">
 					<button type="button" class="btn" onclick={() => guides.stop()}>Done</button>
 				</div>
 			{:else}
-				<p id="guide-text" class="text">{step.text}</p>
 				<div class="actions">
 					{#if guides.step > 0}
 						<button type="button" class="btn quiet" onclick={() => guides.back()}>Back</button>
