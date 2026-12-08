@@ -3402,6 +3402,19 @@ export interface components {
              */
             version_id?: string | null;
         };
+        BookHandOverBody: {
+            /** @description One rep takes the whole book; several share it evenly (whole companies). */
+            to: string[];
+        };
+        BookHandOverResponse: {
+            moved: components["schemas"]["BookHandedTo"][];
+        };
+        BookHandedTo: {
+            /** Format: int32 */
+            people: number;
+            /** Format: uuid */
+            rep_id: string;
+        };
         /** @description One of the things a person is booked on at the same time. */
         BookedWork: {
             /** Format: uuid */
@@ -3466,15 +3479,6 @@ export interface components {
         };
         BriefStudio: {
             files: components["schemas"]["BriefFileStudio"][];
-        };
-        /** @description Parked leads to bring back, to their owner or to another rep. */
-        BringBackBody: {
-            person_ids: string[];
-            /**
-             * Format: uuid
-             * @description Another rep to give them to (with their whole company).
-             */
-            to?: string | null;
         };
         BulkLoggedBody: {
             /** @description 1–50 comments, in the order the client wrote them. */
@@ -3747,11 +3751,6 @@ export interface components {
          * @enum {string}
          */
         ClientStatus: "draft" | "with_studio" | "being_changed" | "changed" | "confirmed" | "reopened" | "not_changing";
-        /** @description Parked leads to close with a closed-lane status. */
-        CloseBody: {
-            person_ids: string[];
-            status: string;
-        };
         CodeRequest: {
             channel?: null | components["schemas"]["ChannelIn"];
             /** @description An email address or a phone number, as typed. */
@@ -4040,9 +4039,6 @@ export interface components {
             /** @description `CLIENT_NOTIFICATIONS`: whether "Also send to the client" is offered. */
             note_sending: boolean;
         };
-        CountResponse: {
-            count: number;
-        };
         /** @description The numbers above the projects list. */
         Counters: {
             /** Format: int32 */
@@ -4058,26 +4054,6 @@ export interface components {
             late: number;
             /** Format: int32 */
             waiting_on_client: number;
-        };
-        /** @description A rep covering an away colleague's due people for some dates. */
-        CoverView: {
-            /** @description The cover runs today. */
-            active: boolean;
-            covered_name: string;
-            /** Format: uuid */
-            covered_rep: string;
-            covering_name: string;
-            /** Format: uuid */
-            covering_rep: string;
-            /** Format: date */
-            from_on: string;
-            /** Format: uuid */
-            id: string;
-            /** Format: date */
-            to_on: string;
-        };
-        CoversResponse: {
-            covers: components["schemas"]["CoverView"][];
         };
         CreateCompany: {
             name: string;
@@ -4338,7 +4314,7 @@ export interface components {
             reason: string;
         };
         /** @description The studio's day settings: the retry rule and working hours (in each person's zone). */
-        DaySettings: {
+        DaySettingsBody: {
             hours: components["schemas"]["Hours"];
             retry: components["schemas"]["RetryRule"];
         };
@@ -4719,20 +4695,11 @@ export interface components {
             /** Format: uuid */
             to: string;
         };
-        HandOverResponse: {
-            moved: components["schemas"]["HandedTo"][];
-        };
         /** @description Passed on by a colleague to who has the comment now. Never in a client's answer. */
         HandedOver: {
             /** @description "Studio" for who may not see names. */
             from_name: string;
             reason?: string | null;
-        };
-        HandedTo: {
-            /** Format: int32 */
-            people: number;
-            /** Format: uuid */
-            rep_id: string;
         };
         /** @enum {string} */
         Health: "on_track" | "at_risk" | "late";
@@ -5412,16 +5379,6 @@ export interface components {
             /** @description Up to 300 characters. */
             note?: string | null;
         };
-        NewCoverBody: {
-            /** Format: uuid */
-            covered_rep: string;
-            /** Format: uuid */
-            covering_rep: string;
-            /** Format: date */
-            from_on: string;
-            /** Format: date */
-            to_on: string;
-        };
         /**
          * @description The prefilled date change after a client delay: the next agreed date still ahead of the work,
          *     moved by as many days as the client was late (and on to a working day).
@@ -5445,6 +5402,16 @@ export interface components {
              * @description An addressed comment of this milestone the client said still needs work (D16).
              */
             reopens?: string | null;
+        };
+        NewSalesCoverBody: {
+            /** Format: uuid */
+            covered_rep: string;
+            /** Format: uuid */
+            covering_rep: string;
+            /** Format: date */
+            from_on: string;
+            /** Format: date */
+            to_on: string;
         };
         /** @description A project's next date. */
         NextDate: {
@@ -5675,6 +5642,23 @@ export interface components {
             number: number;
             /** @description The client has it now (shared, or released). */
             with_client: boolean;
+        };
+        /** @description Parked leads to bring back, to their owner or to another rep. */
+        ParkedBringBackBody: {
+            person_ids: string[];
+            /**
+             * Format: uuid
+             * @description Another rep to give them to (with their whole company).
+             */
+            to?: string | null;
+        };
+        /** @description Parked leads to close with a closed-lane status. */
+        ParkedCloseBody: {
+            person_ids: string[];
+            status: string;
+        };
+        ParkedCount: {
+            count: number;
         };
         /** @description A lead whose tries ran out, waiting for the sales lead. */
         ParkedItem: {
@@ -6438,18 +6422,6 @@ export interface components {
             day: components["schemas"]["RepDay"];
             takes?: components["schemas"]["Takes"];
         };
-        /** @description A rep and their day: target, working days, time zone, what leads they take, away dates. */
-        RepView: {
-            away: components["schemas"]["Away"][];
-            day: components["schemas"]["RepDay"];
-            email?: string | null;
-            /** @description The sales lead (holds `sales.see_all`). */
-            is_lead: boolean;
-            name: string;
-            takes: components["schemas"]["Takes"];
-            /** Format: uuid */
-            user_id: string;
-        };
         Reprocess: {
             /** @description EXR files only: `standard` (sRGB) or `aces_sdr`. */
             exr_view?: string | null;
@@ -6457,9 +6429,6 @@ export interface components {
         ReprocessQueued: {
             /** Format: uuid */
             job_id: string;
-        };
-        RepsResponse: {
-            reps: components["schemas"]["RepView"][];
         };
         /** @description An open request as clients read it. */
         RequestClient: {
@@ -6565,10 +6534,6 @@ export interface components {
             /** @description Nobody at the client can send feedback in the portal: log what they tell you (D40). */
             nobody_can_send: boolean;
             round_next: components["schemas"]["RoundNext"];
-        };
-        /** @description The sales role to give (`sales_rep` or `sales_lead`), or null to take it away. */
-        RoleBody: {
-            role?: string | null;
         };
         RoleChoice: {
             /** @description The role holds `plan.confirm`. */
@@ -6807,8 +6772,59 @@ export interface components {
         };
         /** Format: uuid */
         SalesCallId: string;
+        /** @description A rep covering an away colleague's due people for some dates. */
+        SalesCoverView: {
+            /** @description The cover runs today. */
+            active: boolean;
+            covered_name: string;
+            /** Format: uuid */
+            covered_rep: string;
+            covering_name: string;
+            /** Format: uuid */
+            covering_rep: string;
+            /** Format: date */
+            from_on: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            to_on: string;
+        };
+        SalesCoversResponse: {
+            covers: components["schemas"]["SalesCoverView"][];
+        };
         /** Format: uuid */
         SalesPersonId: string;
+        /** @description A rep and their day: target, working days, time zone, what leads they take, away dates. */
+        SalesRepView: {
+            away: components["schemas"]["Away"][];
+            day: components["schemas"]["RepDay"];
+            email?: string | null;
+            /** @description The sales lead (holds `sales.see_all`). */
+            is_lead: boolean;
+            name: string;
+            takes: components["schemas"]["Takes"];
+            /** Format: uuid */
+            user_id: string;
+        };
+        SalesRepsResponse: {
+            reps: components["schemas"]["SalesRepView"][];
+        };
+        /** @description The sales role to give (`sales_rep` or `sales_lead`), or null to take it away. */
+        SalesRoleBody: {
+            role?: string | null;
+        };
+        /** @description An active studio-side person and their sales role. */
+        SalesTeamMember: {
+            email?: string | null;
+            name: string;
+            /** @description `sales_rep`, `sales_lead`, or null for none. */
+            role?: string | null;
+            /** Format: uuid */
+            user_id: string;
+        };
+        SalesTeamResponse: {
+            people: components["schemas"]["SalesTeamMember"][];
+        };
         /**
          * @description How a client date was agreed: `recorded` when the studio recorded it for the client (with
          *     the channel), otherwise the client agreed in the portal. `on` is the day agreed (IST).
@@ -7393,18 +7409,6 @@ export interface components {
             position: number;
             status: components["schemas"]["WorkStatus"];
         };
-        /** @description An active studio-side person and their sales role. */
-        TeamMember: {
-            email?: string | null;
-            name: string;
-            /** @description `sales_rep`, `sales_lead`, or null for none. */
-            role?: string | null;
-            /** Format: uuid */
-            user_id: string;
-        };
-        TeamResponse: {
-            people: components["schemas"]["TeamMember"][];
-        };
         TemplateItemView: {
             kind: components["schemas"]["MilestoneKind"];
             /**
@@ -7516,7 +7520,7 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
-        TopUpAsked: {
+        TopUpQueued: {
             /** @description The top-up is on its way; Today refreshes when it lands. */
             queued: boolean;
         };
@@ -15400,7 +15404,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CoversResponse"];
+                    "application/json": components["schemas"]["SalesCoversResponse"];
                 };
             };
             /** @description not_found */
@@ -15421,7 +15425,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NewCoverBody"];
+                "application/json": components["schemas"]["NewSalesCoverBody"];
             };
         };
         responses: {
@@ -15430,7 +15434,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CoverView"];
+                    "application/json": components["schemas"]["SalesCoverView"];
                 };
             };
             /** @description not_found */
@@ -15521,7 +15525,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BringBackBody"];
+                "application/json": components["schemas"]["ParkedBringBackBody"];
             };
         };
         responses: {
@@ -15530,7 +15534,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CountResponse"];
+                    "application/json": components["schemas"]["ParkedCount"];
                 };
             };
             /** @description not_found */
@@ -15558,7 +15562,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CloseBody"];
+                "application/json": components["schemas"]["ParkedCloseBody"];
             };
         };
         responses: {
@@ -15567,7 +15571,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CountResponse"];
+                    "application/json": components["schemas"]["ParkedCount"];
                 };
             };
             /** @description not_found */
@@ -15639,7 +15643,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RepsResponse"];
+                    "application/json": components["schemas"]["SalesRepsResponse"];
                 };
             };
             /** @description not_found */
@@ -15665,7 +15669,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TeamResponse"];
+                    "application/json": components["schemas"]["SalesTeamResponse"];
                 };
             };
             /** @description not_found */
@@ -15727,7 +15731,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["HandOverBody"];
+                "application/json": components["schemas"]["BookHandOverBody"];
             };
         };
         responses: {
@@ -15736,7 +15740,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HandOverResponse"];
+                    "application/json": components["schemas"]["BookHandOverResponse"];
                 };
             };
             /** @description not_found */
@@ -15766,7 +15770,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RoleBody"];
+                "application/json": components["schemas"]["SalesRoleBody"];
             };
         };
         responses: {
@@ -15775,7 +15779,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RoleBody"];
+                    "application/json": components["schemas"]["SalesRoleBody"];
                 };
             };
             /** @description not_found */
@@ -15808,7 +15812,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DaySettings"];
+                    "application/json": components["schemas"]["DaySettingsBody"];
                 };
             };
             /** @description not_found */
@@ -15829,7 +15833,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DaySettings"];
+                "application/json": components["schemas"]["DaySettingsBody"];
             };
         };
         responses: {
@@ -15838,7 +15842,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DaySettings"];
+                    "application/json": components["schemas"]["DaySettingsBody"];
                 };
             };
             /** @description not_found */
@@ -15906,7 +15910,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TopUpAsked"];
+                    "application/json": components["schemas"]["TopUpQueued"];
                 };
             };
             /** @description not_found */

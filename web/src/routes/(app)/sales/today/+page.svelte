@@ -14,10 +14,11 @@
 
 	// A rep who opens Today with too few people asks for fresh leads once; the top-up runs in
 	// the background and the page refreshes when its live hint lands. (Asked at most once in ten
-	// minutes; a refusal is quiet.)
+	// minutes; a refusal is quiet.) The sales lead and Admin take no fresh leads.
+	const takesLeads = $derived(!data.me?.sales_caps?.includes('sales.see_all'));
 	let asked = false;
 	$effect(() => {
-		if (asked || data.viewing || !isShort(today)) return;
+		if (asked || data.viewing || !takesLeads || !isShort(today)) return;
 		asked = true;
 		void postJson(fetch, '/api/sales/today/top-up', {}).catch(() => {});
 	});

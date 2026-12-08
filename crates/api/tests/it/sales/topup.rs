@@ -325,9 +325,48 @@ async fn on_demand_top_up_is_limited_to_once_in_ten_minutes(pool_: PgPool) {
     // Another rep's ask is their own.
     let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_b, None).await;
     assert_eq!(status, StatusCode::ACCEPTED);
-    // Not a rep: Admin and an artist.
-    for who in [w.admin, w.artist] {
+    // Not a rep: Admin and an artist; and the sales lead takes no fresh leads.
+    for who in [w.admin, w.artist, w.lead] {
         let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", who, None).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_preview_cannot_ask_for_fresh_leads(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    let token = auth::session::SessionToken::generate().unwrap();
+    let now = h.clock.now();
+    db::sessions::create(
+        &h.db.app,
+        db::sessions::NewSession {
+            studio_id: h.studio.id,
+            user_id: w.admin,
+            token_hash: &token.hash(),
+            now,
+            expires_at: now + auth::session::session_ttl(),
+            user_agent: None,
+            preview_target: Some(w.rep_a),
+        },
+    )
+    .await
+    .unwrap();
+    let s = token.encode();
+    let res = h
+        .call(Method::GET, "/api/sales/today", Some(&s), None)
+        .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "a preview reads the rep's day"
+    );
+    let res = h
+        .call(Method::POST, "/api/sales/today/top-up", Some(&s), None)
+        .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        body_json(res).await,
+        json!({ "error": "preview_read_only" })
+    );
 }

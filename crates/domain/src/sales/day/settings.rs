@@ -242,8 +242,10 @@ mod tests {
             })
             .is_err()
         );
-        let mut d = RepDay::default();
-        d.time_zone = "Mars/Base".into();
+        let d = RepDay {
+            time_zone: "Mars/Base".into(),
+            ..RepDay::default()
+        };
         assert_eq!(check_rep_day(&d), Err(SettingError::TimeZone));
         assert!(check_rep_day(&RepDay::default()).is_ok());
     }

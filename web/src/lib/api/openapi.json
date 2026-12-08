@@ -9648,7 +9648,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CoversResponse"
+                  "$ref": "#/components/schemas/SalesCoversResponse"
                 }
               }
             }
@@ -9672,7 +9672,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewCoverBody"
+                "$ref": "#/components/schemas/NewSalesCoverBody"
               }
             }
           },
@@ -9684,7 +9684,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CoverView"
+                  "$ref": "#/components/schemas/SalesCoverView"
                 }
               }
             }
@@ -9803,7 +9803,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BringBackBody"
+                "$ref": "#/components/schemas/ParkedBringBackBody"
               }
             }
           },
@@ -9815,7 +9815,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CountResponse"
+                  "$ref": "#/components/schemas/ParkedCount"
                 }
               }
             }
@@ -9844,7 +9844,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CloseBody"
+                "$ref": "#/components/schemas/ParkedCloseBody"
               }
             }
           },
@@ -9856,7 +9856,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CountResponse"
+                  "$ref": "#/components/schemas/ParkedCount"
                 }
               }
             }
@@ -9939,7 +9939,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RepsResponse"
+                  "$ref": "#/components/schemas/SalesRepsResponse"
                 }
               }
             }
@@ -9967,7 +9967,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TeamResponse"
+                  "$ref": "#/components/schemas/SalesTeamResponse"
                 }
               }
             }
@@ -10056,7 +10056,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/HandOverBody"
+                "$ref": "#/components/schemas/BookHandOverBody"
               }
             }
           },
@@ -10068,7 +10068,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HandOverResponse"
+                  "$ref": "#/components/schemas/BookHandOverResponse"
                 }
               }
             }
@@ -10108,7 +10108,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RoleBody"
+                "$ref": "#/components/schemas/SalesRoleBody"
               }
             }
           },
@@ -10120,7 +10120,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RoleBody"
+                  "$ref": "#/components/schemas/SalesRoleBody"
                 }
               }
             }
@@ -10151,7 +10151,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DaySettings"
+                  "$ref": "#/components/schemas/DaySettingsBody"
                 }
               }
             }
@@ -10175,7 +10175,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DaySettings"
+                "$ref": "#/components/schemas/DaySettingsBody"
               }
             }
           },
@@ -10187,7 +10187,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DaySettings"
+                  "$ref": "#/components/schemas/DaySettingsBody"
                 }
               }
             }
@@ -10264,7 +10264,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TopUpAsked"
+                  "$ref": "#/components/schemas/TopUpQueued"
                 }
               }
             }
@@ -11740,6 +11740,54 @@
           }
         }
       },
+      "BookHandOverBody": {
+        "type": "object",
+        "required": [
+          "to"
+        ],
+        "properties": {
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "One rep takes the whole book; several share it evenly (whole companies)."
+          }
+        }
+      },
+      "BookHandOverResponse": {
+        "type": "object",
+        "required": [
+          "moved"
+        ],
+        "properties": {
+          "moved": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookHandedTo"
+            }
+          }
+        }
+      },
+      "BookHandedTo": {
+        "type": "object",
+        "required": [
+          "rep_id",
+          "people"
+        ],
+        "properties": {
+          "people": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "rep_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "BookedWork": {
         "type": "object",
         "description": "One of the things a person is booked on at the same time.",
@@ -11953,30 +12001,6 @@
             "items": {
               "$ref": "#/components/schemas/BriefFileStudio"
             }
-          }
-        }
-      },
-      "BringBackBody": {
-        "type": "object",
-        "description": "Parked leads to bring back, to their owner or to another rep.",
-        "required": [
-          "person_ids"
-        ],
-        "properties": {
-          "person_ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "to": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Another rep to give them to (with their whole company)."
           }
         }
       },
@@ -12879,26 +12903,6 @@
           "not_changing"
         ]
       },
-      "CloseBody": {
-        "type": "object",
-        "description": "Parked leads to close with a closed-lane status.",
-        "required": [
-          "person_ids",
-          "status"
-        ],
-        "properties": {
-          "person_ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "status": {
-            "type": "string"
-          }
-        }
-      },
       "CodeRequest": {
         "type": "object",
         "required": [
@@ -13789,18 +13793,6 @@
           }
         }
       },
-      "CountResponse": {
-        "type": "object",
-        "required": [
-          "count"
-        ],
-        "properties": {
-          "count": {
-            "type": "integer",
-            "minimum": 0
-          }
-        }
-      },
       "Counters": {
         "type": "object",
         "description": "The numbers above the projects list.",
@@ -13837,66 +13829,6 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
-          }
-        }
-      },
-      "CoverView": {
-        "type": "object",
-        "description": "A rep covering an away colleague's due people for some dates.",
-        "required": [
-          "id",
-          "covered_rep",
-          "covered_name",
-          "covering_rep",
-          "covering_name",
-          "from_on",
-          "to_on",
-          "active"
-        ],
-        "properties": {
-          "active": {
-            "type": "boolean",
-            "description": "The cover runs today."
-          },
-          "covered_name": {
-            "type": "string"
-          },
-          "covered_rep": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "covering_name": {
-            "type": "string"
-          },
-          "covering_rep": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "from_on": {
-            "type": "string",
-            "format": "date"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "to_on": {
-            "type": "string",
-            "format": "date"
-          }
-        }
-      },
-      "CoversResponse": {
-        "type": "object",
-        "required": [
-          "covers"
-        ],
-        "properties": {
-          "covers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CoverView"
-            }
           }
         }
       },
@@ -14646,7 +14578,7 @@
           }
         }
       },
-      "DaySettings": {
+      "DaySettingsBody": {
         "type": "object",
         "description": "The studio's day settings: the retry rule and working hours (in each person's zone).",
         "required": [
@@ -15855,20 +15787,6 @@
         },
         "additionalProperties": false
       },
-      "HandOverResponse": {
-        "type": "object",
-        "required": [
-          "moved"
-        ],
-        "properties": {
-          "moved": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/HandedTo"
-            }
-          }
-        }
-      },
       "HandedOver": {
         "type": "object",
         "description": "Passed on by a colleague to who has the comment now. Never in a client's answer.",
@@ -15885,24 +15803,6 @@
               "string",
               "null"
             ]
-          }
-        }
-      },
-      "HandedTo": {
-        "type": "object",
-        "required": [
-          "rep_id",
-          "people"
-        ],
-        "properties": {
-          "people": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "rep_id": {
-            "type": "string",
-            "format": "uuid"
           }
         }
       },
@@ -17911,33 +17811,6 @@
           }
         }
       },
-      "NewCoverBody": {
-        "type": "object",
-        "required": [
-          "covered_rep",
-          "covering_rep",
-          "from_on",
-          "to_on"
-        ],
-        "properties": {
-          "covered_rep": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "covering_rep": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "from_on": {
-            "type": "string",
-            "format": "date"
-          },
-          "to_on": {
-            "type": "string",
-            "format": "date"
-          }
-        }
-      },
       "NewDateSuggestion": {
         "type": "object",
         "description": "The prefilled date change after a client delay: the next agreed date still ahead of the work,\nmoved by as many days as the client was late (and on to a working day).",
@@ -17990,6 +17863,33 @@
             ],
             "format": "uuid",
             "description": "An addressed comment of this milestone the client said still needs work (D16)."
+          }
+        }
+      },
+      "NewSalesCoverBody": {
+        "type": "object",
+        "required": [
+          "covered_rep",
+          "covering_rep",
+          "from_on",
+          "to_on"
+        ],
+        "properties": {
+          "covered_rep": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "covering_rep": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "from_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "to_on": {
+            "type": "string",
+            "format": "date"
           }
         }
       },
@@ -18659,6 +18559,62 @@
           "with_client": {
             "type": "boolean",
             "description": "The client has it now (shared, or released)."
+          }
+        }
+      },
+      "ParkedBringBackBody": {
+        "type": "object",
+        "description": "Parked leads to bring back, to their owner or to another rep.",
+        "required": [
+          "person_ids"
+        ],
+        "properties": {
+          "person_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Another rep to give them to (with their whole company)."
+          }
+        }
+      },
+      "ParkedCloseBody": {
+        "type": "object",
+        "description": "Parked leads to close with a closed-lane status.",
+        "required": [
+          "person_ids",
+          "status"
+        ],
+        "properties": {
+          "person_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "ParkedCount": {
+        "type": "object",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -21012,49 +20968,6 @@
           }
         }
       },
-      "RepView": {
-        "type": "object",
-        "description": "A rep and their day: target, working days, time zone, what leads they take, away dates.",
-        "required": [
-          "user_id",
-          "name",
-          "is_lead",
-          "day",
-          "takes",
-          "away"
-        ],
-        "properties": {
-          "away": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Away"
-            }
-          },
-          "day": {
-            "$ref": "#/components/schemas/RepDay"
-          },
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "is_lead": {
-            "type": "boolean",
-            "description": "The sales lead (holds `sales.see_all`)."
-          },
-          "name": {
-            "type": "string"
-          },
-          "takes": {
-            "$ref": "#/components/schemas/Takes"
-          },
-          "user_id": {
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      },
       "Reprocess": {
         "type": "object",
         "properties": {
@@ -21076,20 +20989,6 @@
           "job_id": {
             "type": "string",
             "format": "uuid"
-          }
-        }
-      },
-      "RepsResponse": {
-        "type": "object",
-        "required": [
-          "reps"
-        ],
-        "properties": {
-          "reps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RepView"
-            }
           }
         }
       },
@@ -21377,18 +21276,6 @@
           },
           "round_next": {
             "$ref": "#/components/schemas/RoundNext"
-          }
-        }
-      },
-      "RoleBody": {
-        "type": "object",
-        "description": "The sales role to give (`sales_rep` or `sales_lead`), or null to take it away.",
-        "properties": {
-          "role": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         }
       },
@@ -22168,9 +22055,182 @@
         "type": "string",
         "format": "uuid"
       },
+      "SalesCoverView": {
+        "type": "object",
+        "description": "A rep covering an away colleague's due people for some dates.",
+        "required": [
+          "id",
+          "covered_rep",
+          "covered_name",
+          "covering_rep",
+          "covering_name",
+          "from_on",
+          "to_on",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "The cover runs today."
+          },
+          "covered_name": {
+            "type": "string"
+          },
+          "covered_rep": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "covering_name": {
+            "type": "string"
+          },
+          "covering_rep": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "from_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "to_on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "SalesCoversResponse": {
+        "type": "object",
+        "required": [
+          "covers"
+        ],
+        "properties": {
+          "covers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SalesCoverView"
+            }
+          }
+        }
+      },
       "SalesPersonId": {
         "type": "string",
         "format": "uuid"
+      },
+      "SalesRepView": {
+        "type": "object",
+        "description": "A rep and their day: target, working days, time zone, what leads they take, away dates.",
+        "required": [
+          "user_id",
+          "name",
+          "is_lead",
+          "day",
+          "takes",
+          "away"
+        ],
+        "properties": {
+          "away": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Away"
+            }
+          },
+          "day": {
+            "$ref": "#/components/schemas/RepDay"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_lead": {
+            "type": "boolean",
+            "description": "The sales lead (holds `sales.see_all`)."
+          },
+          "name": {
+            "type": "string"
+          },
+          "takes": {
+            "$ref": "#/components/schemas/Takes"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "SalesRepsResponse": {
+        "type": "object",
+        "required": [
+          "reps"
+        ],
+        "properties": {
+          "reps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SalesRepView"
+            }
+          }
+        }
+      },
+      "SalesRoleBody": {
+        "type": "object",
+        "description": "The sales role to give (`sales_rep` or `sales_lead`), or null to take it away.",
+        "properties": {
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SalesTeamMember": {
+        "type": "object",
+        "description": "An active studio-side person and their sales role.",
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`sales_rep`, `sales_lead`, or null for none."
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "SalesTeamResponse": {
+        "type": "object",
+        "required": [
+          "people"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SalesTeamMember"
+            }
+          }
+        }
       },
       "ScheduleAgreedHow": {
         "type": "object",
@@ -23874,50 +23934,6 @@
           }
         }
       },
-      "TeamMember": {
-        "type": "object",
-        "description": "An active studio-side person and their sales role.",
-        "required": [
-          "user_id",
-          "name"
-        ],
-        "properties": {
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "name": {
-            "type": "string"
-          },
-          "role": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "`sales_rep`, `sales_lead`, or null for none."
-          },
-          "user_id": {
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      },
-      "TeamResponse": {
-        "type": "object",
-        "required": [
-          "people"
-        ],
-        "properties": {
-          "people": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TeamMember"
-            }
-          }
-        }
-      },
       "TemplateItemView": {
         "type": "object",
         "required": [
@@ -24230,7 +24246,7 @@
           }
         }
       },
-      "TopUpAsked": {
+      "TopUpQueued": {
         "type": "object",
         "required": [
           "queued"

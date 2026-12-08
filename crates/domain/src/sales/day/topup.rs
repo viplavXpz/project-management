@@ -256,7 +256,7 @@ mod tests {
         let hot = lead(None);
         let cold = lead(None);
         let one = rep(1);
-        let shares = plan(&[one.clone()], &[hot.clone(), cold]);
+        let shares = plan(std::slice::from_ref(&one), &[hot.clone(), cold]);
         assert_eq!(
             shares,
             [Share {

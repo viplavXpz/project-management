@@ -79,7 +79,10 @@ fn top_up(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>> {
         };
         db::sales::with_system(&state.db, ctx.studio, async |c| {
             let reps = access::sales_reps(c, ctx.studio).await?;
-            if !reps.iter().any(|r| r.user_id.as_uuid() == rep) {
+            if !reps
+                .iter()
+                .any(|r| r.user_id.as_uuid() == rep && !r.is_lead)
+            {
                 return Ok(Vec::new());
             }
             dbday::topup::top_up(c, ctx.studio, &[UserId(rep)], ctx.now, false).await

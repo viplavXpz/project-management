@@ -77,7 +77,7 @@ async fn require_rep(
 
 /// The studio's day settings: the retry rule and working hours (in each person's zone).
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct DaySettings {
+pub struct DaySettingsBody {
     pub retry: RetryRule,
     pub hours: Hours,
 }
@@ -85,27 +85,27 @@ pub struct DaySettings {
 #[utoipa::path(
     get, path = "/api/sales/settings/day", tag = "sales",
     security(("session" = [])),
-    responses((status = 200, body = DaySettings), (status = 404, description = "not_found"))
+    responses((status = 200, body = DaySettingsBody), (status = 404, description = "not_found"))
 )]
 async fn get_day_settings(
     State(state): State<AppState>,
     user: SalesUser,
-) -> Result<Json<DaySettings>, ApiError> {
+) -> Result<Json<DaySettingsBody>, ApiError> {
     user.require(Cap::SalesSettings)?;
     let p = user.0;
     let (retry, hours) = with_user_read_only(&state.db, p.user_id, async |c| {
         dbretry::rule_and_hours(c, p.studio_id).await
     })
     .await?;
-    Ok(Json(DaySettings { retry, hours }))
+    Ok(Json(DaySettingsBody { retry, hours }))
 }
 
 #[utoipa::path(
     put, path = "/api/sales/settings/day", tag = "sales",
     security(("session" = [])),
-    request_body = DaySettings,
+    request_body = DaySettingsBody,
     responses(
-        (status = 200, body = DaySettings),
+        (status = 200, body = DaySettingsBody),
         (status = 404, description = "not_found"),
         (status = 422, description = "max_tries_out_of_range | gap_out_of_range | hours_invalid")
     )
@@ -113,8 +113,8 @@ async fn get_day_settings(
 async fn put_day_settings(
     State(state): State<AppState>,
     user: SalesUser,
-    body: Result<Json<DaySettings>, JsonRejection>,
-) -> Result<Json<DaySettings>, ApiError> {
+    body: Result<Json<DaySettingsBody>, JsonRejection>,
+) -> Result<Json<DaySettingsBody>, ApiError> {
     user.require(Cap::SalesSettings)?;
     let p = user.0;
     let body = json_body(body)?;
@@ -134,7 +134,7 @@ async fn put_day_settings(
 
 /// A rep and their day: target, working days, time zone, what leads they take, away dates.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct RepView {
+pub struct SalesRepView {
     pub user_id: Uuid,
     pub name: String,
     pub email: Option<String>,
@@ -146,25 +146,25 @@ pub struct RepView {
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct RepsResponse {
-    pub reps: Vec<RepView>,
+pub struct SalesRepsResponse {
+    pub reps: Vec<SalesRepView>,
 }
 
 #[utoipa::path(
     get, path = "/api/sales/reps", tag = "sales",
     security(("session" = [])),
-    responses((status = 200, body = RepsResponse), (status = 404, description = "not_found"))
+    responses((status = 200, body = SalesRepsResponse), (status = 404, description = "not_found"))
 )]
 async fn list_reps(
     State(state): State<AppState>,
     user: SalesUser,
-) -> Result<Json<RepsResponse>, ApiError> {
+) -> Result<Json<SalesRepsResponse>, ApiError> {
     user.require(Cap::SalesSeeAll)?;
     let p = user.0;
     let reps = with_user_read_only(&state.db, p.user_id, async |c| {
         let mut out = Vec::new();
         for r in access::sales_reps(c, p.studio_id).await? {
-            out.push(RepView {
+            out.push(SalesRepView {
                 user_id: r.user_id.as_uuid(),
                 day: settings::rep_get::<RepDayKey>(c, r.user_id).await?,
                 takes: settings::rep_get::<TakesKey>(c, r.user_id).await?,
@@ -177,7 +177,7 @@ async fn list_reps(
         Ok::<_, ApiError>(out)
     })
     .await?;
-    Ok(Json(RepsResponse { reps }))
+    Ok(Json(SalesRepsResponse { reps }))
 }
 
 /// A rep's day settings, written together.
@@ -323,7 +323,7 @@ async fn list_parked(
 
 /// Parked leads to bring back, to their owner or to another rep.
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
-pub struct BringBackBody {
+pub struct ParkedBringBackBody {
     pub person_ids: Vec<Uuid>,
     /// Another rep to give them to (with their whole company).
     #[serde(default)]
@@ -332,13 +332,13 @@ pub struct BringBackBody {
 
 /// Parked leads to close with a closed-lane status.
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
-pub struct CloseBody {
+pub struct ParkedCloseBody {
     pub person_ids: Vec<Uuid>,
     pub status: String,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct CountResponse {
+pub struct ParkedCount {
     pub count: usize,
 }
 
@@ -347,9 +347,9 @@ const MAX_BULK: usize = 500;
 #[utoipa::path(
     post, path = "/api/sales/parked/bring-back", tag = "sales",
     security(("session" = [])),
-    request_body = BringBackBody,
+    request_body = ParkedBringBackBody,
     responses(
-        (status = 200, body = CountResponse),
+        (status = 200, body = ParkedCount),
         (status = 404, description = "not_found"),
         (status = 422, description = "too_many")
     )
@@ -357,8 +357,8 @@ const MAX_BULK: usize = 500;
 async fn bring_back(
     State(state): State<AppState>,
     user: SalesUser,
-    body: Result<Json<BringBackBody>, JsonRejection>,
-) -> Result<Json<CountResponse>, ApiError> {
+    body: Result<Json<ParkedBringBackBody>, JsonRejection>,
+) -> Result<Json<ParkedCount>, ApiError> {
     user.require(Cap::SalesAssign)?;
     let p = user.0;
     let body = json_body(body)?;
@@ -376,15 +376,15 @@ async fn bring_back(
         Ok::<_, ApiError>(back.len())
     })
     .await?;
-    Ok(Json(CountResponse { count }))
+    Ok(Json(ParkedCount { count }))
 }
 
 #[utoipa::path(
     post, path = "/api/sales/parked/close", tag = "sales",
     security(("session" = [])),
-    request_body = CloseBody,
+    request_body = ParkedCloseBody,
     responses(
-        (status = 200, body = CountResponse),
+        (status = 200, body = ParkedCount),
         (status = 404, description = "not_found"),
         (status = 422, description = "not_a_closed_status | too_many")
     )
@@ -392,8 +392,8 @@ async fn bring_back(
 async fn close_parked(
     State(state): State<AppState>,
     user: SalesUser,
-    body: Result<Json<CloseBody>, JsonRejection>,
-) -> Result<Json<CountResponse>, ApiError> {
+    body: Result<Json<ParkedCloseBody>, JsonRejection>,
+) -> Result<Json<ParkedCount>, ApiError> {
     user.require(Cap::SalesAssign)?;
     let p = user.0;
     let body = json_body(body)?;
@@ -425,7 +425,7 @@ async fn close_parked(
         Ok::<_, ApiError>(ids.len())
     })
     .await?;
-    Ok(Json(CountResponse { count }))
+    Ok(Json(ParkedCount { count }))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -589,7 +589,7 @@ async fn today(
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct TopUpAsked {
+pub struct TopUpQueued {
     /// The top-up is on its way; Today refreshes when it lands.
     pub queued: bool,
 }
@@ -598,7 +598,7 @@ pub struct TopUpAsked {
     post, path = "/api/sales/today/top-up", tag = "sales",
     security(("session" = [])),
     responses(
-        (status = 202, body = TopUpAsked),
+        (status = 202, body = TopUpQueued),
         (status = 404, description = "not_found"),
         (status = 429, description = "rate_limited: asked less than ten minutes ago")
     )
@@ -606,10 +606,14 @@ pub struct TopUpAsked {
 async fn ask_top_up(
     State(state): State<AppState>,
     SalesUser(p): SalesUser,
-) -> Result<(axum::http::StatusCode, Json<TopUpAsked>), ApiError> {
+) -> Result<(axum::http::StatusCode, Json<TopUpQueued>), ApiError> {
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         let rep = require_rep(c, p.studio_id, p.user_id.as_uuid()).await?;
+        // Fresh leads are for reps; the sales lead assigns herself by hand.
+        if rep.is_lead {
+            return Err(ApiError::NotFound);
+        }
         let zone = domain::sales::day::zone_or_default(Some(&rep.time_zone), None);
         let day = domain::sales::day::local_day(now, zone);
         let asked: bool = sqlx::query_scalar("select app.sales_day_ask_top_up($1, $2)")
@@ -640,7 +644,7 @@ async fn ask_top_up(
     .await?;
     Ok((
         axum::http::StatusCode::ACCEPTED,
-        Json(TopUpAsked { queued: true }),
+        Json(TopUpQueued { queued: true }),
     ))
 }
 
@@ -650,7 +654,7 @@ async fn ask_top_up(
 
 /// A rep covering an away colleague's due people for some dates.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct CoverView {
+pub struct SalesCoverView {
     pub id: Uuid,
     pub covered_rep: Uuid,
     pub covered_name: String,
@@ -662,9 +666,9 @@ pub struct CoverView {
     pub active: bool,
 }
 
-impl From<db::sales::day::cover::CoverRow> for CoverView {
+impl From<db::sales::day::cover::CoverRow> for SalesCoverView {
     fn from(r: db::sales::day::cover::CoverRow) -> Self {
-        CoverView {
+        SalesCoverView {
             id: r.id,
             covered_rep: r.covered_rep,
             covered_name: r.covered_name,
@@ -678,12 +682,12 @@ impl From<db::sales::day::cover::CoverRow> for CoverView {
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct CoversResponse {
-    pub covers: Vec<CoverView>,
+pub struct SalesCoversResponse {
+    pub covers: Vec<SalesCoverView>,
 }
 
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
-pub struct NewCoverBody {
+pub struct NewSalesCoverBody {
     pub covered_rep: Uuid,
     pub covering_rep: Uuid,
     pub from_on: chrono::NaiveDate,
@@ -693,12 +697,12 @@ pub struct NewCoverBody {
 #[utoipa::path(
     get, path = "/api/sales/cover", tag = "sales",
     security(("session" = [])),
-    responses((status = 200, body = CoversResponse), (status = 404, description = "not_found"))
+    responses((status = 200, body = SalesCoversResponse), (status = 404, description = "not_found"))
 )]
 async fn list_covers(
     State(state): State<AppState>,
     user: SalesUser,
-) -> Result<Json<CoversResponse>, ApiError> {
+) -> Result<Json<SalesCoversResponse>, ApiError> {
     user.require(Cap::SalesAssign)?;
     let p = user.0;
     let since = domain::sales::day::local_day(state.clock.now(), domain::clock::studio_tz())
@@ -707,17 +711,17 @@ async fn list_covers(
         db::sales::day::cover::list(c, since).await
     })
     .await?;
-    Ok(Json(CoversResponse {
-        covers: covers.into_iter().map(CoverView::from).collect(),
+    Ok(Json(SalesCoversResponse {
+        covers: covers.into_iter().map(SalesCoverView::from).collect(),
     }))
 }
 
 #[utoipa::path(
     post, path = "/api/sales/cover", tag = "sales",
     security(("session" = [])),
-    request_body = NewCoverBody,
+    request_body = NewSalesCoverBody,
     responses(
-        (status = 201, body = CoverView),
+        (status = 201, body = SalesCoverView),
         (status = 404, description = "not_found"),
         (status = 422, description = "same_rep | dates_invalid")
     )
@@ -725,8 +729,8 @@ async fn list_covers(
 async fn create_cover(
     State(state): State<AppState>,
     user: SalesUser,
-    body: Result<Json<NewCoverBody>, JsonRejection>,
-) -> Result<(axum::http::StatusCode, Json<CoverView>), ApiError> {
+    body: Result<Json<NewSalesCoverBody>, JsonRejection>,
+) -> Result<(axum::http::StatusCode, Json<SalesCoverView>), ApiError> {
     user.require(Cap::SalesAssign)?;
     let p = user.0;
     let body = json_body(body)?;
@@ -758,7 +762,7 @@ async fn create_cover(
         let row = db::sales::day::cover::get(c, id)
             .await?
             .ok_or(ApiError::NotFound)?;
-        Ok::<_, ApiError>(CoverView::from(row))
+        Ok::<_, ApiError>(SalesCoverView::from(row))
     })
     .await?;
     Ok((axum::http::StatusCode::CREATED, Json(view)))
@@ -790,29 +794,29 @@ async fn end_cover(
 }
 
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
-pub struct HandOverBody {
+pub struct BookHandOverBody {
     /// One rep takes the whole book; several share it evenly (whole companies).
     pub to: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct HandedTo {
+pub struct BookHandedTo {
     pub rep_id: Uuid,
     pub people: u32,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct HandOverResponse {
-    pub moved: Vec<HandedTo>,
+pub struct BookHandOverResponse {
+    pub moved: Vec<BookHandedTo>,
 }
 
 #[utoipa::path(
     post, path = "/api/sales/reps/{id}/hand-over", tag = "sales",
     security(("session" = [])),
     params(("id" = Uuid, Path)),
-    request_body = HandOverBody,
+    request_body = BookHandOverBody,
     responses(
-        (status = 200, body = HandOverResponse),
+        (status = 200, body = BookHandOverResponse),
         (status = 404, description = "not_found"),
         (status = 422, description = "no_one_to_take_it | same_rep")
     )
@@ -821,8 +825,8 @@ async fn hand_over(
     State(state): State<AppState>,
     user: SalesUser,
     Path(id): Path<Uuid>,
-    body: Result<Json<HandOverBody>, JsonRejection>,
-) -> Result<Json<HandOverResponse>, ApiError> {
+    body: Result<Json<BookHandOverBody>, JsonRejection>,
+) -> Result<Json<BookHandOverResponse>, ApiError> {
     user.require(Cap::SalesAssign)?;
     let p = user.0;
     let body = json_body(body)?;
@@ -845,10 +849,10 @@ async fn hand_over(
         Ok::<_, ApiError>(got)
     })
     .await?;
-    Ok(Json(HandOverResponse {
+    Ok(Json(BookHandOverResponse {
         moved: moved
             .into_iter()
-            .map(|(r, n)| HandedTo {
+            .map(|(r, n)| BookHandedTo {
                 rep_id: r.as_uuid(),
                 people: n,
             })
@@ -871,7 +875,7 @@ fn require_users_manage(p: &domain::principal::Principal) -> Result<(), ApiError
 
 /// An active studio-side person and their sales role.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct TeamMember {
+pub struct SalesTeamMember {
     pub user_id: Uuid,
     pub name: String,
     pub email: Option<String>,
@@ -880,34 +884,34 @@ pub struct TeamMember {
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct TeamResponse {
-    pub people: Vec<TeamMember>,
+pub struct SalesTeamResponse {
+    pub people: Vec<SalesTeamMember>,
 }
 
 /// The sales role to give (`sales_rep` or `sales_lead`), or null to take it away.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct RoleBody {
+pub struct SalesRoleBody {
     pub role: Option<String>,
 }
 
 #[utoipa::path(
     get, path = "/api/sales/reps/team", tag = "sales",
     security(("session" = [])),
-    responses((status = 200, body = TeamResponse), (status = 404, description = "not_found"))
+    responses((status = 200, body = SalesTeamResponse), (status = 404, description = "not_found"))
 )]
 async fn team(
     State(state): State<AppState>,
     Authed(p): Authed,
-) -> Result<Json<TeamResponse>, ApiError> {
+) -> Result<Json<SalesTeamResponse>, ApiError> {
     require_users_manage(&p)?;
     let rows = with_user_read_only(&state.db, p.user_id, async |c| {
         db::sales::day::team::team(c).await
     })
     .await?;
-    Ok(Json(TeamResponse {
+    Ok(Json(SalesTeamResponse {
         people: rows
             .into_iter()
-            .map(|r| TeamMember {
+            .map(|r| SalesTeamMember {
                 user_id: r.user_id,
                 name: r.name,
                 email: r.email,
@@ -921,9 +925,9 @@ async fn team(
     put, path = "/api/sales/reps/{id}/role", tag = "sales",
     security(("session" = [])),
     params(("id" = Uuid, Path)),
-    request_body = RoleBody,
+    request_body = SalesRoleBody,
     responses(
-        (status = 200, body = RoleBody),
+        (status = 200, body = SalesRoleBody),
         (status = 404, description = "not_found"),
         (status = 422, description = "unknown_role")
     )
@@ -932,8 +936,8 @@ async fn set_role(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path(id): Path<Uuid>,
-    body: Result<Json<RoleBody>, JsonRejection>,
-) -> Result<Json<RoleBody>, ApiError> {
+    body: Result<Json<SalesRoleBody>, JsonRejection>,
+) -> Result<Json<SalesRoleBody>, ApiError> {
     require_users_manage(&p)?;
     let body = json_body(body)?;
     if let Some(r) = body.role.as_deref()
@@ -948,7 +952,9 @@ async fn set_role(
     .await?;
     match change {
         db::sales::day::team::RoleChange::NotFound => Err(ApiError::NotFound),
-        db::sales::day::team::RoleChange::Changed { to, .. } => Ok(Json(RoleBody { role: to })),
+        db::sales::day::team::RoleChange::Changed { to, .. } => {
+            Ok(Json(SalesRoleBody { role: to }))
+        }
     }
 }
 
@@ -973,33 +979,33 @@ async fn set_role(
         set_role
     ),
     components(schemas(
-        DaySettings,
+        DaySettingsBody,
         RetryRule,
         Hours,
-        RepView,
-        RepsResponse,
+        SalesRepView,
+        SalesRepsResponse,
         RepDayBody,
         RepDay,
         Takes,
         Away,
         ParkedItem,
         ParkedPage,
-        BringBackBody,
-        CloseBody,
-        CountResponse,
+        ParkedBringBackBody,
+        ParkedCloseBody,
+        ParkedCount,
         TodayItem,
         TodaySection,
         TodayResponse,
-        TopUpAsked,
-        CoverView,
-        CoversResponse,
-        NewCoverBody,
-        HandOverBody,
-        HandedTo,
-        HandOverResponse,
-        TeamMember,
-        TeamResponse,
-        RoleBody
+        TopUpQueued,
+        SalesCoverView,
+        SalesCoversResponse,
+        NewSalesCoverBody,
+        BookHandOverBody,
+        BookHandedTo,
+        BookHandOverResponse,
+        SalesTeamMember,
+        SalesTeamResponse,
+        SalesRoleBody
     ))
 )]
 pub struct Doc;
