@@ -729,7 +729,7 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0 var(--space-4);
-		padding: 0 0 var(--space-2) var(--space-5);
+		padding: 0 var(--space-4) var(--space-2) var(--space-5);
 		border-bottom: 1px solid var(--border);
 		color: var(--text-2);
 	}

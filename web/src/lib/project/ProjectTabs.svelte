@@ -14,6 +14,7 @@
 	import { page } from '$app/state';
 	import { projectTabs } from './tabs';
 	import { projectCaps } from './versions';
+	import { scrollHint } from '$lib/ui/scroll-hint';
 
 	let { id, side, people }: {
 		id: string;
@@ -33,7 +34,7 @@
 	);
 </script>
 
-<nav class="ui-tabs__list project-tabs" aria-label="Project pages">
+<nav class="ui-tabs__list project-tabs" aria-label="Project pages" use:scrollHint>
 	{#each tabs as tab (tab.href)}
 		<a
 			class="ui-tabs__tab"

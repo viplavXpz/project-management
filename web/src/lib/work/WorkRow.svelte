@@ -59,10 +59,10 @@
 			{#if placeholder}
 				<p data-testid="dates-not-set">{placeholder}</p>
 			{:else}
-				<p class="num">{formatRange(item.start, item.end)} <span class="muted">{startLabel(item.start, today)}</span></p>
+				<p class="num">{formatRange(item.start, item.end)}{#if startLabel(item.start, today)}<span class="muted"> · {startLabel(item.start, today)}</span>{/if}</p>
 				<p class="due" class:overdue={item.end < today && !done && !item.with_client_since}>
 					{#if done}Done{:else if item.with_client_since}<span data-testid="with-client">With the client since {formatDayWithWeekday(item.with_client_since)}</span>{:else}{dueLabel(item.end, today, item.working_days_left)}{/if}
-					{#if item.agreed_date}<span class="muted">{clientDateLabel(item.agreed_date)}</span>{/if}
+					{#if item.agreed_date}<span class="muted"> · {clientDateLabel(item.agreed_date)}</span>{/if}
 				</p>
 				{#if moved}<p class="moved" data-testid="moved-dates">{moved}</p>{/if}
 			{/if}
@@ -93,9 +93,10 @@
 		list-style: none;
 		border-bottom: 1px solid var(--border);
 	}
+	/* Every row keeps the menu's column, so dates and statuses line up whether a row has one. */
 	.in {
 		display: grid;
-		grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 11rem);
+		grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 11rem) var(--hit);
 		gap: var(--space-2) var(--space-5);
 		align-items: start;
 		padding: var(--space-3) var(--space-4);

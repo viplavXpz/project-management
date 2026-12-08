@@ -115,7 +115,7 @@
 	</List>
 {/if}
 <p class="switch">
-	<a href={data.showArchived ? '/' : '/?archived=1'} data-sveltekit-reset="false">{data.showArchived ? 'Hide archived projects' : 'Show archived projects'}</a>
+	<a class="btn quiet small" href={data.showArchived ? '/' : '/?archived=1'} data-sveltekit-reset="false">{data.showArchived ? 'Hide archived projects' : 'Show archived projects'}</a>
 </p>
 
 <style>

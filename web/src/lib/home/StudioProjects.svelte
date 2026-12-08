@@ -44,7 +44,7 @@
 		</ListRow>
 	{/each}
 </List>
-<p><a class="switch" href={data.archived ? base : `${base}?archived=1`}>{data.archived ? 'Hide archived projects' : 'Show archived projects too'}</a></p>
+<p><a class="switch btn quiet small" href={data.archived ? base : `${base}?archived=1`}>{data.archived ? 'Hide archived projects' : 'Show archived projects too'}</a></p>
 
 <style>
 	.find {

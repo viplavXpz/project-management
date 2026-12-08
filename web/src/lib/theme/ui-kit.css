@@ -307,6 +307,21 @@ input.ui-field {
 	border-bottom: 1px solid var(--border);
 	scrollbar-width: thin;
 }
+/* More tabs past an edge (scroll-hint.ts): that edge fades out, so the row reads as scrollable. */
+.ui-tabs__list[data-more-right] {
+	mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+}
+.ui-tabs__list[data-more-left] {
+	mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent);
+}
+.ui-tabs__list[data-more-left][data-more-right] {
+	mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+}
+@media (max-width: 767px) {
+	.ui-tabs__list .ui-tabs__tab {
+		padding: 0 var(--space-3);
+	}
+}
 .ui-tabs__tab {
 	flex: none;
 	min-height: 44px;

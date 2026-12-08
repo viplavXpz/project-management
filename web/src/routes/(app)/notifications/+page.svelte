@@ -56,8 +56,8 @@
 <div class="page">
 	<PageHeader title="Notifications">
 		{#snippet side()}
-			{#if !preview}
-				<button type="button" class="btn quiet" aria-disabled={m.busy || !hasUnread} onclick={() => hasUnread && markAll()}>
+			{#if !preview && hasUnread}
+				<button type="button" class="btn quiet" aria-disabled={m.busy} onclick={() => markAll()}>
 					Mark all as read
 				</button>
 			{/if}

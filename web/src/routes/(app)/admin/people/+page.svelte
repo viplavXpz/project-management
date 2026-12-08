@@ -304,6 +304,7 @@
 			{/snippet}
 			{#snippet date()}
 				{#if accessEnd(u)}
+					<span class="ends">Access ends</span>
 					<InlineEdit
 						as="date"
 						label={`Access end date for ${u.display_name}`}
@@ -313,7 +314,7 @@
 						done={(d) => `${u.display_name}'s access now ends ${rowDay(d)}`}
 					/>
 				{:else if u.access_ends_on}
-					<span>Until {rowDay(u.access_ends_on)}</span>
+					<span>Access ended {rowDay(u.access_ends_on)}</span>
 				{:else}
 					<span>{lastHere(u)}</span>
 				{/if}
@@ -365,5 +366,9 @@
 		color: var(--text-2);
 		font: var(--t-label);
 		font-weight: 400;
+	}
+	.ends {
+		margin-right: var(--space-1);
+		color: var(--text-2);
 	}
 </style>

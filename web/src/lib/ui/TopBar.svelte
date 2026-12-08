@@ -17,7 +17,7 @@
 
 	let { links = [], person, account, bell, focused, mark = '' }: {
 		/** At most 4; the current one is light with a white line. */
-		links?: { label: string; href: string; current: boolean }[];
+		links?: { label: string; href: string; current: boolean; wide?: boolean }[];
 		/** The signed-in person's name. */
 		person: string;
 		/** The account menu's items. */
@@ -64,7 +64,7 @@
 		{#if links.length}
 			<nav aria-label="Main">
 				{#each links as l (l.href)}
-					<a href={l.href} aria-current={l.current ? 'page' : undefined}>{l.label}</a>
+					<a href={l.href} class:wide={l.wide} aria-current={l.current ? 'page' : undefined}>{l.label}</a>
 				{/each}
 			</nav>
 		{/if}
@@ -220,6 +220,12 @@
 		.brand:has(+ nav) {
 			min-width: var(--hit);
 			justify-content: center;
+		}
+	}
+	/* The phone's top bar has room for three: Admin is in the account menu there. */
+	@media (max-width: 767px) {
+		a.wide {
+			display: none;
 		}
 	}
 </style>

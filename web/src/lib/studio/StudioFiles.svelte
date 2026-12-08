@@ -68,9 +68,9 @@
 </div>
 
 <style>
-	.page {
+	/* The same width as the project's other tabs (no jump between them); text keeps a reading width. */
+	.page :global(p) {
 		max-width: var(--read);
-		margin: 0 auto;
 	}
 	section {
 		margin: 0 0 var(--space-7);
