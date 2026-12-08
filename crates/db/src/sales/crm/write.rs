@@ -1,0 +1,625 @@
+//! Creating and editing people, companies, numbers and notes.
+//!
+//! "Already exists" checks never reveal another rep's record: a duplicate among what the caller can
+//! see is named; one among what they cannot see answers only [`CreateError::WithSalesTeam`], through
+//! the narrow definer functions of migration 0056.
+
+use chrono::{DateTime, Utc};
+use domain::ids::{StudioId, UserId};
+use domain::sales::crm::dupe;
+use domain::sales::crm::record::ParsedPhone;
+use domain::sales::ids::{SalesCompanyId, SalesPersonId};
+use domain::sales::phone::zone_for_country;
+use domain::sales::timeline::{EntryKind, NewEntry};
+use serde_json::json;
+use sqlx::{PgConnection, Postgres, QueryBuilder};
+use uuid::Uuid;
+
+use crate::sales::people::{self, PHONE_COLS, PersonRow, PhoneRow};
+use crate::sales::timeline;
+
+/// Who is writing, as far as ownership goes.
+#[derive(Debug, Clone, Copy)]
+pub struct Actor {
+    pub user: UserId,
+    pub studio: StudioId,
+    /// Holds `sales.see_all` (the sales lead, Admin): what they create is not theirs but the pool's.
+    pub sees_all: bool,
+}
+
+impl Actor {
+    /// The owner of a record the actor creates with no company to follow.
+    fn owns_new(&self) -> Option<Uuid> {
+        (!self.sees_all).then(|| self.user.as_uuid())
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CreateError {
+    /// The company does not exist or may not be used (404).
+    #[error("not found")]
+    NotFound,
+    /// The caller's own record has the same email or number (409 `duplicate`, names it).
+    #[error("duplicate")]
+    Duplicate(Uuid),
+    /// Someone else holds it (409 `with_sales_team`, names nothing).
+    #[error("with_sales_team")]
+    WithSalesTeam,
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
+}
+
+/// Take the advisory lock of each key, in order, until the transaction ends: two creates with a
+/// key in common run one after the other, and the second sees the first's row.
+async fn lock_keys(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    keys: &[String],
+) -> Result<(), sqlx::Error> {
+    for key in keys {
+        sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("{studio}:{key}"))
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Which company a new person goes to.
+#[derive(Debug, Clone)]
+pub enum CompanyRef {
+    None,
+    Existing(SalesCompanyId),
+    /// By name: the caller's own company of that name is used, otherwise one is created.
+    Named(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct NewPerson {
+    pub name: String,
+    pub company: CompanyRef,
+    pub job_title: Option<String>,
+    pub email: Option<String>,
+    pub phones: Vec<ParsedPhone>,
+    pub linkedin_url: Option<String>,
+    pub location: Option<String>,
+    pub country: Option<String>,
+}
+
+/// The company named `name` among the caller's visible ones.
+async fn visible_company_named(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    name: &str,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select id from app.sales_companies where studio_id = $1 and lower(name) = lower($2) \
+         order by id limit 1",
+    )
+    .bind(studio.as_uuid())
+    .bind(name)
+    .fetch_optional(conn)
+    .await
+}
+
+/// A new person, with their numbers. Atomic: either all of it is saved or none.
+pub async fn create_person(
+    conn: &mut PgConnection,
+    actor: &Actor,
+    new: &NewPerson,
+    now: DateTime<Utc>,
+) -> Result<SalesPersonId, CreateError> {
+    let valid_numbers: Vec<String> = new
+        .phones
+        .iter()
+        .filter(|p| p.valid)
+        .map(|p| p.e164.clone())
+        .collect();
+    let mut keys = dupe::key(new.email.as_deref(), &valid_numbers);
+    if let CompanyRef::Named(name) = &new.company {
+        keys.push(dupe::company_key(name));
+        keys.sort();
+    }
+    lock_keys(conn, actor.studio, &keys).await?;
+
+    // The same person among what the caller can see: say which.
+    let own: Option<Uuid> = sqlx::query_scalar(
+        "select p.id from app.sales_people p \
+         where p.studio_id = $1 \
+           and (($2::text is not null and p.email = $2::public.citext) \
+                or exists (select 1 from app.sales_phones ph \
+                           where ph.person_id = p.id and ph.valid and ph.e164 = any($3))) \
+         order by p.id limit 1",
+    )
+    .bind(actor.studio.as_uuid())
+    .bind(new.email.as_deref())
+    .bind(&valid_numbers)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(id) = own {
+        return Err(CreateError::Duplicate(id));
+    }
+    // Among what they cannot: only that it is taken.
+    let taken: bool = sqlx::query_scalar("select app.sales_person_taken($1, $2)")
+        .bind(new.email.as_deref())
+        .bind(&valid_numbers)
+        .fetch_one(&mut *conn)
+        .await?;
+    if taken {
+        return Err(CreateError::WithSalesTeam);
+    }
+
+    let company: Option<Uuid> = match &new.company {
+        CompanyRef::None => None,
+        CompanyRef::Existing(id) => Some(
+            people::company(conn, *id)
+                .await?
+                .ok_or(CreateError::NotFound)?
+                .id,
+        ),
+        CompanyRef::Named(name) => match visible_company_named(conn, actor.studio, name).await? {
+            Some(id) => Some(id),
+            None => {
+                let hidden: bool = sqlx::query_scalar("select app.sales_company_taken($1)")
+                    .bind(name)
+                    .fetch_one(&mut *conn)
+                    .await?;
+                if hidden {
+                    return Err(CreateError::WithSalesTeam);
+                }
+                Some(insert_company(conn, actor, name, now).await?)
+            }
+        },
+    };
+
+    let main_country = new
+        .phones
+        .iter()
+        .find(|p| p.is_main && p.valid)
+        .and_then(|p| p.country.clone());
+    let country = new.country.clone().or(main_country);
+    let zone = country.as_deref().and_then(zone_for_country);
+    // With a company the database trigger sets the owner; without one the creator owns it.
+    let owner = if company.is_some() {
+        None
+    } else {
+        actor.owns_new()
+    };
+    let id: Uuid = sqlx::query_scalar(
+        "insert into app.sales_people (studio_id, company_id, owner_id, name, job_title, email, \
+           linkedin_url, location, country, time_zone, data_source, created_at, updated_at) \
+         values ($1, $2, $3, $4, $5, $6::public.citext, $7, $8, $9, $10, 'manual', $11, $11) \
+         returning id",
+    )
+    .bind(actor.studio.as_uuid())
+    .bind(company)
+    .bind(owner)
+    .bind(&new.name)
+    .bind(&new.job_title)
+    .bind(&new.email)
+    .bind(&new.linkedin_url)
+    .bind(&new.location)
+    .bind(&country)
+    .bind(zone)
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await?;
+    for p in &new.phones {
+        sqlx::query(
+            "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, valid) \
+             values ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(actor.studio.as_uuid())
+        .bind(id)
+        .bind(&p.e164)
+        .bind(p.is_main)
+        .bind(&p.raw)
+        .bind(p.valid)
+        .execute(&mut *conn)
+        .await?;
+    }
+    let person = SalesPersonId(id);
+    let owner_now: Option<Uuid> =
+        sqlx::query_scalar("select owner_id from app.sales_people where id = $1")
+            .bind(id)
+            .fetch_one(&mut *conn)
+            .await?;
+    people::hint_person(conn, actor.studio, owner_now.map(UserId), person).await?;
+    Ok(person)
+}
+
+async fn insert_company(
+    conn: &mut PgConnection,
+    actor: &Actor,
+    name: &str,
+    now: DateTime<Utc>,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar(
+        "insert into app.sales_companies (studio_id, name, owner_id, created_at, updated_at) \
+         values ($1, $2, $3, $4, $4) returning id",
+    )
+    .bind(actor.studio.as_uuid())
+    .bind(name)
+    .bind(actor.owns_new())
+    .bind(now)
+    .fetch_one(conn)
+    .await
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct NewCompany {
+    pub name: String,
+    pub website: Option<String>,
+    pub location: Option<String>,
+    pub country: Option<String>,
+    pub segment: Option<String>,
+    pub sub_segment: Option<String>,
+    pub notes: Option<String>,
+}
+
+/// A new company. The same name among what the caller sees is named, among what they do not
+/// see answers only that it is taken.
+pub async fn create_company(
+    conn: &mut PgConnection,
+    actor: &Actor,
+    new: &NewCompany,
+    now: DateTime<Utc>,
+) -> Result<SalesCompanyId, CreateError> {
+    lock_keys(conn, actor.studio, &[dupe::company_key(&new.name)]).await?;
+    if let Some(id) = visible_company_named(conn, actor.studio, &new.name).await? {
+        return Err(CreateError::Duplicate(id));
+    }
+    let hidden: bool = sqlx::query_scalar("select app.sales_company_taken($1)")
+        .bind(&new.name)
+        .fetch_one(&mut *conn)
+        .await?;
+    if hidden {
+        return Err(CreateError::WithSalesTeam);
+    }
+    let id: Uuid = sqlx::query_scalar(
+        "insert into app.sales_companies (studio_id, name, website, location, country, segment, \
+           sub_segment, notes, owner_id, created_at, updated_at) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) returning id",
+    )
+    .bind(actor.studio.as_uuid())
+    .bind(&new.name)
+    .bind(&new.website)
+    .bind(&new.location)
+    .bind(&new.country)
+    .bind(&new.segment)
+    .bind(&new.sub_segment)
+    .bind(&new.notes)
+    .bind(actor.owns_new())
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await?;
+    sqlx::query("select app.sales_live_hint(null, 'sales_board', null)")
+        .execute(conn)
+        .await?;
+    Ok(SalesCompanyId(id))
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PatchError {
+    /// Not there, or not the caller's to see or write (404).
+    #[error("not found")]
+    NotFound,
+    /// Changed by someone since the caller read it (409 `stale`).
+    #[error("stale")]
+    Stale,
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
+}
+
+/// Fields of a person a rep may edit. `None`: leave; `Some(None)`: clear.
+#[derive(Debug, Clone, Default)]
+pub struct PersonPatch {
+    pub name: Option<String>,
+    pub job_title: Option<Option<String>>,
+    pub email: Option<Option<String>>,
+    pub linkedin_url: Option<Option<String>>,
+    pub location: Option<Option<String>>,
+    pub country: Option<Option<String>>,
+    pub time_zone: Option<Option<String>>,
+    pub lead_category: Option<Option<String>>,
+    pub data_source: Option<Option<String>>,
+    pub do_not_contact: Option<bool>,
+    pub whatsapp_opt_out: Option<bool>,
+    pub email_opt_out: Option<bool>,
+}
+
+fn set_text(
+    q: &mut QueryBuilder<'_, Postgres>,
+    column: &str,
+    value: &Option<Option<String>>,
+    cast: &str,
+) {
+    if let Some(v) = value {
+        q.push(format!(", {column} = ")).push_bind(v.clone());
+        q.push(cast);
+    }
+}
+
+/// Edit a person, only when they have not changed since `expected` (their `updated_at` as the
+/// caller read it). Returns the saved row.
+pub async fn patch_person(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    expected: DateTime<Utc>,
+    patch: &PersonPatch,
+    now: DateTime<Utc>,
+) -> Result<PersonRow, PatchError> {
+    let mut q: QueryBuilder<Postgres> =
+        QueryBuilder::new("update app.sales_people set updated_at = ");
+    q.push_bind(now);
+    if let Some(name) = &patch.name {
+        q.push(", name = ").push_bind(name.clone());
+    }
+    set_text(&mut q, "job_title", &patch.job_title, "");
+    set_text(&mut q, "email", &patch.email, "::public.citext");
+    set_text(&mut q, "linkedin_url", &patch.linkedin_url, "");
+    set_text(&mut q, "location", &patch.location, "");
+    set_text(&mut q, "country", &patch.country, "");
+    set_text(&mut q, "time_zone", &patch.time_zone, "");
+    set_text(&mut q, "lead_category", &patch.lead_category, "");
+    set_text(&mut q, "data_source", &patch.data_source, "");
+    if let Some(b) = patch.do_not_contact {
+        q.push(", do_not_contact = ").push_bind(b);
+    }
+    if let Some(b) = patch.whatsapp_opt_out {
+        q.push(", whatsapp_opt_out = ").push_bind(b);
+    }
+    if let Some(b) = patch.email_opt_out {
+        q.push(", email_opt_out = ").push_bind(b);
+    }
+    q.push(" where id = ").push_bind(person.as_uuid());
+    q.push(" and updated_at = ").push_bind(expected);
+    q.push(" returning studio_id, owner_id");
+    let row: Option<(Uuid, Option<Uuid>)> = q.build_query_as().fetch_optional(&mut *conn).await?;
+    let Some((studio, owner)) = row else {
+        // Not updated: gone from view (404) or changed under the caller (stale).
+        return match people::person(conn, person).await? {
+            None => Err(PatchError::NotFound),
+            Some(_) => Err(PatchError::Stale),
+        };
+    };
+    people::hint_person(conn, StudioId(studio), owner.map(UserId), person).await?;
+    people::person(conn, person)
+        .await?
+        .ok_or(PatchError::NotFound)
+}
+
+/// Fields of a company a rep may edit.
+#[derive(Debug, Clone, Default)]
+pub struct CompanyPatch {
+    pub name: Option<String>,
+    pub website: Option<Option<String>>,
+    pub location: Option<Option<String>>,
+    pub country: Option<Option<String>>,
+    pub segment: Option<Option<String>>,
+    pub sub_segment: Option<Option<String>>,
+    pub notes: Option<Option<String>>,
+}
+
+pub async fn patch_company(
+    conn: &mut PgConnection,
+    company: SalesCompanyId,
+    expected: DateTime<Utc>,
+    patch: &CompanyPatch,
+    now: DateTime<Utc>,
+) -> Result<crate::sales::people::CompanyRow, PatchError> {
+    let mut q: QueryBuilder<Postgres> =
+        QueryBuilder::new("update app.sales_companies set updated_at = ");
+    q.push_bind(now);
+    if let Some(name) = &patch.name {
+        q.push(", name = ").push_bind(name.clone());
+    }
+    set_text(&mut q, "website", &patch.website, "");
+    set_text(&mut q, "location", &patch.location, "");
+    set_text(&mut q, "country", &patch.country, "");
+    set_text(&mut q, "segment", &patch.segment, "");
+    set_text(&mut q, "sub_segment", &patch.sub_segment, "");
+    set_text(&mut q, "notes", &patch.notes, "");
+    q.push(" where id = ").push_bind(company.as_uuid());
+    q.push(" and updated_at = ").push_bind(expected);
+    let done = q.build().execute(&mut *conn).await?;
+    if done.rows_affected() == 0 {
+        return match people::company(conn, company).await? {
+            None => Err(PatchError::NotFound),
+            // Visible but not writable (a rep sees a company through a person they cover): no.
+            Some(c) if c.updated_at != expected => Err(PatchError::Stale),
+            Some(_) => Err(PatchError::NotFound),
+        };
+    }
+    people::company(conn, company)
+        .await?
+        .ok_or(PatchError::NotFound)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PhoneError {
+    #[error("not found")]
+    NotFound,
+    /// The person already has this number (409 `phone_exists`).
+    #[error("phone_exists")]
+    Exists,
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
+}
+
+async fn lock_person(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+) -> Result<(StudioId, Option<Uuid>), PhoneError> {
+    let row: Option<(Uuid, Option<Uuid>)> =
+        sqlx::query_as("select studio_id, owner_id from app.sales_people where id = $1 for update")
+            .bind(person.as_uuid())
+            .fetch_optional(conn)
+            .await?;
+    row.map(|(s, o)| (StudioId(s), o))
+        .ok_or(PhoneError::NotFound)
+}
+
+async fn demote_main(conn: &mut PgConnection, person: SalesPersonId) -> Result<(), sqlx::Error> {
+    sqlx::query("update app.sales_phones set is_main = false where person_id = $1 and is_main")
+        .bind(person.as_uuid())
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Add a number. It becomes the main one when the person has none, or when `p.is_main`.
+pub async fn add_phone(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    p: &ParsedPhone,
+) -> Result<PhoneRow, PhoneError> {
+    let (studio, owner) = lock_person(conn, person).await?;
+    let same: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.sales_phones where person_id = $1 and e164 = $2)",
+    )
+    .bind(person.as_uuid())
+    .bind(&p.e164)
+    .fetch_one(&mut *conn)
+    .await?;
+    if same {
+        return Err(PhoneError::Exists);
+    }
+    let has_main: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.sales_phones where person_id = $1 and is_main)",
+    )
+    .bind(person.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    let main = !has_main || p.is_main;
+    if main {
+        demote_main(conn, person).await?;
+    }
+    let row: PhoneRow = sqlx::query_as(&format!(
+        "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, valid) \
+         values ($1, $2, $3, $4, $5, $6) returning {PHONE_COLS}"
+    ))
+    .bind(studio.as_uuid())
+    .bind(person.as_uuid())
+    .bind(&p.e164)
+    .bind(main)
+    .bind(&p.raw)
+    .bind(p.valid)
+    .fetch_one(&mut *conn)
+    .await?;
+    people::hint_person(conn, studio, owner.map(UserId), person).await?;
+    Ok(row)
+}
+
+/// Change a number (`new`) and/or make it the main one.
+pub async fn update_phone(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    phone: Uuid,
+    new: Option<&ParsedPhone>,
+    make_main: bool,
+) -> Result<PhoneRow, PhoneError> {
+    let (studio, owner) = lock_person(conn, person).await?;
+    let current: Option<PhoneRow> = sqlx::query_as(&format!(
+        "select {PHONE_COLS} from app.sales_phones where id = $1 and person_id = $2"
+    ))
+    .bind(phone)
+    .bind(person.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let current = current.ok_or(PhoneError::NotFound)?;
+    if let Some(p) = new {
+        let clash: bool = sqlx::query_scalar(
+            "select exists (select 1 from app.sales_phones \
+             where person_id = $1 and e164 = $2 and id <> $3)",
+        )
+        .bind(person.as_uuid())
+        .bind(&p.e164)
+        .bind(phone)
+        .fetch_one(&mut *conn)
+        .await?;
+        if clash {
+            return Err(PhoneError::Exists);
+        }
+        sqlx::query("update app.sales_phones set e164 = $2, raw = $3, valid = $4 where id = $1")
+            .bind(phone)
+            .bind(&p.e164)
+            .bind(&p.raw)
+            .bind(p.valid)
+            .execute(&mut *conn)
+            .await?;
+    }
+    if make_main && !current.is_main {
+        demote_main(conn, person).await?;
+        sqlx::query("update app.sales_phones set is_main = true where id = $1")
+            .bind(phone)
+            .execute(&mut *conn)
+            .await?;
+    }
+    let row: PhoneRow = sqlx::query_as(&format!(
+        "select {PHONE_COLS} from app.sales_phones where id = $1"
+    ))
+    .bind(phone)
+    .fetch_one(&mut *conn)
+    .await?;
+    people::hint_person(conn, studio, owner.map(UserId), person).await?;
+    Ok(row)
+}
+
+/// Remove a number. When it was the main one, the best other number takes over.
+pub async fn delete_phone(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    phone: Uuid,
+) -> Result<(), PhoneError> {
+    let (studio, owner) = lock_person(conn, person).await?;
+    let was_main: Option<bool> = sqlx::query_scalar(
+        "delete from app.sales_phones where id = $1 and person_id = $2 returning is_main",
+    )
+    .bind(phone)
+    .bind(person.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(was_main) = was_main else {
+        return Err(PhoneError::NotFound);
+    };
+    if was_main {
+        sqlx::query(
+            "update app.sales_phones set is_main = true where id = \
+             (select id from app.sales_phones where person_id = $1 \
+              order by valid desc, created_at, id limit 1)",
+        )
+        .bind(person.as_uuid())
+        .execute(&mut *conn)
+        .await?;
+    }
+    people::hint_person(conn, studio, owner.map(UserId), person).await?;
+    Ok(())
+}
+
+/// A note on the person's timeline. `NotFound` when the person is not visible.
+pub async fn add_note(
+    conn: &mut PgConnection,
+    actor: UserId,
+    person: SalesPersonId,
+    text: &str,
+    now: DateTime<Utc>,
+) -> Result<Uuid, PhoneError> {
+    let (studio, owner) = lock_person(conn, person).await?;
+    let id = timeline::add(
+        conn,
+        studio,
+        &NewEntry {
+            person,
+            at: now,
+            actor: Some(actor),
+            kind: EntryKind::Note,
+            summary: text.to_string(),
+            data: json!({}),
+            ref_id: None,
+        },
+    )
+    .await?;
+    people::hint_person(conn, studio, owner.map(UserId), person).await?;
+    Ok(id)
+}
