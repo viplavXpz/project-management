@@ -1051,8 +1051,13 @@ const FONT: &str = "font-family:Inter,-apple-system,'Segoe UI',Roboto,Helvetica,
 const ACCENT: &str = "#E26F26";
 
 /// The text the inbox shows next to the subject: the body's first words, hidden in the email.
+/// A link written out after a row ("(https://…)") is left out: the preview is for reading.
 fn preheader(body: &str) -> String {
-    let flat: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let flat: String = body
+        .split_whitespace()
+        .filter(|w| !(w.starts_with("(http://") || w.starts_with("(https://")))
+        .collect::<Vec<_>>()
+        .join(" ");
     let cut: String = flat.chars().take(140).collect();
     // The padding keeps the inbox from filling the preview with the email's later text.
     format!(
@@ -2875,6 +2880,25 @@ mod tests {
         assert!(h.contains("If the button does not work, copy this link:"));
         assert!(h.contains(BRAND_LINE));
         assert!(h.contains("<meta name=\"color-scheme\" content=\"light\">"));
+    }
+
+    #[test]
+    fn preview_line_leaves_out_written_links() {
+        // A summary writes each row's address after it; the inbox preview shows the words only.
+        let h = email_html(
+            "Studio summary",
+            "Needs you
+- KES: Delivery is late (https://p.x/projects/aaaaaaaa-0000-0000-0000-000000000001)
+- KES: plan (https://p.x/projects/aaaaaaaa-0000-0000-0000-000000000002)",
+            "",
+            "https://p.x",
+            "",
+        );
+        assert!(
+            h.contains(">Needs you - KES: Delivery is late - KES: plan&#847;"),
+            "{h}"
+        );
+        assert!(!h.contains("(http"), "{h}");
     }
 
     #[test]

@@ -15,7 +15,7 @@
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { count } from './room-rules';
 	import type { QcView } from './qc-rules';
-	import { clientDraftingSentence, goingText, needsReason, qcRequiredMessage, SHARE_MESSAGES, shareDialogLines } from './share-rules';
+	import { clientDraftingSentence, goingText, needsReason, qcRequiredMessage, SHARE_MESSAGES, shareDialogLines, stillGoing } from './share-rules';
 	import { serverOffset } from './share-clock.svelte';
 
 	type Check = components['schemas']['ShareCheck'];
@@ -105,7 +105,7 @@
 	/** The client gets it when the wait is over (no wait in the browser tests). */
 	function goesOut(due = ''): string {
 		const now = Date.now() + offset;
-		return Date.parse(due) > now ? goingText(due, now, company, true) : `${company} has it now. ${told}`;
+		return stillGoing(due, now) ? goingText(due, now, company, true) : `${company} has it now. ${told}`;
 	}
 
 	async function share(discard = false): Promise<void> {

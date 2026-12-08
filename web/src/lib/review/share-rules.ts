@@ -55,6 +55,17 @@ export function goingText(due: string, now: number, company: string, mine: boole
 	return `Going to ${company} in ${m === 1 ? '1 minute' : `${m} minutes`}.${undo}`;
 }
 
+/**
+ * The server's clock is read from a response header that counts whole seconds, so the corrected clock can
+ * be up to a second or so behind it.
+ */
+const CLOCK_SLACK_MS = 2_000;
+
+/** Is this share still waiting to go out? A due time within the clock's own error has arrived. */
+export function stillGoing(due: string, now: number): boolean {
+	return Date.parse(due) - now > CLOCK_SLACK_MS;
+}
+
 /** "Share without QC" is for the Lead; the Lead who gets this refusal is told what to do, not sent round. */
 export function qcRequiredMessage(holdsShare: boolean): string {
 	return holdsShare

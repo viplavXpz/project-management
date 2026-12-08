@@ -4,6 +4,7 @@ import {
 	clientDraftingSentence,
 	endedWords,
 	goingText,
+	stillGoing,
 	qcRequiredMessage,
 	settingsNote,
 	needsReason,
@@ -121,5 +122,18 @@ describe('settingsNote: what a change does from now on', () => {
 describe('UNDO_MESSAGES', () => {
 	it('already_shared says only the Lead can take it back', () => {
 		expect(UNDO_MESSAGES.already_shared).toContain('Lead');
+	});
+});
+
+describe('stillGoing: a share with no wait has reached the client', () => {
+	const due = '2026-12-10T10:05:00.400Z';
+	const at = (iso: string) => Date.parse(iso);
+	it("treats a due time within the clock's own error as now", () => {
+		// The server's clock is read from a header that only counts whole seconds.
+		expect(stillGoing(due, at('2026-12-10T10:04:59.100Z'))).toBe(false);
+		expect(stillGoing(due, at('2026-12-10T10:05:01Z'))).toBe(false);
+		expect(stillGoing(due, at('2026-12-10T10:04:50Z'))).toBe(true);
+		expect(stillGoing(due, at('2026-12-10T10:00:00Z'))).toBe(true);
+		expect(stillGoing('', at('2026-12-10T10:00:00Z'))).toBe(false);
 	});
 });
