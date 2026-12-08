@@ -126,3 +126,71 @@ pub async fn claim_warning(
         .fetch_one(c)
         .await
 }
+
+/// A stored change card (migration 0082), as its maker reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Card {
+    pub id: uuid::Uuid,
+    /// The card's lines, as `domain::assistant::card::CardLine` serialises them.
+    pub lines: serde_json::Value,
+    /// `open`, `applying`, `done` or `cancelled`.
+    pub state: String,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub outcomes: Option<serde_json::Value>,
+}
+
+/// Store a new open card for `user` (the caller).
+pub async fn insert_card(
+    c: &mut PgConnection,
+    studio: StudioId,
+    user: UserId,
+    id: uuid::Uuid,
+    lines: &serde_json::Value,
+    created_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "insert into app.assistant_cards (id, studio_id, user_id, lines, created_at, expires_at) \
+         values ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(id)
+    .bind(studio.as_uuid())
+    .bind(user.as_uuid())
+    .bind(lines)
+    .bind(created_at)
+    .bind(expires_at)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
+type CardRow = (
+    uuid::Uuid,
+    serde_json::Value,
+    String,
+    DateTime<Utc>,
+    DateTime<Utc>,
+    Option<serde_json::Value>,
+);
+
+/// The caller's card `id`; `None` for one that is not theirs (row-level security) or not there.
+pub async fn card(c: &mut PgConnection, id: uuid::Uuid) -> Result<Option<Card>, sqlx::Error> {
+    let row: Option<CardRow> = sqlx::query_as(
+        "select id, lines, state, created_at, expires_at, outcomes from app.assistant_cards \
+         where id = $1 and user_id = app.current_user_id()",
+    )
+    .bind(id)
+    .fetch_optional(c)
+    .await?;
+    Ok(row.map(
+        |(id, lines, state, created_at, expires_at, outcomes)| Card {
+            id,
+            lines,
+            state,
+            created_at,
+            expires_at,
+            outcomes,
+        },
+    ))
+}

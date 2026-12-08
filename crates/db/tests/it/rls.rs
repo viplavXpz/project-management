@@ -98,6 +98,8 @@ const ALL_TABLES: &[&str] = &[
     "assistant_settings",
     // AI helper (0081): each person's messages and tokens per day.
     "assistant_usage",
+    // AI helper (0082): each person's change cards.
+    "assistant_cards",
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions,
@@ -678,6 +680,14 @@ async fn populate_everything(w: &World) {
     // AI helper (0081): one person's day of helper use.
     sqlx::query(
         "insert into app.assistant_usage (studio_id, user_id, day, messages, tokens)          values ($1, $2, '2026-12-01', 1, 100)",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.admin.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap(); // AI helper (0082): one person's change card.
+    sqlx::query(
+        "insert into app.assistant_cards (id, studio_id, user_id, lines, created_at, expires_at)          values (uuidv7(), $1, $2, '[]', now(), now() + interval '30 minutes')",
     )
     .bind(w.s.id.as_uuid())
     .bind(w.admin.as_uuid())
@@ -2750,4 +2760,69 @@ async fn assistant_usage_is_each_persons_own(pool: PgPool) {
     assert!(claim(w.artist, dec, t0()).await);
     assert!(!claim(w.admin, dec, t0() + Duration::days(3)).await);
     assert!(claim(w.admin, jan, jan + Duration::hours(1)).await);
+}
+
+/// AI helper (0082): a change card is its maker's alone. Nobody else in the studio reads it or
+/// changes it, and nobody stores one for someone else.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn assistant_cards_are_their_makers(pool: PgPool) {
+    let w = world(pool).await;
+    let studio = w.s.id;
+    let id = Uuid::now_v7();
+    let lines = serde_json::json!([{ "n": 1, "tool": "send_plan", "args": {}, "text": "Send", "warning": null }]);
+    with_user(&w.db.app, w.artist, async |c| {
+        db::assistant::insert_card(
+            c,
+            studio,
+            w.artist,
+            id,
+            &lines,
+            t0(),
+            t0() + Duration::minutes(30),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    let read = async |user: UserId| {
+        with_user(&w.db.app, user, async |c| db::assistant::card(c, id).await)
+            .await
+            .unwrap()
+    };
+    let mine = read(w.artist).await.expect("the maker reads it");
+    assert_eq!((mine.state.as_str(), mine.lines), ("open", lines.clone()));
+    assert_eq!(read(w.admin).await, None);
+    assert_eq!(read(w.riya).await, None);
+
+    // Nobody else changes it, or stores one in someone else's name.
+    let changed = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query("update app.assistant_cards set state = 'cancelled'")
+            .execute(c)
+            .await
+            .map(|r| r.rows_affected())
+    })
+    .await
+    .unwrap();
+    assert_eq!(changed, 0);
+    let forged = with_user(&w.db.app, w.admin, async |c| {
+        db::assistant::insert_card(
+            c,
+            studio,
+            w.artist,
+            Uuid::now_v7(),
+            &lines,
+            t0(),
+            t0() + Duration::minutes(30),
+        )
+        .await
+    })
+    .await;
+    assert!(forged.is_err());
+    let deleted = with_user(&w.db.app, w.artist, async |c| {
+        sqlx::query("delete from app.assistant_cards")
+            .execute(c)
+            .await
+    })
+    .await;
+    assert_permission_denied(deleted, "the maker deletes");
 }

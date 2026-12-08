@@ -120,6 +120,7 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         ("/api/assistant/chat", &["post"]),
         ("/api/assistant/status", &["get"]),
         ("/api/assistant/settings", &["get", "put"]),
+        ("/api/assistant/cards/{id}", &["get"]),
     ] {
         let item = paths
             .get(path)
@@ -136,6 +137,10 @@ async fn openapi_lists_all_routes(pool: PgPool) {
     assert_eq!(
         paths["/api/assistant/status"]["get"]["operationId"],
         "assistant_status"
+    );
+    assert_eq!(
+        paths["/api/assistant/cards/{id}"]["get"]["operationId"],
+        "assistant_card"
     );
 }
 

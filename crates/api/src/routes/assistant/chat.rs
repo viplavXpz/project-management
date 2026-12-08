@@ -9,8 +9,11 @@
 //!    the model. Tool results come only from this request's own tool runs.
 //! 3. Switched off, no Gemini key, or a limit reached: `200` with the sentence that says so, and
 //!    the history as it was.
-//! 4. Otherwise the model runs with the person's read tools, at most 5 tool rounds, and the answer
-//!    is `200 {reply, guide?, history}`. A model that fails says so in a `200` too.
+//! 4. Otherwise the model runs with the person's tools, at most 5 tool rounds, and the answer is
+//!    `200 {reply, guide?, card?, history}`. A model that fails says so in a `200` too.
+//!    Read tools run at once. When the model calls change tools, the turn's read calls still run,
+//!    then its change calls become one stored card (`crate::assistant::cards`; nothing changes
+//!    until the person confirms it) and the message ends with it.
 //! 5. Bounds per message: its own deadline inside the request timeout (each turn gets at most
 //!    30 s of what is left), 200,000 tokens, 120,000 characters of tool results, and the studio's
 //!    monthly cap checked again between turns. Each turn's tokens are counted as it ends.
@@ -21,7 +24,7 @@ use axum::{
     routing::post,
 };
 use db::tx::{with_user, with_user_read_only};
-use domain::assistant::tools::{ToolSpec, catalogue};
+use domain::assistant::tools::{ToolKind, ToolSpec, catalogue};
 use domain::capability::CapSet;
 use domain::planning::today_ist;
 use domain::principal::Principal;
@@ -30,8 +33,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
+use super::cards::{CardView, view};
 use crate::assistant::read_tools::{self, Guide};
-use crate::assistant::{limits, prompt};
+use crate::assistant::{cards, limits, prompt};
 use crate::{AppState, error::ApiError, extract::Authed};
 
 pub fn router() -> Router<AppState> {
@@ -168,6 +172,9 @@ pub struct AssistantChatAnswer {
     /// A walk-through to offer with a Show me button.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guide: Option<GuideRef>,
+    /// The changes the helper proposes, for the person to confirm. Nothing changed yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<CardView>,
     /// The conversation to send back next time: text only, at most 40 messages.
     pub history: Vec<ChatMessage>,
 }
@@ -233,12 +240,22 @@ fn answer(
     guide: Option<Guide>,
     history: &[Message],
 ) -> Json<AssistantChatAnswer> {
+    with_card(reply, guide, None, history)
+}
+
+fn with_card(
+    reply: impl Into<String>,
+    guide: Option<Guide>,
+    card: Option<CardView>,
+    history: &[Message],
+) -> Json<AssistantChatAnswer> {
     Json(AssistantChatAnswer {
         reply: reply.into(),
         guide: guide.map(|g| GuideRef {
             id: g.id,
             title: g.title,
         }),
+        card,
         history: kept(history),
     })
 }
@@ -360,6 +377,12 @@ async fn chat(
     let mut guide: Option<Guide> = None;
     let mut rounds = 0;
     let deadline = started + chat_deadline(state.config.request_timeout_secs);
+    let is_change = |name: &str| {
+        offered
+            .iter()
+            .any(|t| t.name == name && t.kind == ToolKind::Change)
+    };
+    let mut card: Option<CardView> = None;
     let outcome: Result<String, ChatError> = loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -387,6 +410,29 @@ async fn chat(
                 .text
                 .filter(|t| !t.trim().is_empty())
                 .unwrap_or_else(|| NO_ANSWER.to_string()));
+        }
+        // Change calls end the message with a card: the turn's reads run first, then its
+        // changes are stored, not run. The model is not asked again.
+        let (changes, reads): (Vec<_>, Vec<_>) = reply
+            .tool_calls
+            .iter()
+            .cloned()
+            .partition(|(name, _)| is_change(name));
+        if !changes.is_empty() {
+            for (name, args) in reads.iter().take(MAX_CALLS_PER_ROUND) {
+                let out = read_tools::run(&state, &p, &offered, &guides, name, args).await;
+                if out.guide.is_some() {
+                    guide = out.guide;
+                }
+            }
+            let dropped = changes.len().saturating_sub(cards::MAX_LINES);
+            let made = cards::make(&state, &p, &offered, changes).await?;
+            card = Some(view(&made, state.clock.now())?);
+            break Ok(if dropped > 0 {
+                format!("{} {}", cards::PREPARED, cards::TOO_MANY_LINES)
+            } else {
+                cards::PREPARED.to_string()
+            });
         }
         if rounds == MAX_TOOL_ROUNDS {
             break Ok(TOO_MANY_ROUNDS.to_string());
@@ -436,7 +482,7 @@ async fn chat(
     match outcome {
         Ok(reply) => {
             convo.push(Message::Model(reply.clone()));
-            Ok(answer(reply, guide, &convo))
+            Ok(with_card(reply, guide, card, &convo))
         }
         Err(e) => {
             let sentence = match &e {

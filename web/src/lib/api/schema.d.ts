@@ -442,6 +442,22 @@ export interface paths {
         patch: operations["update"];
         trace?: never;
     };
+    "/api/assistant/cards/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["assistant_card"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant/chat": {
         parameters: {
             query?: never;
@@ -3141,6 +3157,7 @@ export interface components {
             user_ids: string[];
         };
         AssistantChatAnswer: {
+            card?: null | components["schemas"]["CardView"];
             guide?: null | components["schemas"]["GuideRef"];
             /** @description The conversation to send back next time: text only, at most 40 messages. */
             history: components["schemas"]["ChatMessage"][];
@@ -3380,6 +3397,32 @@ export interface components {
         CapabilitiesResponse: {
             client: components["schemas"]["CapGroup"][];
             studio: components["schemas"]["CapGroup"][];
+        };
+        /** @description One line of a card, as the person reads it. */
+        CardLineView: {
+            /**
+             * Format: int32
+             * @description The line's number, from 1.
+             */
+            n: number;
+            /** @description What the line does, in the server's words. */
+            text: string;
+            /** @description What the person should know before confirming ("Emails Riya", "The client is notified"). */
+            warning?: string | null;
+        };
+        /**
+         * @description Where a card stands.
+         * @enum {string}
+         */
+        CardState: "open" | "applying" | "done" | "cancelled" | "expired";
+        /** @description A change card: what the helper will do once the person confirms it. */
+        CardView: {
+            /** @description When it can no longer be confirmed. */
+            expires_at: string;
+            /** Format: uuid */
+            id: string;
+            lines: components["schemas"]["CardLineView"][];
+            state: components["schemas"]["CardState"];
         };
         /** @description A sent comment of an earlier version the studio has not addressed yet (CLIENT-3). */
         CarriedOpen: {
@@ -5733,6 +5776,7 @@ export interface components {
             name: string;
             status: components["schemas"]["WorkStatus"];
         };
+        /** @description `POST /api/projects/{id}/invitations` (also the helper's `invite_client` line). */
         ProjectBody: {
             display_name: string;
             email?: string | null;
@@ -8849,6 +8893,49 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_card: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Card id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardView"];
+                };
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found: not the caller's card, or none */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

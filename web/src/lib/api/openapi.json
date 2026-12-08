@@ -1322,6 +1322,52 @@
         ]
       }
     },
+    "/api/assistant/cards/{id}": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "assistant_card",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Card id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": "not_found: not the caller's card, or none"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/assistant/chat": {
       "post": {
         "tags": [
@@ -10949,6 +10995,17 @@
           "history"
         ],
         "properties": {
+          "card": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CardView",
+                "description": "The changes the helper proposes, for the person to confirm. Nothing changed yet."
+              }
+            ]
+          },
           "guide": {
             "oneOf": [
               {
@@ -11733,6 +11790,73 @@
             "items": {
               "$ref": "#/components/schemas/CapGroup"
             }
+          }
+        }
+      },
+      "CardLineView": {
+        "type": "object",
+        "description": "One line of a card, as the person reads it.",
+        "required": [
+          "n",
+          "text"
+        ],
+        "properties": {
+          "n": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The line's number, from 1.",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string",
+            "description": "What the line does, in the server's words."
+          },
+          "warning": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the person should know before confirming (\"Emails Riya\", \"The client is notified\")."
+          }
+        }
+      },
+      "CardState": {
+        "type": "string",
+        "description": "Where a card stands.",
+        "enum": [
+          "open",
+          "applying",
+          "done",
+          "cancelled",
+          "expired"
+        ]
+      },
+      "CardView": {
+        "type": "object",
+        "description": "A change card: what the helper will do once the person confirms it.",
+        "required": [
+          "id",
+          "lines",
+          "expires_at",
+          "state"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "description": "When it can no longer be confirmed."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CardLineView"
+            }
+          },
+          "state": {
+            "$ref": "#/components/schemas/CardState"
           }
         }
       },
@@ -18954,6 +19078,7 @@
       },
       "ProjectBody": {
         "type": "object",
+        "description": "`POST /api/projects/{id}/invitations` (also the helper's `invite_client` line).",
         "required": [
           "display_name",
           "role_id"
