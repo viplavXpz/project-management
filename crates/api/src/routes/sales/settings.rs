@@ -26,7 +26,7 @@ pub fn router() -> Router<AppState> {
 /// One status of the list.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct StatusBody {
+pub struct SalesStatusBody {
     /// Capital letters, digits and `_`, starting with a letter, up to 20.
     pub code: String,
     pub label: String,
@@ -41,7 +41,7 @@ pub struct StatusBody {
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PutStatuses {
-    pub statuses: Vec<StatusBody>,
+    pub statuses: Vec<SalesStatusBody>,
 }
 
 const COLOURS: [&str; 10] = [
@@ -119,6 +119,6 @@ async fn put_statuses_route(
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(put_statuses_route),
-    components(schemas(StatusBody, PutStatuses))
+    components(schemas(SalesStatusBody, PutStatuses))
 )]
 pub struct Doc;

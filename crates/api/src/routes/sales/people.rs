@@ -991,7 +991,7 @@ async fn timeline_page(
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct NoteBody {
+pub struct SalesNoteBody {
     pub text: String,
 }
 
@@ -999,14 +999,14 @@ pub struct NoteBody {
     post, path = "/api/sales/people/{id}/notes", tag = "sales",
     security(("session" = [])),
     params(("id" = Uuid, Path)),
-    request_body = NoteBody,
+    request_body = SalesNoteBody,
     responses((status = 201, body = TimelineItem), (status = 404), (status = 422))
 )]
 async fn add_note(
     State(state): State<AppState>,
     SalesUser(p): SalesUser,
     Path(id): Path<Uuid>,
-    body: Result<Json<NoteBody>, JsonRejection>,
+    body: Result<Json<SalesNoteBody>, JsonRejection>,
 ) -> Result<Response, Fail> {
     let now = state.clock.now();
     let person = SalesPersonId(id);
@@ -1171,7 +1171,7 @@ async fn list_companies(
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct CreateCompany {
+pub struct CreateSalesCompany {
     pub name: String,
     pub website: Option<String>,
     pub location: Option<String>,
@@ -1184,7 +1184,7 @@ pub struct CreateCompany {
 #[utoipa::path(
     post, path = "/api/sales/companies", tag = "sales",
     security(("session" = [])),
-    request_body = CreateCompany,
+    request_body = CreateSalesCompany,
     responses((status = 201, body = IdResponse),
               (status = 409, description = "duplicate (names the company) or with_sales_team"),
               (status = 422))
@@ -1192,7 +1192,7 @@ pub struct CreateCompany {
 async fn create_company(
     State(state): State<AppState>,
     SalesUser(p): SalesUser,
-    body: Result<Json<CreateCompany>, JsonRejection>,
+    body: Result<Json<CreateSalesCompany>, JsonRejection>,
 ) -> Result<Response, Fail> {
     let b = json_body(body)?;
     let new = NewCompany {
@@ -1506,13 +1506,13 @@ async fn statuses(
         PatchPhone,
         TimelineItem,
         TimelinePage,
-        NoteBody,
+        SalesNoteBody,
         WrapUpResponse,
         WrapUp,
         SetStatus,
         CompanyListItem,
         CompanyPage,
-        CreateCompany,
+        CreateSalesCompany,
         CompanyDetail,
         PatchCompany,
         AssignBody,
