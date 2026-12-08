@@ -96,6 +96,8 @@ const ALL_TABLES: &[&str] = &[
     "notify_whatsapp_tombstones",
     // AI helper (0080): the studio's helper switch and limits.
     "assistant_settings",
+    // AI helper (0081): each person's messages and tokens per day.
+    "assistant_usage",
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions,
@@ -673,6 +675,15 @@ async fn populate_everything(w: &World) {
     .execute(&w.db.admin)
     .await
     .unwrap();
+    // AI helper (0081): one person's day of helper use.
+    sqlx::query(
+        "insert into app.assistant_usage (studio_id, user_id, day, messages, tokens)          values ($1, $2, '2026-12-01', 1, 100)",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.admin.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
 }
 
 async fn app_tables(admin: &PgPool) -> Vec<(String, bool, bool)> {
@@ -1043,6 +1054,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
     let expected_definers = [
         "admin_delete_invitee",
         "ask_plan_question",
+        // AI helper (0081): the studio's monthly tokens and the once-a-month notice.
+        "assistant_claim_warning",
+        "assistant_studio_tokens",
         // Plan 8 H2: the audit project derivation (trigger and its map), the owner's alone.
         "audit_backfill_projects",
         "audit_commit_order",
@@ -2669,4 +2683,71 @@ async fn assistant_settings_are_read_by_the_studio_and_written_by_settings_manag
     })
     .await;
     assert_permission_denied(deleted, "admin delete");
+}
+
+/// AI helper (0081): a person counts and reads only their own usage; a holder of
+/// `settings.manage` reads the studio's; the studio's monthly total and the once-a-month notice
+/// go through definer functions that answer a number or a yes, never whose.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn assistant_usage_is_each_persons_own(pool: PgPool) {
+    let w = world(pool).await;
+    let studio = w.s.id;
+    let day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+    for (who, tokens) in [(w.artist, 100), (w.admin, 50)] {
+        with_user(&w.db.app, who, async |c| {
+            assert!(db::assistant::count_message(c, studio, who, day, 2).await?);
+            db::assistant::add_tokens(c, studio, who, day, tokens).await
+        })
+        .await
+        .unwrap();
+    }
+    let rows = async |user: UserId| {
+        with_user(&w.db.app, user, async |c| {
+            sqlx::query_scalar::<_, i64>("select count(*) from app.assistant_usage")
+                .fetch_one(c)
+                .await
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(rows(w.artist).await, 1);
+    assert_eq!(rows(w.admin).await, 2);
+    assert_eq!(rows(w.riya).await, 0);
+
+    // Nobody counts for someone else.
+    let forged = with_user(&w.db.app, w.artist, async |c| {
+        db::assistant::add_tokens(c, studio, w.admin, day, 1).await
+    })
+    .await;
+    assert!(forged.is_err());
+
+    // Everyone's tokens make the studio's month; the daily limit holds.
+    let (total, third) = with_user(&w.db.app, w.artist, async |c| {
+        let total = db::assistant::studio_tokens(c, day, day).await?;
+        db::assistant::count_message(c, studio, w.artist, day, 2).await?;
+        let third = db::assistant::count_message(c, studio, w.artist, day, 2).await?;
+        Ok::<_, sqlx::Error>((total, third))
+    })
+    .await
+    .unwrap();
+    assert_eq!((total, third), (150, false));
+
+    // The notice is claimed once per month, by anyone in the studio.
+    sqlx::query("insert into app.assistant_settings (studio_id, enabled) values ($1, true)")
+        .bind(studio.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    let claim = async |user: UserId, month: DateTime<Utc>, now: DateTime<Utc>| {
+        with_user(&w.db.app, user, async |c| {
+            db::assistant::claim_warning(c, month, now).await
+        })
+        .await
+        .unwrap()
+    };
+    let dec = Utc.with_ymd_and_hms(2026, 11, 30, 18, 30, 0).unwrap();
+    let jan = Utc.with_ymd_and_hms(2026, 12, 31, 18, 30, 0).unwrap();
+    assert!(claim(w.artist, dec, t0()).await);
+    assert!(!claim(w.admin, dec, t0() + Duration::days(3)).await);
+    assert!(claim(w.admin, jan, jan + Duration::hours(1)).await);
 }

@@ -375,6 +375,8 @@ pub fn plan7_kind(name: &str) -> Option<notify::alerts::AlertKind> {
         "ArchiverFailing" => Some(AlertKind::ArchiverFailing),
         "NotifierStalled" => Some(AlertKind::NotifierStalled),
         "OpsTest" => Some(AlertKind::OpsTest),
+        // AI helper: the month's allowance is 80% used.
+        "AssistantBudget" => Some(AlertKind::AssistantBudget),
         _ => None,
     }
 }

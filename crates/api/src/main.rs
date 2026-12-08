@@ -138,8 +138,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         whatsapp,
         google,
         storage,
-        // AI helper: no model until lane 2 adds the Gemini adapter.
-        assistant: api::state::AssistantDeps::not_configured(),
+        assistant: assistant_deps(),
     };
     let addr = bind_addr();
     let listener = tokio::net::TcpListener::bind(&addr).await?;
@@ -166,4 +165,17 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     db.close().await;
     tracing::info!("stopped");
     Ok(())
+}
+
+/// The AI helper's model: Gemini when `GEMINI_API_KEY` is set; without it every chat says the
+/// helper is not set up. A test build (feature `test-endpoints`) always runs on the scripted fake
+/// instead, so no browser test calls Google.
+fn assistant_deps() -> Arc<api::state::AssistantDeps> {
+    #[cfg(feature = "test-endpoints")]
+    return api::state::AssistantDeps::new(api::test_support_assistant::fake());
+    #[cfg(not(feature = "test-endpoints"))]
+    match providers::gemini::GeminiHttp::from_env() {
+        Some(gemini) => api::state::AssistantDeps::new(Arc::new(gemini)),
+        None => api::state::AssistantDeps::not_configured(),
+    }
 }

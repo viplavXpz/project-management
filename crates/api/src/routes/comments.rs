@@ -710,7 +710,7 @@ fn no_store(mut res: Response) -> Response {
     responses((status = 200, description = "CommentsStudio for studio users, CommentsClient for clients"),
               (status = 400), (status = 404))
 )]
-async fn list(
+pub(crate) async fn list(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path((raw_project, raw_version)): Path<(String, String)>,

@@ -5,6 +5,8 @@ compile_error!("the `test-endpoints` feature must never be enabled in a release 
 
 // Plan 8 H4: rate limits and the burst alert.
 pub mod abuse;
+/// The AI helper's chat engine: its instructions, read tools and limits (routes in `routes::assistant`).
+pub mod assistant;
 pub mod bootstrap;
 pub mod config;
 pub mod cookies;
@@ -29,6 +31,8 @@ pub mod share_runner;
 pub mod state;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support;
+#[cfg(feature = "test-endpoints")]
+pub mod test_support_assistant;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support_client_home;
 #[cfg(feature = "test-endpoints")]
@@ -131,7 +135,8 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(test_support_my_work::router())
         .merge(test_support_client_home::router())
         .merge(test_support_notify::router())
-        .merge(test_support_hooks::router());
+        .merge(test_support_hooks::router())
+        .merge(test_support_assistant::router());
     // PERM-3, FUZZ-1: a project the caller cannot see is `404`, an archived one is read-only for
     // planning writes, before any handler reads the body. Inside the record limit below, which
     // counts attempts however the request ends.

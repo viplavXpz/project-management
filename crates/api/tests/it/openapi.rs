@@ -118,6 +118,8 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         ("/api/projects/{id}/delay-flags/{fid}/settle", &["post"]),
         // AI helper.
         ("/api/assistant/chat", &["post"]),
+        ("/api/assistant/status", &["get"]),
+        ("/api/assistant/settings", &["get", "put"]),
     ] {
         let item = paths
             .get(path)
@@ -126,6 +128,15 @@ async fn openapi_lists_all_routes(pool: PgPool) {
             assert!(item.get(m).is_some(), "{m} {path} is not documented");
         }
     }
+    // The helper's operations carry stable ids for the web's generated client.
+    assert_eq!(
+        paths["/api/assistant/chat"]["post"]["operationId"],
+        "assistant_chat"
+    );
+    assert_eq!(
+        paths["/api/assistant/status"]["get"]["operationId"],
+        "assistant_status"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

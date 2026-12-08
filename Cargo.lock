@@ -2440,6 +2440,7 @@ dependencies = [
  "aws-config",
  "aws-sdk-sesv2",
  "axum",
+ "domain",
  "reqwest",
  "serde",
  "serde_json",

@@ -172,7 +172,7 @@ fn role_choices(
     params(("id" = uuid::Uuid, Path, description = "Project id")),
     responses((status = 200, body = ProjectPeopleDoc), (status = 404))
 )]
-async fn list(
+pub(crate) async fn list(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path(raw): Path<String>,
@@ -377,7 +377,7 @@ pub struct StudioProjectPerson {
     params(("id" = uuid::Uuid, Path, description = "Project id")),
     responses((status = 200, body = Vec<StudioProjectPerson>), (status = 404))
 )]
-async fn list_studio_people(
+pub(crate) async fn list_studio_people(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path(raw): Path<String>,

@@ -1,0 +1,220 @@
+<script lang="ts">
+	/**
+	 * Panel: the helper's chat (AI helper design 5.1). A side panel beside the page from 1024 px
+	 * (the page moves over, like the kit's side panel), a bottom sheet on a phone. It lives in the
+	 * app layout, so it stays open and keeps its conversation across pages.
+	 */
+	import { page } from '$app/state';
+	import { tick } from 'svelte';
+	import { guides } from '$lib/guides/run.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { CLOSE } from '$lib/ui/icons';
+	import { pageContext } from './context';
+	import { assistant } from './instance';
+
+	const context = $derived(
+		pageContext({
+			route: page.route.id?.replace(/^\/\(app\)/, '') || null,
+			params: page.params,
+			data: page.data,
+			who: page.data.me
+		})
+	);
+	// The store asks for the page when a question goes out; the walk-through starts here.
+	$effect(() => {
+		assistant.bind({ context: () => context, startGuide: (id) => guides.start(id) });
+	});
+
+	let input = $state<HTMLTextAreaElement>();
+	let log = $state<HTMLElement>();
+	let text = $state('');
+
+	// Opening puts the cursor in the question box; the page moves over from 1024 px.
+	$effect(() => {
+		if (!assistant.shown) return;
+		void tick().then(() => input?.focus({ preventScroll: true }));
+		if (!window.matchMedia('(min-width: 1024px)').matches) return;
+		document.documentElement.dataset.panel = 'open';
+		return () => {
+			delete document.documentElement.dataset.panel;
+		};
+	});
+
+	// New words scroll into view.
+	$effect(() => {
+		void assistant.turns.length;
+		void assistant.busy;
+		void tick().then(() => log?.scrollTo({ top: log.scrollHeight }));
+	});
+
+	function close() {
+		assistant.close();
+		document.querySelector<HTMLElement>('[data-testid="ask-button"]')?.focus();
+	}
+
+	async function submit(e?: Event) {
+		e?.preventDefault();
+		const q = text;
+		if (!q.trim() || assistant.busy) return;
+		text = '';
+		const sent = await assistant.send(q);
+		// A question that could not go keeps its words for another try.
+		if (!sent && !text) text = q;
+		input?.focus({ preventScroll: true });
+	}
+
+	function onkey(e: KeyboardEvent) {
+		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) void submit(e);
+	}
+
+	function escape(e: KeyboardEvent) {
+		if (e.key !== 'Escape' || e.defaultPrevented || !assistant.shown) return;
+		if (document.querySelector('[data-state="open"]:is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"])')) return;
+		close();
+	}
+</script>
+
+<svelte:window onkeydown={escape} />
+
+{#if assistant.shown}
+	<aside id="ask-panel" class="ask-panel" aria-labelledby="ask-title" data-testid="ask-panel">
+		<div class="head">
+			<h2 id="ask-title" tabindex="-1">Ask</h2>
+			<button type="button" class="btn icon" aria-label="Close Ask" onclick={close}><Icon path={CLOSE} /></button>
+		</div>
+		<p class="here" data-testid="ask-here">You're on {context.title}</p>
+		<div class="log" bind:this={log} role="log" aria-label="Conversation" tabindex="0">
+			{#if assistant.turns.length === 0}
+				<p class="empty">Ask how to do something in the portal, or what is going on in your projects.</p>
+			{/if}
+			{#each assistant.turns as turn (turn.id)}
+				<div class="turn {turn.role}" data-role={turn.role} class:failed={turn.failed}>
+					<p>{turn.text}</p>
+					{#if turn.guide}
+						<button type="button" class="btn quiet small" data-testid="ask-show-me" onclick={() => assistant.showMe(turn.guide!.id)}>
+							Show me
+							<span class="sr-only">: {turn.guide.title}</span>
+						</button>
+					{/if}
+					<!-- A change card (lane 3) draws here, where the reply is. -->
+				</div>
+			{/each}
+			{#if assistant.busy}<p class="thinking" role="status">Thinking…</p>{/if}
+		</div>
+		<form class="foot" onsubmit={submit}>
+			<label class="sr-only" for="ask-input">Your question</label>
+			<textarea
+				id="ask-input"
+				class="input"
+				rows="2"
+				maxlength="4000"
+				placeholder="Ask a question"
+				bind:this={input}
+				bind:value={text}
+				onkeydown={onkey}
+			></textarea>
+			<button type="submit" class="btn" aria-disabled={assistant.busy || !text.trim() ? 'true' : undefined}>Send</button>
+		</form>
+	</aside>
+{/if}
+
+<style>
+	.ask-panel {
+		position: fixed;
+		inset: 0 0 0 auto;
+		z-index: var(--z-panel);
+		width: var(--panel);
+		max-width: 100%;
+		display: flex;
+		flex-direction: column;
+		background: var(--surface-1);
+		color: var(--text);
+		border-left: 1px solid var(--border);
+		overflow-wrap: anywhere;
+	}
+	.head {
+		flex: none;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		padding: var(--space-2) var(--space-3) var(--space-2) var(--space-5);
+	}
+	.head h2 {
+		margin: 0;
+	}
+	.head h2:focus {
+		outline: none;
+	}
+	.here {
+		flex: none;
+		margin: 0;
+		padding: 0 var(--space-5) var(--space-3);
+		color: var(--text-2);
+		border-bottom: 1px solid var(--border);
+	}
+	.log {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		padding: var(--space-4) var(--space-5);
+	}
+	.empty,
+	.thinking {
+		margin: 0;
+		color: var(--text-2);
+	}
+	.turn {
+		display: grid;
+		gap: var(--space-2);
+		justify-items: start;
+		max-width: 92%;
+	}
+	.turn p {
+		margin: 0;
+		white-space: pre-wrap;
+	}
+	.turn.user {
+		align-self: flex-end;
+		justify-items: end;
+		padding: var(--space-2) var(--space-3);
+		border-radius: var(--radius-input);
+		background: var(--surface-2);
+	}
+	.turn.failed p {
+		color: var(--danger);
+	}
+	.foot {
+		flex: none;
+		display: grid;
+		grid-template-columns: 1fr auto;
+		align-items: end;
+		gap: var(--space-2);
+		padding: var(--space-3) var(--space-5) calc(var(--space-3) + env(safe-area-inset-bottom));
+		border-top: 1px solid var(--border);
+	}
+	.foot textarea {
+		resize: none;
+	}
+	/* A phone: a bottom sheet over the page. */
+	@media (max-width: 767px) {
+		.ask-panel {
+			inset: auto 0 0 0;
+			width: 100%;
+			height: min(75dvh, 36rem);
+			border-left: 0;
+			border-top: 1px solid var(--border);
+			border-radius: 12px 12px 0 0;
+			box-shadow: 0 -8px 24px rgb(0 0 0 / 0.4);
+		}
+		.head,
+		.here,
+		.log,
+		.foot {
+			padding-inline: var(--space-4);
+		}
+	}
+</style>
