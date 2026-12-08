@@ -1,2 +1,877 @@
-//! Sales CRM provider adapter, owned by lane E. Laid empty by the foundation; the lane adds
-//! the trait, the real client and the fake.
+//! Gmail for the sales CRM (lane E): a rep's own mailbox, through Google's REST API with that
+//! rep's access token. [`HttpGmail`] talks to Google; [`FakeMailbox`] stands in for it.
+//!
+//! Only what the CRM needs: send, the changes since a history marker, a bounded search, one
+//! message, and the mailbox's address. Errors never carry a token or a message body.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
+use chrono::{DateTime, TimeZone, Utc};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::google_oauth::fake_token_email;
+
+/// Gmail's API root for the token's own mailbox.
+pub const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
+const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+/// History pages read in one check (500 changes each).
+const MAX_HISTORY_PAGES: usize = 10;
+
+/// A file sent with a mail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutAttachment {
+    pub file_name: String,
+    pub content_type: String,
+    pub data: Vec<u8>,
+}
+
+/// A mail to send from the rep's own address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutMail {
+    pub from_name: String,
+    pub from_addr: String,
+    pub to: Vec<String>,
+    pub subject: String,
+    pub body_text: String,
+    /// Gmail's thread id, to keep a reply in its conversation.
+    pub thread_id: Option<String>,
+    /// The RFC 5322 `Message-ID` of the message replied to.
+    pub in_reply_to: Option<String>,
+    pub attachments: Vec<OutAttachment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentMail {
+    pub id: String,
+    pub thread_id: String,
+}
+
+/// Messages added since a history marker, and the new marker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changes {
+    pub history_id: String,
+    pub message_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MsgRef {
+    pub id: String,
+    pub thread_id: String,
+}
+
+/// One message as the CRM reads it. Addresses are lower case.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InMail {
+    pub id: String,
+    pub thread_id: String,
+    pub from_addr: String,
+    pub from_name: Option<String>,
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub subject: String,
+    pub at: DateTime<Utc>,
+    pub snippet: String,
+    pub body_text: String,
+    pub has_attachments: bool,
+    pub rfc_message_id: Option<String>,
+    /// `X-Failed-Recipients` (bounces).
+    pub failed_recipients: Vec<String>,
+    /// `Content-Type: multipart/report` (delivery reports).
+    pub is_report: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profile {
+    pub email: String,
+    pub history_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MailError {
+    /// The token is no good (revoked, expired): the rep must reconnect.
+    #[error("gmail refused the token")]
+    Unauthorized,
+    /// The history marker is too old; read a bounded search instead.
+    #[error("history marker expired")]
+    HistoryExpired,
+    #[error("not found")]
+    NotFound,
+    #[error("gmail unavailable: {0}")]
+    Unavailable(String),
+    #[error("gmail rejected the request: {0}")]
+    Rejected(String),
+}
+
+#[async_trait]
+pub trait Mailbox: Send + Sync {
+    async fn send(&self, token: &str, mail: &OutMail) -> Result<SentMail, MailError>;
+    async fn changes_since(&self, token: &str, history_id: &str) -> Result<Changes, MailError>;
+    async fn search(&self, token: &str, query: &str, max: u32) -> Result<Vec<MsgRef>, MailError>;
+    async fn message(&self, token: &str, id: &str) -> Result<InMail, MailError>;
+    async fn profile(&self, token: &str) -> Result<Profile, MailError>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Building and reading messages
+// ---------------------------------------------------------------------------------------------
+
+/// Header text without line breaks (no header injection).
+fn one_line(s: &str) -> String {
+    s.chars()
+        .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// RFC 2047 encoded-word when the text is not plain ASCII.
+fn encode_word(s: &str) -> String {
+    let s = one_line(s);
+    if s.chars().all(|c| c.is_ascii() && !c.is_ascii_control()) && !s.contains("=?") {
+        s
+    } else {
+        format!("=?UTF-8?B?{}?=", STANDARD.encode(s.as_bytes()))
+    }
+}
+
+fn wrap76(b64: &str) -> String {
+    let mut out = String::with_capacity(b64.len() + b64.len() / 76 * 2 + 2);
+    for chunk in b64.as_bytes().chunks(76) {
+        out.push_str(std::str::from_utf8(chunk).expect("base64 is ascii"));
+        out.push_str("\r\n");
+    }
+    out
+}
+
+/// A boundary that cannot occur in base64 content (`_` is not in its alphabet).
+const BOUNDARY: &str = "=_xp_sales_part_boundary";
+
+/// The RFC 5322 message for `mail` (bodies base64, UTF-8).
+pub fn build_rfc822(mail: &OutMail) -> String {
+    let mut h = String::new();
+    let from_name = one_line(&mail.from_name);
+    if from_name.is_empty() {
+        h.push_str(&format!("From: <{}>\r\n", one_line(&mail.from_addr)));
+    } else {
+        h.push_str(&format!(
+            "From: {} <{}>\r\n",
+            encode_word(&from_name),
+            one_line(&mail.from_addr)
+        ));
+    }
+    let to: Vec<String> = mail.to.iter().map(|a| format!("<{}>", one_line(a))).collect();
+    h.push_str(&format!("To: {}\r\n", to.join(", ")));
+    h.push_str(&format!("Subject: {}\r\n", encode_word(&mail.subject)));
+    if let Some(r) = &mail.in_reply_to {
+        let r = one_line(r);
+        h.push_str(&format!("In-Reply-To: {r}\r\nReferences: {r}\r\n"));
+    }
+    h.push_str("MIME-Version: 1.0\r\n");
+    let body = wrap76(&STANDARD.encode(mail.body_text.as_bytes()));
+    if mail.attachments.is_empty() {
+        h.push_str("Content-Type: text/plain; charset=UTF-8\r\n");
+        h.push_str("Content-Transfer-Encoding: base64\r\n\r\n");
+        h.push_str(&body);
+        return h;
+    }
+    h.push_str(&format!(
+        "Content-Type: multipart/mixed; boundary=\"{BOUNDARY}\"\r\n\r\n"
+    ));
+    h.push_str(&format!("--{BOUNDARY}\r\n"));
+    h.push_str("Content-Type: text/plain; charset=UTF-8\r\n");
+    h.push_str("Content-Transfer-Encoding: base64\r\n\r\n");
+    h.push_str(&body);
+    for a in &mail.attachments {
+        let name = encode_word(&a.file_name).replace('"', "'");
+        h.push_str(&format!("--{BOUNDARY}\r\n"));
+        h.push_str(&format!(
+            "Content-Type: {}; name=\"{name}\"\r\n",
+            one_line(&a.content_type)
+        ));
+        h.push_str(&format!(
+            "Content-Disposition: attachment; filename=\"{name}\"\r\n"
+        ));
+        h.push_str("Content-Transfer-Encoding: base64\r\n\r\n");
+        h.push_str(&wrap76(&STANDARD.encode(&a.data)));
+    }
+    h.push_str(&format!("--{BOUNDARY}--\r\n"));
+    h
+}
+
+/// The addresses of an address-list header (`"Name" <a@b>, c@d`), lower case.
+pub fn parse_addresses(header: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let (mut cur, mut quoted, mut angle) = (String::new(), false, false);
+    for c in header.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            '<' if !quoted => angle = true,
+            '>' if !quoted => angle = false,
+            ',' | ';' if !quoted && !angle => {
+                parts.push(std::mem::take(&mut cur));
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(c);
+    }
+    parts.push(cur);
+    parts
+        .iter()
+        .filter_map(|p| {
+            let addr = match (p.rfind('<'), p.rfind('>')) {
+                (Some(a), Some(b)) if a < b => &p[a + 1..b],
+                _ => p.as_str(),
+            };
+            let addr = addr.trim().trim_matches('"').to_lowercase();
+            (addr.contains('@') && !addr.contains(char::is_whitespace)).then_some(addr)
+        })
+        .collect()
+}
+
+/// The display name of a single-address header, if any.
+fn display_name(header: &str) -> Option<String> {
+    let i = header.find('<')?;
+    let name = header[..i].trim().trim_matches('"').trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Part {
+    #[serde(rename = "mimeType")]
+    mime_type: String,
+    filename: String,
+    headers: Vec<Header>,
+    body: PartBody,
+    parts: Vec<Part>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Header {
+    name: String,
+    value: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct PartBody {
+    data: Option<String>,
+    #[serde(rename = "attachmentId")]
+    attachment_id: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct FullMessage {
+    id: String,
+    #[serde(rename = "threadId")]
+    thread_id: String,
+    snippet: String,
+    #[serde(rename = "internalDate")]
+    internal_date: Option<String>,
+    payload: Part,
+}
+
+fn decode_b64url(s: &str) -> Option<Vec<u8>> {
+    URL_SAFE_NO_PAD
+        .decode(s.trim_end_matches('='))
+        .or_else(|_| URL_SAFE.decode(s))
+        .ok()
+}
+
+fn find_text(part: &Part, mime: &str) -> Option<String> {
+    if part.mime_type.eq_ignore_ascii_case(mime) && part.filename.is_empty() {
+        let data = part.body.data.as_deref()?;
+        return decode_b64url(data).map(|b| String::from_utf8_lossy(&b).into_owned());
+    }
+    part.parts.iter().find_map(|p| find_text(p, mime))
+}
+
+fn has_files(part: &Part) -> bool {
+    (!part.filename.is_empty() && part.body.attachment_id.is_some())
+        || part.parts.iter().any(has_files)
+}
+
+/// Text of an HTML body: tags removed, entities for the common few, blank runs collapsed.
+fn html_to_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                out.push(' ');
+            }
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    let out = out
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'");
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Read Gmail's `format=full` answer.
+pub fn parse_message(body: &[u8]) -> Result<InMail, MailError> {
+    let m: FullMessage = serde_json::from_slice(body)
+        .map_err(|_| MailError::Rejected("unreadable message".into()))?;
+    let header = |name: &str| {
+        m.payload
+            .headers
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case(name))
+            .map(|h| h.value.as_str())
+    };
+    let from = header("From").unwrap_or_default();
+    let at = m
+        .internal_date
+        .as_deref()
+        .and_then(|d| d.parse::<i64>().ok())
+        .and_then(|ms| Utc.timestamp_millis_opt(ms).single())
+        .unwrap_or_else(|| Utc.timestamp_opt(0, 0).unwrap());
+    let body_text = find_text(&m.payload, "text/plain")
+        .or_else(|| find_text(&m.payload, "text/html").map(|h| html_to_text(&h)))
+        .unwrap_or_default();
+    Ok(InMail {
+        id: m.id.clone(),
+        thread_id: m.thread_id.clone(),
+        from_addr: parse_addresses(from).into_iter().next().unwrap_or_default(),
+        from_name: display_name(from),
+        to: parse_addresses(header("To").unwrap_or_default()),
+        cc: parse_addresses(header("Cc").unwrap_or_default()),
+        subject: header("Subject").unwrap_or_default().to_string(),
+        at,
+        snippet: m.snippet.clone(),
+        body_text,
+        has_attachments: has_files(&m.payload),
+        rfc_message_id: header("Message-ID")
+            .or_else(|| header("Message-Id"))
+            .map(str::to_string),
+        failed_recipients: parse_addresses(header("X-Failed-Recipients").unwrap_or_default()),
+        is_report: m
+            .payload
+            .mime_type
+            .eq_ignore_ascii_case("multipart/report"),
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// The real client
+// ---------------------------------------------------------------------------------------------
+
+pub struct HttpGmail {
+    http: reqwest::Client,
+}
+
+impl HttpGmail {
+    pub fn new() -> Result<Self, MailError> {
+        let http = reqwest::Client::builder()
+            .timeout(HTTP_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| MailError::Unavailable("client".into()))?;
+        Ok(Self { http })
+    }
+
+    async fn call(&self, req: reqwest::RequestBuilder) -> Result<Vec<u8>, MailError> {
+        let res = req
+            .send()
+            .await
+            .map_err(|_| MailError::Unavailable("network".into()))?;
+        let status = res.status().as_u16();
+        let body = res
+            .bytes()
+            .await
+            .map_err(|_| MailError::Unavailable("network".into()))?;
+        match status {
+            200..=299 if body.len() <= MAX_RESPONSE_BYTES => Ok(body.to_vec()),
+            200..=299 => Err(MailError::Rejected("answer too large".into())),
+            401 => Err(MailError::Unauthorized),
+            404 => Err(MailError::NotFound),
+            429 | 500.. => Err(MailError::Unavailable(format!("status {status}"))),
+            _ => Err(MailError::Rejected(format!("status {status}"))),
+        }
+    }
+}
+
+fn json_of(body: &[u8]) -> Result<Value, MailError> {
+    serde_json::from_slice(body).map_err(|_| MailError::Rejected("unreadable answer".into()))
+}
+
+fn str_of(v: &Value, key: &str) -> String {
+    v.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[async_trait]
+impl Mailbox for HttpGmail {
+    async fn send(&self, token: &str, mail: &OutMail) -> Result<SentMail, MailError> {
+        let raw = URL_SAFE_NO_PAD.encode(build_rfc822(mail).as_bytes());
+        let mut body = json!({ "raw": raw });
+        if let Some(t) = &mail.thread_id {
+            body["threadId"] = json!(t);
+        }
+        let v = json_of(
+            &self
+                .call(
+                    self.http
+                        .post(format!("{API}/messages/send"))
+                        .bearer_auth(token)
+                        .json(&body),
+                )
+                .await?,
+        )?;
+        Ok(SentMail {
+            id: str_of(&v, "id"),
+            thread_id: str_of(&v, "threadId"),
+        })
+    }
+
+    async fn changes_since(&self, token: &str, history_id: &str) -> Result<Changes, MailError> {
+        let mut ids = Vec::new();
+        let mut page: Option<String> = None;
+        let mut latest = history_id.to_string();
+        for _ in 0..MAX_HISTORY_PAGES {
+            let mut q = vec![
+                ("startHistoryId", history_id.to_string()),
+                ("historyTypes", "messageAdded".to_string()),
+                ("maxResults", "500".to_string()),
+            ];
+            if let Some(p) = &page {
+                q.push(("pageToken", p.clone()));
+            }
+            let res = self
+                .call(
+                    self.http
+                        .get(format!("{API}/history"))
+                        .bearer_auth(token)
+                        .query(&q),
+                )
+                .await;
+            let v = match res {
+                Err(MailError::NotFound) => return Err(MailError::HistoryExpired),
+                other => json_of(&other?)?,
+            };
+            latest = v
+                .get("historyId")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or(latest);
+            for h in v
+                .get("history")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                for added in h
+                    .get("messagesAdded")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    let id = added
+                        .pointer("/message/id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if !id.is_empty() && !ids.iter().any(|x| x == id) {
+                        ids.push(id.to_string());
+                    }
+                }
+            }
+            page = v
+                .get("nextPageToken")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if page.is_none() {
+                break;
+            }
+        }
+        Ok(Changes {
+            history_id: latest,
+            message_ids: ids,
+        })
+    }
+
+    async fn search(&self, token: &str, query: &str, max: u32) -> Result<Vec<MsgRef>, MailError> {
+        let v = json_of(
+            &self
+                .call(
+                    self.http
+                        .get(format!("{API}/messages"))
+                        .bearer_auth(token)
+                        .query(&[("q", query), ("maxResults", &max.min(500).to_string())]),
+                )
+                .await?,
+        )?;
+        Ok(v.get("messages")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|m| MsgRef {
+                id: str_of(m, "id"),
+                thread_id: str_of(m, "threadId"),
+            })
+            .collect())
+    }
+
+    async fn message(&self, token: &str, id: &str) -> Result<InMail, MailError> {
+        let id: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        let body = self
+            .call(
+                self.http
+                    .get(format!("{API}/messages/{id}"))
+                    .bearer_auth(token)
+                    .query(&[("format", "full")]),
+            )
+            .await?;
+        parse_message(&body)
+    }
+
+    async fn profile(&self, token: &str) -> Result<Profile, MailError> {
+        let v = json_of(
+            &self
+                .call(self.http.get(format!("{API}/profile")).bearer_auth(token))
+                .await?,
+        )?;
+        Ok(Profile {
+            email: str_of(&v, "emailAddress").to_lowercase(),
+            history_id: str_of(&v, "historyId"),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The fake
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct FakeBox {
+    /// (history id at which it arrived, message)
+    messages: Vec<(u64, InMail)>,
+    /// History markers below this have expired.
+    floor: u64,
+    unauthorized: bool,
+}
+
+#[derive(Default)]
+struct FakeMailState {
+    boxes: HashMap<String, FakeBox>,
+    history: u64,
+    next_id: u64,
+    sent: Vec<(String, OutMail)>,
+    searches: Vec<String>,
+    fail_sends: bool,
+}
+
+/// In-memory mailboxes keyed by address. The token names its mailbox
+/// ([`fake_token_email`]); an unknown token is `Unauthorized`.
+#[derive(Default)]
+pub struct FakeMailbox {
+    state: Mutex<FakeMailState>,
+}
+
+impl FakeMailbox {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn mailbox_of(token: &str) -> Result<String, MailError> {
+        fake_token_email(token)
+            .map(str::to_lowercase)
+            .ok_or(MailError::Unauthorized)
+    }
+
+    fn open<'a>(s: &'a mut FakeMailState, token: &str) -> Result<&'a mut FakeBox, MailError> {
+        let email = Self::mailbox_of(token)?;
+        let b = s.boxes.entry(email).or_default();
+        if b.unauthorized {
+            return Err(MailError::Unauthorized);
+        }
+        Ok(b)
+    }
+
+    /// Put `mail` into `mailbox` (as if it arrived). Empty `id`/`thread_id` are filled in.
+    /// Returns `(id, thread_id)`.
+    pub fn deliver(&self, mailbox: &str, mut mail: InMail) -> (String, String) {
+        let mut s = self.state.lock().unwrap();
+        s.next_id += 1;
+        s.history += 1;
+        if mail.id.is_empty() {
+            mail.id = format!("m{}", s.next_id);
+        }
+        if mail.thread_id.is_empty() {
+            mail.thread_id = format!("t{}", s.next_id);
+        }
+        if mail.rfc_message_id.is_none() {
+            mail.rfc_message_id = Some(format!("<{}@fake.mail>", mail.id));
+        }
+        let h = s.history;
+        let ids = (mail.id.clone(), mail.thread_id.clone());
+        s.boxes
+            .entry(mailbox.to_lowercase())
+            .or_default()
+            .messages
+            .push((h, mail));
+        ids
+    }
+
+    /// Every mail sent, with the mailbox it went from.
+    pub fn sent(&self) -> Vec<(String, OutMail)> {
+        self.state.lock().unwrap().sent.clone()
+    }
+
+    /// Every search query asked.
+    pub fn searches(&self) -> Vec<String> {
+        self.state.lock().unwrap().searches.clone()
+    }
+
+    /// The mailbox's history markers so far are no longer accepted.
+    pub fn expire_history(&self, mailbox: &str) {
+        let mut s = self.state.lock().unwrap();
+        let h = s.history + 1;
+        s.boxes.entry(mailbox.to_lowercase()).or_default().floor = h;
+    }
+
+    /// Google refuses every token of this mailbox.
+    pub fn revoke_access(&self, mailbox: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .boxes
+            .entry(mailbox.to_lowercase())
+            .or_default()
+            .unauthorized = true;
+    }
+
+    /// Sends fail as if Gmail were down.
+    pub fn fail_sends(&self, on: bool) {
+        self.state.lock().unwrap().fail_sends = on;
+    }
+}
+
+#[async_trait]
+impl Mailbox for FakeMailbox {
+    async fn send(&self, token: &str, mail: &OutMail) -> Result<SentMail, MailError> {
+        let email = Self::mailbox_of(token)?;
+        {
+            let mut s = self.state.lock().unwrap();
+            Self::open(&mut s, token)?;
+            if s.fail_sends {
+                return Err(MailError::Unavailable("fake outage".into()));
+            }
+            s.sent.push((email.clone(), mail.clone()));
+        }
+        let (id, thread_id) = self.deliver(
+            &email,
+            InMail {
+                thread_id: mail.thread_id.clone().unwrap_or_default(),
+                from_addr: mail.from_addr.to_lowercase(),
+                from_name: Some(mail.from_name.clone()),
+                to: mail.to.iter().map(|a| a.to_lowercase()).collect(),
+                subject: mail.subject.clone(),
+                snippet: mail.body_text.chars().take(100).collect(),
+                body_text: mail.body_text.clone(),
+                has_attachments: !mail.attachments.is_empty(),
+                ..InMail::default()
+            },
+        );
+        Ok(SentMail { id, thread_id })
+    }
+
+    async fn changes_since(&self, token: &str, history_id: &str) -> Result<Changes, MailError> {
+        let mut s = self.state.lock().unwrap();
+        let current = s.history;
+        let b = Self::open(&mut s, token)?;
+        let from: u64 = history_id.parse().map_err(|_| MailError::HistoryExpired)?;
+        if from < b.floor {
+            return Err(MailError::HistoryExpired);
+        }
+        Ok(Changes {
+            history_id: current.to_string(),
+            message_ids: b
+                .messages
+                .iter()
+                .filter(|(h, _)| *h > from)
+                .map(|(_, m)| m.id.clone())
+                .collect(),
+        })
+    }
+
+    async fn search(&self, token: &str, query: &str, max: u32) -> Result<Vec<MsgRef>, MailError> {
+        let mut s = self.state.lock().unwrap();
+        s.searches.push(query.to_string());
+        let wanted: Vec<String> = query
+            .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
+            .filter_map(|w| w.strip_prefix("from:").or_else(|| w.strip_prefix("to:")))
+            .map(str::to_lowercase)
+            .collect();
+        let b = Self::open(&mut s, token)?;
+        Ok(b.messages
+            .iter()
+            .rev()
+            .map(|(_, m)| m)
+            .filter(|m| {
+                std::iter::once(&m.from_addr)
+                    .chain(&m.to)
+                    .chain(&m.cc)
+                    .any(|a| wanted.contains(a))
+            })
+            .take(max as usize)
+            .map(|m| MsgRef {
+                id: m.id.clone(),
+                thread_id: m.thread_id.clone(),
+            })
+            .collect())
+    }
+
+    async fn message(&self, token: &str, id: &str) -> Result<InMail, MailError> {
+        let mut s = self.state.lock().unwrap();
+        let b = Self::open(&mut s, token)?;
+        b.messages
+            .iter()
+            .find(|(_, m)| m.id == id)
+            .map(|(_, m)| m.clone())
+            .ok_or(MailError::NotFound)
+    }
+
+    async fn profile(&self, token: &str) -> Result<Profile, MailError> {
+        let email = Self::mailbox_of(token)?;
+        let mut s = self.state.lock().unwrap();
+        let current = s.history;
+        Self::open(&mut s, token)?;
+        Ok(Profile {
+            email,
+            history_id: current.to_string(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mail() -> OutMail {
+        OutMail {
+            from_name: "Asha Rao".into(),
+            from_addr: "asha@xperie.nz".into(),
+            to: vec!["anita@brightleaf.example".into()],
+            subject: "Hello\r\nBcc: evil@x".into(),
+            body_text: "Hi Anita,\nThanks.".into(),
+            thread_id: None,
+            in_reply_to: Some("<abc@mail>".into()),
+            attachments: vec![],
+        }
+    }
+
+    #[test]
+    fn a_message_has_its_headers_and_no_injected_ones() {
+        let raw = build_rfc822(&mail());
+        assert!(raw.contains("From: Asha Rao <asha@xperie.nz>\r\n"));
+        assert!(raw.contains("To: <anita@brightleaf.example>\r\n"));
+        assert!(raw.contains("Subject: Hello  Bcc: evil@x\r\n"));
+        assert!(!raw.contains("\r\nBcc:"));
+        assert!(raw.contains("In-Reply-To: <abc@mail>\r\n"));
+        assert!(raw.contains(&STANDARD.encode("Hi Anita,\nThanks.")));
+    }
+
+    #[test]
+    fn non_ascii_subjects_are_encoded_and_attachments_are_parts() {
+        let mut m = mail();
+        m.subject = "Brochure — Xperienz".into();
+        m.attachments = vec![OutAttachment {
+            file_name: "brochure.pdf".into(),
+            content_type: "application/pdf".into(),
+            data: b"%PDF-1.4".to_vec(),
+        }];
+        let raw = build_rfc822(&m);
+        assert!(raw.contains("Subject: =?UTF-8?B?"));
+        assert!(raw.contains("multipart/mixed"));
+        assert!(raw.contains("filename=\"brochure.pdf\""));
+        assert!(raw.contains(&STANDARD.encode(b"%PDF-1.4")));
+        assert!(raw.trim_end().ends_with(&format!("--{BOUNDARY}--")));
+    }
+
+    #[test]
+    fn address_lists_parse() {
+        assert_eq!(
+            parse_addresses(r#""Rao, Anita" <Anita@Brightleaf.example>, bob@x.io; <c@d.e>"#),
+            vec!["anita@brightleaf.example", "bob@x.io", "c@d.e"]
+        );
+        assert!(parse_addresses("undisclosed-recipients:;").is_empty());
+    }
+
+    #[test]
+    fn a_full_message_parses() {
+        let body = json!({
+            "id": "m1", "threadId": "t1", "snippet": "Sounds good",
+            "internalDate": "1765530000000",
+            "payload": {
+                "mimeType": "multipart/alternative",
+                "headers": [
+                    {"name": "From", "value": "Anita Rao <anita@brightleaf.example>"},
+                    {"name": "To", "value": "asha@xperie.nz"},
+                    {"name": "Subject", "value": "Re: Hello"},
+                    {"name": "Message-ID", "value": "<x1@mail>"}
+                ],
+                "parts": [
+                    {"mimeType": "text/plain", "body": {"data": URL_SAFE_NO_PAD.encode("Sounds good.")}},
+                    {"mimeType": "text/html", "body": {"data": URL_SAFE_NO_PAD.encode("<p>Sounds good.</p>")}},
+                    {"mimeType": "application/pdf", "filename": "a.pdf", "body": {"attachmentId": "A1"}}
+                ]
+            }
+        });
+        let m = parse_message(body.to_string().as_bytes()).unwrap();
+        assert_eq!(m.from_addr, "anita@brightleaf.example");
+        assert_eq!(m.from_name.as_deref(), Some("Anita Rao"));
+        assert_eq!(m.to, vec!["asha@xperie.nz"]);
+        assert_eq!(m.body_text, "Sounds good.");
+        assert!(m.has_attachments);
+        assert_eq!(m.rfc_message_id.as_deref(), Some("<x1@mail>"));
+        assert_eq!(m.at.timestamp_millis(), 1_765_530_000_000);
+    }
+
+    #[tokio::test]
+    async fn the_fake_reports_changes_and_expires_history() {
+        let f = FakeMailbox::new();
+        let token = "fake-access.asha@xperie.nz.1";
+        let start = f.profile(token).await.unwrap().history_id;
+        f.deliver(
+            "asha@xperie.nz",
+            InMail {
+                from_addr: "anita@brightleaf.example".into(),
+                ..InMail::default()
+            },
+        );
+        let c = f.changes_since(token, &start).await.unwrap();
+        assert_eq!(c.message_ids.len(), 1);
+        f.expire_history("asha@xperie.nz");
+        assert_eq!(
+            f.changes_since(token, &c.history_id).await,
+            Err(MailError::HistoryExpired)
+        );
+        let found = f
+            .search(token, "newer_than:14d (from:anita@brightleaf.example)", 50)
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        f.revoke_access("asha@xperie.nz");
+        assert_eq!(f.profile(token).await, Err(MailError::Unauthorized));
+    }
+}

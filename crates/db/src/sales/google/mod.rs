@@ -1,1 +1,5 @@
-//! Lane-owned sales database code (see the sales CRM build overview). Empty in Wave 0.
+//! Lane E (Google): connections, email threads and templates, meetings.
+
+pub mod connections;
+pub mod templates;
+pub mod threads;
