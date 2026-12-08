@@ -144,6 +144,88 @@ pub fn parse(body: &[u8]) -> Result<Vec<MetaEvent>, WebhookError> {
     Ok(out)
 }
 
+/// What a reply carries beyond its text, for the sales side (lane D): its kind, the media a
+/// picture or document came with, and when the person sent it. [`parse`] is unchanged: it gives
+/// the studio the line it has always had.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboundDetail {
+    pub message_id: String,
+    /// Meta's message type: `text`, `button`, `image`, `document`, `audio`, `video`, `sticker`, ...
+    pub kind: String,
+    /// The caption of a picture, video or document.
+    pub caption: Option<String>,
+    pub media_id: Option<String>,
+    pub mime_type: Option<String>,
+    pub file_name: Option<String>,
+    /// Unix seconds, as Meta sends them.
+    pub timestamp: Option<i64>,
+}
+
+/// The details of every incoming message in a webhook body, in order. A body that is not JSON
+/// gives none ([`parse`] reports that error).
+pub fn parse_details(body: &[u8]) -> Vec<InboundDetail> {
+    let Ok(v) = serde_json::from_slice::<Value>(body) else {
+        return vec![];
+    };
+    let clean = |t: &str| -> String {
+        t.chars()
+            .filter(|c| *c >= ' ' || matches!(*c, '\t' | '\n' | '\r'))
+            .collect()
+    };
+    let mut out = vec![];
+    for entry in v
+        .get("entry")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        for change in entry
+            .get("changes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let messages = change
+                .get("value")
+                .and_then(|v| v.get("messages"))
+                .and_then(Value::as_array);
+            for m in messages.into_iter().flatten() {
+                let Some(id) = m.get("id").and_then(Value::as_str) else {
+                    continue;
+                };
+                let kind = m.get("type").and_then(Value::as_str).unwrap_or("text");
+                let media = m.get(kind).filter(|_| {
+                    matches!(kind, "image" | "document" | "audio" | "video" | "sticker")
+                });
+                out.push(InboundDetail {
+                    message_id: id.to_string(),
+                    kind: kind.to_string(),
+                    caption: media
+                        .and_then(|x| x.get("caption"))
+                        .and_then(Value::as_str)
+                        .map(clean),
+                    media_id: media
+                        .and_then(|x| x.get("id"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    mime_type: media
+                        .and_then(|x| x.get("mime_type"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    file_name: media
+                        .and_then(|x| x.get("filename"))
+                        .and_then(Value::as_str)
+                        .map(clean),
+                    timestamp: m
+                        .get("timestamp")
+                        .and_then(|t| t.as_str().and_then(|s| s.parse().ok()).or(t.as_i64())),
+                });
+            }
+        }
+    }
+    out
+}
+
 /// A STOP reply (D6, NOTIFY-6): the text, ignoring case and punctuation and extra spaces, is
 /// one of "stop", "stop all", "unsubscribe", "cancel", "end", "quit", "opt out" or "optout", or
 /// plainly asks for no more messages ("stop messaging me"), with or without polite words around
@@ -194,6 +276,24 @@ pub fn is_stop(text: &str) -> bool {
 /// The most of a reply the studio is shown.
 pub const MAX_REPLY_CHARS: usize = 1000;
 
+/// Apply a delivery status of a portal send. Answers whether the status belonged to one of the
+/// notifier's sends (the sales side asks, to tell its own messages apart).
+pub async fn apply_status(
+    conn: &mut PgConnection,
+    message_id: &str,
+    status: &str,
+    error_code: Option<i64>,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>("select app.notify_apply_provider_event('meta', $1, $2, $3, $4)")
+        .bind(message_id)
+        .bind(status)
+        .bind(error_code.map(|c| c.to_string()))
+        .bind(now)
+        .fetch_one(conn)
+        .await
+}
+
 /// Apply an event on an `xp_app` connection (the definer functions of 0028):
 /// - status `sent`/`delivered`/`read` update the send; `failed` ends it as failed (the
 ///   notifier then creates the email fallback, [`super::fallback_failed_whatsapp`]); error
@@ -215,16 +315,7 @@ pub async fn apply_meta(
             if !matches!(status.as_str(), "sent" | "delivered" | "read" | "failed") {
                 return Ok(());
             }
-            let code = error_code.map(|c| c.to_string());
-            sqlx::query_scalar::<_, bool>(
-                "select app.notify_apply_provider_event('meta', $1, $2, $3, $4)",
-            )
-            .bind(message_id)
-            .bind(status)
-            .bind(code)
-            .bind(now)
-            .fetch_one(conn)
-            .await?;
+            apply_status(conn, message_id, status, *error_code, now).await?;
         }
         MetaEvent::Inbound {
             message_id,
@@ -251,4 +342,50 @@ pub async fn apply_meta(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn details_read_media_and_time() {
+        let body = json!({"entry": [{"changes": [{"value": {"messages": [
+            {"from": "919800000010", "id": "wamid.P", "type": "image", "timestamp": "1700000000",
+             "image": {"id": "MEDIA1", "mime_type": "image/jpeg", "caption": "the set"}},
+            {"from": "919800000010", "id": "wamid.D", "type": "document",
+             "document": {"id": "MEDIA2", "mime_type": "application/pdf", "filename": "brief.pdf"}},
+            {"from": "919800000010", "id": "wamid.T", "type": "text", "text": {"body": "hi"}}
+        ]}}]}]})
+        .to_string();
+        let d = parse_details(body.as_bytes());
+        assert_eq!(d.len(), 3);
+        assert_eq!(d[0].media_id.as_deref(), Some("MEDIA1"));
+        assert_eq!(d[0].caption.as_deref(), Some("the set"));
+        assert_eq!(d[0].timestamp, Some(1_700_000_000));
+        assert_eq!(d[1].file_name.as_deref(), Some("brief.pdf"));
+        assert_eq!(d[2].kind, "text");
+        assert!(d[2].media_id.is_none());
+        assert!(parse_details(b"not json").is_empty());
+    }
+
+    #[test]
+    fn stop_words_opt_out_and_ordinary_replies_do_not() {
+        for yes in [
+            "STOP",
+            "stop.",
+            "Please stop",
+            "unsubscribe",
+            "Stop messaging me",
+        ] {
+            assert!(is_stop(yes), "{yes}");
+        }
+        for no in [
+            "please stop calling me about the brochure",
+            "hello",
+            "Stop by tomorrow?",
+        ] {
+            assert!(!is_stop(no), "{no}");
+        }
+    }
 }

@@ -1,2 +1,859 @@
-//! Sales CRM API tests, owned by lane D. Laid empty by the foundation (declared in
-//! `sales/mod.rs` so no lane edits that file).
+//! Sales CRM lane D: WhatsApp threads (sending) and what arrives on the shared number.
+
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use chrono::{DateTime, Duration, Utc};
+use db::sales::testing::{self as fx, SalesWorld};
+use domain::ids::UserId;
+use domain::sales::ids::SalesPersonId;
+use hmac::{Hmac, Mac};
+use providers::whatsapp::FakeRefusal;
+use serde_json::{Value, json};
+use sha2::Sha256;
+use sqlx::PgPool;
+
+use crate::common::*;
+
+const SECRET: &str = "meta-app-secret";
+const ANITA_PHONE: &str = "+919876501234";
+
+/// A world with Anita Rao (main number [`ANITA_PHONE`]) at Brightleaf, owned by rep A.
+struct W {
+    h: Harness,
+    w: SalesWorld,
+    anita: SalesPersonId,
+}
+
+async fn world(pool: PgPool) -> W {
+    let h = harness_with(pool, |c| c.whatsapp_app_secret = SECRET.into()).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf")
+        .await
+        .unwrap();
+    let anita = fx::person(&mut c, co, "Anita Rao", "UNKNOWN", Some(ANITA_PHONE))
+        .await
+        .unwrap();
+    drop(c);
+    W { h, w, anita }
+}
+
+fn now(h: &Harness) -> DateTime<Utc> {
+    h.clock.now()
+}
+
+/// An incoming message from `person`, stored directly (what the webhook would have stored).
+async fn inbound_at(h: &Harness, person: SalesPersonId, at: DateTime<Utc>, body: &str) {
+    sqlx::query(
+        "insert into app.sales_wa_messages (studio_id, person_id, direction, body, status, at, wa_message_id) \
+         select studio_id, id, 'in', $2, 'delivered', $3, 'wamid.seed.' || gen_random_uuid() \
+         from app.sales_people where id = $1",
+    )
+    .bind(person.as_uuid())
+    .bind(body)
+    .bind(at)
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+}
+
+async fn send(
+    h: &Harness,
+    session: &str,
+    person: SalesPersonId,
+    body: Value,
+    key: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/api/sales/whatsapp/{person}/send"))
+        .header(header::COOKIE, format!("xp_session={session}"))
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(k) = key {
+        req = req.header("idempotency-key", k);
+    }
+    let res = h
+        .send(req.body(Body::from(body.to_string())).unwrap())
+        .await;
+    (res.status(), body_json(res).await)
+}
+
+async fn thread(h: &Harness, session: &str, person: SalesPersonId) -> (StatusCode, Value) {
+    let res = h
+        .call(
+            Method::GET,
+            &format!("/api/sales/whatsapp/{person}"),
+            Some(session),
+            None,
+        )
+        .await;
+    (res.status(), body_json(res).await)
+}
+
+async fn count(h: &Harness, sql: &str) -> i64 {
+    sqlx::query_scalar(sql)
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+}
+
+fn signature(body: &[u8]) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
+    mac.update(body);
+    let hex: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("sha256={hex}")
+}
+
+async fn webhook(h: &Harness, body: &Value) -> StatusCode {
+    let bytes = body.to_string().into_bytes();
+    let req = Request::post("/api/hooks/whatsapp")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-hub-signature-256", signature(&bytes))
+        .body(Body::from(bytes))
+        .unwrap();
+    h.send(req).await.status()
+}
+
+/// A webhook body with these messages: (from digits, id, extra message fields).
+fn messages(items: &[(&str, &str, Value)]) -> Value {
+    let list: Vec<Value> = items
+        .iter()
+        .map(|(from, id, extra)| {
+            let mut m = json!({ "from": from, "id": id, "timestamp": "1764579600" });
+            for (k, v) in extra.as_object().unwrap() {
+                m[k] = v.clone();
+            }
+            m
+        })
+        .collect();
+    json!({"object": "whatsapp_business_account", "entry": [{"changes": [{"field": "messages",
+        "value": {"messages": list}}]}]})
+}
+
+fn text_msg(from: &str, id: &str, text: &str) -> Value {
+    messages(&[(from, id, json!({"type": "text", "text": {"body": text}}))])
+}
+
+fn statuses(items: &[(&str, &str)]) -> Value {
+    let list: Vec<Value> = items
+        .iter()
+        .map(|(id, st)| json!({"id": id, "status": st}))
+        .collect();
+    json!({"object": "whatsapp_business_account", "entry": [{"changes": [{"field": "messages",
+        "value": {"statuses": list}}]}]})
+}
+
+async fn thread_messages(h: &Harness, who: UserId, person: SalesPersonId) -> Vec<Value> {
+    let s = h.session_for(who).await;
+    let (st, t) = thread(h, &s, person).await;
+    assert_eq!(st, StatusCode::OK, "{t}");
+    t["messages"].as_array().unwrap().clone()
+}
+
+// ---------------------------------------------------------------------------------------------
+// D1: sending and the thread
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn free_text_inside_the_window_is_sent_and_stored(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    inbound_at(
+        &h,
+        anita,
+        now(&h) - Duration::hours(3),
+        "Hello, tell me more",
+    )
+    .await;
+    let s = h.session_for(w.rep_a).await;
+
+    let (st, t) = thread(&h, &s, anita).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(t["window"]["state"], "open");
+    assert_eq!(t["window"]["minutes_left"], 21 * 60);
+    assert_eq!(t["can_send"], true);
+    let names: Vec<&str> = t["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["intro", "cgi_call_followup"]);
+
+    let (st, out) = send(&h, &s, anita, json!({"text": "Sure, happy to talk."}), None).await;
+    assert_eq!(st, StatusCode::CREATED, "{out}");
+    assert_eq!(out["message"]["status"], "sent");
+    assert_eq!(out["message"]["direction"], "out");
+    assert_eq!(
+        h.wa.texts(),
+        [(ANITA_PHONE.to_string(), "Sure, happy to talk.".to_string())]
+    );
+    let msgs = thread_messages(&h, w.rep_a, anita).await;
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[0]["body"], "Sure, happy to talk.");
+    assert_eq!(msgs[1]["body"], "Hello, tell me more");
+    // The first message of the day is on the timeline; a second one the same day is not.
+    let entries = "select count(*) from app.sales_timeline where kind = 'whatsapp'";
+    assert_eq!(count(&h, entries).await, 1);
+    let (st, _) = send(&h, &s, anita, json!({"text": "One more thing."}), None).await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(count(&h, entries).await, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn outside_the_window_text_is_refused_and_a_template_goes(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    inbound_at(&h, anita, now(&h) - Duration::hours(25), "old message").await;
+    let s = h.session_for(w.rep_a).await;
+    let (_, t) = thread(&h, &s, anita).await;
+    assert_eq!(t["window"]["state"], "template_required");
+
+    let (st, out) = send(&h, &s, anita, json!({"text": "Hi again"}), None).await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(out["code"], "template_required");
+    assert!(h.wa.texts().is_empty());
+
+    let (st, out) = send(&h, &s, anita, json!({"template": "intro"}), None).await;
+    assert_eq!(st, StatusCode::CREATED, "{out}");
+    assert_eq!(out["message"]["template"], "intro");
+    let sent = h.wa.named_templates();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, ANITA_PHONE);
+    assert_eq!(sent[0].1, "intro");
+    let values: Vec<&str> = sent[0].3.iter().map(|p| p.value.as_str()).collect();
+    assert_eq!(values, ["Anita", "Brightleaf", "Ravi Rep"]);
+    assert!(sent[0].3.iter().all(|p| p.name.is_none()));
+
+    // The template made with named parameters carries their names.
+    let (st, _) = send(
+        &h,
+        &s,
+        anita,
+        json!({"template": "cgi_call_followup"}),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let sent = h.wa.named_templates();
+    let names: Vec<_> = sent[1].3.iter().map(|p| p.name.clone().unwrap()).collect();
+    assert_eq!(names, ["customer_name", "sender_name"]);
+
+    // A template that does not exist, and both text and template, are refused.
+    let (st, _) = send(&h, &s, anita, json!({"template": "nope"}), None).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    let (st, _) = send(
+        &h,
+        &s,
+        anita,
+        json!({"text": "a", "template": "intro"}),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = send(&h, &s, anita, json!({}), None).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_opted_out_person_cannot_be_sent_to(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    inbound_at(&h, anita, now(&h) - Duration::hours(1), "hi").await;
+    let s = h.session_for(w.rep_a).await;
+    for (sql, code) in [
+        (
+            "update app.sales_people set whatsapp_opt_out = true",
+            "opted_out",
+        ),
+        (
+            "update app.sales_people set whatsapp_opt_out = false, do_not_contact = true",
+            "do_not_contact",
+        ),
+        (
+            "update app.sales_people set do_not_contact = false; delete from app.sales_phones",
+            "no_main_number",
+        ),
+    ] {
+        sqlx::raw_sql(sql).execute(&h.db.admin).await.unwrap();
+        let (st, t) = thread(&h, &s, anita).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(t["can_send"], false, "{code}");
+        assert_eq!(t["send_block"], code);
+        for body in [json!({"text": "hello"}), json!({"template": "intro"})] {
+            let (st, out) = send(&h, &s, anita, body, None).await;
+            assert_eq!(st, StatusCode::CONFLICT, "{code}");
+            assert_eq!(out["code"], code);
+        }
+    }
+    assert!(h.wa.texts().is_empty() && h.wa.named_templates().is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_same_idempotency_key_sends_once(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    inbound_at(&h, anita, now(&h) - Duration::hours(1), "hi").await;
+    let s = h.session_for(w.rep_a).await;
+    let (st1, a) = send(&h, &s, anita, json!({"text": "Once"}), Some("key-1")).await;
+    let (st2, b) = send(&h, &s, anita, json!({"text": "Once"}), Some("key-1")).await;
+    assert_eq!((st1, st2), (StatusCode::CREATED, StatusCode::CREATED));
+    assert_eq!(a["message"]["id"], b["message"]["id"]);
+    assert_eq!(h.wa.texts().len(), 1);
+    assert_eq!(
+        count(
+            &h,
+            "select count(*) from app.sales_wa_messages where direction = 'out'"
+        )
+        .await,
+        1
+    );
+    // A new key is a new message.
+    let (st, _) = send(&h, &s, anita, json!({"text": "Twice"}), Some("key-2")).await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(h.wa.texts().len(), 2);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_provider_refusal_is_shown_and_stored_as_failed(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    inbound_at(&h, anita, now(&h) - Duration::hours(1), "hi").await;
+    let s = h.session_for(w.rep_a).await;
+    h.wa.refuse_next(FakeRefusal::Rejected(
+        "whatsapp http 400, meta error 131056/0".into(),
+    ));
+    let (st, out) = send(&h, &s, anita, json!({"text": "Hello"}), None).await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY);
+    assert_eq!(out["code"], "provider_refused");
+    assert!(
+        out["message"].as_str().unwrap().contains("limiting"),
+        "{out}"
+    );
+    let msgs = thread_messages(&h, w.rep_a, anita).await;
+    assert_eq!(msgs[0]["status"], "failed");
+    assert_eq!(msgs[0]["error"], out["message"]);
+    // Unreachable Meta is plain words too, and the thread does not claim it was sent.
+    h.wa.refuse_next(FakeRefusal::Unavailable("timeout".into()));
+    let (st, out) = send(&h, &s, anita, json!({"text": "Hello again"}), None).await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY);
+    assert!(out["message"].as_str().unwrap().contains("could not reach"));
+    // A failed send leaves no timeline entry.
+    assert_eq!(
+        count(
+            &h,
+            "select count(*) from app.sales_timeline where kind = 'whatsapp'"
+        )
+        .await,
+        0
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn sales_sends_do_not_touch_the_notifier_counters(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    inbound_at(&h, anita, now(&h) - Duration::hours(1), "hi").await;
+    let s = h.session_for(w.rep_a).await;
+    let tables = [
+        "app.notify_sends",
+        "app.notify_outbox",
+        "app.notify_provider_events",
+    ];
+    let mut before = vec![];
+    for t in tables {
+        before.push(count(&h, &format!("select count(*) from {t}")).await);
+    }
+    for i in 0..30 {
+        let (st, _) = send(&h, &s, anita, json!({"text": format!("message {i}")}), None).await;
+        assert_eq!(st, StatusCode::CREATED);
+    }
+    let (st, _) = send(&h, &s, anita, json!({"template": "intro"}), None).await;
+    assert_eq!(st, StatusCode::CREATED);
+    for (t, was) in tables.iter().zip(before) {
+        assert_eq!(
+            count(&h, &format!("select count(*) from {t}")).await,
+            was,
+            "{t}"
+        );
+    }
+    // The portal's own record of template sends is untouched: sales has its own lists.
+    assert!(h.wa.sent().is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn another_reps_thread_is_404(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    inbound_at(&h, anita, now(&h) - Duration::hours(1), "hi").await;
+    for who in [w.rep_b, w.artist] {
+        let s = h.session_for(who).await;
+        let (st, _) = thread(&h, &s, anita).await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "{who}");
+        let (st, _) = send(&h, &s, anita, json!({"text": "hello"}), None).await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "{who}");
+    }
+    assert!(h.wa.texts().is_empty());
+    // The sales lead sees every thread.
+    let lead = h.session_for(w.lead).await;
+    assert_eq!(thread(&h, &lead, anita).await.0, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn sending_clears_the_inbox_only_up_to_what_the_rep_saw(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    let t_first = now(&h) - Duration::minutes(30);
+    let t_second = now(&h) - Duration::minutes(5);
+    sqlx::query(
+        "update app.sales_people set needs_whatsapp_at = $2, needs_whatsapp_last_at = $3, needs_preview = 'hi' where id = $1",
+    )
+    .bind(anita.as_uuid())
+    .bind(t_first)
+    .bind(t_second)
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    inbound_at(&h, anita, t_second, "second").await;
+    let s = h.session_for(w.rep_a).await;
+    let flag = async || -> Option<DateTime<Utc>> {
+        sqlx::query_scalar("select needs_whatsapp_at from app.sales_people where id = $1")
+            .bind(anita.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap()
+    };
+    // The rep had seen only the first message: the newer one keeps the row.
+    let (st, _) = send(
+        &h,
+        &s,
+        anita,
+        json!({"text": "reply", "seen_at": t_first.to_rfc3339()}),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert!(flag().await.is_some(), "a newer message keeps the row");
+    // Replying having seen everything clears it.
+    let (st, _) = send(&h, &s, anita, json!({"text": "reply 2"}), None).await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert!(flag().await.is_none());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn templates_are_listed_and_only_settings_holders_change_them(pool: PgPool) {
+    let W { h, w, .. } = world(pool).await;
+    let rep = h.session_for(w.rep_a).await;
+    let lead = h.session_for(w.lead).await;
+    let res = h
+        .call(
+            Method::GET,
+            "/api/sales/whatsapp/templates",
+            Some(&rep),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let t = body_json(res).await;
+    assert_eq!(t["templates"].as_array().unwrap().len(), 2);
+    assert!(t["number_health"]["rating"].is_null());
+
+    let put = async |s: &str, body: Value| {
+        h.call(
+            Method::PUT,
+            "/api/sales/whatsapp/templates",
+            Some(s),
+            Some(body),
+        )
+        .await
+    };
+    let list = json!({"templates": [
+        {"name": "intro", "language": "en", "label": "Intro", "preview": "Hi {first_name}", "params": ["first_name"]},
+        {"name": "brochure_2", "language": "en", "label": "Brochure", "params": ["first_name", "rep_name"],
+         "param_names": ["customer", "rep"], "active": false}
+    ]});
+    assert_eq!(
+        put(&rep, list.clone()).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let res = put(&lead, list).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let t = body_json(res).await;
+    let names: Vec<&str> = t["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["intro", "brochure_2"],
+        "cgi_call_followup was removed"
+    );
+    // A rep sees only the ones switched on.
+    let res = h
+        .call(
+            Method::GET,
+            "/api/sales/whatsapp/templates",
+            Some(&rep),
+            None,
+        )
+        .await;
+    let t = body_json(res).await;
+    assert_eq!(t["templates"].as_array().unwrap().len(), 1);
+    // Bad input is refused and changes nothing.
+    for bad in [
+        json!({"templates": [{"name": "Bad Name", "language": "en", "label": "x"}]}),
+        json!({"templates": [{"name": "ok", "language": "en", "label": "x", "params": ["nickname"]}]}),
+        json!({"templates": [
+            {"name": "a", "language": "en", "label": "x"}, {"name": "a", "language": "en", "label": "y"}]}),
+    ] {
+        let st = put(&lead, bad).await.status();
+        assert!(st.is_client_error(), "{st}");
+    }
+    assert_eq!(
+        count(&h, "select count(*) from app.sales_wa_templates").await,
+        2
+    );
+    // The change is in the audit trail.
+    assert_eq!(
+        count(
+            &h,
+            "select count(*) from app.audit_events where action = 'sales.settings_changed'"
+        )
+        .await,
+        1
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// D2: incoming messages on the shared number
+// ---------------------------------------------------------------------------------------------
+
+const STUDIO_HEARD: &str = "select count(*) from app.notify_outbox where source = 'inbound'";
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reply_from_a_sales_person_lands_in_the_thread_and_raises_the_inbox(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    assert_eq!(
+        webhook(
+            &h,
+            &text_msg("919876501234", "wamid.A1", "Interested, call me")
+        )
+        .await,
+        StatusCode::OK
+    );
+    let msgs = thread_messages(&h, w.rep_a, anita).await;
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0]["direction"], "in");
+    assert_eq!(msgs[0]["body"], "Interested, call me");
+    let (waiting, preview): (Option<DateTime<Utc>>, Option<String>) = sqlx::query_as(
+        "select needs_whatsapp_at, needs_preview from app.sales_people where id = $1",
+    )
+    .bind(anita.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert!(waiting.is_some());
+    assert_eq!(preview.as_deref(), Some("Interested, call me"));
+    // Only a sales person's number: the studio is told nothing.
+    assert_eq!(count(&h, STUDIO_HEARD).await, 0);
+    // The window is open, so free text can be sent.
+    let s = h.session_for(w.rep_a).await;
+    let (st, _) = send(&h, &s, anita, json!({"text": "Calling now"}), None).await;
+    assert_eq!(st, StatusCode::CREATED);
+    // The rep and the lead are told live.
+    let live = count(
+        &h,
+        "select count(*) from app.live_events where topic in ('sales_inbox', 'sales_person')",
+    )
+    .await;
+    assert!(live >= 2);
+}
+
+async fn client_with_phone(h: &Harness, phone: &str) -> UserId {
+    let company = h.studio.client_company("Kestrel").await.unwrap();
+    let u = h
+        .studio
+        .client(company, "Riya Rao", "riya@kestrel.com")
+        .await
+        .unwrap();
+    sqlx::query("update app.users set phone = $2 where id = $1")
+        .bind(u.as_uuid())
+        .bind(phone)
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    u
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reply_from_a_portal_user_is_forwarded_as_before_and_makes_no_sales_message(
+    pool: PgPool,
+) {
+    let W { h, .. } = world(pool).await;
+    client_with_phone(&h, "+919800000010").await;
+    assert_eq!(
+        webhook(
+            &h,
+            &text_msg("919800000010", "wamid.P1", "When is my film ready?")
+        )
+        .await,
+        StatusCode::OK
+    );
+    assert_eq!(count(&h, STUDIO_HEARD).await, 1);
+    assert_eq!(
+        count(&h, "select count(*) from app.sales_wa_messages").await,
+        0
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_number_that_is_both_does_both_once(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    // Anita is also a portal client: same number.
+    client_with_phone(&h, ANITA_PHONE).await;
+    let body = text_msg("919876501234", "wamid.B1", "Both of us");
+    assert_eq!(webhook(&h, &body).await, StatusCode::OK);
+    // Meta delivers it again.
+    assert_eq!(webhook(&h, &body).await, StatusCode::OK);
+    assert_eq!(thread_messages(&h, w.rep_a, anita).await.len(), 1);
+    assert_eq!(count(&h, STUDIO_HEARD).await, 1, "the studio hears once");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unknown_number_is_forwarded_and_creates_nothing(pool: PgPool) {
+    let W { h, .. } = world(pool).await;
+    let people = count(&h, "select count(*) from app.sales_people").await;
+    assert_eq!(
+        webhook(&h, &text_msg("919811112222", "wamid.U1", "Who is this?")).await,
+        StatusCode::OK
+    );
+    assert_eq!(count(&h, STUDIO_HEARD).await, 1);
+    assert_eq!(
+        count(&h, "select count(*) from app.sales_wa_messages").await,
+        0
+    );
+    assert_eq!(
+        count(&h, "select count(*) from app.sales_people").await,
+        people
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn stop_opts_out_the_sales_person_and_does_not_raise_the_inbox(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    assert_eq!(
+        webhook(&h, &text_msg("919876501234", "wamid.S1", "STOP")).await,
+        StatusCode::OK
+    );
+    let (opt_out, waiting): (bool, Option<DateTime<Utc>>) = sqlx::query_as(
+        "select whatsapp_opt_out, needs_whatsapp_at from app.sales_people where id = $1",
+    )
+    .bind(anita.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert!(opt_out);
+    assert!(waiting.is_none(), "a STOP is not a reply to answer");
+    // The thread shows it, the studio is not told, and the rep cannot send any more.
+    assert_eq!(thread_messages(&h, w.rep_a, anita).await.len(), 1);
+    assert_eq!(count(&h, STUDIO_HEARD).await, 0);
+    let s = h.session_for(w.rep_a).await;
+    let (st, out) = send(&h, &s, anita, json!({"template": "intro"}), None).await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(out["code"], "opted_out");
+    assert_eq!(
+        count(
+            &h,
+            "select count(*) from app.sales_timeline where kind = 'whatsapp'"
+        )
+        .await,
+        1
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_duplicate_delivery_stores_one_message(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    let body = text_msg("919876501234", "wamid.D1", "Only once");
+    for _ in 0..3 {
+        assert_eq!(webhook(&h, &body).await, StatusCode::OK);
+    }
+    assert_eq!(thread_messages(&h, w.rep_a, anita).await.len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn fifty_messages_in_an_hour_are_all_in_the_thread(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    client_with_phone(&h, ANITA_PHONE).await;
+    for i in 0..50 {
+        let id = format!("wamid.F{i}");
+        assert_eq!(
+            webhook(&h, &text_msg("919876501234", &id, &format!("message {i}"))).await,
+            StatusCode::OK
+        );
+    }
+    let s = h.session_for(w.rep_a).await;
+    let res = h
+        .call(
+            Method::GET,
+            &format!("/api/sales/whatsapp/{anita}?limit=200"),
+            Some(&s),
+            None,
+        )
+        .await;
+    let t = body_json(res).await;
+    assert_eq!(t["messages"].as_array().unwrap().len(), 50);
+    // The portal's drop of more than 20 an hour still applies to forwarding to the studio.
+    assert_eq!(count(&h, STUDIO_HEARD).await, 20);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn delivered_and_read_statuses_update_the_out_message(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    inbound_at(&h, anita, now(&h) - Duration::hours(1), "hi").await;
+    let s = h.session_for(w.rep_a).await;
+    let (_, out) = send(&h, &s, anita, json!({"text": "Hello"}), None).await;
+    let id: uuid::Uuid = out["message"]["id"].as_str().unwrap().parse().unwrap();
+    let wa: String =
+        sqlx::query_scalar("select wa_message_id from app.sales_wa_messages where id = $1")
+            .bind(id)
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    let status = async || -> String {
+        sqlx::query_scalar("select status from app.sales_wa_messages where id = $1")
+            .bind(id)
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap()
+    };
+    assert_eq!(status().await, "sent");
+    assert_eq!(
+        webhook(&h, &statuses(&[(&wa, "delivered")])).await,
+        StatusCode::OK
+    );
+    assert_eq!(status().await, "delivered");
+    assert_eq!(
+        webhook(&h, &statuses(&[(&wa, "read")])).await,
+        StatusCode::OK
+    );
+    assert_eq!(status().await, "read");
+    // A late "delivered" does not move it back.
+    assert_eq!(
+        webhook(&h, &statuses(&[(&wa, "delivered")])).await,
+        StatusCode::OK
+    );
+    assert_eq!(status().await, "read");
+    // Nothing of this reached the studio's tables.
+    assert_eq!(
+        count(&h, "select count(*) from app.notify_provider_events").await,
+        0
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_status_before_the_message_is_saved_is_applied_when_it_is(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    inbound_at(&h, anita, now(&h) - Duration::hours(1), "hi").await;
+    // Meta is quicker than we are: the next send will be "fake-wa-1".
+    assert_eq!(
+        webhook(&h, &statuses(&[("fake-wa-1", "delivered")])).await,
+        StatusCode::OK
+    );
+    let s = h.session_for(w.rep_a).await;
+    let (st, out) = send(&h, &s, anita, json!({"text": "Hello"}), None).await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(out["message"]["status"], "delivered");
+    assert_eq!(
+        count(&h, "select count(*) from app.sales_wa_pending_status").await,
+        0
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_failed_status_shows_the_rep_plain_words(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    inbound_at(&h, anita, now(&h) - Duration::hours(1), "hi").await;
+    let s = h.session_for(w.rep_a).await;
+    let (_, out) = send(&h, &s, anita, json!({"text": "Hello"}), None).await;
+    let body = json!({"entry": [{"changes": [{"value": {"statuses": [
+        {"id": "fake-wa-1", "status": "failed", "errors": [{"code": 131026}]}]}}]}]});
+    assert_eq!(webhook(&h, &body).await, StatusCode::OK);
+    let msgs = thread_messages(&h, w.rep_a, anita).await;
+    let m = msgs
+        .iter()
+        .find(|m| m["id"] == out["message"]["id"])
+        .unwrap();
+    assert_eq!(m["status"], "failed");
+    assert!(m["error"].as_str().unwrap().contains("not on WhatsApp"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_picture_becomes_an_attachment(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    h.wa.add_media("MEDIA1", b"\xff\xd8\xff-jpeg-bytes", "image/jpeg");
+    let body = messages(&[(
+        "919876501234",
+        "wamid.M1",
+        json!({"type": "image", "image": {"id": "MEDIA1", "mime_type": "image/jpeg", "caption": "our set"}}),
+    )]);
+    assert_eq!(webhook(&h, &body).await, StatusCode::OK);
+    let msgs = thread_messages(&h, w.rep_a, anita).await;
+    assert_eq!(msgs[0]["body"], "our set");
+    assert!(msgs[0]["media"].is_null(), "not downloaded yet");
+    // The job downloads it.
+    let handlers = api::sales_jobs::handlers();
+    let ran = api::sales_jobs::run_once(&h.state, &handlers, 2).await;
+    assert_eq!(ran, 1);
+    let msgs = thread_messages(&h, w.rep_a, anita).await;
+    let media = &msgs[0]["media"];
+    assert_eq!(media["content_type"], "image/jpeg");
+    let (key, kind): (String, String) =
+        sqlx::query_as("select object_key, kind from app.sales_attachments where person_id = $1")
+            .bind(anita.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(kind, "whatsapp_media");
+    assert_eq!(
+        h.storage().object(&key).unwrap(),
+        b"\xff\xd8\xff-jpeg-bytes"
+    );
+    // The rep can open it (a redirect to a signed link); another rep cannot.
+    let s = h.session_for(w.rep_a).await;
+    let uri = format!(
+        "/api/sales/whatsapp/media/{}",
+        media["id"].as_str().unwrap()
+    );
+    let res = h.call(Method::GET, &uri, Some(&s), None).await;
+    assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
+    let other = h.session_for(w.rep_b).await;
+    let res = h.call(Method::GET, &uri, Some(&other), None).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    // A document with no caption shows a placeholder.
+    let body = messages(&[(
+        "919876501234",
+        "wamid.M2",
+        json!({"type": "document", "document": {"id": "MEDIA2", "mime_type": "application/pdf", "filename": "brief.pdf"}}),
+    )]);
+    assert_eq!(webhook(&h, &body).await, StatusCode::OK);
+    let msgs = thread_messages(&h, w.rep_a, anita).await;
+    assert_eq!(msgs[0]["body"], "(document)");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_number_health_check_writes_the_setting(pool: PgPool) {
+    let W { h, w, .. } = world(pool).await;
+    h.wa.set_rating(Some("YELLOW"));
+    api::sales_jobs::ensure_periodic(&h.state, &api::sales_jobs::periodic(), now(&h))
+        .await
+        .unwrap();
+    let handlers = api::sales_jobs::handlers();
+    api::sales_jobs::run_once(&h.state, &handlers, 2).await;
+    let s = h.session_for(w.rep_a).await;
+    let res = h
+        .call(Method::GET, "/api/sales/whatsapp/templates", Some(&s), None)
+        .await;
+    let t = body_json(res).await;
+    assert_eq!(t["number_health"]["rating"], "YELLOW");
+    assert!(t["number_health"]["checked_at"].is_string());
+}
