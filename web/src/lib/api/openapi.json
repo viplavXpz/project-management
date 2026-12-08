@@ -9636,6 +9636,245 @@
         ]
       }
     },
+    "/api/sales/cover": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "list_covers",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoversResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "create_cover",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCoverBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "422": {
+            "description": "same_rep | dates_invalid"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/cover/{id}": {
+      "delete": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "end_cover",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/parked": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "list_parked",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "path",
+            "description": "From `next_cursor` of the page before.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "1–200, default 50.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParkedPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/parked/bring-back": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "bring_back",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BringBackBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "422": {
+            "description": "too_many"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/parked/close": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "close_parked",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "422": {
+            "description": "not_a_closed_status | too_many"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/people/{id}/wrap-up": {
       "post": {
         "tags": [
@@ -9679,6 +9918,362 @@
           },
           "422": {
             "description": "invalid"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/reps": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "list_reps",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepsResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/reps/team": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "team",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/reps/{id}/day": {
+      "put": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "put_rep_day",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepDayBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepDayBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "422": {
+            "description": "target_out_of_range | working_days_invalid | time_zone_invalid | away_dates_invalid | country_invalid"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/reps/{id}/hand-over": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "hand_over",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandOverBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandOverResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "422": {
+            "description": "no_one_to_take_it | same_rep"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/reps/{id}/role": {
+      "put": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "set_role",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "422": {
+            "description": "unknown_role"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/settings/day": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "get_day_settings",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DaySettings"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "put_day_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DaySettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DaySettings"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "422": {
+            "description": "max_tries_out_of_range | gap_out_of_range | hours_invalid"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/today": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "today",
+        "parameters": [
+          {
+            "name": "rep_id",
+            "in": "path",
+            "description": "Another rep's day (needs `sales.see_all`); the caller's own by default.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TodayResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/today/top-up": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "ask_top_up",
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopUpAsked"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "429": {
+            "description": "rate_limited: asked less than ten minutes ago"
           }
         },
         "security": [
@@ -10994,6 +11589,24 @@
           }
         }
       },
+      "Away": {
+        "type": "object",
+        "description": "Days a rep is away (both ends included).",
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "BackupView": {
         "type": "object",
         "required": [
@@ -11340,6 +11953,30 @@
             "items": {
               "$ref": "#/components/schemas/BriefFileStudio"
             }
+          }
+        }
+      },
+      "BringBackBody": {
+        "type": "object",
+        "description": "Parked leads to bring back, to their owner or to another rep.",
+        "required": [
+          "person_ids"
+        ],
+        "properties": {
+          "person_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Another rep to give them to (with their whole company)."
           }
         }
       },
@@ -12242,6 +12879,26 @@
           "not_changing"
         ]
       },
+      "CloseBody": {
+        "type": "object",
+        "description": "Parked leads to close with a closed-lane status.",
+        "required": [
+          "person_ids",
+          "status"
+        ],
+        "properties": {
+          "person_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
       "CodeRequest": {
         "type": "object",
         "required": [
@@ -13132,6 +13789,18 @@
           }
         }
       },
+      "CountResponse": {
+        "type": "object",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "Counters": {
         "type": "object",
         "description": "The numbers above the projects list.",
@@ -13168,6 +13837,66 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "CoverView": {
+        "type": "object",
+        "description": "A rep covering an away colleague's due people for some dates.",
+        "required": [
+          "id",
+          "covered_rep",
+          "covered_name",
+          "covering_rep",
+          "covering_name",
+          "from_on",
+          "to_on",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "The cover runs today."
+          },
+          "covered_name": {
+            "type": "string"
+          },
+          "covered_rep": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "covering_name": {
+            "type": "string"
+          },
+          "covering_rep": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "from_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "to_on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "CoversResponse": {
+        "type": "object",
+        "required": [
+          "covers"
+        ],
+        "properties": {
+          "covers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoverView"
+            }
           }
         }
       },
@@ -13914,6 +14643,22 @@
           "reason": {
             "type": "string",
             "description": "`non_working_day` or `holiday`."
+          }
+        }
+      },
+      "DaySettings": {
+        "type": "object",
+        "description": "The studio's day settings: the retry rule and working hours (in each person's zone).",
+        "required": [
+          "retry",
+          "hours"
+        ],
+        "properties": {
+          "hours": {
+            "$ref": "#/components/schemas/Hours"
+          },
+          "retry": {
+            "$ref": "#/components/schemas/RetryRule"
           }
         }
       },
@@ -15110,6 +15855,20 @@
         },
         "additionalProperties": false
       },
+      "HandOverResponse": {
+        "type": "object",
+        "required": [
+          "moved"
+        ],
+        "properties": {
+          "moved": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HandedTo"
+            }
+          }
+        }
+      },
       "HandedOver": {
         "type": "object",
         "description": "Passed on by a colleague to who has the comment now. Never in a client's answer.",
@@ -15126,6 +15885,24 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "HandedTo": {
+        "type": "object",
+        "required": [
+          "rep_id",
+          "people"
+        ],
+        "properties": {
+          "people": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "rep_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -15496,6 +16273,22 @@
               "$ref": "#/components/schemas/ProgressStep"
             },
             "description": "Empty when the project is not `detailed`."
+          }
+        }
+      },
+      "Hours": {
+        "type": "object",
+        "description": "Working hours, in each person's own time zone.",
+        "properties": {
+          "end": {
+            "type": "string",
+            "default": "18:00:00",
+            "example": "18:00:00"
+          },
+          "start": {
+            "type": "string",
+            "default": "09:00:00",
+            "example": "09:00:00"
           }
         }
       },
@@ -17118,6 +17911,33 @@
           }
         }
       },
+      "NewCoverBody": {
+        "type": "object",
+        "required": [
+          "covered_rep",
+          "covering_rep",
+          "from_on",
+          "to_on"
+        ],
+        "properties": {
+          "covered_rep": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "covering_rep": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "from_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "to_on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "NewDateSuggestion": {
         "type": "object",
         "description": "The prefilled date change after a client delay: the next agreed date still ahead of the work,\nmoved by as many days as the client was late (and on to a working day).",
@@ -17839,6 +18659,83 @@
           "with_client": {
             "type": "boolean",
             "description": "The client has it now (shared, or released)."
+          }
+        }
+      },
+      "ParkedItem": {
+        "type": "object",
+        "description": "A lead whose tries ran out, waiting for the sales lead.",
+        "required": [
+          "person_id",
+          "name",
+          "status",
+          "tries",
+          "parked_at"
+        ],
+        "properties": {
+          "company_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_try_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "owner_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tries": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "ParkedPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ParkedItem"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -20060,6 +20957,104 @@
         },
         "additionalProperties": false
       },
+      "RepDay": {
+        "type": "object",
+        "description": "Rep setting \"day.rep\": target, working days and time zone. Written by lane B's screens; read\nby lanes B and H.",
+        "properties": {
+          "target": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Different people to call a day.",
+            "default": 50,
+            "minimum": 0
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "IANA zone.",
+            "default": "Asia/Kolkata"
+          },
+          "working_days": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "ISO weekdays, 1 = Monday .. 7 = Sunday.",
+            "default": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          }
+        }
+      },
+      "RepDayBody": {
+        "type": "object",
+        "description": "A rep's day settings, written together.",
+        "required": [
+          "day"
+        ],
+        "properties": {
+          "away": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Away"
+            }
+          },
+          "day": {
+            "$ref": "#/components/schemas/RepDay"
+          },
+          "takes": {
+            "$ref": "#/components/schemas/Takes"
+          }
+        }
+      },
+      "RepView": {
+        "type": "object",
+        "description": "A rep and their day: target, working days, time zone, what leads they take, away dates.",
+        "required": [
+          "user_id",
+          "name",
+          "is_lead",
+          "day",
+          "takes",
+          "away"
+        ],
+        "properties": {
+          "away": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Away"
+            }
+          },
+          "day": {
+            "$ref": "#/components/schemas/RepDay"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_lead": {
+            "type": "boolean",
+            "description": "The sales lead (holds `sales.see_all`)."
+          },
+          "name": {
+            "type": "string"
+          },
+          "takes": {
+            "$ref": "#/components/schemas/Takes"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Reprocess": {
         "type": "object",
         "properties": {
@@ -20081,6 +21076,20 @@
           "job_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "RepsResponse": {
+        "type": "object",
+        "required": [
+          "reps"
+        ],
+        "properties": {
+          "reps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepView"
+            }
           }
         }
       },
@@ -20182,6 +21191,31 @@
             }
           }
         ]
+      },
+      "RetryRule": {
+        "type": "object",
+        "description": "The retry rule (design §9.1): how many tries, how far apart, alternating time of day.",
+        "properties": {
+          "alternate_half_day": {
+            "type": "boolean",
+            "description": "A morning try is followed by an afternoon one, and the other way round.",
+            "default": true
+          },
+          "gap_working_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Working days between two tries.",
+            "default": 2,
+            "minimum": 0
+          },
+          "max_tries": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Tries before the lead is parked.",
+            "default": 4,
+            "minimum": 0
+          }
+        }
       },
       "ReviewEventFacts": {
         "type": "object",
@@ -20343,6 +21377,18 @@
           },
           "round_next": {
             "$ref": "#/components/schemas/RoundNext"
+          }
+        }
+      },
+      "RoleBody": {
+        "type": "object",
+        "description": "The sales role to give (`sales_rep` or `sales_lead`), or null to take it away.",
+        "properties": {
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -22735,6 +23781,37 @@
           }
         }
       },
+      "Takes": {
+        "type": "object",
+        "description": "Which fresh leads a rep takes. Empty = no limit.",
+        "properties": {
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ISO country codes (\"IN\", \"AE\").",
+            "default": []
+          },
+          "list_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Import lists.",
+            "default": []
+          },
+          "segments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Company segments.",
+            "default": []
+          }
+        }
+      },
       "TaskId": {
         "type": "string",
         "format": "uuid"
@@ -22794,6 +23871,50 @@
           },
           "status": {
             "$ref": "#/components/schemas/WorkStatus"
+          }
+        }
+      },
+      "TeamMember": {
+        "type": "object",
+        "description": "An active studio-side person and their sales role.",
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`sales_rep`, `sales_lead`, or null for none."
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "TeamResponse": {
+        "type": "object",
+        "required": [
+          "people"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamMember"
+            }
           }
         }
       },
@@ -22987,6 +24108,137 @@
           "version_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "TodayItem": {
+        "type": "object",
+        "description": "One person on Today.",
+        "required": [
+          "person_id",
+          "name",
+          "status",
+          "reason",
+          "local_time",
+          "inside_hours"
+        ],
+        "properties": {
+          "company_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "A timed call-back's moment (its time on the rep's clock), for the 5-minute reminder."
+          },
+          "inside_hours": {
+            "type": "boolean",
+            "description": "Inside working hours in the person's zone."
+          },
+          "local_time": {
+            "type": "string",
+            "description": "The person's own clock now, \"11:20 am\"."
+          },
+          "main_phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string",
+            "description": "\"2 days late\", \"today\", \"3:30 pm\", \"attempt 3 of 4\", \"new\"; \" · covering for <name>\"\nwhen the person belongs to a colleague the rep covers for."
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "TodayResponse": {
+        "type": "object",
+        "required": [
+          "rep_id",
+          "rep_name",
+          "called_today",
+          "target",
+          "sections"
+        ],
+        "properties": {
+          "called_today": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Different people called today (the rep's day)."
+          },
+          "rep_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rep_name": {
+            "type": "string"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TodaySection"
+            }
+          },
+          "target": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "TodaySection": {
+        "type": "object",
+        "description": "One section of Today: `due`, `timed`, `retry` or `fresh`, at most 100 items and the true\ntotal.",
+        "required": [
+          "key",
+          "label",
+          "total",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TodayItem"
+            }
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TopUpAsked": {
+        "type": "object",
+        "required": [
+          "queued"
+        ],
+        "properties": {
+          "queued": {
+            "type": "boolean",
+            "description": "The top-up is on its way; Today refreshes when it lands."
           }
         }
       },

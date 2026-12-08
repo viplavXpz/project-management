@@ -2729,6 +2729,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_covers"];
+        put?: never;
+        post: operations["create_cover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/cover/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["end_cover"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/parked": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_parked"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/parked/bring-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["bring_back"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/parked/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["close_parked"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/people/{id}/wrap-up": {
         parameters: {
             query?: never;
@@ -2739,6 +2819,134 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["wrap_up"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/reps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_reps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/reps/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["team"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/reps/{id}/day": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_rep_day"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/reps/{id}/hand-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["hand_over"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/reps/{id}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_role"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/settings/day": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_day_settings"];
+        put: operations["put_day_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["today"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/today/top-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ask_top_up"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3144,6 +3352,13 @@ export interface components {
             target_id?: string | null;
             target_type: string;
         };
+        /** @description Days a rep is away (both ends included). */
+        Away: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+        };
         BackupView: {
             /** @description `dump`, `base` or `drill`. */
             kind: string;
@@ -3251,6 +3466,15 @@ export interface components {
         };
         BriefStudio: {
             files: components["schemas"]["BriefFileStudio"][];
+        };
+        /** @description Parked leads to bring back, to their owner or to another rep. */
+        BringBackBody: {
+            person_ids: string[];
+            /**
+             * Format: uuid
+             * @description Another rep to give them to (with their whole company).
+             */
+            to?: string | null;
         };
         BulkLoggedBody: {
             /** @description 1–50 comments, in the order the client wrote them. */
@@ -3523,6 +3747,11 @@ export interface components {
          * @enum {string}
          */
         ClientStatus: "draft" | "with_studio" | "being_changed" | "changed" | "confirmed" | "reopened" | "not_changing";
+        /** @description Parked leads to close with a closed-lane status. */
+        CloseBody: {
+            person_ids: string[];
+            status: string;
+        };
         CodeRequest: {
             channel?: null | components["schemas"]["ChannelIn"];
             /** @description An email address or a phone number, as typed. */
@@ -3811,6 +4040,9 @@ export interface components {
             /** @description `CLIENT_NOTIFICATIONS`: whether "Also send to the client" is offered. */
             note_sending: boolean;
         };
+        CountResponse: {
+            count: number;
+        };
         /** @description The numbers above the projects list. */
         Counters: {
             /** Format: int32 */
@@ -3826,6 +4058,26 @@ export interface components {
             late: number;
             /** Format: int32 */
             waiting_on_client: number;
+        };
+        /** @description A rep covering an away colleague's due people for some dates. */
+        CoverView: {
+            /** @description The cover runs today. */
+            active: boolean;
+            covered_name: string;
+            /** Format: uuid */
+            covered_rep: string;
+            covering_name: string;
+            /** Format: uuid */
+            covering_rep: string;
+            /** Format: date */
+            from_on: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            to_on: string;
+        };
+        CoversResponse: {
+            covers: components["schemas"]["CoverView"][];
         };
         CreateCompany: {
             name: string;
@@ -4084,6 +4336,11 @@ export interface components {
             name: string;
             /** @description `non_working_day` or `holiday`. */
             reason: string;
+        };
+        /** @description The studio's day settings: the retry rule and working hours (in each person's zone). */
+        DaySettings: {
+            hours: components["schemas"]["Hours"];
+            retry: components["schemas"]["RetryRule"];
         };
         DecideBody: {
             approve: boolean;
@@ -4462,11 +4719,20 @@ export interface components {
             /** Format: uuid */
             to: string;
         };
+        HandOverResponse: {
+            moved: components["schemas"]["HandedTo"][];
+        };
         /** @description Passed on by a colleague to who has the comment now. Never in a client's answer. */
         HandedOver: {
             /** @description "Studio" for who may not see names. */
             from_name: string;
             reason?: string | null;
+        };
+        HandedTo: {
+            /** Format: int32 */
+            people: number;
+            /** Format: uuid */
+            rep_id: string;
         };
         /** @enum {string} */
         Health: "on_track" | "at_risk" | "late";
@@ -4584,6 +4850,19 @@ export interface components {
             project_id: string;
             /** @description Empty when the project is not `detailed`. */
             steps: components["schemas"]["ProgressStep"][];
+        };
+        /** @description Working hours, in each person's own time zone. */
+        Hours: {
+            /**
+             * @default 18:00:00
+             * @example 18:00:00
+             */
+            end: string;
+            /**
+             * @default 09:00:00
+             * @example 09:00:00
+             */
+            start: string;
         };
         InformedBody: {
             /** @description The person's answer on the notice: leave WhatsApp on, or turn it off. */
@@ -5133,6 +5412,16 @@ export interface components {
             /** @description Up to 300 characters. */
             note?: string | null;
         };
+        NewCoverBody: {
+            /** Format: uuid */
+            covered_rep: string;
+            /** Format: uuid */
+            covering_rep: string;
+            /** Format: date */
+            from_on: string;
+            /** Format: date */
+            to_on: string;
+        };
         /**
          * @description The prefilled date change after a client delay: the next agreed date still ahead of the work,
          *     moved by as many days as the client was late (and on to a working day).
@@ -5386,6 +5675,27 @@ export interface components {
             number: number;
             /** @description The client has it now (shared, or released). */
             with_client: boolean;
+        };
+        /** @description A lead whose tries ran out, waiting for the sales lead. */
+        ParkedItem: {
+            company_name?: string | null;
+            /** Format: date-time */
+            last_try_at?: string | null;
+            name: string;
+            /** Format: uuid */
+            owner_id?: string | null;
+            owner_name?: string | null;
+            /** Format: date-time */
+            parked_at: string;
+            /** Format: uuid */
+            person_id: string;
+            status: string;
+            /** Format: int32 */
+            tries: number;
+        };
+        ParkedPage: {
+            items: components["schemas"]["ParkedItem"][];
+            next_cursor?: string | null;
         };
         PartsRequest: {
             /** @description Part numbers (1-based), 1 to 50 distinct ones. */
@@ -6094,6 +6404,52 @@ export interface components {
             /** @description Every milestone of the project, in the new order. */
             ids: string[];
         };
+        /**
+         * @description Rep setting "day.rep": target, working days and time zone. Written by lane B's screens; read
+         *     by lanes B and H.
+         */
+        RepDay: {
+            /**
+             * Format: int32
+             * @description Different people to call a day.
+             * @default 50
+             */
+            target: number;
+            /**
+             * @description IANA zone.
+             * @default Asia/Kolkata
+             */
+            time_zone: string;
+            /**
+             * @description ISO weekdays, 1 = Monday .. 7 = Sunday.
+             * @default [
+             *       1,
+             *       2,
+             *       3,
+             *       4,
+             *       5
+             *     ]
+             */
+            working_days: number[];
+        };
+        /** @description A rep's day settings, written together. */
+        RepDayBody: {
+            away?: components["schemas"]["Away"][];
+            day: components["schemas"]["RepDay"];
+            takes?: components["schemas"]["Takes"];
+        };
+        /** @description A rep and their day: target, working days, time zone, what leads they take, away dates. */
+        RepView: {
+            away: components["schemas"]["Away"][];
+            day: components["schemas"]["RepDay"];
+            email?: string | null;
+            /** @description The sales lead (holds `sales.see_all`). */
+            is_lead: boolean;
+            name: string;
+            takes: components["schemas"]["Takes"];
+            /** Format: uuid */
+            user_id: string;
+        };
         Reprocess: {
             /** @description EXR files only: `standard` (sRGB) or `aces_sdr`. */
             exr_view?: string | null;
@@ -6101,6 +6457,9 @@ export interface components {
         ReprocessQueued: {
             /** Format: uuid */
             job_id: string;
+        };
+        RepsResponse: {
+            reps: components["schemas"]["RepView"][];
         };
         /** @description An open request as clients read it. */
         RequestClient: {
@@ -6132,6 +6491,26 @@ export interface components {
             round_number?: number | null;
         };
         RequestsDoc: components["schemas"]["RequestStudio"][] | components["schemas"]["RequestClient"][];
+        /** @description The retry rule (design §9.1): how many tries, how far apart, alternating time of day. */
+        RetryRule: {
+            /**
+             * @description A morning try is followed by an afternoon one, and the other way round.
+             * @default true
+             */
+            alternate_half_day: boolean;
+            /**
+             * Format: int32
+             * @description Working days between two tries.
+             * @default 2
+             */
+            gap_working_days: number;
+            /**
+             * Format: int32
+             * @description Tries before the lead is parked.
+             * @default 4
+             */
+            max_tries: number;
+        };
         /**
          * @description A review event (Plan 4 D41), as both audiences read it. Slices B and D write these keys in
          *     `project_history.facts`; every field but the milestone is optional by kind:
@@ -6186,6 +6565,10 @@ export interface components {
             /** @description Nobody at the client can send feedback in the portal: log what they tell you (D40). */
             nobody_can_send: boolean;
             round_next: components["schemas"]["RoundNext"];
+        };
+        /** @description The sales role to give (`sales_rep` or `sales_lead`), or null to take it away. */
+        RoleBody: {
+            role?: string | null;
         };
         RoleChoice: {
             /** @description The role holds `plan.confirm`. */
@@ -6974,6 +7357,24 @@ export interface components {
             test_alerts_left: number;
             watchdog: components["schemas"]["WatchdogView"];
         };
+        /** @description Which fresh leads a rep takes. Empty = no limit. */
+        Takes: {
+            /**
+             * @description ISO country codes ("IN", "AE").
+             * @default []
+             */
+            countries: string[];
+            /**
+             * @description Import lists.
+             * @default []
+             */
+            list_ids: string[];
+            /**
+             * @description Company segments.
+             * @default []
+             */
+            segments: string[];
+        };
         /** Format: uuid */
         TaskId: string;
         TaskStatusBody: {
@@ -6991,6 +7392,18 @@ export interface components {
             /** Format: int32 */
             position: number;
             status: components["schemas"]["WorkStatus"];
+        };
+        /** @description An active studio-side person and their sales role. */
+        TeamMember: {
+            email?: string | null;
+            name: string;
+            /** @description `sales_rep`, `sales_lead`, or null for none. */
+            role?: string | null;
+            /** Format: uuid */
+            user_id: string;
+        };
+        TeamResponse: {
+            people: components["schemas"]["TeamMember"][];
         };
         TemplateItemView: {
             kind: components["schemas"]["MilestoneKind"];
@@ -7055,6 +7468,57 @@ export interface components {
             state: components["schemas"]["ReviewState"];
             /** Format: uuid */
             version_id: string;
+        };
+        /** @description One person on Today. */
+        TodayItem: {
+            company_name?: string | null;
+            /**
+             * Format: date-time
+             * @description A timed call-back's moment (its time on the rep's clock), for the 5-minute reminder.
+             */
+            due_at?: string | null;
+            /** @description Inside working hours in the person's zone. */
+            inside_hours: boolean;
+            /** @description The person's own clock now, "11:20 am". */
+            local_time: string;
+            main_phone?: string | null;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /**
+             * @description "2 days late", "today", "3:30 pm", "attempt 3 of 4", "new"; " · covering for <name>"
+             *     when the person belongs to a colleague the rep covers for.
+             */
+            reason: string;
+            status: string;
+        };
+        TodayResponse: {
+            /**
+             * Format: int64
+             * @description Different people called today (the rep's day).
+             */
+            called_today: number;
+            /** Format: uuid */
+            rep_id: string;
+            rep_name: string;
+            sections: components["schemas"]["TodaySection"][];
+            /** Format: int32 */
+            target: number;
+        };
+        /**
+         * @description One section of Today: `due`, `timed`, `retry` or `fresh`, at most 100 items and the true
+         *     total.
+         */
+        TodaySection: {
+            items: components["schemas"]["TodayItem"][];
+            key: string;
+            label: string;
+            /** Format: int64 */
+            total: number;
+        };
+        TopUpAsked: {
+            /** @description The top-up is on its way; Today refreshes when it lands. */
+            queued: boolean;
         };
         /** @enum {string} */
         Turn: "studio" | "client";
@@ -14922,6 +15386,206 @@ export interface operations {
             };
         };
     };
+    list_covers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoversResponse"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_cover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCoverBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoverView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description same_rep | dates_invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    end_cover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_parked: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description From `next_cursor` of the page before. */
+                cursor: string | null;
+                /** @description 1–200, default 50. */
+                limit: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParkedPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    bring_back: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BringBackBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CountResponse"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description too_many */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    close_parked: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloseBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CountResponse"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_a_closed_status | too_many */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     wrap_up: {
         parameters: {
             query?: never;
@@ -14954,6 +15618,306 @@ export interface operations {
             };
             /** @description invalid */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_reps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepsResponse"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamResponse"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_rep_day: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepDayBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepDayBody"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description target_out_of_range | working_days_invalid | time_zone_invalid | away_dates_invalid | country_invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    hand_over: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandOverBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandOverResponse"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no_one_to_take_it | same_rep */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleBody"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description unknown_role */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_day_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DaySettings"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_day_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DaySettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DaySettings"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description max_tries_out_of_range | gap_out_of_range | hours_invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    today: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Another rep's day (needs `sales.see_all`); the caller's own by default. */
+                rep_id: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodayResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ask_top_up: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopUpAsked"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description rate_limited: asked less than ten minutes ago */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
