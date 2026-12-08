@@ -290,7 +290,7 @@ test('the_panel_of_another_version_says_nothing_about_a_share_that_still_waits',
 	await expect(page.getByTestId('share-ended')).toHaveCount(0);
 });
 
-test('a_share_that_waits_leaves_a_running_upload_alone_and_hides_only_the_button', async ({ page }) => {
+test('a_share_that_waits_leaves_a_running_upload_alone_and_new_files_start_the_next_draft', async ({ page }) => {
 	// The upload never finishes by itself: the server does not answer its start.
 	await page.route('**/api/projects/*/uploads', (route) => (route.request().method() === 'POST' ? undefined : route.continue()));
 	await page.goto(`/projects/${fx.project}/versions`);
@@ -302,8 +302,14 @@ test('a_share_that_waits_leaves_a_running_upload_alone_and_hides_only_the_button
 	const shared = await page.request.post(`/api/projects/${fx.project}/versions/${draft}/share`);
 	expect(shared.ok(), await shared.text()).toBeTruthy();
 	await expect(panelOf(page, 'Draft 2')).toBeVisible();
-	await expect(section.getByTestId('add-files')).toHaveCount(0, { timeout: 30_000 });
 	await expect(section.getByTestId('add-files-progress')).toContainText('Draft 2 is uploading');
+	// Add files stays where it was; files chosen now start Draft 3, and the sheet says why.
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(section.getByTestId('add-files')).toBeVisible();
+	await section.getByTestId('add-files-input').setInputFiles({ name: 'b.png', mimeType: 'image/png', buffer: Buffer.alloc(2048, 1) });
+	await expect(page.getByTestId('add-files-waiting')).toContainText('Draft 2 goes to the client in a few minutes');
+	await expect(page.getByTestId('add-files-start')).toContainText('Draft 3');
 });
 
 test('replace_file_on_another_draft_still_works_while_a_share_waits', async ({ page }) => {

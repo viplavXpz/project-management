@@ -139,14 +139,13 @@
 				{#if mKind === 'internal'}<p class="meta">Internal, never shown to the client</p>{/if}
 			</div>
 			{#if canCreate && mKind !== 'delivery'}
-				<!-- A share that waits hides only the button: uploads that run, and an open sheet, stay. -->
+				<!-- Also while a share waits: new files then start the next draft (pickDraft). -->
 				<AddFiles
 					bind:this={adders[m.id]}
 					project={projectId}
 					milestoneId={m.id}
 					milestoneName={m.name}
 					label="Add files"
-					bare={g.versions.some((v) => v.share_pending)}
 				/>
 			{/if}
 		</div>

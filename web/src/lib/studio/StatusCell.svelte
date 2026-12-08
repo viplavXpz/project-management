@@ -33,4 +33,18 @@
 	{#if state.text}<Status kind={state.kind} text={state.text} />{/if}
 {:else}
 	<Status kind={state.kind} text={state.text} />
+	{#if canEdit && milestone.kind === 'review' && milestone.status !== 'done'}
+		<!-- Said, so nobody looks for a menu that is not there. -->
+		<span class="why" data-testid="status-follows">Follows the client review</span>
+	{/if}
 {/if}
+
+<style>
+	.why {
+		display: block;
+		margin-top: 2px;
+		color: var(--text-2);
+		font: var(--t-label);
+		white-space: nowrap;
+	}
+</style>

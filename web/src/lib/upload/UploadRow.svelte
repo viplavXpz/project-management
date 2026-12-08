@@ -102,13 +102,15 @@
 	<div class="head">
 		<label class="name" for={progressId}>{item.name}</label>
 		<span class="status" class:bad={item.state === 'failed'} class:good={item.state === 'ready'}>
-			{#if item.state === 'failed'}<span aria-hidden="true">! </span>{/if}{status}
+			{status}
 		</span>
 	</div>
 	{#if item.itemName}
 		<p class="detail muted" data-testid="upload-item-name">Into the item “{item.itemName}”</p>
 	{/if}
+	<!-- A file that failed for good has no progress to show: its reason says what happened. -->
 	<progress
+		class:gone={item.state === 'failed' && !item.canRetry}
 		id={progressId}
 		max={Math.max(1, item.size)}
 		value={item.state === 'hashing' ? (item.hashedBytes ?? 0) : item.sent}
@@ -118,7 +120,7 @@
 	</progress>
 	<p class="detail muted" id={detailId}>{detail}</p>
 	{#if item.error}
-		<p class="error-text problem" id={errorId}><span aria-hidden="true">! </span>{item.error}</p>
+		<p class="error-text problem" id={errorId}>{item.error}</p>
 	{/if}
 	{#if item.note}
 		<p class="note">{item.note}</p>
@@ -188,6 +190,9 @@
 	progress {
 		width: 100%;
 		height: 10px;
+	}
+	progress.gone {
+		display: none;
 	}
 	.detail,
 	.problem,

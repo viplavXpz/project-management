@@ -830,9 +830,10 @@
 			}
 		}
 	}
+	/* Phone: in line with the row above it (the boxed list's rows are inset by --space-3). */
 	@media (max-width: 767px) {
 		.more {
-			padding-left: 0;
+			padding: 0 var(--space-3) var(--space-3);
 		}
 	}
 </style>

@@ -377,7 +377,8 @@
 	</button>{/if}
 	<input bind:this={input} type="file" multiple {accept} hidden data-testid="add-files-input" onchange={(e) => picked(e.currentTarget.files)} />
 	{#if live}
-		<p class="progress" role="status" data-testid="add-files-progress">{live}</p>
+		<!-- Read out, not shown: the upload rows below show the same progress. -->
+		<p class="progress sr-only" role="status" data-testid="add-files-progress">{live}</p>
 	{/if}
 	{#each batches as b (b.uploader)}
 		{#if b.uploader.items.length > 0}

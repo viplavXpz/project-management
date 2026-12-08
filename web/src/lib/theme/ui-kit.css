@@ -69,7 +69,14 @@
 	flex-wrap: wrap;
 	justify-content: flex-end;
 	gap: var(--space-3);
-	margin-top: var(--space-5);
+	margin-top: var(--space-3);
+	/* A long dialog scrolls under its buttons, which stay at its foot (never below the screen). */
+	position: sticky;
+	bottom: calc(-1 * var(--space-5));
+	z-index: 1;
+	margin-bottom: calc(-1 * var(--space-5));
+	padding: var(--space-3) 0 var(--space-5);
+	background: var(--surface-1);
 }
 /* Phone: a bottom sheet, buttons full width with the main one on top (the last in the markup). */
 @media (max-width: 767px) {
@@ -85,6 +92,9 @@
 	.ui-dialog__actions {
 		flex-direction: column-reverse;
 		gap: var(--space-2);
+		bottom: calc(-1 * (var(--space-4) + env(safe-area-inset-bottom)));
+		margin-bottom: calc(-1 * (var(--space-4) + env(safe-area-inset-bottom)));
+		padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
 	}
 	.ui-dialog__actions > .btn {
 		width: 100%;
