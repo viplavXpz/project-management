@@ -45,6 +45,7 @@
 
 <InlineEdit
 	as="dates"
+	guide="milestone-dates"
 	label="Dates of {milestone.name}"
 	value={{ start: milestone.planned_start, end: milestone.planned_end }}
 	readonly={!canEdit}

@@ -24,7 +24,7 @@
 	import OverflowMenu from './OverflowMenu.svelte';
 	import type { Action, MenuEntry } from './types';
 
-	let { name, href, onopen, tone, detail, date, status, action, menu, lead, selected = false, dense = false, id, testid }: {
+	let { name, href, onopen, tone, detail, date, status, action, menu, lead, selected = false, dense = false, id, testid, guide }: {
 		name: string;
 		/** Where the name leads. */
 		href?: string;
@@ -49,6 +49,8 @@
 		/** The row's id, for a deep link. */
 		id?: string;
 		testid?: string;
+		/** The `data-guide` mark a walk-through points at. */
+		guide?: string;
 	} = $props();
 
 	const columns = $derived(
@@ -66,7 +68,7 @@
 	);
 </script>
 
-<li class="row" class:selected class:dense class:opens={href || onopen} class:has-menu={menu} class:has-lead={lead} {id} data-testid={testid} style:--columns={columns}>
+<li class="row" class:selected class:dense class:opens={href || onopen} class:has-menu={menu} class:has-lead={lead} {id} data-testid={testid} data-guide={guide} style:--columns={columns}>
 	{#if lead}<div class="lead">{@render lead()}</div>{/if}
 	<div class="name">
 		{#if tone}<span class="dot {tone}" aria-hidden="true"></span>{/if}

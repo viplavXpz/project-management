@@ -240,7 +240,7 @@
 					{/snippet}
 				</Field>
 				<FormMessage {message} />
-				<p><button class="btn" type="submit" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined}>Send invitation</button></p>
+				<p><button class="btn" type="submit" data-guide="invite" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined}>Send invitation</button></p>
 			</form>
 		{/if}
 	</section>

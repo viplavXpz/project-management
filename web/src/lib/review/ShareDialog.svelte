@@ -191,7 +191,7 @@
 	<FormMessage {message} />
 	<div class="ui-dialog__actions">
 		<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
-		<button type="button" class="btn" aria-disabled={!check || mutator.busy ? 'true' : undefined} onclick={() => share()} data-testid="share-confirm">
+		<button type="button" class="btn" aria-disabled={!check || mutator.busy ? 'true' : undefined} onclick={() => share()} data-testid="share-confirm" data-guide="share-confirm">
 			{mutator.busy ? 'Sharing' : wantsReason ? 'Share without QC' : qc?.state === 'needs_work' ? 'Share anyway' : 'Share with client'}
 		</button>
 	</div>

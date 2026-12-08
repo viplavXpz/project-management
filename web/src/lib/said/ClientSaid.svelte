@@ -556,7 +556,7 @@
 				<Permanent reader={client} />
 				<div class="ui-dialog__actions">
 					<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={cancel}>Go back</button>
-					<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="said-record">
+					<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="said-record" data-guide="said-record">
 						{mutator.busy ? 'Recording' : label}
 					</button>
 				</div>
