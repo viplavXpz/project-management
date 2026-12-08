@@ -70,8 +70,11 @@ pub enum CardState {
     Asked,
     Done,
     Cancelled,
-    /// Not confirmed within 30 minutes: it can no longer be.
+    /// Not confirmed (or a question not answered) within 30 minutes: it can no longer be.
     Expired,
+    /// Its run was cut off (a failed write, a restart): `outcomes` are what is known to have
+    /// happened, the rest `unknown`. Nothing more of it runs; it cannot be cancelled.
+    Interrupted,
 }
 
 /// A change card: what the helper will do once the person confirms it.
@@ -130,12 +133,19 @@ pub enum CardOutcomeView {
     },
     /// Not run; `reason` says why.
     NotApplied { n: u16, reason: String },
-    /// Runs after the answer to an earlier line.
+    /// Runs after the answer to an earlier line (or is running now).
     Waiting { n: u16 },
+    /// The run was interrupted with no record of this line: it may or may not have happened.
+    Unknown { n: u16, reason: String },
 }
 
-fn outcome_view(n: u16, o: Option<&LineOutcome>) -> CardOutcomeView {
+/// `interrupted`: a line without an outcome is unknown, not waiting.
+fn outcome_view(n: u16, o: Option<&LineOutcome>, interrupted: bool) -> CardOutcomeView {
     match o {
+        None if interrupted => CardOutcomeView::Unknown {
+            n,
+            reason: apply::UNKNOWN.to_string(),
+        },
         None => CardOutcomeView::Waiting { n },
         Some(LineOutcome::Applied { .. }) => CardOutcomeView::Applied { n },
         Some(LineOutcome::Failed {
@@ -178,27 +188,38 @@ fn outcome_view(n: u16, o: Option<&LineOutcome>) -> CardOutcomeView {
 }
 
 fn outcome_views(lines: &[CardLine], progress: &Progress) -> Vec<CardOutcomeView> {
+    views(lines, progress, false)
+}
+
+fn views(lines: &[CardLine], progress: &Progress, interrupted: bool) -> Vec<CardOutcomeView> {
     lines
         .iter()
         .zip(progress)
-        .map(|(l, o)| outcome_view(l.n, o.as_ref()))
+        .map(|(l, o)| outcome_view(l.n, o.as_ref(), interrupted))
         .collect()
 }
 
-/// A stored card as the person reads it at `now`.
-pub fn view(card: &db::assistant::Card, now: DateTime<Utc>) -> Result<CardView, ApiError> {
+/// A stored card as the person reads it at `now`. An `applying` card past its 30 minutes and
+/// `settle` (`apply::settle`) is no longer running: it reads as `interrupted`.
+pub fn view(
+    card: &db::assistant::Card,
+    now: DateTime<Utc>,
+    settle: chrono::Duration,
+) -> Result<CardView, ApiError> {
     let lines = lines_of(card)?;
     let state = match card.state.as_str() {
         "open" if now >= card.expires_at => CardState::Expired,
         "open" => CardState::Open,
+        "applying" if now >= card.expires_at + settle => CardState::Interrupted,
         "applying" => CardState::Applying,
+        "asked" if now >= card.expires_at => CardState::Expired,
         "asked" => CardState::Asked,
         "done" => CardState::Done,
         "cancelled" => CardState::Cancelled,
         _ => return Err(ApiError::Internal("assistant card state")),
     };
     let outcomes = match progress_of(card)? {
-        Some(progress) => outcome_views(&lines, &progress),
+        Some(progress) => views(&lines, &progress, state == CardState::Interrupted),
         None => Vec::new(),
     };
     Ok(CardView {
@@ -241,7 +262,11 @@ async fn read(
     })
     .await?
     .ok_or(ApiError::NotFound)?;
-    Ok(Json(view(&card, state.clock.now())?))
+    Ok(Json(view(
+        &card,
+        state.clock.now(),
+        apply::settle(&state.config),
+    )?))
 }
 
 fn lines_of(card: &db::assistant::Card) -> Result<Vec<CardLine>, ApiError> {
@@ -295,6 +320,9 @@ pub struct CardApplyResult {
 
 /// Run the card's lines still to run and keep what became of them: `asked` while a line waits
 /// for an answer, else `done`. In a task of its own, so it finishes even when the caller goes.
+/// Each line's outcome is stored as it runs (`apply::run`); when the last write fails the answer
+/// is `500 apply_interrupted` with what each line did, and a sentence that says which lines were
+/// done (never "nothing was changed" when one was).
 async fn run_and_keep(
     state: &AppState,
     p: &Principal,
@@ -303,7 +331,7 @@ async fn run_and_keep(
     lines: Vec<CardLine>,
     mut progress: Progress,
     patch: Option<(usize, serde_json::Value)>,
-) -> Result<Json<CardApplyResult>, ApiError> {
+) -> Result<Response, ApiError> {
     let state = state.clone();
     let user = p.user_id;
     let cookie = headers.get(header::COOKIE).cloned();
@@ -315,24 +343,40 @@ async fn run_and_keep(
             cookie,
         };
         let waiting = apply::run(&replay, &lines, &mut progress, patch).await;
-        let kept =
-            serde_json::to_value(&progress).map_err(|_| ApiError::Internal("card outcomes"))?;
         let next = if waiting { "asked" } else { "done" };
-        with_user(&state.db, user, async |c| {
-            db::assistant::set_card_state(c, card, next, Some(&kept)).await
-        })
-        .await?;
-        Ok::<_, ApiError>(CardApplyResult {
-            outcomes: outcome_views(&lines, &progress),
+        let kept = serde_json::to_value(&progress)
+            .map_err(|_| ApiError::Internal("card outcomes"))
+            .ok();
+        let stored = match &kept {
+            Some(kept) => with_user(&state.db, user, async |c| {
+                db::assistant::set_card_state(c, card, next, Some(kept)).await
+            })
+            .await
+            .map_err(ApiError::from),
+            None => Err(ApiError::Internal("card outcomes")),
+        };
+        let outcomes = outcome_views(&lines, &progress);
+        if let Err(e) = stored {
+            tracing::error!(error = %e, card = %card, "could not finish a card's run");
+            let body = json!({
+                "error": "apply_interrupted",
+                "message": apply::interrupted_sentence(&lines, &progress),
+                "outcomes": outcomes,
+            });
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response();
+        }
+        let result = CardApplyResult {
+            outcomes,
             state: if waiting {
                 CardState::Asked
             } else {
                 CardState::Done
             },
-        })
+        };
+        Json(result).into_response()
     };
     match tokio::spawn(tracing::Instrument::in_current_span(task)).await {
-        Ok(result) => result.map(Json),
+        Ok(res) => Ok(res),
         Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
         Err(_) => Err(ApiError::Internal("assistant card run")),
     }
@@ -354,6 +398,7 @@ pub struct CardConfirmBody {
     request_body = CardConfirmBody,
     responses(
         (status = 200, body = CardApplyResult),
+        (status = 500, description = "apply_interrupted: the run was cut off; `outcomes` say what each line did, `message` which lines were done"),
         (status = 400, description = "invalid_request: no line, or one the card does not have"),
         (status = 401, description = "signed_out"),
         (status = 403, description = "preview_read_only"),
@@ -396,11 +441,7 @@ async fn confirm(
         Err(refused) => return Ok(refused.into_response()),
     };
     let progress = apply::start(&lines, &body.lines);
-    Ok(
-        run_and_keep(&state, &p, &headers, id, lines, progress, None)
-            .await?
-            .into_response(),
-    )
+    run_and_keep(&state, &p, &headers, id, lines, progress, None).await
 }
 
 /// The answer to the line that asked first.
@@ -424,6 +465,7 @@ pub struct CardAnswerBody {
     request_body = CardAnswerBody,
     responses(
         (status = 200, body = CardApplyResult),
+        (status = 500, description = "apply_interrupted: the run was cut off; `outcomes` say what each line did, `message` which lines were done"),
         (status = 400, description = "invalid_request: not the line that asked"),
         (status = 401, description = "signed_out"),
         (status = 403, description = "preview_read_only"),
@@ -510,11 +552,7 @@ async fn answer(
         };
         return Ok(Json(result).into_response());
     }
-    Ok(
-        run_and_keep(&state, &p, &headers, id, lines, progress, patch)
-            .await?
-            .into_response(),
-    )
+    run_and_keep(&state, &p, &headers, id, lines, progress, patch).await
 }
 
 #[utoipa::path(

@@ -3534,12 +3534,18 @@ export interface components {
             n: number;
             /** @enum {string} */
             outcome: "waiting";
+        } | {
+            /** Format: int32 */
+            n: number;
+            /** @enum {string} */
+            outcome: "unknown";
+            reason: string;
         };
         /**
          * @description Where a card stands.
          * @enum {string}
          */
-        CardState: "open" | "applying" | "asked" | "done" | "cancelled" | "expired";
+        CardState: "open" | "applying" | "asked" | "done" | "cancelled" | "expired" | "interrupted";
         /** @description A change card: what the helper will do once the person confirms it. */
         CardView: {
             /** @description When it can no longer be confirmed. */
@@ -9143,6 +9149,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description apply_interrupted: the run was cut off; `outcomes` say what each line did, `message` which lines were done */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     assistant_card_cancel: {
@@ -9255,6 +9268,13 @@ export interface operations {
             };
             /** @description card_expired */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description apply_interrupted: the run was cut off; `outcomes` say what each line did, `message` which lines were done */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

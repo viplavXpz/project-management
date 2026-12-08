@@ -3,7 +3,9 @@
 //! Each ticked line is **replayed through the app's own router**, in-process, as the person:
 //! the request a click in the page would send (method, path with ids, JSON body), with the
 //! person's own `Cookie` from the Confirm request, `Origin` = the app's origin,
-//! `Sec-Fetch-Site: same-origin` and `Idempotency-Key: card:<id>:<n>`, sent with
+//! `Sec-Fetch-Site: same-origin` and `Idempotency-Key: card:<id>:<n>` (honoured only by the create
+//! routes the idempotency layer lists, none of them a tool's today: what stops a card running
+//! twice is its state, moved under a row lock), sent with
 //! `tower::ServiceExt::oneshot` to `state.assistant.router` (set once by `build_app`). Every
 //! layer runs as for the page: the session, the preview guard, the cross-site guard, the project
 //! gate, rate limits, idempotency, the handler's own rights and its audit entries. Nothing here
@@ -24,6 +26,11 @@
 //!   page does, `errorText`) and a plain fallback sentence ([`sentence`]).
 //! - **Recording a client's agreement** is not done by the helper: that choice ends the run
 //!   with `OpenRecordForm` (the web links to the page's own record form).
+//! - **What is stored is always true:** each line's outcome is written to the card (still
+//!   `applying`) as soon as the line has run, in its own short transaction. A run that is cut off
+//!   (a failed write, a panic, a restart) leaves exactly what each line did; once no run can still
+//!   be going ([`settle`]) the card reads as `interrupted`, its lines without an outcome as
+//!   unknown. When a line's outcome cannot be written the run stops there.
 
 use axum::{
     body::{Body, to_bytes},
@@ -65,6 +72,19 @@ pub const NOT_TICKED: &str = "You left this line out.";
 pub const AFTER_STOP: &str = "Not applied, because an earlier line didn't go through.";
 /// A line of a card the person cancelled.
 pub const CANCELLED: &str = "Not applied: the card was cancelled.";
+/// A line not run because what the run did could not be stored.
+pub const NOT_KEPT: &str = "Not applied: something went wrong before this line ran.";
+/// A line of an interrupted run that has no stored outcome.
+pub const UNKNOWN: &str = "Unknown — check the page.";
+
+/// How long after a card's 30 minutes an `applying` card may still be running: no run starts
+/// after them (Confirm and answers are refused), and a run takes at most a request timeout and
+/// a write per line. Past this the card reads as `interrupted`.
+pub fn settle(config: &crate::Config) -> chrono::Duration {
+    let per_line = i64::try_from(config.request_timeout_secs).unwrap_or(60) + 30;
+    let lines = i64::try_from(super::cards::MAX_LINES).unwrap_or(8) + 1;
+    chrono::Duration::seconds(per_line * lines) + chrono::Duration::minutes(1)
+}
 
 /// A line that needs line `n`'s result, which it does not have.
 pub fn needs_line(n: u16) -> String {
@@ -112,6 +132,27 @@ pub fn end(progress: &mut Progress, reason: &str) {
     }
 }
 
+/// The sentence of a run cut off before its outcomes were all stored: which lines were done, so
+/// nobody reads it as "nothing changed" (that sentence only when no line was applied).
+pub fn interrupted_sentence(lines: &[CardLine], progress: &Progress) -> String {
+    let done: Vec<String> = lines
+        .iter()
+        .zip(progress)
+        .filter(|(_, o)| matches!(o, Some(LineOutcome::Applied { .. })))
+        .map(|(l, _)| format!("line {}", l.n))
+        .collect();
+    match done.as_slice() {
+        [] => sentence(500, "internal_error").to_string(),
+        [one] => format!(
+            "Something went wrong before this card finished. {one} was done; check the page before asking again."
+        ),
+        [rest @ .., last] => format!(
+            "Something went wrong before this card finished. {} and {last} were done; check the page before asking again.",
+            rest.join(", ")
+        ),
+    }
+}
+
 /// Who replays a card's lines, and as whom.
 pub struct Replay<'a> {
     pub state: &'a AppState,
@@ -122,9 +163,23 @@ pub struct Replay<'a> {
     pub cookie: Option<HeaderValue>,
 }
 
-/// Run the lines still to run, in order. `patch`: merged into one line's arguments (an answer's
-/// choice), by index. `true`: the run waits for an answer (an `Asked` line with choices); the
-/// lines after it are still `None`.
+impl Replay<'_> {
+    /// Store what the run has done so far (the card stays `applying`), in its own transaction.
+    async fn keep(&self, progress: &Progress) -> Result<(), crate::error::ApiError> {
+        let kept = serde_json::to_value(progress)
+            .map_err(|_| crate::error::ApiError::Internal("card outcomes"))?;
+        db::tx::with_user(&self.state.db, self.user, async |c| {
+            db::assistant::set_card_state(c, self.card, "applying", Some(&kept)).await
+        })
+        .await?;
+        Ok(())
+    }
+}
+
+/// Run the lines still to run, in order, storing each line's outcome as soon as it has run.
+/// `patch`: merged into one line's arguments (an answer's choice), by index. `true`: the run
+/// waits for an answer (an `Asked` line with choices); the lines after it are still `None`. When
+/// an outcome cannot be stored the run stops: the lines after it are [`NOT_KEPT`] (here only).
 pub async fn run(
     r: &Replay<'_>,
     lines: &[CardLine],
@@ -142,22 +197,27 @@ pub async fn run(
         }
         let outcome = match resolve(&line.tool, &args, progress) {
             Err(Unresolved::Needs(n)) => not_applied(&needs_line(n)),
+            // The answer made a body the route would not read: a failure, as the route's own.
+            Err(Unresolved::NotPrepared) if answered => failed(400, "invalid_request", None),
             Err(Unresolved::NotPrepared) => not_applied(NOT_PREPARED),
             Ok(req) => send(r, line, &args, req, answered).await,
         };
-        let stop = match &outcome {
-            LineOutcome::Failed { .. } | LineOutcome::OpenRecordForm { .. } => true,
-            LineOutcome::Asked { choices, .. } if choices.is_empty() => true,
-            LineOutcome::Asked { .. } => {
-                progress[i] = Some(outcome);
-                return true;
-            }
-            LineOutcome::Applied { .. } | LineOutcome::NotApplied { .. } => false,
+        let (stop, waiting) = match &outcome {
+            LineOutcome::Failed { .. } | LineOutcome::OpenRecordForm { .. } => (true, false),
+            LineOutcome::Asked { choices, .. } => (choices.is_empty(), !choices.is_empty()),
+            LineOutcome::Applied { .. } | LineOutcome::NotApplied { .. } => (false, false),
         };
         progress[i] = Some(outcome);
         if stop {
             end(progress, AFTER_STOP);
+        }
+        if let Err(e) = r.keep(progress).await {
+            tracing::error!(error = %e, card = %r.card, "could not store a card line's outcome");
+            end(progress, NOT_KEPT);
             return false;
+        }
+        if stop || waiting {
+            return waiting;
         }
     }
     false
@@ -182,7 +242,12 @@ enum Unresolved {
 /// What an earlier line gave for `key`.
 fn earlier(progress: &Progress, line: u16, key: &str) -> Option<String> {
     match progress.get(usize::from(line).checked_sub(1)?)? {
-        Some(LineOutcome::Applied { result: Some(r) }) => r[key].as_str().map(str::to_string),
+        // Only an id goes into a path.
+        Some(LineOutcome::Applied { result: Some(r) }) => r[key]
+            .as_str()?
+            .parse::<Uuid>()
+            .ok()
+            .map(|id| id.to_string()),
         _ => None,
     }
 }
@@ -209,7 +274,8 @@ fn resolve(
 }
 
 /// Send one line's request through the router and say what became of it. `answered`: sent
-/// again with the person's answer, a different request, so under a key of its own.
+/// again with the person's answer, a different request, so under an idempotency key of its own
+/// (should a tool's route ever honour the key).
 async fn send(
     r: &Replay<'_>,
     line: &CardLine,

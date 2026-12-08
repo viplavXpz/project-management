@@ -427,7 +427,11 @@ async fn chat(
             }
             let dropped = changes.len().saturating_sub(cards::MAX_LINES);
             let made = cards::make(&state, &p, &offered, changes).await?;
-            card = Some(view(&made, state.clock.now())?);
+            card = Some(view(
+                &made,
+                state.clock.now(),
+                crate::assistant::apply::settle(&state.config),
+            )?);
             break Ok(if dropped > 0 {
                 format!("{} {}", cards::PREPARED, cards::TOO_MANY_LINES)
             } else {

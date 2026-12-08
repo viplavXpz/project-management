@@ -497,6 +497,7 @@ async fn a_client_date_in_the_way_asks_and_answer_continues(pool: PgPool) {
     assert_eq!(body["error"], "invalid_choice");
     assert_eq!(card_state(&w, &id).await, "asked");
 
+    let before = last_audit(&w).await;
     let (status, body) = answer(
         &w,
         &w.lead,
@@ -506,6 +507,9 @@ async fn a_client_date_in_the_way_asks_and_answer_continues(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(kinds(&body), ["applied", "applied"], "{body}");
+    let rows = audited_since(&w, before).await;
+    assert!(rows.len() >= 2, "the request and the assignment: {rows:?}");
+    assert!(rows.iter().all(|(_, via)| *via), "{rows:?}");
     let asked: i64 =
         sqlx::query_scalar("select count(*) from app.date_change_requests where milestone_id = $1")
             .bind(w.review.as_uuid())
@@ -637,8 +641,15 @@ async fn line_2_uses_line_1s_new_project(pool: PgPool) {
         ],
     )
     .await;
+    let before = last_audit(&w).await;
     let (status, body) = confirm(&w, &w.lead, &id_of(&card), &[1, 2, 3]).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = audited_since(&w, before).await;
+    assert!(
+        rows.iter().any(|(a, _)| a.starts_with("invitation.")),
+        "{rows:?}"
+    );
+    assert!(rows.iter().all(|(_, via)| *via), "{rows:?}");
     assert_eq!(
         kinds(&body),
         ["applied", "applied", "not_applied", "not_applied"],
@@ -657,4 +668,232 @@ async fn line_2_uses_line_1s_new_project(pool: PgPool) {
     .unwrap();
     assert_eq!(invited, Some(gamma));
     assert_eq!(plan_status(&w).await, "draft", "line 4 was not ticked");
+}
+
+/// The stored outcomes of a card, by `outcome` (`null` for a line with none).
+async fn stored_kinds(w: &World, card: &str) -> Vec<Option<String>> {
+    let outcomes: Option<Value> =
+        sqlx::query_scalar("select outcomes from app.assistant_cards where id = $1")
+            .bind(card.parse::<Uuid>().unwrap())
+            .fetch_one(&w.h.db.admin)
+            .await
+            .unwrap();
+    outcomes
+        .map(|o| {
+            o.as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x["outcome"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Past the card's 30 minutes and any run that could still be going.
+fn long_after(w: &World) {
+    w.h.clock.set(w.h.clock.now() + Duration::hours(3));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_run_whose_last_write_fails_keeps_what_it_did(pool: PgPool) {
+    let w = world(pool).await;
+    let card = card_of(
+        &w,
+        &w.lead,
+        vec![(
+            "create_project",
+            json!({ "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-15" }),
+        )],
+    )
+    .await;
+    let id = id_of(&card);
+    // The database refuses the card's last write (a pool or statement timeout on a small server).
+    sqlx::raw_sql(
+        "create function app.test_refuse_done() returns trigger language plpgsql as $$ \
+         begin if new.state = 'done' then raise exception 'injected'; end if; return new; end $$; \
+         create trigger test_refuse_done before update on app.assistant_cards \
+         for each row execute function app.test_refuse_done();",
+    )
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    let (status, body) = confirm(&w, &w.lead, &id, &[1]).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body["error"], "apply_interrupted");
+    assert_eq!(kinds(&body), ["applied"], "{body}");
+    let message = body["message"].as_str().unwrap();
+    assert!(!message.contains("nothing was changed"), "{message}");
+    assert!(message.contains("line 1"), "{message}");
+    // What it did is kept, line by line.
+    assert_eq!(card_state(&w, &id).await, "applying");
+    assert_eq!(stored_kinds(&w, &id).await, [Some("applied".to_string())]);
+    let gamma: i64 = sqlx::query_scalar("select count(*) from app.projects where name = 'Gamma'")
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(gamma, 1);
+
+    // Once no run can still be going, the card reads as interrupted, with what was kept; it can
+    // be neither confirmed nor cancelled again.
+    long_after(&w);
+    let (_, read) = get_card(&w, &w.lead, &id).await;
+    assert_eq!(read["state"], "interrupted", "{read}");
+    assert_eq!(kinds(&read), ["applied"]);
+    let (status, _) = confirm(&w, &w.lead, &id, &[1]).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let res =
+        w.h.call(
+            Method::POST,
+            &format!("{CARDS}/{id}/cancel"),
+            Some(&w.lead),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_interrupted_run_keeps_what_each_line_did(pool: PgPool) {
+    let w = world(pool).await;
+    with_delivery(&w).await;
+    let card = card_of(
+        &w,
+        &w.lead,
+        vec![
+            (
+                "create_project",
+                json!({ "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-15" }),
+            ),
+            ("send_plan", json!({ "project_id": w.p1 })),
+        ],
+    )
+    .await;
+    let id = id_of(&card);
+    // Line 2 waits on Alpha, held elsewhere; the Confirm's caller goes away meanwhile (as a
+    // restart would end the run).
+    let mut hold = w.h.db.admin.begin().await.unwrap();
+    sqlx::query("select 1 from app.projects where id = $1 for update")
+        .bind(w.p1.as_uuid())
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let gone = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        confirm(&w, &w.lead, &id, &[1, 2]),
+    )
+    .await;
+    assert!(gone.is_err(), "line 2 is still waiting");
+    // Line 1's outcome is already kept; line 2 has none.
+    let mut kept = Vec::new();
+    for _ in 0..50 {
+        kept = stored_kinds(&w, &id).await;
+        if kept.first().is_some_and(Option::is_some) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(kept, [Some("applied".to_string()), None]);
+    assert_eq!(card_state(&w, &id).await, "applying");
+    long_after(&w);
+    let (_, read) = get_card(&w, &w.lead, &id).await;
+    assert_eq!(read["state"], "interrupted", "{read}");
+    assert_eq!(kinds(&read), ["applied", "unknown"], "{read}");
+    assert_eq!(read["outcomes"][1]["reason"], "Unknown — check the page.");
+
+    // Let the run end, so the test leaves nothing running.
+    hold.rollback().await.unwrap();
+    for _ in 0..100 {
+        if card_state(&w, &id).await != "applying" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// Confirm, answer and cancel of `card` as `session`: each answer's status.
+async fn all_three(w: &World, session: &str, card: &str) -> Vec<StatusCode> {
+    let mut out = Vec::new();
+    for (path, body) in [
+        ("confirm", Some(json!({ "lines": [1] }))),
+        ("answer", Some(json!({ "line": 1, "choice": "end_access" }))),
+        ("cancel", None),
+    ] {
+        let res =
+            w.h.call(
+                Method::POST,
+                &format!("{CARDS}/{card}/{path}"),
+                Some(session),
+                body,
+            )
+            .await;
+        out.push(res.status());
+    }
+    out
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_preview_or_a_freelancer_runs_nothing(pool: PgPool) {
+    let w = world(pool).await;
+    with_delivery(&w).await;
+    let send = json!([{ "n": 1, "tool": "send_plan", "args": { "project_id": w.p1 },
+                        "text": "Send Alpha's plan to the client", "prepared": true }]);
+    // An Admin previewing Ari, on Ari's card.
+    let card = stored_card(&w, w.artist_id, send.clone()).await;
+    let asha = w.h.admin_user().await;
+    let asha_s = w.h.session_for(asha).await;
+    let res =
+        w.h.call(
+            Method::POST,
+            &format!("/api/admin/preview/{}", w.artist_id),
+            Some(&asha_s),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT, "the preview starts");
+    let preview = cookie_value(&set_cookies(&res), "xp_session").unwrap();
+    assert_eq!(
+        all_three(&w, &preview, &card).await,
+        [StatusCode::FORBIDDEN; 3]
+    );
+    assert_eq!(card_state(&w, &card).await, "open");
+    // A freelancer, on their own card: the uniform 404.
+    let fay =
+        w.h.studio
+            .freelancer(
+                "Fay Freelance",
+                "fay@example.com",
+                w.h.roles.lead,
+                d(12, 31),
+            )
+            .await
+            .unwrap();
+    let fay_s = w.h.session_for(fay).await;
+    let card = stored_card(&w, fay, send).await;
+    assert_eq!(
+        all_three(&w, &fay_s, &card).await,
+        [StatusCode::NOT_FOUND; 3]
+    );
+    assert_eq!(card_state(&w, &card).await, "open");
+    assert_eq!(plan_status(&w).await, "draft");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unanswered_question_expires_with_the_card(pool: PgPool) {
+    let w = world(pool).await;
+    let id = crossing_card(&w).await;
+    let (status, body) = confirm(&w, &w.lead, &id, &[1, 2]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(kinds(&body), ["asked", "waiting"], "{body}");
+    w.h.clock.set(w.h.clock.now() + Duration::minutes(31));
+    let (_, read) = get_card(&w, &w.lead, &id).await;
+    assert_eq!(read["state"], "expired", "{read}");
+    let (status, body) = answer(
+        &w,
+        &w.lead,
+        &id,
+        json!({ "line": 1, "choice": "ask_client", "reason": "Two more days" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::GONE, "{body}");
+    assert!(assignees(&w, w.modelling).await.is_empty());
 }

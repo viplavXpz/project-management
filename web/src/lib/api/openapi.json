@@ -1427,6 +1427,9 @@
           },
           "422": {
             "description": "invalid_choice, invalid_reason"
+          },
+          "500": {
+            "description": "apply_interrupted: the run was cut off; `outcomes` say what each line did, `message` which lines were done"
           }
         },
         "security": [
@@ -1534,6 +1537,9 @@
           },
           "410": {
             "description": "card_expired"
+          },
+          "500": {
+            "description": "apply_interrupted: the run was cut off; `outcomes` say what each line did, `message` which lines were done"
           }
         },
         "security": [
@@ -12240,7 +12246,7 @@
           },
           {
             "type": "object",
-            "description": "Runs after the answer to an earlier line.",
+            "description": "Runs after the answer to an earlier line (or is running now).",
             "required": [
               "n",
               "outcome"
@@ -12258,6 +12264,31 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "The run was interrupted with no record of this line: it may or may not have happened.",
+            "required": [
+              "n",
+              "reason",
+              "outcome"
+            ],
+            "properties": {
+              "n": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "unknown"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
           }
         ],
         "description": "What became of one line."
@@ -12271,7 +12302,8 @@
           "asked",
           "done",
           "cancelled",
-          "expired"
+          "expired",
+          "interrupted"
         ]
       },
       "CardView": {
