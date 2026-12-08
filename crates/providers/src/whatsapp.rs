@@ -19,6 +19,24 @@ pub struct TemplateMessage {
     pub url_suffix: Option<String>,
 }
 
+/// One body parameter of a sales template. Templates made with named parameters (such as
+/// `cgi_call_followup`) need the name on the send; positional ones leave it empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateParam {
+    pub name: Option<String>,
+    pub value: String,
+}
+
+/// A downloaded WhatsApp picture, document or other media.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaBytes {
+    pub bytes: Vec<u8>,
+    pub content_type: String,
+}
+
+/// A free-text send recorded by the fake: (to, body).
+pub type SentText = (String, String);
+
 #[async_trait]
 pub trait WhatsAppSender: Send + Sync {
     async fn send_template(
@@ -34,6 +52,48 @@ pub trait WhatsAppSender: Send + Sync {
         self.send_template(&m.to_e164, &m.template, m.body.clone())
             .await
     }
+
+    /// Sales: free text, allowed only inside the 24 hours after the person's last message
+    /// (the caller checks). Senders that only know the sign-in path refuse.
+    async fn send_text(&self, to_e164: &str, body: &str) -> Result<ProviderMessageId> {
+        let _ = (to_e164, body);
+        Err(ProviderError::Unavailable(
+            "free text is not supported by this sender".into(),
+        ))
+    }
+
+    /// Sales: an approved template with named or positional parameters. The default sends the
+    /// values by position.
+    async fn send_named_template(
+        &self,
+        to_e164: &str,
+        template: &str,
+        language: &str,
+        params: &[TemplateParam],
+    ) -> Result<ProviderMessageId> {
+        let _ = language;
+        self.send_template(
+            to_e164,
+            template,
+            params.iter().map(|p| p.value.clone()).collect(),
+        )
+        .await
+    }
+
+    /// Sales: download a picture or document a person sent (by Meta's media id).
+    async fn media(&self, media_id: &str) -> Result<MediaBytes> {
+        let _ = media_id;
+        Err(ProviderError::Unavailable(
+            "media is not supported by this sender".into(),
+        ))
+    }
+
+    /// Sales: the sending number's quality rating (`GREEN`, `YELLOW`, `RED`).
+    async fn quality_rating(&self) -> Result<String> {
+        Err(ProviderError::Unavailable(
+            "quality rating is not supported by this sender".into(),
+        ))
+    }
 }
 
 /// A recorded template send: (to, template, params).
@@ -45,6 +105,19 @@ pub type SentTemplate = (String, String, Vec<String>);
 pub struct FakeWhatsApp {
     sent: Arc<Mutex<VecDeque<TemplateMessage>>>,
     count: Arc<AtomicUsize>,
+    texts: Arc<Mutex<VecDeque<SentText>>>,
+    named: Arc<Mutex<VecDeque<(String, String, String, Vec<TemplateParam>)>>>,
+    /// Refusals queued for the next sales sends (free text and named templates), oldest first.
+    refusals: Arc<Mutex<VecDeque<FakeRefusal>>>,
+    media: Arc<Mutex<Vec<(String, MediaBytes)>>>,
+    rating: Arc<Mutex<Option<String>>>,
+}
+
+/// A failure a test queues on the fake ([`ProviderError`] is not `Clone`).
+#[derive(Debug, Clone)]
+pub enum FakeRefusal {
+    Rejected(String),
+    Unavailable(String),
 }
 
 impl FakeWhatsApp {
@@ -85,6 +158,68 @@ impl FakeWhatsApp {
     /// Forget every recorded send.
     pub fn clear(&self) {
         self.sent.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.texts.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.named.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// The free-text sends (sales), oldest first: (to, body).
+    pub fn texts(&self) -> Vec<SentText> {
+        self.texts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// The sales template sends, oldest first: (to, template, language, params).
+    pub fn named_templates(&self) -> Vec<(String, String, String, Vec<TemplateParam>)> {
+        self.named
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Make the next sales send (free text or template) fail with `error`.
+    pub fn refuse_next(&self, error: FakeRefusal) {
+        self.refusals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(error);
+    }
+
+    /// A picture or document `media` will return for `media_id`.
+    pub fn add_media(&self, media_id: &str, bytes: &[u8], content_type: &str) {
+        self.media.lock().unwrap_or_else(|e| e.into_inner()).push((
+            media_id.to_string(),
+            MediaBytes {
+                bytes: bytes.to_vec(),
+                content_type: content_type.to_string(),
+            },
+        ));
+    }
+
+    /// The rating `quality_rating` answers (default `GREEN`).
+    pub fn set_rating(&self, rating: Option<&str>) {
+        *self.rating.lock().unwrap_or_else(|e| e.into_inner()) = rating.map(str::to_string);
+    }
+
+    fn next_refusal(&self) -> Option<ProviderError> {
+        self.refusals
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .map(|e| match e {
+                FakeRefusal::Rejected(m) => ProviderError::Rejected(m),
+                FakeRefusal::Unavailable(m) => ProviderError::Unavailable(m),
+            })
+    }
+
+    fn next_id(&self) -> ProviderMessageId {
+        let n = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+        ProviderMessageId(format!("fake-wa-{n}"))
     }
 }
 
@@ -107,6 +242,62 @@ impl WhatsAppSender for FakeWhatsApp {
 
     async fn send_message(&self, m: &TemplateMessage) -> Result<ProviderMessageId> {
         Ok(self.record(m.clone()))
+    }
+
+    async fn send_text(&self, to_e164: &str, body: &str) -> Result<ProviderMessageId> {
+        if let Some(e) = self.next_refusal() {
+            return Err(e);
+        }
+        let mut texts = self.texts.lock().unwrap_or_else(|e| e.into_inner());
+        if texts.len() >= crate::CAPTURE_LIMIT {
+            texts.pop_front();
+        }
+        texts.push_back((to_e164.to_string(), body.to_string()));
+        drop(texts);
+        Ok(self.next_id())
+    }
+
+    async fn send_named_template(
+        &self,
+        to_e164: &str,
+        template: &str,
+        language: &str,
+        params: &[TemplateParam],
+    ) -> Result<ProviderMessageId> {
+        if let Some(e) = self.next_refusal() {
+            return Err(e);
+        }
+        let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
+        if named.len() >= crate::CAPTURE_LIMIT {
+            named.pop_front();
+        }
+        named.push_back((
+            to_e164.to_string(),
+            template.to_string(),
+            language.to_string(),
+            params.to_vec(),
+        ));
+        drop(named);
+        Ok(self.next_id())
+    }
+
+    async fn media(&self, media_id: &str) -> Result<MediaBytes> {
+        self.media
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(id, _)| id == media_id)
+            .map(|(_, m)| m.clone())
+            .ok_or_else(|| ProviderError::Rejected("unknown media".into()))
+    }
+
+    async fn quality_rating(&self) -> Result<String> {
+        Ok(self
+            .rating
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(|| "GREEN".to_string()))
     }
 }
 
@@ -207,6 +398,74 @@ impl MetaCloudWhatsApp {
         envelope(&m.to_e164, &m.template, &m.language, components)
     }
 
+    /// The JSON request body for a free-text send (inside the 24-hour window).
+    pub fn text_body(&self, to_e164: &str, body: &str) -> Value {
+        json!({
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to_e164.trim_start_matches('+'),
+            "type": "text",
+            "text": {"preview_url": false, "body": body},
+        })
+    }
+
+    /// The JSON request body for a sales template: body parameters in order, each with its
+    /// `parameter_name` when the template was made with named parameters.
+    pub fn named_template_body(
+        &self,
+        to_e164: &str,
+        template: &str,
+        language: &str,
+        params: &[TemplateParam],
+    ) -> Value {
+        let parameters: Vec<Value> = params
+            .iter()
+            .map(|p| match &p.name {
+                Some(n) => json!({"type": "text", "parameter_name": n, "text": p.value}),
+                None => json!({"type": "text", "text": p.value}),
+            })
+            .collect();
+        envelope(
+            to_e164,
+            template,
+            language,
+            vec![json!({"type": "body", "parameters": parameters})],
+        )
+    }
+
+    fn graph_url(&self, tail: &str) -> String {
+        format!(
+            "{}/{}/{}",
+            self.cfg.base_url.trim_end_matches('/'),
+            self.cfg.api_version,
+            tail
+        )
+    }
+
+    async fn get_json(&self, url: &str) -> Result<Value> {
+        let res = self
+            .http
+            .get(url)
+            .bearer_auth(&self.cfg.token)
+            .send()
+            .await
+            .map_err(|e| {
+                ProviderError::Unavailable(format!("whatsapp request failed: {}", e.without_url()))
+            })?;
+        let status = res.status();
+        let body: Value = res.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            let code = body["error"]["code"].as_i64().unwrap_or(0);
+            let detail = format!("whatsapp http {}, meta error {code}/0", status.as_u16());
+            return Err(if meta_error_is_transient(status.as_u16(), code) {
+                ProviderError::Unavailable(detail)
+            } else {
+                ProviderError::Rejected(detail)
+            });
+        }
+        Ok(body)
+    }
+
     async fn post(&self, body: &Value) -> Result<ProviderMessageId> {
         let url = format!(
             "{}/{}/{}/messages",
@@ -289,5 +548,174 @@ impl WhatsAppSender for MetaCloudWhatsApp {
 
     async fn send_message(&self, m: &TemplateMessage) -> Result<ProviderMessageId> {
         self.post(&self.template_message_body(m)).await
+    }
+
+    async fn send_text(&self, to_e164: &str, body: &str) -> Result<ProviderMessageId> {
+        self.post(&self.text_body(to_e164, body)).await
+    }
+
+    async fn send_named_template(
+        &self,
+        to_e164: &str,
+        template: &str,
+        language: &str,
+        params: &[TemplateParam],
+    ) -> Result<ProviderMessageId> {
+        self.post(&self.named_template_body(to_e164, template, language, params))
+            .await
+    }
+
+    async fn media(&self, media_id: &str) -> Result<MediaBytes> {
+        // Meta's media ids are digits; refuse anything else before it reaches a URL.
+        if media_id.is_empty()
+            || !media_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return Err(ProviderError::Rejected("bad media id".into()));
+        }
+        let info = self.get_json(&self.graph_url(media_id)).await?;
+        let url = info["url"]
+            .as_str()
+            .ok_or_else(|| ProviderError::Rejected("whatsapp media without a url".into()))?;
+        let res = self
+            .http
+            .get(url)
+            .bearer_auth(&self.cfg.token)
+            .send()
+            .await
+            .map_err(|e| {
+                ProviderError::Unavailable(format!("whatsapp media failed: {}", e.without_url()))
+            })?;
+        let status = res.status();
+        if !status.is_success() {
+            let detail = format!("whatsapp media http {}", status.as_u16());
+            return Err(if meta_error_is_transient(status.as_u16(), 0) {
+                ProviderError::Unavailable(detail)
+            } else {
+                ProviderError::Rejected(detail)
+            });
+        }
+        let content_type = res
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+            .or_else(|| info["mime_type"].as_str().map(str::to_string))
+            .unwrap_or_else(|| "application/octet-stream".to_string());
+        let bytes = res.bytes().await.map_err(|e| {
+            ProviderError::Unavailable(format!("whatsapp media failed: {}", e.without_url()))
+        })?;
+        Ok(MediaBytes {
+            bytes: bytes.to_vec(),
+            content_type,
+        })
+    }
+
+    async fn quality_rating(&self) -> Result<String> {
+        let url = format!(
+            "{}?fields=quality_rating",
+            self.graph_url(&self.cfg.phone_number_id)
+        );
+        let body = self.get_json(&url).await?;
+        body["quality_rating"]
+            .as_str()
+            .map(str::to_ascii_uppercase)
+            .ok_or_else(|| ProviderError::Rejected("whatsapp response without a rating".into()))
+    }
+}
+
+/// The Meta error code inside a provider error's text (`... meta error 131047/0`), when there
+/// is one. The sales screens turn it into plain words.
+pub fn refusal_code(detail: &str) -> Option<i64> {
+    let (_, tail) = detail.split_once("meta error ")?;
+    let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok().filter(|c: &i64| *c != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn meta() -> MetaCloudWhatsApp {
+        MetaCloudWhatsApp::new(MetaConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            api_version: "v23.0".into(),
+            phone_number_id: "111".into(),
+            token: "t".into(),
+            otp_template: "otp".into(),
+            language: "en".into(),
+            invite_language: "en".into(),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_free_text_body_has_the_cloud_api_shape() {
+        let b = meta().text_body("+919876501234", "Hello there");
+        assert_eq!(b["messaging_product"], "whatsapp");
+        assert_eq!(b["to"], "919876501234");
+        assert_eq!(b["type"], "text");
+        assert_eq!(b["text"]["body"], "Hello there");
+        assert_eq!(b["text"]["preview_url"], false);
+    }
+
+    #[test]
+    fn a_named_template_carries_each_parameter_name() {
+        let params = [
+            TemplateParam {
+                name: Some("customer_name".into()),
+                value: "Anita".into(),
+            },
+            TemplateParam {
+                name: Some("sender_name".into()),
+                value: "Ravi".into(),
+            },
+        ];
+        let b = meta().named_template_body("+919876501234", "cgi_call_followup", "en", &params);
+        let p = &b["template"]["components"][0]["parameters"];
+        assert_eq!(b["template"]["name"], "cgi_call_followup");
+        assert_eq!(b["template"]["language"]["code"], "en");
+        assert_eq!(p[0]["parameter_name"], "customer_name");
+        assert_eq!(p[0]["text"], "Anita");
+        assert_eq!(p[1]["parameter_name"], "sender_name");
+        // A positional template has no names.
+        let params = [TemplateParam {
+            name: None,
+            value: "Anita".into(),
+        }];
+        let b = meta().named_template_body("+91987", "intro", "en", &params);
+        assert!(
+            b["template"]["components"][0]["parameters"][0]
+                .get("parameter_name")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_meta_error_code_is_read_from_the_detail() {
+        assert_eq!(
+            refusal_code("whatsapp http 400, meta error 131047/0"),
+            Some(131047)
+        );
+        assert_eq!(refusal_code("whatsapp http 400, meta error 0/0"), None);
+        assert_eq!(refusal_code("something else"), None);
+    }
+
+    #[tokio::test]
+    async fn the_fake_records_texts_and_refuses_on_request() {
+        let wa = FakeWhatsApp::new();
+        let id = wa.send_text("+919876501234", "Hi").await.unwrap();
+        assert_eq!(id.0, "fake-wa-1");
+        assert_eq!(
+            wa.texts(),
+            [("+919876501234".to_string(), "Hi".to_string())]
+        );
+        wa.refuse_next(FakeRefusal::Rejected(
+            "whatsapp http 400, meta error 131056/0".into(),
+        ));
+        assert!(wa.send_text("+919876501234", "Again").await.is_err());
+        assert_eq!(wa.texts().len(), 1);
+        assert_eq!(wa.quality_rating().await.unwrap(), "GREEN");
     }
 }
