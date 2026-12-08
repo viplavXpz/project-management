@@ -1,0 +1,85 @@
+<script lang="ts">
+	/**
+	 * GuideList: the walk-throughs this person's rights allow, each with "Show me" (AI helper design
+	 * 5.4). A walk-through about a project needs one: the one chosen here (the Help page opened from
+	 * a project starts on that project). "Show me" takes the person to the walk-through's first page,
+	 * then starts it.
+	 */
+	import { goto } from '$app/navigation';
+	import { tick } from 'svelte';
+	import { guides, pathFor } from './run.svelte';
+	import { guideAllowed, type GuideWho } from './visible';
+
+	let { me, projects, chosen = null }: {
+		me: GuideWho | null | undefined;
+		projects: { id: string; name: string }[];
+		/** The project the Help page was opened from, if any. */
+		chosen?: string | null;
+	} = $props();
+
+	const list = $derived(guides.list().filter((g) => guideAllowed(g, me)));
+	let picked = $state<string | null>(null);
+	const project = $derived(projects.find((p) => p.id === (picked ?? chosen))?.id ?? projects[0]?.id ?? null);
+	const needsProject = (id: string) => (guides.list().find((g) => g.id === id)?.steps[0]?.page ?? '').includes('[id]');
+	const shown = $derived(list.some((g) => needsProject(g.id)) && projects.length > 1);
+
+	async function show(id: string) {
+		const first = guides.list().find((g) => g.id === id)?.steps[0];
+		if (!first) return;
+		const path = pathFor(first.page, { id: project ?? undefined });
+		if (!path) return;
+		await goto(path);
+		await tick();
+		guides.start(id);
+	}
+</script>
+
+{#if shown}
+	<div class="which">
+		<label for="guide-project">Show me on</label>
+		<select id="guide-project" class="input" value={project} onchange={(e) => (picked = e.currentTarget.value)}>
+			{#each projects as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+		</select>
+	</div>
+{/if}
+
+<ul role="list" class="guides" data-testid="guide-list">
+	{#each list as g (g.id)}
+		{@const blocked = needsProject(g.id) && !project}
+		<li data-guide-id={g.id}>
+			<span class="title">{g.title}</span>
+			<button type="button" class="btn quiet" disabled={blocked} aria-label="Show me: {g.title}" onclick={() => void show(g.id)}>Show me</button>
+		</li>
+	{/each}
+</ul>
+
+<style>
+	.guides {
+		margin: var(--space-3) 0 0;
+		padding: 0;
+		list-style: none;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		background: var(--surface-1);
+	}
+	li {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		padding: var(--space-3) var(--space-4);
+		border-bottom: 1px solid var(--border);
+	}
+	li:last-child {
+		border-bottom: 0;
+	}
+	.title {
+		color: var(--text-strong);
+	}
+	.which {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		margin-top: var(--space-3);
+	}
+</style>

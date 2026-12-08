@@ -372,6 +372,7 @@
 		aria-disabled={disabled ? 'true' : undefined}
 		onclick={press}
 		data-testid="add-files"
+		data-guide={given ? 'upload-fix' : 'add-files'}
 	>
 		<Icon path={UPLOAD} />{label}<span class="sr-only"> to {milestoneName}</span>
 	</button>{/if}

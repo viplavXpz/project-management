@@ -62,6 +62,7 @@
 	const account = $derived<MenuEntry[]>([
 		{ type: 'label', label: data.me.display_name },
 		{ label: 'Settings', href: '/settings/notifications' },
+		{ label: 'Help', href: page.params.id ? `/help?project=${page.params.id}` : '/help' },
 		...(adminHref ? [{ label: adminMenuLabel(problems), href: access.health && problems > 0 ? '/admin/health' : adminHref }] : []),
 		{ type: 'separator' },
 		{ label: 'Sign out', onselect: () => void signOut() }

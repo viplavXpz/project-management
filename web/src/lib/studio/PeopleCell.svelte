@@ -37,7 +37,7 @@
 	<span>{fromTasks.join(', ') || (canAssign ? 'Nobody on its tasks yet' : '')}</span>
 {:else if canAssign}
 	<!-- Nobody yet: a quiet link-like button (one line); its outline shows on hover and focus. -->
-	<span class="assign" class:empty={mine.length === 0}>
+	<span class="assign" class:empty={mine.length === 0} data-guide="assign">
 		<InlineEdit as="people" label="People on {milestone.name}" value={mine.map((a) => a.user_id)} {options} placeholder="Nobody: assign" {save} done="People saved" />
 	</span>
 {:else}
