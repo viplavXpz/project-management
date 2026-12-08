@@ -4,3 +4,4 @@ mod access;
 mod chat;
 mod kit;
 mod limits;
+mod settings;

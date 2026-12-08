@@ -1369,6 +1369,79 @@
         ]
       }
     },
+    "/api/assistant/settings": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "assistant_settings",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantSettingsView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "404": {
+            "description": "not_found: needs settings.manage"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "assistant_settings_change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantSettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantSettingsView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request: a limit is out of range"
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "404": {
+            "description": "not_found: needs settings.manage"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/assistant/status": {
       "get": {
         "tags": [
@@ -10923,6 +10996,58 @@
           }
         },
         "additionalProperties": false
+      },
+      "AssistantSettingsBody": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "daily_messages",
+          "monthly_tokens"
+        ],
+        "properties": {
+          "daily_messages": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 to 1000."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "monthly_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0 to 1,000,000,000."
+          }
+        }
+      },
+      "AssistantSettingsView": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "daily_messages",
+          "monthly_tokens",
+          "month_tokens_used"
+        ],
+        "properties": {
+          "daily_messages": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Messages one person may send in a day."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "month_tokens_used": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens the studio has used so far this month (IST), everyone's."
+          },
+          "monthly_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The studio's monthly cap, in Gemini tokens."
+          }
+        }
       },
       "AssistantStatus": {
         "type": "object",

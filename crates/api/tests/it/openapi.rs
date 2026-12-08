@@ -119,6 +119,7 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         // AI helper.
         ("/api/assistant/chat", &["post"]),
         ("/api/assistant/status", &["get"]),
+        ("/api/assistant/settings", &["get", "put"]),
     ] {
         let item = paths
             .get(path)

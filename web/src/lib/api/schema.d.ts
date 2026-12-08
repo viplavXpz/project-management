@@ -458,6 +458,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assistant/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["assistant_settings"];
+        put: operations["assistant_settings_change"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant/status": {
         parameters: {
             query?: never;
@@ -3137,6 +3153,37 @@ export interface components {
             history?: components["schemas"]["ChatMessage"][];
             /** @description What the person asked (1 to 4,000 characters). */
             text: string;
+        };
+        AssistantSettingsBody: {
+            /**
+             * Format: int32
+             * @description 1 to 1000.
+             */
+            daily_messages: number;
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description 0 to 1,000,000,000.
+             */
+            monthly_tokens: number;
+        };
+        AssistantSettingsView: {
+            /**
+             * Format: int32
+             * @description Messages one person may send in a day.
+             */
+            daily_messages: number;
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Tokens the studio has used so far this month (IST), everyone's.
+             */
+            month_tokens_used: number;
+            /**
+             * Format: int64
+             * @description The studio's monthly cap, in Gemini tokens.
+             */
+            monthly_tokens: number;
         };
         AssistantStatus: {
             available: boolean;
@@ -8853,6 +8900,83 @@ export interface operations {
                 content?: never;
             };
             /** @description not_found: no assistant.use, a freelancer, or a client */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantSettingsView"];
+                };
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found: needs settings.manage */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_settings_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantSettingsBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantSettingsView"];
+                };
+            };
+            /** @description invalid_request: a limit is out of range */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found: needs settings.manage */
             404: {
                 headers: {
                     [name: string]: unknown;

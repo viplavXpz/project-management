@@ -343,6 +343,11 @@ impl FakeGemini {
             .push_back((Duration::ZERO, Err(err)));
     }
 
+    /// Drop every queued reply (a browser spec starts each conversation from a clean script).
+    pub fn clear(&self) {
+        self.script.lock().unwrap().clear();
+    }
+
     /// How many queued replies are left.
     pub fn left(&self) -> usize {
         self.script.lock().unwrap().len()

@@ -32,6 +32,8 @@ pub mod state;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support;
 #[cfg(feature = "test-endpoints")]
+pub mod test_support_assistant;
+#[cfg(feature = "test-endpoints")]
 pub mod test_support_client_home;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support_hooks;
@@ -133,7 +135,8 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(test_support_my_work::router())
         .merge(test_support_client_home::router())
         .merge(test_support_notify::router())
-        .merge(test_support_hooks::router());
+        .merge(test_support_hooks::router())
+        .merge(test_support_assistant::router());
     // PERM-3, FUZZ-1: a project the caller cannot see is `404`, an archived one is read-only for
     // planning writes, before any handler reads the body. Inside the record limit below, which
     // counts attempts however the request ends.
