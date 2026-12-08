@@ -68,6 +68,7 @@ async fn world(pool: PgPool) -> World {
         whatsapp: Arc::new(FakeWhatsApp::new()),
         google: Arc::new(auth::google::UnconfiguredVerifier),
         storage: Arc::new(storage::MemoryStore::new()),
+        sales: std::sync::Arc::new(api::sales_deps::SalesDeps::fake()),
     };
     World {
         app: build_app(state),
@@ -355,6 +356,7 @@ async fn me_lists_capability_keys_not_role_names(pool: PgPool) {
             "display_name",
             "preview_of",
             "project_caps",
+            "sales_caps",
             "side",
             "studio_caps",
             "user_id"

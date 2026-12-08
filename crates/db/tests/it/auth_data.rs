@@ -88,7 +88,7 @@ async fn builtin_role_capabilities_match_brief(pool: PgPool) {
     let lead: BTreeSet<&str> = all_studio
         .iter()
         .copied()
-        .filter(|k| !LEAD_EXCLUDED.contains(k))
+        .filter(|k| !LEAD_EXCLUDED.contains(k) && !k.starts_with("sales."))
         .collect();
     let artist: BTreeSet<&str> = ARTIST.iter().copied().collect();
     let expect = [
@@ -162,7 +162,7 @@ async fn builtin_role_capabilities_match_brief(pool: PgPool) {
         .fetch_one(&db.admin)
         .await
         .unwrap();
-    assert_eq!(n, 6);
+    assert_eq!(n, 8, "six studio built-ins and the two sales roles");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

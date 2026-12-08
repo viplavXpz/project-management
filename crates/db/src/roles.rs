@@ -254,7 +254,14 @@ pub async fn seed_builtin_roles(
         }
         ids.push(RoleId(id));
     }
-    for (key, name, caps) in SALES_BUILTIN_ROLES {
+    // Migration tests seed a database stopped before 0051 (no sales area yet): skip the sales
+    // built-ins there; their ids read as nil.
+    let sales_area: bool = sqlx::query_scalar(
+        "select exists (select 1 from information_schema.columns          where table_schema = 'app' and table_name = 'roles' and column_name = 'area')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    for (key, name, caps) in SALES_BUILTIN_ROLES.into_iter().filter(|_| sales_area) {
         let created: Option<Uuid> = sqlx::query_scalar(
             "insert into app.roles (studio_id, side, name, project_scope, is_builtin, builtin_key, area)              values ($1, 'studio', $2, 'all', true, $3, 'sales')              on conflict (studio_id, builtin_key) do nothing              returning id",
         )
@@ -288,11 +295,15 @@ pub async fn seed_builtin_roles(
         };
         ids.push(RoleId(id));
     }
-    // The sales statuses of a new studio (sales CRM contract C2), idempotent.
-    sqlx::query("select app.sales_seed_studio($1)")
-        .bind(studio_id.as_uuid())
-        .execute(&mut *tx)
-        .await?;
+    if sales_area {
+        // The sales statuses of a new studio (sales CRM contract C2), idempotent.
+        sqlx::query("select app.sales_seed_studio($1)")
+            .bind(studio_id.as_uuid())
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        ids.extend([RoleId(Uuid::nil()), RoleId(Uuid::nil())]);
+    }
     tx.commit().await?;
     Ok(BuiltinRoles {
         admin: ids[0],

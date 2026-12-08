@@ -321,7 +321,7 @@ async fn cannot_delete_builtin(pool: PgPool) {
     }
     assert_eq!(
         count(h, "select count(*) from app.roles where is_builtin").await,
-        6
+        8 // six studio built-ins and the two sales roles (not listed in the roles admin)
     );
     assert_eq!(
         count(h, "select count(*) from app.role_capabilities").await,

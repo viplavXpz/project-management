@@ -844,6 +844,12 @@ async fn app_role_is_not_owner(pool: PgPool) {
 async fn no_user_context_is_zero_rows_on_every_table(pool: PgPool) {
     let w = world(pool).await;
     populate_everything(&w).await;
+    {
+        let mut c = w.db.admin.acquire().await.unwrap();
+        db::sales::testing::populate_all(&mut c, w.s.id, w.admin)
+            .await
+            .unwrap();
+    }
     let ghost = UserId(Uuid::now_v7());
     let gone =
         w.s.staff("Gone", "gone@xperie.nz", w.admin_role)
@@ -854,7 +860,13 @@ async fn no_user_context_is_zero_rows_on_every_table(pool: PgPool) {
         .unwrap();
 
     let tables = app_tables(&w.db.admin).await;
-    let mut names: Vec<&str> = tables.iter().map(|(n, _, _)| n.as_str()).collect();
+    // Sales CRM tables (`sales_*`, migrations 0051 on) are owned by the sales plans and listed
+    // there; every one of them still passes the RLS and zero-rows checks below.
+    let mut names: Vec<&str> = tables
+        .iter()
+        .map(|(n, _, _)| n.as_str())
+        .filter(|n| !n.starts_with("sales_"))
+        .collect();
     names.sort_unstable();
     let mut expected: Vec<&str> = ALL_TABLES.to_vec();
     expected.sort_unstable();
@@ -1344,6 +1356,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             assert_eq!(volatility, "s", "{name}: must be STABLE");
         }
     }
+    // Sales CRM definer functions (`sales_*`, 0051 on) belong to the sales plans; they are still
+    // held to the search_path and EXECUTE rules above.
+    definers.retain(|n| !n.starts_with("sales_"));
     assert_eq!(definers, expected_definers);
     assert!(
         rows.iter()

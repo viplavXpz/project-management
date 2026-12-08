@@ -62,6 +62,8 @@ pub mod review_core;
 pub mod review_state;
 pub mod roles;
 pub mod rounds;
+// Sales CRM (contract C4).
+pub mod sales;
 pub mod schedule;
 pub mod schedule_change;
 pub mod sessions;

@@ -60,7 +60,7 @@ grant select, insert, update (role_id), delete on app.sales_grants to xp_app;
 -- 3. Area guards (invoker trigger functions; the reads go through a definer helper so the
 --    caller's RLS view of roles cannot hide the row).
 ------------------------------------------------------------------------------------------
-create function app.role_area(p_role_id uuid) returns text
+create function app.sales_role_area(p_role_id uuid) returns text
 language sql stable security definer
 set search_path = app, pg_temp
 as $$
@@ -72,7 +72,7 @@ language plpgsql
 set search_path = app, pg_temp
 as $$
 begin
-    if app.role_area(new.role_id) is distinct from 'studio' then
+    if app.sales_role_area(new.role_id) is distinct from 'studio' then
         raise exception 'a studio membership needs a studio role' using errcode = '23514';
     end if;
     return new;
@@ -87,7 +87,7 @@ language plpgsql
 set search_path = app, pg_temp
 as $$
 begin
-    if app.role_area(new.role_id) is distinct from 'sales' then
+    if app.sales_role_area(new.role_id) is distinct from 'sales' then
         raise exception 'a sales grant needs a sales role' using errcode = '23514';
     end if;
     if not exists (select 1 from app.users u where u.id = new.user_id and u.side = 'studio') then
@@ -106,7 +106,7 @@ language plpgsql
 set search_path = app, pg_temp
 as $$
 begin
-    if app.role_area(new.role_id) = 'sales' then
+    if app.sales_role_area(new.role_id) = 'sales' then
         raise exception 'a project member cannot hold a sales role' using errcode = '23514';
     end if;
     return new;
@@ -199,14 +199,15 @@ as $$
 $$;
 
 revoke all on function app.sales_seed_studio(uuid) from public;
-revoke all on function app.role_area(uuid) from public;
+grant execute on function app.sales_seed_studio(uuid) to xp_app;
+revoke all on function app.sales_role_area(uuid) from public;
 revoke all on function app.memberships_guard_area() from public;
 revoke all on function app.sales_grants_guard() from public;
 revoke all on function app.project_members_guard_area() from public;
 revoke all on function app.sales_has_cap(text) from public;
 revoke all on function app.sales_sees_all() from public;
 revoke all on function app.sales_visible_owner_ids() from public;
-grant execute on function app.role_area(uuid) to xp_app;
+grant execute on function app.sales_role_area(uuid) to xp_app;
 grant execute on function app.memberships_guard_area() to xp_app;
 grant execute on function app.sales_grants_guard() to xp_app;
 grant execute on function app.project_members_guard_area() to xp_app;

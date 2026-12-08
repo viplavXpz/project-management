@@ -1,0 +1,524 @@
+//! People and companies: reads, status changes and ownership (contract C4).
+
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use domain::ids::{StudioId, UserId};
+use domain::sales::ids::{SalesCompanyId, SalesListId, SalesPersonId};
+use domain::sales::live::SalesTopic;
+use domain::sales::status::{Lane, SetStatus, StatusDef, StatusError, apply_status};
+use domain::sales::timeline::{EntryKind, NewEntry};
+use serde_json::json;
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use super::{live, timeline};
+use crate::audit::{self, AuditEntry};
+
+/// One `app.sales_people` row.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct PersonRow {
+    pub id: Uuid,
+    pub studio_id: Uuid,
+    pub company_id: Option<Uuid>,
+    pub owner_id: Option<Uuid>,
+    pub name: String,
+    pub job_title: Option<String>,
+    pub email: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub location: Option<String>,
+    pub country: Option<String>,
+    pub time_zone: Option<String>,
+    pub status: String,
+    pub lane: String,
+    pub follow_up_on: Option<NaiveDate>,
+    pub follow_up_time: Option<NaiveTime>,
+    pub meeting_at: Option<DateTime<Utc>>,
+    pub meeting_remarks: Option<String>,
+    pub lost_reason: Option<String>,
+    pub lead_date: Option<NaiveDate>,
+    pub data_source: Option<String>,
+    pub lead_category: Option<String>,
+    pub list_id: Option<Uuid>,
+    pub apollo_id: Option<String>,
+    pub do_not_contact: bool,
+    pub whatsapp_opt_out: bool,
+    pub email_opt_out: bool,
+    pub email_bounced: bool,
+    pub tries: i32,
+    pub last_try_at: Option<DateTime<Utc>>,
+    pub next_try_at: Option<DateTime<Utc>>,
+    pub parked_at: Option<DateTime<Utc>>,
+    pub needs_whatsapp_at: Option<DateTime<Utc>>,
+    pub needs_email_at: Option<DateTime<Utc>>,
+    pub needs_call_at: Option<DateTime<Utc>>,
+    pub needs_preview: Option<String>,
+    pub last_call_at: Option<DateTime<Utc>>,
+    pub last_activity_at: Option<DateTime<Utc>>,
+    pub twenty_id: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl PersonRow {
+    pub fn person_id(&self) -> SalesPersonId {
+        SalesPersonId(self.id)
+    }
+    pub fn owner(&self) -> Option<UserId> {
+        self.owner_id.map(UserId)
+    }
+    pub fn list(&self) -> Option<SalesListId> {
+        self.list_id.map(SalesListId)
+    }
+}
+
+/// The select list of [`PersonRow`] (citext and char columns cast to text). Prefix-free: use it
+/// as `select {PERSON_COLS} from app.sales_people`.
+pub const PERSON_COLS: &str = "id, studio_id, company_id, owner_id, name, job_title, email::text as email, \
+     linkedin_url, location, country::text as country, time_zone, status, lane, follow_up_on, \
+     follow_up_time, meeting_at, meeting_remarks, lost_reason, lead_date, data_source, \
+     lead_category, list_id, apollo_id, do_not_contact, whatsapp_opt_out, email_opt_out, \
+     email_bounced, tries, last_try_at, next_try_at, parked_at, needs_whatsapp_at, \
+     needs_email_at, needs_call_at, needs_preview, last_call_at, last_activity_at, twenty_id, \
+     created_at, updated_at";
+
+/// One `app.sales_companies` row.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct CompanyRow {
+    pub id: Uuid,
+    pub studio_id: Uuid,
+    pub name: String,
+    pub website: Option<String>,
+    pub location: Option<String>,
+    pub country: Option<String>,
+    pub segment: Option<String>,
+    pub sub_segment: Option<String>,
+    pub owner_id: Option<Uuid>,
+    pub client_company_id: Option<Uuid>,
+    pub notes: Option<String>,
+    pub twenty_id: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+pub const COMPANY_COLS: &str = "id, studio_id, name, website, location, country::text as country, segment, \
+     sub_segment, owner_id, client_company_id, notes, twenty_id, created_at, updated_at";
+
+/// One `app.sales_phones` row.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct PhoneRow {
+    pub id: Uuid,
+    pub studio_id: Uuid,
+    pub person_id: Uuid,
+    pub e164: String,
+    pub is_main: bool,
+    pub raw: Option<String>,
+    pub valid: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+pub const PHONE_COLS: &str = "id, studio_id, person_id, e164, is_main, raw, valid, created_at";
+
+/// One `app.sales_lists` row.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct ListRow {
+    pub id: Uuid,
+    pub studio_id: Uuid,
+    pub name: String,
+    pub priority: i32,
+    pub source: String,
+    pub twenty_id: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+pub const LIST_COLS: &str = "id, studio_id, name, priority, source, twenty_id, created_at";
+
+/// The person, or `None` when it does not exist or the context may not see it.
+pub async fn person(
+    conn: &mut PgConnection,
+    id: SalesPersonId,
+) -> Result<Option<PersonRow>, sqlx::Error> {
+    sqlx::query_as(&format!("select {PERSON_COLS} from app.sales_people where id = $1"))
+        .bind(id.as_uuid())
+        .fetch_optional(conn)
+        .await
+}
+
+/// The company, or `None` when it does not exist or the context may not see it.
+pub async fn company(
+    conn: &mut PgConnection,
+    id: SalesCompanyId,
+) -> Result<Option<CompanyRow>, sqlx::Error> {
+    sqlx::query_as(&format!("select {COMPANY_COLS} from app.sales_companies where id = $1"))
+        .bind(id.as_uuid())
+        .fetch_optional(conn)
+        .await
+}
+
+/// The person's phones, main first.
+pub async fn phones(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+) -> Result<Vec<PhoneRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "select {PHONE_COLS} from app.sales_phones where person_id = $1 \
+         order by is_main desc, created_at, id"
+    ))
+    .bind(person.as_uuid())
+    .fetch_all(conn)
+    .await
+}
+
+/// The studio's status list, by position.
+pub async fn statuses(conn: &mut PgConnection) -> Result<Vec<StatusDef>, sqlx::Error> {
+    let rows: Vec<(String, String, String, bool, bool, bool, i32)> = sqlx::query_as(
+        "select code, label, lane, needs_follow_up, quick_button, hidden, position \
+         from app.sales_statuses where studio_id = app.sales_studio_id() \
+         order by position, code",
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(code, label, lane, needs_follow_up, quick_button, hidden, position)| {
+            Some(StatusDef {
+                code,
+                label,
+                lane: Lane::parse(&lane)?,
+                needs_follow_up,
+                quick_button,
+                hidden,
+                position,
+            })
+        })
+        .collect())
+}
+
+/// One status definition of the context's studio.
+pub async fn status_def(
+    conn: &mut PgConnection,
+    code: &str,
+) -> Result<Option<StatusDef>, sqlx::Error> {
+    Ok(statuses(conn).await?.into_iter().find(|d| d.code == code))
+}
+
+/// Who a number belongs to (incoming calls and messages).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhoneOwner {
+    pub person: SalesPersonId,
+    pub company: Option<SalesCompanyId>,
+    pub owner: Option<UserId>,
+    pub name: String,
+    pub company_name: Option<String>,
+}
+
+/// The person a number belongs to, main or extra number, in `studio`. Meant for the system
+/// context ([`super::with_system`]); in a person's context it finds only people they see. When
+/// several people share the number, a main number wins, then the most recent activity.
+pub async fn owner_of_phone(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    e164: &str,
+) -> Result<Option<PhoneOwner>, sqlx::Error> {
+    let row: Option<(Uuid, Option<Uuid>, Option<Uuid>, String, Option<String>)> = sqlx::query_as(
+        "select p.id, p.company_id, p.owner_id, p.name, c.name \
+         from app.sales_phones ph \
+         join app.sales_people p on p.id = ph.person_id \
+         left join app.sales_companies c on c.id = p.company_id \
+         where ph.studio_id = $1 and ph.e164 = $2 and ph.valid \
+         order by ph.is_main desc, p.last_activity_at desc nulls last, p.created_at desc, p.id \
+         limit 1",
+    )
+    .bind(studio.as_uuid())
+    .bind(e164)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(|(person, company, owner, name, company_name)| PhoneOwner {
+        person: SalesPersonId(person),
+        company: company.map(SalesCompanyId),
+        owner: owner.map(UserId),
+        name,
+        company_name,
+    }))
+}
+
+/// What [`set_status`] changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusChange {
+    pub from: String,
+    pub to: String,
+    pub lane: Lane,
+    pub timeline_id: Uuid,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SetStatusError {
+    /// The person does not exist or the context may not see it (answer 404).
+    #[error("not found")]
+    NotFound,
+    #[error("{0}")]
+    Status(#[from] StatusError),
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
+}
+
+/// Set a person's status by the rules of design §6.2: writes the person's fields, a Status
+/// timeline entry and live hints (the owner and the sales lead).
+pub async fn set_status(
+    conn: &mut PgConnection,
+    actor: UserId,
+    person: SalesPersonId,
+    req: &SetStatus,
+    now: DateTime<Utc>,
+) -> Result<StatusChange, SetStatusError> {
+    set_status_by(conn, Some(actor), person, req, now).await
+}
+
+/// [`set_status`] with an optional actor (the tool's own mechanical statuses have none).
+pub async fn set_status_by(
+    conn: &mut PgConnection,
+    actor: Option<UserId>,
+    person: SalesPersonId,
+    req: &SetStatus,
+    now: DateTime<Utc>,
+) -> Result<StatusChange, SetStatusError> {
+    let before: Option<(String, Uuid, Option<Uuid>)> = sqlx::query_as(
+        "select status, studio_id, owner_id from app.sales_people where id = $1 for update",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((from, studio, owner)) = before else {
+        return Err(SetStatusError::NotFound);
+    };
+    let def = status_def(conn, &req.code)
+        .await?
+        .ok_or(StatusError::UnknownStatus)?;
+    let w = apply_status(&def, req)?;
+    sqlx::query(
+        "update app.sales_people set status = $2, lane = $3, follow_up_on = $4, \
+           follow_up_time = $5, meeting_at = coalesce($6, meeting_at), \
+           meeting_remarks = case when $6::timestamptz is not null then $7 else meeting_remarks end, \
+           lost_reason = case when $3 = 'closed' then coalesce($8, lost_reason) else null end, \
+           tries = case when $9 then 0 else tries end, \
+           next_try_at = case when $9 then null else next_try_at end, \
+           parked_at = case when $9 then null else parked_at end, \
+           updated_at = $10 \
+         where id = $1",
+    )
+    .bind(person.as_uuid())
+    .bind(&w.code)
+    .bind(w.lane.as_str())
+    .bind(w.follow_up_on)
+    .bind(w.follow_up_time)
+    .bind(w.meeting_at)
+    .bind(&w.meeting_remarks)
+    .bind(&w.lost_reason)
+    .bind(w.reset_retry)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    let studio = StudioId(studio);
+    let summary = if from == w.code {
+        def.label.clone()
+    } else {
+        format!("{} → {}", from, w.code)
+    };
+    let timeline_id = timeline::add(
+        conn,
+        studio,
+        &NewEntry {
+            person,
+            at: now,
+            actor,
+            kind: EntryKind::Status,
+            summary,
+            data: json!({
+                "from": from,
+                "to": w.code,
+                "follow_up_on": w.follow_up_on,
+                "follow_up_time": w.follow_up_time,
+                "meeting_at": w.meeting_at,
+                "lost_reason": w.lost_reason,
+            }),
+            ref_id: None,
+        },
+    )
+    .await?;
+    hint_person(conn, studio, owner.map(UserId), person).await?;
+    Ok(StatusChange {
+        from,
+        to: w.code,
+        lane: w.lane,
+        timeline_id,
+    })
+}
+
+/// Live hints for a changed person: their owner's Today and person page, and the sales lead.
+pub async fn hint_person(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    owner: Option<UserId>,
+    person: SalesPersonId,
+) -> Result<(), sqlx::Error> {
+    if let Some(owner) = owner {
+        live::hint_user(conn, studio, owner, SalesTopic::Person, Some(person.as_uuid())).await?;
+        live::hint_user(conn, studio, owner, SalesTopic::Today, None).await?;
+    }
+    live::hint_all(conn, studio, SalesTopic::Person, Some(person.as_uuid())).await
+}
+
+/// Give a company, and everyone at it, to `to` (`None`: back to the unassigned pool). One Owner
+/// timeline entry per person whose owner changed; live hints to the old and new owners and the
+/// sales lead; an audit event when a person acted. `RowNotFound` when the context cannot write
+/// the company (a rep never moves a company they do not own, nor to someone else).
+pub async fn assign_company(
+    conn: &mut PgConnection,
+    actor: Option<UserId>,
+    company: SalesCompanyId,
+    to: Option<UserId>,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "select studio_id, owner_id from app.sales_companies where id = $1 for update",
+    )
+    .bind(company.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((studio, old_company_owner)) = row else {
+        return Err(sqlx::Error::RowNotFound);
+    };
+    let studio = StudioId(studio);
+    let to_uuid = to.map(|u| u.as_uuid());
+    let updated = sqlx::query(
+        "update app.sales_companies set owner_id = $2, updated_at = $3 where id = $1",
+    )
+    .bind(company.as_uuid())
+    .bind(to_uuid)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(sqlx::Error::RowNotFound);
+    }
+    let moved: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "with old as (select id, owner_id from app.sales_people \
+                      where company_id = $1 and owner_id is distinct from $2 for update) \
+         update app.sales_people p set owner_id = $2, updated_at = $3 \
+         from old where p.id = old.id \
+         returning p.id, old.owner_id",
+    )
+    .bind(company.as_uuid())
+    .bind(to_uuid)
+    .bind(now)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut old_owners: Vec<Uuid> = moved.iter().filter_map(|(_, o)| *o).collect();
+    old_owners.extend(old_company_owner);
+    old_owners.sort();
+    old_owners.dedup();
+    for (person, from) in &moved {
+        timeline::add(
+            conn,
+            studio,
+            &NewEntry {
+                person: SalesPersonId(*person),
+                at: now,
+                actor,
+                kind: EntryKind::Owner,
+                summary: String::new(),
+                data: json!({ "from": from, "to": to_uuid, "company_id": company.as_uuid() }),
+                ref_id: Some(company.as_uuid()),
+            },
+        )
+        .await?;
+    }
+    if let Some(actor) = actor {
+        audit::record(
+            conn,
+            AuditEntry {
+                actor: Some(actor),
+                preview_of: None,
+                action: "sales.owner_changed",
+                target_type: "sales_company",
+                target_id: Some(company.as_uuid()),
+                data: json!({ "from": old_company_owner, "to": to_uuid, "people": moved.len() }),
+                at: now,
+            },
+        )
+        .await?;
+    }
+    for owner in old_owners.iter().copied().chain(to_uuid) {
+        live::hint_user(conn, studio, UserId(owner), SalesTopic::Today, None).await?;
+    }
+    live::hint_all(conn, studio, SalesTopic::Board, None).await
+}
+
+/// Give a person to `to`. A person at a company moves with the whole company
+/// ([`assign_company`]); a person with no company moves alone.
+pub async fn assign_person(
+    conn: &mut PgConnection,
+    actor: Option<UserId>,
+    person: SalesPersonId,
+    to: Option<UserId>,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let row: Option<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "select studio_id, company_id, owner_id from app.sales_people where id = $1 for update",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((studio, company, from)) = row else {
+        return Err(sqlx::Error::RowNotFound);
+    };
+    if let Some(company) = company {
+        return assign_company(conn, actor, SalesCompanyId(company), to, now).await;
+    }
+    let studio = StudioId(studio);
+    let to_uuid = to.map(|u| u.as_uuid());
+    if from == to_uuid {
+        return Ok(());
+    }
+    let updated =
+        sqlx::query("update app.sales_people set owner_id = $2, updated_at = $3 where id = $1")
+            .bind(person.as_uuid())
+            .bind(to_uuid)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+    if updated.rows_affected() == 0 {
+        return Err(sqlx::Error::RowNotFound);
+    }
+    timeline::add(
+        conn,
+        studio,
+        &NewEntry {
+            person,
+            at: now,
+            actor,
+            kind: EntryKind::Owner,
+            summary: String::new(),
+            data: json!({ "from": from, "to": to_uuid }),
+            ref_id: None,
+        },
+    )
+    .await?;
+    if let Some(actor) = actor {
+        audit::record(
+            conn,
+            AuditEntry {
+                actor: Some(actor),
+                preview_of: None,
+                action: "sales.owner_changed",
+                target_type: "sales_person",
+                target_id: Some(person.as_uuid()),
+                data: json!({ "from": from, "to": to_uuid }),
+                at: now,
+            },
+        )
+        .await?;
+    }
+    for owner in from.into_iter().chain(to_uuid) {
+        live::hint_user(conn, studio, UserId(owner), SalesTopic::Today, None).await?;
+    }
+    live::hint_all(conn, studio, SalesTopic::Board, None).await
+}
