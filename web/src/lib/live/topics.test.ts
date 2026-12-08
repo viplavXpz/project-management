@@ -105,4 +105,14 @@ describe('the pages declare the keys the hints refresh (Plan 6 x 7, ruling 3)', 
 			if (!NOT_LIVE.has(k)) expect(reachable, k).toContain(k);
 		}
 	});
+
+	it('sales_topics_refresh_their_own_keys', () => {
+		expect(keysFor(c('sales_today', null))).toEqual(['app:sales_today']);
+		expect(keysFor(c('sales_inbox', null))).toEqual(['app:sales_inbox']);
+		expect(keysFor({ t: 'sales_person', p: null, s: 'abc' })).toEqual(['app:sales_person', 'app:sales_person:abc']);
+		expect(keysFor(c('sales_calls', null))).toEqual(['app:sales_calls']);
+		expect(keysFor(c('sales_board', null))).toEqual(['app:sales_board']);
+		expect(pathsFor(c('sales_today', null))).toEqual([]);
+		expect(parseChange('{"t":"sales_inbox","p":null,"s":null}')).toEqual({ t: 'sales_inbox', p: null, s: null });
+	});
 });

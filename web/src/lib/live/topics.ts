@@ -19,7 +19,14 @@ export type Topic =
 	| 'history'
 	| 'work'
 	| 'notices'
-	| 'access';
+	| 'access'
+	// Sales CRM: never about a project; each page declares `app:<topic>` (and the person page
+	// `app:sales_person:<id>`).
+	| 'sales_today'
+	| 'sales_inbox'
+	| 'sales_person'
+	| 'sales_calls'
+	| 'sales_board';
 
 export const TOPICS: readonly Topic[] = [
 	'project',
@@ -31,7 +38,12 @@ export const TOPICS: readonly Topic[] = [
 	'history',
 	'work',
 	'notices',
-	'access'
+	'access',
+	'sales_today',
+	'sales_inbox',
+	'sales_person',
+	'sales_calls',
+	'sales_board'
 ];
 
 export interface LiveChange {
@@ -59,6 +71,16 @@ export function keysFor(c: LiveChange): string[] {
 			break;
 		case 'access':
 			break;
+		case 'sales_today':
+		case 'sales_inbox':
+		case 'sales_calls':
+		case 'sales_board':
+			keys.push(`app:${c.t}`);
+			break;
+		case 'sales_person':
+			keys.push('app:sales_person');
+			if (c.s) keys.push(`app:sales_person:${c.s}`);
+			break;
 	}
 	if (c.t === 'project' || c.t === 'planning' || c.t === 'history') {
 		if (c.p) keys.push(`app:project:${c.p}`, `app:history:${c.p}`);
@@ -77,7 +99,7 @@ export function keysFor(c: LiveChange): string[] {
  */
 export function pathsFor(c: LiveChange): string[] {
 	const paths: string[] = [];
-	if (c.p && c.t !== 'comments' && c.t !== 'notices' && c.t !== 'access') {
+	if (c.p && c.t !== 'comments' && c.t !== 'notices' && c.t !== 'access' && !c.t.startsWith('sales_')) {
 		paths.push(`/api/projects/${c.p}`);
 	}
 	// The schedule window and My work refresh themselves (`onLive`), without rerunning their

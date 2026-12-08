@@ -138,6 +138,10 @@ export const LABELS: Record<string, string> = {
 	'project.media_deleted': "Deleted an archived project's media",
 	'project.media_restored': "Restored an archived project's media",
 
+	// Sales CRM (the lanes' actions are added here when they are merged)
+	'sales.owner_changed': 'Moved sales leads to another rep',
+	'sales.settings_changed': 'Changed a sales setting',
+
 	// Operations
 	'job.replayed': 'Ran a background job again',
 	'ops.test_alert': 'Sent a test alert from the System page'

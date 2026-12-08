@@ -9636,6 +9636,58 @@
         ]
       }
     },
+    "/api/sales/people/{id}/wrap-up": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "wrap_up",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WrapUp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrapUpResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "422": {
+            "description": "invalid"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/schedule": {
       "get": {
         "tags": [
@@ -11377,6 +11429,13 @@
             "description": "ISO weekdays, 1 = Monday ... 7 = Sunday, ascending."
           }
         }
+      },
+      "CallSource": {
+        "type": "string",
+        "enum": [
+          "browser",
+          "phone"
+        ]
       },
       "Candidate": {
         "type": "object",
@@ -15788,7 +15847,8 @@
           "display_name",
           "side",
           "studio_caps",
-          "project_caps"
+          "project_caps",
+          "sales_caps"
         ],
         "properties": {
           "access_ends_on": {
@@ -15825,6 +15885,13 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          "sales_caps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sales capability keys the caller holds through either grant (sales CRM); empty when none."
           },
           "side": {
             "type": "string"
@@ -21051,6 +21118,14 @@
           }
         }
       },
+      "SalesCallId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "SalesPersonId": {
+        "type": "string",
+        "format": "uuid"
+      },
       "ScheduleAgreedHow": {
         "type": "object",
         "description": "How a client date was agreed: `recorded` when the studio recorded it for the client (with\nthe channel), otherwise the client agreed in the portal. `on` is the day agreed (IST).",
@@ -21753,6 +21828,50 @@
               "$ref": "#/components/schemas/ItemBody"
             },
             "description": "The version's items, in order."
+          }
+        }
+      },
+      "SetStatus": {
+        "type": "object",
+        "description": "A status change asked for by a person (or by the tool for its few mechanical ones).",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "follow_up_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "follow_up_time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lost_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meeting_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "meeting_remarks": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -24495,6 +24614,88 @@
             "type": "string",
             "format": "date",
             "description": "The Sunday that ends this week."
+          }
+        }
+      },
+      "WrapUp": {
+        "type": "object",
+        "required": [
+          "source",
+          "connected"
+        ],
+        "properties": {
+          "call_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SalesCallId"
+              }
+            ]
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "number_e164": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "remark": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/CallSource"
+          },
+          "status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SetStatus"
+              }
+            ]
+          }
+        }
+      },
+      "WrapUpResponse": {
+        "type": "object",
+        "description": "What the wrap-up answers (contract C5.1).",
+        "required": [
+          "tries",
+          "parked"
+        ],
+        "properties": {
+          "next_person_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SalesPersonId",
+                "description": "The next person in the rep's Today order, to open at once."
+              }
+            ]
+          },
+          "next_try_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "parked": {
+            "type": "boolean"
+          },
+          "tries": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       }

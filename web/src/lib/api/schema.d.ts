@@ -2729,6 +2729,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/people/{id}/wrap-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["wrap_up"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/schedule": {
         parameters: {
             query?: never;
@@ -3262,6 +3278,8 @@ export interface components {
             /** @description ISO weekdays, 1 = Monday ... 7 = Sunday, ascending. */
             weekdays: number[];
         };
+        /** @enum {string} */
+        CallSource: "browser" | "phone";
         Candidate: {
             name: string;
             /** Format: uuid */
@@ -4700,6 +4718,8 @@ export interface components {
             project_caps: {
                 [key: string]: string[];
             };
+            /** @description Sales capability keys the caller holds through either grant (sales CRM); empty when none. */
+            sales_caps: string[];
             side: string;
             /** @description Dotted capability keys of the studio role; always empty for client users. */
             studio_caps: string[];
@@ -6402,6 +6422,10 @@ export interface components {
             project_id: string;
             stage: components["schemas"]["Stage"];
         };
+        /** Format: uuid */
+        SalesCallId: string;
+        /** Format: uuid */
+        SalesPersonId: string;
         /**
          * @description How a client date was agreed: `recorded` when the studio recorded it for the client (with
          *     the channel), otherwise the client agreed in the portal. `on` is the day agreed (IST).
@@ -6626,6 +6650,17 @@ export interface components {
         SetItems: {
             /** @description The version's items, in order. */
             items: components["schemas"]["ItemBody"][];
+        };
+        /** @description A status change asked for by a person (or by the tool for its few mechanical ones). */
+        SetStatus: {
+            code: string;
+            /** Format: date */
+            follow_up_on?: string | null;
+            follow_up_time?: string | null;
+            lost_reason?: string | null;
+            /** Format: date-time */
+            meeting_at?: string | null;
+            meeting_remarks?: string | null;
         };
         ShareAsked: {
             /** @description When the client gets it. Until then it can be undone, and they see nothing. */
@@ -7608,6 +7643,23 @@ export interface components {
              * @description The Sunday that ends this week.
              */
             week_end: string;
+        };
+        WrapUp: {
+            call_id?: null | components["schemas"]["SalesCallId"];
+            connected: boolean;
+            number_e164?: string | null;
+            remark?: string | null;
+            source: components["schemas"]["CallSource"];
+            status?: null | components["schemas"]["SetStatus"];
+        };
+        /** @description What the wrap-up answers (contract C5.1). */
+        WrapUpResponse: {
+            next_person_id?: null | components["schemas"]["SalesPersonId"];
+            /** Format: date-time */
+            next_try_at?: string | null;
+            parked: boolean;
+            /** Format: int32 */
+            tries: number;
         };
     };
     responses: never;
@@ -14862,6 +14914,45 @@ export interface operations {
                 content?: never;
             };
             /** @description project_archived */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    wrap_up: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WrapUp"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WrapUpResponse"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid */
             422: {
                 headers: {
                     [name: string]: unknown;
