@@ -134,8 +134,7 @@ pub trait CallProvider: Send + Sync {
     /// Streamed, capped at [`RECORDING_MAX_BYTES`]; refused unless it is audio.
     async fn fetch_recording(&self, url: &str) -> Result<RecordingBytes, CallError>;
     async fn softphone_login(&self, rep_user: &str) -> Result<SoftphoneLogin, CallError>;
-    async fn provision_user(&self, email: &str, name: &str)
-    -> Result<ProvisionedUser, CallError>;
+    async fn provision_user(&self, email: &str, name: &str) -> Result<ProvisionedUser, CallError>;
 }
 
 /// Exotel account details (read from the environment by the API, never logged).
@@ -350,9 +349,8 @@ impl ExotelCalls {
             )
             .await
         {
-            Ok(v) => text(v.get("Data")).ok_or_else(|| {
-                CallError::Transient("Exotel's token answer had no token".into())
-            }),
+            Ok(v) => text(v.get("Data"))
+                .ok_or_else(|| CallError::Transient("Exotel's token answer had no token".into())),
             Err(HttpError::Network(e)) => Err(CallError::Transient(e)),
             Err(HttpError::Status(f)) if f.status >= 500 || f.status == 429 => Err(
                 CallError::Transient(format!("Exotel answered {}", f.status)),
@@ -411,7 +409,10 @@ impl CallProvider for ExotelCalls {
             Err(HttpError::Network(e)) => Err(CallError::Transient(e)),
             Err(HttpError::Status(f)) => match start_refusal(f.status) {
                 Some(m) => Err(CallError::Refused(m.into())),
-                None => Err(CallError::Transient(format!("Exotel answered {}", f.status))),
+                None => Err(CallError::Transient(format!(
+                    "Exotel answered {}",
+                    f.status
+                ))),
             },
         }
     }
@@ -553,11 +554,7 @@ impl CallProvider for ExotelCalls {
         })
     }
 
-    async fn provision_user(
-        &self,
-        email: &str,
-        name: &str,
-    ) -> Result<ProvisionedUser, CallError> {
+    async fn provision_user(&self, email: &str, name: &str) -> Result<ProvisionedUser, CallError> {
         let token = self.app_token().await?;
         // No AgentNumber: it would add a phone device (old decision D-014).
         let body = json!([{
@@ -581,7 +578,10 @@ impl CallProvider for ExotelCalls {
             match e {
                 HttpError::Network(e) => return Err(CallError::Transient(e)),
                 HttpError::Status(f) if f.status >= 500 || f.status == 429 => {
-                    return Err(CallError::Transient(format!("Exotel answered {}", f.status)));
+                    return Err(CallError::Transient(format!(
+                        "Exotel answered {}",
+                        f.status
+                    )));
                 }
                 // A 400 may mean the rep exists already: go on when the read-back finds them.
                 HttpError::Status(f) if f.status == 400 => {
@@ -638,7 +638,10 @@ impl CallProvider for ExotelCalls {
                 .map(|v| v.to_string())
         };
         let warning = if devices.is_err() || browser_only == Some(false) {
-            Some("Exotel may still ring this rep's mobile. Check the rep's devices at Exotel.".into())
+            Some(
+                "Exotel may still ring this rep's mobile. Check the rep's devices at Exotel."
+                    .into(),
+            )
         } else if matches!((device("SipDeviceID"), device("ActiveDeviceId")), (Some(s), Some(a)) if s != a)
         {
             Some("Exotel's active device for this rep is not the browser.".into())
@@ -718,9 +721,7 @@ impl FakeCalls {
 
     /// The record of `provider_call_id` from now on.
     pub fn set_details(&self, provider_call_id: &str, r: Result<CallDetails, CallError>) {
-        self.state()
-            .details
-            .insert(provider_call_id.to_string(), r);
+        self.state().details.insert(provider_call_id.to_string(), r);
     }
 
     /// The next answer for `url` (several queue up; the last one stays).
@@ -802,11 +803,7 @@ impl CallProvider for FakeCalls {
         })
     }
 
-    async fn provision_user(
-        &self,
-        email: &str,
-        name: &str,
-    ) -> Result<ProvisionedUser, CallError> {
+    async fn provision_user(&self, email: &str, name: &str) -> Result<ProvisionedUser, CallError> {
         let mut s = self.state();
         s.requests.push(FakeRequest::Provision {
             email: email.to_string(),
@@ -960,7 +957,10 @@ mod tests {
             json!({ "Id": "app", "Secret": "asec", "Entity": "app" })
         );
         assert_eq!(seen[1].method, "POST");
-        assert_eq!(seen[1].path_and_query, "/v2/integrations/call/outbound_call");
+        assert_eq!(
+            seen[1].path_and_query,
+            "/v2/integrations/call/outbound_call"
+        );
         // The token goes in Authorization exactly as returned (no "Bearer").
         assert_eq!(seen[1].auth.as_deref(), Some("app-token"));
         assert_eq!(
@@ -978,7 +978,9 @@ mod tests {
                 Some((
                     StatusCode::FORBIDDEN,
                     vec![],
-                    json_body(json!({ "Error": "This is a trial account. Operation not permitted" })),
+                    json_body(
+                        json!({ "Error": "This is a trial account. Operation not permitted" }),
+                    ),
                 )),
             )
         })
@@ -994,16 +996,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_server_error_is_transient_and_balance_is_refused() {
-        let (base, _) = mock(|_, p| {
-            token_then(p, Some((StatusCode::BAD_GATEWAY, vec![], b"{}".to_vec())))
-        })
-        .await;
+        let (base, _) =
+            mock(|_, p| token_then(p, Some((StatusCode::BAD_GATEWAY, vec![], b"{}".to_vec()))))
+                .await;
         assert!(matches!(
             client(&base).start_call(&start_req()).await,
             Err(CallError::Transient(_))
         ));
         let (base, _) = mock(|_, p| {
-            token_then(p, Some((StatusCode::PAYMENT_REQUIRED, vec![], b"{}".to_vec())))
+            token_then(
+                p,
+                Some((StatusCode::PAYMENT_REQUIRED, vec![], b"{}".to_vec())),
+            )
         })
         .await;
         assert!(matches!(
@@ -1086,8 +1090,10 @@ mod tests {
         let (base, seen) = mock(|_, p| {
             token_then(
                 p,
-                ok(json!({ "Data": { "SipId": "sip:agent_001", "SipSecret": "terces",
-                                     "ExotelUserName": "Riya Rep" } })),
+                ok(
+                    json!({ "Data": { "SipId": "sip:agent_001", "SipSecret": "terces",
+                                     "ExotelUserName": "Riya Rep" } }),
+                ),
             )
         })
         .await;
@@ -1137,8 +1143,10 @@ mod tests {
                                             "ActiveDeviceId": "d2" } }));
             }
             if p.ends_with("/devices") {
-                return ok(json!({ "data": { "devices": { "phone": { "enabled": false },
-                                                         "sip": { "enabled": true } } } }));
+                return ok(
+                    json!({ "data": { "devices": { "phone": { "enabled": false },
+                                                         "sip": { "enabled": true } } } }),
+                );
             }
             ok(json!({ "Data": [] }))
         })
@@ -1175,10 +1183,8 @@ mod tests {
 
     #[tokio::test]
     async fn provisioning_a_trial_account_is_refused_in_plain_words() {
-        let (base, _) = mock(|_, p| {
-            token_then(p, Some((StatusCode::FORBIDDEN, vec![], b"{}".to_vec())))
-        })
-        .await;
+        let (base, _) =
+            mock(|_, p| token_then(p, Some((StatusCode::FORBIDDEN, vec![], b"{}".to_vec())))).await;
         assert!(matches!(
             client(&base).provision_user("r@x.nz", "Ravi Rep").await,
             Err(CallError::Refused(m)) if m.contains("trial")

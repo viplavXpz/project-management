@@ -23,6 +23,8 @@ pub enum DestFormat {
     SipUser,
     /// The rep's Exotel user (their email).
     AppUser,
+    /// No browser steps: the owner's mobile only (the fallback if Exotel cannot ring a browser).
+    MobileOnly,
 }
 
 impl DestFormat {
@@ -30,6 +32,7 @@ impl DestFormat {
         match s.trim().to_ascii_lowercase().as_str() {
             "sipuser" => DestFormat::SipUser,
             "appuser" => DestFormat::AppUser,
+            "mobile-only" | "mobile_only" => DestFormat::MobileOnly,
             _ => DestFormat::Sip,
         }
     }
@@ -120,7 +123,7 @@ impl CallsDeps {
 
 fn hex(s: &str) -> Option<Vec<u8>> {
     let s = s.trim();
-    if s.len() % 2 != 0 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !s.len().is_multiple_of(2) || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     (0..s.len())
