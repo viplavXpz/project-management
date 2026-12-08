@@ -25,6 +25,9 @@
 	import { adminMenuLabel } from '$lib/admin/health';
 	import { page } from '$app/state';
 	import Loading from '$lib/client/Loading.svelte';
+	// AI helper: the Ask button (lane 2) and the walk-through overlay (lane 1).
+	import AskButton from '$lib/assistant/AskButton.svelte';
+	import GuideOverlay from '$lib/guides/Overlay.svelte';
 
 	let { data, children } = $props();
 
@@ -120,6 +123,7 @@
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="app">
 	<TopBar {links} person={data.me.display_name} {account} focused={page.data.topBar} mark={problems > 0 ? adminMenuLabel(problems) : ''}>
+		{#snippet ask()}<AskButton />{/snippet}
 		{#snippet bell()}<NoticeBell readOnly={!!data.me.preview_of} />{/snippet}
 	</TopBar>
 	<LiveStatus />
@@ -131,6 +135,8 @@
 		{@render children()}
 	</main>
 </div>
+
+<GuideOverlay />
 
 <style>
 	.content {

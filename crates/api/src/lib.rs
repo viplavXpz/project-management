@@ -121,6 +121,8 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::client_progress::router())
         .merge(routes::client_home::router())
         .merge(routes::studio_home::router())
+        // AI helper.
+        .merge(routes::assistant::router())
         .merge(openapi::router());
     #[cfg(feature = "test-endpoints")]
     let app = app

@@ -66,6 +66,9 @@ const ARTIST_CAPS: &[Cap] = &[
     Cap::PeopleViewArtistNames,
     // Plan 5 D16: artists set the status of their own work from My work.
     Cap::WorkStatusOwn,
+    // AI helper (design 5.5). The Freelancer role shares this list; the helper refuses anyone
+    // marked as a freelancer whatever their role.
+    Cap::AssistantUse,
 ];
 
 /// The six built-in roles, in seeding order.

@@ -94,6 +94,8 @@ const ALL_TABLES: &[&str] = &[
     "ops_sign_in_alerts",
     // Plan 7 x 8 (C7-3): hashes of opted-out numbers of erased people.
     "notify_whatsapp_tombstones",
+    // AI helper (0080): the studio's helper switch and limits.
+    "assistant_settings",
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions,
@@ -657,6 +659,16 @@ async fn populate_everything(w: &World) {
     )
     .bind(w.s.id.as_uuid())
     .bind(w.p1.as_uuid())
+    .bind(w.admin.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    // AI helper (0080): the studio's helper settings.
+    sqlx::query(
+        "insert into app.assistant_settings (studio_id, enabled, updated_by, updated_at) \
+         values ($1, true, $2, now())",
+    )
+    .bind(w.s.id.as_uuid())
     .bind(w.admin.as_uuid())
     .execute(&w.db.admin)
     .await
@@ -2582,4 +2594,79 @@ async fn pending_shares_are_the_studios_and_follow_the_rule(pool: PgPool) {
         let code = e.as_database_error().and_then(|d| d.code()).unwrap();
         assert_eq!(code, "42501", "{sql}");
     }
+}
+
+/// AI helper (0080): every active studio person reads the studio's helper settings (the panel
+/// needs the switch); only a holder of `settings.manage` writes them; clients read nothing and
+/// nobody deletes the row.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn assistant_settings_are_read_by_the_studio_and_written_by_settings_managers(pool: PgPool) {
+    let w = world(pool).await;
+    let studio = w.s.id.as_uuid();
+    let insert = async |user: UserId| {
+        with_user(&w.db.app, user, async |c| {
+            sqlx::query(
+                "insert into app.assistant_settings (studio_id, updated_by, updated_at) \
+                 values ($1, $2, now())",
+            )
+            .bind(studio)
+            .bind(user.as_uuid())
+            .execute(c)
+            .await
+            .map(|r| r.rows_affected())
+        })
+        .await
+    };
+    let update = async |user: UserId| {
+        with_user(&w.db.app, user, async |c| {
+            sqlx::query("update app.assistant_settings set daily_messages = 5, updated_by = $1")
+                .bind(user.as_uuid())
+                .execute(c)
+                .await
+                .map(|r| r.rows_affected())
+        })
+        .await
+    };
+    let seen = async |user: UserId| {
+        with_user(&w.db.app, user, async |c| {
+            sqlx::query_scalar::<_, i64>("select count(*) from app.assistant_settings")
+                .fetch_one(c)
+                .await
+        })
+        .await
+        .unwrap()
+    };
+
+    // An artist (no settings.manage) and a client cannot create the row.
+    assert_permission_denied(insert(w.artist).await, "artist insert");
+    assert_permission_denied(insert(w.riya).await, "client insert");
+    // The Admin can; the defaults are the design's.
+    assert_eq!(insert(w.admin).await.unwrap(), 1);
+    let defaults: (bool, i32, i64, Option<DateTime<Utc>>) = sqlx::query_as(
+        "select enabled, daily_messages, monthly_tokens, warned_at from app.assistant_settings",
+    )
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(defaults, (false, 100, 20_000_000, None));
+
+    // Studio people read it; a client does not.
+    assert_eq!(seen(w.admin).await, 1);
+    assert_eq!(seen(w.artist).await, 1);
+    assert_eq!(seen(w.riya).await, 0);
+
+    // Only settings.manage changes it.
+    assert_eq!(update(w.artist).await.unwrap(), 0);
+    assert_eq!(update(w.riya).await.unwrap(), 0);
+    assert_eq!(update(w.admin).await.unwrap(), 1);
+
+    // Nobody deletes it through the app.
+    let deleted = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query("delete from app.assistant_settings")
+            .execute(c)
+            .await
+            .map(|r| r.rows_affected())
+    })
+    .await;
+    assert_permission_denied(deleted, "admin delete");
 }

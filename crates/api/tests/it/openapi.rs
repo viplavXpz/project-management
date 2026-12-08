@@ -116,6 +116,8 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         ("/api/home/studio", &["get"]),
         ("/api/projects/{id}/overview", &["get"]),
         ("/api/projects/{id}/delay-flags/{fid}/settle", &["post"]),
+        // AI helper.
+        ("/api/assistant/chat", &["post"]),
     ] {
         let item = paths
             .get(path)

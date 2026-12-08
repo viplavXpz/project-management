@@ -46,6 +46,9 @@ const ARTIST: &[&str] = &[
     "final.upload",
     "work.status_own",
     "people.view_artist_names",
+    // AI helper: on for Artist (and so for the Freelancer role, which shares the list; being a
+    // freelancer is refused by the helper whatever the role).
+    "assistant.use",
 ];
 const CLIENT_LEAD: &[&str] = &[
     "project.view",
@@ -199,6 +202,88 @@ async fn seed_builtin_roles_is_idempotent(pool: PgPool) {
     assert_eq!(
         stored_caps(&db.admin, first.admin).await,
         as_strings(&keys(studio_offerable_caps()))
+    );
+}
+
+/// AI helper (0080): `assistant.use` is on for the built-in Lead and Artist, in a new studio
+/// (the seed) and in an existing one (the migration's top-up, re-run here on roles made after
+/// the migration, as on a database that had them before it). The top-up mirrors the seed: Admin
+/// (whose set is every capability) and Freelancer (which shares Artist's list) get it too; the
+/// helper refuses anyone marked as a freelancer whatever their role. Client and custom roles are
+/// never touched.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn built_in_lead_and_artist_hold_assistant_use(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+
+    // A new studio: the seed.
+    let fresh = db.studio("Fresh").await.unwrap();
+    let mut conn = db.admin.acquire().await.unwrap();
+    let roles = seed_builtin_roles(&mut conn, fresh.id).await.unwrap();
+    drop(conn);
+    for (key, role, holds) in [
+        ("admin", roles.admin, true),
+        ("lead", roles.lead, true),
+        ("artist", roles.artist, true),
+        ("freelancer", roles.freelancer, true),
+        ("client_lead", roles.client_lead, false),
+        ("client_reviewer", roles.client_reviewer, false),
+    ] {
+        assert_eq!(
+            stored_caps(&db.admin, role).await.contains("assistant.use"),
+            holds,
+            "seeded {key}"
+        );
+    }
+
+    // An existing studio: the migration's top-up.
+    let s = db.studio("Xperienz").await.unwrap();
+    let mut builtin = Vec::new();
+    for (key, side, scope) in [
+        ("admin", Side::Studio, Some(ProjectScope::All)),
+        ("lead", Side::Studio, Some(ProjectScope::All)),
+        ("artist", Side::Studio, Some(ProjectScope::Assigned)),
+        ("freelancer", Side::Studio, Some(ProjectScope::Assigned)),
+        ("client_lead", Side::Client, None),
+        ("client_reviewer", Side::Client, None),
+    ] {
+        builtin.push((
+            key,
+            s.builtin_role(key, side, key, scope, &[Cap::ProjectView])
+                .await
+                .unwrap(),
+        ));
+    }
+    let custom = s
+        .role(
+            Side::Studio,
+            "Custom",
+            Some(ProjectScope::All),
+            &[Cap::ProjectView],
+        )
+        .await
+        .unwrap();
+    let migration = include_str!("../../migrations/0080_assistant_access.sql");
+    let grant = migration
+        .split("-- Top-up: assistant.use for the built-in studio roles of existing studios.")
+        .nth(1)
+        .expect("the top-up")
+        .split("\n----")
+        .next()
+        .unwrap();
+    sqlx::raw_sql(grant).execute(&db.admin).await.unwrap();
+    sqlx::raw_sql(grant).execute(&db.admin).await.unwrap(); // idempotent
+    for (key, role) in builtin {
+        assert_eq!(
+            stored_caps(&db.admin, role).await.contains("assistant.use"),
+            ["admin", "lead", "artist", "freelancer"].contains(&key),
+            "existing {key}"
+        );
+    }
+    assert!(
+        !stored_caps(&db.admin, custom)
+            .await
+            .contains("assistant.use"),
+        "custom roles are not touched"
     );
 }
 

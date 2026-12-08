@@ -104,6 +104,8 @@ catalogue! {
     AlertsReceive, "alerts.receive", "Notifications", "Receive system alerts", StudioOnly, false, true;
     // Plan 8: H3 decision-history export (D3). Lead and Admin by default; custom roles may get it.
     HistoryExport, "history.export", "Client decisions", "Export a project's decision history", StudioOnly, false, false;
+    // AI helper (design 5.5): Lead and Artist by default, Admin by being Admin; never a freelancer.
+    AssistantUse, "assistant.use", "Assistant", "Use the AI helper", StudioOnly, false, true;
 }
 
 /// A set of capabilities granted by a role.

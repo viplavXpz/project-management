@@ -1,4 +1,6 @@
 pub mod approval;
+// AI helper: tools and change cards.
+pub mod assistant;
 pub mod can;
 pub mod capability;
 pub mod clock;

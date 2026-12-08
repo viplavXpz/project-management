@@ -442,6 +442,22 @@ export interface paths {
         patch: operations["update"];
         trace?: never;
     };
+    "/api/assistant/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["chat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/code/request": {
         parameters: {
             query?: never;
@@ -3091,6 +3107,10 @@ export interface components {
              */
             accept_access_ends?: boolean;
             user_ids: string[];
+        };
+        AssistantChatBody: {
+            /** @description What the person asked. */
+            message: string;
         };
         /** @description A decision recorded for the client (Plan 3B). The recorder is the row's `actor`. */
         AuditOnBehalf: {
@@ -8704,6 +8724,52 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    chat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantChatBody"];
+            };
+        };
+        responses: {
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not built yet */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

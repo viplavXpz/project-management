@@ -15,13 +15,15 @@
 	import { BACK, CHEVRON_DOWN } from './icons';
 	import type { MenuEntry } from './types';
 
-	let { links = [], person, account, bell, focused, mark = '' }: {
+	let { links = [], person, account, ask, bell, focused, mark = '' }: {
 		/** At most 4; the current one is light with a white line. */
 		links?: { label: string; href: string; current: boolean }[];
 		/** The signed-in person's name. */
 		person: string;
 		/** The account menu's items. */
 		account: MenuEntry[];
+		/** The AI helper's Ask button, just before the bell. */
+		ask?: Snippet;
 		bell?: Snippet;
 		/** The page's own head instead of the menu. */
 		focused?: App.PageData['topBar'];
@@ -70,6 +72,7 @@
 		{/if}
 	{/if}
 	<div class="end">
+		{@render ask?.()}
 		{@render bell?.()}
 		<Menu label="{initials}, account of {person}{mark ? `, ${mark}` : ''}" items={account} align="end">
 			{#snippet trigger({ props })}

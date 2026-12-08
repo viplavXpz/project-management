@@ -6,6 +6,8 @@ mod admin_jobs;
 mod admin_notify;
 mod admin_system;
 mod archived_read_only;
+// AI helper
+mod assistant;
 mod audit;
 mod bootstrap;
 mod briefs;

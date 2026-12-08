@@ -129,6 +129,7 @@ pub async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harn
         whatsapp: Arc::new(wa.clone()),
         google: google.clone(),
         storage: storage.clone(),
+        assistant: api::state::AssistantDeps::not_configured(),
     };
     Harness {
         app: build_app(state.clone()),

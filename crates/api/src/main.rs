@@ -138,6 +138,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         whatsapp,
         google,
         storage,
+        // AI helper: no model until lane 2 adds the Gemini adapter.
+        assistant: api::state::AssistantDeps::not_configured(),
     };
     let addr = bind_addr();
     let listener = tokio::net::TcpListener::bind(&addr).await?;
