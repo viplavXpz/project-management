@@ -64,7 +64,10 @@ pub fn object_key(studio: StudioId, kind: AttachmentKind, id: Uuid) -> String {
 }
 
 /// Insert the row; `object_key` of the result is where the bytes go.
-pub async fn create(conn: &mut PgConnection, new: &NewAttachment) -> Result<AttachmentRow, sqlx::Error> {
+pub async fn create(
+    conn: &mut PgConnection,
+    new: &NewAttachment,
+) -> Result<AttachmentRow, sqlx::Error> {
     let id = Uuid::now_v7();
     sqlx::query_as(&format!(
         "insert into app.sales_attachments \
@@ -87,8 +90,10 @@ pub async fn create(conn: &mut PgConnection, new: &NewAttachment) -> Result<Atta
 
 /// The attachment, when visible.
 pub async fn get(conn: &mut PgConnection, id: Uuid) -> Result<Option<AttachmentRow>, sqlx::Error> {
-    sqlx::query_as(&format!("select {ATTACHMENT_COLS} from app.sales_attachments where id = $1"))
-        .bind(id)
-        .fetch_optional(conn)
-        .await
+    sqlx::query_as(&format!(
+        "select {ATTACHMENT_COLS} from app.sales_attachments where id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(conn)
+    .await
 }

@@ -60,8 +60,13 @@ pub async fn claim(
 pub enum Outcome {
     Succeeded,
     /// Try again at the given time (or go dead once out of attempts).
-    Retry { error: String, at: DateTime<Utc> },
-    Dead { error: String },
+    Retry {
+        error: String,
+        at: DateTime<Utc>,
+    },
+    Dead {
+        error: String,
+    },
 }
 
 /// Finish a claimed job, fenced by its lease token. Returns the job's new status (`succeeded`,

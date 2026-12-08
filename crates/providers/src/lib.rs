@@ -1,5 +1,11 @@
 pub mod email;
 pub mod whatsapp;
+// Sales CRM adapters, one per lane (laid empty by the foundation): calls C, Google E, Apollo F.
+pub mod apollo;
+pub mod calls;
+pub mod gcal;
+pub mod gmail;
+pub mod google_oauth;
 
 pub use email::{CaptureEmail, EmailMessage, EmailSender, SesEmail};
 pub use whatsapp::{

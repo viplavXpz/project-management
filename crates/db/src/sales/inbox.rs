@@ -69,8 +69,14 @@ async fn hint(
     person: SalesPersonId,
 ) -> Result<(), sqlx::Error> {
     if let Some(owner) = owner {
-        live::hint_user(conn, studio, UserId(owner), SalesTopic::Inbox, Some(person.as_uuid()))
-            .await?;
+        live::hint_user(
+            conn,
+            studio,
+            UserId(owner),
+            SalesTopic::Inbox,
+            Some(person.as_uuid()),
+        )
+        .await?;
     }
     live::hint_all(conn, studio, SalesTopic::Inbox, Some(person.as_uuid())).await
 }

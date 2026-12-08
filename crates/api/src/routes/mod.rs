@@ -50,6 +50,8 @@ pub mod record;
 pub mod requests;
 pub mod review_state;
 pub mod rounds;
+// Sales CRM: one module per lane (contract C5.2).
+pub mod sales;
 pub mod schedule;
 pub mod sharing;
 pub mod slots;

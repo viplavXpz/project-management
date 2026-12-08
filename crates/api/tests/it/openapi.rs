@@ -116,7 +116,11 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         ("/api/home/studio", &["get"]),
         ("/api/projects/{id}/overview", &["get"]),
         ("/api/projects/{id}/delay-flags/{fid}/settle", &["post"]),
-    ] {
+    ]
+    .into_iter()
+    // Sales CRM: each lane lists its routes in tests/it/sales/routes_<lane>.rs.
+    .chain(crate::sales::all_routes())
+    {
         let item = paths
             .get(path)
             .unwrap_or_else(|| panic!("{path} is not documented"));

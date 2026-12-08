@@ -40,11 +40,21 @@ pub async fn world_in(
     conn: &mut PgConnection,
     roles: BuiltinRoles,
 ) -> sqlx::Result<SalesWorld> {
-    let admin = fx.staff("Asha Admin", "asha@xperie.nz", roles.admin).await?;
-    let lead = fx.sales_staff("Lata Lead", "lata@xperie.nz", roles.sales_lead).await?;
-    let rep_a = fx.sales_staff("Ravi Rep", "ravi@xperie.nz", roles.sales_rep).await?;
-    let rep_b = fx.sales_staff("Rina Rep", "rina@xperie.nz", roles.sales_rep).await?;
-    let artist = fx.staff("Arun Artist", "arun@xperie.nz", roles.artist).await?;
+    let admin = fx
+        .staff("Asha Admin", "asha@xperie.nz", roles.admin)
+        .await?;
+    let lead = fx
+        .sales_staff("Lata Lead", "lata@xperie.nz", roles.sales_lead)
+        .await?;
+    let rep_a = fx
+        .sales_staff("Ravi Rep", "ravi@xperie.nz", roles.sales_rep)
+        .await?;
+    let rep_b = fx
+        .sales_staff("Rina Rep", "rina@xperie.nz", roles.sales_rep)
+        .await?;
+    let artist = fx
+        .staff("Arun Artist", "arun@xperie.nz", roles.artist)
+        .await?;
     let list_hot = list(conn, fx.id, "Hot list", 10).await?;
     let list_cold = list(conn, fx.id, "Cold list", 100).await?;
     Ok(SalesWorld {
@@ -61,11 +71,21 @@ pub async fn world_in(
 }
 
 /// A user with a sales grant only (no studio membership).
-pub async fn sales_user(fx: &StudioFixture, name: &str, email: &str, role: RoleId) -> sqlx::Result<UserId> {
+pub async fn sales_user(
+    fx: &StudioFixture,
+    name: &str,
+    email: &str,
+    role: RoleId,
+) -> sqlx::Result<UserId> {
     fx.sales_staff(name, email, role).await
 }
 
-pub async fn list(conn: &mut PgConnection, studio: StudioId, name: &str, priority: i32) -> sqlx::Result<SalesListId> {
+pub async fn list(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    name: &str,
+    priority: i32,
+) -> sqlx::Result<SalesListId> {
     let id: Uuid = sqlx::query_scalar(
         "insert into app.sales_lists (studio_id, name, priority, source) values ($1, $2, $3, 'manual') returning id",
     )
@@ -109,7 +129,16 @@ pub async fn person(
             .bind(company.as_uuid())
             .fetch_one(&mut *conn)
             .await?;
-    insert_person(conn, StudioId(studio), Some(company), owner.map(UserId), name, status, phone).await
+    insert_person(
+        conn,
+        StudioId(studio),
+        Some(company),
+        owner.map(UserId),
+        name,
+        status,
+        phone,
+    )
+    .await
 }
 
 /// A person with no company, owned by `owner` (`None`: unassigned).
@@ -206,7 +235,11 @@ pub async fn call(
 
 /// One row in every Wave 0 sales table (for the "no context sees zero rows" check), owned by
 /// `user` (a studio-side user, who is given a sales grant).
-pub async fn populate_all(conn: &mut PgConnection, studio: StudioId, user: UserId) -> sqlx::Result<()> {
+pub async fn populate_all(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    user: UserId,
+) -> sqlx::Result<()> {
     sqlx::query("select app.sales_seed_studio($1)")
         .bind(studio.as_uuid())
         .execute(&mut *conn)
@@ -226,7 +259,14 @@ pub async fn populate_all(conn: &mut PgConnection, studio: StudioId, user: UserI
         .await?;
     let l = list(conn, studio, "Populate list", 1).await?;
     let co = company(conn, studio, Some(user), "Populate Co").await?;
-    let p = person(conn, co, "Populate Person", "UNKNOWN", Some("+919876509999")).await?;
+    let p = person(
+        conn,
+        co,
+        "Populate Person",
+        "UNKNOWN",
+        Some("+919876509999"),
+    )
+    .await?;
     sqlx::query("update app.sales_people set list_id = $2 where id = $1")
         .bind(p.as_uuid())
         .bind(l.as_uuid())
@@ -255,10 +295,12 @@ pub async fn populate_all(conn: &mut PgConnection, studio: StudioId, user: UserI
     .bind(p.as_uuid())
     .execute(&mut *conn)
     .await?;
-    sqlx::query("insert into app.sales_settings (studio_id, key, value) values ($1, 'test.populate', '1')")
-        .bind(studio.as_uuid())
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(
+        "insert into app.sales_settings (studio_id, key, value) values ($1, 'test.populate', '1')",
+    )
+    .bind(studio.as_uuid())
+    .execute(&mut *conn)
+    .await?;
     sqlx::query(
         "insert into app.sales_rep_settings (studio_id, user_id, key, value) values ($1, $2, 'test.populate', '1')",
     )

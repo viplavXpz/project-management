@@ -17,9 +17,9 @@ pub mod jobs;
 pub mod live;
 pub mod people;
 pub mod settings;
-pub mod timeline;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod timeline;
 
 pub mod calling;
 pub mod chat;
@@ -55,7 +55,10 @@ where
 }
 
 /// Set the transaction-local sales system context on a connection already in a transaction.
-pub async fn set_local_system(conn: &mut PgConnection, studio: StudioId) -> Result<(), sqlx::Error> {
+pub async fn set_local_system(
+    conn: &mut PgConnection,
+    studio: StudioId,
+) -> Result<(), sqlx::Error> {
     sqlx::query("select set_config('app.sales_system', $1, true)")
         .bind(studio.to_string())
         .execute(conn)

@@ -45,12 +45,16 @@ async fn counts(db: &TestDb, user: UserId) -> [i64; 5] {
 /// Rep B's company with one person, a phone, a note and a call.
 async fn rep_b_book(db: &TestDb, w: &SalesWorld) -> domain::sales::ids::SalesPersonId {
     let mut c = db.admin.acquire().await.unwrap();
-    let co = fx::company(&mut c, w.studio, Some(w.rep_b), "Nord Home").await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_b), "Nord Home")
+        .await
+        .unwrap();
     let p = fx::person(&mut c, co, "Sana Iqbal", "UNKNOWN", Some("+919876501234"))
         .await
         .unwrap();
     db::sales::set_local_system(&mut c, w.studio).await.ok();
-    fx::call(&mut c, p, w.rep_b, "no_answer", t(9)).await.unwrap();
+    fx::call(&mut c, p, w.rep_b, "no_answer", t(9))
+        .await
+        .unwrap();
     sqlx::query(
         "insert into app.sales_timeline (studio_id, person_id, at, kind, summary) values ($1, $2, $3, 'note', 'hi')",
     )
@@ -86,8 +90,17 @@ async fn a_rep_sees_only_their_own(pool: PgPool) {
     assert!(by_phone.is_none());
     let err = with_user(&db.app, w.rep_a, async |c| {
         Ok::<_, SetStatusError>(
-            people::set_status(c, w.rep_a, p, &SetStatus { code: "NI".into(), ..Default::default() }, t(10))
-                .await,
+            people::set_status(
+                c,
+                w.rep_a,
+                p,
+                &SetStatus {
+                    code: "NI".into(),
+                    ..Default::default()
+                },
+                t(10),
+            )
+            .await,
         )
     })
     .await
@@ -95,14 +108,19 @@ async fn a_rep_sees_only_their_own(pool: PgPool) {
     assert!(matches!(err, Err(SetStatusError::NotFound)), "{err:?}");
     // A rep cannot write a company or person for someone else either.
     let res = with_user(&db.app, w.rep_a, async |c| {
-        sqlx::query("insert into app.sales_companies (studio_id, name, owner_id) values ($1, 'X', $2)")
-            .bind(w.studio.as_uuid())
-            .bind(w.rep_b.as_uuid())
-            .execute(&mut *c)
-            .await
+        sqlx::query(
+            "insert into app.sales_companies (studio_id, name, owner_id) values ($1, 'X', $2)",
+        )
+        .bind(w.studio.as_uuid())
+        .bind(w.rep_b.as_uuid())
+        .execute(&mut *c)
+        .await
     })
     .await;
-    assert!(res.is_err(), "a rep cannot create a company for another rep");
+    assert!(
+        res.is_err(),
+        "a rep cannot create a company for another rep"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -110,7 +128,9 @@ async fn unassigned_is_for_the_lead_only(pool: PgPool) {
     let db = TestDb::new(pool).await.unwrap();
     let w = fx::world(&db).await.unwrap();
     let mut c = db.admin.acquire().await.unwrap();
-    let co = fx::company(&mut c, w.studio, None, "Tidal Watches").await.unwrap();
+    let co = fx::company(&mut c, w.studio, None, "Tidal Watches")
+        .await
+        .unwrap();
     fx::person(&mut c, co, "Vikram Bose", "UNKNOWN", Some("+919812345678"))
         .await
         .unwrap();
@@ -128,7 +148,9 @@ async fn unassigned_is_for_the_lead_only(pool: PgPool) {
     }
     // The system context sees them too.
     let n: i64 = with_system(&db.app, w.studio, async |c| {
-        sqlx::query_scalar("select count(*) from app.sales_people").fetch_one(c).await
+        sqlx::query_scalar("select count(*) from app.sales_people")
+            .fetch_one(c)
+            .await
     })
     .await
     .unwrap();
@@ -140,7 +162,9 @@ async fn assign_company_moves_everyone(pool: PgPool) {
     let db = TestDb::new(pool).await.unwrap();
     let w = fx::world(&db).await.unwrap();
     let mut c = db.admin.acquire().await.unwrap();
-    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf").await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf")
+        .await
+        .unwrap();
     for name in ["Anita Rao", "Ben", "Chitra"] {
         fx::person(&mut c, co, name, "UNKNOWN", None).await.unwrap();
     }
@@ -191,8 +215,12 @@ async fn set_status_writes_fields_timeline_and_refuses_bad_input(pool: PgPool) {
     let db = TestDb::new(pool).await.unwrap();
     let w = fx::world(&db).await.unwrap();
     let mut c = db.admin.acquire().await.unwrap();
-    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf").await.unwrap();
-    let p = fx::person(&mut c, co, "Anita Rao", "NR", None).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf")
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, co, "Anita Rao", "NR", None)
+        .await
+        .unwrap();
     sqlx::query("update app.sales_people set tries = 2, next_try_at = $2 where id = $1")
         .bind(p.as_uuid())
         .bind(t(12))
@@ -206,7 +234,11 @@ async fn set_status_writes_fields_timeline_and_refuses_bad_input(pool: PgPool) {
             c,
             w.rep_a,
             p,
-            &SetStatus { code: "CB".into(), follow_up_on: Some(day), ..Default::default() },
+            &SetStatus {
+                code: "CB".into(),
+                follow_up_on: Some(day),
+                ..Default::default()
+            },
             t(10),
         )
         .await
@@ -221,19 +253,43 @@ async fn set_status_writes_fields_timeline_and_refuses_bad_input(pool: PgPool) {
     assert_eq!(row.status, "CB");
     assert_eq!(row.lane, "working");
     assert_eq!(row.follow_up_on, Some(day));
-    assert_eq!((row.tries, row.next_try_at), (0, None), "a status change by the rep resets tries");
+    assert_eq!(
+        (row.tries, row.next_try_at),
+        (0, None),
+        "a status change by the rep resets tries"
+    );
     assert_eq!(row.last_activity_at, Some(t(10)));
-    let entries = with_user(&db.app, w.rep_a, async |c| timeline::page(c, p, None, 10).await)
-        .await
-        .unwrap();
+    let entries = with_user(&db.app, w.rep_a, async |c| {
+        timeline::page(c, p, None, 10).await
+    })
+    .await
+    .unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].kind, "status");
     assert_eq!(entries[0].id, change.timeline_id);
 
     for (req, want) in [
-        (SetStatus { code: "CB".into(), ..Default::default() }, StatusError::FollowUpDateRequired),
-        (SetStatus { code: "MS".into(), ..Default::default() }, StatusError::MeetingTimeRequired),
-        (SetStatus { code: "ZZ".into(), ..Default::default() }, StatusError::UnknownStatus),
+        (
+            SetStatus {
+                code: "CB".into(),
+                ..Default::default()
+            },
+            StatusError::FollowUpDateRequired,
+        ),
+        (
+            SetStatus {
+                code: "MS".into(),
+                ..Default::default()
+            },
+            StatusError::MeetingTimeRequired,
+        ),
+        (
+            SetStatus {
+                code: "ZZ".into(),
+                ..Default::default()
+            },
+            StatusError::UnknownStatus,
+        ),
     ] {
         let res = with_user(&db.app, w.rep_a, async |c| {
             Ok::<_, sqlx::Error>(people::set_status(c, w.rep_a, p, &req, t(11)).await)
@@ -251,7 +307,11 @@ async fn set_status_writes_fields_timeline_and_refuses_bad_input(pool: PgPool) {
             c,
             w.rep_a,
             p,
-            &SetStatus { code: "NI".into(), lost_reason: Some("Budget".into()), ..Default::default() },
+            &SetStatus {
+                code: "NI".into(),
+                lost_reason: Some("Budget".into()),
+                ..Default::default()
+            },
             t(12),
         )
         .await
@@ -271,9 +331,15 @@ async fn owner_of_phone_finds_the_main_and_extra_numbers(pool: PgPool) {
     let db = TestDb::new(pool).await.unwrap();
     let w = fx::world(&db).await.unwrap();
     let mut c = db.admin.acquire().await.unwrap();
-    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf").await.unwrap();
-    let p = fx::person(&mut c, co, "Anita Rao", "CB", Some("+919876501234")).await.unwrap();
-    fx::phone_for(&mut c, w.studio, p, "+447911123456", false).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf")
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, co, "Anita Rao", "CB", Some("+919876501234"))
+        .await
+        .unwrap();
+    fx::phone_for(&mut c, w.studio, p, "+447911123456", false)
+        .await
+        .unwrap();
     drop(c);
     for number in ["+919876501234", "+447911123456"] {
         let o = with_system(&db.app, w.studio, async |c| {
@@ -301,8 +367,12 @@ async fn inbox_raise_keeps_the_oldest_and_clear_is_compare_and_swap(pool: PgPool
     let db = TestDb::new(pool).await.unwrap();
     let w = fx::world(&db).await.unwrap();
     let mut c = db.admin.acquire().await.unwrap();
-    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf").await.unwrap();
-    let p = fx::person(&mut c, co, "Anita Rao", "CB", None).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf")
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, co, "Anita Rao", "CB", None)
+        .await
+        .unwrap();
     drop(c);
     let (t0, t1, t2) = (t(8), t(9), t(10));
     with_system(&db.app, w.studio, async |c| {
@@ -347,8 +417,12 @@ async fn call_finish_is_idempotent_and_never_goes_backwards(pool: PgPool) {
     let db = TestDb::new(pool).await.unwrap();
     let w = fx::world(&db).await.unwrap();
     let mut c = db.admin.acquire().await.unwrap();
-    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf").await.unwrap();
-    let p = fx::person(&mut c, co, "Anita Rao", "CB", Some("+919876501234")).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf")
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, co, "Anita Rao", "CB", Some("+919876501234"))
+        .await
+        .unwrap();
     drop(c);
     let id = with_user(&db.app, w.rep_a, async |c| {
         calls::start(
@@ -441,9 +515,11 @@ async fn call_finish_is_idempotent_and_never_goes_backwards(pool: PgPool) {
 async fn settings_default_then_round_trip(pool: PgPool) {
     let db = TestDb::new(pool).await.unwrap();
     let w = fx::world(&db).await.unwrap();
-    let got = with_user(&db.app, w.rep_a, async |c| settings::get::<LostReasonsKey>(c, w.studio).await)
-        .await
-        .unwrap();
+    let got = with_user(&db.app, w.rep_a, async |c| {
+        settings::get::<LostReasonsKey>(c, w.studio).await
+    })
+    .await
+    .unwrap();
     assert_eq!(got, LostReasons::default());
     let mine = LostReasons(vec!["Budget".into(), "Other".into()]);
     with_user(&db.app, w.lead, async |c| {
@@ -451,9 +527,11 @@ async fn settings_default_then_round_trip(pool: PgPool) {
     })
     .await
     .unwrap();
-    let got = with_user(&db.app, w.rep_a, async |c| settings::get::<LostReasonsKey>(c, w.studio).await)
-        .await
-        .unwrap();
+    let got = with_user(&db.app, w.rep_a, async |c| {
+        settings::get::<LostReasonsKey>(c, w.studio).await
+    })
+    .await
+    .unwrap();
     assert_eq!(got, mine);
     // A rep cannot write studio settings.
     let res = with_user(&db.app, w.rep_a, async |c| {
@@ -462,31 +540,53 @@ async fn settings_default_then_round_trip(pool: PgPool) {
     .await;
     assert!(res.is_err());
     // Rep settings: default, then the lead writes, the rep reads; the other rep sees nothing.
-    let day = with_user(&db.app, w.rep_a, async |c| settings::rep_get::<RepDayKey>(c, w.rep_a).await)
-        .await
-        .unwrap();
+    let day = with_user(&db.app, w.rep_a, async |c| {
+        settings::rep_get::<RepDayKey>(c, w.rep_a).await
+    })
+    .await
+    .unwrap();
     assert_eq!(day, RepDay::default());
-    let custom = RepDay { target: 40, working_days: vec![1, 2, 3, 4, 5, 6], time_zone: "Asia/Dubai".into() };
+    let custom = RepDay {
+        target: 40,
+        working_days: vec![1, 2, 3, 4, 5, 6],
+        time_zone: "Asia/Dubai".into(),
+    };
     with_user(&db.app, w.lead, async |c| {
         settings::rep_put::<RepDayKey>(c, w.studio, w.rep_a, &custom).await
     })
     .await
     .unwrap();
-    let day = with_user(&db.app, w.rep_a, async |c| settings::rep_get::<RepDayKey>(c, w.rep_a).await)
-        .await
-        .unwrap();
+    let day = with_user(&db.app, w.rep_a, async |c| {
+        settings::rep_get::<RepDayKey>(c, w.rep_a).await
+    })
+    .await
+    .unwrap();
     assert_eq!(day, custom);
-    let other = with_user(&db.app, w.rep_b, async |c| settings::rep_get::<RepDayKey>(c, w.rep_a).await)
-        .await
-        .unwrap();
-    assert_eq!(other, RepDay::default(), "rep B cannot read rep A's settings");
+    let other = with_user(&db.app, w.rep_b, async |c| {
+        settings::rep_get::<RepDayKey>(c, w.rep_a).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        other,
+        RepDay::default(),
+        "rep B cannot read rep A's settings"
+    );
     // The reps list knows the zone, and leaves Admin out.
-    let reps = with_system(&db.app, w.studio, async |c| db::sales::access::sales_reps(c, w.studio).await)
-        .await
-        .unwrap();
+    let reps = with_system(&db.app, w.studio, async |c| {
+        db::sales::access::sales_reps(c, w.studio).await
+    })
+    .await
+    .unwrap();
     let ids: Vec<UserId> = reps.iter().map(|r| r.user_id).collect();
     assert!(ids.contains(&w.rep_a) && ids.contains(&w.rep_b) && ids.contains(&w.lead));
     assert!(!ids.contains(&w.admin));
-    assert_eq!(reps.iter().find(|r| r.user_id == w.rep_a).unwrap().time_zone, "Asia/Dubai");
+    assert_eq!(
+        reps.iter()
+            .find(|r| r.user_id == w.rep_a)
+            .unwrap()
+            .time_zone,
+        "Asia/Dubai"
+    );
     assert!(reps.iter().find(|r| r.user_id == w.lead).unwrap().is_lead);
 }

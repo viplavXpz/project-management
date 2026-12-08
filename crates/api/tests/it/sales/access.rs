@@ -159,7 +159,10 @@ async fn both_roles_work_side_by_side(pool: PgPool) {
     let before_schedule = h.call(Method::GET, schedule, Some(&session), None).await;
     assert_eq!(before_schedule.status(), StatusCode::OK);
 
-    h.studio.sales_grant(lead, h.roles.sales_lead).await.unwrap();
+    h.studio
+        .sales_grant(lead, h.roles.sales_lead)
+        .await
+        .unwrap();
     let after = me_json(&h, lead).await;
     assert_eq!(after["studio_caps"], before["studio_caps"]);
     assert_eq!(strings(&after["sales_caps"]), ALL_SALES);
@@ -202,11 +205,16 @@ async fn the_roles_admin_lists_studio_roles_only(pool: PgPool) {
     let h = harness(pool).await;
     let admin = h.admin_user().await;
     let s = h.session_for(admin).await;
-    let res = h.call(Method::GET, "/api/admin/roles", Some(&s), None).await;
+    let res = h
+        .call(Method::GET, "/api/admin/roles", Some(&s), None)
+        .await;
     assert_eq!(res.status(), StatusCode::OK);
     let body = body_json(res).await;
     let text = body.to_string();
-    assert!(!text.contains("sales_rep") && !text.contains("Sales rep"), "{text}");
+    assert!(
+        !text.contains("sales_rep") && !text.contains("Sales rep"),
+        "{text}"
+    );
     let res = h
         .call(
             Method::PATCH,

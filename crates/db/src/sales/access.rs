@@ -17,9 +17,15 @@ pub struct RepRef {
     pub time_zone: String,
 }
 
+/// (user, name, email, is_lead, time zone)
+type RepRow = (Uuid, String, Option<String>, bool, Option<String>);
+
 /// Reps of `studio`, by name. Works for a user context and the system context alike.
-pub async fn sales_reps(conn: &mut PgConnection, studio: StudioId) -> Result<Vec<RepRef>, sqlx::Error> {
-    let rows: Vec<(Uuid, String, Option<String>, bool, Option<String>)> =
+pub async fn sales_reps(
+    conn: &mut PgConnection,
+    studio: StudioId,
+) -> Result<Vec<RepRef>, sqlx::Error> {
+    let rows: Vec<RepRow> =
         sqlx::query_as("select user_id, name, email, is_lead, time_zone from app.sales_reps($1)")
             .bind(studio.as_uuid())
             .fetch_all(conn)

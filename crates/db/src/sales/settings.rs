@@ -20,13 +20,17 @@ fn decode<K: SettingKey>(raw: Option<serde_json::Value>) -> K::Value {
 }
 
 /// The studio setting, or its default when absent (or unreadable).
-pub async fn get<K: SettingKey>(conn: &mut PgConnection, studio: StudioId) -> Result<K::Value, sqlx::Error> {
-    let raw: Option<serde_json::Value> =
-        sqlx::query_scalar("select value from app.sales_settings where studio_id = $1 and key = $2")
-            .bind(studio.as_uuid())
-            .bind(K::KEY)
-            .fetch_optional(conn)
-            .await?;
+pub async fn get<K: SettingKey>(
+    conn: &mut PgConnection,
+    studio: StudioId,
+) -> Result<K::Value, sqlx::Error> {
+    let raw: Option<serde_json::Value> = sqlx::query_scalar(
+        "select value from app.sales_settings where studio_id = $1 and key = $2",
+    )
+    .bind(studio.as_uuid())
+    .bind(K::KEY)
+    .fetch_optional(conn)
+    .await?;
     Ok(decode::<K>(raw))
 }
 
@@ -89,13 +93,17 @@ pub async fn put_system<K: SettingKey>(
 }
 
 /// The rep's setting, or its default.
-pub async fn rep_get<K: SettingKey>(conn: &mut PgConnection, user: UserId) -> Result<K::Value, sqlx::Error> {
-    let raw: Option<serde_json::Value> =
-        sqlx::query_scalar("select value from app.sales_rep_settings where user_id = $1 and key = $2")
-            .bind(user.as_uuid())
-            .bind(K::KEY)
-            .fetch_optional(conn)
-            .await?;
+pub async fn rep_get<K: SettingKey>(
+    conn: &mut PgConnection,
+    user: UserId,
+) -> Result<K::Value, sqlx::Error> {
+    let raw: Option<serde_json::Value> = sqlx::query_scalar(
+        "select value from app.sales_rep_settings where user_id = $1 and key = $2",
+    )
+    .bind(user.as_uuid())
+    .bind(K::KEY)
+    .fetch_optional(conn)
+    .await?;
     Ok(decode::<K>(raw))
 }
 

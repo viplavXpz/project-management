@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/domain", "crates/db", "crates/auth", "crates/providers", "crates/api", "crates/storage", "crates/worker", "crates/notify"]
+members = ["crates/domain", "crates/db", "crates/auth", "crates/providers", "crates/api", "crates/storage", "crates/worker", "crates/notify", "crates/twenty-copy"]
 
 [workspace.package]
 edition = "2024"
@@ -34,7 +34,7 @@ bytes = "1"
 base64 = "0.22"
 getrandom = "0.3"
 hmac = "0.12"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart"] }
 sha2 = "0.10"
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 url = "2"
@@ -42,6 +42,11 @@ url = "2"
 rsa = "0.9"
 tokio-stream = "0.1"
 x509-cert = "0.2"
+# Sales CRM (foundation Task 2): every crate a lane needs, so no lane edits a Cargo.toml.
+aes-gcm = "0.10"
+calamine = "0.30"
+csv = "1"
+subtle = "2.6"
 
 domain = { path = "crates/domain" }
 db = { path = "crates/db" }

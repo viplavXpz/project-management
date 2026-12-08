@@ -138,18 +138,22 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         whatsapp,
         google,
         storage,
+        sales: Arc::new(api::sales_deps::SalesDeps::from_env()),
     };
     let addr = bind_addr();
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!("listening on {addr}");
     // Waiting shares and guest access; a run cut off by a stop leaves everything as it was.
     let runner = tokio::spawn(api::share_runner::run(state.clone()));
+    // Sales CRM: the sales job pool (its own table; a stop leaves running jobs to their lease).
+    let sales_jobs = tokio::spawn(api::sales_jobs::run(state.clone()));
     let shutdown = async move {
         ops::shutdown_signal().await;
         live.stop();
     };
     ops::serve(listener, build_app(state), shutdown).await?;
     runner.abort();
+    sales_jobs.abort();
 
     let pending = ops::background().running();
     if pending > 0 {

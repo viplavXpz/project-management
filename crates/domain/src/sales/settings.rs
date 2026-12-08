@@ -49,10 +49,17 @@ pub struct LostReasons(pub Vec<String>);
 impl Default for LostReasons {
     fn default() -> Self {
         LostReasons(
-            ["Budget", "Timing", "Went elsewhere", "No need", "No reply", "Other"]
-                .into_iter()
-                .map(String::from)
-                .collect(),
+            [
+                "Budget",
+                "Timing",
+                "Went elsewhere",
+                "No need",
+                "No reply",
+                "Other",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
         )
     }
 }

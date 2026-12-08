@@ -1,3 +1,71 @@
-//! Sales CRM integration tests (Wave 0 foundation and the lanes).
+//! Sales CRM integration tests. The foundation's own modules, and every lane's, declared here once
+//! (frozen after Wave 0): a lane fills its own files and never edits this one.
 
+// Foundation
 mod access;
+mod jobs;
+mod shell;
+// Lane A
+mod companies;
+mod people;
+mod wrap_up;
+// Lane B
+mod cover;
+mod retry;
+mod today;
+mod topup;
+// Lane C
+mod calls;
+mod incoming;
+mod recordings;
+// Lane D
+mod inbox;
+mod whatsapp;
+// Lane E
+mod email;
+mod google_connect;
+mod meetings;
+// Lane F
+mod import_review;
+mod imports;
+mod lists;
+// Lane H
+mod board;
+mod numbers;
+mod onboard;
+
+pub mod routes_a;
+pub mod routes_b;
+pub mod routes_c;
+pub mod routes_d;
+pub mod routes_e;
+pub mod routes_f;
+pub mod routes_h;
+
+/// Every lane's documented routes.
+pub fn all_routes() -> Vec<(&'static str, &'static [&'static str])> {
+    [
+        routes_a::ROUTES,
+        routes_b::ROUTES,
+        routes_c::ROUTES,
+        routes_d::ROUTES,
+        routes_e::ROUTES,
+        routes_f::ROUTES,
+        routes_h::ROUTES,
+    ]
+    .concat()
+}
+
+/// Every lane's routes that answer without a session.
+pub fn all_open() -> Vec<(&'static str, &'static str)> {
+    [
+        routes_a::OPEN,
+        routes_b::OPEN,
+        routes_c::OPEN,
+        routes_d::OPEN,
+        routes_e::OPEN,
+        routes_f::OPEN,
+        routes_h::OPEN,
+    ]
+    .concat()
+}

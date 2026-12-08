@@ -7,10 +7,10 @@ use axum::{Json, Router, extract::State, routing::get};
 use db::tx::with_user;
 use domain::can::can;
 use domain::capability::{Cap, CapSet};
-use strum::IntoEnumIterator;
 use domain::ids::{ProjectId, UserId};
 use domain::principal::{Principal, Side};
 use serde::Serialize;
+use strum::IntoEnumIterator;
 
 use crate::{AppState, error::ApiError, extract::Authed, preview_guard::SessionCtx};
 

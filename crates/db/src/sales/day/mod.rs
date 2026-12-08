@@ -14,6 +14,9 @@ pub struct AttemptOutcome {
     pub parked: bool,
 }
 
+/// (tries, next try, parked at)
+type RetryRow = (i32, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
 /// Called by the wrap-up after every call. Default: connected resets tries to 0; not connected
 /// adds 1 and sets no retry date. `RowNotFound` when the person is not visible.
 pub async fn record_attempt(
@@ -24,7 +27,7 @@ pub async fn record_attempt(
     now: DateTime<Utc>,
 ) -> Result<AttemptOutcome, sqlx::Error> {
     let _ = studio;
-    let row: Option<(i32, Option<DateTime<Utc>>, Option<DateTime<Utc>>)> = sqlx::query_as(
+    let row: Option<RetryRow> = sqlx::query_as(
         "update app.sales_people set \
            tries = case when $2 then 0 else tries + 1 end, \
            last_try_at = $3, \

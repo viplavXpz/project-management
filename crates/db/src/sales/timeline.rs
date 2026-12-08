@@ -27,7 +27,11 @@ pub const ENTRY_COLS: &str =
     "id, studio_id, person_id, at, actor_id, kind, summary, data, ref_id, twenty_id, created_at";
 
 /// Add an entry; also moves the person's `last_activity_at` forward to `e.at`.
-pub async fn add(conn: &mut PgConnection, studio: StudioId, e: &NewEntry) -> Result<Uuid, sqlx::Error> {
+pub async fn add(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    e: &NewEntry,
+) -> Result<Uuid, sqlx::Error> {
     let id: Uuid = sqlx::query_scalar(
         "insert into app.sales_timeline (studio_id, person_id, at, actor_id, kind, summary, data, ref_id) \
          values ($1, $2, $3, $4, $5, $6, $7, $8) returning id",

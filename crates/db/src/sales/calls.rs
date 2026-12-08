@@ -57,7 +57,14 @@ impl Direction {
 }
 
 /// Results a call can end with.
-pub const RESULTS: [&str; 6] = ["answered", "no_answer", "busy", "declined", "failed", "missed"];
+pub const RESULTS: [&str; 6] = [
+    "answered",
+    "no_answer",
+    "busy",
+    "declined",
+    "failed",
+    "missed",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewCall {
@@ -162,10 +169,12 @@ pub async fn finish(
 
 /// The call, when visible.
 pub async fn get(conn: &mut PgConnection, id: SalesCallId) -> Result<Option<CallRow>, sqlx::Error> {
-    sqlx::query_as(&format!("select {CALL_COLS} from app.sales_calls where id = $1"))
-        .bind(id.as_uuid())
-        .fetch_optional(conn)
-        .await
+    sqlx::query_as(&format!(
+        "select {CALL_COLS} from app.sales_calls where id = $1"
+    ))
+    .bind(id.as_uuid())
+    .fetch_optional(conn)
+    .await
 }
 
 /// Mark the call wrapped up by the timeline entry `timeline_id`. The first wrap-up wins.

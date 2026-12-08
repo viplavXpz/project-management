@@ -76,6 +76,7 @@ async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harness 
         whatsapp: Arc::new(wa.clone()),
         google: Arc::new(auth::google::UnconfiguredVerifier),
         storage: Arc::new(storage::MemoryStore::new()),
+        sales: std::sync::Arc::new(api::sales_deps::SalesDeps::fake()),
     };
     Harness {
         app: build_app(state),

@@ -136,10 +136,12 @@ pub async fn person(
     conn: &mut PgConnection,
     id: SalesPersonId,
 ) -> Result<Option<PersonRow>, sqlx::Error> {
-    sqlx::query_as(&format!("select {PERSON_COLS} from app.sales_people where id = $1"))
-        .bind(id.as_uuid())
-        .fetch_optional(conn)
-        .await
+    sqlx::query_as(&format!(
+        "select {PERSON_COLS} from app.sales_people where id = $1"
+    ))
+    .bind(id.as_uuid())
+    .fetch_optional(conn)
+    .await
 }
 
 /// The company, or `None` when it does not exist or the context may not see it.
@@ -147,10 +149,12 @@ pub async fn company(
     conn: &mut PgConnection,
     id: SalesCompanyId,
 ) -> Result<Option<CompanyRow>, sqlx::Error> {
-    sqlx::query_as(&format!("select {COMPANY_COLS} from app.sales_companies where id = $1"))
-        .bind(id.as_uuid())
-        .fetch_optional(conn)
-        .await
+    sqlx::query_as(&format!(
+        "select {COMPANY_COLS} from app.sales_companies where id = $1"
+    ))
+    .bind(id.as_uuid())
+    .fetch_optional(conn)
+    .await
 }
 
 /// The person's phones, main first.
@@ -178,17 +182,19 @@ pub async fn statuses(conn: &mut PgConnection) -> Result<Vec<StatusDef>, sqlx::E
     .await?;
     Ok(rows
         .into_iter()
-        .filter_map(|(code, label, lane, needs_follow_up, quick_button, hidden, position)| {
-            Some(StatusDef {
-                code,
-                label,
-                lane: Lane::parse(&lane)?,
-                needs_follow_up,
-                quick_button,
-                hidden,
-                position,
-            })
-        })
+        .filter_map(
+            |(code, label, lane, needs_follow_up, quick_button, hidden, position)| {
+                Some(StatusDef {
+                    code,
+                    label,
+                    lane: Lane::parse(&lane)?,
+                    needs_follow_up,
+                    quick_button,
+                    hidden,
+                    position,
+                })
+            },
+        )
         .collect())
 }
 
@@ -210,6 +216,9 @@ pub struct PhoneOwner {
     pub company_name: Option<String>,
 }
 
+/// (person, company, owner, name, company name)
+type PhoneOwnerRow = (Uuid, Option<Uuid>, Option<Uuid>, String, Option<String>);
+
 /// The person a number belongs to, main or extra number, in `studio`. Meant for the system
 /// context ([`super::with_system`]); in a person's context it finds only people they see. When
 /// several people share the number, a main number wins, then the most recent activity.
@@ -218,7 +227,7 @@ pub async fn owner_of_phone(
     studio: StudioId,
     e164: &str,
 ) -> Result<Option<PhoneOwner>, sqlx::Error> {
-    let row: Option<(Uuid, Option<Uuid>, Option<Uuid>, String, Option<String>)> = sqlx::query_as(
+    let row: Option<PhoneOwnerRow> = sqlx::query_as(
         "select p.id, p.company_id, p.owner_id, p.name, c.name \
          from app.sales_phones ph \
          join app.sales_people p on p.id = ph.person_id \
@@ -231,13 +240,15 @@ pub async fn owner_of_phone(
     .bind(e164)
     .fetch_optional(conn)
     .await?;
-    Ok(row.map(|(person, company, owner, name, company_name)| PhoneOwner {
-        person: SalesPersonId(person),
-        company: company.map(SalesCompanyId),
-        owner: owner.map(UserId),
-        name,
-        company_name,
-    }))
+    Ok(
+        row.map(|(person, company, owner, name, company_name)| PhoneOwner {
+            person: SalesPersonId(person),
+            company: company.map(SalesCompanyId),
+            owner: owner.map(UserId),
+            name,
+            company_name,
+        }),
+    )
 }
 
 /// What [`set_status`] changed.
@@ -360,7 +371,14 @@ pub async fn hint_person(
     person: SalesPersonId,
 ) -> Result<(), sqlx::Error> {
     if let Some(owner) = owner {
-        live::hint_user(conn, studio, owner, SalesTopic::Person, Some(person.as_uuid())).await?;
+        live::hint_user(
+            conn,
+            studio,
+            owner,
+            SalesTopic::Person,
+            Some(person.as_uuid()),
+        )
+        .await?;
         live::hint_user(conn, studio, owner, SalesTopic::Today, None).await?;
     }
     live::hint_all(conn, studio, SalesTopic::Person, Some(person.as_uuid())).await
@@ -388,14 +406,13 @@ pub async fn assign_company(
     };
     let studio = StudioId(studio);
     let to_uuid = to.map(|u| u.as_uuid());
-    let updated = sqlx::query(
-        "update app.sales_companies set owner_id = $2, updated_at = $3 where id = $1",
-    )
-    .bind(company.as_uuid())
-    .bind(to_uuid)
-    .bind(now)
-    .execute(&mut *conn)
-    .await?;
+    let updated =
+        sqlx::query("update app.sales_companies set owner_id = $2, updated_at = $3 where id = $1")
+            .bind(company.as_uuid())
+            .bind(to_uuid)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
     if updated.rows_affected() == 0 {
         return Err(sqlx::Error::RowNotFound);
     }

@@ -23,6 +23,9 @@ pub mod project_gate;
 #[cfg(feature = "test-endpoints")]
 pub mod review_fixture;
 pub mod routes;
+// Sales CRM (foundation, contract C5): provider adapters and the job runner.
+pub mod sales_deps;
+pub mod sales_jobs;
 pub mod scope;
 pub mod security;
 pub mod share_runner;
@@ -37,6 +40,8 @@ pub mod test_support_hooks;
 pub mod test_support_my_work;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support_notify;
+#[cfg(feature = "test-endpoints")]
+pub mod test_support_sales;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support_schedule;
 pub mod watchdog;
@@ -121,6 +126,8 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::client_progress::router())
         .merge(routes::client_home::router())
         .merge(routes::studio_home::router())
+        // Sales CRM: every lane's routes (contract C5.2).
+        .merge(routes::sales::router())
         .merge(openapi::router());
     #[cfg(feature = "test-endpoints")]
     let app = app
@@ -129,7 +136,8 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(test_support_my_work::router())
         .merge(test_support_client_home::router())
         .merge(test_support_notify::router())
-        .merge(test_support_hooks::router());
+        .merge(test_support_hooks::router())
+        .merge(test_support_sales::router());
     // PERM-3, FUZZ-1: a project the caller cannot see is `404`, an archived one is read-only for
     // planning writes, before any handler reads the body. Inside the record limit below, which
     // counts attempts however the request ends.
