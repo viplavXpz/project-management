@@ -37,7 +37,7 @@ export function blankTemplate(): WaTemplate {
 
 /** What is wrong with a template in the editor (the server checks again), or null. */
 export function templateProblem(t: WaTemplate, all: WaTemplate[]): string | null {
-	if (!/^[a-z0-9_]{1,512}$/.test(t.name)) return 'Use the exact name from WhatsApp: lower-case letters, digits and underscores.';
+	if (!/^[a-z0-9_]{1,255}$/.test(t.name)) return 'Use the exact name from WhatsApp: lower-case letters, digits and underscores.';
 	if (!/^[A-Za-z_]{2,8}$/.test(t.language)) return 'Use the language code from WhatsApp, such as en.';
 	if (!t.label.trim()) return 'Give it a name your team will recognise.';
 	if (all.filter((x) => x.name === t.name).length > 1) return 'Another template has this name.';

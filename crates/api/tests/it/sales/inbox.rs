@@ -4,6 +4,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use chrono::{DateTime, Duration, Utc};
 use db::sales::testing::{self as fx, SalesWorld};
+use domain::clock::Clock;
 use domain::sales::ids::SalesPersonId;
 use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
@@ -435,7 +436,7 @@ async fn undo_after_a_new_reply_restores_nothing_twice(pool: PgPool) {
     );
     // The row waits on the new message only.
     let (_, page) = get(&h, &s, "/api/sales/inbox").await;
-    assert_eq!(page["items"][0]["preview"], "second");
+    assert_eq!(page["items"][0]["preview"], "second", "{page}");
     // And the token is spent.
     let (st, again) = post(
         &h,
@@ -567,22 +568,13 @@ async fn sending_to_an_unassigned_row_needs_a_claim(pool: PgPool) {
         get(&h, &s, &format!("/api/sales/whatsapp/{quiet}")).await.0,
         StatusCode::NOT_FOUND
     );
-    // After the claim the rep can write.
+    // The other rep presses Claim a moment later: someone else has it.
+    let other = h.session_for(w.rep_b).await;
     assert_eq!(
         post(&h, &s, &format!("/api/sales/inbox/{caller}/claim"), None)
             .await
             .0,
         StatusCode::OK
-    );
-    let (st, _) = post(&h, &s, &send, Some(json!({"text": "hi"}))).await;
-    assert_eq!(st, StatusCode::CREATED);
-    // The other rep now gets a plain 404 on that thread, and "already claimed" on Claim.
-    let other = h.session_for(w.rep_b).await;
-    assert_eq!(
-        get(&h, &other, &format!("/api/sales/whatsapp/{caller}"))
-            .await
-            .0,
-        StatusCode::NOT_FOUND
     );
     let (st, out) = post(
         &h,
@@ -594,6 +586,27 @@ async fn sending_to_an_unassigned_row_needs_a_claim(pool: PgPool) {
     assert_eq!(
         (st, out["code"].as_str()),
         (StatusCode::CONFLICT, Some("already_claimed"))
+    );
+    // After the claim the rep can write; the other rep gets a plain 404 on that thread.
+    let (st, _) = post(&h, &s, &send, Some(json!({"text": "hi"}))).await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(
+        get(&h, &other, &format!("/api/sales/whatsapp/{caller}"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    // Once the reply cleared the row, a late Claim by the other rep is not an Inbox row at all.
+    assert_eq!(
+        post(
+            &h,
+            &other,
+            &format!("/api/sales/inbox/{caller}/claim"),
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
     );
 }
 

@@ -34,9 +34,29 @@ pub fn router() -> Router<AppState> {
         .route("/api/sales/inbox/{person_id}/claim", post(claim))
 }
 
+/// A channel an Inbox row can wait on. (Its own type: the shared `Channel` shares a schema name
+/// with the notification channels.)
+#[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InboxChannelKind {
+    Whatsapp,
+    Email,
+    Call,
+}
+
+impl From<Channel> for InboxChannelKind {
+    fn from(c: Channel) -> Self {
+        match c {
+            Channel::WhatsApp => InboxChannelKind::Whatsapp,
+            Channel::Email => InboxChannelKind::Email,
+            Channel::Call => InboxChannelKind::Call,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct InboxChannelWait {
-    pub channel: Channel,
+    pub channel: InboxChannelKind,
     /// Waiting since (the oldest wait on this channel).
     pub at: DateTime<Utc>,
     /// The newest wait on this channel: what Done compares with.
@@ -158,7 +178,7 @@ async fn list(
                 .channels()
                 .into_iter()
                 .map(|(channel, at, last_at)| InboxChannelWait {
-                    channel,
+                    channel: channel.into(),
                     at,
                     last_at,
                 })
@@ -213,7 +233,7 @@ pub struct InboxDoneBody {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct InboxDone {
     /// The channels cleared.
-    pub cleared: Vec<Channel>,
+    pub cleared: Vec<InboxChannelKind>,
     /// Undo for 8 seconds; none when nothing was cleared.
     pub undo_token: Option<Uuid>,
 }
@@ -256,7 +276,7 @@ async fn done(
     .await?;
     match out {
         Ok(d) => Ok(Json(InboxDone {
-            cleared: d.cleared,
+            cleared: d.cleared.into_iter().map(Into::into).collect(),
             undo_token: d.undo_token,
         })
         .into_response()),
@@ -272,7 +292,7 @@ pub struct InboxUndoBody {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct InboxUndo {
     /// The channels waiting again; none when a newer message has raised the row since.
-    pub restored: Vec<Channel>,
+    pub restored: Vec<InboxChannelKind>,
 }
 
 #[utoipa::path(
@@ -296,7 +316,10 @@ async fn undo(
     })
     .await?;
     match out {
-        Undone::Restored(restored) => Ok(Json(InboxUndo { restored }).into_response()),
+        Undone::Restored(restored) => Ok(Json(InboxUndo {
+            restored: restored.into_iter().map(Into::into).collect(),
+        })
+        .into_response()),
         Undone::Expired => Ok(refusal(StatusCode::CONFLICT, "undo_expired", None)),
     }
 }
@@ -345,6 +368,7 @@ async fn claim(
         InboxPage,
         InboxPhone,
         InboxChannelWait,
+        InboxChannelKind,
         InboxCount,
         InboxDoneBody,
         InboxDone,

@@ -122,7 +122,7 @@ pub fn validate_template(
     params: &[String],
     param_names: &[String],
 ) -> Result<(), TemplateError> {
-    if !is_meta_name(name, 512) {
+    if !is_meta_name(name, 255) {
         return Err(TemplateError::BadName);
     }
     let lang_ok = (2..=8).contains(&language.len())

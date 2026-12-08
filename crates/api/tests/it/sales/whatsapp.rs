@@ -4,6 +4,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use chrono::{DateTime, Duration, Utc};
 use db::sales::testing::{self as fx, SalesWorld};
+use domain::clock::Clock;
 use domain::ids::UserId;
 use domain::sales::ids::SalesPersonId;
 use hmac::{Hmac, Mac};
@@ -124,7 +125,8 @@ fn messages(items: &[(&str, &str, Value)]) -> Value {
     let list: Vec<Value> = items
         .iter()
         .map(|(from, id, extra)| {
-            let mut m = json!({ "from": from, "id": id, "timestamp": "1764579600" });
+            let mut m =
+                json!({ "from": from, "id": id, "timestamp": t0().timestamp().to_string() });
             for (k, v) in extra.as_object().unwrap() {
                 m[k] = v.clone();
             }

@@ -14,7 +14,7 @@
 create table app.sales_wa_templates (
     id          uuid primary key default uuidv7(),
     studio_id   uuid not null references app.studios (id),
-    name        text not null check (name ~ '^[a-z0-9_]{1,512}$'),
+    name        text not null check (name ~ '^[a-z0-9_]{1,255}$'),
     language    text not null default 'en' check (language ~ '^[A-Za-z_]{2,8}$'),
     label       text not null check (btrim(label) <> ''),
     preview     text not null default '',
@@ -31,34 +31,27 @@ create table app.sales_wa_templates (
     check (cardinality(param_names) = 0 or cardinality(param_names) = cardinality(params))
 );
 
--- The two templates of the old CRM, for every studio now and every studio made later
--- (sales_seed_studio is frozen after Wave 0, so a trigger does it).
-create function app.sales_wa_seed_templates(p_studio uuid) returns void
-language sql volatile security definer
-set search_path = app, pg_temp
-as $$
-    insert into app.sales_wa_templates (studio_id, name, language, label, preview, params, param_names, position)
-    values
-        (p_studio, 'intro', 'en', 'Intro',
-         'Our introduction to {first_name} at {company}, signed {rep_name}.',
-         array['first_name', 'company', 'rep_name'], '{}', 10),
-        (p_studio, 'cgi_call_followup', 'en', 'CGI call follow-up',
-         'A follow-up after a call, to {first_name}, signed {rep_name}.',
-         array['first_name', 'rep_name'], array['customer_name', 'sender_name'], 20)
-    on conflict (studio_id, name) do nothing
-$$;
-revoke all on function app.sales_wa_seed_templates(uuid) from public;
-
+-- The two templates of the old CRM, for every studio made later (sales_seed_studio is frozen
+-- after Wave 0, so a trigger does it) and, at the end of this file, for the studios that exist.
 create function app.sales_wa_seed_on_studio() returns trigger
 language plpgsql security definer
 set search_path = app, pg_temp
 as $$
 begin
-    perform app.sales_wa_seed_templates(new.id);
+    insert into app.sales_wa_templates (studio_id, name, language, label, preview, params, param_names, position)
+    values
+        (new.id, 'intro', 'en', 'Intro',
+         'Our introduction to {first_name} at {company}, signed {rep_name}.',
+         array['first_name', 'company', 'rep_name'], '{}', 10),
+        (new.id, 'cgi_call_followup', 'en', 'CGI call follow-up',
+         'A follow-up after a call, to {first_name}, signed {rep_name}.',
+         array['first_name', 'rep_name'], array['customer_name', 'sender_name'], 20)
+    on conflict (studio_id, name) do nothing;
     return new;
 end
 $$;
 revoke all on function app.sales_wa_seed_on_studio() from public;
+grant execute on function app.sales_wa_seed_on_studio() to xp_app;
 create trigger sales_wa_seed_on_studio after insert on app.studios
     for each row execute function app.sales_wa_seed_on_studio();
 
@@ -344,4 +337,13 @@ end
 $$;
 
 -- Templates for the studios that exist now.
-select app.sales_wa_seed_templates(id) from app.studios;
+insert into app.sales_wa_templates (studio_id, name, language, label, preview, params, param_names, position)
+select s.id, t.name, 'en', t.label, t.preview, t.params, t.param_names, t.position
+from app.studios s
+cross join (values
+    ('intro', 'Intro', 'Our introduction to {first_name} at {company}, signed {rep_name}.',
+     array['first_name', 'company', 'rep_name'], '{}'::text[], 10),
+    ('cgi_call_followup', 'CGI call follow-up', 'A follow-up after a call, to {first_name}, signed {rep_name}.',
+     array['first_name', 'rep_name'], array['customer_name', 'sender_name'], 20)
+) as t(name, label, preview, params, param_names, position)
+on conflict (studio_id, name) do nothing;

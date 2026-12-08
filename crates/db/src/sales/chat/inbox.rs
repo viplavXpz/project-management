@@ -75,7 +75,8 @@ pub async fn list(
     sqlx::query_as(
         "select person_id, name, company_name, owner_id, needs_whatsapp_at, needs_email_at, \
                 needs_call_at, needs_whatsapp_last_at, needs_email_last_at, needs_call_last_at, \
-                needs_preview, waiting_since \
+                needs_preview, waiting_since, do_not_contact, whatsapp_opt_out, \
+                main_phone_id, main_phone, main_phone_valid \
          from app.sales_inbox_rows($1, $2, $3, $4, $5)",
     )
     .bind(filter.as_str())
