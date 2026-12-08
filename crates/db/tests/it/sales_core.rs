@@ -590,3 +590,312 @@ async fn settings_default_then_round_trip(pool: PgPool) {
     );
     assert!(reps.iter().find(|r| r.user_id == w.lead).unwrap().is_lead);
 }
+
+// ---------------------------------------------------------------- Wave 0 review fix round
+
+/// I1: a person's owner is always the company's owner; a rep cannot attach a person to a
+/// company they do not own (which would reveal that company).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_person_cannot_join_another_reps_company(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let w = fx::world(&db).await.unwrap();
+    let mut c = db.admin.acquire().await.unwrap();
+    let theirs = fx::company(&mut c, w.studio, Some(w.rep_b), "Nord Home")
+        .await
+        .unwrap();
+    let pool_co = fx::company(&mut c, w.studio, None, "Tidal Watches")
+        .await
+        .unwrap();
+    let mine = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf")
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, mine, "Anita Rao", "UNKNOWN", None)
+        .await
+        .unwrap();
+    drop(c);
+    for target in [theirs, pool_co] {
+        let insert = with_user(&db.app, w.rep_a, async |c| {
+            sqlx::query(
+                "insert into app.sales_people (studio_id, company_id, owner_id, name) values ($1, $2, $3, 'Sneaky')",
+            )
+            .bind(w.studio.as_uuid())
+            .bind(target.as_uuid())
+            .bind(w.rep_a.as_uuid())
+            .execute(&mut *c)
+            .await
+        })
+        .await;
+        let err = insert.expect_err("a rep cannot add a person to a company they do not own");
+        assert!(err.to_string().contains("sales_not_found"), "{err}");
+        let update = with_user(&db.app, w.rep_a, async |c| {
+            sqlx::query("update app.sales_people set company_id = $2 where id = $1")
+                .bind(p.as_uuid())
+                .bind(target.as_uuid())
+                .execute(&mut *c)
+                .await
+        })
+        .await;
+        assert!(
+            update.is_err(),
+            "a rep cannot move their person into that company"
+        );
+    }
+    let seen: i64 = with_user(&db.app, w.rep_a, async |c| {
+        sqlx::query_scalar("select count(*) from app.sales_companies")
+            .fetch_one(c)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(seen, 1, "rep A still sees only their own company");
+    // The lead may; the person takes the company's owner whatever the insert said.
+    let owner: Option<uuid::Uuid> = with_user(&db.app, w.lead, async |c| {
+        sqlx::query_scalar(
+            "insert into app.sales_people (studio_id, company_id, owner_id, name) values ($1, $2, $3, 'Placed') returning owner_id",
+        )
+        .bind(w.studio.as_uuid())
+        .bind(theirs.as_uuid())
+        .bind(w.rep_a.as_uuid())
+        .fetch_one(&mut *c)
+        .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(owner, Some(w.rep_b.as_uuid()));
+    // A rep adding someone to their own company is fine, and owned by them.
+    let owner: Option<uuid::Uuid> = with_user(&db.app, w.rep_a, async |c| {
+        sqlx::query_scalar(
+            "insert into app.sales_people (studio_id, company_id, owner_id, name) values ($1, $2, $3, 'Colleague') returning owner_id",
+        )
+        .bind(w.studio.as_uuid())
+        .bind(mine.as_uuid())
+        .bind(w.rep_a.as_uuid())
+        .fetch_one(&mut *c)
+        .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(owner, Some(w.rep_a.as_uuid()));
+}
+
+/// I2: Done after reading must not swallow a reply that arrived after the read.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn inbox_clear_keeps_a_newer_reply(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let w = fx::world(&db).await.unwrap();
+    let mut c = db.admin.acquire().await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf")
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, co, "Anita Rao", "CB", None)
+        .await
+        .unwrap();
+    drop(c);
+    let (first, read, second) = (t(10), t(11), t(12));
+    with_system(&db.app, w.studio, async |c| {
+        inbox::raise(c, p, Channel::WhatsApp, first, "Hello").await?;
+        inbox::raise(c, p, Channel::WhatsApp, second, "Are you there?").await
+    })
+    .await
+    .unwrap();
+    let cleared = with_user(&db.app, w.rep_a, async |c| {
+        inbox::clear(c, p, Channel::WhatsApp, read).await
+    })
+    .await
+    .unwrap();
+    assert!(!cleared, "the 12:00 reply came after the 11:00 read");
+    let row = with_user(&db.app, w.rep_a, async |c| people::person(c, p).await)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.needs_whatsapp_at,
+        Some(first),
+        "the row keeps its place (oldest wait)"
+    );
+    assert!(
+        with_user(&db.app, w.rep_a, async |c| inbox::clear(
+            c,
+            p,
+            Channel::WhatsApp,
+            second
+        )
+        .await)
+        .await
+        .unwrap()
+    );
+}
+
+/// I3: the lead's brochure (no person) is readable by every sales user.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_rep_reads_the_brochure(pool: PgPool) {
+    use db::sales::attachments::{self, AttachmentKind, NewAttachment};
+    let db = TestDb::new(pool).await.unwrap();
+    let w = fx::world(&db).await.unwrap();
+    let row = with_user(&db.app, w.lead, async |c| {
+        attachments::create(
+            c,
+            &NewAttachment {
+                studio: w.studio,
+                kind: AttachmentKind::Brochure,
+                file_name: "brochure.pdf".into(),
+                content_type: "application/pdf".into(),
+                bytes: 10,
+                person: None,
+                ref_id: None,
+                created_by: Some(w.lead),
+            },
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    let seen = with_user(&db.app, w.rep_a, async |c| {
+        attachments::get(c, row.id).await
+    })
+    .await
+    .unwrap();
+    assert!(seen.is_some());
+    let artist = with_user(&db.app, w.artist, async |c| {
+        attachments::get(c, row.id).await
+    })
+    .await
+    .unwrap();
+    assert!(artist.is_none());
+    // A rep cannot change it.
+    let n = with_user(&db.app, w.rep_a, async |c| {
+        sqlx::query("update app.sales_attachments set file_name = 'x' where id = $1")
+            .bind(row.id)
+            .execute(c)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(n.rows_affected(), 0);
+}
+
+/// Picking the same status again does not reset the attempt count (only a change does).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn re_picking_the_same_status_keeps_tries(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let w = fx::world(&db).await.unwrap();
+    let mut c = db.admin.acquire().await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf")
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, co, "Anita Rao", "CB", None)
+        .await
+        .unwrap();
+    sqlx::query("update app.sales_people set tries = 2, follow_up_on = '2026-12-09' where id = $1")
+        .bind(p.as_uuid())
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    drop(c);
+    let day = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+    with_user(&db.app, w.rep_a, async |c| {
+        people::set_status(
+            c,
+            w.rep_a,
+            p,
+            &SetStatus {
+                code: "CB".into(),
+                follow_up_on: Some(day),
+                ..Default::default()
+            },
+            t(10),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    let row = with_user(&db.app, w.rep_a, async |c| people::person(c, p).await)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((row.tries, row.follow_up_on), (2, Some(day)));
+}
+
+/// I6: a sales grant can be written only by someone who holds every capability of the role.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_sales_grant_needs_every_cap_of_the_role(pool: PgPool) {
+    use domain::capability::Cap;
+    use domain::principal::{ProjectScope, Side};
+    let db = TestDb::new(pool).await.unwrap();
+    let w = fx::world(&db).await.unwrap();
+    let fxs = db::testing::StudioFixture {
+        admin: db.admin.clone(),
+        id: w.studio,
+    };
+    let hr_role = fxs
+        .role(
+            Side::Studio,
+            "People admin",
+            Some(ProjectScope::All),
+            &[Cap::UsersManage, Cap::ProjectView],
+        )
+        .await
+        .unwrap();
+    let hr = fxs
+        .staff("Hema HR", "hema@xperie.nz", hr_role)
+        .await
+        .unwrap();
+    let res = with_user(&db.app, hr, async |c| {
+        sqlx::query(
+            "insert into app.sales_grants (user_id, studio_id, role_id) values ($1, $2, $3)",
+        )
+        .bind(hr.as_uuid())
+        .bind(w.studio.as_uuid())
+        .bind(w.roles.sales_lead.as_uuid())
+        .execute(c)
+        .await
+    })
+    .await;
+    assert!(
+        res.is_err(),
+        "users.manage alone cannot hand out Sales lead"
+    );
+    with_user(&db.app, w.admin, async |c| {
+        sqlx::query(
+            "insert into app.sales_grants (user_id, studio_id, role_id) values ($1, $2, $3)",
+        )
+        .bind(hr.as_uuid())
+        .bind(w.studio.as_uuid())
+        .bind(w.roles.sales_rep.as_uuid())
+        .execute(c)
+        .await
+    })
+    .await
+    .unwrap();
+}
+
+/// M4: a missed call from an unknown number may have no rep.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unknown_incoming_call_has_no_rep(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let w = fx::world(&db).await.unwrap();
+    with_system(&db.app, w.studio, async |c| {
+        sqlx::query(
+            "insert into app.sales_calls (studio_id, rep_id, direction, source, number_e164, result, started_at) \
+             values ($1, null, 'in', 'browser', '+919811111111', 'missed', $2)",
+        )
+        .bind(w.studio.as_uuid())
+        .bind(t(9))
+        .execute(c)
+        .await
+    })
+    .await
+    .unwrap();
+    let res = with_system(&db.app, w.studio, async |c| {
+        sqlx::query(
+            "insert into app.sales_calls (studio_id, rep_id, direction, source, number_e164, started_at) \
+             values ($1, null, 'out', 'browser', '+919811111111', $2)",
+        )
+        .bind(w.studio.as_uuid())
+        .bind(t(9))
+        .execute(c)
+        .await
+    })
+    .await;
+    assert!(res.is_err(), "an outgoing call always has a rep");
+}

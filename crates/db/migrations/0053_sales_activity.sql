@@ -27,7 +27,8 @@ create table app.sales_calls (
     id               uuid primary key default uuidv7(),
     studio_id        uuid not null references app.studios (id),
     person_id        uuid null,
-    rep_id           uuid not null,
+    -- Null only for an incoming call that reached no rep (an unknown caller nobody answered).
+    rep_id           uuid null,
     direction        text not null check (direction in ('out', 'in')),
     source           text not null check (source in ('browser', 'phone')),
     number_e164      text not null,
@@ -48,6 +49,7 @@ create table app.sales_calls (
     created_at       timestamptz not null default now(),
     unique (id, studio_id),
     unique (studio_id, provider, provider_call_id),
+    check (rep_id is not null or direction = 'in'),
     foreign key (person_id, studio_id) references app.sales_people (id, studio_id) on delete set null (person_id),
     foreign key (rep_id, studio_id) references app.users (id, studio_id)
 );
@@ -106,6 +108,11 @@ create policy app_all on app.sales_calls as permissive for all to xp_app
                      or (person_id is null and rep_id in (select app.sales_visible_owner_ids()))
                      or exists (select 1 from app.sales_people p where p.id = person_id)));
 
+-- Brochures (no person) are read by every sales user; written by their creator or the lead.
+create policy app_brochures on app.sales_attachments as permissive for select to xp_app
+    using (studio_id = (select app.sales_studio_id())
+           and kind = 'brochure'
+           and (select app.sales_has_cap('sales.use')));
 create policy app_all on app.sales_attachments as permissive for all to xp_app
     using (studio_id = (select app.sales_studio_id())
            and ((select app.sales_sees_all())

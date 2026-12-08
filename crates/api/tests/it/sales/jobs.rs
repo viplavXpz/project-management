@@ -295,3 +295,232 @@ async fn a_rep_cannot_touch_the_job_table(pool: PgPool) {
     .unwrap();
     assert_eq!(n, 0, "a rep does not read the queue");
 }
+
+// ---------------------------------------------------------------- Wave 0 review fix round (I5)
+
+/// A handler that panics before it even returns its future.
+fn panics_at_once(_: api::AppState, _: JobCtx) -> BoxFuture<Result<(), JobError>> {
+    bump("test.panics_at_once");
+    panic!("boom before the future");
+}
+
+/// The clock the slow-retry handler moves (set by its test).
+static MOVED_CLOCK: Mutex<Option<std::sync::Arc<domain::clock::FixedClock>>> = Mutex::new(None);
+
+fn retry_after_ten_minutes(_: api::AppState, _: JobCtx) -> BoxFuture<Result<(), JobError>> {
+    Box::pin(async {
+        let clock = MOVED_CLOCK.lock().unwrap().clone().unwrap();
+        clock.set(clock.now() + Duration::minutes(10));
+        Err(JobError::Retry("provider hung".into()))
+    })
+}
+
+fn slow_slot(_: api::AppState, _: JobCtx) -> BoxFuture<Result<(), JobError>> {
+    Box::pin(async {
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        bump("test.slow_slot");
+        Ok(())
+    })
+}
+
+fn quick_slot(_: api::AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>> {
+    Box::pin(async move {
+        assert_eq!(ctx.kind, "test.quick_slot");
+        bump("test.quick_slot");
+        // The slow job must still be running when the third job runs.
+        if runs("test.quick_slot") == 2 {
+            assert_eq!(
+                runs("test.slow_slot"),
+                0,
+                "a free slot waited for the slow job"
+            );
+        }
+        Ok(())
+    })
+}
+
+fn more_handlers() -> Vec<(&'static str, Handler)> {
+    let mut all = handlers();
+    all.extend([
+        ("test.panics_at_once", panics_at_once as Handler),
+        ("test.retry_slowly", retry_after_ten_minutes as Handler),
+        ("test.slow_slot", slow_slot as Handler),
+        ("test.quick_slot", quick_slot as Handler),
+    ]);
+    all
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_panic_before_the_future_is_a_retry(pool: PgPool) {
+    let h = harness(pool).await;
+    enqueue(&h, "test.panics_at_once", "sync-boom", h.clock.now()).await;
+    assert_eq!(run_once(&h.state, &more_handlers(), 1).await, 1);
+    let (status, attempts, run_after, error) = job(&h, "sync-boom").await;
+    assert_eq!((status.as_str(), attempts), ("queued", 1));
+    assert_eq!(run_after, h.clock.now() + Duration::seconds(30));
+    assert!(error.unwrap().contains("ended early"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lost_lease_out_of_attempts_goes_dead(pool: PgPool) {
+    let h = harness(pool).await;
+    let now = h.clock.now();
+    enqueue(&h, "test.lost", "lost-last", now).await;
+    sqlx::query("update app.sales_jobs set attempts = 3 where idempotency_key = 'lost-last'")
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let mut c = h.state.db.acquire().await.unwrap();
+    db::sales::jobs::claim(&mut c, now, api::sales_jobs::LEASE_SECS)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(c);
+    h.clock.set(now + Duration::minutes(7));
+    let before = runs("test.lost");
+    run_once(&h.state, &handlers(), 1).await;
+    assert_eq!(
+        runs("test.lost"),
+        before,
+        "a job out of attempts is not run again"
+    );
+    let (status, attempts, _, error) = job(&h, "lost-last").await;
+    assert_eq!((status.as_str(), attempts), ("dead", 4));
+    assert!(error.unwrap().contains("lease"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn back_off_counts_from_the_end_of_the_run(pool: PgPool) {
+    let h = harness(pool).await;
+    *MOVED_CLOCK.lock().unwrap() = Some(h.clock.clone());
+    let start = h.clock.now();
+    enqueue(&h, "test.retry_slowly", "slow-retry", start).await;
+    assert_eq!(run_once(&h.state, &more_handlers(), 1).await, 1);
+    let (status, _, run_after, _) = job(&h, "slow-retry").await;
+    assert_eq!(status, "queued");
+    assert_eq!(
+        run_after,
+        start + Duration::minutes(10) + Duration::seconds(30)
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_pool_takes_a_job_when_a_slot_frees(pool: PgPool) {
+    let h = harness(pool).await;
+    let now = h.clock.now();
+    enqueue(&h, "test.slow_slot", "slot-slow", now).await;
+    enqueue(
+        &h,
+        "test.quick_slot",
+        "slot-quick-1",
+        now + Duration::seconds(1),
+    )
+    .await;
+    let handlers = std::sync::Arc::new(more_handlers());
+    let mut pool = api::sales_jobs::Pool::new(2);
+    h.clock.set(now + Duration::seconds(1));
+    assert_eq!(pool.fill(&h.state, &handlers).await, 2);
+    // The quick one finishes; a new job arrives while the slow one still runs.
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    enqueue(&h, "test.quick_slot", "slot-quick-2", now).await;
+    assert_eq!(
+        pool.fill(&h.state, &handlers).await,
+        1,
+        "the free slot is filled at once"
+    );
+    pool.wait_all().await;
+    assert_eq!(runs("test.quick_slot"), 2);
+    assert_eq!(runs("test.slow_slot"), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn periodic_jobs_are_ensured_once_per_period(pool: PgPool) {
+    use api::sales_jobs::{Periodic, ensure_periodic};
+    let h = harness(pool).await;
+    let every = [Periodic {
+        kind: "test.ok_other",
+        every: Duration::hours(1),
+    }];
+    let t0 = h.clock.now();
+    ensure_periodic(&h.state, &every, t0).await.unwrap();
+    ensure_periodic(&h.state, &every, t0 + Duration::minutes(20))
+        .await
+        .unwrap();
+    let n: i64 =
+        sqlx::query_scalar("select count(*) from app.sales_jobs where kind = 'test.ok_other'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(n, 1, "one job per period");
+    ensure_periodic(&h.state, &every, t0 + Duration::minutes(61))
+        .await
+        .unwrap();
+    let n: i64 =
+        sqlx::query_scalar("select count(*) from app.sales_jobs where kind = 'test.ok_other'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        n, 2,
+        "the next period gets its own job, even if the last one died"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn finished_jobs_are_purged_after_a_while(pool: PgPool) {
+    let h = harness(pool).await;
+    let now = h.clock.now();
+    enqueue(&h, "test.ok_other", "old-done", now).await;
+    assert_eq!(run_once(&h.state, &handlers(), 1).await, 1);
+    enqueue(&h, "test.nobody", "old-dead", now).await;
+    assert_eq!(run_once(&h.state, &handlers(), 1).await, 1);
+    enqueue(
+        &h,
+        "test.ok_other",
+        "still-queued",
+        now + Duration::days(60),
+    )
+    .await;
+    let gone = api::sales_jobs::purge(&h.state, now + Duration::days(8))
+        .await
+        .unwrap();
+    assert_eq!(gone, 1, "succeeded jobs go after 7 days");
+    let gone = api::sales_jobs::purge(&h.state, now + Duration::days(31))
+        .await
+        .unwrap();
+    assert_eq!(gone, 1, "dead jobs go after 30 days");
+    let left: i64 = sqlx::query_scalar("select count(*) from app.sales_jobs")
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(left, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn enqueue_says_whether_it_added(pool: PgPool) {
+    let h = harness(pool).await;
+    let added = with_system(&h.state.db, h.studio.id, async |c| {
+        let a = db::sales::jobs::enqueue(
+            c,
+            h.studio.id,
+            "test.ok_other",
+            &serde_json::json!({}),
+            "k",
+            h.clock.now(),
+        )
+        .await?;
+        let b = db::sales::jobs::enqueue(
+            c,
+            h.studio.id,
+            "test.ok_other",
+            &serde_json::json!({}),
+            "k",
+            h.clock.now(),
+        )
+        .await?;
+        Ok::<_, sqlx::Error>((a, b))
+    })
+    .await
+    .unwrap();
+    assert_eq!(added, (true, false));
+}

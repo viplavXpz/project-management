@@ -59,3 +59,23 @@ The db tests that list every table, every definer function, every audit target t
 ## Test databases
 
 Docker is the test database (`powershell -File scripts/test-db.ps1 -Port <your port>`, then export the three URLs it prints). If Docker Desktop is not running, start it (`Start-Process 'C:\Program Files\Docker\Docker\Docker Desktop.exe'`, then wait for `docker ps`); never restart or prune it, never touch other containers. Re-run the script after changing your migration (it rebuilds its own container when the template is stale).
+
+## Changed by the foundation review (fix round, before any lane started)
+
+- **One rep per company is enforced in the database.** A trigger on `sales_people` sets `owner_id` to the company's owner whenever `company_id` or `owner_id` is written. A person who is not the sales lead, Admin or the system context may only place someone at a company they own; otherwise the write fails with the message `sales_not_found`, which the API maps to `404`.
+- **Inbox Done compares with the newest wait.** `needs_whatsapp_last_at`, `needs_email_last_at` and `needs_call_last_at` hold each channel's newest wait (`Channel::last_column()`). `needs_*_at` keeps the oldest wait, which orders the Inbox. `inbox::clear(…, seen_at)` clears only when the newest wait is no later than `seen_at`.
+- **Brochures are readable by every sales user.** An attachment of kind `brochure` with no person can be read by anyone who holds `sales.use`.
+- **Inbox count.** `web/src/lib/sales/whatsapp/InboxBadge.svelte` (lane D, no props) is mounted inside the Inbox tab.
+- **Job runner.**
+  - `Pool` fills a slot as soon as it frees.
+  - Back-off counts from the end of the failed run.
+  - The handler is called inside its own task, so a panic before its future starts is also a retry.
+  - A lease that runs out on the last attempt makes the job dead, not run again.
+  - Finished jobs are purged: succeeded after 7 days, dead after 30.
+  - `JobCtx` gains `id` and `kind`.
+  - `jobs::enqueue` returns whether it added a job, and refuses a `studio` that is not the context's.
+- **Recurring jobs.** Each lane file under `crates/api/src/sales_jobs/` has `pub fn periodic() -> Vec<Periodic>` (`Periodic { kind, every }`). The runner makes sure one job exists per period (payload `{}`, key `periodic:<kind>:<period>`); the handler decides what is due. Use this for the morning top-up check, mailbox checks, number health and recording purges, instead of self-re-enqueuing chains.
+- **Giving a sales role.** A sales grant may be written only by someone who holds `users.manage` and every capability of the role (`app.sales_may_grant`). The screen and API for giving and taking sales roles belong to lane B (see its brief).
+- **Calls with no rep.** `sales_calls.rep_id` may be null for an incoming call that reached nobody (`CallRow.rep_id: Option<Uuid>`).
+- **Retry reset.** `set_status` resets tries only when the status code changes.
+- **System context is for jobs and callbacks only.** A test fails if `with_system` appears in the person-facing route modules (`people`, `settings`, `day`, `inbox`, `google`, `imports`, `lead`). For a narrow need (a duplicate check, Claim), write a definer function in your migration.

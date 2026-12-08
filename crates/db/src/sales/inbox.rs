@@ -10,7 +10,8 @@ use uuid::Uuid;
 
 use super::live;
 
-/// Flag `person` as waiting on `ch` since `at` (the oldest wait is kept), with a short preview.
+/// Flag `person` as waiting on `ch` since `at`: the oldest wait orders the Inbox, the newest is
+/// what Done compares with. With a short preview.
 /// Live hint `sales_inbox` to the owner and the sales lead. `RowNotFound` when not visible.
 pub async fn raise(
     conn: &mut PgConnection,
@@ -20,10 +21,11 @@ pub async fn raise(
     preview: &str,
 ) -> Result<(), sqlx::Error> {
     let col = ch.column();
+    let last = ch.last_column();
     let preview: String = preview.chars().take(200).collect();
     let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(&format!(
-        "update app.sales_people set {col} = least({col}, $2), needs_preview = $3 \
-         where id = $1 returning studio_id, owner_id"
+        "update app.sales_people set {col} = least({col}, $2), {last} = greatest({last}, $2), \
+           needs_preview = $3 where id = $1 returning studio_id, owner_id"
     ))
     .bind(person.as_uuid())
     .bind(at)
@@ -36,8 +38,8 @@ pub async fn raise(
     hint(conn, StudioId(studio), owner, person).await
 }
 
-/// Clear `ch` for `person` if it has waited no later than `seen_at` (compare-and-swap: a newer
-/// message that arrived meanwhile keeps the row). Returns whether it cleared.
+/// Clear `ch` for `person` if its newest wait is no later than `seen_at` (compare-and-swap: a
+/// message that arrived after what the rep read keeps the row). Returns whether it cleared.
 pub async fn clear(
     conn: &mut PgConnection,
     person: SalesPersonId,
@@ -45,11 +47,13 @@ pub async fn clear(
     seen_at: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
     let col = ch.column();
+    let last = ch.last_column();
     let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(&format!(
-        "update app.sales_people set {col} = null, \
+        "update app.sales_people set {col} = null, {last} = null, \
            needs_preview = case when num_nonnulls(needs_whatsapp_at, needs_email_at, needs_call_at) = 1 \
                                 then null else needs_preview end \
-         where id = $1 and {col} is not null and {col} <= $2 returning studio_id, owner_id"
+         where id = $1 and {col} is not null and coalesce({last}, {col}) <= $2 \
+         returning studio_id, owner_id"
     ))
     .bind(person.as_uuid())
     .bind(seen_at)

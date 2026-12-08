@@ -9,6 +9,7 @@
 	import PhoneDock from '$lib/sales/calls/PhoneDock.svelte';
 	import Reminders from '$lib/sales/day/Reminders.svelte';
 	import WrapUpHost from '$lib/sales/people/WrapUpHost.svelte';
+	import InboxBadge from '$lib/sales/whatsapp/InboxBadge.svelte';
 
 	let { data, children } = $props();
 
@@ -17,7 +18,7 @@
 
 <nav class="ui-tabs__list tabs" aria-label="Sales">
 	{#each tabs as t (t.href)}
-		<a class="ui-tabs__tab" href={t.href} data-state={t.current ? 'active' : 'inactive'} aria-current={t.current ? 'page' : undefined}>{t.label}</a>
+		<a class="ui-tabs__tab" href={t.href} data-state={t.current ? 'active' : 'inactive'} aria-current={t.current ? 'page' : undefined}>{t.label}{#if t.href === '/sales/inbox'}<InboxBadge />{/if}</a>
 	{/each}
 </nav>
 

@@ -191,6 +191,10 @@ create table app.sales_people (
     needs_whatsapp_at timestamptz null,
     needs_email_at    timestamptz null,
     needs_call_at     timestamptz null,
+    -- The newest wait per channel: Done clears only when it is no newer than what was read.
+    needs_whatsapp_last_at timestamptz null,
+    needs_email_last_at    timestamptz null,
+    needs_call_last_at     timestamptz null,
     needs_preview     text null,
     -- Activity
     last_call_at     timestamptz null,
@@ -218,6 +222,40 @@ create unique index sales_people_twenty_idx on app.sales_people (studio_id, twen
     where twenty_id is not null;
 create index sales_people_apollo_idx on app.sales_people (studio_id, apollo_id)
     where apollo_id is not null;
+
+-- A person at a company is owned by the company's owner (one rep per company, design §5).
+-- A person (not the sales lead, Admin or the system context) may only place someone at a
+-- company they own: otherwise the company would show through the person. A company that does
+-- not exist or may not be used answers `sales_not_found` (the API's 404).
+create function app.sales_people_company_owner() returns trigger
+language plpgsql security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_owner uuid;
+    v_found boolean := false;
+begin
+    if new.company_id is null then
+        return new;
+    end if;
+    select true, c.owner_id into v_found, v_owner
+    from app.sales_companies c
+    where c.id = new.company_id and c.studio_id = new.studio_id;
+    if not coalesce(v_found, false) then
+        raise exception 'sales_not_found' using errcode = '23503';
+    end if;
+    if app.current_user_id() is not null
+       and not app.sales_sees_all()
+       and v_owner is distinct from app.current_user_id() then
+        raise exception 'sales_not_found' using errcode = '42501';
+    end if;
+    new.owner_id := v_owner;
+    return new;
+end
+$$;
+create trigger sales_people_company_owner
+    before insert or update of company_id, owner_id on app.sales_people
+    for each row execute function app.sales_people_company_owner();
 
 ------------------------------------------------------------------------------------------
 -- Phones
@@ -315,6 +353,8 @@ grant select, insert, update, delete on app.sales_statuses to xp_app;
 revoke all on function app.sales_system_studio() from public;
 revoke all on function app.sales_studio_id() from public;
 revoke all on function app.sales_extra_person_ids() from public;
+revoke all on function app.sales_people_company_owner() from public;
+grant execute on function app.sales_people_company_owner() to xp_app;
 grant execute on function app.sales_system_studio() to xp_app;
 grant execute on function app.sales_studio_id() to xp_app;
 grant execute on function app.sales_extra_person_ids() to xp_app;

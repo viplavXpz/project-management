@@ -28,4 +28,13 @@ impl Channel {
             Channel::Call => "needs_call_at",
         }
     }
+
+    /// The column holding the channel's newest wait (what Done compares with).
+    pub fn last_column(self) -> &'static str {
+        match self {
+            Channel::WhatsApp => "needs_whatsapp_last_at",
+            Channel::Email => "needs_email_last_at",
+            Channel::Call => "needs_call_last_at",
+        }
+    }
 }

@@ -91,3 +91,21 @@ async fn fixture_makes_a_world(pool: PgPool) {
     .unwrap();
     assert_eq!(seen, 8);
 }
+
+/// The sales system context (sees the whole studio) is for jobs and provider callbacks only:
+/// request handlers of the person-facing modules never open it.
+#[test]
+fn request_handlers_never_use_the_system_context() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/routes/sales");
+    for module in [
+        "people", "settings", "day", "inbox", "google", "imports", "lead", "mod",
+    ] {
+        let path = dir.join(format!("{module}.rs"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !text.contains("with_system") && !text.contains("set_local_system"),
+            "{}: use a narrow definer function instead of the system context",
+            path.display()
+        );
+    }
+}

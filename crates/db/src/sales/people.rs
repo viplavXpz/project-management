@@ -50,6 +50,9 @@ pub struct PersonRow {
     pub needs_whatsapp_at: Option<DateTime<Utc>>,
     pub needs_email_at: Option<DateTime<Utc>>,
     pub needs_call_at: Option<DateTime<Utc>>,
+    pub needs_whatsapp_last_at: Option<DateTime<Utc>>,
+    pub needs_email_last_at: Option<DateTime<Utc>>,
+    pub needs_call_last_at: Option<DateTime<Utc>>,
     pub needs_preview: Option<String>,
     pub last_call_at: Option<DateTime<Utc>>,
     pub last_activity_at: Option<DateTime<Utc>>,
@@ -77,7 +80,7 @@ pub const PERSON_COLS: &str = "id, studio_id, company_id, owner_id, name, job_ti
      follow_up_time, meeting_at, meeting_remarks, lost_reason, lead_date, data_source, \
      lead_category, list_id, apollo_id, do_not_contact, whatsapp_opt_out, email_opt_out, \
      email_bounced, tries, last_try_at, next_try_at, parked_at, needs_whatsapp_at, \
-     needs_email_at, needs_call_at, needs_preview, last_call_at, last_activity_at, twenty_id, \
+     needs_email_at, needs_call_at, needs_whatsapp_last_at, needs_email_last_at, \n     needs_call_last_at, needs_preview, last_call_at, last_activity_at, twenty_id, \
      created_at, updated_at";
 
 /// One `app.sales_companies` row.
@@ -323,7 +326,8 @@ pub async fn set_status_by(
     .bind(w.meeting_at)
     .bind(&w.meeting_remarks)
     .bind(&w.lost_reason)
-    .bind(w.reset_retry)
+    // A rep's status change resets the tries; picking the same status again does not.
+    .bind(w.reset_retry && from != w.code)
     .bind(now)
     .execute(&mut *conn)
     .await?;

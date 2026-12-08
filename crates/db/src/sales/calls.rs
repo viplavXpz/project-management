@@ -16,7 +16,8 @@ pub struct CallRow {
     pub id: Uuid,
     pub studio_id: Uuid,
     pub person_id: Option<Uuid>,
-    pub rep_id: Uuid,
+    /// `None` only for an incoming call that reached no rep.
+    pub rep_id: Option<Uuid>,
     pub direction: String,
     pub source: String,
     pub number_e164: String,
@@ -135,7 +136,7 @@ pub async fn finish(
             result.result
         )));
     }
-    let row: Option<(Uuid, Uuid)> = sqlx::query_as(
+    let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
         "update app.sales_calls set \
            result = case when result = 'answered' then result else $2 end, \
            answered_at = coalesce(answered_at, $3), \
@@ -157,14 +158,18 @@ pub async fn finish(
     let Some((studio, rep)) = row else {
         return Err(sqlx::Error::RowNotFound);
     };
-    live::hint_user(
-        conn,
-        StudioId(studio),
-        UserId(rep),
-        SalesTopic::Calls,
-        Some(id.as_uuid()),
-    )
-    .await
+    let studio = StudioId(studio);
+    if let Some(rep) = rep {
+        live::hint_user(
+            conn,
+            studio,
+            UserId(rep),
+            SalesTopic::Calls,
+            Some(id.as_uuid()),
+        )
+        .await?;
+    }
+    live::hint_all(conn, studio, SalesTopic::Calls, Some(id.as_uuid())).await
 }
 
 /// The call, when visible.

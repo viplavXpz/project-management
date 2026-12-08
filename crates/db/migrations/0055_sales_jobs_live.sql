@@ -82,6 +82,11 @@ declare
     v_id uuid;
     v_lost boolean;
 begin
+    -- A job whose lease ran out on its last attempt is dead, not run again.
+    update app.sales_jobs j
+    set status = 'dead', attempts = j.attempts + 1, lease_token = null, lease_expires_at = null,
+        last_error = 'the lease ran out on the last attempt', updated_at = p_now, finished_at = p_now
+    where j.status = 'running' and j.lease_expires_at < p_now and j.attempts + 1 >= j.max_attempts;
     select j.id, j.status = 'running' into v_id, v_lost
     from app.sales_jobs j
     where (j.status = 'queued' and j.run_after <= p_now)
@@ -101,6 +106,24 @@ begin
         updated_at = p_now
     where j.id = v_id
     returning j.id, j.studio_id, j.kind, j.payload, j.attempts, j.max_attempts, j.lease_token;
+end
+$$;
+
+-- Delete finished jobs: succeeded ones finished before p_succeeded_before, dead ones before
+-- p_dead_before. Returns how many went.
+create function app.sales_job_purge(p_succeeded_before timestamptz, p_dead_before timestamptz)
+returns integer
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_n integer;
+begin
+    delete from app.sales_jobs j
+    where (j.status = 'succeeded' and j.finished_at < p_succeeded_before)
+       or (j.status = 'dead' and j.finished_at < p_dead_before);
+    get diagnostics v_n = row_count;
+    return v_n;
 end
 $$;
 
@@ -192,6 +215,8 @@ create trigger sales_grants_live_del after delete on app.sales_grants
 
 revoke all on function app.sales_job_enqueue(text, jsonb, text, timestamptz) from public;
 revoke all on function app.sales_job_claim(timestamptz, int) from public;
+revoke all on function app.sales_job_purge(timestamptz, timestamptz) from public;
+grant execute on function app.sales_job_purge(timestamptz, timestamptz) to xp_app;
 revoke all on function app.sales_job_finish(uuid, uuid, text, text, timestamptz, timestamptz) from public;
 revoke all on function app.sales_grants_live() from public;
 revoke all on function app.sales_grants_live_ins() from public;

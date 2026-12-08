@@ -46,14 +46,6 @@ alter table app.sales_grants enable row level security;
 alter table app.sales_grants force row level security;
 create policy owner_all on app.sales_grants as permissive for all to xp_migrator
     using (true) with check (true);
--- Visible within the studio; written only by holders of users.manage (Admin).
-create policy app_select on app.sales_grants as permissive for select to xp_app
-    using (studio_id = (select app.current_studio_id()));
-create policy app_write on app.sales_grants as permissive for all to xp_app
-    using (studio_id = (select app.current_studio_id())
-           and (select app.current_user_has_studio_cap('users.manage')))
-    with check (studio_id = (select app.current_studio_id())
-                and (select app.current_user_has_studio_cap('users.manage')));
 grant select, insert, update (role_id), delete on app.sales_grants to xp_app;
 
 ------------------------------------------------------------------------------------------
@@ -173,6 +165,17 @@ as $$
     )
 $$;
 
+-- May the context user give or take the sales role p_role: users.manage, and every capability
+-- of the role held themself (through either grant).
+create function app.sales_may_grant(p_role uuid) returns boolean
+language sql stable security definer
+set search_path = app, pg_temp
+as $$
+    select app.current_user_has_studio_cap('users.manage')
+       and not exists (select 1 from app.role_capabilities rc
+                       where rc.role_id = p_role and not app.sales_has_cap(rc.cap_key))
+$$;
+
 -- The context user sees every sales record of their studio.
 create function app.sales_sees_all() returns boolean
 language sql stable security definer
@@ -205,6 +208,8 @@ revoke all on function app.memberships_guard_area() from public;
 revoke all on function app.sales_grants_guard() from public;
 revoke all on function app.project_members_guard_area() from public;
 revoke all on function app.sales_has_cap(text) from public;
+revoke all on function app.sales_may_grant(uuid) from public;
+grant execute on function app.sales_may_grant(uuid) to xp_app;
 revoke all on function app.sales_sees_all() from public;
 revoke all on function app.sales_visible_owner_ids() from public;
 grant execute on function app.sales_role_area(uuid) to xp_app;
@@ -214,3 +219,14 @@ grant execute on function app.project_members_guard_area() to xp_app;
 grant execute on function app.sales_has_cap(text) to xp_app;
 grant execute on function app.sales_sees_all() to xp_app;
 grant execute on function app.sales_visible_owner_ids() to xp_app;
+
+-- The sales_grants policies (here: they call app.sales_may_grant above).
+-- Visible within the studio; written by someone who holds users.manage AND every capability of
+-- the sales role being given or taken (never more than they hold themself, like role grants).
+create policy app_select on app.sales_grants as permissive for select to xp_app
+    using (studio_id = (select app.current_studio_id()));
+create policy app_write on app.sales_grants as permissive for all to xp_app
+    using (studio_id = (select app.current_studio_id())
+           and (select app.sales_may_grant(role_id)))
+    with check (studio_id = (select app.current_studio_id())
+                and (select app.sales_may_grant(role_id)));

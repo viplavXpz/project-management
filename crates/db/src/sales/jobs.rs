@@ -7,7 +7,8 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 /// Enqueue `kind` (`<lane>.<name>`) once per `idempotency_key` in the context's studio
-/// (`studio` must be it). A key already used leaves the existing job as it is.
+/// (`studio` must be it). Returns whether a job was added: a key already used leaves the
+/// existing job as it is and answers `false`.
 pub async fn enqueue(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -15,16 +16,35 @@ pub async fn enqueue(
     payload: &serde_json::Value,
     idempotency_key: &str,
     run_after: DateTime<Utc>,
-) -> Result<(), sqlx::Error> {
-    let _ = studio;
-    sqlx::query("select app.sales_job_enqueue($1, $2, $3, $4)")
+) -> Result<bool, sqlx::Error> {
+    let context: Option<uuid::Uuid> = sqlx::query_scalar("select app.sales_studio_id()")
+        .fetch_one(&mut *conn)
+        .await?;
+    if context != Some(studio.as_uuid()) {
+        return Err(sqlx::Error::Protocol(
+            "sales job enqueued outside its studio's context".into(),
+        ));
+    }
+    sqlx::query_scalar("select app.sales_job_enqueue($1, $2, $3, $4)")
         .bind(kind)
         .bind(payload)
         .bind(idempotency_key)
         .bind(run_after)
-        .execute(conn)
-        .await?;
-    Ok(())
+        .fetch_one(conn)
+        .await
+}
+
+/// Delete finished jobs: succeeded before `succeeded_before`, dead before `dead_before`.
+pub async fn purge(
+    conn: &mut PgConnection,
+    succeeded_before: DateTime<Utc>,
+    dead_before: DateTime<Utc>,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar("select app.sales_job_purge($1, $2)")
+        .bind(succeeded_before)
+        .bind(dead_before)
+        .fetch_one(conn)
+        .await
 }
 
 /// A job handed to the runner.
@@ -96,6 +116,9 @@ pub async fn finish(
 /// What a job handler is given (`api::sales_jobs::Handler`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct JobCtx {
+    pub id: Uuid,
+    /// `<lane>.<name>`.
+    pub kind: String,
     pub studio: StudioId,
     pub payload: serde_json::Value,
     /// 1 for the first run.
