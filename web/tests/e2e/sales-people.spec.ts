@@ -1,0 +1,143 @@
+/**
+ * Sales CRM lane A: People, Companies and the person page. Written by lane A; run in Wave 2.
+ * A rep searches and opens a person; edits the job title in place; adds a note; sets a call back
+ * with "Tomorrow"; opens the phone menu with the keyboard and copies the number; the phone width
+ * stacks the header with no sideways scroll; no accessibility violations.
+ */
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
+import { API, WEB } from './stack';
+
+test.use({ baseURL: WEB });
+
+let f: SalesFixture;
+
+test.beforeEach(async ({ request }) => {
+	const res = await request.post(`${API}/api/test/seed`);
+	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
+	f = await salesFixture(request);
+});
+
+async function hydrated(page: Page) {
+	await page.locator('html[data-hydrated]').waitFor();
+}
+
+/** A person of rep A, from the fixture. */
+function mine() {
+	return f.people.find((p) => p.owner_id === f.rep_a.id)!;
+}
+
+test('a rep searches for a person and opens them', async ({ page }) => {
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/people');
+	await hydrated(page);
+	await expect(page.getByTestId('person-row')).toHaveCount(8);
+	await page.getByTestId('people-search').fill('anita');
+	await expect(page.getByTestId('person-row')).toHaveCount(1);
+	await page.getByRole('link', { name: 'Anita Rao' }).first().click();
+	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+$/);
+	await expect(page.getByRole('heading', { name: 'Anita Rao', level: 1 })).toBeVisible();
+});
+
+test('a rep does not find another rep\'s people', async ({ page }) => {
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/people?q=Kavi');
+	await hydrated(page);
+	await expect(page.getByTestId('person-row')).toHaveCount(0);
+	const theirs = f.people.find((p) => p.owner_id === f.rep_b.id)!;
+	await page.goto(`/sales/people/${theirs.id}`);
+	await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
+});
+
+test('a rep edits the job title in place and adds a note', async ({ page }) => {
+	const p = mine();
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await page.getByTestId('edit-job-title').click();
+	await page.getByLabel('Job title').fill('Head of Marketing');
+	await page.getByLabel('Job title').press('Enter');
+	await expect(page.getByText('Head of Marketing').first()).toBeVisible();
+	await page.getByTestId('note-text').fill('Liked the mixer film.');
+	await page.getByTestId('note-add').click();
+	await expect(page.getByTestId('timeline').getByText('Liked the mixer film.')).toBeVisible();
+});
+
+test('a rep sets a call back for tomorrow', async ({ page }) => {
+	const p = mine();
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await page.getByTestId('status-CB').click();
+	await page.getByTestId('chip-Tomorrow').click();
+	await page.getByTestId('status-save').click();
+	await expect(page.getByTestId('timeline').getByText('UNKNOWN → CB')).toBeVisible();
+	await expect(page.getByTestId('person-header')).toBeVisible();
+	// Without a date nothing is saved: the person stays at CB.
+	await page.getByTestId('status-NI').click();
+	await expect(page.getByTestId('timeline').getByText('CB → NI')).toBeVisible();
+});
+
+test('the phone menu opens with the keyboard and Copy number copies the number', async ({ page, context }) => {
+	const p = mine();
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	const trigger = page.getByTestId('phone-menu').first();
+	await trigger.focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('menuitem', { name: 'Copy number' })).toBeVisible();
+	await page.getByRole('menuitem', { name: 'Copy number' }).click();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(p.phone);
+});
+
+test('the company page lists the colleagues and adds one', async ({ page }) => {
+	const p = mine();
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/companies/${p.company_id}`);
+	await hydrated(page);
+	await expect(page.getByTestId('company-people').getByRole('link')).toHaveCount(4);
+	await page.getByTestId('add-colleague').click();
+	await page.getByTestId('new-name').fill('Another KDM');
+	await page.getByTestId('new-phone').fill('98765 43210');
+	await page.getByTestId('new-save').click();
+	await expect(page.getByRole('heading', { name: 'Another KDM', level: 1 })).toBeVisible();
+});
+
+test('adding someone who is another rep\'s says only that the company is with the sales team', async ({ page }) => {
+	const theirs = f.people.find((p) => p.owner_id === f.rep_b.id)!;
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/people');
+	await hydrated(page);
+	await page.getByTestId('add-person').click();
+	await page.getByTestId('new-name').fill('Someone New');
+	await page.getByTestId('new-phone').fill(theirs.phone);
+	await page.getByTestId('new-save').click();
+	await expect(page.getByText('This company is already with the sales team. Ask the sales lead.')).toBeVisible();
+	await expect(page.getByTestId('open-existing')).toHaveCount(0);
+});
+
+for (const width of [1280, 390]) {
+	test(`the person page has no sideways scroll and no accessibility violations at ${width}px`, async ({ page }) => {
+		const p = mine();
+		await page.setViewportSize({ width, height: 900 });
+		await signInAs(page, f.rep_a.email);
+		await page.goto(`/sales/people/${p.id}`);
+		await hydrated(page);
+		const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+		expect(overflow).toBe(false);
+		const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+		expect(axe.violations.map((v) => v.id)).toEqual([]);
+	});
+
+	test(`the People list has no accessibility violations at ${width}px`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 900 });
+		await signInAs(page, f.rep_a.email);
+		await page.goto('/sales/people');
+		await hydrated(page);
+		const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+		expect(axe.violations.map((v) => v.id)).toEqual([]);
+	});
+}

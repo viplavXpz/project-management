@@ -1,0 +1,125 @@
+/**
+ * Sales CRM lane A: the wrap-up card. Written by lane A; run in Wave 2.
+ * "Call from my phone" opens the card; No answer saves NR and attempt 1; a connected call saves
+ * CB tomorrow with a remark; the pill blocks a second call until the first is saved.
+ */
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
+import { API, WEB } from './stack';
+
+test.use({ baseURL: WEB });
+
+let f: SalesFixture;
+
+test.beforeEach(async ({ request }) => {
+	const res = await request.post(`${API}/api/test/seed`);
+	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
+	f = await salesFixture(request);
+});
+
+async function hydrated(page: Page) {
+	await page.locator('html[data-hydrated]').waitFor();
+}
+
+const mineAt = (n: number) => f.people.filter((p) => p.owner_id === f.rep_a.id)[n];
+
+/** The phone dialler is not there in a test browser: stop the `tel:` navigation. */
+async function noDialler(page: Page) {
+	await page.route('tel:*', (r) => r.abort());
+	await page.addInitScript(() => {
+		document.addEventListener('click', (e) => {
+			const a = (e.target as HTMLElement).closest('a[href^="tel:"]');
+			if (a) e.preventDefault();
+		});
+	});
+}
+
+async function callFromPhone(page: Page) {
+	await page.getByTestId('phone-menu').first().click();
+	await page.getByRole('menuitem', { name: 'Call from my phone' }).click();
+	await expect(page.getByTestId('wrapup-card')).toBeVisible();
+}
+
+test('no answer: the person shows NR and attempt 1', async ({ page }) => {
+	const p = mineAt(0);
+	await noDialler(page);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await callFromPhone(page);
+	await page.getByTestId('toggle-no-answer').click();
+	await page.getByTestId('wrapup-save').click();
+	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+	await expect(page.getByTestId('timeline').getByText('NR. No answer, attempt 1.')).toBeVisible();
+	await expect(page.getByText('NR', { exact: false }).first()).toBeVisible();
+});
+
+test('connected: CB tomorrow with a remark lands on the timeline', async ({ page }) => {
+	const p = mineAt(1);
+	await noDialler(page);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await callFromPhone(page);
+	await page.getByTestId('toggle-connected').click();
+	const card = page.getByTestId('wrapup-card');
+	await card.getByTestId('status-CB').click();
+	await card.getByTestId('chip-Tomorrow').click();
+	await card.getByTestId('wrapup-remark').fill('Liked the mixer film.');
+	await card.getByTestId('wrapup-save').click();
+	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+	await expect(page.getByTestId('timeline').getByText('CB. Liked the mixer film.')).toBeVisible();
+});
+
+test('Escape shrinks the card to the pill, and the pill blocks a call to someone else', async ({ page }) => {
+	const first = mineAt(0);
+	const second = mineAt(2);
+	await noDialler(page);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${first.id}`);
+	await hydrated(page);
+	await callFromPhone(page);
+	await page.keyboard.press('Escape');
+	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+	await expect(page.getByTestId('wrapup-pill')).toHaveText('1 call to wrap up');
+	// Another person's call cannot start until this one is saved.
+	await page.goto(`/sales/people/${second.id}`);
+	await hydrated(page);
+	await page.getByTestId('phone-menu').first().click();
+	await expect(page.getByRole('menuitem', { name: /Wrap up the last call first/ })).toBeVisible();
+	await page.keyboard.press('Escape');
+	// The pill opens the card again.
+	await page.getByTestId('wrapup-pill').click();
+	await expect(page.getByTestId('wrapup-card')).toBeVisible();
+});
+
+test('a call back from the no answer form sets CB', async ({ page }) => {
+	const p = mineAt(3);
+	await noDialler(page);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await callFromPhone(page);
+	await page.getByTestId('toggle-no-answer').click();
+	await page.getByTestId('call-back-on').click();
+	await page.getByTestId('callback').getByRole('button', { name: 'Tomorrow' }).click();
+	await page.getByTestId('wrapup-save').click();
+	await expect(page.getByTestId('timeline').getByText(/^CB\. No answer, attempt 1\./)).toBeVisible();
+});
+
+test('the card has no accessibility violations at desktop and phone width', async ({ page }) => {
+	const p = mineAt(0);
+	await noDialler(page);
+	await signInAs(page, f.rep_a.email);
+	for (const width of [1280, 390]) {
+		await page.setViewportSize({ width, height: 900 });
+		await page.goto(`/sales/people/${p.id}`);
+		await hydrated(page);
+		await callFromPhone(page);
+		const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+		expect(axe.violations.map((v) => v.id), `${width}px`).toEqual([]);
+		await page.keyboard.press('Escape');
+		await page.reload();
+	}
+});
