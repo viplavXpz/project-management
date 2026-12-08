@@ -91,8 +91,14 @@
 	}
 
 	function onIncoming(sid: string | null, number: string) {
-		if (machine.invite(sid) === 'answer') {
+		const what = machine.invite(sid);
+		if (what === 'answer') {
 			soft?.answer();
+			return;
+		}
+		if (what === 'refuse') {
+			// The leg of a call the rep already hung up: no phantom incoming call.
+			soft?.hangup();
 			return;
 		}
 		// One call at a time: the SDK refuses a second session anyway.

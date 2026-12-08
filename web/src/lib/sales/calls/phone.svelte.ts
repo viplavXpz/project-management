@@ -14,6 +14,9 @@ import type { PendingWrapUp } from '../wrapup.svelte';
 
 /** How long after pressing Call our own leg may arrive. */
 export const AUTO_ANSWER_MS = 45_000;
+/** An own leg that arrives this soon after the rep hung up a call that never connected is
+ *  turned away (the provider was still dialling; old CRM guide §15). */
+export const ABANDONED_MS = 20_000;
 /** How long the card waits for the provider's result before opening the wrap-up anyway. */
 export const RESULT_WAIT_MS = 10_000;
 
@@ -40,6 +43,8 @@ export function formatTimer(seconds: number): string {
 export function createCallMachine(now: () => number) {
 	let phase: Phase = 'idle';
 	let call: CallInHand | null = null;
+	/** The last outgoing call that ended before it connected: its provider id, and when. */
+	let abandoned: { providerCallId: string | null; at: number } | null = null;
 	const out = (personId: string | null, name: string): CallInHand => ({
 		personId,
 		name,
@@ -81,8 +86,13 @@ export function createCallMachine(now: () => number) {
 			phase = 'idle';
 			call = null;
 		},
-		/** An invitation reached the softphone: our own leg (answer it) or a call to ring. */
-		invite(callSid: string | null): 'answer' | 'ring' {
+		/** An invitation reached the softphone: our own leg (answer it), the leg of a call the rep
+		 *  already hung up (refuse it), or a call to ring. */
+		invite(callSid: string | null): 'answer' | 'ring' | 'refuse' {
+			if (phase === 'idle' && abandoned && now() - abandoned.at <= ABANDONED_MS) {
+				const same = !abandoned.providerCallId || !callSid || callSid === abandoned.providerCallId;
+				if (same) return 'refuse';
+			}
 			if (!call || call.direction !== 'out' || (phase !== 'starting' && phase !== 'ringing')) return 'ring';
 			if (now() - call.pressedAt > AUTO_ANSWER_MS) return 'ring';
 			if (call.providerCallId && callSid && callSid !== call.providerCallId) return 'ring';
@@ -111,6 +121,9 @@ export function createCallMachine(now: () => number) {
 		},
 		ended() {
 			if (!call) return;
+			if (call.direction === 'out' && !call.connectedAt) {
+				abandoned = { providerCallId: call.providerCallId, at: now() };
+			}
 			call = { ...call, endedAt: now() };
 			phase = 'ended';
 		},

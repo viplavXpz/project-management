@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AUTO_ANSWER_MS, createCallMachine, formatTimer } from './phone.svelte';
+import { ABANDONED_MS, AUTO_ANSWER_MS, createCallMachine, formatTimer } from './phone.svelte';
 
 function clock(start = 1_000_000) {
 	let t = start;
@@ -99,5 +99,23 @@ describe('the call state', () => {
 		m.dialledElsewhere({ personId: 'p1', name: 'Anita Rao', callId: 'c1', providerCallId: 'sid-1' });
 		expect(m.phase).toBe('ringing');
 		expect(m.invite('sid-1')).toBe('answer');
+	});
+
+	it('our_leg_arriving_after_the_rep_hung_up_is_turned_away', () => {
+		const c = clock();
+		const m = createCallMachine(c.now);
+		m.press({ personId: 'p1', name: 'Anita Rao' });
+		m.started({ callId: 'c1', providerCallId: 'sid-1' });
+		// Hung up while Exotel was still dialling: the invitation can come seconds later.
+		m.ended();
+		m.settled(false);
+		m.reset();
+		c.move(5_000);
+		expect(m.invite('sid-1')).toBe('refuse');
+		expect(m.invite(null)).toBe('refuse');
+		// Another call, or much later: it rings.
+		expect(m.invite('sid-9')).toBe('ring');
+		c.move(ABANDONED_MS);
+		expect(m.invite('sid-1')).toBe('ring');
 	});
 });
