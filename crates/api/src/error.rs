@@ -27,6 +27,10 @@ pub enum ApiError {
     /// A duplicate the caller is allowed to know about: `409 {"error": <code>}`.
     #[error("conflict: {0}")]
     Conflict(&'static str),
+    /// Something that can no longer be done (an AI helper card past its 30 minutes):
+    /// `410 {"error": <code>}`.
+    #[error("gone: {0}")]
+    Gone(&'static str),
     /// `409 access_ends`: the change would end these people's access to the project and nobody
     /// agreed to it. Nothing was saved (STUDIO-2).
     #[error("access ends")]
@@ -205,6 +209,7 @@ impl IntoResponse for ApiError {
             ApiError::Unprocessable(code) => (StatusCode::UNPROCESSABLE_ENTITY, *code),
             ApiError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             ApiError::Conflict(code) => (StatusCode::CONFLICT, *code),
+            ApiError::Gone(code) => (StatusCode::GONE, *code),
             ApiError::AccessEnds(_) => (StatusCode::CONFLICT, "access_ends"),
             ApiError::PreviewReadOnly => (StatusCode::FORBIDDEN, "preview_read_only"),
             ApiError::Db(_) | ApiError::Internal(_) => {

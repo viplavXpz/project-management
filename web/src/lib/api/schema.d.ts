@@ -458,6 +458,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assistant/cards/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assistant_card_answer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/cards/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assistant_card_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/cards/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assistant_card_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant/chat": {
         parameters: {
             query?: never;
@@ -3398,6 +3446,39 @@ export interface components {
             client: components["schemas"]["CapGroup"][];
             studio: components["schemas"]["CapGroup"][];
         };
+        /** @description The answer to the line that asked first. */
+        CardAnswerBody: {
+            /** @description One of its choices' `id`. */
+            choice: string;
+            /**
+             * Format: int32
+             * @description The asked line's number.
+             */
+            line: number;
+            /** @description The reason the client reads, for a choice that `needs_reason` (1-500 characters). */
+            reason?: string | null;
+        };
+        /** @description What became of a card's lines. */
+        CardApplyResult: {
+            /** @description One per line, in order. */
+            outcomes: components["schemas"]["CardOutcomeView"][];
+            /** @description `asked` while a line waits for an answer, else `done`. */
+            state: components["schemas"]["CardState"];
+        };
+        /** @description One answer to a line that asked first. */
+        CardChoiceView: {
+            /** @description What to send back as `choice`. */
+            id: string;
+            /** @description The page's button. */
+            label: string;
+            /** @description Send the reason the client will read with it ("Ask the client"). */
+            needs_reason: boolean;
+        };
+        /** @description The lines to run. */
+        CardConfirmBody: {
+            /** @description The ticked lines' numbers (at least one). */
+            lines: number[];
+        };
         /** @description One line of a card, as the person reads it. */
         CardLineView: {
             /**
@@ -3410,11 +3491,55 @@ export interface components {
             /** @description What the person should know before confirming ("Emails Riya", "The client is notified"). */
             warning?: string | null;
         };
+        /** @description What became of one line. */
+        CardOutcomeView: {
+            /** Format: int32 */
+            n: number;
+            /** @enum {string} */
+            outcome: "applied";
+        } | {
+            code: string;
+            limit?: string | null;
+            message: string;
+            /** Format: int32 */
+            n: number;
+            /** @enum {string} */
+            outcome: "failed";
+            /** Format: int32 */
+            status: number;
+        } | {
+            choices: components["schemas"]["CardChoiceView"][];
+            /** Format: int32 */
+            n: number;
+            /** @enum {string} */
+            outcome: "asked";
+            question: string;
+        } | {
+            /** Format: uuid */
+            milestone_id: string;
+            /** Format: int32 */
+            n: number;
+            /** @enum {string} */
+            outcome: "open_record_form";
+            /** Format: uuid */
+            project_id: string;
+        } | {
+            /** Format: int32 */
+            n: number;
+            /** @enum {string} */
+            outcome: "not_applied";
+            reason: string;
+        } | {
+            /** Format: int32 */
+            n: number;
+            /** @enum {string} */
+            outcome: "waiting";
+        };
         /**
          * @description Where a card stands.
          * @enum {string}
          */
-        CardState: "open" | "applying" | "done" | "cancelled" | "expired";
+        CardState: "open" | "applying" | "asked" | "done" | "cancelled" | "expired";
         /** @description A change card: what the helper will do once the person confirms it. */
         CardView: {
             /** @description When it can no longer be confirmed. */
@@ -3422,6 +3547,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             lines: components["schemas"]["CardLineView"][];
+            /** @description What became of each line, once confirmed (empty before). */
+            outcomes?: components["schemas"]["CardOutcomeView"][];
             state: components["schemas"]["CardState"];
         };
         /** @description A sent comment of an earlier version the studio has not addressed yet (CLIENT-3). */
@@ -8936,6 +9063,198 @@ export interface operations {
             };
             /** @description not_found: not the caller's card, or none */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_card_answer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Card id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardAnswerBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardApplyResult"];
+                };
+            };
+            /** @description invalid_request: not the line that asked */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found: not the caller's card, or none */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description card_used: no line is waiting for an answer */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description card_expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_choice, invalid_reason */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_card_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Card id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled: nothing more of it runs */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found: not the caller's card, or none */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description card_used: already applied or cancelled */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_card_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Card id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardConfirmBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardApplyResult"];
+                };
+            };
+            /** @description invalid_request: no line, or one the card does not have */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found: not the caller's card, or none */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description card_used: already confirmed, cancelled or replaced */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description card_expired */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };

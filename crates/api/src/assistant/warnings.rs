@@ -151,6 +151,7 @@ mod tests {
             args,
             text: String::new(),
             warning: None,
+            prepared: true,
         }
     }
 

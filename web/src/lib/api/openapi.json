@@ -1368,6 +1368,181 @@
         ]
       }
     },
+    "/api/assistant/cards/{id}/answer": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "assistant_card_answer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Card id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardAnswerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardApplyResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request: not the line that asked"
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": "not_found: not the caller's card, or none"
+          },
+          "409": {
+            "description": "card_used: no line is waiting for an answer"
+          },
+          "410": {
+            "description": "card_expired"
+          },
+          "422": {
+            "description": "invalid_choice, invalid_reason"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/assistant/cards/{id}/cancel": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "assistant_card_cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Card id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cancelled: nothing more of it runs"
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": "not_found: not the caller's card, or none"
+          },
+          "409": {
+            "description": "card_used: already applied or cancelled"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/assistant/cards/{id}/confirm": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "assistant_card_confirm",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Card id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardConfirmBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardApplyResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request: no line, or one the card does not have"
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": "not_found: not the caller's card, or none"
+          },
+          "409": {
+            "description": "card_used: already confirmed, cancelled or replaced"
+          },
+          "410": {
+            "description": "card_expired"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/assistant/chat": {
       "post": {
         "tags": [
@@ -11793,6 +11968,97 @@
           }
         }
       },
+      "CardAnswerBody": {
+        "type": "object",
+        "description": "The answer to the line that asked first.",
+        "required": [
+          "line",
+          "choice"
+        ],
+        "properties": {
+          "choice": {
+            "type": "string",
+            "description": "One of its choices' `id`."
+          },
+          "line": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The asked line's number.",
+            "minimum": 0
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reason the client reads, for a choice that `needs_reason` (1-500 characters)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CardApplyResult": {
+        "type": "object",
+        "description": "What became of a card's lines.",
+        "required": [
+          "outcomes",
+          "state"
+        ],
+        "properties": {
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CardOutcomeView"
+            },
+            "description": "One per line, in order."
+          },
+          "state": {
+            "$ref": "#/components/schemas/CardState",
+            "description": "`asked` while a line waits for an answer, else `done`."
+          }
+        }
+      },
+      "CardChoiceView": {
+        "type": "object",
+        "description": "One answer to a line that asked first.",
+        "required": [
+          "id",
+          "label",
+          "needs_reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "What to send back as `choice`."
+          },
+          "label": {
+            "type": "string",
+            "description": "The page's button."
+          },
+          "needs_reason": {
+            "type": "boolean",
+            "description": "Send the reason the client will read with it (\"Ask the client\")."
+          }
+        }
+      },
+      "CardConfirmBody": {
+        "type": "object",
+        "description": "The lines to run.",
+        "required": [
+          "lines"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "The ticked lines' numbers (at least one)."
+          }
+        },
+        "additionalProperties": false
+      },
       "CardLineView": {
         "type": "object",
         "description": "One line of a card, as the person reads it.",
@@ -11820,12 +12086,189 @@
           }
         }
       },
+      "CardOutcomeView": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Done, as a click in the page would have.",
+            "required": [
+              "n",
+              "outcome"
+            ],
+            "properties": {
+              "n": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "applied"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The route refused it. The web words `code` (and a 429's `limit`) as the page does;\n`message` is a plain sentence for a code it does not know.",
+            "required": [
+              "n",
+              "status",
+              "code",
+              "message",
+              "outcome"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "limit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "n": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              },
+              "status": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The route asks first, in the page's words; answer with one of `choices` (none: the\npage offers nothing here, and the run ended).",
+            "required": [
+              "n",
+              "question",
+              "choices",
+              "outcome"
+            ],
+            "properties": {
+              "choices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CardChoiceView"
+                }
+              },
+              "n": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "asked"
+                ]
+              },
+              "question": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Recording the client's agreement is the page's own form: open it on this milestone. The\nrun ended here.",
+            "required": [
+              "n",
+              "project_id",
+              "milestone_id",
+              "outcome"
+            ],
+            "properties": {
+              "milestone_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "n": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "open_record_form"
+                ]
+              },
+              "project_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Not run; `reason` says why.",
+            "required": [
+              "n",
+              "reason",
+              "outcome"
+            ],
+            "properties": {
+              "n": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "not_applied"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Runs after the answer to an earlier line.",
+            "required": [
+              "n",
+              "outcome"
+            ],
+            "properties": {
+              "n": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "waiting"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What became of one line."
+      },
       "CardState": {
         "type": "string",
         "description": "Where a card stands.",
         "enum": [
           "open",
           "applying",
+          "asked",
           "done",
           "cancelled",
           "expired"
@@ -11854,6 +12297,13 @@
             "items": {
               "$ref": "#/components/schemas/CardLineView"
             }
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CardOutcomeView"
+            },
+            "description": "What became of each line, once confirmed (empty before)."
           },
           "state": {
             "$ref": "#/components/schemas/CardState"

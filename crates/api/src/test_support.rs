@@ -77,6 +77,15 @@ pub async fn seed_gate(request: Request, next: Next) -> Response {
     if request.uri().path() == SEED_PATH {
         return next.run(request).await;
     }
+    // A line the AI helper replays runs inside its Confirm, which already holds the gate (a
+    // second read behind a waiting seed would wait for itself).
+    if request
+        .extensions()
+        .get::<crate::assistant::apply::ViaAssistant>()
+        .is_some()
+    {
+        return next.run(request).await;
+    }
     let _running = SEED_GATE.read().await;
     next.run(request).await
 }

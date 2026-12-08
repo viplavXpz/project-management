@@ -194,3 +194,56 @@ pub async fn card(c: &mut PgConnection, id: uuid::Uuid) -> Result<Option<Card>, 
         },
     ))
 }
+
+/// The caller's card `id`, locked for update until the transaction ends (Confirm, an answer and
+/// Cancel each move its state under this lock); `None` as [`card`].
+pub async fn lock_card(c: &mut PgConnection, id: uuid::Uuid) -> Result<Option<Card>, sqlx::Error> {
+    let row: Option<CardRow> = sqlx::query_as(
+        "select id, lines, state, created_at, expires_at, outcomes from app.assistant_cards \
+         where id = $1 and user_id = app.current_user_id() for update",
+    )
+    .bind(id)
+    .fetch_optional(c)
+    .await?;
+    Ok(row.map(
+        |(id, lines, state, created_at, expires_at, outcomes)| Card {
+            id,
+            lines,
+            state,
+            created_at,
+            expires_at,
+            outcomes,
+        },
+    ))
+}
+
+/// Move the caller's card `id` to `state`, keeping what became of its lines (`outcomes`, `None`
+/// leaves them as they are).
+pub async fn set_card_state(
+    c: &mut PgConnection,
+    id: uuid::Uuid,
+    state: &str,
+    outcomes: Option<&serde_json::Value>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.assistant_cards set state = $2, outcomes = coalesce($3, outcomes) \
+         where id = $1 and user_id = app.current_user_id()",
+    )
+    .bind(id)
+    .bind(state)
+    .bind(outcomes)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
+/// Cancel the caller's open cards (a new card replaces them).
+pub async fn cancel_open_cards(c: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.assistant_cards set state = 'cancelled' \
+         where user_id = app.current_user_id() and state = 'open'",
+    )
+    .execute(c)
+    .await?;
+    Ok(())
+}

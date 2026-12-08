@@ -14,27 +14,27 @@ use uuid::Uuid;
 use super::kit::*;
 use crate::common::*;
 
-const PREPARED: &str = "Here's what I'll do. Nothing changes until you confirm.";
-const NOT_PREPARED: &str = "This step couldn't be prepared";
-const CARDS: &str = "/api/assistant/cards";
+pub(super) const PREPARED: &str = "Here's what I'll do. Nothing changes until you confirm.";
+pub(super) const NOT_PREPARED: &str = "This step couldn't be prepared";
+pub(super) const CARDS: &str = "/api/assistant/cards";
 
-struct World {
-    h: Harness,
-    lead: String,
-    other_lead: String,
-    artist: String,
-    artist_id: UserId,
+pub(super) struct World {
+    pub(super) h: Harness,
+    pub(super) lead: String,
+    pub(super) other_lead: String,
+    pub(super) artist: String,
+    pub(super) artist_id: UserId,
     /// Alpha (Kestrel): Layout review (client-facing) and Modelling (internal), plan in Draft.
-    p1: ProjectId,
-    review: MilestoneId,
-    modelling: MilestoneId,
+    pub(super) p1: ProjectId,
+    pub(super) review: MilestoneId,
+    pub(super) modelling: MilestoneId,
 }
 
-fn d(month: u32, day: u32) -> NaiveDate {
+pub(super) fn d(month: u32, day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, month, day).unwrap()
 }
 
-async fn world(pool: PgPool) -> World {
+pub(super) async fn world(pool: PgPool) -> World {
     let h = harness(pool).await;
     let s = h.studio.clone();
     let lead_id = s
@@ -88,7 +88,7 @@ async fn world(pool: PgPool) -> World {
 }
 
 /// The model calls these tools in one turn.
-fn turn(calls: Vec<(&str, Value)>) -> ChatReply {
+pub(super) fn turn(calls: Vec<(&str, Value)>) -> ChatReply {
     ChatReply {
         text: Some("Sure, doing that now.".into()),
         tool_calls: calls.into_iter().map(|(n, a)| (n.to_string(), a)).collect(),
@@ -117,7 +117,7 @@ fn line(n: u64, text: &str, warning: Option<&str>) -> (u64, String, Option<Strin
     (n, text.to_string(), warning.map(str::to_string))
 }
 
-async fn card_of(w: &World, session: &str, calls: Vec<(&str, Value)>) -> Value {
+pub(super) async fn card_of(w: &World, session: &str, calls: Vec<(&str, Value)>) -> Value {
     w.h.gemini.push(turn(calls));
     let (status, body) = chat(&w.h, session, ask("Please do it.")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -125,7 +125,7 @@ async fn card_of(w: &World, session: &str, calls: Vec<(&str, Value)>) -> Value {
     body["card"].clone()
 }
 
-async fn get_card(w: &World, session: &str, id: &str) -> (StatusCode, Value) {
+pub(super) async fn get_card(w: &World, session: &str, id: &str) -> (StatusCode, Value) {
     let res =
         w.h.call(Method::GET, &format!("{CARDS}/{id}"), Some(session), None)
             .await;

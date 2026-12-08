@@ -121,6 +121,9 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         ("/api/assistant/status", &["get"]),
         ("/api/assistant/settings", &["get", "put"]),
         ("/api/assistant/cards/{id}", &["get"]),
+        ("/api/assistant/cards/{id}/confirm", &["post"]),
+        ("/api/assistant/cards/{id}/answer", &["post"]),
+        ("/api/assistant/cards/{id}/cancel", &["post"]),
     ] {
         let item = paths
             .get(path)
@@ -142,6 +145,16 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         paths["/api/assistant/cards/{id}"]["get"]["operationId"],
         "assistant_card"
     );
+    for (path, id) in [
+        ("confirm", "assistant_card_confirm"),
+        ("answer", "assistant_card_answer"),
+        ("cancel", "assistant_card_cancel"),
+    ] {
+        assert_eq!(
+            paths[format!("/api/assistant/cards/{{id}}/{path}").as_str()]["post"]["operationId"],
+            id
+        );
+    }
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

@@ -1,26 +1,50 @@
 //! Change cards (design 5.3). A card is made by the chat (`crate::assistant::cards`); here the
-//! panel reads one back.
+//! panel reads one back, confirms it, answers its questions or cancels it. Each card route is its
+//! maker's alone: anyone else's card, or none, is the uniform `404` (row-level security).
 //!
-//! - `GET /api/assistant/cards/{id}`: the card for its maker. Anyone else's, or none, is the
-//!   uniform `404` (row-level security: a card is its maker's alone). A card past its 30 minutes
-//!   reads as `expired`.
+//! - `GET /api/assistant/cards/{id}`: the card. A card past its 30 minutes reads as `expired`.
+//! - `POST …/{id}/confirm {lines}`: run the ticked lines through their real routes as the person
+//!   (`crate::assistant::apply`), and answer what became of each line. The card moves to
+//!   `applying` under a row lock first, so it runs once: a card already confirmed, cancelled or
+//!   replaced by a newer one is `409 card_used` (with a plain `message`); one past its 30
+//!   minutes `410 card_expired`. A line that asks first leaves the card `asked`.
+//! - `POST …/{id}/answer {line, choice, reason?}`: the answer to the asked line, with the chosen
+//!   option applied (the page's own consent or choice); the run goes on from that line. "Open
+//!   the record form" ends the run. Only an `asked` card takes an answer (`409 card_used`).
+//! - `POST …/{id}/cancel`: an open or asked card is cancelled (`204`); anything else
+//!   `409 card_used`.
+//!
+//! The lines run in a task of their own: a Confirm whose caller goes away (or times out) still
+//! finishes and keeps what became of each line.
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
-    routing::get,
+    extract::{Path, State, rejection::JsonRejection},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
 };
 use chrono::{DateTime, SecondsFormat, Utc};
-use db::tx::with_user_read_only;
-use domain::assistant::card::CardLine;
-use serde::Serialize;
+use db::tx::{with_user, with_user_read_only};
+use domain::assistant::card::{CardLine, LineOutcome, Then};
+use domain::principal::Principal;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 
+use crate::assistant::apply::{self, Progress, Replay};
 use crate::{AppState, error::ApiError, extract::Authed};
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/api/assistant/cards/{id}", get(read))
+    Router::new()
+        .route("/api/assistant/cards/{id}", get(read))
+        .route("/api/assistant/cards/{id}/confirm", post(confirm))
+        .route("/api/assistant/cards/{id}/answer", post(answer))
+        .route("/api/assistant/cards/{id}/cancel", post(cancel))
 }
+
+/// The plain words of `409 card_used`.
+pub const CARD_USED: &str = "This card can't be used again: it was already confirmed, cancelled or replaced by a newer one.";
 
 /// One line of a card, as the person reads it.
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
@@ -42,6 +66,8 @@ pub enum CardState {
     Open,
     /// Being applied.
     Applying,
+    /// A line asked first; waiting for the person's answer.
+    Asked,
     Done,
     Cancelled,
     /// Not confirmed within 30 minutes: it can no longer be.
@@ -56,22 +82,128 @@ pub struct CardView {
     /// When it can no longer be confirmed.
     pub expires_at: String,
     pub state: CardState,
+    /// What became of each line, once confirmed (empty before).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outcomes: Vec<CardOutcomeView>,
+}
+
+/// One answer to a line that asked first.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct CardChoiceView {
+    /// What to send back as `choice`.
+    pub id: String,
+    /// The page's button.
+    pub label: String,
+    /// Send the reason the client will read with it ("Ask the client").
+    pub needs_reason: bool,
+}
+
+/// What became of one line.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum CardOutcomeView {
+    /// Done, as a click in the page would have.
+    Applied { n: u16 },
+    /// The route refused it. The web words `code` (and a 429's `limit`) as the page does;
+    /// `message` is a plain sentence for a code it does not know.
+    Failed {
+        n: u16,
+        status: u16,
+        code: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit: Option<String>,
+        message: String,
+    },
+    /// The route asks first, in the page's words; answer with one of `choices` (none: the
+    /// page offers nothing here, and the run ended).
+    Asked {
+        n: u16,
+        question: String,
+        choices: Vec<CardChoiceView>,
+    },
+    /// Recording the client's agreement is the page's own form: open it on this milestone. The
+    /// run ended here.
+    OpenRecordForm {
+        n: u16,
+        project_id: Uuid,
+        milestone_id: Uuid,
+    },
+    /// Not run; `reason` says why.
+    NotApplied { n: u16, reason: String },
+    /// Runs after the answer to an earlier line.
+    Waiting { n: u16 },
+}
+
+fn outcome_view(n: u16, o: Option<&LineOutcome>) -> CardOutcomeView {
+    match o {
+        None => CardOutcomeView::Waiting { n },
+        Some(LineOutcome::Applied { .. }) => CardOutcomeView::Applied { n },
+        Some(LineOutcome::Failed {
+            status,
+            code,
+            limit,
+            message,
+        }) => CardOutcomeView::Failed {
+            n,
+            status: *status,
+            code: code.clone(),
+            limit: limit.clone(),
+            message: message.clone(),
+        },
+        Some(LineOutcome::Asked { question, choices }) => CardOutcomeView::Asked {
+            n,
+            question: question.clone(),
+            choices: choices
+                .iter()
+                .map(|c| CardChoiceView {
+                    id: c.id.clone(),
+                    label: c.label.clone(),
+                    needs_reason: c.needs_reason,
+                })
+                .collect(),
+        },
+        Some(LineOutcome::OpenRecordForm {
+            project_id,
+            milestone_id,
+        }) => CardOutcomeView::OpenRecordForm {
+            n,
+            project_id: *project_id,
+            milestone_id: *milestone_id,
+        },
+        Some(LineOutcome::NotApplied { reason }) => CardOutcomeView::NotApplied {
+            n,
+            reason: reason.clone(),
+        },
+    }
+}
+
+fn outcome_views(lines: &[CardLine], progress: &Progress) -> Vec<CardOutcomeView> {
+    lines
+        .iter()
+        .zip(progress)
+        .map(|(l, o)| outcome_view(l.n, o.as_ref()))
+        .collect()
 }
 
 /// A stored card as the person reads it at `now`.
 pub fn view(card: &db::assistant::Card, now: DateTime<Utc>) -> Result<CardView, ApiError> {
-    let lines: Vec<CardLine> = serde_json::from_value(card.lines.clone())
-        .map_err(|_| ApiError::Internal("assistant card lines"))?;
+    let lines = lines_of(card)?;
     let state = match card.state.as_str() {
         "open" if now >= card.expires_at => CardState::Expired,
         "open" => CardState::Open,
         "applying" => CardState::Applying,
+        "asked" => CardState::Asked,
         "done" => CardState::Done,
         "cancelled" => CardState::Cancelled,
         _ => return Err(ApiError::Internal("assistant card state")),
     };
+    let outcomes = match progress_of(card)? {
+        Some(progress) => outcome_views(&lines, &progress),
+        None => Vec::new(),
+    };
     Ok(CardView {
         id: card.id,
+        outcomes,
         lines: lines
             .into_iter()
             .map(|l| CardLineView {
@@ -112,7 +244,338 @@ async fn read(
     Ok(Json(view(&card, state.clock.now())?))
 }
 
+fn lines_of(card: &db::assistant::Card) -> Result<Vec<CardLine>, ApiError> {
+    serde_json::from_value(card.lines.clone())
+        .map_err(|_| ApiError::Internal("assistant card lines"))
+}
+
+fn progress_of(card: &db::assistant::Card) -> Result<Option<Progress>, ApiError> {
+    card.outcomes
+        .clone()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| ApiError::Internal("assistant card outcomes"))
+}
+
+/// A refusal of a card route that is not an [`ApiError`].
+enum Refused {
+    /// `409 card_used`.
+    Used,
+    /// `410 card_expired`.
+    Expired,
+}
+
+impl IntoResponse for Refused {
+    fn into_response(self) -> Response {
+        match self {
+            Refused::Used => (
+                StatusCode::CONFLICT,
+                Json(json!({ "error": "card_used", "message": CARD_USED })),
+            )
+                .into_response(),
+            Refused::Expired => ApiError::Gone("card_expired").into_response(),
+        }
+    }
+}
+
+/// The card's id from the path, and that the person may use the helper.
+async fn card_id(state: &AppState, p: &Principal, raw: &str) -> Result<Uuid, ApiError> {
+    super::may_use(state, p).await?;
+    raw.parse().map_err(|_| ApiError::NotFound)
+}
+
+/// What became of a card's lines.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct CardApplyResult {
+    /// One per line, in order.
+    pub outcomes: Vec<CardOutcomeView>,
+    /// `asked` while a line waits for an answer, else `done`.
+    pub state: CardState,
+}
+
+/// Run the card's lines still to run and keep what became of them: `asked` while a line waits
+/// for an answer, else `done`. In a task of its own, so it finishes even when the caller goes.
+async fn run_and_keep(
+    state: &AppState,
+    p: &Principal,
+    headers: &HeaderMap,
+    card: Uuid,
+    lines: Vec<CardLine>,
+    mut progress: Progress,
+    patch: Option<(usize, serde_json::Value)>,
+) -> Result<Json<CardApplyResult>, ApiError> {
+    let state = state.clone();
+    let user = p.user_id;
+    let cookie = headers.get(header::COOKIE).cloned();
+    let task = async move {
+        let replay = Replay {
+            state: &state,
+            user,
+            card,
+            cookie,
+        };
+        let waiting = apply::run(&replay, &lines, &mut progress, patch).await;
+        let kept =
+            serde_json::to_value(&progress).map_err(|_| ApiError::Internal("card outcomes"))?;
+        let next = if waiting { "asked" } else { "done" };
+        with_user(&state.db, user, async |c| {
+            db::assistant::set_card_state(c, card, next, Some(&kept)).await
+        })
+        .await?;
+        Ok::<_, ApiError>(CardApplyResult {
+            outcomes: outcome_views(&lines, &progress),
+            state: if waiting {
+                CardState::Asked
+            } else {
+                CardState::Done
+            },
+        })
+    };
+    match tokio::spawn(tracing::Instrument::in_current_span(task)).await {
+        Ok(result) => result.map(Json),
+        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+        Err(_) => Err(ApiError::Internal("assistant card run")),
+    }
+}
+
+/// The lines to run.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CardConfirmBody {
+    /// The ticked lines' numbers (at least one).
+    pub lines: Vec<u16>,
+}
+
+#[utoipa::path(
+    post, path = "/api/assistant/cards/{id}/confirm", tag = "assistant",
+    operation_id = "assistant_card_confirm",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Card id")),
+    request_body = CardConfirmBody,
+    responses(
+        (status = 200, body = CardApplyResult),
+        (status = 400, description = "invalid_request: no line, or one the card does not have"),
+        (status = 401, description = "signed_out"),
+        (status = 403, description = "preview_read_only"),
+        (status = 404, description = "not_found: not the caller's card, or none"),
+        (status = 409, description = "card_used: already confirmed, cancelled or replaced"),
+        (status = 410, description = "card_expired")
+    )
+)]
+async fn confirm(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    headers: HeaderMap,
+    Path(raw): Path<String>,
+    body: Result<Json<CardConfirmBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let id = card_id(&state, &p, &raw).await?;
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let now = state.clock.now();
+    let taken = with_user(&state.db, p.user_id, async |c| {
+        let card = db::assistant::lock_card(c, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        if card.state != "open" {
+            return Ok(Err(Refused::Used));
+        }
+        if now >= card.expires_at {
+            return Ok(Err(Refused::Expired));
+        }
+        let lines = lines_of(&card)?;
+        let known = |n: &u16| lines.iter().any(|l| l.n == *n);
+        if body.lines.is_empty() || !body.lines.iter().all(known) {
+            return Err(ApiError::BadBody(Some("lines".into())));
+        }
+        db::assistant::set_card_state(c, id, "applying", None).await?;
+        Ok(Ok(lines))
+    })
+    .await?;
+    let lines = match taken {
+        Ok(lines) => lines,
+        Err(refused) => return Ok(refused.into_response()),
+    };
+    let progress = apply::start(&lines, &body.lines);
+    Ok(
+        run_and_keep(&state, &p, &headers, id, lines, progress, None)
+            .await?
+            .into_response(),
+    )
+}
+
+/// The answer to the line that asked first.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CardAnswerBody {
+    /// The asked line's number.
+    pub line: u16,
+    /// One of its choices' `id`.
+    pub choice: String,
+    /// The reason the client reads, for a choice that `needs_reason` (1-500 characters).
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[utoipa::path(
+    post, path = "/api/assistant/cards/{id}/answer", tag = "assistant",
+    operation_id = "assistant_card_answer",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Card id")),
+    request_body = CardAnswerBody,
+    responses(
+        (status = 200, body = CardApplyResult),
+        (status = 400, description = "invalid_request: not the line that asked"),
+        (status = 401, description = "signed_out"),
+        (status = 403, description = "preview_read_only"),
+        (status = 404, description = "not_found: not the caller's card, or none"),
+        (status = 409, description = "card_used: no line is waiting for an answer"),
+        (status = 410, description = "card_expired"),
+        (status = 422, description = "invalid_choice, invalid_reason")
+    )
+)]
+async fn answer(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    headers: HeaderMap,
+    Path(raw): Path<String>,
+    body: Result<Json<CardAnswerBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let id = card_id(&state, &p, &raw).await?;
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let now = state.clock.now();
+    let taken = with_user(&state.db, p.user_id, async |c| {
+        let card = db::assistant::lock_card(c, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        if card.state != "asked" {
+            return Ok(Err(Refused::Used));
+        }
+        if now >= card.expires_at {
+            return Ok(Err(Refused::Expired));
+        }
+        let lines = lines_of(&card)?;
+        let mut progress = progress_of(&card)?.ok_or(ApiError::Internal("card outcomes"))?;
+        let at = lines
+            .iter()
+            .position(|l| l.n == body.line)
+            .filter(|i| matches!(progress[*i], Some(LineOutcome::Asked { .. })))
+            .ok_or(ApiError::BadBody(Some("line".into())))?;
+        let Some(LineOutcome::Asked { choices, .. }) = &progress[at] else {
+            return Err(ApiError::Internal("card outcomes"));
+        };
+        let choice = choices
+            .iter()
+            .find(|ch| ch.id == body.choice)
+            .cloned()
+            .ok_or(ApiError::Unprocessable("invalid_choice"))?;
+        let reason = body.reason.as_deref().map(str::trim).unwrap_or_default();
+        if choice.needs_reason && (reason.is_empty() || reason.chars().count() > 500) {
+            return Err(ApiError::Unprocessable("invalid_reason"));
+        }
+        let patch = match choice.then {
+            Then::OpenRecordForm {
+                project_id,
+                milestone_id,
+            } => {
+                progress[at] = Some(LineOutcome::OpenRecordForm {
+                    project_id,
+                    milestone_id,
+                });
+                apply::end(&mut progress, apply::AFTER_STOP);
+                let kept = serde_json::to_value(&progress)
+                    .map_err(|_| ApiError::Internal("card outcomes"))?;
+                db::assistant::set_card_state(c, id, "done", Some(&kept)).await?;
+                return Ok(Ok((lines, progress, None)));
+            }
+            Then::Send { mut patch } => {
+                if choice.needs_reason {
+                    patch["crossing"]["reason"] = json!(reason);
+                }
+                patch
+            }
+        };
+        progress[at] = None;
+        db::assistant::set_card_state(c, id, "applying", None).await?;
+        Ok(Ok((lines, progress, Some((at, patch)))))
+    })
+    .await?;
+    let (lines, progress, patch) = match taken {
+        Ok(t) => t,
+        Err(refused) => return Ok(refused.into_response()),
+    };
+    if patch.is_none() {
+        let result = CardApplyResult {
+            outcomes: outcome_views(&lines, &progress),
+            state: CardState::Done,
+        };
+        return Ok(Json(result).into_response());
+    }
+    Ok(
+        run_and_keep(&state, &p, &headers, id, lines, progress, patch)
+            .await?
+            .into_response(),
+    )
+}
+
+#[utoipa::path(
+    post, path = "/api/assistant/cards/{id}/cancel", tag = "assistant",
+    operation_id = "assistant_card_cancel",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Card id")),
+    responses(
+        (status = 204, description = "Cancelled: nothing more of it runs"),
+        (status = 401, description = "signed_out"),
+        (status = 403, description = "preview_read_only"),
+        (status = 404, description = "not_found: not the caller's card, or none"),
+        (status = 409, description = "card_used: already applied or cancelled")
+    )
+)]
+async fn cancel(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+) -> Result<Response, ApiError> {
+    let id = card_id(&state, &p, &raw).await?;
+    let refused = with_user(&state.db, p.user_id, async |c| {
+        let card = db::assistant::lock_card(c, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let kept = match card.state.as_str() {
+            "open" => None,
+            "asked" => {
+                let mut progress =
+                    progress_of(&card)?.ok_or(ApiError::Internal("card outcomes"))?;
+                apply::end(&mut progress, apply::CANCELLED);
+                Some(
+                    serde_json::to_value(&progress)
+                        .map_err(|_| ApiError::Internal("card outcomes"))?,
+                )
+            }
+            _ => return Ok(Some(Refused::Used)),
+        };
+        db::assistant::set_card_state(c, id, "cancelled", kept.as_ref()).await?;
+        Ok::<_, ApiError>(None)
+    })
+    .await?;
+    Ok(match refused {
+        Some(r) => r.into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    })
+}
+
 /// This module's slice of the OpenAPI contract (merged in `super::Doc`).
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(read), components(schemas(CardView, CardLineView, CardState)))]
+#[openapi(
+    paths(read, confirm, answer, cancel),
+    components(schemas(
+        CardView,
+        CardLineView,
+        CardState,
+        CardOutcomeView,
+        CardChoiceView,
+        CardApplyResult,
+        CardConfirmBody,
+        CardAnswerBody
+    ))
+)]
 pub struct Doc;

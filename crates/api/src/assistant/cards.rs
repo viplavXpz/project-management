@@ -8,7 +8,8 @@
 //!   expects, and an invitation's role.
 //! - **A call that can't be a line** (an argument the tool does not take, a body the route would
 //!   refuse to read, something the person cannot see or that is not there) becomes a line with
-//!   the tool's plain label and the warning [`NOT_PREPARED`]; the chat goes on.
+//!   the tool's plain label, the warning [`NOT_PREPARED`] and `prepared: false` (never sent);
+//!   the chat goes on.
 //! - **Text** is the server's: plain words from the arguments and the names the person can see
 //!   (read as them, under row-level security), dates as the portal's `rowDay` writes them. The
 //!   model's words never reach a card.
@@ -18,6 +19,8 @@
 //!   state now, with the card's earlier lines applied (a plan an earlier line sends, a plan an
 //!   earlier date change takes back, invitations an earlier line makes).
 //! - A card expires [`LIFETIME_MINUTES`] after it is made (`state.clock`).
+//! - **One open card per person:** a new card cancels the person's earlier open ones, so two
+//!   overlapping cards can never both be confirmed.
 
 use std::collections::HashMap;
 
@@ -59,11 +62,6 @@ pub const TOO_MANY_LINES: &str = "I could fit only the first 8 changes on this c
 pub const MAX_LINES: usize = 8;
 /// How long a card can be confirmed.
 pub const LIFETIME_MINUTES: i64 = 30;
-
-/// Whether `line` was prepared (a line that was not must not run).
-pub fn is_prepared(line: &CardLine) -> bool {
-    line.warning.as_deref() != Some(NOT_PREPARED)
-}
 
 /// The words of a line the server could not prepare.
 pub fn label(tool: &str) -> &'static str {
@@ -807,6 +805,7 @@ impl Builder<'_> {
             tool,
             args,
             warning: Some(NOT_PREPARED.to_string()),
+            prepared: false,
         };
         let offered_change = offered
             .iter()
@@ -832,6 +831,7 @@ impl Builder<'_> {
             args: filled,
             text: ready.text,
             warning: None,
+            prepared: true,
         };
         line.warning = warnings::for_line(&line, &ready.ctx);
         if warnings::takes_plan_back(&line, &ready.ctx)
@@ -905,6 +905,7 @@ pub async fn make(
         outcomes: None,
     };
     with_user(&state.db, p.user_id, async |c| {
+        db::assistant::cancel_open_cards(c).await?;
         db::assistant::insert_card(
             c,
             p.studio_id,
