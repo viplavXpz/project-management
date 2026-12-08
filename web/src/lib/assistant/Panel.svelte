@@ -25,7 +25,6 @@
 		assistant.bind({ context: () => context, startGuide: (id) => guides.start(id) });
 	});
 
-	let heading = $state<HTMLElement>();
 	let input = $state<HTMLTextAreaElement>();
 	let log = $state<HTMLElement>();
 	let text = $state('');
@@ -80,11 +79,11 @@
 {#if assistant.shown}
 	<aside id="ask-panel" class="ask-panel" aria-labelledby="ask-title" data-testid="ask-panel">
 		<div class="head">
-			<h2 id="ask-title" tabindex="-1" bind:this={heading}>Ask</h2>
+			<h2 id="ask-title" tabindex="-1">Ask</h2>
 			<button type="button" class="btn icon" aria-label="Close Ask" onclick={close}><Icon path={CLOSE} /></button>
 		</div>
 		<p class="here" data-testid="ask-here">You're on {context.title}</p>
-		<div class="log" bind:this={log} role="log" aria-label="Conversation" aria-live="polite" tabindex="0">
+		<div class="log" bind:this={log} role="log" aria-label="Conversation" tabindex="0">
 			{#if assistant.turns.length === 0}
 				<p class="empty">Ask how to do something in the portal, or what is going on in your projects.</p>
 			{/if}

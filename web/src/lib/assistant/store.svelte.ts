@@ -140,6 +140,9 @@ export class Assistant {
 	}
 
 	#fail(text: string): void {
+		// The question did not go: drop it, so a retry does not show it twice.
+		const last = this.turns[this.turns.length - 1];
+		if (last?.role === 'user') this.turns.pop();
 		this.turns.push({ id: this.#next++, role: 'model', text, failed: true });
 	}
 }

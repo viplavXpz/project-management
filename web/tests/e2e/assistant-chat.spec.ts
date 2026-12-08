@@ -195,3 +195,38 @@ test('an admin turns the helper off in System, and the Ask button goes', async (
 	const settings = await (await page.request.get('/api/assistant/settings')).json();
 	expect(settings).toMatchObject({ enabled: false, daily_messages: 40, monthly_tokens: 20_000_000 });
 });
+
+test('the slash key does not open the panel over a walk-through or a dialog', async ({ page }) => {
+	await switchOn(page);
+	await script(page, ADD_FILES);
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}/versions`);
+	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await ask(page, 'how do I add files');
+	await page.getByTestId('ask-panel').getByRole('button', { name: /^Show me/ }).click();
+	const note = page.getByRole('dialog', { name: 'Add files for client review', exact: true });
+	await expect(note).toBeVisible();
+	await note.getByRole('button', { name: 'Next', exact: true }).focus();
+	await page.keyboard.press('/');
+	await expect(page.getByTestId('ask-panel')).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(note).toHaveCount(0);
+
+	// A kit dialog: focus on a button inside it.
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/people');
+	await page.getByRole('button', { name: 'Invite', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Invite someone' });
+	await expect(dialog).toBeVisible();
+	await dialog.getByRole('button').first().focus();
+	await page.keyboard.press('/');
+	await expect(page.getByTestId('ask-panel')).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+
+	// With the panel already open, the slash key puts the cursor back in the question box.
+	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await page.getByRole('button', { name: 'Close Ask' }).focus();
+	await page.keyboard.press('/');
+	await expect(page.getByRole('textbox', { name: 'Your question' })).toBeFocused();
+});

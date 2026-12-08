@@ -4,6 +4,7 @@
 	 * `GET /api/assistant/status` says the helper is available to this person (never judged from
 	 * their rights here). `/` opens the panel too, unless focus is in a field.
 	 */
+	import { guides } from '$lib/guides/run.svelte';
 	import { assistant } from './instance';
 
 	function typing(el: EventTarget | null): boolean {
@@ -13,7 +14,15 @@
 
 	function onkeydown(e: KeyboardEvent) {
 		if (!assistant.available || e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || typing(e.target)) return;
+		// Not over a walk-through, or a dialog, menu or list that is open: the panel would move the
+		// page under the highlight, or fight the dialog's focus trap.
+		if (guides.active || document.querySelector('[data-state="open"]:is(.ui-dialog, .ui-overlay, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"])')) return;
 		e.preventDefault();
+		// Already open: the cursor goes back to the question box.
+		if (assistant.shown) {
+			document.getElementById('ask-input')?.focus();
+			return;
+		}
 		assistant.open();
 	}
 </script>

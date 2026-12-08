@@ -29,7 +29,8 @@ describe('the conversation', () => {
 				{ role: 'user', text: 'where are files' },
 				{ role: 'model', text: 'Use Versions.' }
 			]),
-			say('Yes.', [])
+			say('Yes.', [{ role: 'user', text: 'and the brief?' }]),
+			say('Fresh.', [])
 		]);
 		await first.store.refreshStatus();
 		expect(first.store.available).toBe(true);
@@ -59,16 +60,24 @@ describe('the conversation', () => {
 		expect(first.store.turns).toEqual([]);
 		expect(first.store.shown).toBe(false);
 		expect(first.store.available).toBe(false);
+		await first.store.refreshStatus();
+		await first.store.send('who am I');
+		const afterOut = first.sent.filter((s) => s.path.endsWith('/chat')).at(-1)!;
+		expect(afterOut.body.history).toEqual([]);
+		expect(first.store.turns.map((t) => t.text)).toEqual(['who am I', 'Fresh.']);
 	});
 
 	it('a question after sign-out starts with no history, and a late answer is dropped', async () => {
 		let release!: (r: Response) => void;
+		const bodies: any[] = [];
 		const deps: AssistantDeps = {
-			call: vi.fn((_m, path) =>
-				path.endsWith('/status')
-					? Promise.resolve(json({ available: true }))
-					: new Promise<Response>((r) => (release = r))
-			),
+			call: vi.fn((_m, path, body) => {
+				if (path.endsWith('/status')) return Promise.resolve(json({ available: true }));
+				bodies.push(body);
+				return bodies.length === 1
+					? new Promise<Response>((r) => (release = r))
+					: Promise.resolve(json(say('New.', [])));
+			}),
 			context: () => ({ route: '/', title: 'Home', guides: [] }),
 			startGuide: () => true
 		};
@@ -79,6 +88,9 @@ describe('the conversation', () => {
 		release(json(say('Old answer', [{ role: 'user', text: 'hello' }])));
 		await pending;
 		expect(store.turns).toEqual([]);
+		await store.refreshStatus();
+		await store.send('again');
+		expect(bodies[1].history).toEqual([]);
 	});
 
 	it('does nothing while the helper is not available', async () => {
@@ -89,7 +101,7 @@ describe('the conversation', () => {
 		expect(sent).toEqual([]);
 	});
 
-	it('says so when the server fails, and keeps the question', async () => {
+	it('says so when the server fails, and drops the failed question', async () => {
 		const deps: AssistantDeps = {
 			call: async (_m, path) => (path.endsWith('/status') ? json({ available: true }) : json({}, 500)),
 			context: () => ({ route: '/', title: 'Home', guides: [] }),
@@ -98,8 +110,9 @@ describe('the conversation', () => {
 		const store = new Assistant(deps);
 		await store.refreshStatus();
 		await store.send('hi');
-		expect(store.turns.map((t) => t.role)).toEqual(['user', 'model']);
-		expect(store.turns[1].failed).toBe(true);
+		// The failed question is dropped, so a retry does not show it twice.
+		expect(store.turns.map((t) => t.role)).toEqual(['model']);
+		expect(store.turns[0].failed).toBe(true);
 		expect(store.busy).toBe(false);
 	});
 
