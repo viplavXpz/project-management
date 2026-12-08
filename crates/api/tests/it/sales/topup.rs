@@ -1,2 +1,333 @@
-//! Sales CRM API tests, owned by lane B. Laid empty by the foundation (declared in
-//! `sales/mod.rs` so no lane edits that file).
+//! Sales CRM API tests, owned by lane B: sharing out fresh leads (task B3).
+
+use axum::http::{Method, StatusCode};
+use db::sales::day::topup::{SHARED_OUT, top_up};
+use db::sales::testing::{self as fx, SalesWorld};
+use domain::clock::Clock;
+use domain::ids::UserId;
+use serde_json::json;
+use sqlx::PgPool;
+
+use super::retry::{ist, send, world};
+use super::today::person_with;
+use crate::common::*;
+
+/// Set a rep's `day.rep` setting directly.
+pub async fn set_day(h: &Harness, w: &SalesWorld, rep: UserId, day: serde_json::Value) {
+    sqlx::query(
+        "insert into app.sales_rep_settings (studio_id, user_id, key, value) values ($1, $2, 'day.rep', $3) \
+         on conflict (user_id, key) do update set value = excluded.value",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(rep.as_uuid())
+    .bind(day)
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+}
+
+/// `n` unassigned fresh people with a main phone, on `list`, lead dates in order.
+async fn pool(
+    h: &Harness,
+    w: &SalesWorld,
+    n: usize,
+    prefix: &str,
+    list: domain::sales::ids::SalesListId,
+) {
+    let mut c = h.db.admin.acquire().await.unwrap();
+    for i in 0..n {
+        let p = fx::person_alone(
+            &mut c,
+            w.studio,
+            None,
+            &format!("{prefix} {i:02}"),
+            "UNKNOWN",
+            Some(&format!("+9198765{:05}", i)),
+        )
+        .await
+        .unwrap();
+        sqlx::query("update app.sales_people set list_id = $2, lead_date = date '2026-11-01' + $3 where id = $1")
+            .bind(p.as_uuid())
+            .bind(list.as_uuid())
+            .bind(i32::try_from(i).unwrap())
+            .execute(&mut *c)
+            .await
+            .unwrap();
+    }
+}
+
+async fn owned(h: &Harness, rep: UserId) -> i64 {
+    sqlx::query_scalar("select count(*) from app.sales_people where owner_id = $1")
+        .bind(rep.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+}
+
+/// Run every due sales job (recurring ones ensured first) until none is left.
+pub async fn run_jobs(h: &Harness) {
+    api::sales_jobs::ensure_periodic(&h.state, &api::sales_jobs::periodic(), h.clock.now())
+        .await
+        .unwrap();
+    while api::sales_jobs::run_once(&h.state, &api::sales_jobs::handlers(), 4).await > 0 {}
+}
+
+const TUE: (i32, u32, u32) = (2026, 12, 8);
+
+async fn small_targets(h: &Harness, w: &SalesWorld) {
+    for rep in [w.rep_a, w.rep_b] {
+        set_day(h, w, rep, json!({ "target": 3 })).await;
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_morning_job_fills_each_rep_to_target(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    small_targets(&h, &w).await;
+    pool(&h, &w, 10, "Lead", w.list_cold).await;
+    pool(&h, &w, 2, "Hot", w.list_hot).await;
+    person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Due",
+        "CB",
+        "follow_up_on = '2026-12-07'",
+    )
+    .await;
+
+    // Before 06:00 in India nothing happens.
+    h.clock.set(ist(TUE, 5, 50));
+    run_jobs(&h).await;
+    assert_eq!((owned(&h, w.rep_a).await, owned(&h, w.rep_b).await), (1, 0));
+
+    h.clock.set(ist(TUE, 6, 5));
+    run_jobs(&h).await;
+    assert_eq!(owned(&h, w.rep_a).await, 3, "1 due + 2 fresh");
+    assert_eq!(owned(&h, w.rep_b).await, 3);
+    assert_eq!(owned(&h, w.lead).await, 0, "the sales lead gets none");
+    // The hot list went first.
+    let hot_owned: i64 = sqlx::query_scalar(
+        "select count(*) from app.sales_people where name like 'Hot%' and owner_id is not null",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(hot_owned, 2);
+    let summaries: Vec<String> = sqlx::query_scalar(
+        "select summary from app.sales_timeline where kind = 'owner' order by at",
+    )
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(summaries.len(), 5);
+    assert!(summaries.iter().all(|s| s == SHARED_OUT), "{summaries:?}");
+    let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
+    assert_eq!(super::today::totals(&body), [0, 0, 0, 3]);
+    let given: i32 = sqlx::query_scalar(
+        "select given from app.sales_topups where rep_id = $1 and day = '2026-12-08'",
+    )
+    .bind(w.rep_a.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(given, 2);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn running_it_twice_gives_nothing_more(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    small_targets(&h, &w).await;
+    pool(&h, &w, 10, "Lead", w.list_cold).await;
+    h.clock.set(ist(TUE, 6, 5));
+    run_jobs(&h).await;
+    assert_eq!((owned(&h, w.rep_a).await, owned(&h, w.rep_b).await), (3, 3));
+    // The next period: the morning top-up of the day has run.
+    h.clock.set(ist(TUE, 6, 35));
+    run_jobs(&h).await;
+    assert_eq!((owned(&h, w.rep_a).await, owned(&h, w.rep_b).await), (3, 3));
+    // Run directly too: the reps are full.
+    let studio = w.studio;
+    let now = h.clock.now();
+    let given = db::sales::with_system(&h.db.app, studio, async |c| {
+        top_up(c, studio, &[w.rep_a, w.rep_b], now, false).await
+    })
+    .await
+    .unwrap();
+    assert!(given.iter().all(|g| g.people == 0), "{given:?}");
+    assert_eq!((owned(&h, w.rep_a).await, owned(&h, w.rep_b).await), (3, 3));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn two_runs_at_once_never_share_a_lead(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    for rep in [w.rep_a, w.rep_b] {
+        set_day(&h, &w, rep, json!({ "target": 9 })).await;
+    }
+    pool(&h, &w, 12, "Lead", w.list_cold).await;
+    // Two companies of three people each, unassigned.
+    let mut c = h.db.admin.acquire().await.unwrap();
+    for name in ["Alpha", "Beta"] {
+        let co = fx::company(&mut c, w.studio, None, name).await.unwrap();
+        for i in 0..3 {
+            fx::person(
+                &mut c,
+                co,
+                &format!("{name} {i}"),
+                "UNKNOWN",
+                Some(&format!("+9199000{i}{}", name.len())),
+            )
+            .await
+            .unwrap();
+        }
+    }
+    drop(c);
+    let studio = w.studio;
+    let now = ist(TUE, 9, 0);
+    let reps = [w.rep_a, w.rep_b];
+    let run = || async {
+        db::sales::with_system(&h.db.app, studio, async |c| {
+            top_up(c, studio, &reps, now, false).await
+        })
+        .await
+    };
+    let (one, two) = tokio::join!(run(), run());
+    // One run may lose a deadlock race and roll back; the other must have worked.
+    assert!(one.is_ok() || two.is_ok(), "{one:?} {two:?}");
+    let a = owned(&h, w.rep_a).await;
+    let b = owned(&h, w.rep_b).await;
+    assert!(a <= 9 && b <= 9, "nobody past the target: {a} {b}");
+    assert_eq!(a + b, 18, "both filled from 18 leads");
+    // No lead changed hands twice.
+    let twice: i64 = sqlx::query_scalar(
+        "select count(*) from (select person_id from app.sales_timeline where kind = 'owner' \
+         group by person_id having count(*) > 1) x",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(twice, 0);
+    // Companies stay whole.
+    let split: i64 = sqlx::query_scalar(
+        "select count(*) from (select company_id from app.sales_people where company_id is not null \
+         group by company_id having count(distinct owner_id) > 1 or bool_or(owner_id is null) and bool_or(owner_id is not null)) x",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(split, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_away_rep_gets_nothing(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    small_targets(&h, &w).await;
+    sqlx::query(
+        "insert into app.sales_rep_settings (studio_id, user_id, key, value) \
+         values ($1, $2, 'day.away', '[{\"from\": \"2026-12-07\", \"to\": \"2026-12-09\"}]')",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(w.rep_a.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    pool(&h, &w, 10, "Lead", w.list_cold).await;
+    h.clock.set(ist(TUE, 6, 5));
+    run_jobs(&h).await;
+    assert_eq!((owned(&h, w.rep_a).await, owned(&h, w.rep_b).await), (0, 3));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_non_working_day_gets_nothing(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    small_targets(&h, &w).await;
+    set_day(
+        &h,
+        &w,
+        w.rep_b,
+        json!({ "target": 3, "working_days": [1, 2, 3, 4, 5, 6] }),
+    )
+    .await;
+    pool(&h, &w, 10, "Lead", w.list_cold).await;
+    // Saturday: only rep B works Saturdays.
+    h.clock.set(ist((2026, 12, 12), 7, 0));
+    run_jobs(&h).await;
+    assert_eq!((owned(&h, w.rep_a).await, owned(&h, w.rep_b).await), (0, 3));
+    // A holiday: nobody.
+    sqlx::query(
+        "insert into app.holidays (studio_id, on_date, name) values ($1, '2026-12-14', 'Holiday')",
+    )
+    .bind(w.studio.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    sqlx::query("update app.sales_people set owner_id = null, company_id = null")
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    h.clock.set(ist((2026, 12, 14), 7, 0));
+    run_jobs(&h).await;
+    assert_eq!((owned(&h, w.rep_a).await, owned(&h, w.rep_b).await), (0, 0));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_rep_in_another_zone_is_topped_up_at_six_their_time(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    small_targets(&h, &w).await;
+    set_day(
+        &h,
+        &w,
+        w.rep_b,
+        json!({ "target": 3, "time_zone": "Europe/London" }),
+    )
+    .await;
+    pool(&h, &w, 10, "Lead", w.list_cold).await;
+    // 06:05 in India is 00:35 in London.
+    h.clock.set(ist(TUE, 6, 5));
+    run_jobs(&h).await;
+    assert_eq!((owned(&h, w.rep_a).await, owned(&h, w.rep_b).await), (3, 0));
+    // 06:05 in London.
+    h.clock.set(ist(TUE, 11, 35));
+    run_jobs(&h).await;
+    assert_eq!(owned(&h, w.rep_b).await, 3);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn on_demand_top_up_is_limited_to_once_in_ten_minutes(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    small_targets(&h, &w).await;
+    pool(&h, &w, 10, "Lead", w.list_cold).await;
+    // Before the morning top-up: the rep asks.
+    h.clock.set(ist(TUE, 5, 0));
+    let (status, body) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
+    assert_eq!(
+        (status, body),
+        (StatusCode::ACCEPTED, json!({ "queued": true }))
+    );
+    let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    while api::sales_jobs::run_once(&h.state, &api::sales_jobs::handlers(), 4).await > 0 {}
+    assert_eq!((owned(&h, w.rep_a).await, owned(&h, w.rep_b).await), (3, 0));
+
+    h.clock.set(ist(TUE, 5, 9));
+    let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    h.clock.set(ist(TUE, 5, 10));
+    let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    // Another rep's ask is their own.
+    let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_b, None).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    // Not a rep: Admin and an artist.
+    for who in [w.admin, w.artist] {
+        let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", who, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+}
