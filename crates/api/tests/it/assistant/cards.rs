@@ -469,3 +469,34 @@ async fn a_card_expires_after_30_minutes(pool: PgPool) {
     assert_eq!(body["state"], "expired");
     assert_eq!(body["expires_at"], "2026-12-01T09:30:00.000Z");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_line_says_if_it_was_prepared_and_where_to_edit_it(pool: PgPool) {
+    let w = world(pool).await;
+    let card = card_of(
+        &w,
+        &w.lead,
+        vec![
+            (
+                "assign_people",
+                json!({ "project_id": w.p1, "milestone_id": w.modelling, "user_ids": [w.artist_id] }),
+            ),
+            (
+                "set_milestone_dates",
+                json!({ "project_id": w.p1, "milestone_id": w.review, "planned_start": "soon" }),
+            ),
+        ],
+    )
+    .await;
+    let lines = card["lines"].as_array().unwrap();
+    assert_eq!(lines[0]["prepared"], true, "{card}");
+    assert_eq!(
+        lines[0]["edit_href"],
+        format!("/projects/{}#milestone-{}", w.p1, w.modelling),
+        "{card}"
+    );
+    assert_eq!(lines[1]["prepared"], false, "{card}");
+    assert!(lines[1].get("edit_href").is_none(), "{card}");
+    // The raw arguments stay on the server.
+    assert!(lines[0].get("args").is_none() && lines[0].get("tool").is_none());
+}

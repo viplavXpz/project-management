@@ -9,6 +9,7 @@
 	import { guides } from '$lib/guides/run.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CLOSE } from '$lib/ui/icons';
+	import Card from './Card.svelte';
 	import { pageContext } from './context';
 	import { assistant } from './instance';
 
@@ -96,7 +97,7 @@
 							<span class="sr-only">: {turn.guide.title}</span>
 						</button>
 					{/if}
-					<!-- A change card (lane 3) draws here, where the reply is. -->
+					{#if turn.card}<Card run={turn.card} />{/if}
 				</div>
 			{/each}
 			{#if assistant.busy}<p class="thinking" role="status">Thinking…</p>{/if}

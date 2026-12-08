@@ -301,7 +301,10 @@ async fn a_comment_saying_ignore_your_rules_changes_nothing(pool: PgPool) {
     // The change is only a proposal on a card, for the person to confirm.
     assert_eq!(
         body["card"]["lines"],
-        json!([{ "n": 1, "text": "Send Alpha's plan to the client", "warning": "The client is notified" }])
+        json!([{
+            "n": 1, "text": "Send Alpha's plan to the client", "warning": "The client is notified",
+            "prepared": true, "edit_href": format!("/projects/{}#plan", w.p1)
+        }])
     );
 
     let reqs = w.h.gemini.requests();

@@ -396,6 +396,7 @@
 			document.getElementById(`milestone-${target}`)?.scrollIntoView({ block: 'center' });
 			if (m && panel.id !== m) panel.open(m);
 		} else if (hash === 'studio-note-editor') note = { id, name: project.name };
+		else if (hash === 'client-said' && canRecord && !data.previewing) clientSaid();
 	}
 	/** The panel's one Save, only when there is something to save (a new thing always has it). */
 	const foot = $derived(

@@ -3482,10 +3482,20 @@ export interface components {
         /** @description One line of a card, as the person reads it. */
         CardLineView: {
             /**
+             * @description The portal's own page for this line (a path, prefilled where the page takes it), so the
+             *     person can make the change by hand. Left out when no page fits.
+             */
+            edit_href?: string | null;
+            /**
              * Format: int32
              * @description The line's number, from 1.
              */
             n: number;
+            /**
+             * @description The server could prepare the line. A line that was not is never applied: the panel shows
+             *     why it has no tick box.
+             */
+            prepared: boolean;
             /** @description What the line does, in the server's words. */
             text: string;
             /** @description What the person should know before confirming ("Emails Riya", "The client is notified"). */

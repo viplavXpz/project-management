@@ -65,3 +65,4 @@ export function statusTone(kind: StatusKind): StatusTone {
 			return 'grey';
 	}
 }
+export const WARNING = 'M12 4l9 16H3zM12 10v5M12 17.5v.01';

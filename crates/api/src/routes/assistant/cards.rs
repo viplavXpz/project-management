@@ -56,6 +56,13 @@ pub struct CardLineView {
     /// What the person should know before confirming ("Emails Riya", "The client is notified").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// The server could prepare the line. A line that was not is never applied: the panel shows
+    /// why it has no tick box.
+    pub prepared: bool,
+    /// The portal's own page for this line (a path, prefilled where the page takes it), so the
+    /// person can make the change by hand. Left out when no page fits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit_href: Option<String>,
 }
 
 /// Where a card stands.
@@ -229,8 +236,10 @@ pub fn view(
             .into_iter()
             .map(|l| CardLineView {
                 n: l.n,
+                edit_href: edit_href(&l),
                 text: l.text,
                 warning: l.warning,
+                prepared: l.prepared,
             })
             .collect(),
         expires_at: card.expires_at.to_rfc3339_opts(SecondsFormat::Millis, true),
@@ -267,6 +276,47 @@ async fn read(
         state.clock.now(),
         apply::settle(&state.config),
     )?))
+}
+
+/// The page of a line's change. Only the pages' own links are used: a project's page, its
+/// milestone, plan or people, My work; the new-project form takes the name. The raw arguments
+/// never leave the server, and a path id that is another line's result has no page yet.
+fn edit_href(line: &CardLine) -> Option<String> {
+    // Arguments the server could not check name no page.
+    if !line.prepared {
+        return None;
+    }
+    let arg = |k: &str| line.args.get(k).and_then(|v| v.as_str());
+    let id = |k: &str| arg(k).and_then(|v| v.parse::<Uuid>().ok());
+    match line.tool.as_str() {
+        "create_project" => Some(match arg("name") {
+            Some(name) => {
+                let q: String = name
+                    .bytes()
+                    .map(|b| match b {
+                        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                            (b as char).to_string()
+                        }
+                        _ => format!("%{b:02X}"),
+                    })
+                    .collect();
+                format!("/projects/new?name={q}")
+            }
+            _ => "/projects/new".to_string(),
+        }),
+        "set_my_status" => Some("/my-work".to_string()),
+        "set_milestone_dates" | "assign_people" => {
+            let p = id("project_id")?;
+            Some(match id("milestone_id") {
+                Some(m) => format!("/projects/{p}#milestone-{m}"),
+                None => format!("/projects/{p}"),
+            })
+        }
+        "send_plan" | "move_dates" => Some(format!("/projects/{}#plan", id("project_id")?)),
+        "invite_client" => Some(format!("/projects/{}/people", id("project_id")?)),
+        "assign_comments" => Some(format!("/projects/{}/versions", id("project_id")?)),
+        _ => None,
+    }
 }
 
 fn lines_of(card: &db::assistant::Card) -> Result<Vec<CardLine>, ApiError> {

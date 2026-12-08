@@ -5,6 +5,7 @@
  *
  * No `$app/*` here, so the unit tests run it in Node; `instance.ts` wires the real one.
  */
+import { CardRun, type CardView } from './cardrun.svelte';
 import type { PageContext } from './types';
 
 export interface Turn {
@@ -13,8 +14,8 @@ export interface Turn {
 	text: string;
 	/** A walk-through the answer points to (a Show me button). */
 	guide?: { id: string; title: string };
-	/** The change card of a reply (lane 3 draws it where the reply is). */
-	card?: unknown;
+	/** The change card of a reply: its ticks and results live here, so the panel can close and open. */
+	card?: CardRun;
 	/** The question could not be answered (not sent to the model next time). */
 	failed?: boolean;
 }
@@ -102,17 +103,21 @@ export class Assistant {
 			const answer = (await res.json()) as {
 				reply: string;
 				guide?: { id: string; title: string } | null;
-				card?: unknown;
+				card?: CardView | null;
 				history?: unknown[];
 			};
 			if (epoch !== this.#epoch) return false;
 			this.#wire = answer.history ?? [];
+			const made = answer.card ? new CardRun(answer.card, this.#deps.call) : null;
+			// A newer card replaces an earlier open one (the server cancels it); one that asked a
+			// question stays, and can still be answered.
+			if (made) for (const t of this.turns) if (t.card?.state === 'open') t.card.replaced = true;
 			this.turns.push({
 				id: this.#next++,
 				role: 'model',
 				text: answer.reply,
 				...(answer.guide ? { guide: answer.guide } : {}),
-				...(answer.card ? { card: answer.card } : {})
+				...(made ? { card: made } : {})
 			});
 			return true;
 		} catch {

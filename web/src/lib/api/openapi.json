@@ -12070,14 +12070,26 @@
         "description": "One line of a card, as the person reads it.",
         "required": [
           "n",
-          "text"
+          "text",
+          "prepared"
         ],
         "properties": {
+          "edit_href": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The portal's own page for this line (a path, prefilled where the page takes it), so the\nperson can make the change by hand. Left out when no page fits."
+          },
           "n": {
             "type": "integer",
             "format": "int32",
             "description": "The line's number, from 1.",
             "minimum": 0
+          },
+          "prepared": {
+            "type": "boolean",
+            "description": "The server could prepare the line. A line that was not is never applied: the panel shows\nwhy it has no tick box."
           },
           "text": {
             "type": "string",

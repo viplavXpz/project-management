@@ -230,3 +230,111 @@ test('the slash key does not open the panel over a walk-through or a dialog', as
 	await page.keyboard.press('/');
 	await expect(page.getByRole('textbox', { name: 'Your question' })).toBeFocused();
 });
+
+// ---- Task 3.3: the change card on screen
+
+/** The ids a scripted change call needs: Alpha's Modelling milestone and Arjun's user id. */
+async function alphaIds(page: Page) {
+	const project = seed.project_visible;
+	const list: { id: string; name: string }[] = await (await page.request.get(`/api/projects/${project}/milestones`)).json();
+	const people: { user_id: string; name: string }[] = await (await page.request.get(`/api/projects/${project}/assignable-people`)).json();
+	return {
+		project,
+		modelling: list.find((m) => m.name === 'Modelling')!.id,
+		arjun: people.find((p) => p.name.startsWith('Arjun'))!.user_id
+	};
+}
+
+async function cardScript(page: Page, calls: object[]) {
+	await script(page, [{ text: 'Doing that now.', tool_calls: calls }]);
+}
+
+test('a card applies when confirmed, and the project page shows it @ci', async ({ page }) => {
+	await switchOn(page);
+	await signInAs(page, seed.lead_email);
+	const ids = await alphaIds(page);
+	await cardScript(page, [
+		{ name: 'assign_people', args: { project_id: ids.project, milestone_id: ids.modelling, user_ids: [ids.arjun] } },
+		{ name: 'send_plan', args: { project_id: ids.project } }
+	]);
+	await open(page, `/projects/${ids.project}`);
+	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await ask(page, 'Set up Alpha with Arjun on modelling and send the plan');
+
+	const panel = page.getByTestId('ask-panel');
+	const card = panel.getByRole('group', { name: 'Ready to apply (2 changes)' });
+	await expect(card).toBeVisible();
+	await expect(card.getByTestId('card-line')).toHaveCount(2);
+	await expect(card.getByRole('checkbox', { name: /Arjun.*Modelling/ })).toBeChecked();
+	await expect(card.getByText('The client is notified')).toBeVisible();
+	await axeClean(page, 'the card');
+
+	await card.getByRole('button', { name: 'Confirm all' }).click();
+	await expect(card.getByTestId('card-result')).toHaveText(['Done', 'Done']);
+	await expect(card.getByRole('button', { name: 'Confirm all' })).toHaveCount(0);
+	await expect(card.getByTestId('card-announce')).toHaveText('2 done.');
+
+	// The page behind shows what changed.
+	await expect(page.getByTestId('plan-status')).toContainText('Sent');
+	await expect(page.getByRole('button', { name: /^People:.*Arjun/ })).toBeVisible();
+});
+
+test('unticking leaves a line out, Edit opens its page, Cancel ends the card, and it fits a phone', async ({ page }) => {
+	await switchOn(page);
+	await signInAs(page, seed.lead_email);
+	const ids = await alphaIds(page);
+	const calls = [
+		{ name: 'assign_people', args: { project_id: ids.project, milestone_id: ids.modelling, user_ids: [ids.arjun] } },
+		{ name: 'send_plan', args: { project_id: ids.project } }
+	];
+	await page.setViewportSize({ width: 375, height: 812 });
+	await cardScript(page, calls);
+	await open(page, `/projects/${ids.project}`);
+	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await ask(page, 'assign and send');
+	const panel = page.getByTestId('ask-panel');
+	const card = panel.getByRole('group', { name: 'Ready to apply (2 changes)' });
+	await expect(card).toBeVisible();
+
+	// Nothing sideways on a phone.
+	const box = (await card.boundingBox())!;
+	const screen = await page.evaluate(() => document.documentElement.getBoundingClientRect().width);
+	expect(box.x + box.width).toBeLessThanOrEqual(screen);
+	await axeClean(page, 'the card on a phone');
+
+	// Edit with two lines offers each line's page.
+	await card.getByRole('button', { name: 'Edit', exact: true }).click();
+	await expect(card.getByRole('link', { name: 'Open the page for this change' })).toHaveCount(2);
+
+	// Untick the plan: only the people change goes.
+	await card.getByRole('checkbox', { name: /Send Alpha's plan/ }).uncheck();
+	await card.getByRole('button', { name: 'Confirm all' }).click();
+	await expect(card.getByTestId('card-result').first()).toHaveText('Done');
+	await expect(card.getByTestId('card-result')).toHaveCount(2);
+	await expect(card.getByTestId('card-result').nth(1)).toContainText('Not applied');
+	const plan = await (await page.request.get(`/api/projects/${ids.project}`)).json();
+	expect(JSON.stringify(plan)).not.toContain('"plan_status":"sent"');
+
+	// A second card, cancelled: nothing changes, and it reads as cancelled.
+	await cardScript(page, [calls[1]]);
+	await ask(page, 'send the plan');
+	const second = panel.getByRole('group', { name: 'Ready to apply (1 change)' });
+	await expect(second).toBeVisible();
+	await second.getByRole('button', { name: 'Cancel' }).click();
+	await expect(second).toContainText('Cancelled. Nothing was changed.');
+	await expect(second.getByRole('button', { name: 'Confirm all' })).toHaveCount(0);
+});
+
+test('Edit on a one-line card opens the new project form with the name filled in', async ({ page }) => {
+	await switchOn(page);
+	await signInAs(page, seed.admin_email);
+	await cardScript(page, [{ name: 'create_project', args: { company_name: 'Kestrel Films', name: 'Gamma film' } }]);
+	await open(page, '/');
+	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await ask(page, 'make a project called Gamma film for Kestrel Films');
+	const card = page.getByTestId('ask-panel').getByRole('group', { name: 'Ready to apply (1 change)' });
+	await expect(card).toBeVisible();
+	await card.getByRole('button', { name: 'Edit', exact: true }).click();
+	await expect(page).toHaveURL(/\/projects\/new\?name=Gamma%20film|\/projects\/new\?name=Gamma\+film/);
+	await expect(page.getByLabel('Name', { exact: false }).first()).toHaveValue('Gamma film');
+});
