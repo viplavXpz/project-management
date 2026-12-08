@@ -59,7 +59,7 @@
 				{disputed.join(' and ')} {disputed.length === 1 ? 'disagrees' : 'disagree'} with this comment. Check with the lead before you change it.
 			</p>
 		{/if}
-		<div class="controls">
+		<div class="controls" data-guide="fix-status">
 			{#if inDraft}<p class="hint" data-testid="fix-in-draft">{inDraftLabel(inDraft)}</p>{:else}<Status
 					kind={state}
 					label={`Status of ${place}`}

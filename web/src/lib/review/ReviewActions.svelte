@@ -450,7 +450,7 @@
 		return undefined;
 	}
 	const action = (b: BarButton | undefined): Action | undefined =>
-		b && { label: b.label, name: b.name, href: href(b.key), onclick: () => run(b.key), busy: mutator.busy && (b.key === 'ready' || b.key === 'give_all' || b.key === 'withdraw' || b.key === 'undo'), testid: TESTID[b.key] };
+		b && { label: b.label, name: b.name, href: href(b.key), onclick: () => run(b.key), busy: mutator.busy && (b.key === 'ready' || b.key === 'give_all' || b.key === 'withdraw' || b.key === 'undo'), testid: TESTID[b.key], guide: b.key === 'share' ? 'share' : undefined };
 	const menu = $derived<MenuEntry[]>((bar?.menu ?? []).map((b) => ({ label: b.label, onselect: () => run(b.key) })));
 	const note = $derived((bar?.note ?? []).join('\n'));
 	// On a phone the bar has no room for a draft's whole state beside two buttons: it stands above the bar.

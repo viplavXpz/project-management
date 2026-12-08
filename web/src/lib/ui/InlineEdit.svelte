@@ -54,6 +54,8 @@
 		placeholder?: string;
 		queue?: ReturnType<typeof createQueue>;
 		testid?: string;
+		/** The `data-guide` mark a walk-through points at. */
+		guide?: string;
 	}
 	type Props =
 		| (Common<string> & { as: 'text'; required?: boolean; maxlength?: number })
@@ -220,7 +222,7 @@
 	});
 </script>
 
-<div class="inline" class:slow data-testid={props.testid} data-inline-open={editing ? '' : undefined}>
+<div class="inline" class:slow data-testid={props.testid} data-guide={props.guide} data-inline-open={editing ? '' : undefined}>
 	{#if props.readonly}
 		<span>{#if props.as === 'status'}<Status kind={value as StatusKind} />{:else}{text || '–'}{/if}</span>
 	{:else if props.as === 'text'}

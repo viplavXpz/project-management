@@ -414,7 +414,7 @@
 	{/snippet}
 	{#snippet side()}
 		{#if allowed.people}
-			<button type="button" class="btn quiet people" aria-label="People: {everyone.join(', ') || 'nobody yet'}" aria-expanded={key === 'people'} onclick={() => panel.open('people')}>
+			<button type="button" class="btn quiet people" data-guide="people" aria-label="People: {everyone.join(', ') || 'nobody yet'}" aria-expanded={key === 'people'} onclick={() => panel.open('people')}>
 				{#if everyone.length > 0}
 					<span class="faces" aria-hidden="true">
 						{#each everyone.slice(0, 4) as name (name)}<span class="face" data-i={initials(name)}></span>{/each}
@@ -426,7 +426,7 @@
 				{/if}
 			</button>
 		{/if}
-		{#if canRecord && !data.previewing}<button type="button" class="btn quiet" onclick={() => clientSaid()}>Client said…</button>{/if}
+		{#if canRecord && !data.previewing}<button type="button" class="btn quiet" data-guide="record-decision" onclick={() => clientSaid()}>Client said…</button>{/if}
 	{/snippet}
 </PageHeader>
 <ProjectTabs {id} side="studio" people={allowed.people} />
@@ -532,7 +532,7 @@
 	{#if !editing && plan.plan_status !== 'confirmed' && !project.archived && (maySend || canRecordPlan)}
 		<div class="send">
 			{#if unsent && maySend}
-				<button type="button" class="btn" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined} onclick={send}>
+				<button type="button" class="btn" data-guide="send-plan" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined} onclick={send}>
 					{plan.ever_sent ? 'Send the new plan' : 'Send plan'}
 				</button>
 				<p>{told}</p>

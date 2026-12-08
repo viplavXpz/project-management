@@ -60,10 +60,20 @@ export function cutout(
 	const { w: vw, h: vh } = viewport;
 	const noteH = size.h;
 
-	// Phone: a sheet across the bottom, the arrow pointing up to the target.
+	// Phone: a sheet across the bottom, the arrow pointing up to the target. A target the sheet
+	// would cover (a bar fixed to the bottom of the screen cannot scroll out of its way) gets the
+	// sheet across the top instead, the arrow pointing down.
 	if (vw < PHONE) {
 		const w = vw - 2 * MARGIN;
-		const note = { x: MARGIN, y: vh - MARGIN - noteH, w, side: 'below' as const };
+		const bottom = vh - MARGIN - noteH;
+		const x0 = MARGIN;
+		const covered = hole.y + hole.h > bottom - GAP / 2;
+		if (covered && hole.y >= MARGIN + noteH + GAP / 2) {
+			const x = clamp(cx, x0 + INSET, x0 + w - INSET);
+			const y = MARGIN;
+			return { hole, note: { x: x0, y, w, side: 'above' as const }, arrow: { from: { x, y: y + noteH }, to: { x: cx, y: hole.y } } };
+		}
+		const note = { x: x0, y: bottom, w, side: 'below' as const };
 		const x = clamp(cx, note.x + INSET, note.x + w - INSET);
 		return { hole, note, arrow: { from: { x, y: note.y }, to: { x: cx, y: hole.y + hole.h } } };
 	}

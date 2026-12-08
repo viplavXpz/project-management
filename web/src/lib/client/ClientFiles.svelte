@@ -49,7 +49,7 @@
 		<p data-testid="preview-note">You're previewing, so files can be viewed but not uploaded, downloaded or removed.</p>
 	{/if}
 
-	<section id="finals" aria-labelledby="finals-h">
+	<section id="finals" aria-labelledby="finals-h" data-guide="final-files">
 		<h2 id="finals-h" tabindex="-1">Final files</h2>
 		{#if finals.length === 0}
 			<p data-testid="finals-empty">

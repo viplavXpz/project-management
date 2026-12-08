@@ -60,6 +60,17 @@ describe('cutout', () => {
 		expect(c.arrow.to.y).toBeLessThan(c.arrow.from.y);
 	});
 
+	it('phone_sheet_moves_to_the_top_when_it_would_cover_the_target', () => {
+		// A bar fixed to the bottom of the screen cannot scroll out of the sheet's way.
+		const c = cutout(box(40, 740, 140, 44), phone);
+		expect(c.note).toEqual({ x: 16, y: 16, w: 375 - 32, side: 'above' });
+		expect(c.arrow.from.y).toBe(16 + NOTE_H);
+		expect(c.arrow.to.y).toBe(c.hole.y);
+		expect(c.arrow.from.y).toBeLessThan(c.arrow.to.y);
+		// A target that fills the screen leaves the sheet at the bottom.
+		expect(cutout(box(0, 0, 375, 812), phone).note.side).toBe('below');
+	});
+
 	it('uses_the_measured_note_size', () => {
 		// The default height does not fit below; the measured (shorter) note does.
 		expect(cutout(box(600, 680, 120, 40), desktop).note.side).toBe('above');
