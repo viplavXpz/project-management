@@ -37,6 +37,9 @@ pub struct MediaBytes {
 /// A free-text send recorded by the fake: (to, body).
 pub type SentText = (String, String);
 
+/// A sales template send recorded by the fake: (to, template, language, params).
+pub type SentNamedTemplate = (String, String, String, Vec<TemplateParam>);
+
 #[async_trait]
 pub trait WhatsAppSender: Send + Sync {
     async fn send_template(
@@ -106,7 +109,7 @@ pub struct FakeWhatsApp {
     sent: Arc<Mutex<VecDeque<TemplateMessage>>>,
     count: Arc<AtomicUsize>,
     texts: Arc<Mutex<VecDeque<SentText>>>,
-    named: Arc<Mutex<VecDeque<(String, String, String, Vec<TemplateParam>)>>>,
+    named: Arc<Mutex<VecDeque<SentNamedTemplate>>>,
     /// Refusals queued for the next sales sends (free text and named templates), oldest first.
     refusals: Arc<Mutex<VecDeque<FakeRefusal>>>,
     media: Arc<Mutex<Vec<(String, MediaBytes)>>>,
@@ -173,7 +176,7 @@ impl FakeWhatsApp {
     }
 
     /// The sales template sends, oldest first: (to, template, language, params).
-    pub fn named_templates(&self) -> Vec<(String, String, String, Vec<TemplateParam>)> {
+    pub fn named_templates(&self) -> Vec<SentNamedTemplate> {
         self.named
             .lock()
             .unwrap_or_else(|e| e.into_inner())
