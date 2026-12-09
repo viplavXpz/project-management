@@ -186,9 +186,12 @@ pub async fn load_index(
     if emails.is_empty() && apollo.is_empty() && phones.is_empty() {
         return Ok(index);
     }
+    // `in (select unnest …)`, not `= any($2)`: a bound array is searched line by line for every
+    // row (only a literal one is hashed), 200 case-blind comparisons a person (15 s a batch at
+    // 100,000 people); the subquery is hashed once.
     let found: Vec<IndexRow> = sqlx::query_as(&format!(
         "{INDEX_SELECT} where p.studio_id = $1 and ( \
-           p.email = any($2::text[]::public.citext[]) \
+           p.email in (select unnest($2::text[])::public.citext) \
            or p.apollo_id = any($3::text[]) \
            or p.id in (select ph.person_id from app.sales_phones ph \
                        where ph.studio_id = $1 and ph.e164 = any($4::text[])))"
