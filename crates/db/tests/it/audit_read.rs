@@ -718,7 +718,10 @@ fn audit_target_types_are_mapped() {
     );
     for ty in &found {
         assert!(
-            MAPPED.contains(&ty.as_str()) || STUDIO_LEVEL.contains(&ty.as_str()),
+            MAPPED.contains(&ty.as_str())
+                || STUDIO_LEVEL.contains(&ty.as_str())
+                // Sales CRM audit events are studio-level (no project), whichever lane adds them.
+                || ty.starts_with("sales_"),
             "target type {ty:?} is in neither the project map (0030, audit_project_of) nor the \
              studio-level list: add it to one of them (and to this test)"
         );

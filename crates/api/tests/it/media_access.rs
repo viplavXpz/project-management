@@ -177,6 +177,7 @@ pub async fn world(pool: PgPool) -> MediaWorld {
         whatsapp: Arc::new(h.wa.clone()),
         google: h.google.clone(),
         storage: rec.clone(),
+        sales: std::sync::Arc::new(api::sales_deps::SalesDeps::fake()),
         assistant: api::state::AssistantDeps::not_configured(),
     };
     h.app = build_app(state);

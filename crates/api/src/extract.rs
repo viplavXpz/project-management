@@ -110,6 +110,8 @@ pub(crate) async fn principal_for_session(
                 scope: domain::principal::ProjectScope::All,
             });
             principal.memberships.clear();
+            // A role preview shows that studio role alone, without the Admin's sales grant.
+            principal.sales_role = None;
         }
     }
     Ok(SessionPrincipal::Ok(principal))

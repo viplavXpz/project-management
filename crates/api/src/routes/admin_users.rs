@@ -178,6 +178,10 @@ struct AdminUserView {
     email: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     phone: Option<String>,
+    /// Studio users only: their sales role (sales CRM), if any. A sales-only person has this and
+    /// no `role_id`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sales_role_name: Option<String>,
     /// A freelancer whose access end date has passed (studio-local date): they cannot sign
     /// in, be assigned work or be previewed.
     access_ended: bool,
@@ -263,6 +267,7 @@ impl From<&AdminUserRow> for AdminUserView {
             invitation_delivery_failed: false,
             email: u.email.clone(),
             phone: u.phone.clone(),
+            sales_role_name: u.sales_role_name.clone(),
         }
     }
 }

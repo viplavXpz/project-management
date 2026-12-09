@@ -1,0 +1,541 @@
+//! Sales CRM API tests, owned by lane B: Today (task B2).
+
+use axum::http::{Method, StatusCode};
+use db::sales::day::{next_in_today, record_attempt};
+use db::sales::testing::{self as fx, SalesWorld};
+use domain::ids::UserId;
+use domain::sales::ids::SalesPersonId;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+use super::retry::{ist, send, world};
+use crate::common::*;
+
+/// A person at a company of their own, owned by `owner`, with `status` and a main phone; then
+/// `set` (SQL assignments) applied to their row.
+pub async fn person_with(
+    h: &Harness,
+    w: &SalesWorld,
+    owner: Option<UserId>,
+    name: &str,
+    status: &str,
+    set: &str,
+) -> SalesPersonId {
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let co = fx::company(&mut c, w.studio, owner, &format!("{name} Co"))
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, co, name, status, Some("+919876501234"))
+        .await
+        .unwrap();
+    if !set.is_empty() {
+        sqlx::query(&format!("update app.sales_people set {set} where id = $1"))
+            .bind(p.as_uuid())
+            .execute(&mut *c)
+            .await
+            .unwrap();
+    }
+    p
+}
+
+pub fn names(body: &Value, key: &str) -> Vec<String> {
+    let s = body["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == key)
+        .unwrap_or_else(|| panic!("no section {key}: {body}"));
+    s["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+pub fn totals(body: &Value) -> Vec<i64> {
+    body["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["total"].as_i64().unwrap())
+        .collect()
+}
+
+pub fn item<'a>(body: &'a Value, name: &str) -> &'a Value {
+    body["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["items"].as_array().unwrap())
+        .find(|i| i["name"] == name)
+        .unwrap_or_else(|| panic!("{name} not listed: {body}"))
+}
+
+const TUE: (i32, u32, u32) = (2026, 12, 8);
+
+/// The fixture of `sections_hold_the_right_people_in_order`, at Tue 8 Dec 10:00 IST.
+async fn full_day(h: &Harness, w: &SalesWorld) {
+    h.clock.set(ist(TUE, 10, 0));
+    let a = Some(w.rep_a);
+    person_with(h, w, a, "Late Two", "CB", "follow_up_on = '2026-12-06'").await;
+    person_with(h, w, a, "Late Three", "CB", "follow_up_on = '2026-12-05'").await;
+    person_with(h, w, a, "Due Today", "FP", "follow_up_on = '2026-12-08'").await;
+    person_with(
+        h,
+        w,
+        a,
+        "Timed Late",
+        "CB",
+        "follow_up_on = '2026-12-08', follow_up_time = '15:30'",
+    )
+    .await;
+    person_with(
+        h,
+        w,
+        a,
+        "Timed Early",
+        "CB",
+        "follow_up_on = '2026-12-08', follow_up_time = '11:00'",
+    )
+    .await;
+    person_with(h, w, a, "Not Yet", "CB", "follow_up_on = '2026-12-10'").await;
+    let retry = |at: &str, tries: i32| format!("next_try_at = '{at}', tries = {tries}");
+    person_with(
+        h,
+        w,
+        a,
+        "Retry Today",
+        "NR",
+        &retry("2026-12-08 14:30+05:30", 2),
+    )
+    .await;
+    person_with(
+        h,
+        w,
+        a,
+        "Retry Yesterday",
+        "NR",
+        &retry("2026-12-07 10:30+05:30", 1),
+    )
+    .await;
+    person_with(
+        h,
+        w,
+        a,
+        "Retry Tonight",
+        "NR",
+        &retry("2026-12-08 23:00+05:30", 3),
+    )
+    .await;
+    person_with(
+        h,
+        w,
+        a,
+        "Retry Tomorrow",
+        "NR",
+        &retry("2026-12-09 10:30+05:30", 1),
+    )
+    .await;
+    let (hot, cold) = (w.list_hot.as_uuid(), w.list_cold.as_uuid());
+    person_with(
+        h,
+        w,
+        a,
+        "Fresh Cold",
+        "UNKNOWN",
+        &format!("list_id = '{cold}', lead_date = '2026-12-01', time_zone = 'America/New_York'"),
+    )
+    .await;
+    person_with(
+        h,
+        w,
+        a,
+        "Fresh Hot Late",
+        "UNKNOWN",
+        &format!("list_id = '{hot}', lead_date = '2026-12-03'"),
+    )
+    .await;
+    person_with(
+        h,
+        w,
+        a,
+        "Fresh Hot Early",
+        "FU",
+        &format!("list_id = '{hot}', lead_date = '2026-12-02'"),
+    )
+    .await;
+    person_with(h, w, a, "Fresh No List", "UNKNOWN", "").await;
+    person_with(h, w, a, "Closed One", "NI", "follow_up_on = '2026-12-05'").await;
+    person_with(h, w, a, "Closed Two", "CO", "").await;
+    person_with(
+        h,
+        w,
+        a,
+        "Parked One",
+        "NR",
+        "tries = 4, parked_at = '2026-12-01 10:00+05:30'",
+    )
+    .await;
+    person_with(
+        h,
+        w,
+        Some(w.rep_b),
+        "Other Rep",
+        "CB",
+        "follow_up_on = '2026-12-05'",
+    )
+    .await;
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn sections_hold_the_right_people_in_order(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    full_day(&h, &w).await;
+    let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(totals(&body), [3, 2, 3, 4]);
+    let keys: Vec<&str> = body["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["due", "timed", "retry", "fresh"]);
+    assert_eq!(body["sections"][0]["label"], json!("Follow-ups due"));
+    assert_eq!(names(&body, "due"), ["Late Three", "Late Two", "Due Today"]);
+    assert_eq!(names(&body, "timed"), ["Timed Early", "Timed Late"]);
+    assert_eq!(
+        names(&body, "retry"),
+        ["Retry Yesterday", "Retry Today", "Retry Tonight"]
+    );
+    // Inside working hours first: New York is at 11:30 pm.
+    assert_eq!(
+        names(&body, "fresh"),
+        [
+            "Fresh Hot Early",
+            "Fresh Hot Late",
+            "Fresh No List",
+            "Fresh Cold"
+        ]
+    );
+    assert_eq!(body["rep_id"], json!(w.rep_a));
+    assert_eq!(body["rep_name"], json!("Ravi Rep"));
+    assert_eq!(body["target"], json!(50));
+    assert_eq!(body["called_today"], json!(0));
+
+    let late = item(&body, "Late Three");
+    assert_eq!(late["reason"], json!("3 days late"));
+    assert_eq!(late["status"], json!("CB"));
+    assert_eq!(late["company_name"], json!("Late Three Co"));
+    assert_eq!(late["main_phone"], json!("+919876501234"));
+    assert_eq!(late["local_time"], json!("10:00 am"));
+    assert_eq!(late["inside_hours"], json!(true));
+    assert_eq!(item(&body, "Due Today")["reason"], json!("today"));
+    assert_eq!(item(&body, "Timed Late")["reason"], json!("3:30 pm"));
+    assert_eq!(
+        item(&body, "Retry Tonight")["reason"],
+        json!("attempt 4 of 4")
+    );
+    assert_eq!(item(&body, "Fresh Hot Early")["reason"], json!("new"));
+    let ny = item(&body, "Fresh Cold");
+    assert_eq!(
+        (&ny["local_time"], &ny["inside_hours"]),
+        (&json!("11:30 pm"), &json!(false))
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_closed_or_parked_person_is_never_listed(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    h.clock.set(ist(TUE, 10, 0));
+    let a = Some(w.rep_a);
+    person_with(
+        &h,
+        &w,
+        a,
+        "Closed Due",
+        "NI",
+        "follow_up_on = '2026-12-05', next_try_at = '2026-12-07 10:00+05:30'",
+    )
+    .await;
+    person_with(
+        &h,
+        &w,
+        a,
+        "Parked Due",
+        "CB",
+        "follow_up_on = '2026-12-05', parked_at = '2026-12-07 10:00+05:30'",
+    )
+    .await;
+    person_with(
+        &h,
+        &w,
+        a,
+        "Meeting",
+        "MS",
+        "meeting_at = '2026-12-09 10:00+05:30'",
+    )
+    .await;
+    let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(totals(&body), [0, 0, 0, 0], "{body}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn called_today_counts_a_person_once(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    h.clock.set(ist(TUE, 16, 0));
+    let a = Some(w.rep_a);
+    let p1 = person_with(&h, &w, a, "One", "NR", "").await;
+    let p2 = person_with(&h, &w, a, "Two", "NR", "").await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    fx::call(&mut c, p1, w.rep_a, "no_answer", ist(TUE, 10, 0))
+        .await
+        .unwrap();
+    fx::call(&mut c, p1, w.rep_a, "answered", ist(TUE, 12, 0))
+        .await
+        .unwrap();
+    fx::call(&mut c, p2, w.rep_a, "busy", ist(TUE, 0, 30))
+        .await
+        .unwrap();
+    fx::call(&mut c, p2, w.rep_a, "busy", ist((2026, 12, 7), 23, 30))
+        .await
+        .unwrap();
+    drop(c);
+    let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(body["called_today"], json!(2));
+    let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
+    assert_eq!(body["called_today"], json!(0));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_lead_can_read_a_reps_today_and_a_rep_cannot_read_anothers(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    h.clock.set(ist(TUE, 10, 0));
+    person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Late",
+        "CB",
+        "follow_up_on = '2026-12-05'",
+    )
+    .await;
+    let uri = format!("/api/sales/today?rep_id={}", w.rep_a);
+    let (status, body) = send(&h, Method::GET, &uri, w.lead, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["rep_name"], json!("Ravi Rep"));
+    assert_eq!(names(&body, "due"), ["Late"]);
+    let (status, body) = send(&h, Method::GET, &uri, w.rep_a, None).await;
+    assert_eq!(
+        (status, names(&body, "due")),
+        (StatusCode::OK, vec!["Late".to_string()])
+    );
+    let (status, _) = send(&h, Method::GET, &uri, w.rep_b, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(&h, Method::GET, "/api/sales/today", w.artist, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(
+        &h,
+        Method::GET,
+        &format!("/api/sales/today?rep_id={}", w.artist),
+        w.lead,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "an artist has no day");
+    // The lead's own day is theirs, empty here.
+    let (status, body) = send(&h, Method::GET, "/api/sales/today", w.lead, None).await;
+    assert_eq!((status, totals(&body)), (StatusCode::OK, vec![0, 0, 0, 0]));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn next_in_today_walks_due_then_timed_then_retry_then_fresh(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    let now = ist(TUE, 10, 0);
+    let a = Some(w.rep_a);
+    let d = person_with(&h, &w, a, "Due", "CB", "follow_up_on = '2026-12-07'").await;
+    let t = person_with(
+        &h,
+        &w,
+        a,
+        "Timed",
+        "CB",
+        "follow_up_on = '2026-12-08', follow_up_time = '17:00'",
+    )
+    .await;
+    let r = person_with(
+        &h,
+        &w,
+        a,
+        "Retry",
+        "NR",
+        "next_try_at = '2026-12-08 09:00+05:30', tries = 1",
+    )
+    .await;
+    let f = person_with(&h, &w, a, "Fresh", "UNKNOWN", "").await;
+    let (studio, rep) = (w.studio, w.rep_a);
+    let next = async |after: SalesPersonId| {
+        db::tx::with_user(&h.db.app, rep, async |c| {
+            next_in_today(c, studio, rep, after, now).await
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(next(d).await, Some(t));
+    assert_eq!(next(t).await, Some(r));
+    assert_eq!(next(r).await, Some(f));
+    assert_eq!(next(f).await, Some(d), "back to the top");
+
+    // Timed is wrapped up (not answered): skipped from now on.
+    db::tx::with_user(&h.db.app, rep, async |c| {
+        record_attempt(c, studio, t, false, now).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(next(d).await, Some(r));
+    // Retry is called (a call record today): skipped too.
+    let mut c = h.db.admin.acquire().await.unwrap();
+    fx::call(&mut c, r, rep, "busy", ist(TUE, 9, 50))
+        .await
+        .unwrap();
+    drop(c);
+    assert_eq!(next(d).await, Some(f));
+    // Someone no longer on the list: the first not yet called.
+    let gone = person_with(&h, &w, a, "Gone", "NI", "").await;
+    assert_eq!(next(gone).await, Some(d));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_section_is_capped_at_100_with_the_true_total(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    sqlx::query(
+        "insert into app.sales_people (studio_id, owner_id, name, status, lane, country, time_zone) \
+         select $1, $2, 'Fresh ' || lpad(g::text, 3, '0'), 'UNKNOWN', 'working', 'IN', 'Asia/Kolkata' \
+         from generate_series(1, 105) g",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(w.rep_a.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(totals(&body), [0, 0, 0, 105]);
+    assert_eq!(names(&body, "fresh").len(), 100);
+    assert_eq!(names(&body, "fresh")[0], "Fresh 001");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn today_answers_under_300_ms_with_5000_owned_people(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    h.clock.set(ist(TUE, 10, 0));
+    // 5,000 people of rep A across every section, 20,000 of others, and a main phone each.
+    sqlx::query(
+        "insert into app.sales_people (studio_id, owner_id, name, status, lane, country, time_zone, \
+           follow_up_on, follow_up_time, next_try_at, tries) \
+         select $1, case when g <= 5000 then $2 else $3 end, 'Person ' || g, \
+           case g % 5 when 0 then 'CB' when 1 then 'NR' when 2 then 'UNKNOWN' when 3 then 'NI' else 'FP' end, \
+           case g % 5 when 3 then 'closed' else 'working' end, 'IN', 'Asia/Kolkata', \
+           case g % 5 when 0 then date '2026-12-08' - (g % 30) when 4 then date '2026-12-08' + (g % 30) end, \
+           case when g % 10 = 0 then time '15:00' end, \
+           case g % 5 when 1 then timestamptz '2026-12-08 10:00+05:30' + make_interval(hours => g % 72) end, \
+           case g % 5 when 1 then 1 else 0 end \
+         from generate_series(1, 25000) g",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(w.rep_a.as_uuid())
+    .bind(w.rep_b.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.sales_phones (studio_id, person_id, e164, is_main) \
+         select studio_id, id, '+9198' || lpad((row_number() over ())::text, 8, '0'), true \
+         from app.sales_people",
+    )
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    sqlx::query("analyze app.sales_people")
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    sqlx::query("analyze app.sales_phones")
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+
+    let s = h.session_for(w.rep_a).await;
+    let _ = h
+        .call(Method::GET, "/api/sales/today", Some(&s), None)
+        .await;
+    let start = std::time::Instant::now();
+    let res = h
+        .call(Method::GET, "/api/sales/today", Some(&s), None)
+        .await;
+    let took = start.elapsed();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = body_json(res).await;
+    assert!(
+        totals(&body).iter().sum::<i64>() > 2000,
+        "{:?}",
+        totals(&body)
+    );
+    assert!(
+        took < std::time::Duration::from_millis(300),
+        "Today took {took:?}"
+    );
+
+    let (studio, rep) = (w.studio, w.rep_a);
+    let plan: Vec<String> = db::tx::with_user(&h.db.app, rep, async |c| {
+        sqlx::query_scalar(&format!("explain {}", db::sales::day::today::TODAY_SQL))
+            .bind(studio.as_uuid())
+            .bind(rep.as_uuid())
+            .bind(chrono::NaiveDate::from_ymd_opt(2026, 12, 8).unwrap())
+            .bind(ist((2026, 12, 9), 0, 0))
+            .bind(100_i64)
+            .fetch_all(c)
+            .await
+    })
+    .await
+    .unwrap();
+    let plan = plan.join("\n");
+    assert!(!plan.contains("Seq Scan on sales_people"), "{plan}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn today_names_the_reps_own_time_zone(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    super::topup::set_day(
+        &h,
+        &w,
+        w.rep_a,
+        json!({ "target": 50, "time_zone": "Europe/London" }),
+    )
+    .await;
+    let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["time_zone"], "Europe/London");
+    // No zone of their own: the studio's.
+    let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
+    assert_eq!(body["time_zone"], "Asia/Kolkata");
+    // The lead looking at rep A's day sees rep A's zone.
+    let (_, body) = send(
+        &h,
+        Method::GET,
+        &format!("/api/sales/today?rep_id={}", w.rep_a),
+        w.lead,
+        None,
+    )
+    .await;
+    assert_eq!(body["time_zone"], "Europe/London");
+}

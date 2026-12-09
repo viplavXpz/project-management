@@ -1,0 +1,134 @@
+//! The rep's day (lane B): the two seams other lanes call (contract C4), the retry rule and the
+//! parked list, Today, sharing out fresh leads, and cover for leave.
+
+pub mod cover;
+pub mod retry;
+pub mod team;
+pub mod today;
+pub mod topup;
+
+use chrono::{DateTime, Utc};
+use domain::ids::{StudioId, UserId};
+use domain::sales::day::retry::{Retry, next_try};
+use domain::sales::day::{local_day, zone_or_default};
+use domain::sales::ids::SalesPersonId;
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::sales::people;
+
+/// The person's retry state after an attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttemptOutcome {
+    pub tries: i32,
+    pub next_try_at: Option<DateTime<Utc>>,
+    pub parked: bool,
+}
+
+/// (tries, owner, zone, country, parked at)
+type AttemptRow = (
+    i32,
+    Option<Uuid>,
+    Option<String>,
+    Option<String>,
+    Option<DateTime<Utc>>,
+);
+
+/// Called by the wrap-up after every call (design §9.1). Connected: tries back to 0, no retry
+/// date, out of Parked. Not connected: one more try, and the next try by the studio's retry
+/// rule (the person's zone and working hours, the owner's working days and the studio's
+/// holidays); the last try parks the lead. A miss on someone already parked counts, and they
+/// stay parked. `RowNotFound` when the person is not visible.
+pub async fn record_attempt(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    person: SalesPersonId,
+    connected: bool,
+    now: DateTime<Utc>,
+) -> Result<AttemptOutcome, sqlx::Error> {
+    let row: Option<AttemptRow> = sqlx::query_as(
+        "select tries, owner_id, time_zone, country::text, parked_at from app.sales_people          where id = $1 for update",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let (tries, owner, zone, country, parked_at) = row.ok_or(sqlx::Error::RowNotFound)?;
+    let owner = owner.map(UserId);
+    let outcome = if connected {
+        AttemptOutcome {
+            tries: 0,
+            next_try_at: None,
+            parked: false,
+        }
+    } else {
+        let tries_after = tries.saturating_add(1);
+        if parked_at.is_some() {
+            AttemptOutcome {
+                tries: tries_after,
+                next_try_at: None,
+                parked: true,
+            }
+        } else {
+            let (rule, hours) = retry::rule_and_hours(conn, studio).await?;
+            let zone = zone_or_default(zone.as_deref(), country.as_deref());
+            let (days, _) = retry::working_days(conn, owner, local_day(now, zone)).await?;
+            let after = u8::try_from(tries_after).unwrap_or(u8::MAX);
+            match next_try(&rule, after, now, zone, &hours, |d| days.is_working(d)) {
+                Retry::At(at) => AttemptOutcome {
+                    tries: tries_after,
+                    next_try_at: Some(at),
+                    parked: false,
+                },
+                Retry::Park => AttemptOutcome {
+                    tries: tries_after,
+                    next_try_at: None,
+                    parked: true,
+                },
+            }
+        }
+    };
+    sqlx::query(
+        "update app.sales_people set tries = $2, next_try_at = $3, last_try_at = $4,            parked_at = case when $5 then coalesce(parked_at, $4) end, updated_at = $4          where id = $1",
+    )
+    .bind(person.as_uuid())
+    .bind(outcome.tries)
+    .bind(outcome.next_try_at)
+    .bind(now)
+    .bind(outcome.parked)
+    .execute(&mut *conn)
+    .await?;
+    people::hint_person(conn, studio, owner, person).await?;
+    Ok(outcome)
+}
+
+/// The person after `after` in the rep's Today order (sections in order, inside working hours
+/// first), skipping people already called or wrapped up today. When `after` is no longer on
+/// the list (the wrap-up just took them off), the first person not yet called.
+pub async fn next_in_today(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    after: SalesPersonId,
+    now: DateTime<Utc>,
+) -> Result<Option<SalesPersonId>, sqlx::Error> {
+    let data = today::build(conn, studio, rep, now, today::SECTION_CAP).await?;
+    let called = today::called_people(conn, studio, rep, data.day_start).await?;
+    let done: std::collections::HashSet<Uuid> = data
+        .sections
+        .iter()
+        .flat_map(|s| s.rows.iter())
+        .filter(|r| r.last_try_at.is_some_and(|t| t >= data.day_start))
+        .map(|r| r.person_id)
+        .chain(called)
+        .collect();
+    let walk = data.walk(now);
+    let open = |id: &&Uuid| **id != after.as_uuid() && !done.contains(*id);
+    let next = match walk.iter().position(|id| *id == after.as_uuid()) {
+        Some(i) => walk[i + 1..]
+            .iter()
+            .find(open)
+            .or_else(|| walk[..i].iter().find(open)),
+        None => walk.iter().find(open),
+    };
+    Ok(next.copied().map(SalesPersonId))
+}

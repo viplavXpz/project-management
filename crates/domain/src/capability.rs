@@ -104,8 +104,24 @@ catalogue! {
     AlertsReceive, "alerts.receive", "Notifications", "Receive system alerts", StudioOnly, false, true;
     // Plan 8: H3 decision-history export (D3). Lead and Admin by default; custom roles may get it.
     HistoryExport, "history.export", "Client decisions", "Export a project's decision history", StudioOnly, false, false;
+    // Sales CRM (contract C1). Held through a sales grant or the studio role; Admin holds all.
+    SalesUse, "sales.use", "Sales", "Use the sales area", StudioOnly, false, true;
+    SalesSeeAll, "sales.see_all", "Sales", "See every sales record", StudioOnly, false, true;
+    SalesAssign, "sales.assign", "Sales", "Assign and move leads", StudioOnly, true, true;
+    SalesImport, "sales.import", "Sales", "Run lead imports", StudioOnly, true, true;
+    SalesSettings, "sales.settings", "Sales", "Edit sales settings", StudioOnly, true, true;
+    SalesNumbers, "sales.numbers", "Sales", "See team numbers", StudioOnly, false, true;
+    SalesRecordingsAll, "sales.recordings_all", "Sales", "Listen to any call recording", StudioOnly, false, true;
+    SalesCallingAdmin, "sales.calling_admin", "Sales", "Manage calling users", StudioOnly, true, true;
     // AI helper (design 5.5): Lead and Artist by default, Admin by being Admin; never a freelancer.
     AssistantUse, "assistant.use", "Assistant", "Use the AI helper", StudioOnly, false, true;
+}
+
+impl Cap {
+    /// A sales capability (key `sales.*`): decided by [`crate::can::can`] from either grant.
+    pub fn is_sales(self) -> bool {
+        self.key().starts_with("sales.")
+    }
 }
 
 /// A set of capabilities granted by a role.

@@ -1,4 +1,4 @@
-//! Invitations (studio users and client project members).
+//! Invitations (studio users, sales-only people and client project members).
 //!
 //! Inviting creates the invitee's `users` row (status `invited`) with their role rows
 //! (`studio_memberships`, or `client_users` + an `invited` `project_members` row) and an
@@ -38,18 +38,20 @@ pub struct Actor {
 pub struct RoleInfo {
     pub side: Side,
     pub scope: Option<ProjectScope>,
+    /// A sales-area role (sales CRM): held through a sales grant, never a studio membership.
+    pub sales: bool,
 }
 
 pub async fn role_info(
     conn: &mut PgConnection,
     role: RoleId,
 ) -> Result<Option<RoleInfo>, sqlx::Error> {
-    let row: Option<(String, Option<String>)> =
-        sqlx::query_as("select side, project_scope from app.roles where id = $1")
+    let row: Option<(String, Option<String>, bool)> =
+        sqlx::query_as("select side, project_scope, area = 'sales' from app.roles where id = $1")
             .bind(role.as_uuid())
             .fetch_optional(conn)
             .await?;
-    Ok(row.and_then(|(side, scope)| {
+    Ok(row.and_then(|(side, scope, sales)| {
         let scope = match scope.as_deref() {
             None => None,
             Some("all") => Some(ProjectScope::All),
@@ -59,6 +61,7 @@ pub async fn role_info(
         Some(RoleInfo {
             side: parse_side(&side)?,
             scope,
+            sales,
         })
     }))
 }
@@ -311,21 +314,12 @@ pub async fn create_studio(
     let user = match resolved {
         None => return Ok(StudioOutcome::AlreadyExists),
         Some(Resolved::Existing(id, side, status)) => {
-            let reusable = side == "studio"
-                && status == "invited"
-                && sqlx::query_scalar::<_, bool>(
-                    "select exists (select 1 from app.studio_memberships where user_id = $1)",
-                )
-                .bind(id)
-                .fetch_one(&mut *conn)
-                .await?;
-            if !reusable {
-                return Ok(StudioOutcome::AlreadyExists);
-            }
-            if let Some((pending, expires_at)) = pending_for(conn, id, None).await? {
-                if expires_at > now {
-                    return Ok(StudioOutcome::AlreadyInvited);
-                }
+            let expired = match reuse_invitee(conn, id, &side, &status, Kind::Studio, now).await? {
+                Reuse::AlreadyExists => return Ok(StudioOutcome::AlreadyExists),
+                Reuse::AlreadyInvited => return Ok(StudioOutcome::AlreadyInvited),
+                Reuse::Yes { expired } => expired,
+            };
+            if let Some(pending) = expired {
                 supersede(conn, pending, now).await?;
             }
             sqlx::query("update app.users set display_name = $2 where id = $1")
@@ -399,6 +393,251 @@ pub async fn create_studio(
         Some(issued) => Ok(StudioOutcome::Created(issued)),
         None => Err(sqlx::Error::RowNotFound),
     }
+}
+
+/// Which grant a staff invitation gives: a studio membership, or a sales grant alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Studio,
+    Sales,
+}
+
+/// What an existing user is to a new staff invitation.
+enum Reuse {
+    /// Re-invite on the same `users` row; `expired` is a pending invitation that ran out (to be
+    /// superseded).
+    Yes { expired: Option<Uuid> },
+    /// The person has a live staff invitation (of either kind).
+    AlreadyInvited,
+    /// The person has an account (or an invitation of the other kind that ran out or was
+    /// withdrawn: the other grant cannot be switched by inviting again).
+    AlreadyExists,
+}
+
+/// Whether an existing user may be invited again with a grant of `kind`. Writes nothing.
+async fn reuse_invitee(
+    conn: &mut PgConnection,
+    id: Uuid,
+    side: &str,
+    status: &str,
+    kind: Kind,
+    now: DateTime<Utc>,
+) -> Result<Reuse, sqlx::Error> {
+    if side != "studio" || status != "invited" {
+        return Ok(Reuse::AlreadyExists);
+    }
+    let has_membership: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.studio_memberships where user_id = $1)",
+    )
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let pending = pending_for(conn, id, None).await?;
+    if pending.is_some_and(|(_, expires_at)| expires_at > now) {
+        return Ok(Reuse::AlreadyInvited);
+    }
+    // A sales-only invitee has no studio membership (their sales grant is the other row).
+    let same_kind = match kind {
+        Kind::Studio => has_membership,
+        Kind::Sales => !has_membership,
+    };
+    if !same_kind {
+        return Ok(Reuse::AlreadyExists);
+    }
+    Ok(Reuse::Yes {
+        expired: pending.map(|(p, _)| p),
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sales-only invitations (sales CRM): a person who will only use sales
+// ---------------------------------------------------------------------------------------------
+
+pub struct SalesInvite<'a> {
+    pub display_name: &'a str,
+    /// A Workspace email (staff sign in with Google; the caller checks the domain).
+    pub identifier: &'a Identifier,
+    /// A sales-area role (the caller checks the area and [`may_give_sales_role`]).
+    pub role_id: RoleId,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SalesOutcome {
+    Created(Issued),
+    /// The identifier belongs to someone with an account (or a studio invitee).
+    AlreadyExists,
+    /// A live staff invitation exists for the identifier.
+    AlreadyInvited,
+    /// Inviting again would change a sales grant the actor may not give or take. Nothing written.
+    RoleExceedsActor,
+}
+
+/// Whether the connection's user may give or take the sales role `role`: `users.manage` and
+/// every capability of the role, held through the studio role or their own sales grant
+/// (`app.sales_may_grant`, the rule the `sales_grants` policies enforce).
+pub async fn may_give_sales_role(
+    conn: &mut PgConnection,
+    role: RoleId,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select app.sales_may_grant($1)")
+        .bind(role.as_uuid())
+        .fetch_one(conn)
+        .await
+}
+
+/// A sales role the connection's user may give.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SalesRoleChoice {
+    pub id: RoleId,
+    pub name: String,
+    pub builtin_key: Option<String>,
+}
+
+/// The studio's sales roles the connection's user may give: Sales rep, Sales lead, then any
+/// custom sales roles by name.
+pub async fn sales_roles_to_give(
+    conn: &mut PgConnection,
+) -> Result<Vec<SalesRoleChoice>, sqlx::Error> {
+    let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
+        "select r.id, r.name, r.builtin_key from app.roles r \
+         where r.studio_id = app.current_studio_id() and r.area = 'sales' \
+           and app.sales_may_grant(r.id) \
+         order by array_position(array['sales_rep', 'sales_lead'], r.builtin_key) nulls last, \
+                  r.name, r.id",
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, builtin_key)| SalesRoleChoice {
+            id: RoleId(id),
+            name,
+            builtin_key,
+        })
+        .collect())
+}
+
+/// Invite a person who will only use sales: a studio-side `users` row (status `invited`) with a
+/// sales grant and no studio membership. Accepting it (Google sign-in) activates the user, who
+/// then loads with `studio_role: None`. An invitee whose earlier sales invitation was revoked or
+/// has expired is re-invited on the same row (the old invitation is superseded, the grant takes
+/// the new role).
+pub async fn create_sales(
+    conn: &mut PgConnection,
+    actor: Actor,
+    inv: &SalesInvite<'_>,
+    now: DateTime<Utc>,
+) -> Result<SalesOutcome, sqlx::Error> {
+    let identifier = identifier_text(inv.identifier);
+    let resolved = resolve_user(conn, "studio", inv.display_name, inv.identifier).await?;
+    let user = match resolved {
+        None => return Ok(SalesOutcome::AlreadyExists),
+        Some(Resolved::Existing(id, side, status)) => {
+            let expired = match reuse_invitee(conn, id, &side, &status, Kind::Sales, now).await? {
+                Reuse::AlreadyExists => return Ok(SalesOutcome::AlreadyExists),
+                Reuse::AlreadyInvited => return Ok(SalesOutcome::AlreadyInvited),
+                Reuse::Yes { expired } => expired,
+            };
+            // First, so that a refusal writes nothing: the policy hides a grant the actor may
+            // not take, and then no row changes.
+            if !put_sales_grant(conn, id, inv.role_id, now).await? {
+                return Ok(SalesOutcome::RoleExceedsActor);
+            }
+            if let Some(pending) = expired {
+                supersede(conn, pending, now).await?;
+            }
+            sqlx::query("update app.users set display_name = $2 where id = $1")
+                .bind(id)
+                .bind(inv.display_name)
+                .execute(&mut *conn)
+                .await?;
+            id
+        }
+        Some(Resolved::New(id)) => {
+            sqlx::query(
+                "insert into app.sales_grants (user_id, studio_id, role_id, created_at) \
+                 values ($1, app.current_studio_id(), $2, $3)",
+            )
+            .bind(id)
+            .bind(inv.role_id.as_uuid())
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+            id
+        }
+    };
+
+    let expires_at = now + ttl();
+    let Some(id) = insert_invitation(
+        conn,
+        &NewInvitation {
+            side: "studio",
+            identifier,
+            user,
+            role: inv.role_id,
+            project: None,
+            invited_by: actor.user,
+        },
+        expires_at,
+    )
+    .await?
+    else {
+        return Ok(SalesOutcome::AlreadyInvited);
+    };
+    record(
+        conn,
+        AuditEntry {
+            actor: Some(actor.user),
+            preview_of: actor.preview_of,
+            action: "invitation.created",
+            target_type: "invitation",
+            target_id: Some(id),
+            data: json!({
+                "side": "studio",
+                "area": "sales",
+                "role_id": inv.role_id,
+            }),
+            at: now,
+        },
+    )
+    .await?;
+    match issued(conn, id, expires_at).await? {
+        Some(issued) => Ok(SalesOutcome::Created(issued)),
+        None => Err(sqlx::Error::RowNotFound),
+    }
+}
+
+/// Set an invitee's sales grant to `role` (insert, or change the one they have). `false` when
+/// their grant is one the actor may not change (nothing written).
+async fn put_sales_grant(
+    conn: &mut PgConnection,
+    user: Uuid,
+    role: RoleId,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let exists: bool =
+        sqlx::query_scalar("select exists (select 1 from app.sales_grants where user_id = $1)")
+            .bind(user)
+            .fetch_one(&mut *conn)
+            .await?;
+    if exists {
+        let changed = sqlx::query("update app.sales_grants set role_id = $2 where user_id = $1")
+            .bind(user)
+            .bind(role.as_uuid())
+            .execute(&mut *conn)
+            .await?;
+        return Ok(changed.rows_affected() == 1);
+    }
+    sqlx::query(
+        "insert into app.sales_grants (user_id, studio_id, role_id, created_at) \
+         values ($1, app.current_studio_id(), $2, $3)",
+    )
+    .bind(user)
+    .bind(role.as_uuid())
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    Ok(true)
 }
 
 // ---------------------------------------------------------------------------------------------

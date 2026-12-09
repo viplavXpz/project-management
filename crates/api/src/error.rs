@@ -80,6 +80,12 @@ impl From<sqlx::Error> for ApiError {
             ApiError::Conflict("already_recorded")
         } else if e
             .as_database_error()
+            .is_some_and(|d| d.message() == "sales_not_found")
+        {
+            // Sales CRM: a record the caller may not use (0052's company-owner guard).
+            ApiError::NotFound
+        } else if e
+            .as_database_error()
             .is_some_and(|d| d.message() == "project_archived")
         {
             // The database refuses every planning write on an archived project (FUZZ-1).

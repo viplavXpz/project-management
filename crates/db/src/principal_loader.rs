@@ -68,8 +68,19 @@ async fn load_studio(
     .bind(studio_id.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
+    // The sales grant (contract C1): a second grant beside the studio role. A user with a
+    // sales grant and no studio membership loads with `studio_role: None`.
+    let sales_role = load_sales_grant(conn, user_id, studio_id).await?;
     let Some((role_id, is_freelancer, access_ends_on, scope)) = membership else {
-        return Ok(None);
+        return Ok(sales_role.map(|grant| Principal {
+            user_id,
+            studio_id,
+            side: Side::Studio,
+            studio_role: None,
+            memberships: HashMap::new(),
+            preview_of: None,
+            sales_role: Some(grant),
+        }));
     };
     if is_freelancer {
         match access_ends_on {
@@ -109,6 +120,31 @@ async fn load_studio(
         studio_role: Some(role),
         memberships,
         preview_of: None,
+        sales_role,
+    }))
+}
+
+/// The user's sales grant (role, its capabilities), if any. Sales roles reach no project; the
+/// scope is recorded as `All` (the role row's own scope).
+async fn load_sales_grant(
+    conn: &mut PgConnection,
+    user_id: UserId,
+    studio_id: StudioId,
+) -> Result<Option<RoleGrant>, sqlx::Error> {
+    let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+        "select g.role_id, rc.cap_key          from app.sales_grants g          join app.roles r on r.id = g.role_id and r.studio_id = g.studio_id and r.area = 'sales'          left join app.role_capabilities rc on rc.role_id = g.role_id          where g.user_id = $1 and g.studio_id = $2",
+    )
+    .bind(user_id.as_uuid())
+    .bind(studio_id.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    let Some((role_id, _)) = rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(RoleGrant {
+        role_id: RoleId(*role_id),
+        caps: caps_from_keys(rows.iter().filter_map(|(_, k)| k.as_deref())),
+        scope: ProjectScope::All,
     }))
 }
 
@@ -149,5 +185,6 @@ async fn load_client(
         studio_role: None,
         memberships,
         preview_of: None,
+        sales_role: None,
     }))
 }

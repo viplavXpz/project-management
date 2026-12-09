@@ -273,6 +273,11 @@
 	const studio = $derived(data.users.filter((u) => u.side === 'studio'));
 	const clients = $derived(data.users.filter((u) => u.side !== 'studio'));
 
+	/** A sales-only person: a sales role and no studio role (it is changed on the Sales team page). */
+	function salesOnly(u: User): boolean {
+		return u.side === 'studio' && !u.role_id && !!u.sales_role_name;
+	}
+
 	function accessEnd(u: User): boolean {
 		return u.is_freelancer && !!u.access_ends_on && u.status !== 'deactivated' && manageable(u);
 	}
@@ -320,7 +325,9 @@
 				{/if}
 			{/snippet}
 			{#snippet status()}
-				{#if manageable(u) && u.side === 'studio' && data.roles.length > 0 && u.status !== 'deactivated'}
+				{#if salesOnly(u)}
+					<span title="Sales only: their sales role is changed on the Sales team page">{u.sales_role_name}</span>
+				{:else if manageable(u) && u.side === 'studio' && data.roles.length > 0 && u.status !== 'deactivated'}
 					{#key redraw[u.id] ?? 0}
 						<Select
 							label={`Role for ${u.display_name}`}
@@ -348,7 +355,7 @@
 {/if}
 
 {#if data.canInvite}
-	<InviteDialog bind:open={inviting} roles={data.roles} />
+	<InviteDialog bind:open={inviting} roles={data.roles} salesRoles={data.salesRoles} />
 {/if}
 
 <style>

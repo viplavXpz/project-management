@@ -49,13 +49,13 @@ fn limited(limit: &str) -> (StatusCode, Value) {
     )
 }
 
-/// Every path of the contract with a segment starting with `record`, as a concrete URI.
+/// Every path of the contract with a `record` or `record-…` segment, as a concrete URI.
 fn record_paths() -> Vec<(String, String)> {
     let doc = api::openapi::build();
     doc.paths
         .paths
         .iter()
-        .filter(|(p, _)| p.split('/').any(|s| s.starts_with("record")))
+        .filter(|(p, _)| p.split('/').any(api::abuse::is_record_segment))
         .map(|(p, item)| {
             assert!(
                 item.post.is_some(),

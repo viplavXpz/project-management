@@ -19,6 +19,8 @@ pub mod principal;
 pub mod progress;
 pub mod qc;
 pub mod review;
+// Sales CRM (contract C3).
+pub mod sales;
 pub mod schedule;
 pub mod spread;
 pub mod studio_home;

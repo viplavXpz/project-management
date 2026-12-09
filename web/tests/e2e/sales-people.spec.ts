@@ -1,0 +1,253 @@
+/**
+ * Sales CRM lane A: People, Companies and the person page. Written by lane A; run in Wave 2.
+ * A rep searches and opens a person; edits the job title in place; adds a note; sets a call back
+ * with "Tomorrow"; opens the phone menu with the keyboard and copies the number; the phone width
+ * stacks the header with no sideways scroll; no accessibility violations.
+ */
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { pickDate, pickOption } from './controls';
+import { localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
+import { API, WEB } from './stack';
+
+test.use({ baseURL: WEB });
+
+let f: SalesFixture;
+
+test.beforeEach(async ({ context, request }) => {
+	await localOnly(context);
+	const res = await request.post(`${API}/api/test/seed`);
+	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
+	f = await salesFixture(request);
+});
+
+async function hydrated(page: Page) {
+	await page.locator('html[data-hydrated]').waitFor();
+}
+
+/** A person of rep A, from the fixture. */
+function mine() {
+	return f.people.find((p) => p.owner_id === f.rep_a.id)!;
+}
+
+test('a rep searches for a person and opens them', async ({ page }) => {
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/people');
+	await hydrated(page);
+	await expect(page.getByTestId('person-row')).toHaveCount(8);
+	await page.getByTestId('people-search').fill('anita');
+	await expect(page.getByTestId('person-row')).toHaveCount(1);
+	await page.getByRole('link', { name: 'Anita Rao' }).first().click();
+	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+$/);
+	await expect(page.getByRole('heading', { name: 'Anita Rao', level: 1 })).toBeVisible();
+});
+
+test('a rep does not find another rep\'s people', async ({ page }) => {
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/people?q=Kavi');
+	await hydrated(page);
+	await expect(page.getByTestId('person-row')).toHaveCount(0);
+	const theirs = f.people.find((p) => p.owner_id === f.rep_b.id)!;
+	await page.goto(`/sales/people/${theirs.id}`);
+	await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
+});
+
+test('a rep edits the job title in place and adds a note', async ({ page }) => {
+	const p = mine();
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await page.getByTestId('edit-job-title').click();
+	await page.getByLabel('Job title').fill('Head of Marketing');
+	await page.getByLabel('Job title').press('Enter');
+	await expect(page.getByText('Head of Marketing').first()).toBeVisible();
+	await page.getByTestId('note-text').fill('Liked the mixer film.');
+	await page.getByTestId('note-add').click();
+	await expect(page.getByTestId('timeline').getByText('Liked the mixer film.')).toBeVisible();
+});
+
+test('a rep sets a call back for tomorrow', async ({ page }) => {
+	const p = mine();
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await page.getByTestId('status-CB').click();
+	await page.getByTestId('chip-Tomorrow').click();
+	await page.getByTestId('status-save').click();
+	await expect(page.getByTestId('timeline').getByText('UNKNOWN → CB')).toBeVisible();
+	await expect(page.getByTestId('person-header')).toBeVisible();
+	// Without a date nothing is saved: the person stays at CB.
+	await page.getByTestId('status-NI').click();
+	await expect(page.getByTestId('timeline').getByText('CB → NI')).toBeVisible();
+});
+
+test.describe('a rep in London', () => {
+	test.use({ timezoneId: 'Europe/London' });
+
+	test('a meeting typed at 15:00 is 15:00 on the rep’s clock, not India’s', async ({ page }) => {
+		const p = mine();
+		// The lead puts rep A's day in London.
+		await signInAs(page, f.lead.email);
+		const reps = (await (await page.request.get('/api/sales/reps')).json()) as { reps: { user_id: string; day: Record<string, unknown>; takes: unknown; away: unknown }[] };
+		const a = reps.reps.find((r) => r.user_id === f.rep_a.id)!;
+		const put = await page.request.put(`/api/sales/reps/${f.rep_a.id}/day`, {
+			data: { day: { ...a.day, time_zone: 'Europe/London' }, takes: a.takes, away: a.away }
+		});
+		expect(put.ok(), await put.text()).toBeTruthy();
+
+		await signInAs(page, f.rep_a.email);
+		await page.goto(`/sales/people/${p.id}`);
+		await hydrated(page);
+		await page.getByTestId('status-MS').click();
+		await pickDate(page.getByRole('button', { name: /^Meeting day/ }).first(), '2027-06-10');
+		await page.getByTestId('status-detail').getByTestId('meeting-time').fill('15:00');
+		await page.getByTestId('status-save').click();
+		await expect(page.getByTestId('timeline').getByText('UNKNOWN → MS')).toBeVisible();
+		const person = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { meeting_at: string };
+		expect(Date.parse(person.meeting_at)).toBe(Date.parse('2027-06-10T14:00:00Z'));
+	});
+});
+
+test('a rep adds a number, makes it main, removes the old one and corrects the time zone', async ({ page }) => {
+	const p = mine();
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	const numbers = page.getByRole('group', { name: 'Numbers' });
+	const before = await numbers.getByTestId('phone-menu').count();
+	await page.getByTestId('add-number').click();
+	await page.getByTestId('add-number-raw').fill('+91 98765 00999');
+	await page.getByTestId('add-number-save').click();
+	await expect(page.getByText('Number added')).toBeVisible();
+	const added = numbers.getByTestId('phone-menu').filter({ hasText: '+919876500999' });
+	await expect(added).toBeVisible();
+	await expect(numbers.getByTestId('phone-menu')).toHaveCount(before + 1);
+	await added.click();
+	await page.getByRole('menuitem', { name: 'Make main' }).click();
+	await expect(page.getByText('Main number changed')).toBeVisible();
+	const person = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { main_phone: string; phones: { e164: string; is_main: boolean }[] };
+	expect(person.phones.find((x) => x.is_main)?.e164).toBe('+919876500999');
+	// The old main number is removed after a confirm.
+	const old = numbers.getByTestId('phone-menu').filter({ hasNotText: '+919876500999' }).first();
+	if ((await old.count()) > 0) {
+		await old.click();
+		await page.getByRole('menuitem', { name: 'Remove the number…' }).click();
+		await page.getByRole('button', { name: 'Remove' }).click();
+		await expect(page.getByText('Number removed')).toBeVisible();
+	}
+	// The time zone is corrected in place.
+	await pickOption(page.getByTestId('edit-time-zone'), 'Europe/London');
+	await expect(page.getByText('Time zone set to Europe/London')).toBeVisible();
+	await expect(page.getByTestId('edit-time-zone')).toContainText('Europe/London');
+});
+
+test('the sales lead moves unassigned people to a rep, who then has them', async ({ page }) => {
+	const free = f.people.filter((p) => p.owner_id === null);
+	expect(free.length, 'the fixture has unassigned people').toBeGreaterThan(0);
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/people?unassigned=true');
+	await hydrated(page);
+	const rows = page.getByTestId('person-row');
+	await expect(rows.first()).toContainText('Unassigned');
+	const names: string[] = [];
+	for (const p of free.slice(0, 2)) {
+		const row = rows.filter({ hasText: p.name });
+		await row.getByTestId('person-pick').check();
+		names.push(p.name);
+	}
+	await page.getByTestId('people-move').click();
+	const dialog = page.getByRole('dialog', { name: /^Move \d+ (person|people)$/ });
+	await pickOption(dialog.getByTestId('move-to'), 'Ravi Rep');
+	await dialog.getByTestId('move-save').click();
+	await expect(page.getByText(/moved to Ravi Rep/)).toBeVisible();
+
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/people');
+	await hydrated(page);
+	for (const name of names) await expect(page.getByTestId('person-row').filter({ hasText: name })).toBeVisible();
+});
+
+test('the phone menu opens with the keyboard and Copy number copies the number', async ({ page, context }) => {
+	const p = mine();
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	const trigger = page.getByTestId('phone-menu').first();
+	await trigger.focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('menuitem', { name: 'Copy number' })).toBeVisible();
+	await page.getByRole('menuitem', { name: 'Copy number' }).click();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(p.phone);
+});
+
+test('the company page lists the colleagues and adds one', async ({ page }) => {
+	const p = mine();
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/companies/${p.company_id}`);
+	await hydrated(page);
+	await expect(page.getByTestId('company-people').getByRole('link')).toHaveCount(4);
+	await page.getByTestId('add-colleague').click();
+	await page.getByTestId('new-name').fill('Another KDM');
+	await page.getByTestId('new-phone').fill('98765 43210');
+	await page.getByTestId('new-save').click();
+	await expect(page.getByRole('heading', { name: 'Another KDM', level: 1 })).toBeVisible();
+});
+
+test('at phone width each status sits beside its own person', async ({ page }) => {
+	// QA I7: the status chip was a full-width bar under the name, nearer the next person.
+	await page.setViewportSize({ width: 390, height: 844 });
+	const p = mine();
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/companies/${p.company_id}`);
+	await hydrated(page);
+	const rows = page.getByTestId('company-people').getByRole('listitem');
+	await expect(rows).toHaveCount(4);
+	for (let i = 0; i < 4; i++) {
+		const row = rows.nth(i);
+		const name = (await row.getByRole('link').boundingBox())!;
+		const chip = (await row.locator('.ui-pill').boundingBox())!;
+		// On the name's line, to its right, and only as wide as its word.
+		expect(chip.y, `row ${i}`).toBeLessThan(name.y + name.height);
+		expect(chip.y + chip.height, `row ${i}`).toBeGreaterThan(name.y);
+		expect(chip.x, `row ${i}`).toBeGreaterThanOrEqual(name.x + name.width);
+		expect(chip.width, `row ${i}`).toBeLessThan(200);
+	}
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('adding someone who is another rep\'s says only that the company is with the sales team', async ({ page }) => {
+	const theirs = f.people.find((p) => p.owner_id === f.rep_b.id)!;
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/people');
+	await hydrated(page);
+	await page.getByTestId('add-person').click();
+	await page.getByTestId('new-name').fill('Someone New');
+	await page.getByTestId('new-phone').fill(theirs.phone);
+	await page.getByTestId('new-save').click();
+	await expect(page.getByText('This company is already with the sales team. Ask the sales lead.')).toBeVisible();
+	await expect(page.getByTestId('open-existing')).toHaveCount(0);
+});
+
+for (const width of [1280, 390]) {
+	test(`the person page has no sideways scroll and no accessibility violations at ${width}px`, async ({ page }) => {
+		const p = mine();
+		await page.setViewportSize({ width, height: 900 });
+		await signInAs(page, f.rep_a.email);
+		await page.goto(`/sales/people/${p.id}`);
+		await hydrated(page);
+		const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+		expect(overflow).toBe(false);
+		const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+		expect(axe.violations.map((v) => v.id)).toEqual([]);
+	});
+
+	test(`the People list has no accessibility violations at ${width}px`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 900 });
+		await signInAs(page, f.rep_a.email);
+		await page.goto('/sales/people');
+		await hydrated(page);
+		const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+		expect(axe.violations.map((v) => v.id)).toEqual([]);
+	});
+}

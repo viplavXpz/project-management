@@ -95,6 +95,12 @@ fn fill(template: &str, project: &str) -> String {
     out
 }
 
+/// A sales person route with `{id}` set to `person` and every other parameter a fresh id.
+fn fill_person(template: &str, person: &str) -> String {
+    let filled = template.replacen("{id}", person, 1);
+    fill(&filled, person)
+}
+
 fn is_project_route(template: &str) -> bool {
     template.starts_with("/api/projects/{id}")
 }
@@ -222,6 +228,35 @@ async fn openapi_permission_matrix(pool: PgPool) {
     let omar_s = h.session_for(omar).await;
     let real = project.as_uuid().to_string();
     let unknown = Uuid::now_v7().to_string();
+    // Sales CRM: two reps; rep A owns a person. Rep B, an artist and a client get 404 on it.
+    let rep_a = h
+        .studio
+        .sales_staff("Ravi Rep", "ravi@xperie.nz", h.roles.sales_rep)
+        .await
+        .unwrap();
+    let rep_b = h
+        .studio
+        .sales_staff("Rina Rep", "rina@xperie.nz", h.roles.sales_rep)
+        .await
+        .unwrap();
+    let rep_b_s = h.session_for(rep_b).await;
+    let riya_s = h.session_for(riya).await;
+    let rep_a_person = {
+        let mut c = h.db.admin.acquire().await.unwrap();
+        let co = db::sales::testing::company(&mut c, h.studio.id, Some(rep_a), "Brightleaf")
+            .await
+            .unwrap();
+        db::sales::testing::person(&mut c, co, "Anita Rao", "UNKNOWN", Some("+919876501234"))
+            .await
+            .unwrap()
+            .to_string()
+    };
+    // Routes that answer without a session: ours and every sales lane's provider callbacks.
+    let open: Vec<(&str, &str)> = OPEN
+        .iter()
+        .copied()
+        .chain(crate::sales::all_open())
+        .collect();
 
     let mut failures: Vec<String> = Vec::new();
     for op in &ops {
@@ -230,13 +265,44 @@ async fn openapi_permission_matrix(pool: PgPool) {
         // Anonymous: 401 unless open.
         let uri = fill(&op.template, &real);
         let (status, json_ok, text) = call(&h, op, &uri, None, Some("{}")).await;
-        if !listed(OPEN, op) && status != StatusCode::UNAUTHORIZED {
+        if !listed(&open, op) && status != StatusCode::UNAUTHORIZED {
             failures.push(format!("anonymous {name}: {status} {text}"));
         }
         if status.is_server_error() || !json_ok {
             failures.push(format!(
                 "anonymous {name}: {status} (json={json_ok}) {text}"
             ));
+        }
+
+        if op.template.starts_with("/api/sales/") {
+            // Sales: anyone without sales.use gets 404 on every operation, whatever the body.
+            for (who, session) in [("studio artist", &artist_s), ("client", &riya_s)] {
+                for body in BODIES {
+                    let uri = fill_person(&op.template, &rep_a_person);
+                    let (status, json_ok, text) =
+                        call(&h, op, &uri, Some(session), Some(body)).await;
+                    if status != StatusCode::NOT_FOUND || !json_ok {
+                        failures.push(format!(
+                            "{who} {name} body {body}: {status} (json={json_ok}) {text}"
+                        ));
+                        break;
+                    }
+                }
+            }
+            // A rep on another rep's person: 404.
+            if op.template.starts_with("/api/sales/people/{id}") {
+                for body in BODIES {
+                    let uri = fill_person(&op.template, &rep_a_person);
+                    let (status, json_ok, text) =
+                        call(&h, op, &uri, Some(&rep_b_s), Some(body)).await;
+                    if status != StatusCode::NOT_FOUND || !json_ok {
+                        failures.push(format!(
+                            "another rep {name} body {body}: {status} (json={json_ok}) {text}"
+                        ));
+                        break;
+                    }
+                }
+            }
         }
 
         if is_project_route(&op.template) {
@@ -269,7 +335,7 @@ async fn openapi_permission_matrix(pool: PgPool) {
                     break;
                 }
             }
-        } else if !listed(OPEN, op) {
+        } else if !listed(&open, op) {
             // Any other route as Admin with unknown ids and bad bodies: never a 5xx, JSON errors.
             for body in BODIES {
                 let uri = fill(&op.template, &unknown);

@@ -360,6 +360,7 @@ mod tests {
             studio_role: Some(role),
             memberships,
             preview_of: None,
+            sales_role: None,
         }
     }
 
@@ -420,6 +421,7 @@ mod tests {
                 ),
             )]),
             preview_of: None,
+            sales_role: None,
         };
         assert!(!may_record(&client, project));
 

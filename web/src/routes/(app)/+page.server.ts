@@ -13,6 +13,8 @@ type ClientHome = components['schemas']['ClientHome'];
 export const load: PageServerLoad = async ({ fetch, request, locals, url, depends }) => {
 	const me = locals.me!;
 	if (me.side === 'studio') {
+		// Sales CRM: someone in the sales area with no studio role lands there.
+		if (landing(me) === 'sales') redirect(307, '/sales/today');
 		if (landing(me) === 'work') redirect(307, url.search ? `/projects${url.search}` : '/my-work');
 		return loadStudioHome({ fetch, request, url, depends }, me);
 	}

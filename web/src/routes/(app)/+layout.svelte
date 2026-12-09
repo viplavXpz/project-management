@@ -18,7 +18,12 @@
 	import TopBar from '$lib/ui/TopBar.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
 	import { onLive } from '$lib/live/connection.svelte';
-	import { landing, mainLinks } from '$lib/nav';
+	import { landing, mainLinks, usesSales } from '$lib/nav';
+	// Sales CRM: the phone, the call card, call-back reminders and the wrap-up stay on every page
+	// for people in sales (design §8.1, §7.3); they render nothing for anyone else.
+	import PhoneDock from '$lib/sales/calls/PhoneDock.svelte';
+	import Reminders from '$lib/sales/day/Reminders.svelte';
+	import WrapUpHost from '$lib/sales/people/WrapUpHost.svelte';
 	import type { WorkView } from '$lib/work/types';
 	import { adminAccess, firstAdminPage } from '$lib/admin/access';
 	import { healthDot, refreshHealthDot } from '$lib/admin/health-dot.svelte';
@@ -150,6 +155,11 @@
 	</main>
 </div>
 
+{#if usesSales(data.me)}
+	<PhoneDock />
+	<Reminders />
+	<WrapUpHost />
+{/if}
 <AskPanel />
 <GuideOverlay />
 

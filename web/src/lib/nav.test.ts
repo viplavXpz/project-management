@@ -32,6 +32,29 @@ describe('landing and menu (redesign spec 4)', () => {
 		expect(current(artist, '/projects/abc')).toEqual(['Projects']);
 	});
 
+	it('a_sales_only_user_lands_on_sales', () => {
+		const rep = { side: 'studio', studio_caps: [], sales_caps: ['sales.use'] };
+		expect(landing(rep)).toBe('sales');
+		expect(names(mainLinks(rep, '/sales/today', false))).toEqual(['Sales']);
+		expect(mainLinks(rep, '/sales/people', false)[0].current).toBe(true);
+	});
+
+	it('a_lead_with_sales_caps_sees_a_Sales_link_after_Schedule', () => {
+		const both = { ...lead, sales_caps: ['sales.use', 'sales.see_all'] };
+		expect(landing(both)).toBe('home');
+		expect(names(mainLinks(both, '/', false))).toEqual(['Home', 'Schedule', 'Sales', 'Admin']);
+		expect(names(mainLinks(both, '/', true))).toEqual(['Home', 'Schedule', 'Sales', 'My work', 'Admin']);
+		const artistToo = { ...artist, sales_caps: ['sales.use'] };
+		expect(names(mainLinks(artistToo, '/my-work', false))).toEqual(['My work', 'Projects', 'Sales']);
+	});
+
+	it('a_studio_user_without_sales_caps_sees_no_Sales_link', () => {
+		for (const me of [lead, admin, artist, { ...lead, sales_caps: [] }]) {
+			expect(names(mainLinks(me, '/', true))).not.toContain('Sales');
+		}
+		expect(mainLinks({ ...client, sales_caps: ['sales.use'] }, '/', true)).toEqual([]);
+	});
+
 	it('a_lead_who_does_work_always_sees_my_work_so_it_never_comes_and_goes', () => {
 		const doer = { side: 'studio', studio_caps: ['project.create', 'schedule.view_all', 'work.status_own'] };
 		expect(names(mainLinks(doer, '/', false))).toContain('My work');

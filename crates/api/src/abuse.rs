@@ -123,7 +123,13 @@ pub fn limited(limit: Limit) -> Response {
 /// `record-decision`, `date-changes/record`, `record-feedback`, `record-approval`, and any route
 /// a later plan names the same way).
 pub fn is_record_route(method: &Method, path: &str) -> bool {
-    method == Method::POST && path.split('/').any(|seg| seg.starts_with("record"))
+    method == Method::POST && path.split('/').any(is_record_segment)
+}
+
+/// `record` or `record-…` (`/record`, `/record-feedback`); not `recording` (a sales call's
+/// recording is a read, not a record someone writes on another's behalf).
+pub fn is_record_segment(seg: &str) -> bool {
+    seg == "record" || seg.starts_with("record-")
 }
 
 /// Whether `user` has already written [`RECORD_LIMIT_PER_HOUR`] records in the window ending

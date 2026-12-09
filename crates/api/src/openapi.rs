@@ -88,6 +88,8 @@ pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
         ("client_home", routes::client_home::Doc::openapi()),
         // UX redesign S2.
         ("studio_home", routes::studio_home::Doc::openapi()),
+        // Sales CRM: every lane's slice (contract C5.2).
+        ("sales", routes::sales::openapi()),
         ("assistant", routes::assistant::Doc::openapi()),
     ]
 }

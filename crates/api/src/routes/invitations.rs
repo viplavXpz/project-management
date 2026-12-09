@@ -1,6 +1,10 @@
 //! Invitations for studio users and client project members.
 //!
 //! - `POST /api/admin/invitations/studio` (needs `users.manage`)
+//! - `POST /api/admin/invitations/sales` (needs `users.manage` and every capability of the sales
+//!   role, `app.sales_may_grant`): a person who will only use sales gets a sales grant and no
+//!   studio membership; `GET /api/admin/invitations/sales-roles` lists the roles the caller may
+//!   give. A sales-area role is never put on a studio invitation (`422 role_area_mismatch`).
 //! - `POST /api/projects/{id}/invitations` (needs `client.invite` on that project)
 //! - `DELETE /api/admin/invitations/{id}` (revoke) and `POST .../{id}/resend`
 //!
@@ -35,14 +39,14 @@ use axum::{
     extract::{Path, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{delete, post},
+    routing::{delete, get, post},
 };
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use db::invitations::{
-    self, Actor, Concealed, Delivery, InviterSide, ProjectInvite, ProjectOutcome, SignInKind,
-    StudioInvite, StudioOutcome,
+    self, Actor, Concealed, Delivery, InviterSide, ProjectInvite, ProjectOutcome, SalesInvite,
+    SalesOutcome, SignInKind, StudioInvite, StudioOutcome,
 };
-use db::tx::with_user;
+use db::tx::{with_user, with_user_read_only};
 use domain::can::can;
 use domain::capability::Cap;
 use domain::clock::studio_tz;
@@ -66,6 +70,8 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/admin/invitations/studio", post(invite_studio))
+        .route("/api/admin/invitations/sales", post(invite_sales))
+        .route("/api/admin/invitations/sales-roles", get(sales_roles))
         .route("/api/projects/{id}/invitations", post(invite_to_project))
         .route("/api/admin/invitations/{id}", delete(revoke))
         .route("/api/admin/invitations/{id}/resend", post(resend))
@@ -80,6 +86,32 @@ struct StudioBody {
     role_id: RoleId,
     is_freelancer: bool,
     access_ends_on: Option<NaiveDate>,
+}
+
+/// A person who will only use sales: a Workspace email (they sign in with Google) and a
+/// sales-area role.
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SalesInviteBody {
+    display_name: String,
+    email: String,
+    role_id: RoleId,
+}
+
+/// A sales role the caller may give a new sales-only person.
+#[derive(Serialize, utoipa::ToSchema)]
+struct SalesInviteRole {
+    id: Uuid,
+    name: String,
+    /// `sales_rep` or `sales_lead` for the built-ins.
+    builtin_key: Option<String>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+struct SalesInviteRoles {
+    /// Sales rep, Sales lead, then custom sales roles by name; only those the caller holds every
+    /// capability of.
+    roles: Vec<SalesInviteRole>,
 }
 
 /// `POST /api/projects/{id}/invitations` (also the helper's `invite_client` line).
@@ -330,6 +362,7 @@ pub(super) async fn waiting_for(
         studio_role: None,
         memberships: [(project, grant)].into_iter().collect(),
         preview_of: None,
+        sales_role: None,
     };
     let items = needs(&facts, powers_of(&person, project, facts.send_mode));
     let first = match items.iter().find(|n| n.can_act && n.can_open) {
@@ -473,6 +506,10 @@ async fn invite_studio(
         if role.side != Side::Studio {
             return Ok(StudioResult::Rejected(unprocessable("role_side_mismatch")));
         }
+        // A sales role is a sales grant, never a studio membership: the sales route gives it.
+        if role.sales {
+            return Ok(StudioResult::Rejected(unprocessable("role_area_mismatch")));
+        }
         // Never invite someone into more than the inviter holds (review C-1).
         if let Some(record) = db::roles::get_role(conn, body.role_id).await?
             && !crate::scope::role_within_actor(&principal, &record)
@@ -536,6 +573,131 @@ async fn invite_studio(
             Ok((StatusCode::CREATED, Json(body)).into_response())
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sales-only invitations (sales CRM)
+// ---------------------------------------------------------------------------------------------
+
+enum SalesResult {
+    Rejected(ApiError),
+    /// The outcome, and whether the per-target delivery cap allows sending.
+    Done(SalesOutcome, bool),
+}
+
+#[utoipa::path(
+    post, path = "/api/admin/invitations/sales", tag = "invitations",
+    security(("session" = [])),
+    request_body = SalesInviteBody,
+    responses(
+        (status = 201, body = InvitationResponse),
+        (status = 404),
+        (status = 409, description = "already_exists (an account: give a sales role on the Sales team screen), already_invited"),
+        (status = 422, description = "invalid_display_name, invalid_identifier, workspace_email_required, unknown_role, role_area_mismatch, role_exceeds_actor"),
+        (status = 429)
+    )
+)]
+async fn invite_sales(
+    State(state): State<AppState>,
+    Authed(principal): Authed,
+    body: Result<Json<SalesInviteBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    if !can(&principal, Cap::UsersManage, None) {
+        return Err(ApiError::NotFound);
+    }
+    let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let name = display_name(&body.display_name)?;
+    let identifier = identifier(Some(body.email.as_str()), None)?;
+    // Staff sign in only with Google: a Workspace address is required.
+    match &identifier {
+        Identifier::Email(e) if in_workspace_domain(e, &state.config.google_workspace_domain) => {}
+        _ => return Err(unprocessable("workspace_email_required")),
+    }
+
+    let result = with_user(&state.db, principal.user_id, async |conn| {
+        if !invitations::reserve_request(conn, now).await? {
+            return Ok(SalesResult::Rejected(ApiError::RateLimited));
+        }
+        match invitations::role_info(conn, body.role_id).await? {
+            None => return Ok(SalesResult::Rejected(unprocessable("unknown_role"))),
+            Some(r) if !r.sales => {
+                return Ok(SalesResult::Rejected(unprocessable("role_area_mismatch")));
+            }
+            Some(_) => {}
+        }
+        // The rule of giving a sales role: never more than the inviter holds.
+        if !invitations::may_give_sales_role(conn, body.role_id).await? {
+            return Ok(SalesResult::Rejected(unprocessable("role_exceeds_actor")));
+        }
+        let outcome = invitations::create_sales(
+            conn,
+            actor_of(&principal),
+            &SalesInvite {
+                display_name: &name,
+                identifier: &identifier,
+                role_id: body.role_id,
+            },
+            now,
+        )
+        .await?;
+        let send = match &outcome {
+            SalesOutcome::Created(issued) => {
+                invitations::reserve_delivery(conn, &issued.delivery.identifier, now).await?
+            }
+            _ => false,
+        };
+        Ok::<_, ApiError>(SalesResult::Done(outcome, send))
+    })
+    .await?;
+
+    match result {
+        SalesResult::Rejected(e) => Err(e),
+        SalesResult::Done(SalesOutcome::AlreadyExists, _) => {
+            Err(ApiError::Conflict("already_exists"))
+        }
+        SalesResult::Done(SalesOutcome::AlreadyInvited, _) => {
+            Err(ApiError::Conflict("already_invited"))
+        }
+        SalesResult::Done(SalesOutcome::RoleExceedsActor, _) => {
+            Err(unprocessable("role_exceeds_actor"))
+        }
+        SalesResult::Done(SalesOutcome::Created(issued), send) => {
+            let body = InvitationResponse::new(issued.id.as_uuid(), issued.expires_at);
+            if send {
+                deliver(&state, issued.id, issued.delivery, None);
+            }
+            Ok((StatusCode::CREATED, Json(body)).into_response())
+        }
+    }
+}
+
+#[utoipa::path(
+    get, path = "/api/admin/invitations/sales-roles", tag = "invitations",
+    security(("session" = [])),
+    responses((status = 200, body = SalesInviteRoles), (status = 404))
+)]
+async fn sales_roles(
+    State(state): State<AppState>,
+    Authed(principal): Authed,
+) -> Result<Json<SalesInviteRoles>, ApiError> {
+    if !can(&principal, Cap::UsersManage, None) {
+        return Err(ApiError::NotFound);
+    }
+    let roles = with_user_read_only(&state.db, principal.user_id, async |conn| {
+        invitations::sales_roles_to_give(conn).await
+    })
+    .await?;
+    Ok(Json(SalesInviteRoles {
+        roles: roles
+            .into_iter()
+            .map(|r| SalesInviteRole {
+                id: r.id.as_uuid(),
+                name: r.name,
+                builtin_key: r.builtin_key,
+            })
+            .collect(),
+    }))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -729,16 +891,27 @@ fn may_manage(p: &Principal, inv: &invitations::Managed) -> bool {
 }
 
 /// A studio invitation into a role holding more than the actor's own is not theirs to resend or
-/// withdraw (review S3-9), just as they could not have sent it: `422 role_exceeds_actor`.
+/// withdraw (review S3-9), just as they could not have sent it: `422 role_exceeds_actor`. For a
+/// sales-only invitation, the rule of giving that sales role (`app.sales_may_grant`).
 async fn within_actor(
     conn: &mut sqlx::PgConnection,
     principal: &domain::principal::Principal,
     inv: &invitations::Managed,
 ) -> Result<(), ApiError> {
-    if inv.side == Side::Studio
-        && let Some(role) = db::roles::get_role(conn, inv.role_id).await?
-        && !crate::scope::role_within_actor(principal, &role)
-    {
+    if inv.side != Side::Studio {
+        return Ok(());
+    }
+    let within = match db::roles::get_role(conn, inv.role_id).await? {
+        Some(role) => crate::scope::role_within_actor(principal, &role),
+        // Not a studio-area role: a sales role.
+        None => {
+            !invitations::role_info(conn, inv.role_id)
+                .await?
+                .is_some_and(|r| r.sales)
+                || invitations::may_give_sales_role(conn, inv.role_id).await?
+        }
+    };
+    if !within {
         return Err(unprocessable("role_exceeds_actor"));
     }
     Ok(())
@@ -834,9 +1007,19 @@ async fn resend(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(invite_studio, invite_to_project, revoke, resend),
+    paths(
+        invite_studio,
+        invite_sales,
+        sales_roles,
+        invite_to_project,
+        revoke,
+        resend
+    ),
     components(schemas(
         StudioBody,
+        SalesInviteBody,
+        SalesInviteRole,
+        SalesInviteRoles,
         ProjectBody,
         InvitationResponse,
         ProjectInvitedResponse,

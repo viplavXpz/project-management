@@ -72,6 +72,7 @@ async fn harness_with_email(pool: PgPool, email: Scripted) -> Harness {
         whatsapp: Arc::new(h.wa.clone()),
         google: h.google.clone(),
         storage: h.storage.clone(),
+        sales: std::sync::Arc::new(api::sales_deps::SalesDeps::fake()),
         assistant: api::state::AssistantDeps::not_configured(),
     });
     h

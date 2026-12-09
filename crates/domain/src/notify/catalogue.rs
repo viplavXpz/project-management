@@ -226,6 +226,9 @@ pub enum EventKey {
     DoubleBooked,
     Digest,
     AdminAlert,
+    /// Sales onboarded a company: for who may create projects, in the app only (the project is
+    /// theirs to set up). Written by the sales lead's views, not by the fan-out.
+    SalesOnboarded,
     // Either side.
     Test,
 }
@@ -268,6 +271,7 @@ impl EventKey {
             EventKey::DoubleBooked => "double_booked",
             EventKey::Digest => "digest",
             EventKey::AdminAlert => "admin_alert",
+            EventKey::SalesOnboarded => "sales_onboarded",
             EventKey::Test => "test",
         }
     }
@@ -396,6 +400,8 @@ pub fn spec(k: EventKey) -> EventSpec {
             ignores_mutes: true,
             ..row(studio, C::AdminAlerts, true, Some("xp_admin_alert"))
         },
+        // "Sales onboarded Brightleaf. Set up the project." In the app only.
+        E::SalesOnboarded => row(studio, C::MyWork, false, None),
         E::Test => EventSpec {
             key: k,
             audience: None,
@@ -657,6 +663,18 @@ mod tests {
             assert_eq!(serde_json::to_value(ch).unwrap(), json!(ch.as_str()));
             assert_eq!(Channel::parse(ch.as_str()), Some(ch));
         }
+    }
+
+    #[test]
+    fn sales_onboarded_is_a_studio_notice_in_the_app_only() {
+        let s = spec(EventKey::SalesOnboarded);
+        assert_eq!(s.audience, Some(Side::Studio));
+        assert_eq!(s.category, Some(Category::MyWork));
+        assert!(s.in_app && !s.email && s.whatsapp.is_none());
+        assert_eq!(
+            EventKey::parse("sales_onboarded"),
+            Some(EventKey::SalesOnboarded)
+        );
     }
 
     fn audit(action: &str, data: Value) -> Vec<EventKey> {

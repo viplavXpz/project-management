@@ -25,3 +25,46 @@ export function inviteRoles<R extends RoleLike>(
 		freelancer: mustFreelance || picked?.builtin_key === 'freelancer'
 	};
 }
+
+type Named = { id: string; name: string };
+export type RoleOption = { value: string; label: string; hint?: string };
+
+/**
+ * The role list of the invite dialog: the studio roles offered, then the sales roles the inviter
+ * may give (the API lists only those), each marked "Sales only": that person gets Sales and
+ * nothing of the studio. Someone who must be a freelancer gets no sales role: sales staff sign in
+ * with Google, so they need an address on the company domain.
+ */
+export function roleOptions(offered: Named[], salesRoles: Named[], mustFreelance: boolean): RoleOption[] {
+	const studio = offered.map((r) => ({ value: r.id, label: r.name }));
+	if (mustFreelance) return studio;
+	return [...studio, ...salesRoles.map((r) => ({ value: r.id, label: r.name, hint: 'Sales only' }))];
+}
+
+/** What the invite dialog sends: a sales role goes to the sales invitation (name, email, role). */
+export function inviteRequest(f: {
+	name: string;
+	identifier: string;
+	roleId: string;
+	sales: boolean;
+	freelancer: boolean;
+	endsOn: string;
+}): { path: string; body: Record<string, unknown> } {
+	if (f.sales) {
+		return {
+			path: '/api/admin/invitations/sales',
+			body: { display_name: f.name, email: f.identifier, role_id: f.roleId }
+		};
+	}
+	const contact = f.identifier.includes('@') ? { email: f.identifier } : { phone: f.identifier };
+	return {
+		path: '/api/admin/invitations/studio',
+		body: {
+			display_name: f.name,
+			...contact,
+			role_id: f.roleId,
+			is_freelancer: f.freelancer,
+			...(f.freelancer && f.endsOn ? { access_ends_on: f.endsOn } : {})
+		}
+	};
+}

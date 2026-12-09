@@ -1,0 +1,150 @@
+/** What the sales API answers for people and companies (lane A). Kept by hand so the pages do
+ *  not wait for the generated contract; the field names are the server's. */
+
+export type Lane = 'working' | 'meeting' | 'closed';
+
+export interface StatusDef {
+	code: string;
+	label: string;
+	lane: Lane;
+	needs_follow_up: boolean;
+	quick_button: boolean;
+	hidden: boolean;
+	position: number;
+}
+
+export interface StatusesResponse {
+	statuses: StatusDef[];
+	lost_reasons: string[];
+}
+
+export interface PersonItem {
+	id: string;
+	name: string;
+	job_title: string | null;
+	company_id: string | null;
+	company_name: string | null;
+	status: string;
+	lane: Lane;
+	follow_up_on: string | null;
+	follow_up_time: string | null;
+	main_phone: string | null;
+	country: string | null;
+	time_zone: string | null;
+	tries: number;
+	parked: boolean;
+	last_activity_at: string | null;
+	owner_id: string | null;
+	owner_name: string | null;
+}
+
+export interface PersonPage {
+	items: PersonItem[];
+	next_cursor: string | null;
+}
+
+export interface PhoneView {
+	id: string;
+	e164: string;
+	is_main: boolean;
+	valid: boolean;
+	raw: string | null;
+}
+
+export interface Colleague {
+	id: string;
+	name: string;
+	job_title: string | null;
+	status: string;
+	main_phone: string | null;
+}
+
+export interface PersonDetail extends PersonItem {
+	email: string | null;
+	linkedin_url: string | null;
+	location: string | null;
+	meeting_at: string | null;
+	meeting_remarks: string | null;
+	lost_reason: string | null;
+	do_not_contact: boolean;
+	whatsapp_opt_out: boolean;
+	email_opt_out: boolean;
+	email_bounced: boolean;
+	lead_date: string | null;
+	data_source: string | null;
+	lead_category: string | null;
+	list_name: string | null;
+	updated_at: string;
+	phones: PhoneView[];
+	colleagues: Colleague[];
+	counts: { calls: number };
+}
+
+export interface TimelineItem {
+	id: string;
+	at: string;
+	actor_id: string | null;
+	actor_name: string | null;
+	kind: 'note' | 'status' | 'owner' | 'import' | 'meeting' | 'whatsapp' | 'email' | 'call' | 'onboarded';
+	summary: string;
+	data: Record<string, unknown>;
+	ref_id: string | null;
+}
+
+export interface TimelinePage {
+	items: TimelineItem[];
+	next_before: string | null;
+}
+
+export interface CompanyItem {
+	id: string;
+	name: string;
+	website: string | null;
+	location: string | null;
+	country: string | null;
+	segment: string | null;
+	sub_segment: string | null;
+	client_company_id: string | null;
+	people_count: number;
+	owner_id: string | null;
+	owner_name: string | null;
+}
+
+export interface CompanyPage {
+	items: CompanyItem[];
+	next_cursor: string | null;
+}
+
+export interface CompanyDetail {
+	id: string;
+	name: string;
+	website: string | null;
+	location: string | null;
+	country: string | null;
+	segment: string | null;
+	sub_segment: string | null;
+	notes: string | null;
+	client_company_id: string | null;
+	owner_id: string | null;
+	owner_name: string | null;
+	updated_at: string;
+	people: Colleague[];
+}
+
+/** The body of `POST /api/sales/people/{id}/status`. */
+export interface SetStatusBody {
+	code: string;
+	follow_up_on?: string | null;
+	follow_up_time?: string | null;
+	meeting_at?: string | null;
+	meeting_remarks?: string | null;
+	lost_reason?: string | null;
+}
+
+/** What the wrap-up answers. */
+export interface WrapUpResult {
+	next_person_id: string | null;
+	tries: number;
+	next_try_at: string | null;
+	parked: boolean;
+}

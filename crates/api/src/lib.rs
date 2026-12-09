@@ -25,6 +25,9 @@ pub mod project_gate;
 #[cfg(feature = "test-endpoints")]
 pub mod review_fixture;
 pub mod routes;
+// Sales CRM (foundation, contract C5): provider adapters and the job runner.
+pub mod sales_deps;
+pub mod sales_jobs;
 pub mod scope;
 pub mod security;
 pub mod share_runner;
@@ -41,6 +44,8 @@ pub mod test_support_hooks;
 pub mod test_support_my_work;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support_notify;
+#[cfg(feature = "test-endpoints")]
+pub mod test_support_sales;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support_schedule;
 pub mod watchdog;
@@ -125,6 +130,8 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::client_progress::router())
         .merge(routes::client_home::router())
         .merge(routes::studio_home::router())
+        // Sales CRM: every lane's routes (contract C5.2).
+        .merge(routes::sales::router())
         // AI helper.
         .merge(routes::assistant::router())
         .merge(openapi::router());
@@ -136,6 +143,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(test_support_client_home::router())
         .merge(test_support_notify::router())
         .merge(test_support_hooks::router())
+        .merge(test_support_sales::router())
         .merge(test_support_assistant::router());
     // AI helper: a request replayed for a confirmed card line marks its audit entries "via the
     // helper" (innermost: inside the idempotency layer's own task, around every handler).

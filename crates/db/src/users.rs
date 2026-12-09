@@ -378,6 +378,8 @@ pub struct AdminUserRow {
     /// How to tell two people with the same name apart (Admin view only).
     pub email: Option<String>,
     pub phone: Option<String>,
+    /// The sales role (sales CRM), if they hold one: the only role of a sales-only person.
+    pub sales_role_name: Option<String>,
 }
 
 type AdminUserTuple = (
@@ -393,6 +395,7 @@ type AdminUserTuple = (
     Option<Uuid>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 const ADMIN_USER_SELECT: &str = "select u.id, u.display_name, u.side, m.role_id, r.name, u.status, \
@@ -400,7 +403,10 @@ const ADMIN_USER_SELECT: &str = "select u.id, u.display_name, u.side, m.role_id,
      (select i.id from app.invitations i where i.user_id = u.id \
         and i.accepted_at is null and i.revoked_at is null \
       order by i.created_at desc, i.id desc limit 1), \
-     u.email::text, u.phone \
+     u.email::text, u.phone, \
+     (select sr.name from app.sales_grants g \
+        join app.roles sr on sr.id = g.role_id and sr.studio_id = g.studio_id \
+      where g.user_id = u.id) \
      from app.users u \
      left join app.studio_memberships m on m.user_id = u.id and m.studio_id = u.studio_id \
      left join app.roles r on r.id = m.role_id and r.studio_id = m.studio_id \
@@ -420,6 +426,7 @@ fn admin_user_from_row(t: AdminUserTuple) -> Result<AdminUserRow, sqlx::Error> {
         pending,
         email,
         phone,
+        sales_role_name,
     ) = t;
     Ok(AdminUserRow {
         id: UserId(id),
@@ -435,6 +442,7 @@ fn admin_user_from_row(t: AdminUserTuple) -> Result<AdminUserRow, sqlx::Error> {
         pending_invitation_id: pending.map(InvitationId),
         email,
         phone,
+        sales_role_name,
     })
 }
 

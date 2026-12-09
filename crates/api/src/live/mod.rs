@@ -22,6 +22,8 @@ pub enum Audience {
     Both,
     /// One person (`Hint::user`).
     User,
+    /// Sales CRM: holders of `sales.see_all` (the sales lead, Admin).
+    SalesAll,
 }
 
 impl Audience {
@@ -31,6 +33,7 @@ impl Audience {
             "client" => Audience::Client,
             "both" => Audience::Both,
             "user" => Audience::User,
+            "sales_all" => Audience::SalesAll,
             _ => return None,
         })
     }
@@ -50,6 +53,12 @@ pub enum Topic {
     Work,
     Notices,
     Access,
+    // Sales CRM (never about a project).
+    SalesToday,
+    SalesInbox,
+    SalesPerson,
+    SalesCalls,
+    SalesBoard,
 }
 
 impl Topic {
@@ -65,6 +74,11 @@ impl Topic {
             "work" => Topic::Work,
             "notices" => Topic::Notices,
             "access" => Topic::Access,
+            "sales_today" => Topic::SalesToday,
+            "sales_inbox" => Topic::SalesInbox,
+            "sales_person" => Topic::SalesPerson,
+            "sales_calls" => Topic::SalesCalls,
+            "sales_board" => Topic::SalesBoard,
             _ => return None,
         })
     }

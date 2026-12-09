@@ -24,6 +24,8 @@ pub struct AppState {
     /// Plan 7 (S6): the live-updates hub (`GET /api/live`). Its reader starts with the first
     /// stream; stop it on shutdown so open streams end.
     pub live: Arc<crate::live::Hub>,
+    /// Sales CRM provider adapters, one struct per lane (contract C5.5).
+    pub sales: Arc<crate::sales_deps::SalesDeps>,
     /// The AI helper's model and the router a confirmed card runs through.
     pub assistant: Arc<AssistantDeps>,
 }

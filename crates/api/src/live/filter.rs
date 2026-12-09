@@ -25,6 +25,8 @@ pub struct Subscription {
     /// The person's studio role reaches every project: a hint for a project not yet in
     /// `projects` may be a new project, so the stream re-authorises before deciding.
     pub reaches_all: bool,
+    /// Sales CRM: `sales.see_all`, the `sales_all` audience.
+    pub sales_all: bool,
 }
 
 /// The subscription of `p` over `candidates` (the projects of the person's studio that the
@@ -45,6 +47,7 @@ pub fn subscription(p: &Principal, candidates: &[ProjectId]) -> Subscription {
         projects,
         schedule: can(p, Cap::ScheduleViewAll, None),
         reaches_all,
+        sales_all: can(p, Cap::SalesSeeAll, None),
     }
 }
 
@@ -58,7 +61,8 @@ fn sees_project(s: &Subscription, h: &Hint) -> bool {
 /// - `studio`: studio side, project visible (a project-less hint: schedule hints for
 ///   `schedule.view_all` holders only);
 /// - `client`: client side, project visible;
-/// - `both`: project visible.
+/// - `both`: project visible;
+/// - `sales_all`: holders of `sales.see_all` (sales hints to one rep use `user`).
 pub fn visible(s: &Subscription, h: &Hint) -> bool {
     match h.audience {
         Audience::User => h.user == Some(s.user),
@@ -71,6 +75,7 @@ pub fn visible(s: &Subscription, h: &Hint) -> bool {
         }
         Audience::Client => s.side == Side::Client && sees_project(s, h),
         Audience::Both => sees_project(s, h),
+        Audience::SalesAll => s.sales_all,
     }
 }
 
@@ -79,6 +84,7 @@ pub fn visible(s: &Subscription, h: &Hint) -> bool {
 pub fn may_be_new_project(s: &Subscription, h: &Hint) -> bool {
     s.reaches_all
         && h.audience != Audience::User
+        && h.audience != Audience::SalesAll
         && !(h.audience == Audience::Client && s.side != Side::Client)
         && h.project.is_some_and(|p| !s.projects.contains(&p))
 }
@@ -122,6 +128,7 @@ mod tests {
                 .map(|p| (*p, grant(&[], ProjectScope::Assigned)))
                 .collect(),
             preview_of: None,
+            sales_role: None,
         }
     }
 
@@ -136,6 +143,58 @@ mod tests {
                 .map(|p| (*p, grant(&[Cap::ProjectView], ProjectScope::Assigned)))
                 .collect::<HashMap<_, _>>(),
             preview_of: None,
+            sales_role: None,
+        }
+    }
+
+    fn sales(caps: &[Cap]) -> Principal {
+        Principal {
+            user_id: UserId(Uuid::now_v7()),
+            studio_id: StudioId(Uuid::now_v7()),
+            side: Side::Studio,
+            studio_role: None,
+            memberships: HashMap::new(),
+            preview_of: None,
+            sales_role: Some(grant(caps, ProjectScope::All)),
+        }
+    }
+
+    #[test]
+    fn sales_all_reaches_the_lead_and_not_a_rep() {
+        let lead = subscription(&sales(&[Cap::SalesUse, Cap::SalesSeeAll]), &[]);
+        let rep = subscription(&sales(&[Cap::SalesUse]), &[]);
+        let artist = subscription(
+            &studio(ProjectScope::Assigned, &[Cap::ProjectView], &[]),
+            &[],
+        );
+        let h = hint(None, Audience::SalesAll, Topic::SalesInbox);
+        assert!(visible(&lead, &h));
+        assert!(!visible(&rep, &h));
+        assert!(!visible(&artist, &h));
+    }
+
+    #[test]
+    fn a_sales_user_hint_reaches_only_that_user() {
+        let rep = sales(&[Cap::SalesUse]);
+        let other = sales(&[Cap::SalesUse, Cap::SalesSeeAll]);
+        let mut h = hint(None, Audience::User, Topic::SalesToday);
+        h.user = Some(rep.user_id);
+        assert!(visible(&subscription(&rep, &[]), &h));
+        assert!(!visible(&subscription(&other, &[]), &h));
+    }
+
+    #[test]
+    fn studio_hints_do_not_reach_a_sales_only_user() {
+        let rep = subscription(&sales(&[Cap::SalesUse, Cap::SalesSeeAll]), &[]);
+        let a = pid();
+        for h in [
+            hint(Some(a), Audience::Studio, Topic::Comments),
+            hint(Some(a), Audience::Both, Topic::Project),
+            hint(None, Audience::Studio, Topic::Schedule),
+            hint(None, Audience::Studio, Topic::Planning),
+        ] {
+            assert!(!visible(&rep, &h), "{h:?}");
+            assert!(!may_be_new_project(&rep, &h), "{h:?}");
         }
     }
 

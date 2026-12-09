@@ -1,0 +1,288 @@
+<script lang="ts">
+	/**
+	 * The People list (design §7): search, filters, boxed rows, "Show more". Owner: lane A.
+	 * The first page comes from the page's load; the rest is fetched as asked, 50 at a time.
+	 */
+	import { goto } from '$app/navigation';
+	import { api } from '$lib/api/client';
+	import { istToday, rowDay } from '$lib/format';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import List from '$lib/ui/List.svelte';
+	import ListRow from '$lib/ui/ListRow.svelte';
+	import Select from '$lib/ui/Select.svelte';
+	import Status from '$lib/ui/Status.svelte';
+	import { invalidate } from '$app/navigation';
+	import { ownerText } from './assign';
+	import { EMPTY_FILTERS, activeCount, toApiQuery, toQuery, type PeopleFilters } from './filters';
+	import MoveDialog from './MoveDialog.svelte';
+	import type { PersonItem, PersonPage, StatusDef } from './types';
+
+	let { page, filters, statuses, canSeeAll, canMove = false }: {
+		page: PersonPage;
+		filters: PeopleFilters;
+		statuses: StatusDef[];
+		canSeeAll: boolean;
+		/** The sales lead: select rows and move them to a rep or the pool (design §9.2). */
+		canMove?: boolean;
+	} = $props();
+
+	let picked = $state<string[]>([]);
+	let moving = $state(false);
+	const toggle = (id: string, on: boolean) => (picked = on ? [...picked, id] : picked.filter((x) => x !== id));
+
+	let extra = $state<PersonItem[]>([]);
+	let cursor = $state<string | null>(null);
+	let more = $state(false);
+	let loading = $state(false);
+	let failed = $state(false);
+	let text = $state('');
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	// A new first page (a filter changed, a live refresh) starts the list again.
+	$effect(() => {
+		void page;
+		picked = [];
+		extra = [];
+		cursor = page.next_cursor;
+		more = page.next_cursor !== null;
+		failed = false;
+	});
+	$effect(() => {
+		text = filters.q;
+	});
+
+	const items = $derived([...page.items, ...extra]);
+	const today = istToday();
+	const labels = $derived(new Map(statuses.map((s) => [s.code, s.label])));
+
+	function apply(next: Partial<PeopleFilters>) {
+		const f = { ...filters, ...next };
+		const q = toQuery(f);
+		void goto(q ? `?${q}` : '?', { reset: false, replace: true });
+	}
+
+	function typing() {
+		clearTimeout(timer);
+		timer = setTimeout(() => apply({ q: text.trim() }), 250);
+	}
+
+	async function showMore() {
+		if (loading || !cursor) return;
+		loading = true;
+		failed = false;
+		try {
+			const res = await api(fetch, `/api/sales/people?${toApiQuery(filters, cursor)}`);
+			if (!res.ok) throw new Error(String(res.status));
+			const next = (await res.json()) as PersonPage;
+			extra = [...extra, ...next.items];
+			cursor = next.next_cursor;
+			more = next.next_cursor !== null;
+		} catch {
+			failed = true;
+		} finally {
+			loading = false;
+		}
+	}
+
+	const LANES = [
+		{ value: '', label: 'Any lane' },
+		{ value: 'working', label: 'Working' },
+		{ value: 'meeting', label: 'Meeting' },
+		{ value: 'closed', label: 'Closed' }
+	];
+	const FOLLOW_UPS = [
+		{ value: '', label: 'Any follow-up' },
+		{ value: 'late', label: 'Late' },
+		{ value: 'today', label: 'Today' },
+		{ value: 'future', label: 'Later' },
+		{ value: 'none', label: 'None set' }
+	];
+
+	const tone = (p: PersonItem) => (p.lane === 'working' ? 'orange' : p.lane === 'meeting' ? 'green' : undefined);
+	const late = (p: PersonItem) => !!p.follow_up_on && p.follow_up_on < today && p.lane === 'working';
+	// The lead sees who has each person.
+	const detail = (p: PersonItem) => [p.job_title, p.company_name, canSeeAll ? ownerText(p) : ''].filter(Boolean).join(' · ');
+	const allPicked = $derived(items.length > 0 && items.every((p) => picked.includes(p.id)));
+</script>
+
+<div class="bar" role="search">
+	<label class="search">
+		<span class="sr-only">Search people</span>
+		<input
+			type="search"
+			class="input"
+			placeholder="Search name, company, email or number"
+			maxlength="100"
+			bind:value={text}
+			oninput={typing}
+			data-testid="people-search"
+		/>
+	</label>
+	<div class="filter">
+		<Select
+			label="Status"
+			value={filters.status}
+			options={[{ value: '', label: 'Any status' }, ...statuses.filter((s) => !s.hidden || s.code === filters.status).map((s) => ({ value: s.code, label: `${s.code} · ${s.label}` }))]}
+			onValueChange={(v) => apply({ status: v })}
+			testid="filter-status"
+		/>
+	</div>
+	<div class="filter">
+		<Select label="Lane" value={filters.lane} options={LANES} onValueChange={(v) => apply({ lane: v })} testid="filter-lane" />
+	</div>
+	<div class="filter">
+		<Select
+			label="Follow-up"
+			value={filters.follow_up}
+			options={FOLLOW_UPS}
+			onValueChange={(v) => apply({ follow_up: v as PeopleFilters['follow_up'] })}
+			testid="filter-follow-up"
+		/>
+	</div>
+	<label>
+		<span class="sr-only">Country</span>
+		<input
+			class="input country"
+			placeholder="Country"
+			maxlength="2"
+			value={filters.country}
+			onchange={(e) => apply({ country: e.currentTarget.value.toUpperCase() })}
+			data-testid="filter-country"
+		/>
+	</label>
+	{#if canSeeAll}
+		<label class="check"><input type="checkbox" checked={filters.unassigned} onchange={(e) => apply({ unassigned: e.currentTarget.checked })} /> Unassigned</label>
+	{/if}
+	{#if activeCount(filters) > 0}
+		<button type="button" class="btn quiet" onclick={() => void goto('?', { replace: true })}>Clear</button>
+	{/if}
+</div>
+
+{#if canMove && items.length > 0}
+	<div class="movebar" role="group" aria-label="With the selected people">
+		<label class="check">
+			<input type="checkbox" checked={allPicked} onchange={(e) => (picked = e.currentTarget.checked ? items.map((p) => p.id) : [])} data-testid="people-pick-all" />
+			Select all shown
+		</label>
+		<span class="count">{picked.length === 0 ? 'None selected' : `${picked.length} selected`}</span>
+		<button type="button" class="btn quiet" aria-disabled={picked.length === 0 ? 'true' : undefined} onclick={() => picked.length && (moving = true)} data-testid="people-move">Move to…</button>
+	</div>
+	<MoveDialog
+		bind:open={moving}
+		title={picked.length === 1 ? 'Move 1 person' : `Move ${picked.length} people`}
+		personIds={picked}
+		onmoved={async () => {
+			picked = [];
+			await invalidate('app:sales_today');
+		}}
+	/>
+{/if}
+
+<List label="People" count={items.length} hideLabel testid="people-list">
+	{#snippet empty()}
+		{#if activeCount(filters) > 0}
+			<EmptyState line="Nobody matches." action={{ label: 'Clear', onclick: () => void goto('?', { replace: true }) }} />
+		{:else}
+			<EmptyState line="No people yet." />
+		{/if}
+	{/snippet}
+	{#each items as p (p.id)}
+		{#snippet pickCell()}
+			<input
+				type="checkbox"
+				class="pick"
+				aria-label="Select {p.name}"
+				checked={picked.includes(p.id)}
+				onchange={(e) => toggle(p.id, e.currentTarget.checked)}
+				data-testid="person-pick"
+			/>
+		{/snippet}
+		<ListRow
+			name={p.name}
+			href="/sales/people/{p.id}"
+			tone={tone(p)}
+			detail={detail(p)}
+			date={p.follow_up_on ? rowDay(p.follow_up_on, today) : ''}
+			action={{ label: 'Open', href: `/sales/people/${p.id}` }}
+			menu={[
+				...(p.main_phone ? [{ label: 'Copy number', onselect: () => void navigator.clipboard?.writeText(p.main_phone ?? '') }] : []),
+				...(p.company_id ? [{ label: 'Open company', href: `/sales/companies/${p.company_id}` }] : [])
+			]}
+			testid="person-row"
+			lead={canMove ? pickCell : undefined}
+		>
+			{#snippet status()}
+				{#if late(p)}
+					<Status kind="late" text="Late: {labels.get(p.status) ?? p.status}" />
+				{:else}
+					<Status kind="neutral" text={labels.get(p.status) ?? p.status} />
+				{/if}
+			{/snippet}
+		</ListRow>
+	{/each}
+</List>
+
+{#if failed}<p class="note">More people could not be loaded. Try again.</p>{/if}
+{#if more}
+	<div class="more">
+		<button type="button" class="btn quiet" aria-disabled={loading} onclick={showMore} data-testid="people-more">Show more</button>
+	</div>
+{/if}
+
+<style>
+	.bar {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		align-items: center;
+		margin-bottom: var(--space-4);
+	}
+	.search {
+		flex: 1 1 18rem;
+		min-width: 0;
+	}
+	.search input {
+		width: 100%;
+	}
+	.country {
+		width: 6rem;
+	}
+	.filter {
+		min-width: 10rem;
+	}
+	.check {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+	.movebar {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2) var(--space-4);
+		align-items: center;
+		margin-bottom: var(--space-3);
+	}
+	.count {
+		color: var(--text-2);
+	}
+	.pick {
+		width: 1.25rem;
+		height: 1.25rem;
+	}
+	.more {
+		display: flex;
+		justify-content: center;
+		margin-bottom: var(--space-6);
+	}
+	.note {
+		color: var(--text-2);
+	}
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+</style>
