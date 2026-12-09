@@ -153,7 +153,10 @@ pub async fn thread(conn: &mut PgConnection, id: Uuid) -> Result<Option<ThreadRo
 }
 
 /// The RFC `Message-ID` of a thread's newest message that has one (to reply to it).
-pub async fn last_rfc_id(conn: &mut PgConnection, thread: Uuid) -> Result<Option<String>, sqlx::Error> {
+pub async fn last_rfc_id(
+    conn: &mut PgConnection,
+    thread: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
         "select rfc_message_id from app.sales_email_messages \
          where thread_id = $1 and rfc_message_id is not null order by at desc, id desc limit 1",
@@ -204,7 +207,11 @@ pub async fn known_addresses(
 }
 
 /// The address bounced: no more email to this person.
-pub async fn set_bounced(conn: &mut PgConnection, person: SalesPersonId, now: DateTime<Utc>) -> Result<bool, sqlx::Error> {
+pub async fn set_bounced(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
     let n = sqlx::query(
         "update app.sales_people set email_bounced = true, updated_at = $2 \
          where id = $1 and not email_bounced",

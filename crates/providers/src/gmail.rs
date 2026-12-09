@@ -166,7 +166,11 @@ pub fn build_rfc822(mail: &OutMail) -> String {
             one_line(&mail.from_addr)
         ));
     }
-    let to: Vec<String> = mail.to.iter().map(|a| format!("<{}>", one_line(a))).collect();
+    let to: Vec<String> = mail
+        .to
+        .iter()
+        .map(|a| format!("<{}>", one_line(a)))
+        .collect();
     h.push_str(&format!("To: {}\r\n", to.join(", ")));
     h.push_str(&format!("Subject: {}\r\n", encode_word(&mail.subject)));
     if let Some(r) = &mail.in_reply_to {
@@ -363,10 +367,7 @@ pub fn parse_message(body: &[u8]) -> Result<InMail, MailError> {
             .or_else(|| header("Message-Id"))
             .map(str::to_string),
         failed_recipients: parse_addresses(header("X-Failed-Recipients").unwrap_or_default()),
-        is_report: m
-            .payload
-            .mime_type
-            .eq_ignore_ascii_case("multipart/report"),
+        is_report: m.payload.mime_type.eq_ignore_ascii_case("multipart/report"),
     })
 }
 

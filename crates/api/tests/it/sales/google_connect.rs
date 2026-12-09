@@ -100,7 +100,13 @@ impl G {
     /// Start Connect Google: `(state cookie "name=value", state param)`.
     pub async fn start(&self, session: &str) -> (String, String) {
         let res = self
-            .req(Method::GET, "/api/sales/google/connect", session, None, None)
+            .req(
+                Method::GET,
+                "/api/sales/google/connect",
+                session,
+                None,
+                None,
+            )
             .await;
         assert_eq!(res.status(), StatusCode::FOUND);
         let state = query_param(&location(&res), "state").expect("state in the consent url");
@@ -171,7 +177,10 @@ async fn connect_redirects_with_exactly_the_three_scopes(pool: PgPool) {
         .await;
     assert_eq!(res.status(), StatusCode::FOUND);
     let to = location(&res);
-    assert!(to.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"), "{to}");
+    assert!(
+        to.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"),
+        "{to}"
+    );
     assert_eq!(query_param(&to, "scope").unwrap(), SCOPES.join(" "));
     assert_eq!(query_param(&to, "access_type").as_deref(), Some("offline"));
     assert_eq!(query_param(&to, "prompt").as_deref(), Some("consent"));
@@ -194,7 +203,13 @@ async fn connect_redirects_with_exactly_the_three_scopes(pool: PgPool) {
     // An artist has no sales area at all.
     let artist = g.h.session_for(g.w.artist).await;
     let res = g
-        .req(Method::GET, "/api/sales/google/connect", &artist, None, None)
+        .req(
+            Method::GET,
+            "/api/sales/google/connect",
+            &artist,
+            None,
+            None,
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
@@ -233,7 +248,10 @@ async fn callback_stores_encrypted_tokens(pool: PgPool) {
     assert_eq!(state, "connected");
     assert_eq!(email, "ravi@xperie.nz");
     for blob in [&refresh, &access] {
-        assert!(!blob.windows(5).any(|w| w == b"fake-"), "token stored in clear");
+        assert!(
+            !blob.windows(5).any(|w| w == b"fake-"),
+            "token stored in clear"
+        );
         assert!(!blob.windows(4).any(|w| w == b"ravi"));
     }
     // The first mailbox check is queued for this rep.
@@ -270,9 +288,7 @@ async fn a_wrong_state_is_refused(pool: PgPool) {
     // Another rep cannot finish this rep's attempt either.
     let other = g.h.session_for(g.w.rep_b).await;
     let (cookie, state) = g.start(&s).await;
-    let to = g
-        .come_back(&other, &cookie, &state, "rina@xperie.nz")
-        .await;
+    let to = g.come_back(&other, &cookie, &state, "rina@xperie.nz").await;
     assert_eq!(to, "/sales/settings?google=failed#email");
     // Without the cookie at all.
     let res = g
@@ -435,7 +451,10 @@ async fn the_rep_comes_back_to_the_sales_page_they_started_from(pool: PgPool) {
             "https://evil.example/x",
             "/sales/settings?google=connected#email".to_string(),
         ),
-        ("/projects", "/sales/settings?google=connected#email".to_string()),
+        (
+            "/projects",
+            "/sales/settings?google=connected#email".to_string(),
+        ),
     ] {
         let res = g
             .req(

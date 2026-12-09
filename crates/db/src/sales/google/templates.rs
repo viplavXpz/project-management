@@ -22,7 +22,10 @@ pub struct TemplateRow {
 const COLS: &str = "id, kind, name, subject, body, attachment_id, link, active, updated_at";
 
 /// Templates by kind then name; only active ones when `active_only`.
-pub async fn list(conn: &mut PgConnection, active_only: bool) -> Result<Vec<TemplateRow>, sqlx::Error> {
+pub async fn list(
+    conn: &mut PgConnection,
+    active_only: bool,
+) -> Result<Vec<TemplateRow>, sqlx::Error> {
     sqlx::query_as(&format!(
         "select {COLS} from app.sales_email_templates where (not $1 or active) \
          order by kind desc, lower(name), id limit 200"
@@ -61,12 +64,27 @@ pub async fn save(
     now: DateTime<Utc>,
 ) -> Result<Option<TemplateRow>, sqlx::Error> {
     match t.id {
-        Some(id) => {
-            sqlx::query_as(&format!(
-                "update app.sales_email_templates set kind = $2, name = $3, subject = $4, body = $5, \
+        Some(id) => sqlx::query_as(&format!(
+            "update app.sales_email_templates set kind = $2, name = $3, subject = $4, body = $5, \
                    link = $6, active = $7, updated_at = $8 where id = $1 returning {COLS}"
+        ))
+        .bind(id)
+        .bind(t.kind)
+        .bind(t.name)
+        .bind(t.subject)
+        .bind(t.body)
+        .bind(t.link)
+        .bind(t.active)
+        .bind(now)
+        .fetch_optional(conn)
+        .await,
+        None => {
+            sqlx::query_as(&format!(
+                "insert into app.sales_email_templates \
+               (studio_id, kind, name, subject, body, link, active, created_at, updated_at) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $8) returning {COLS}"
             ))
-            .bind(id)
+            .bind(studio.as_uuid())
             .bind(t.kind)
             .bind(t.name)
             .bind(t.subject)
@@ -77,21 +95,6 @@ pub async fn save(
             .fetch_optional(conn)
             .await
         }
-        None => sqlx::query_as(&format!(
-            "insert into app.sales_email_templates \
-               (studio_id, kind, name, subject, body, link, active, created_at, updated_at) \
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $8) returning {COLS}"
-        ))
-        .bind(studio.as_uuid())
-        .bind(t.kind)
-        .bind(t.name)
-        .bind(t.subject)
-        .bind(t.body)
-        .bind(t.link)
-        .bind(t.active)
-        .bind(now)
-        .fetch_optional(conn)
-        .await,
     }
 }
 

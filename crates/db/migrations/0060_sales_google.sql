@@ -184,6 +184,8 @@ begin
 end
 $$;
 revoke all on function app.sales_google_seed_studio() from public;
+-- A trigger; as with the other sales triggers, xp_app may execute it (it cannot be called directly).
+grant execute on function app.sales_google_seed_studio() to xp_app;
 create trigger sales_google_seed_studio after insert on app.studios
     for each row execute function app.sales_google_seed_studio();
 

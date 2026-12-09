@@ -143,8 +143,11 @@ mod tests {
 
     #[test]
     fn relevant_when_the_lead_is_in_to() {
-        let r = relevant(&mail("asha@xperie.nz", &["Anita@Brightleaf.example"], &[]), &known())
-            .unwrap();
+        let r = relevant(
+            &mail("asha@xperie.nz", &["Anita@Brightleaf.example"], &[]),
+            &known(),
+        )
+        .unwrap();
         assert_eq!(r.direction, Direction::Out);
         assert_eq!(r.people, vec!["anita@brightleaf.example"]);
     }
@@ -152,7 +155,11 @@ mod tests {
     #[test]
     fn relevant_when_the_lead_is_in_from() {
         let r = relevant(
-            &mail("anita@brightleaf.example", &["asha@xperie.nz"], &["ravi@xperie.nz"]),
+            &mail(
+                "anita@brightleaf.example",
+                &["asha@xperie.nz"],
+                &["ravi@xperie.nz"],
+            ),
             &known(),
         )
         .unwrap();
@@ -162,7 +169,10 @@ mod tests {
     #[test]
     fn only_a_colleague_is_not_relevant() {
         assert_eq!(
-            relevant(&mail("ravi@xperie.nz", &["asha@xperie.nz"], &["boss@xperie.nz"]), &known()),
+            relevant(
+                &mail("ravi@xperie.nz", &["asha@xperie.nz"], &["boss@xperie.nz"]),
+                &known()
+            ),
             None
         );
     }

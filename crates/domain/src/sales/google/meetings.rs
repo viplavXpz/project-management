@@ -77,11 +77,19 @@ pub fn copy_text(
     format!("{hello}, confirming our call on {when}.{join} — {rep}, Xperienz")
 }
 
+/// "Fri 11 Dec, 3:30 pm IST": a meeting time on the timeline, in the rep's zone.
+pub fn when_label(at: DateTime<Utc>, zone_name: &str) -> String {
+    let t = at.with_timezone(&zone(zone_name));
+    format!(
+        "{}, {} {}",
+        t.format("%a %-d %b"),
+        t.format("%-I:%M %P"),
+        abbrev(&t)
+    )
+}
+
 /// The instant of a wall-clock time in `zone_name`; `None` when it does not exist (a DST gap).
-pub fn local_to_utc(
-    zone_name: &str,
-    local: chrono::NaiveDateTime,
-) -> Option<DateTime<Utc>> {
+pub fn local_to_utc(zone_name: &str, local: chrono::NaiveDateTime) -> Option<DateTime<Utc>> {
     zone(zone_name)
         .from_local_datetime(&local)
         .earliest()
@@ -146,6 +154,18 @@ mod tests {
         assert!(
             t.contains("on Thu 10 Dec at 8 pm EST (Fri 6:30 am your time)"),
             "{t}"
+        );
+    }
+
+    #[test]
+    fn a_meeting_time_reads_in_the_reps_zone() {
+        assert_eq!(
+            when_label(at(10, 0), "Asia/Kolkata"),
+            "Fri 11 Dec, 3:30 pm IST"
+        );
+        assert_eq!(
+            when_label(at(10, 0), "Asia/Dubai"),
+            "Fri 11 Dec, 2:00 pm GMT+4"
         );
     }
 

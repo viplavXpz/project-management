@@ -5,6 +5,8 @@
 //! - `SALES_TOKEN_KEY`: 32 bytes, base64. Seals every Google token at rest (AES-256-GCM). Without
 //!   it Connect Google is unavailable ("Email is not set up yet").
 //! - The portal's `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are reused, read from `Config`.
+//! - `SALES_GOOGLE_FAKE=1` (debug and test-endpoints builds only; ignored in a release build):
+//!   every Google service is the fake, for browser tests.
 //!
 //! Tokens never appear in logs, errors or answers: they are opened only to be handed to a Google
 //! client, and every error here is a fixed category.
@@ -85,6 +87,14 @@ impl std::fmt::Debug for TokenKey {
     }
 }
 
+/// The fakes behind a [`GoogleDeps::fake`] (tests script and read them).
+#[derive(Clone)]
+pub struct GoogleFakes {
+    pub oauth: Arc<FakeGoogleOAuth>,
+    pub mail: Arc<FakeMailbox>,
+    pub calendar: Arc<FakeCalendar>,
+}
+
 #[derive(Clone)]
 pub struct GoogleDeps {
     /// `None`: email is not set up on this server.
@@ -93,11 +103,17 @@ pub struct GoogleDeps {
     pub oauth: Option<Arc<dyn GoogleOAuth>>,
     pub mail: Arc<dyn Mailbox>,
     pub calendar: Arc<dyn Calendar>,
+    /// Set when every service is a fake.
+    pub fakes: Option<GoogleFakes>,
     real_oauth: Arc<OnceLock<Option<Arc<dyn GoogleOAuth>>>>,
 }
 
 impl GoogleDeps {
     pub fn from_env() -> Self {
+        #[cfg(any(debug_assertions, feature = "test-endpoints"))]
+        if std::env::var("SALES_GOOGLE_FAKE").is_ok_and(|v| v.trim() == "1") {
+            return Self::fake();
+        }
         let key = std::env::var(KEY_VAR)
             .ok()
             .filter(|v| !v.trim().is_empty())
@@ -122,6 +138,7 @@ impl GoogleDeps {
             oauth: None,
             mail,
             calendar,
+            fakes: None,
             real_oauth: Arc::default(),
         }
     }
@@ -145,9 +162,14 @@ impl GoogleDeps {
     ) -> Self {
         GoogleDeps {
             key: key.map(TokenKey),
-            oauth: Some(oauth),
-            mail,
-            calendar,
+            oauth: Some(oauth.clone()),
+            mail: mail.clone(),
+            calendar: calendar.clone(),
+            fakes: Some(GoogleFakes {
+                oauth,
+                mail,
+                calendar,
+            }),
             real_oauth: Arc::default(),
         }
     }
@@ -305,6 +327,96 @@ pub async fn access_token(
         }
         Err(e) => Err(GoogleAuthError::Unavailable(e.to_string())),
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Browser tests (test-endpoints builds only)
+// ---------------------------------------------------------------------------------------------
+
+/// `POST /api/dev/sales/google` (feature `test-endpoints`, fakes only): `{ "set_email":
+/// { person_id, email } }` gives a person an address; `{ "deliver": { mailbox, from, subject,
+/// body } }` puts a message in a rep's fake mailbox and checks that mailbox at once.
+#[cfg(feature = "test-endpoints")]
+pub fn dev_routes() -> axum::Router<AppState> {
+    axum::Router::new().route("/api/dev/sales/google", axum::routing::post(dev))
+}
+
+#[cfg(feature = "test-endpoints")]
+#[derive(serde::Deserialize)]
+struct DevBody {
+    set_email: Option<DevEmail>,
+    deliver: Option<DevDeliver>,
+}
+
+#[cfg(feature = "test-endpoints")]
+#[derive(serde::Deserialize)]
+struct DevEmail {
+    person_id: uuid::Uuid,
+    email: String,
+}
+
+#[cfg(feature = "test-endpoints")]
+#[derive(serde::Deserialize)]
+struct DevDeliver {
+    mailbox: String,
+    from: String,
+    subject: String,
+    body: String,
+}
+
+#[cfg(feature = "test-endpoints")]
+async fn dev(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::Json(body): axum::Json<DevBody>,
+) -> Result<axum::Json<serde_json::Value>, crate::error::ApiError> {
+    use crate::error::ApiError;
+    let studio: Option<uuid::Uuid> = sqlx::query_scalar("select app.auth_single_studio_id()")
+        .fetch_one(&state.db)
+        .await?;
+    let studio = StudioId(studio.ok_or(ApiError::NotFound)?);
+    if let Some(e) = body.set_email {
+        db::sales::with_system(&state.db, studio, async |c| {
+            sqlx::query("update app.sales_people set email = $2 where id = $1")
+                .bind(e.person_id)
+                .bind(&e.email)
+                .execute(c)
+                .await
+        })
+        .await?;
+    }
+    if let Some(d) = body.deliver {
+        let Some(fakes) = &state.sales.google.fakes else {
+            return Err(ApiError::NotFound);
+        };
+        let now = state.clock.now();
+        fakes.mail.deliver(
+            &d.mailbox,
+            providers::gmail::InMail {
+                from_addr: d.from.to_lowercase(),
+                to: vec![d.mailbox.to_lowercase()],
+                subject: d.subject.clone(),
+                snippet: d.body.chars().take(100).collect(),
+                body_text: d.body.clone(),
+                at: now,
+                ..providers::gmail::InMail::default()
+            },
+        );
+        let user: Option<uuid::Uuid> = db::sales::with_system(&state.db, studio, async |c| {
+            sqlx::query_scalar(
+                "select user_id from app.sales_google_connections where lower(email) = lower($1)",
+            )
+            .bind(&d.mailbox)
+            .fetch_optional(c)
+            .await
+        })
+        .await?;
+        if let Some(u) = user {
+            crate::sales_jobs::google::check_rep(&state, studio, UserId(u))
+                .await
+                .map_err(|_| ApiError::Internal("mailbox check"))?;
+        }
+    }
+    Ok(axum::Json(serde_json::json!({})))
 }
 
 #[cfg(test)]

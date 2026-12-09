@@ -105,13 +105,21 @@ mod tests {
 
     #[test]
     fn a_missing_value_uses_the_fallback() {
-        let r = render("", "Hi {{first_name|there}}, {{company}}.", &TemplateVars::default());
+        let r = render(
+            "",
+            "Hi {{first_name|there}}, {{company}}.",
+            &TemplateVars::default(),
+        );
         assert_eq!(r.body, "Hi there, .");
     }
 
     #[test]
     fn an_unknown_token_stays_and_is_reported() {
-        let r = render("{{deal_size}}", "Hi {{first_name}} {{deal_size}} {{oops", &vars());
+        let r = render(
+            "{{deal_size}}",
+            "Hi {{first_name}} {{deal_size}} {{oops",
+            &vars(),
+        );
         assert_eq!(r.subject, "{{deal_size}}");
         assert_eq!(r.body, "Hi Anita {{deal_size}} {{oops");
         assert_eq!(r.unknown, vec!["deal_size"]);

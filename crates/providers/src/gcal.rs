@@ -328,7 +328,10 @@ mod tests {
         let v = json!({"conferenceData": {"entryPoints": [
             {"entryPointType": "phone", "uri": "tel:1"},
             {"entryPointType": "video", "uri": "https://meet.google.com/b"}]}});
-        assert_eq!(meet_url_of(&v).as_deref(), Some("https://meet.google.com/b"));
+        assert_eq!(
+            meet_url_of(&v).as_deref(),
+            Some("https://meet.google.com/b")
+        );
     }
 
     #[tokio::test]

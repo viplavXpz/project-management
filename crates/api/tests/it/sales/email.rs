@@ -1,2 +1,606 @@
-//! Sales CRM API tests, owned by lane E. Laid empty by the foundation (declared in
-//! `sales/mod.rs` so no lane edits that file).
+//! Lane E, Task E2: email from the rep's own mailbox, templates, brochure, replies.
+
+use api::sales_jobs::google::{MAILBOX_CHECK, check_rep, handlers, periodic};
+use axum::{
+    body::Body,
+    http::{Method, Request, StatusCode, header},
+};
+use chrono::Duration;
+use domain::clock::Clock;
+use domain::sales::ids::SalesPersonId;
+use providers::gmail::InMail;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+use super::google_connect::{G, g_harness};
+use crate::common::*;
+
+const ANITA: &str = "anita@brightleaf.example";
+
+impl G {
+    async fn send(
+        &self,
+        session: &str,
+        person: SalesPersonId,
+        body: Value,
+        key: Option<&str>,
+    ) -> (StatusCode, Value) {
+        let mut req = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/sales/email/{person}/send"))
+            .header(header::COOKIE, format!("xp_session={session}"))
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(k) = key {
+            req = req.header("idempotency-key", k);
+        }
+        let res = self
+            .h
+            .send(req.body(Body::from(body.to_string())).unwrap())
+            .await;
+        (res.status(), body_json(res).await)
+    }
+
+    async fn view(&self, session: &str, person: SalesPersonId) -> Value {
+        let res = self
+            .req(
+                Method::GET,
+                &format!("/api/sales/email/{person}"),
+                session,
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        body_json(res).await
+    }
+
+    async fn needs_email(&self, person: SalesPersonId) -> bool {
+        sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+            "select needs_email_at from app.sales_people where id = $1",
+        )
+        .bind(person.as_uuid())
+        .fetch_one(&self.h.db.admin)
+        .await
+        .unwrap()
+        .is_some()
+    }
+
+    async fn timeline(&self, person: SalesPersonId) -> Vec<String> {
+        sqlx::query_scalar(
+            "select summary from app.sales_timeline where person_id = $1 order by at, created_at",
+        )
+        .bind(person.as_uuid())
+        .fetch_all(&self.h.db.admin)
+        .await
+        .unwrap()
+    }
+
+    fn incoming(&self, from: &str, to: &[&str], subject: &str, thread: &str) -> InMail {
+        InMail {
+            thread_id: thread.into(),
+            from_addr: from.into(),
+            to: to.iter().map(|s| s.to_string()).collect(),
+            subject: subject.into(),
+            at: self.h.clock.now() + Duration::minutes(1),
+            snippet: format!("{subject} snippet"),
+            body_text: "Thanks, sounds good.".into(),
+            ..InMail::default()
+        }
+    }
+}
+
+fn hello() -> Value {
+    json!({ "subject": "Films for Brightleaf", "body": "Hi Anita,\nHere is our reel." })
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn send_goes_from_the_reps_own_address_and_is_stored(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (status, body) = g.send(&s, anita, hello(), None).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["to"], ANITA);
+    let sent = g.mail.sent();
+    assert_eq!(sent.len(), 1);
+    let (mailbox, mail) = &sent[0];
+    assert_eq!(mailbox, "ravi@xperie.nz");
+    assert_eq!(mail.from_addr, "ravi@xperie.nz");
+    assert_eq!(mail.from_name, "Ravi Rep");
+    assert_eq!(mail.to, vec![ANITA]);
+    assert_eq!(mail.subject, "Films for Brightleaf");
+    let v = g.view(&s, anita).await;
+    assert_eq!(v["can_send"], true);
+    let threads = v["threads"].as_array().unwrap();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0]["mine"], true);
+    assert_eq!(threads[0]["messages"][0]["direction"], "out");
+    assert_eq!(
+        g.timeline(anita).await,
+        vec!["Email sent: Films for Brightleaf"]
+    );
+    // A reply in the same thread goes into the Gmail thread.
+    let thread_id = body["thread_id"].as_str().unwrap();
+    let (status, _) = g
+        .send(
+            &s,
+            anita,
+            json!({ "subject": "Re: Films", "body": "One more thing.", "thread_id": thread_id }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let gmail_thread: String =
+        sqlx::query_scalar("select gmail_thread_id from app.sales_email_threads")
+            .fetch_one(&g.h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(g.mail.sent()[1].1.thread_id, Some(gmail_thread));
+    assert_eq!(
+        g.count("select count(*) from app.sales_email_threads")
+            .await,
+        1
+    );
+    // Another rep cannot see the person's email at all.
+    let other = g.h.session_for(g.w.rep_b).await;
+    let res = g
+        .req(
+            Method::GET,
+            &format!("/api/sales/email/{anita}"),
+            &other,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let (status, _) = g.send(&other, anita, hello(), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reply_in_the_thread_is_picked_up_and_raises_the_inbox(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    // The first check after Connect (no marker yet) reads the last 14 days.
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let (_, body) = g.send(&s, anita, hello(), None).await;
+    let gmail_thread = g.mail.sent()[0].1.thread_id.clone();
+    assert!(gmail_thread.is_none());
+    let thread_of_sent: String =
+        sqlx::query_scalar("select gmail_thread_id from app.sales_email_threads")
+            .fetch_one(&g.h.db.admin)
+            .await
+            .unwrap();
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(
+            ANITA,
+            &["ravi@xperie.nz"],
+            "Re: Films for Brightleaf",
+            &thread_of_sent,
+        ),
+    );
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 1, "{done:?}");
+    assert!(g.needs_email(anita).await);
+    let v = g.view(&s, anita).await;
+    let threads = v["threads"].as_array().unwrap();
+    assert_eq!(threads.len(), 1, "the reply joins the thread");
+    assert_eq!(threads[0]["id"], body["thread_id"]);
+    let msgs = threads[0]["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[1]["direction"], "in");
+    assert!(
+        g.timeline(anita)
+            .await
+            .contains(&"Email reply: Re: Films for Brightleaf".to_string())
+    );
+    // Checking again keeps nothing twice.
+    assert_eq!(
+        check_rep(&g.h.state, g.w.studio, g.w.rep_a)
+            .await
+            .unwrap()
+            .kept,
+        0
+    );
+    // Answering (after reading it) clears the Inbox flag.
+    g.h.clock.set(g.h.clock.now() + Duration::minutes(2));
+    let (status, _) = g.send(&s, anita, hello(), None).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(!g.needs_email(anita).await);
+    // The job runs it too: the periodic check is registered every 3 minutes.
+    assert_eq!(periodic()[0].kind, MAILBOX_CHECK);
+    assert_eq!(periodic()[0].every, Duration::minutes(3));
+    api::sales_jobs::ensure_periodic(&g.h.state, &periodic(), g.h.clock.now())
+        .await
+        .unwrap();
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Another", ""),
+    );
+    let ran = api::sales_jobs::run_once(&g.h.state, &handlers(), 4).await;
+    assert!(ran >= 1);
+    assert!(g.needs_email(anita).await);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn mail_with_no_known_person_is_never_stored(pool: PgPool) {
+    let g = g_harness(pool).await;
+    g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let before = g
+        .count("select count(*) from app.sales_email_messages")
+        .await;
+    let entries = g.count("select count(*) from app.sales_timeline").await;
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming("boss@xperie.nz", &["ravi@xperie.nz"], "Payroll", ""),
+    );
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming("news@shop.example", &["ravi@xperie.nz"], "Sale", ""),
+    );
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 0);
+    assert_eq!(
+        g.count("select count(*) from app.sales_email_messages")
+            .await,
+        before
+    );
+    assert_eq!(
+        g.count("select count(*) from app.sales_email_threads")
+            .await,
+        0
+    );
+    assert_eq!(
+        g.count("select count(*) from app.sales_timeline").await,
+        entries
+    );
+    // Nothing of those messages anywhere in the database's text.
+    assert_eq!(
+        g.count(
+            "select count(*) from app.sales_timeline where summary like '%Payroll%' or summary like '%Sale%'"
+        )
+        .await,
+        0
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn another_reps_lead_in_my_mailbox_is_not_stored_for_me(pool: PgPool) {
+    let g = g_harness(pool).await;
+    // Bina is rep B's lead; she writes to rep A.
+    let bina = g
+        .person(g.w.rep_b, "Bina Shah", Some("bina@other.example"))
+        .await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming("bina@other.example", &["ravi@xperie.nz"], "Hello Ravi", ""),
+    );
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 0);
+    assert_eq!(
+        g.count("select count(*) from app.sales_email_messages")
+            .await,
+        0
+    );
+    assert!(!g.needs_email(bina).await);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_thread_with_a_colleague_keeps_only_the_leads_messages(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    // Anita writes with a colleague cc'd; then the colleague and Ravi talk alone.
+    let mut m = g.incoming(ANITA, &["ravi@xperie.nz"], "Brief", "tx");
+    m.cc = vec!["lata@xperie.nz".into()];
+    g.mail.deliver("ravi@xperie.nz", m);
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming("lata@xperie.nz", &["ravi@xperie.nz"], "Re: Brief", "tx"),
+    );
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let v = g.view(&g.h.session_for(g.w.rep_a).await, anita).await;
+    let msgs = v["threads"][0]["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0]["from"], ANITA);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_bounce_blocks_further_sending(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    let (status, _) = g.send(&s, anita, hello(), None).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let mut bounce = g.incoming(
+        "mailer-daemon@googlemail.com",
+        &["ravi@xperie.nz"],
+        "Delivery Status Notification (Failure)",
+        "",
+    );
+    bounce.body_text = format!(
+        "Address not found\nYour message wasn't delivered to {ANITA} because the address \
+         couldn't be found."
+    );
+    g.mail.deliver("ravi@xperie.nz", bounce);
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.bounces, 1);
+    assert!(
+        g.timeline(anita)
+            .await
+            .contains(&"Email bounced".to_string())
+    );
+    let (status, body) = g.send(&s, anita, hello(), None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "bounced");
+    let v = g.view(&s, anita).await;
+    assert_eq!(v["can_send"], false);
+    assert_eq!(v["why_not"], "bounced");
+    assert_eq!(g.mail.sent().len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_opted_out_person_cannot_be_emailed(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let nomail = g.person(g.w.rep_a, "No Mail", None).await;
+    let s = g.h.session_for(g.w.rep_a).await;
+    // Not connected yet.
+    let (status, body) = g.send(&s, anita, hello(), None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "not_connected");
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (status, body) = g.send(&s, nomail, hello(), None).await;
+    assert_eq!(
+        (status, body["code"].clone()),
+        (StatusCode::CONFLICT, json!("no_email"))
+    );
+    sqlx::query("update app.sales_people set email_opt_out = true where id = $1")
+        .bind(anita.as_uuid())
+        .execute(&g.h.db.admin)
+        .await
+        .unwrap();
+    let (status, body) = g.send(&s, anita, hello(), None).await;
+    assert_eq!(
+        (status, body["code"].clone()),
+        (StatusCode::CONFLICT, json!("opted_out"))
+    );
+    assert_eq!(g.view(&s, anita).await["why_not"], "opted_out");
+    assert!(g.mail.sent().is_empty());
+}
+
+/// Upload a brochure file to the launch template as the sales lead; returns the template id.
+async fn brochure_with_file(g: &G) -> String {
+    let lead = g.h.session_for(g.w.lead).await;
+    let res = g
+        .req(Method::GET, "/api/sales/email/templates", &lead, None, None)
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let all = body_json(res).await;
+    let t = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "Xperienz brochure")
+        .expect("the launch brochure template")
+        .clone();
+    assert_eq!(t["kind"], "brochure");
+    assert!(t["file"].is_null());
+    let id = t["id"].as_str().unwrap().to_string();
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(format!(
+            "/api/sales/email/templates/{id}/attachment?file_name=Xperienz%20brochure.pdf"
+        ))
+        .header(header::COOKIE, format!("xp_session={lead}"))
+        .header(header::CONTENT_TYPE, "application/pdf")
+        .body(Body::from(&b"%PDF-1.4 brochure"[..]))
+        .unwrap();
+    let res = g.h.send(req).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let t = body_json(res).await;
+    assert_eq!(t["file"]["file_name"], "Xperienz brochure.pdf");
+    id
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn brochure_sends_the_template_with_its_attachment_and_writes_the_timeline(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    // Before a file is uploaded, nothing goes.
+    let v = g.view(&s, anita).await;
+    let t = v["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["kind"] == "brochure")
+        .unwrap()
+        .clone();
+    assert_eq!(t["subject"], "Xperienz brochure for Anita Rao Co");
+    assert!(t["body"].as_str().unwrap().starts_with("Hi Anita,"));
+    let uri = format!("/api/sales/email/{anita}/brochure");
+    let body = json!({ "template_id": t["id"] });
+    let res = g
+        .req(Method::POST, &uri, &s, None, Some(body.clone()))
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    // A rep cannot upload; the lead can.
+    let res = g
+        .req(Method::GET, "/api/sales/email/templates", &s, None, None)
+        .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    brochure_with_file(&g).await;
+    let res = g.req(Method::POST, &uri, &s, None, Some(body)).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    assert_eq!(body_json(res).await["to"], ANITA);
+    let (_, mail) = &g.mail.sent()[0];
+    assert_eq!(mail.subject, "Xperienz brochure for Anita Rao Co");
+    assert_eq!(mail.attachments.len(), 1);
+    assert_eq!(mail.attachments[0].file_name, "Xperienz brochure.pdf");
+    assert_eq!(mail.attachments[0].data, b"%PDF-1.4 brochure");
+    assert!(mail.body_text.contains("Ravi Rep"));
+    assert_eq!(
+        g.timeline(anita).await,
+        vec!["Brochure sent: Xperienz brochure"]
+    );
+    // The status is left alone (MB only if the rep picks it).
+    let status: String = sqlx::query_scalar("select status from app.sales_people where id = $1")
+        .bind(anita.as_uuid())
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(status, "UNKNOWN");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn templates_are_kept_by_the_lead_and_unknown_tokens_reported(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let lead = g.h.session_for(g.w.lead).await;
+    let res = g
+        .req(
+            Method::PUT,
+            "/api/sales/email/templates",
+            &lead,
+            None,
+            Some(json!({ "templates": [{
+                "kind": "email", "name": "Intro",
+                "subject": "Films for {{company}}",
+                "body": "Hi {{first_name|there}}, {{deal_size}}"
+            }]})),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body_json(res).await.as_array().unwrap().len(), 2);
+    let rep = g.h.session_for(g.w.rep_a).await;
+    let v = g.view(&rep, anita).await;
+    let intro = v["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "Intro")
+        .unwrap()
+        .clone();
+    assert_eq!(intro["subject"], "Films for Anita Rao Co");
+    assert_eq!(intro["body"], "Hi Anita, {{deal_size}}");
+    assert_eq!(intro["unknown_tokens"], json!(["deal_size"]));
+    // A rep cannot change templates.
+    let res = g
+        .req(
+            Method::PUT,
+            "/api/sales/email/templates",
+            &rep,
+            None,
+            Some(json!({ "templates": [] })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_same_idempotency_key_sends_once(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let (a, first) = g.send(&s, anita, hello(), Some("k-1")).await;
+    let (b, second) = g.send(&s, anita, hello(), Some("k-1")).await;
+    assert_eq!((a, b), (StatusCode::CREATED, StatusCode::CREATED));
+    assert_eq!(first, second);
+    assert_eq!(g.mail.sent().len(), 1);
+    assert_eq!(
+        g.count("select count(*) from app.sales_email_messages")
+            .await,
+        1
+    );
+    // A failed send frees its key.
+    g.mail.fail_sends(true);
+    let (status, _) = g.send(&s, anita, hello(), Some("k-2")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    g.mail.fail_sends(false);
+    let (status, _) = g.send(&s, anita, hello(), Some("k-2")).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(g.mail.sent().len(), 2);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_expired_history_marker_falls_back_to_a_bounded_search(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    let first = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert!(first.fell_back, "no marker yet: the first check searches");
+    let marker: Option<String> =
+        sqlx::query_scalar("select history_id from app.sales_google_connections")
+            .fetch_one(&g.h.db.admin)
+            .await
+            .unwrap();
+    assert!(marker.is_some());
+    // The rep is away; Google forgets the marker; Anita writes meanwhile.
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "While you were away", ""),
+    );
+    g.mail.expire_history("ravi@xperie.nz");
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert!(done.fell_back);
+    assert_eq!(done.kept, 1);
+    assert!(g.needs_email(anita).await);
+    let searches = g.mail.searches();
+    let last = searches.last().unwrap();
+    assert!(last.starts_with("newer_than:14d ("), "{last}");
+    assert!(last.contains(&format!("from:{ANITA} OR to:{ANITA}")));
+    // 120 known people: searched 50 at a time.
+    for i in 0..119 {
+        g.person(
+            g.w.rep_a,
+            &format!("P{i}"),
+            Some(&format!("p{i}@lead.example")),
+        )
+        .await;
+    }
+    g.mail.expire_history("ravi@xperie.nz");
+    let n = g.mail.searches().len();
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(g.mail.searches().len() - n, 3);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn needs_reconnect_stops_the_check_and_says_so_on_send(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    // Google revokes access (an admin action): the next call is refused.
+    g.mail.revoke_access("ravi@xperie.nz");
+    g.oauth.kill_grant("ravi@xperie.nz");
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 0);
+    let state: String = sqlx::query_scalar("select state from app.sales_google_connections")
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(state, "needs_reconnect");
+    // The check now skips the rep without calling Google.
+    let searches = g.mail.searches().len();
+    assert_eq!(
+        check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap(),
+        Default::default()
+    );
+    assert_eq!(g.mail.searches().len(), searches);
+    // Sending says so; nothing is lost (the thread and its messages stay).
+    let (status, body) = g.send(&s, anita, hello(), None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "needs_reconnect");
+    let v = g.view(&s, anita).await;
+    assert_eq!(v["why_not"], "needs_reconnect");
+    assert_eq!(v["google"]["state"], "needs_reconnect");
+}

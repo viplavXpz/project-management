@@ -352,8 +352,7 @@ impl GoogleOAuth for FakeGoogleOAuth {
     async fn refresh(&self, refresh_token: &str) -> Result<Tokens, OAuthError> {
         let mut s = self.state.lock().unwrap();
         s.refreshes += 1;
-        if s.dead_grants.contains(refresh_token) || s.revoked.iter().any(|r| r == refresh_token)
-        {
+        if s.dead_grants.contains(refresh_token) || s.revoked.iter().any(|r| r == refresh_token) {
             return Err(OAuthError::InvalidGrant);
         }
         let Some(email) = fake_token_email(refresh_token).map(str::to_string) else {

@@ -59,7 +59,10 @@ pub struct NewConnection<'a> {
 }
 
 /// The user's connection, or `None` (not connected, or not the context's to see).
-pub async fn get(conn: &mut PgConnection, user: UserId) -> Result<Option<ConnectionRow>, sqlx::Error> {
+pub async fn get(
+    conn: &mut PgConnection,
+    user: UserId,
+) -> Result<Option<ConnectionRow>, sqlx::Error> {
     sqlx::query_as(&format!(
         "select {COLS} from app.sales_google_connections where user_id = $1"
     ))
