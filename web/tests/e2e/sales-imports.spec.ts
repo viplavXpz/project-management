@@ -11,7 +11,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { pickOption } from './controls';
 import { API, WEB } from './stack';
-import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
+import { localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 
 test.use({ baseURL: WEB });
 
@@ -19,7 +19,8 @@ const SHEET = fileURLToPath(new URL('../../../crates/api/tests/fixtures/sales/ol
 
 let f: SalesFixture;
 
-test.beforeEach(async ({ request }) => {
+test.beforeEach(async ({ context, request }) => {
+	await localOnly(context);
 	const seed = await request.post(`${API}/api/test/seed`);
 	expect(seed.ok(), 'the test seed must succeed').toBeTruthy();
 	f = await salesFixture(request);

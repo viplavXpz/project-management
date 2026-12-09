@@ -46,6 +46,30 @@ describe('the call state', () => {
 		expect(m.settled(null)).toEqual({ personId: 'p1', callId: 'c1', connected: undefined, source: 'browser' });
 	});
 
+	it('a_start_reply_after_our_leg_was_answered_still_gives_the_call_its_id', () => {
+		// Exotel can ring the rep's own leg before the "call started" reply reaches the tab.
+		const m = createCallMachine(clock().now);
+		m.press({ personId: 'p1', name: 'Anita Rao' });
+		expect(m.invite(null)).toBe('answer');
+		m.connected();
+		expect(m.phase).toBe('on_call');
+		m.started({ callId: 'c1', providerCallId: 'sid-1' });
+		expect(m.phase).toBe('on_call');
+		expect(m.call?.callId).toBe('c1');
+		m.ended();
+		expect(m.settled(false)).toEqual({ personId: 'p1', callId: 'c1', connected: false, source: 'browser' });
+	});
+
+	it('a_start_reply_after_the_call_ended_still_gives_the_call_its_id', () => {
+		const m = createCallMachine(clock().now);
+		m.press({ personId: 'p1', name: 'Anita Rao' });
+		m.connected();
+		m.ended();
+		m.started({ callId: 'c1', providerCallId: null });
+		expect(m.phase).toBe('ended');
+		expect(m.settled(null)).toEqual({ personId: 'p1', callId: 'c1', connected: undefined, source: 'browser' });
+	});
+
 	it('a_refused_start_goes_back_to_idle', () => {
 		const m = createCallMachine(clock().now);
 		m.press({ personId: 'p1', name: 'Anita Rao' });

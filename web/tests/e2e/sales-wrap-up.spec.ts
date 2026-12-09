@@ -5,14 +5,15 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
+import { localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
 
 let f: SalesFixture;
 
-test.beforeEach(async ({ request }) => {
+test.beforeEach(async ({ context, request }) => {
+	await localOnly(context);
 	const res = await request.post(`${API}/api/test/seed`);
 	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
 	f = await salesFixture(request);
@@ -41,6 +42,15 @@ async function callFromPhone(page: Page) {
 	await expect(page.getByTestId('wrapup-card')).toBeVisible();
 }
 
+/** "Save and next" moves on to the next person on the rep's list (design §7.1): come back to
+ *  the person the call was with. */
+async function saveAndBack(page: Page, personId: string) {
+	await page.getByTestId('wrapup-card').getByTestId('wrapup-save').click();
+	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+	await page.goto(`/sales/people/${personId}`);
+	await hydrated(page);
+}
+
 test('no answer: the person shows NR and attempt 1', async ({ page }) => {
 	const p = mineAt(0);
 	await noDialler(page);
@@ -49,8 +59,7 @@ test('no answer: the person shows NR and attempt 1', async ({ page }) => {
 	await hydrated(page);
 	await callFromPhone(page);
 	await page.getByTestId('toggle-no-answer').click();
-	await page.getByTestId('wrapup-save').click();
-	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+	await saveAndBack(page, p.id);
 	await expect(page.getByTestId('timeline').getByText('NR. No answer, attempt 1.')).toBeVisible();
 	await expect(page.getByText('NR', { exact: false }).first()).toBeVisible();
 });
@@ -67,8 +76,7 @@ test('connected: CB tomorrow with a remark lands on the timeline', async ({ page
 	await card.getByTestId('status-CB').click();
 	await card.getByTestId('chip-Tomorrow').click();
 	await card.getByTestId('wrapup-remark').fill('Liked the mixer film.');
-	await card.getByTestId('wrapup-save').click();
-	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+	await saveAndBack(page, p.id);
 	await expect(page.getByTestId('timeline').getByText('CB. Liked the mixer film.')).toBeVisible();
 });
 
@@ -83,9 +91,12 @@ test('Escape shrinks the card to the pill, and the pill blocks a call to someone
 	await page.keyboard.press('Escape');
 	await expect(page.getByTestId('wrapup-card')).toBeHidden();
 	await expect(page.getByTestId('wrapup-pill')).toHaveText('1 call to wrap up');
-	// Another person's call cannot start until this one is saved.
-	await page.goto(`/sales/people/${second.id}`);
-	await hydrated(page);
+	// Another person's call cannot start until this one is saved. The rep moves on in the app (a
+	// colleague at the same company); the card stays a pill.
+	await page.getByRole('tab', { name: /^Company/ }).click();
+	await page.getByRole('link', { name: second.name, exact: true }).click();
+	await expect(page.getByRole('heading', { name: second.name, level: 1 })).toBeVisible();
+	await expect(page.getByTestId('wrapup-pill')).toBeVisible();
 	await page.getByTestId('phone-menu').first().click();
 	await expect(page.getByRole('menuitem', { name: /Wrap up the last call first/ })).toBeVisible();
 	await page.keyboard.press('Escape');
@@ -151,7 +162,7 @@ test('a call back from the no answer form sets CB', async ({ page }) => {
 	await page.getByTestId('toggle-no-answer').click();
 	await page.getByTestId('call-back-on').click();
 	await page.getByTestId('callback').getByRole('button', { name: 'Tomorrow' }).click();
-	await page.getByTestId('wrapup-save').click();
+	await saveAndBack(page, p.id);
 	await expect(page.getByTestId('timeline').getByText(/^CB\. No answer, attempt 1\./)).toBeVisible();
 });
 

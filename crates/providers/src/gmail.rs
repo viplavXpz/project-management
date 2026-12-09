@@ -665,6 +665,18 @@ impl FakeMailbox {
     pub fn fail_sends(&self, on: bool) {
         self.state.lock().unwrap().fail_sends = on;
     }
+
+    /// Empty every mailbox (a browser test's fresh world). The history and id counters keep
+    /// counting, so nothing from before is ever named again.
+    pub fn forget_all(&self) {
+        let mut s = self.state.lock().unwrap();
+        let (history, next_id) = (s.history, s.next_id);
+        *s = FakeMailState {
+            history,
+            next_id,
+            ..FakeMailState::default()
+        };
+    }
 }
 
 #[async_trait]

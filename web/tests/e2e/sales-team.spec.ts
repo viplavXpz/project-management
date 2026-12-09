@@ -6,7 +6,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { pickOption } from './controls';
-import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
+import { localContext, localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
@@ -19,8 +19,7 @@ let seed: Seed;
 let f: SalesFixture;
 
 test.beforeEach(async ({ context, request }) => {
-	// Never reach a live provider (Google, Exotel, Meta).
-	await context.route(/^https?:\/\/([a-z0-9-]+\.)*(google|googleapis|gstatic|exotel|facebook|whatsapp)\.(com|in|net)\//, (r) => r.abort());
+	await localOnly(context);
 	const res = await request.post(`${API}/api/test/seed`);
 	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
 	seed = await res.json();
@@ -57,7 +56,7 @@ test('a rep with too many late follow-ups is flagged @integration', async ({ pag
 	const mine = f.people.filter((p) => p.owner_id === f.rep_a.id).slice(0, 6);
 	await signInAs(page, f.rep_a.email);
 	await lateFollowUps(page, mine.map((p) => p.id));
-	const lead = await (await browser.newContext({ baseURL: WEB })).newPage();
+	const lead = await (await localContext(browser)).newPage();
 	await signInAs(lead, f.lead.email);
 	await lead.goto('/sales/team');
 	await hydrated(lead);
@@ -172,7 +171,7 @@ test('onboarding a company makes the project and an Admin sees the notice @integ
 	await dialog.getByRole('button', { name: 'Mark onboarded' }).click();
 	await expect(page.getByTestId('onboarded')).toContainText('Onboarded');
 
-	const admin = await (await browser.newContext({ baseURL: WEB })).newPage();
+	const admin = await (await localContext(browser)).newPage();
 	await signInAs(admin, seed.admin_email);
 	await admin.goto('/notifications');
 	await hydrated(admin);
@@ -192,9 +191,9 @@ test('choosing Company onboarded on the person page opens onboarding, not a plai
 	await expect(dialog).toBeVisible();
 	await dialog.getByLabel('Project name').fill('Launch film');
 	await dialog.getByRole('button', { name: 'Mark onboarded' }).click();
-	// The dialog's own name ("Mark … onboarded") holds the same words: wait for it to go first.
-	await expect(dialog).toBeHidden();
-	await expect(page.getByText(`${company.name} onboarded`)).toBeVisible();
+	// Saved: the dialog (titled "Mark … onboarded", the same words) closes, the toast says so.
+	await expect(dialog).toHaveCount(0);
+	await expect(page.getByText(`${company.name} onboarded`, { exact: true })).toBeVisible();
 	await expect
 		.poll(async () => ((await (await page.request.get(`/api/sales/people/${person.id}`)).json()) as { status: string }).status)
 		.toBe('CO');

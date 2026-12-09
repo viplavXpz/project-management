@@ -224,6 +224,40 @@ async fn a_recording_that_comes_late_is_copied(pool: PgPool) {
     assert_eq!(tab(&t, &t.rep_a).await["calls"][0]["recording"], "ready");
 }
 
+/// The live hints rep A got about this call.
+async fn call_hints(t: &Calling, call: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "select count(*) from app.live_events where topic = 'sales_calls' and user_id = $1 and subject_id = $2",
+    )
+    .bind(t.w.rep_a.as_uuid())
+    .bind(call)
+    .fetch_one(&t.h.db.admin)
+    .await
+    .unwrap()
+}
+
+/// Wave 2 (browser specs): a Calls tab left open showed "Recording on its way" until a reload,
+/// because the copy landing told no one. The rep's tab is now told, with the call's id.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_rep_is_told_when_the_recording_lands(pool: PgPool) {
+    let t = calling(pool).await;
+    let id = answered_call(&t, false).await;
+    let before = call_hints(&t, id).await;
+    t.fake.script_recording(
+        URL,
+        Ok(RecordingBytes {
+            content_type: "audio/mpeg".into(),
+            bytes: AUDIO.to_vec(),
+        }),
+    );
+    t.later(Duration::minutes(1)).await;
+    assert_eq!(tab(&t, &t.rep_a).await["calls"][0]["recording"], "ready");
+    assert!(
+        call_hints(&t, id).await > before,
+        "the rep's Calls tab is told"
+    );
+}
+
 async fn purge(t: &Calling) {
     sqlx::query(
         "insert into app.sales_jobs (studio_id, kind, payload, idempotency_key, run_after, created_at, updated_at) \

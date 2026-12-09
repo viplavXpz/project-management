@@ -12,7 +12,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { createHmac } from 'node:crypto';
 import { API, WEB } from './stack';
-import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
+import { localContext, localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 
 test.use({ baseURL: WEB });
 test.describe.configure({ timeout: 90_000 });
@@ -21,7 +21,8 @@ const E2E_META_SECRET = 'e2e-only-meta-app-secret-0123456789abcdef';
 
 let world: SalesFixture;
 
-test.beforeEach(async ({ request }) => {
+test.beforeEach(async ({ context, request }) => {
+	await localOnly(context);
 	const seed = await request.post(`${API}/api/test/seed`);
 	expect(seed.ok(), 'the test seed must succeed').toBeTruthy();
 	world = await salesFixture(request);
@@ -110,9 +111,13 @@ test('Done clears the row and Undo brings it back', async ({ page, request }) =>
 });
 
 test('an unknown caller needs a Claim, and the second rep is told someone else has it', async ({ page, browser, request }) => {
-	const free = world.people.find((x) => x.owner_id === null);
-	test.skip(!free, 'the fixture has no unassigned person');
-	if (!free) return;
+	// A rep's Inbox shows an unassigned person only when they are an unknown caller (fix round
+	// S3): the lead a missed call from an unknown number made, who then writes on WhatsApp.
+	const seed = await request.post(`${API}/api/test/seed`);
+	expect(seed.ok(), 'the test seed must succeed').toBeTruthy();
+	world = await salesFixture(request, { unknown_caller: true });
+	const free = world.unknown_caller;
+	if (!free) throw new Error('the fixture made no unknown caller');
 	await incoming(request, free.phone, 'Hi, who handles my brand film?');
 	await signInAs(page, world.rep_a.email);
 	await openInbox(page);
@@ -122,7 +127,7 @@ test('an unknown caller needs a Claim, and the second rep is told someone else h
 	await expect(page.getByTestId('wa-composer')).toHaveCount(0);
 
 	// Rep B has the same row open, and presses Claim a moment later.
-	const other = await browser.newContext({ baseURL: WEB });
+	const other = await localContext(browser);
 	const page2 = await other.newPage();
 	await signInAs(page2, world.rep_b.email);
 	await openInbox(page2);

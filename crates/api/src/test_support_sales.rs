@@ -6,8 +6,14 @@
 //! lists ("Hot list" priority 10, "Cold list" priority 100), six companies (two for each rep,
 //! two unassigned) and twenty people at them, each with a valid Indian main number. Everyone
 //! starts at status UNKNOWN. Answers the ids and the sign-in emails.
+//!
+//! With `{"unknown_caller": true}` it also adds the lead a missed call from an unknown number
+//! makes (unassigned, flagged an unknown caller, no company: the one kind of unassigned person a
+//! rep sees and claims in the Inbox), answered as `unknown_caller`; both reps' day target is
+//! then 1, so the top-up leaves the caller to be claimed. The fake Gmail's mailboxes are emptied
+//! on every call.
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{Json, Router, body::Bytes, extract::State, routing::post};
 use db::sales::testing as fx;
 use db::testing::StudioFixture;
 use domain::ids::{RoleId, StudioId, UserId};
@@ -75,8 +81,18 @@ const PEOPLE: [&str; 20] = [
     "Zoya Khan",
 ];
 
-async fn fixture(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+async fn fixture(State(state): State<AppState>, body: Bytes) -> Result<Json<Value>, ApiError> {
+    let options: Value = if body.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body).map_err(|_| ApiError::Unprocessable("invalid_body"))?
+    };
     let admin = owner_pool(&state).await?;
+    // A fresh world: the fake Gmail forgets the mail of earlier tests (it lives in this process,
+    // not in the database the seed emptied), or a mailbox check brings it back in.
+    if let Some(fakes) = &state.sales.google.fakes {
+        fakes.mail.forget_all();
+    }
     let studio: Uuid =
         sqlx::query_scalar("select id from app.studios order by created_at desc, id desc limit 1")
             .fetch_optional(&admin)
@@ -127,7 +143,37 @@ async fn fixture(State(state): State<AppState>) -> Result<Json<Value>, ApiError>
             n += 1;
         }
     }
+    let unknown_caller = if options["unknown_caller"].as_bool() == Some(true) {
+        // Both reps' lists are already longer than their day (target 1), so the top-up (which
+        // runs for a new studio within a minute) has no need to hand the caller to anyone: they
+        // wait in the Inbox to be claimed.
+        let full = domain::sales::settings::RepDay {
+            target: 1,
+            ..Default::default()
+        };
+        for rep in [rep_a, rep_b] {
+            db::sales::settings::rep_put::<domain::sales::settings::RepDayKey>(
+                &mut c, s.id, rep, &full,
+            )
+            .await?;
+        }
+        let phone = "+919812300001";
+        let id = db::sales::calling::inbound::unknown_caller(
+            &mut c,
+            s.id,
+            phone,
+            Some("IN"),
+            Some("Asia/Kolkata"),
+            state.clock.now(),
+        )
+        .await?;
+        let name = format!("{} {phone}", db::sales::calling::inbound::UNKNOWN_CALLER);
+        json!({ "id": id, "name": name, "phone": phone })
+    } else {
+        Value::Null
+    };
     Ok(Json(json!({
+        "unknown_caller": unknown_caller,
         "studio_id": s.id,
         "lead": { "id": lead, "email": "lata@xperie.nz" },
         "rep_a": { "id": rep_a, "email": "ravi@xperie.nz" },
