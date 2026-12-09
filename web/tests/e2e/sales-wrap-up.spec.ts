@@ -80,6 +80,26 @@ test('connected: CB tomorrow with a remark lands on the timeline', async ({ page
 	await expect(page.getByTestId('timeline').getByText('CB. Liked the mixer film.')).toBeVisible();
 });
 
+test('connected: Later today saves a call-back with a time and moves on', async ({ page }) => {
+	const p = mineAt(2);
+	await noDialler(page);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await callFromPhone(page);
+	await page.getByTestId('toggle-connected').click();
+	const card = page.getByTestId('wrapup-card');
+	await card.getByTestId('wrapup-remark').fill('In a meeting, call later.');
+	// One click: no status to pick, the server sets CB a few hours on.
+	await card.getByTestId('later-today').click();
+	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+	await expect(page.getByText(/^Back on your list /).first()).toBeVisible();
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await expect(page.getByTestId('timeline').getByText('CB. In a meeting, call later.')).toBeVisible();
+	await expect(page.getByText(/CB · follow up /)).toBeVisible();
+});
+
 test('Escape shrinks the card to the pill, and the pill blocks a call to someone else', async ({ page }) => {
 	const first = mineAt(0);
 	const second = mineAt(2);

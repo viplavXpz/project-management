@@ -15,6 +15,7 @@
 	import BookMeeting from '../google/BookMeeting.svelte';
 	import SendBrochure from '../google/SendBrochure.svelte';
 	import { repZone } from '../rep-zone';
+	import { laterTodayBody, laterTodayText } from '../followups';
 	import { whatsappItem } from '../whatsapp/menu';
 	import { wrapUp, type PendingWrapUp } from '../wrapup.svelte';
 	import { PEOPLE_MESSAGES } from './messages';
@@ -97,17 +98,23 @@
 	const wa = $derived(personRef && phoneRef ? whatsappItem(personRef, phoneRef) : null);
 	const disabled = $derived(saveDisabled(form, { expanded: true, saving }, status));
 
-	/** Save; `after` runs once saved (instead of moving to the next person). */
-	async function save(after?: () => void) {
-		if (disabled && !after) return;
+	/** Save; `after` runs once saved (instead of moving to the next person). With `later`, the
+	 *  call is saved as a call-back later today (the server picks the time). */
+	async function save(after?: () => void, later = false) {
+		if (disabled && !after && !later) return;
 		if (saving) return;
 		error = '';
 		saving = true;
-		const body = bodyFor(pending, form, { status, remark }, null);
+		const body = later ? laterTodayBody(pending, remark) : bodyFor(pending, form, { status, remark }, null);
 		const r = await mutator.run<WrapUpResult>(
 			() => sendJson(fetch, 'POST', `/api/sales/people/${pending.personId}/wrap-up`, body),
 			{
-				done: (d) => (form === 'no_answer' && d ? comesBackText(d, repZone.zone) || 'Call saved' : 'Call saved'),
+				done: (d) =>
+					later && d
+						? laterTodayText({ follow_up_on: d.follow_up_on ?? null, follow_up_time: d.follow_up_time ?? null }, new Date(), repZone.zone)
+						: form === 'no_answer' && d
+							? comesBackText(d, repZone.zone) || 'Call saved'
+							: 'Call saved',
 				messages: PEOPLE_MESSAGES,
 				onOk: (d) => {
 					wrapUp.close();
@@ -201,6 +208,16 @@
 				}}
 			/>
 			<SendBrochure personId={pending.personId} />
+			<!-- A call-back with no exact time: back on the list a few hours on, or the next working
+				morning (the sales lead's setting). Saves and moves on. -->
+			<button
+				type="button"
+				class="btn quiet"
+				aria-disabled={saving}
+				title="Call back later today. Saves the call and moves on."
+				onclick={() => save(undefined, true)}
+				data-testid="later-today">Later today</button
+			>
 			<button type="button" class="btn" aria-disabled={disabled} onclick={() => save()} data-testid="wrapup-save">Save and next</button>
 		</div>
 	{/if}

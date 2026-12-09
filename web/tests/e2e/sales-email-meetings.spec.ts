@@ -163,6 +163,10 @@ test('send the brochure from the wrap-up card @integration', async ({ page, requ
 	await card.getByRole('button', { name: 'Connected' }).click();
 	await card.getByTestId('send-brochure').click();
 	await expect(page.getByText(/Brochure sent to .*\(anita@brightleaf\.example\)/)).toBeVisible();
+	// One more click sends the WhatsApp follow-up template (the fake sender in this build).
+	await card.getByTestId('whatsapp-follow-up').click();
+	await expect(page.getByText(/WhatsApp follow-up sent to /)).toBeVisible();
+	await expect(card.getByTestId('brochure-sent')).toHaveText('Brochure and WhatsApp sent.');
 });
 
 test('a meeting booked on the wrap-up card shows as MS on the card and is what is saved @integration', async ({ page, request }) => {
