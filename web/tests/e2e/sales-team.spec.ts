@@ -71,7 +71,7 @@ test('clicking a rep opens their day, read-only @integration', async ({ page }) 
 	await page.goto('/sales/team');
 	await hydrated(page);
 	await page.getByRole('link', { name: 'Ravi Rep' }).click();
-	await expect(page).toHaveURL(new RegExp(`/sales/today\?rep=${f.rep_a.id}$`));
+	await expect(page).toHaveURL(new RegExp(`/sales/today\\?rep=${f.rep_a.id}$`));
 	await expect(page.getByText("You are viewing Ravi's day")).toBeVisible();
 });
 
@@ -192,9 +192,12 @@ test('choosing Company onboarded on the person page opens onboarding, not a plai
 	await expect(dialog).toBeVisible();
 	await dialog.getByLabel('Project name').fill('Launch film');
 	await dialog.getByRole('button', { name: 'Mark onboarded' }).click();
+	// The dialog's own name ("Mark … onboarded") holds the same words: wait for it to go first.
+	await expect(dialog).toBeHidden();
 	await expect(page.getByText(`${company.name} onboarded`)).toBeVisible();
-	const after = (await (await page.request.get(`/api/sales/people/${person.id}`)).json()) as { status: string };
-	expect(after.status).toBe('CO');
+	await expect
+		.poll(async () => ((await (await page.request.get(`/api/sales/people/${person.id}`)).json()) as { status: string }).status)
+		.toBe('CO');
 });
 
 for (const path of ['/sales/team', '/sales/numbers']) {
