@@ -696,7 +696,6 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0 var(--space-4);
-		margin-top: calc(-1 * var(--space-2));
 		padding: 0 var(--space-4) var(--space-2);
 		border-bottom: 1px solid var(--border);
 		font: var(--t-label);
@@ -705,6 +704,7 @@
 	}
 	#plan :global(li.row:has(+ .more)) {
 		border-bottom-color: transparent;
+		padding-bottom: var(--space-1);
 	}
 	.more strong {
 		margin-right: var(--space-2);

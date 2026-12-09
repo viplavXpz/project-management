@@ -9,6 +9,8 @@
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import Select from '$lib/ui/Select.svelte';
+	import { timeOptions } from '$lib/admin/hours';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { createQueue } from '$lib/ui/queue';
 
@@ -86,8 +88,9 @@
 		void save(before, 'Working days saved');
 	}
 
+	const times = $derived(timeOptions([dayStart, dayEnd]));
 	function setHours(which: 'start' | 'end', value: string) {
-		if (!value) return;
+		if (!value || value === (which === 'start' ? dayStart : dayEnd)) return;
 		const before = snapshot();
 		if (which === 'start') dayStart = value;
 		else dayEnd = value;
@@ -136,12 +139,12 @@
 <section class="block hours" aria-label="Working hours">
 	<Field label="Day starts" width="date">
 		{#snippet children(a)}
-			<input class="input" type="time" value={dayStart} onchange={(e) => setHours('start', e.currentTarget.value)} {...a.input} />
+			<Select value={dayStart} options={times} onValueChange={(v) => setHours('start', v)} {...a.kit} />
 		{/snippet}
 	</Field>
 	<Field label="Day ends" width="date">
 		{#snippet children(a)}
-			<input class="input" type="time" value={dayEnd} onchange={(e) => setHours('end', e.currentTarget.value)} {...a.input} />
+			<Select value={dayEnd} options={times} onValueChange={(v) => setHours('end', v)} {...a.kit} />
 		{/snippet}
 	</Field>
 </section>

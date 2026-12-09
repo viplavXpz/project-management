@@ -248,7 +248,7 @@
 	.head,
 	li {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 9.5rem 10rem 10rem 10rem var(--hit);
+		grid-template-columns: minmax(9rem, 1fr) 9rem 12rem 12rem 10rem var(--hit);
 		align-items: center;
 		gap: var(--space-2);
 	}

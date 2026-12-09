@@ -12,6 +12,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import Select from '$lib/ui/Select.svelte';
+	import SuggestInput from '$lib/ui/SuggestInput.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import type { components } from '$lib/api/schema';
 
@@ -131,8 +132,7 @@
 	<form class="ui-form" onsubmit={create} oninput={() => (message = '')} novalidate>
 		<Field label="Client" width="full" error={tried ? errors.client : ''} hint={client.trim() ? (known ? undefined : `${client.trim()} is a new client`) : undefined}>
 			{#snippet children(a)}
-				<input class="input" type="text" list="clients" maxlength="120" autocomplete="off" bind:value={client} {...a.input} />
-				<datalist id="clients">{#each data.companies as c (c.id)}<option value={c.name}></option>{/each}</datalist>
+				<SuggestInput bind:value={client} options={data.companies.map((c) => c.name)} maxlength={120} {...a.input} />
 			{/snippet}
 		</Field>
 		<Field label="Project name" width="full" error={tried ? errors.name : ''}>

@@ -132,6 +132,12 @@
 	.fold .btn {
 		padding: 0;
 	}
+	/* "Layout review, Thu 14 Mar" is a sentence, not a bare date: it gets the room for one line. */
+	@media (min-width: 768px) {
+		#running :global(li.row) {
+			grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) minmax(0, 15rem) minmax(0, 6rem);
+		}
+	}
 	.switch a {
 		display: inline-flex;
 		align-items: center;

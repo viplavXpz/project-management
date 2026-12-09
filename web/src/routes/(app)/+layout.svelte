@@ -25,6 +25,7 @@
 	import { adminMenuLabel } from '$lib/admin/health';
 	import { page } from '$app/state';
 	import Loading from '$lib/client/Loading.svelte';
+	import NavProgress from '$lib/ui/NavProgress.svelte';
 	// AI helper: the Ask button (lane 2) and the walk-through overlay (lane 1).
 	import AskButton from '$lib/assistant/AskButton.svelte';
 	import AskPanel from '$lib/assistant/Panel.svelte';
@@ -140,7 +141,7 @@
 		{#snippet bell()}<NoticeBell readOnly={!!data.me.preview_of} />{/snippet}
 	</TopBar>
 	<LiveStatus />
-	{#if data.me.side === 'client'}<Loading />{/if}
+	{#if data.me.side === 'client'}<Loading />{:else}<NavProgress />{/if}
 	{#if whatsappPhone !== null}
 		<WhatsAppNotice phone={whatsappPhone || undefined} ondone={() => (whatsappPhone = null)} />
 	{/if}

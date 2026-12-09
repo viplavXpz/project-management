@@ -63,7 +63,20 @@
 </script>
 
 <section aria-labelledby="h-ai" class="ai" data-testid="ai-helper">
-	<h2 id="h-ai" class="label">AI helper</h2>
+	<h2 id="h-ai">AI helper</h2>
+	<p class="what">
+		When it is on, the studio's people get an <strong>Ask</strong> button at the top of every page (or press <kbd>/</kbd>). It answers questions about the portal,
+		shows where things are with steps drawn on the screen, and prepares changes such as a new project for the person to confirm. Clients never see it. More under
+		<a href="/help">Help</a>.
+	</p>
+	{#if settings.enabled && assistant.reason === 'not_configured'}
+		<p class="warn" role="status" data-testid="ai-no-key">
+			It is switched on, but the server has no Gemini key yet, so the Ask button stays hidden. Whoever runs the server adds <code>GEMINI_API_KEY</code> to its settings file
+			and restarts it.
+		</p>
+	{:else if settings.enabled && assistant.available}
+		<p class="use" role="status">It is on: the Ask button is at the top right, beside the bell.</p>
+	{/if}
 	<form onsubmit={save} novalidate>
 		<p class="toggle">
 			<input id="ai-on" type="checkbox" role="switch" class="switch" bind:checked={enabled} disabled={readOnly} />
@@ -100,10 +113,25 @@
 		max-width: var(--read);
 		margin-top: var(--space-7);
 	}
-	.label {
+	h2 {
 		margin: 0;
-		font: var(--t-label);
+	}
+	.what {
+		margin: 0;
 		color: var(--text-2);
+	}
+	.warn {
+		margin: 0;
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--warning);
+		border-radius: var(--radius-input);
+	}
+	kbd,
+	code {
+		padding: 0 var(--space-1);
+		border-radius: var(--radius-s);
+		background: var(--surface-2);
+		font: var(--t-label);
 	}
 	form {
 		display: grid;

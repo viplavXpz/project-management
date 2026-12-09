@@ -81,6 +81,11 @@
 	p {
 		font-weight: 400;
 	}
+	/* Under a short field (a date, a number) the sentence still gets a line's width. */
+	.date > p {
+		width: max-content;
+		max-width: min(360px, calc(100vw - 2 * var(--space-4)));
+	}
 	.err {
 		color: var(--danger);
 	}

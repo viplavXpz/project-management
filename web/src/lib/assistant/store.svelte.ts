@@ -35,6 +35,8 @@ const COULD_NOT_REACH = 'We could not reach the server. Check your connection an
 export class Assistant {
 	/** From `GET /api/assistant/status` only: never guessed from the person's rights. */
 	available = $state(false);
+	/** Why it is not available ("off", "not_configured", …), as the API said; null when it is, or unknown. */
+	reason = $state<string | null>(null);
 	/** The panel is open. */
 	shown = $state(false);
 	turns = $state<Turn[]>([]);
@@ -74,10 +76,12 @@ export class Assistant {
 	async refreshStatus(): Promise<void> {
 		try {
 			const res = await this.#deps.call('GET', '/api/assistant/status');
-			const body = res.ok ? ((await res.json()) as { available?: boolean }) : null;
+			const body = res.ok ? ((await res.json()) as { available?: boolean; reason?: string | null }) : null;
 			this.available = body?.available === true;
+			this.reason = this.available ? null : (body?.reason ?? null);
 		} catch {
 			this.available = false;
+			this.reason = null;
 		}
 		if (!this.available) this.shown = false;
 	}

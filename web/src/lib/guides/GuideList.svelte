@@ -7,6 +7,7 @@
 	 */
 	import { goto } from '$app/navigation';
 	import { tick } from 'svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { guides, pathFor } from './run.svelte';
 	import { guideAllowed, type GuideWho } from './visible';
 
@@ -37,9 +38,9 @@
 {#if shown}
 	<div class="which">
 		<label for="guide-project">Show me on</label>
-		<select id="guide-project" class="input" value={project} onchange={(e) => (picked = e.currentTarget.value)}>
-			{#each projects as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-		</select>
+		<div class="pick">
+			<Select id="guide-project" value={project ?? ''} options={projects.map((p) => ({ value: p.id, label: p.name }))} onValueChange={(v) => (picked = v)} />
+		</div>
 	</div>
 {/if}
 
@@ -81,5 +82,9 @@
 		align-items: center;
 		gap: var(--space-3);
 		margin-top: var(--space-3);
+	}
+	.pick {
+		flex: 0 1 20rem;
+		min-width: 0;
 	}
 </style>
