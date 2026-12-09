@@ -2,7 +2,14 @@
 //! permission matrix. The lane adds its own entries here and nowhere else.
 
 /// (path template, methods) the lane documents.
-pub const ROUTES: &[(&str, &[&str])] = &[];
+pub const ROUTES: &[(&str, &[&str])] = &[
+    ("/api/sales/settings/lead", &["get", "put"]),
+    ("/api/sales/board", &["get"]),
+    ("/api/sales/numbers", &["get"]),
+    ("/api/sales/numbers.csv", &["get"]),
+    ("/api/sales/onboard/{company_id}/check", &["get"]),
+    ("/api/sales/onboard", &["post"]),
+];
 
 /// (method, path template) that answer without a session (provider callbacks).
 pub const OPEN: &[(&str, &str)] = &[];

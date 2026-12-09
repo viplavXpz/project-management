@@ -76,6 +76,14 @@ fn lost(_: api::AppState, _: JobCtx) -> BoxFuture<Result<(), JobError>> {
     })
 }
 
+// Its own kind, so its run count is not shared with the re-claim test running beside it.
+fn lost_last(_: api::AppState, _: JobCtx) -> BoxFuture<Result<(), JobError>> {
+    Box::pin(async {
+        bump("test.lost_last");
+        Ok(())
+    })
+}
+
 fn handlers() -> Vec<(&'static str, Handler)> {
     vec![
         ("test.ok_once", ok_once as Handler),
@@ -346,6 +354,7 @@ fn more_handlers() -> Vec<(&'static str, Handler)> {
         ("test.retry_slowly", retry_after_ten_minutes as Handler),
         ("test.slow_slot", slow_slot as Handler),
         ("test.quick_slot", quick_slot as Handler),
+        ("test.lost_last", lost_last as Handler),
     ]);
     all
 }
@@ -365,7 +374,7 @@ async fn a_panic_before_the_future_is_a_retry(pool: PgPool) {
 async fn a_lost_lease_out_of_attempts_goes_dead(pool: PgPool) {
     let h = harness(pool).await;
     let now = h.clock.now();
-    enqueue(&h, "test.lost", "lost-last", now).await;
+    enqueue(&h, "test.lost_last", "lost-last", now).await;
     sqlx::query("update app.sales_jobs set attempts = 3 where idempotency_key = 'lost-last'")
         .execute(&h.db.admin)
         .await
@@ -377,10 +386,10 @@ async fn a_lost_lease_out_of_attempts_goes_dead(pool: PgPool) {
         .unwrap();
     drop(c);
     h.clock.set(now + Duration::minutes(7));
-    let before = runs("test.lost");
-    run_once(&h.state, &handlers(), 1).await;
+    let before = runs("test.lost_last");
+    run_once(&h.state, &more_handlers(), 1).await;
     assert_eq!(
-        runs("test.lost"),
+        runs("test.lost_last"),
         before,
         "a job out of attempts is not run again"
     );

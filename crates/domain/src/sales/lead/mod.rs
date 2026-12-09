@@ -1,1 +1,7 @@
-//! Lane-owned sales domain code (see the sales CRM build overview). Empty in Wave 0.
+//! The sales lead's views (lane H): board flags and alerts, the numbers, onboarding.
+
+pub mod days;
+pub mod flags;
+pub mod numbers;
+pub mod onboard;
+pub mod settings;

@@ -1,0 +1,51 @@
+/** The Numbers page: the cuts, the columns and the query. Pure, so it is tested without a page. */
+import type { components } from '$lib/api/schema';
+
+export type NumbersResponse = components['schemas']['NumbersResponse'];
+export type NumbersRow = components['schemas']['NumbersRow'];
+export type By = components['schemas']['By'];
+
+export const CUTS: { value: By; label: string }[] = [
+	{ value: 'week', label: 'Week' },
+	{ value: 'rep', label: 'Rep' },
+	{ value: 'list', label: 'Import list' },
+	{ value: 'segment', label: 'Segment' },
+	{ value: 'country', label: 'Country' }
+];
+
+/** The word the first column is headed with. */
+export function cutLabel(by: By): string {
+	return CUTS.find((c) => c.value === by)?.label ?? 'Week';
+}
+
+/** The query string of the page and of its CSV (the same filters). */
+export function query(f: { from: string; to: string; by: By; repId?: string }): string {
+	const q = new URLSearchParams({ from: f.from, to: f.to, by: f.by });
+	if (f.repId) q.set('rep_id', f.repId);
+	return q.toString();
+}
+
+/** "12%" for a rate between 0 and 1; "–" when nothing was dialled. */
+export function rate(r: NumbersRow): string {
+	return r.dials === 0 ? '–' : `${Math.round(r.pickup_rate * 100)}%`;
+}
+
+/** Talk time as "1 h 05 min" or "42 min". */
+export function talk(minutes: number): string {
+	if (minutes < 60) return `${minutes} min`;
+	return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
+}
+
+/** Per 100 people, for a list: "5.0 pick-ups, 1.5 meetings". */
+export function per100(r: NumbersRow): string {
+	const p = r.per_100_people;
+	return p ? `${p.pickups.toFixed(1)} pick-ups, ${p.meetings.toFixed(1)} meetings` : '';
+}
+
+/** Whether a range is within what the server takes (400 days). */
+export function rangeOk(from: string, to: string): boolean {
+	const a = Date.parse(`${from}T00:00:00Z`);
+	const b = Date.parse(`${to}T00:00:00Z`);
+	if (Number.isNaN(a) || Number.isNaN(b) || b < a) return false;
+	return (b - a) / 86_400_000 + 1 <= 400;
+}

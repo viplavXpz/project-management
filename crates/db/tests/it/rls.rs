@@ -1328,6 +1328,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "qc_items_changed",
             "qc_project_archived",
             "qc_version_gone",
+            // Sales lane H (0062): the numbers' body, asked only by app.sales_numbers and
+            // app.sales_numbers_reasons, which check sales.numbers / sales.see_all first.
+            "sales_numbers_core",
+            "sales_numbers_reasons_core",
         ];
         assert_eq!(
             app_exec,

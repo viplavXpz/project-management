@@ -1,0 +1,244 @@
+//! Today, worked out when it is opened (design §7.1): the rep's own people (and those they cover
+//! for an away colleague) sorted into the four sections, in one query. The rules of each section
+//! are those of `domain::sales::day::today`; "now" is the caller's.
+
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use domain::ids::{StudioId, UserId};
+use domain::sales::day::settings::{Hours, RetryRule};
+use domain::sales::day::today::SectionKey;
+use domain::sales::day::{day_bounds, local_day, zone_or_default};
+use domain::sales::settings::{RepDay, RepDayKey};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use super::retry;
+use crate::sales::settings;
+
+/// Rows a section returns at most (its `total` is the true count).
+pub const SECTION_CAP: i64 = 100;
+
+/// One person on Today, before the words are put on the row.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct TodayRow {
+    pub section: String,
+    pub total: i64,
+    pub person_id: Uuid,
+    pub name: String,
+    pub company_name: Option<String>,
+    pub status: String,
+    pub follow_up_on: Option<NaiveDate>,
+    pub follow_up_time: Option<NaiveTime>,
+    pub next_try_at: Option<DateTime<Utc>>,
+    pub tries: i32,
+    pub time_zone: Option<String>,
+    pub country: Option<String>,
+    pub main_phone: Option<String>,
+    pub last_try_at: Option<DateTime<Utc>>,
+    /// The person belongs to a colleague this rep covers for.
+    pub covered: bool,
+    pub owner_name: Option<String>,
+}
+
+/// One section of Today.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Section {
+    pub key: SectionKey,
+    pub total: i64,
+    pub rows: Vec<TodayRow>,
+}
+
+/// Today for one rep, with what the words on the rows need.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TodayData {
+    pub rep: UserId,
+    pub rep_day: RepDay,
+    /// The rep's calendar day.
+    pub today: NaiveDate,
+    /// The start of the rep's day.
+    pub day_start: DateTime<Utc>,
+    pub called_today: i64,
+    pub sections: Vec<Section>,
+    pub rule: RetryRule,
+    pub hours: Hours,
+}
+
+impl TodayData {
+    /// Everyone already on the list (due, timed, retry and fresh).
+    pub fn listed(&self) -> i64 {
+        self.sections.iter().map(|s| s.total).sum()
+    }
+}
+
+/// The sectioned list. `$1` studio, `$2` rep, `$3` the rep's today, `$4` the end of the rep's
+/// day, `$5` the cap per section.
+pub const TODAY_SQL: &str = "
+with base as (
+    select p.id, p.name, p.company_id, p.owner_id, p.status, p.lane, p.follow_up_on,
+           p.follow_up_time, p.next_try_at, p.tries, p.time_zone, p.country::text as country,
+           p.list_id, p.lead_date, p.last_call_at, p.last_try_at, false as covered
+    from app.sales_people p
+    where p.studio_id = $1 and p.owner_id = $2 and p.lane <> 'closed' and p.parked_at is null
+    union all
+    select p.id, p.name, p.company_id, p.owner_id, p.status, p.lane, p.follow_up_on,
+           p.follow_up_time, p.next_try_at, p.tries, p.time_zone, p.country::text as country,
+           p.list_id, p.lead_date, p.last_call_at, p.last_try_at, true as covered
+    from app.sales_people p
+    where p.id in (select app.sales_cover_person_ids($2)) and p.owner_id is distinct from $2
+),
+sectioned as (
+    select b.*, l.priority as list_priority,
+           case
+             when b.follow_up_on <= $3 and (b.follow_up_time is null or b.follow_up_on < $3)
+               then 'due'
+             when b.follow_up_on = $3 and b.follow_up_time is not null then 'timed'
+             when b.next_try_at < $4 then 'retry'
+             when not b.covered and b.lane = 'working' and b.status in ('UNKNOWN', 'FU')
+                  and b.tries = 0 and b.last_call_at is null and b.last_try_at is null
+                  and b.follow_up_on is null and b.next_try_at is null
+               then 'fresh'
+           end as section
+    from base b
+    left join app.sales_lists l on l.id = b.list_id
+),
+ranked as (
+    select s.*,
+           count(*) over (partition by s.section) as total,
+           row_number() over (
+               partition by s.section
+               order by case when s.section = 'due' then s.follow_up_on end,
+                        case when s.section = 'timed' then s.follow_up_time end,
+                        case when s.section = 'retry' then s.next_try_at end,
+                        case when s.section = 'fresh' then coalesce(s.list_priority, 2147483647) end,
+                        case when s.section = 'fresh' then s.lead_date end nulls last,
+                        s.name, s.id
+           ) as rn
+    from sectioned s
+    where s.section is not null
+)
+select r.section, r.total, r.id as person_id, r.name, c.name as company_name, r.status,
+       r.follow_up_on, r.follow_up_time, r.next_try_at, r.tries, r.time_zone, r.country,
+       (select ph.e164 from app.sales_phones ph where ph.person_id = r.id and ph.is_main) as main_phone,
+       r.last_try_at, r.covered, u.display_name as owner_name
+from ranked r
+left join app.sales_companies c on c.id = r.company_id
+left join app.users u on u.id = r.owner_id and r.covered
+where r.rn <= $5
+order by case r.section when 'due' then 1 when 'timed' then 2 when 'retry' then 3 else 4 end, r.rn
+";
+
+/// Work out `rep`'s Today at `now`, at most `cap` rows per section.
+pub async fn build(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    now: DateTime<Utc>,
+    cap: i64,
+) -> Result<TodayData, sqlx::Error> {
+    let rep_day = settings::rep_get::<RepDayKey>(conn, rep).await?;
+    let zone = zone_or_default(Some(&rep_day.time_zone), None);
+    let today = local_day(now, zone);
+    let (day_start, day_end) = day_bounds(today, zone);
+    let rows: Vec<TodayRow> = sqlx::query_as(TODAY_SQL)
+        .bind(studio.as_uuid())
+        .bind(rep.as_uuid())
+        .bind(today)
+        .bind(day_end)
+        .bind(cap)
+        .fetch_all(&mut *conn)
+        .await?;
+    let called_today = called_since(conn, studio, rep, day_start, day_end).await?;
+    let (rule, hours) = retry::rule_and_hours(conn, studio).await?;
+    let mut sections: Vec<Section> = SectionKey::ALL
+        .iter()
+        .map(|k| Section {
+            key: *k,
+            total: 0,
+            rows: Vec::new(),
+        })
+        .collect();
+    for row in rows {
+        if let Some(s) = sections.iter_mut().find(|s| s.key.as_str() == row.section) {
+            s.total = row.total;
+            s.rows.push(row);
+        }
+    }
+    Ok(TodayData {
+        rep,
+        rep_day,
+        today,
+        day_start,
+        called_today,
+        sections,
+        rule,
+        hours,
+    })
+}
+
+/// Different people `rep` called between `from` and `to`.
+pub async fn called_since(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "select count(distinct person_id) from app.sales_calls \
+         where studio_id = $1 and rep_id = $2 and started_at >= $3 and started_at < $4 \
+           and person_id is not null",
+    )
+    .bind(studio.as_uuid())
+    .bind(rep.as_uuid())
+    .bind(from)
+    .bind(to)
+    .fetch_one(conn)
+    .await
+}
+
+/// People `rep` called (or wrapped up) since `from`.
+pub async fn called_people(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    from: DateTime<Utc>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select distinct person_id from app.sales_calls \
+         where studio_id = $1 and rep_id = $2 and started_at >= $3 and person_id is not null",
+    )
+    .bind(studio.as_uuid())
+    .bind(rep.as_uuid())
+    .bind(from)
+    .fetch_all(conn)
+    .await
+}
+
+impl TodayData {
+    /// The sections in walking order: inside working hours first (in the person's zone), the
+    /// order otherwise kept.
+    pub fn ordered(&self, now: DateTime<Utc>) -> Vec<(SectionKey, i64, Vec<&TodayRow>)> {
+        self.sections
+            .iter()
+            .map(|s| {
+                let rows = domain::sales::day::today::inside_first(s.rows.iter().collect(), |r| {
+                    row_inside_hours(r, now, &self.hours)
+                });
+                (s.key, s.total, rows)
+            })
+            .collect()
+    }
+
+    /// Every listed person, in walking order.
+    pub fn walk(&self, now: DateTime<Utc>) -> Vec<Uuid> {
+        self.ordered(now)
+            .into_iter()
+            .flat_map(|(_, _, rows)| rows.into_iter().map(|r| r.person_id))
+            .collect()
+    }
+}
+
+/// Is it inside working hours for this person now (their zone, else their country's)?
+pub fn row_inside_hours(r: &TodayRow, now: DateTime<Utc>, hours: &Hours) -> bool {
+    let zone = zone_or_default(r.time_zone.as_deref(), r.country.as_deref());
+    domain::sales::day::today::inside_hours(now, zone, hours)
+}

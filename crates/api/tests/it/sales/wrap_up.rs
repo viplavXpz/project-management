@@ -1,2 +1,587 @@
-//! Sales CRM API tests, owned by lane A. Laid empty by the foundation (declared in
-//! `sales/mod.rs` so no lane edits that file).
+//! Lane A, task A2: the wrap-up after a call, through the API.
+
+use axum::http::{Method, StatusCode};
+use db::sales::testing as fx;
+use domain::clock::Clock;
+use domain::sales::ids::SalesPersonId;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+use super::people::{person_of, send, setup};
+use crate::common::*;
+
+async fn wrap(
+    h: &Harness,
+    who: domain::ids::UserId,
+    p: SalesPersonId,
+    body: Value,
+) -> (StatusCode, Value) {
+    send(
+        h,
+        who,
+        Method::POST,
+        &format!("/api/sales/people/{p}/wrap-up"),
+        Some(body),
+    )
+    .await
+}
+
+/// (status, tries, follow_up_on, timeline entries, calls)
+async fn state(h: &Harness, p: SalesPersonId) -> (String, i32, Option<String>, i64, i64) {
+    sqlx::query_as(
+        "select p.status, p.tries, p.follow_up_on::text, \
+           (select count(*) from app.sales_timeline where person_id = p.id), \
+           (select count(*) from app.sales_calls where person_id = p.id) \
+         from app.sales_people p where p.id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn no_answer_sets_nr_counts_the_try_and_adds_one_timeline_entry(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "UNKNOWN",
+        "+919876501234",
+    )
+    .await;
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["tries"], 1);
+    // Lane B's retry rule gives the next try; nobody else is on Today.
+    assert!(
+        r["next_try_at"].is_string() && r["next_person_id"].is_null(),
+        "{r}"
+    );
+    assert_eq!(r["parked"], false);
+    assert_eq!(state(&h, p).await, ("NR".into(), 1, None, 1, 1));
+    let (kind, summary, ref_id): (String, String, Option<uuid::Uuid>) =
+        sqlx::query_as("select kind, summary, ref_id from app.sales_timeline where person_id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        (kind.as_str(), summary.as_str()),
+        ("call", "NR. No answer, attempt 1.")
+    );
+    let (call, number, result, wrapped, tl): (uuid::Uuid, String, String, bool, Option<uuid::Uuid>) = sqlx::query_as(
+        "select id, number_e164, result, wrapped_up_at is not null, timeline_id from app.sales_calls where person_id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        (number.as_str(), result.as_str(), wrapped),
+        ("+919876501234", "no_answer", true)
+    );
+    assert_eq!(ref_id, Some(call));
+    assert!(tl.is_some());
+    // A second attempt on another day counts on.
+    h.clock.set(h.clock.now() + chrono::Duration::days(1));
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(r["tries"], 2);
+    assert_eq!(state(&h, p).await.0, "NR");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn no_answer_on_a_person_at_cb_keeps_cb(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "CB",
+        "+919876501234",
+    )
+    .await;
+    sqlx::query("update app.sales_people set follow_up_on = '2026-12-04' where id = $1")
+        .bind(p.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["tries"], 1);
+    assert_eq!(
+        state(&h, p).await,
+        ("CB".into(), 1, Some("2026-12-04".into()), 1, 1)
+    );
+    let summary: String =
+        sqlx::query_scalar("select summary from app.sales_timeline where person_id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(summary, "CB. No answer, attempt 1.");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn connected_saves_status_remark_and_follow_up(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "NR",
+        "+919876501234",
+    )
+    .await;
+    sqlx::query("update app.sales_people set tries = 3 where id = $1")
+        .bind(p.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({
+            "source": "phone", "connected": true, "remark": " Liked the mixer film. ",
+            "status": { "code": "CB", "follow_up_on": "2026-12-04", "follow_up_time": "15:30:00" },
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["tries"], 0);
+    assert_eq!(
+        state(&h, p).await,
+        ("CB".into(), 0, Some("2026-12-04".into()), 1, 1)
+    );
+    let (summary, data): (String, Value) =
+        sqlx::query_as("select summary, data from app.sales_timeline where person_id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(summary, "CB. Liked the mixer film.");
+    assert_eq!(data["connected"], true);
+    let result: String =
+        sqlx::query_scalar("select result from app.sales_calls where person_id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(result, "answered");
+    // The timeline shows it on the person page.
+    let (_, t) = send(
+        &h,
+        w.rep_a,
+        Method::GET,
+        &format!("/api/sales/people/{p}/timeline"),
+        None,
+    )
+    .await;
+    assert_eq!(t["items"][0]["summary"], "CB. Liked the mixer film.");
+    assert_eq!(t["items"][0]["kind"], "call");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn connected_without_a_status_or_ms_without_a_time_is_422_and_nothing_is_saved(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "UNKNOWN",
+        "+919876501234",
+    )
+    .await;
+    for (body, code) in [
+        (
+            json!({ "source": "phone", "connected": true, "remark": "Great" }),
+            "status_required",
+        ),
+        (
+            json!({ "source": "phone", "connected": true, "remark": "Meet", "status": { "code": "MS" } }),
+            "meeting_time_required",
+        ),
+        (
+            json!({ "source": "phone", "connected": true, "remark": "Call", "status": { "code": "CB" } }),
+            "follow_up_date_required",
+        ),
+        (
+            json!({ "source": "phone", "connected": true, "status": { "code": "WAT" } }),
+            "unknown_status",
+        ),
+    ] {
+        let (st, r) = wrap(&h, w.rep_a, p, body).await;
+        assert_eq!(
+            (st, r["code"].as_str()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some(code))
+        );
+        assert_eq!(
+            state(&h, p).await,
+            ("UNKNOWN".into(), 0, None, 0, 0),
+            "{code}"
+        );
+    }
+    // Leaving a meeting for NI needs the reason, and nothing is saved without it.
+    let q = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Lumen",
+        "Rohan Shah",
+        "MS",
+        "+919876501299",
+    )
+    .await;
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        q,
+        json!({ "source": "phone", "connected": true, "status": { "code": "NI" } }),
+    )
+    .await;
+    assert_eq!(
+        (st, r["code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("reason_required"))
+    );
+    assert_eq!(state(&h, q).await, ("MS".into(), 0, None, 0, 0));
+    // With a time the meeting is saved.
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({
+            "source": "phone", "connected": true,
+            "status": { "code": "MS", "meeting_at": "2026-12-10T10:00:00Z", "meeting_remarks": "Demo" },
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (lane, at): (String, Option<chrono::DateTime<chrono::Utc>>) =
+        sqlx::query_as("select lane, meeting_at from app.sales_people where id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(lane, "meeting");
+    assert!(at.is_some());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_phone_call_creates_the_call_row(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "UNKNOWN",
+        "+919876501234",
+    )
+    .await;
+    {
+        let mut c = h.db.admin.acquire().await.unwrap();
+        fx::phone_for(&mut c, w.studio, p, "+447911123456", false)
+            .await
+            .unwrap();
+    }
+    // The number the rep dialled, when it is another of the person's.
+    let (st, _) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false, "number_e164": "+447911123456" }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (rep, number, dir, source, started): (uuid::Uuid, String, String, String, chrono::DateTime<chrono::Utc>) =
+        sqlx::query_as(
+            "select rep_id, number_e164, direction, source, started_at from app.sales_calls where person_id = $1",
+        )
+        .bind(p.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(rep, w.rep_a.as_uuid());
+    assert_eq!(
+        (number.as_str(), dir.as_str(), source.as_str()),
+        ("+447911123456", "out", "phone")
+    );
+    assert_eq!(started, h.clock.now());
+    let last: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("select last_call_at from app.sales_people where id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(last, Some(h.clock.now()));
+    // The person page counts it.
+    let (_, d) = send(
+        &h,
+        w.rep_a,
+        Method::GET,
+        &format!("/api/sales/people/{p}"),
+        None,
+    )
+    .await;
+    assert_eq!(d["counts"]["calls"], 1);
+    // A person with no number at all needs one.
+    let alone = {
+        let mut c = h.db.admin.acquire().await.unwrap();
+        fx::person_alone(
+            &mut c,
+            w.studio,
+            Some(w.rep_a),
+            "No Number",
+            "UNKNOWN",
+            None,
+        )
+        .await
+        .unwrap()
+    };
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        alone,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    assert_eq!(
+        (st, r["code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("number_required"))
+    );
+    assert_eq!(state(&h, alone).await, ("UNKNOWN".into(), 0, None, 0, 0));
+    // A browser wrap-up must name its call.
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "browser", "connected": false }),
+    )
+    .await;
+    assert_eq!(
+        (st, r["code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("call_required"))
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_same_call_cannot_be_wrapped_up_twice(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "UNKNOWN",
+        "+919876501234",
+    )
+    .await;
+    let call = {
+        let mut c = h.db.admin.acquire().await.unwrap();
+        fx::call(&mut c, p, w.rep_a, "answered", h.clock.now())
+            .await
+            .unwrap()
+    };
+    let body = json!({
+        "call_id": call, "source": "browser", "connected": true, "remark": "Good",
+        "status": { "code": "DC" },
+    });
+    let (st, r) = wrap(&h, w.rep_a, p, body.clone()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let before = state(&h, p).await;
+    assert_eq!(before, ("DC".into(), 0, None, 1, 1));
+    // A retry after a timeout, even with a different remark, changes nothing.
+    let (st, r) = wrap(&h, w.rep_a, p, body).await;
+    assert_eq!(
+        (st, r["code"].as_str()),
+        (StatusCode::CONFLICT, Some("already_wrapped_up"))
+    );
+    let (st, _) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "call_id": call, "source": "browser", "connected": true, "remark": "Other", "status": { "code": "NI" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(state(&h, p).await, before);
+    // Someone else's call, or a call of another person, is a plain 404.
+    let other = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Lumen",
+        "Rohan Shah",
+        "UNKNOWN",
+        "+919876501299",
+    )
+    .await;
+    let (st, _) = wrap(
+        &h,
+        w.rep_a,
+        other,
+        json!({ "call_id": call, "source": "browser", "connected": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _) = wrap(
+        &h,
+        w.rep_a,
+        other,
+        json!({ "call_id": uuid::Uuid::now_v7(), "source": "browser", "connected": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(state(&h, other).await, ("UNKNOWN".into(), 0, None, 0, 0));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_double_click_on_a_phone_wrap_up_changes_the_person_once(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "UNKNOWN",
+        "+919876501234",
+    )
+    .await;
+    let sa = h.session_for(w.rep_a).await;
+    let uri = format!("/api/sales/people/{p}/wrap-up");
+    let body = json!({ "source": "phone", "connected": false });
+    let (a, b) = tokio::join!(
+        h.call(Method::POST, &uri, Some(&sa), Some(body.clone())),
+        h.call(Method::POST, &uri, Some(&sa), Some(body.clone())),
+    );
+    let mut got = [a.status(), b.status()];
+    got.sort();
+    assert_eq!(got, [StatusCode::OK, StatusCode::CONFLICT]);
+    assert_eq!(state(&h, p).await, ("NR".into(), 1, None, 1, 1));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn call_back_on_a_date_from_the_no_answer_form_sets_cb(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "UNKNOWN",
+        "+919876501234",
+    )
+    .await;
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false, "status": { "code": "CB", "follow_up_on": "2026-12-03" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (status, _, follow, entries, _) = state(&h, p).await;
+    assert_eq!(
+        (status.as_str(), follow.as_deref(), entries),
+        ("CB", Some("2026-12-03"), 1)
+    );
+    // Without the date nothing is saved.
+    let q = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Lumen",
+        "Rohan Shah",
+        "UNKNOWN",
+        "+919876501299",
+    )
+    .await;
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        q,
+        json!({ "source": "phone", "connected": false, "status": { "code": "CB" } }),
+    )
+    .await;
+    assert_eq!(
+        (st, r["code"].as_str()),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some("follow_up_date_required")
+        )
+    );
+    assert_eq!(state(&h, q).await, ("UNKNOWN".into(), 0, None, 0, 0));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn it_returns_what_record_attempt_and_next_in_today_say(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "UNKNOWN",
+        "+919876501234",
+    )
+    .await;
+    // Lane B's record_attempt: the first no-answer is tried again two working days on at 10:30
+    // (IST); next_in_today has nobody else for this rep.
+    let (st, r) = wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        r,
+        json!({ "next_person_id": null, "tries": 1, "next_try_at": "2026-12-03T05:00:00Z", "parked": false })
+    );
+    // The lead can wrap up a rep's person too.
+    h.clock.set(h.clock.now() + chrono::Duration::hours(1));
+    let (st, _) = wrap(
+        &h,
+        w.lead,
+        p,
+        json!({ "source": "phone", "connected": true, "status": { "code": "DC" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(state(&h, p).await.0, "DC");
+}

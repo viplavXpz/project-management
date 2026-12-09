@@ -1,1 +1,5 @@
-//! Lane-owned sales database code (see the sales CRM build overview). Empty in Wave 0.
+//! The sales lead's views (lane H): the team board's counts, the numbers, onboarding.
+
+pub mod board;
+pub mod numbers;
+pub mod onboard;

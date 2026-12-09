@@ -1,0 +1,145 @@
+/**
+ * Sales CRM lane B (design §7.1, §9.1): Today, the lead's read-only view of a rep's day,
+ * Parked, and the day settings. Written in Wave 1, run in Wave 2 (approved test policy of
+ * 30 Nov). Browser port offset of lane B: 200.
+ */
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { salesFixture, signInAs } from './sales-helpers';
+import { API, WEB } from './stack';
+
+test.use({ baseURL: WEB });
+
+test.beforeEach(async ({ request }) => {
+	const res = await request.post(`${API}/api/test/seed`);
+	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
+});
+
+async function hydrated(page: Page) {
+	await page.locator('html[data-hydrated]').waitFor();
+}
+
+function section(page: Page, key: 'due' | 'timed' | 'retry' | 'fresh') {
+	return page.getByTestId(`today-${key}`);
+}
+
+test('Today shows the four sections and the fixture rep A owns', async ({ page, request }) => {
+	const f = await salesFixture(request);
+	const mine = f.people.filter((p) => p.owner_id === f.rep_a.id);
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/today');
+	await hydrated(page);
+	await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
+	await expect(page.getByTestId('today-progress')).toHaveText('0 of 50 called today');
+	for (const label of ['Follow-ups due', 'Call back at a set time', 'Try again', 'Fresh leads']) {
+		await expect(page.getByRole('heading', { name: new RegExp(`^${label}`) })).toBeVisible();
+	}
+	await expect(section(page, 'due')).toContainText('No follow-ups due.');
+	// Every person rep A owns is a fresh lead (the top-up may add the unassigned ones).
+	for (const p of mine) await expect(section(page, 'fresh')).toContainText(p.name);
+	const others = f.people.filter((p) => p.owner_id === f.rep_b.id);
+	for (const p of others) await expect(page.getByTestId('today-list')).not.toContainText(p.name);
+	await expect(section(page, 'fresh').getByTestId(/today-row/).first()).toContainText('new');
+	await page.getByTestId('start-calling').click();
+	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+$/);
+});
+
+test('a wrap-up elsewhere updates the header without a reload @integration', async ({ page, request, browser }) => {
+	const f = await salesFixture(request);
+	const p = f.people.find((x) => x.owner_id === f.rep_a.id)!;
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/today');
+	await hydrated(page);
+	await expect(page.getByTestId('today-progress')).toHaveText('0 of 50 called today');
+	// The same rep in another tab logs a call from their phone (lane A's wrap-up card).
+	const other = await browser.newPage();
+	await signInAs(other, f.rep_a.email);
+	await other.goto(`/sales/people/${p.id}`);
+	await other.getByRole('button', { name: /call from my phone/i }).first().click();
+	await other.getByRole('button', { name: /save and next/i }).click();
+	await expect(page.getByTestId('today-progress')).toHaveText('1 of 50 called today');
+	await other.close();
+});
+
+test("the sales lead sees a rep's day read-only", async ({ page, request }) => {
+	const f = await salesFixture(request);
+	await signInAs(page, f.lead.email);
+	await page.goto(`/sales/today?rep=${f.rep_a.id}`);
+	await hydrated(page);
+	await expect(page.getByTestId('today-viewing')).toContainText("You are viewing Ravi's day");
+	await expect(page.getByTestId('start-calling')).toHaveCount(0);
+	await expect(section(page, 'fresh').getByRole('link')).toHaveCount(0);
+	// A rep cannot do the same.
+	await signInAs(page, f.rep_b.email);
+	const res = await page.goto(`/sales/today?rep=${f.rep_a.id}`);
+	expect(res?.status()).toBe(404);
+});
+
+test('Parked: the lead brings a lead back to another rep @integration', async ({ page, request }) => {
+	const f = await salesFixture(request);
+	const p = f.people.find((x) => x.owner_id === f.rep_a.id)!;
+	// Four unanswered calls from rep A's phone (lane A's wrap-up) park the lead.
+	await signInAs(page, f.rep_a.email);
+	for (let i = 0; i < 4; i++) {
+		const res = await page.request.post(`/api/sales/people/${p.id}/wrap-up`, {
+			data: { source: 'phone', connected: false }
+		});
+		expect(res.status(), await res.text()).toBe(200);
+	}
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/parked');
+	await hydrated(page);
+	await expect(page.getByTestId('parked-row')).toHaveCount(1);
+	await expect(page.getByTestId('parked-row')).toContainText(p.name);
+	await page.getByTestId('parked-all').check();
+	await page.getByTestId('parked-to').selectOption({ label: 'Rina Rep' });
+	await page.getByTestId('parked-bring-back').click();
+	await expect(page.getByText(/back on Rina Rep's list tomorrow/)).toBeVisible();
+	await expect(page.getByTestId('parked-empty')).toBeVisible();
+});
+
+test('a rep gets the not-found page for Parked', async ({ page, request }) => {
+	const f = await salesFixture(request);
+	await signInAs(page, f.rep_a.email);
+	const res = await page.goto('/sales/parked');
+	expect(res?.status()).toBe(404);
+});
+
+test('day settings: the lead changes a rep target and the Admin gives a sales role', async ({ page, request }) => {
+	const f = await salesFixture(request);
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/settings');
+	await hydrated(page);
+	await expect(page.getByTestId('day-settings')).toBeVisible();
+	await expect(page.getByTestId('sales-team')).toHaveCount(0);
+	const row = page.getByTestId('rep-row').filter({ hasText: 'Ravi' });
+	await row.getByRole('button', { name: /more for/i }).click();
+	await page.getByRole('menuitem', { name: 'Change day…' }).click();
+	await page.getByTestId('rep-target').fill('40');
+	await page.getByTestId('rep-save').click();
+	await expect(row).toContainText('40 a day');
+
+	await signInAs(page, 'asha@xperie.nz');
+	await page.goto('/sales/settings');
+	await hydrated(page);
+	const team = page.getByTestId('sales-team');
+	await expect(team).toBeVisible();
+	const artist = team.getByTestId('team-row').filter({ hasText: 'Arjun' });
+	await artist.getByTestId('team-role').selectOption('sales_rep');
+	await expect(page.getByText('is now Sales rep')).toBeVisible();
+});
+
+for (const [name, size] of [
+	['desktop', { width: 1280, height: 800 }],
+	['phone', { width: 375, height: 812 }]
+] as const) {
+	test(`Today has no accessibility violations at ${name} width`, async ({ page, request }) => {
+		const f = await salesFixture(request);
+		await page.setViewportSize(size);
+		await signInAs(page, f.rep_a.email);
+		await page.goto('/sales/today');
+		await hydrated(page);
+		const results = await new AxeBuilder({ page }).analyze();
+		expect(results.violations).toEqual([]);
+	});
+}

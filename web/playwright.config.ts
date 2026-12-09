@@ -94,6 +94,10 @@ export default defineConfig({
 					// note offers "Also send to the client" (Plan 6; derived from these two).
 					NOTIFY_EMAIL: 'on',
 					NOTIFY_WHATSAPP: 'on',
+					// Sales CRM: the WhatsApp webhook spec signs its bodies with this secret, and Google
+					// connect, mail and meetings run on the fakes (test-endpoints builds only).
+					WHATSAPP_APP_SECRET: 'e2e-only-meta-app-secret-0123456789abcdef',
+					SALES_GOOGLE_FAKE: '1',
 					...storageEnv,
 					BIND_ADDR: `127.0.0.1:${apiPort(n)}`,
 					RUST_LOG: 'warn',

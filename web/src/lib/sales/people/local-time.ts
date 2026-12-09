@@ -1,0 +1,47 @@
+/** The person's own time of day, for the header ("her time 3:26 pm") and the working-hours cue. */
+
+function parts(zone: string, now: Date): { h: number; m: number } | null {
+	try {
+		const f = new Intl.DateTimeFormat('en-GB', {
+			timeZone: zone,
+			hour: 'numeric',
+			minute: 'numeric',
+			hourCycle: 'h23'
+		});
+		const p = f.formatToParts(now);
+		const h = Number(p.find((x) => x.type === 'hour')?.value);
+		const m = Number(p.find((x) => x.type === 'minute')?.value);
+		return Number.isFinite(h) && Number.isFinite(m) ? { h: h % 24, m } : null;
+	} catch {
+		return null;
+	}
+}
+
+/** "3:26 pm" in `zone`; '' when the zone is not known. */
+export function localTime(zone: string | null | undefined, now: Date = new Date()): string {
+	if (!zone) return '';
+	const t = parts(zone, now);
+	if (!t) return '';
+	const suffix = t.h >= 12 ? 'pm' : 'am';
+	const h12 = t.h % 12 === 0 ? 12 : t.h % 12;
+	return `${h12}:${String(t.m).padStart(2, '0')} ${suffix}`;
+}
+
+function minutesOf(hhmm: string): number {
+	const [h, m] = hhmm.split(':').map(Number);
+	return (h ?? 0) * 60 + (m ?? 0);
+}
+
+/** Is it between `from` and `to` ("09:00", "18:00") in `zone`? False when the zone is unknown. */
+export function insideHours(
+	zone: string | null | undefined,
+	now: Date,
+	from: string,
+	to: string
+): boolean {
+	if (!zone) return false;
+	const t = parts(zone, now);
+	if (!t) return false;
+	const at = t.h * 60 + t.m;
+	return at >= minutesOf(from) && at < minutesOf(to);
+}

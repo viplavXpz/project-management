@@ -8,7 +8,7 @@ use sqlx::PgPool;
 use crate::common::*;
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn wrap_up_stub_answers_501_for_a_rep_and_404_for_an_artist(pool: PgPool) {
+async fn wrap_up_is_hidden_from_who_cannot_see_the_person(pool: PgPool) {
     let h = harness(pool).await;
     let mut c = h.db.admin.acquire().await.unwrap();
     let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
@@ -20,13 +20,8 @@ async fn wrap_up_stub_answers_501_for_a_rep_and_404_for_an_artist(pool: PgPool) 
         .unwrap();
     drop(c);
     let uri = format!("/api/sales/people/{p}/wrap-up");
+    // The wrap-up itself is lane A's (tests/it/sales/wrap_up.rs); the shell keeps who may reach it.
     let body = json!({ "source": "phone", "connected": false });
-    let rep = h.session_for(w.rep_a).await;
-    let res = h
-        .call(Method::POST, &uri, Some(&rep), Some(body.clone()))
-        .await;
-    assert_eq!(res.status(), StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(body_json(res).await, json!({ "error": "not_implemented" }));
     for who in [w.artist, w.rep_b] {
         let s = h.session_for(who).await;
         let res = h
