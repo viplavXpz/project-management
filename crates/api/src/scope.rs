@@ -127,6 +127,14 @@ pub fn bad_multiline(text: &str) -> bool {
         .all(domain::text::multiline_char_ok)
 }
 
+/// Whether someone marked as a freelancer may hold `role`: nothing beyond the built-in Freelancer
+/// role's list (owner decision, 9 Dec 2026: freelancers do not run projects).
+pub fn role_fits_freelancer(role: &db::roles::RoleRecord) -> bool {
+    use domain::capability::Cap;
+    let caps: Option<Vec<Cap>> = role.caps.iter().map(|k| Cap::from_key(k)).collect();
+    caps.is_some_and(|caps| db::roles::within_freelancer_limit(&caps))
+}
+
 /// Whether `actor` may hand out this role (assign it, invite into it, or preview someone holding
 /// it): a studio role must not hold any capability, or reach, beyond the actor's own. Client roles
 /// carry only client capabilities and are governed by the project-invitation rules instead.

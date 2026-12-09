@@ -51,8 +51,33 @@ impl BuiltinRole {
     }
 }
 
+/// The built-in Artist role. Since 9 Dec 2026 (owner decision; migration 0085) an artist runs
+/// their own projects end to end: they create one, plan it, deal with the client, share and deliver,
+/// on the projects they are on (the role's scope stays Assigned). Freelancers keep the old list
+/// (`FREELANCER_CAPS`), whatever role they are given.
 const ARTIST_CAPS: &[Cap] = &[
     Cap::ProjectView,
+    Cap::ProjectCreate,
+    Cap::ProjectEdit,
+    Cap::ProjectArchive,
+    Cap::MilestoneEdit,
+    Cap::TaskEdit,
+    Cap::TaskAssign,
+    Cap::PlanSend,
+    Cap::DateChangeRequest,
+    Cap::ClientDecisionRecord,
+    Cap::DelayFlagView,
+    Cap::StudioNotePost,
+    Cap::ScheduleViewAll,
+    Cap::VersionShare,
+    Cap::CommentAssign,
+    Cap::CommentResolveAny,
+    Cap::RoundMarkNotCounted,
+    Cap::ExtraRoundDecide,
+    Cap::WatermarkManage,
+    Cap::PeopleViewClientContacts,
+    Cap::ClientInvite,
+    Cap::HistoryExport,
     Cap::MilestoneViewInternalWork,
     Cap::VersionViewInternal,
     Cap::VersionViewShared,
@@ -71,9 +96,10 @@ const ARTIST_CAPS: &[Cap] = &[
     Cap::AssistantUse,
 ];
 
-/// The built-in Freelancer role: Artist's list less the AI helper (controller ruling), because of
-/// the data the helper sends out.
-const FREELANCER_CAPS: &[Cap] = &[
+/// The built-in Freelancer role: what an artist could do before 9 Dec 2026 (upload, comment, their
+/// own work), less the AI helper (controller ruling), because of the data the helper sends out.
+/// Anyone marked as a freelancer may hold only a role within this list ([`within_freelancer_limit`]).
+pub const FREELANCER_CAPS: &[Cap] = &[
     Cap::ProjectView,
     Cap::MilestoneViewInternalWork,
     Cap::VersionViewInternal,
@@ -501,18 +527,45 @@ pub async fn freelancer_holds(conn: &mut PgConnection, id: RoleId) -> Result<boo
     .await
 }
 
+/// Whether a role with `caps` may be held by someone marked as a freelancer: nothing beyond the
+/// built-in Freelancer role's list (owner decision, 9 Dec 2026: freelancers do not run projects).
+pub fn within_freelancer_limit(caps: &[Cap]) -> bool {
+    caps.iter().all(|c| FREELANCER_CAPS.contains(c))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn freelancer_is_artist_less_the_helper() {
-        let artist: Vec<Cap> = ARTIST_CAPS
-            .iter()
-            .copied()
-            .filter(|c| *c != Cap::AssistantUse)
-            .collect();
-        assert_eq!(FREELANCER_CAPS.to_vec(), artist);
+    fn freelancer_is_within_artist_less_the_helper() {
+        assert!(FREELANCER_CAPS.iter().all(|c| ARTIST_CAPS.contains(c)));
         assert!(!FREELANCER_CAPS.contains(&Cap::AssistantUse));
+    }
+
+    #[test]
+    fn artists_run_projects_and_freelancers_do_not() {
+        for cap in [
+            Cap::ProjectCreate,
+            Cap::PlanSend,
+            Cap::VersionShare,
+            Cap::ClientInvite,
+            Cap::ScheduleViewAll,
+        ] {
+            assert!(ARTIST_CAPS.contains(&cap), "{cap:?}");
+            assert!(!FREELANCER_CAPS.contains(&cap), "{cap:?}");
+        }
+        // Never studio administration or schedule edits.
+        for cap in [
+            Cap::UsersManage,
+            Cap::RolesManage,
+            Cap::SettingsManage,
+            Cap::ScheduleEdit,
+            Cap::AuditView,
+        ] {
+            assert!(!ARTIST_CAPS.contains(&cap), "{cap:?}");
+        }
+        assert!(within_freelancer_limit(FREELANCER_CAPS));
+        assert!(!within_freelancer_limit(ARTIST_CAPS));
     }
 }

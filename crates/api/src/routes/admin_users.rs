@@ -395,6 +395,9 @@ async fn update(
                 if before.is_freelancer && role.scope != Some(ProjectScope::Assigned) {
                     return Err(unprocessable("freelancer_requires_assigned_scope"));
                 }
+                if before.is_freelancer && !crate::scope::role_fits_freelancer(&role) {
+                    return Err(unprocessable("role_not_allowed_for_freelancer"));
+                }
                 Some(role)
             }
         };

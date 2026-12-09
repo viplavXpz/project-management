@@ -486,6 +486,17 @@ async fn invite_studio(
                 "role_not_allowed_for_freelancer",
             )));
         }
+        // Nor more than the Freelancer role's list: freelancers do not run projects (9 Dec 2026).
+        if body.is_freelancer
+            && !db::roles::get_role(conn, body.role_id)
+                .await?
+                .as_ref()
+                .is_some_and(crate::scope::role_fits_freelancer)
+        {
+            return Ok(StudioResult::Rejected(unprocessable(
+                "role_not_allowed_for_freelancer",
+            )));
+        }
         let outcome = invitations::create_studio(
             conn,
             actor_of(&principal),
