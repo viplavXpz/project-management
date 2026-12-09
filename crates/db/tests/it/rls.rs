@@ -1332,6 +1332,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             // app.sales_numbers_reasons, which check sales.numbers / sales.see_all first.
             "sales_numbers_core",
             "sales_numbers_reasons_core",
+            // Review fix C1 (0065): read inside app.sales_extra_person_ids only.
+            "sales_cover_held",
         ];
         assert_eq!(
             app_exec,

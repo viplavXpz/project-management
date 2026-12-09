@@ -171,3 +171,63 @@ $$;
 
 revoke all on function app.sales_inbox_visible(text, uuid, boolean) from public;
 grant execute on function app.sales_inbox_visible(text, uuid, boolean) to xp_app;
+
+------------------------------------------------------------------------------------------
+-- C1: a covering rep's wrap-up and status change see the person to the end
+------------------------------------------------------------------------------------------
+-- A covering rep sees a covered person only while the person is due inside the cover
+-- (app.sales_cover_person_ids). The wrap-up writes the status first; when the new follow-up or
+-- retry falls after the cover, the statements after it (the retry, the timeline entry, the
+-- call's wrap-up mark) no longer saw the person: 500, and the call stayed waiting for a
+-- wrap-up. Visibility is now decided once, when the person is locked: app.sales_cover_hold
+-- notes the person for the rest of the transaction (a transaction-local setting), and the
+-- people a rep sees beyond their own include the held ones. A held person must still belong
+-- to a rep the caller actively covers, so a forged setting reveals nothing outside a cover.
+create function app.sales_cover_held() returns uuid[]
+language sql stable
+set search_path = app, pg_temp
+as $$
+    select string_to_array(nullif(current_setting('app.sales_cover_held', true), ''), ',')::uuid[]
+$$;
+revoke all on function app.sales_cover_held() from public;
+
+-- Hold `p_person` for the rest of the transaction when the context user sees them through a
+-- cover now. True when held.
+create function app.sales_cover_hold(p_person uuid) returns boolean
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+begin
+    if app.current_user_id() is null
+       or not exists (select 1 from app.sales_cover_person_ids(app.current_user_id()) c(id)
+                      where c.id = p_person) then
+        return false;
+    end if;
+    perform set_config('app.sales_cover_held',
+                       concat_ws(',', nullif(current_setting('app.sales_cover_held', true), ''),
+                                 p_person::text),
+                       true);
+    return true;
+end
+$$;
+revoke all on function app.sales_cover_hold(uuid) from public;
+grant execute on function app.sales_cover_hold(uuid) to xp_app;
+
+-- Lane B's body (contract C1), plus the people held in this transaction.
+create or replace function app.sales_extra_person_ids() returns setof uuid
+language sql stable security definer rows 10
+set search_path = app, pg_temp
+as $$
+    select app.sales_cover_person_ids(app.current_user_id())
+    where app.current_user_id() is not null
+    union
+    select p.id
+    from app.sales_people p
+    join app.sales_cover c on c.studio_id = p.studio_id and c.covered_rep = p.owner_id
+    where app.current_user_id() is not null
+      and app.sales_cover_held() is not null
+      and p.id = any (app.sales_cover_held())
+      and c.covering_rep = app.current_user_id()
+      and c.active
+      and c.studio_id = app.sales_studio_id()
+$$;

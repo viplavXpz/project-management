@@ -83,6 +83,9 @@ pub async fn wrap_up(
     let Some((current, owner)) = row else {
         return Err(WrapUpFail::NotFound);
     };
+    // Visibility is decided here, once: a covering rep keeps the covered person to the end of
+    // this wrap-up even when the new follow-up or retry falls after the cover.
+    super::status::hold_cover(conn, person).await?;
     let plan = plan(&current, w)?;
 
     // A named call must be this person's and not yet wrapped up (before anything is judged).

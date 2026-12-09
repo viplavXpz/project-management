@@ -51,6 +51,18 @@ pub async fn current_status(
         .await
 }
 
+/// When the context user sees `person` through a cover now, keep seeing them to the end of the
+/// transaction (`app.sales_cover_hold`). A wrap-up or status change decides visibility once,
+/// at its start; the statements after the status write would otherwise lose a person whose new
+/// follow-up or retry falls after the cover (review finding C1). Nothing for anyone else.
+pub async fn hold_cover(conn: &mut PgConnection, person: SalesPersonId) -> Result<(), sqlx::Error> {
+    sqlx::query("select app.sales_cover_hold($1)")
+        .bind(person.as_uuid())
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Check the "why" rule for a change from `from` to `req.code`.
 pub fn check_reason(from: &str, def: &StatusDef, req: &SetStatus) -> Result<(), StatusFail> {
     let given = req
@@ -79,6 +91,7 @@ pub async fn change_status(
     let from = current_status(conn, person)
         .await?
         .ok_or(StatusFail::NotFound)?;
+    hold_cover(conn, person).await?;
     let def = people::status_def(conn, &req.code)
         .await?
         .ok_or(StatusError::UnknownStatus)?;
