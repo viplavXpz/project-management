@@ -15,6 +15,7 @@ pub mod calling;
 pub mod chat;
 pub mod crm;
 pub mod day;
+pub mod followups;
 pub mod google;
 pub mod imports;
 pub mod lead;

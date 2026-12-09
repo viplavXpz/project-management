@@ -54,6 +54,11 @@ pub struct WrapUpDone {
     pub tries: i32,
     pub next_try_at: Option<DateTime<Utc>>,
     pub parked: bool,
+    /// The tries ran out for the first time: the person moves to another rep (when one fits).
+    pub moving_on: bool,
+    /// The follow-up the person has after the call (the day and time "Later today" chose).
+    pub follow_up_on: Option<chrono::NaiveDate>,
+    pub follow_up_time: Option<chrono::NaiveTime>,
 }
 
 fn valid_e164(s: &str) -> bool {
@@ -86,7 +91,16 @@ pub async fn wrap_up(
     // Visibility is decided here, once: a covering rep keeps the covered person to the end of
     // this wrap-up even when the new follow-up or retry falls after the cover.
     super::status::hold_cover(conn, person).await?;
-    let plan = plan(&current, w)?;
+    let mut plan = plan(&current, w)?;
+    // "Later today": a call-back a few hours on, on the clock of the rep whose Today it lands on.
+    if plan.later_today
+        && let Some(cb) = plan.status.as_mut()
+    {
+        let rep = owner.map_or(actor, UserId);
+        let (on, at) = crate::sales::followups::later_today(conn, studio, rep, now).await?;
+        cb.follow_up_on = Some(on);
+        cb.follow_up_time = Some(at);
+    }
 
     // A named call must be this person's and not yet wrapped up (before anything is judged).
     if let Some(call) = w.call_id {
@@ -201,6 +215,8 @@ pub async fn wrap_up(
         write_status(conn, person, sw, &current, now).await?;
     }
     let outcome = day::record_attempt(conn, studio, person, w.connected, now).await?;
+    // A lead reaching DC goes to the closer, when one is set.
+    crate::sales::followups::ask_closer(conn, studio, person, &current, &after, now).await?;
     let summary = summary_text(&after, w.connected, plan.remark.as_deref(), outcome.tries);
     // A close carries its reason, so Numbers count it as "not going ahead" (review finding C3).
     let lost_reason = status_write
@@ -238,5 +254,8 @@ pub async fn wrap_up(
         tries: outcome.tries,
         next_try_at: outcome.next_try_at,
         parked: outcome.parked,
+        moving_on: outcome.moving_on,
+        follow_up_on: status_write.as_ref().and_then(|s| s.follow_up_on),
+        follow_up_time: status_write.as_ref().and_then(|s| s.follow_up_time),
     })
 }

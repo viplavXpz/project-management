@@ -236,7 +236,7 @@ async fn sections_hold_the_right_people_in_order(pool: PgPool) {
     assert_eq!(item(&body, "Timed Late")["reason"], json!("3:30 pm"));
     assert_eq!(
         item(&body, "Retry Tonight")["reason"],
-        json!("attempt 4 of 4")
+        json!("attempt 4 of 5")
     );
     assert_eq!(item(&body, "Fresh Hot Early")["reason"], json!("new"));
     let ny = item(&body, "Fresh Cold");

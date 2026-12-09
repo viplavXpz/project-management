@@ -67,6 +67,8 @@ pub struct PersonItem {
     pub parked: bool,
     pub last_activity_at: Option<DateTime<Utc>>,
     pub owner_id: Option<Uuid>,
+    /// The rep who booked the meeting, when the lead went to the closer.
+    pub sdr_id: Option<Uuid>,
     /// Sort key (lower-cased name); the next cursor is made from the last row's.
     pub sort_key: String,
 }
@@ -88,7 +90,7 @@ pub async fn people(
            p.follow_up_on, p.follow_up_time, \
            (select ph.e164 from app.sales_phones ph where ph.person_id = p.id and ph.is_main limit 1) as main_phone, \
            p.country::text as country, p.time_zone, p.tries, (p.parked_at is not null) as parked, \
-           p.last_activity_at, p.owner_id, lower(p.name) as sort_key \
+           p.last_activity_at, p.owner_id, p.sdr_id, lower(p.name) as sort_key \
          from app.sales_people p left join app.sales_companies c on c.id = p.company_id \
          where true",
     );

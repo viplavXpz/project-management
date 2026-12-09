@@ -44,6 +44,8 @@ const MAIN_RELEASES: &[&[i64]] = &[
     &[
         51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67,
     ],
+    // The sales follow-ups (retry and reshuffle, a closer after the meeting).
+    &[86],
 ];
 
 fn url_with_db(base: &str, db: &str) -> String {

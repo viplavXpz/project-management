@@ -23,14 +23,18 @@ pub struct AttemptOutcome {
     pub tries: i32,
     pub next_try_at: Option<DateTime<Utc>>,
     pub parked: bool,
+    /// The tries ran out for the first time with this rep: a move to another rep was asked for
+    /// (`followups::reshuffle`, run by a job; parked meanwhile, and for good when nobody fits).
+    pub moving_on: bool,
 }
 
-/// (tries, owner, zone, country, parked at)
+/// (tries, owner, zone, country, parked at, reshuffled at)
 type AttemptRow = (
     i32,
     Option<Uuid>,
     Option<String>,
     Option<String>,
+    Option<DateTime<Utc>>,
     Option<DateTime<Utc>>,
 );
 
@@ -38,7 +42,9 @@ type AttemptRow = (
 /// date, out of Parked. Not connected: one more try, and the next try by the studio's retry
 /// rule (the person's zone and working hours, the owner's working days and the studio's
 /// holidays); the last try parks the lead. A miss on someone already parked counts, and they
-/// stay parked. `RowNotFound` when the person is not visible.
+/// stay parked. The first time a person's tries run out they move by themselves to another
+/// rep: the park asks for it (a `day.reshuffle` job, see [`crate::sales::followups`]); a person
+/// moved before stays parked. `RowNotFound` when the person is not visible.
 pub async fn record_attempt(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -47,18 +53,20 @@ pub async fn record_attempt(
     now: DateTime<Utc>,
 ) -> Result<AttemptOutcome, sqlx::Error> {
     let row: Option<AttemptRow> = sqlx::query_as(
-        "select tries, owner_id, time_zone, country::text, parked_at from app.sales_people          where id = $1 for update",
+        "select tries, owner_id, time_zone, country::text, parked_at, reshuffled_at          from app.sales_people where id = $1 for update",
     )
     .bind(person.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    let (tries, owner, zone, country, parked_at) = row.ok_or(sqlx::Error::RowNotFound)?;
+    let (tries, owner, zone, country, parked_at, reshuffled_at) =
+        row.ok_or(sqlx::Error::RowNotFound)?;
     let owner = owner.map(UserId);
     let outcome = if connected {
         AttemptOutcome {
             tries: 0,
             next_try_at: None,
             parked: false,
+            moving_on: false,
         }
     } else {
         let tries_after = tries.saturating_add(1);
@@ -67,6 +75,7 @@ pub async fn record_attempt(
                 tries: tries_after,
                 next_try_at: None,
                 parked: true,
+                moving_on: false,
             }
         } else {
             let (rule, hours) = retry::rule_and_hours(conn, studio).await?;
@@ -78,11 +87,13 @@ pub async fn record_attempt(
                     tries: tries_after,
                     next_try_at: Some(at),
                     parked: false,
+                    moving_on: false,
                 },
                 Retry::Park => AttemptOutcome {
                     tries: tries_after,
                     next_try_at: None,
                     parked: true,
+                    moving_on: reshuffled_at.is_none() && owner.is_some(),
                 },
             }
         }
@@ -97,6 +108,9 @@ pub async fn record_attempt(
     .bind(outcome.parked)
     .execute(&mut *conn)
     .await?;
+    if outcome.moving_on {
+        crate::sales::followups::ask_reshuffle(conn, studio, person, now).await?;
+    }
     people::hint_person(conn, studio, owner, person).await?;
     Ok(outcome)
 }

@@ -22,7 +22,7 @@ pub struct RetryRule {
 impl Default for RetryRule {
     fn default() -> Self {
         RetryRule {
-            max_tries: 4,
+            max_tries: 5,
             gap_working_days: 2,
             alternate_half_day: true,
         }
@@ -200,7 +200,7 @@ mod tests {
         let r = RetryRule::default();
         assert_eq!(
             (r.max_tries, r.gap_working_days, r.alternate_half_day),
-            (4, 2, true)
+            (5, 2, true)
         );
         let h = Hours::default();
         assert_eq!(h.start.to_string(), "09:00:00");

@@ -7,6 +7,8 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/whatsapp/media/{attachment_id}", &["get"]),
     ("/api/sales/whatsapp/{person_id}", &["get"]),
     ("/api/sales/whatsapp/{person_id}/send", &["post"]),
+    // The one-click follow-up after the brochure (Dec 2026).
+    ("/api/sales/whatsapp/{person_id}/follow-up", &["post"]),
     ("/api/sales/inbox", &["get"]),
     ("/api/sales/inbox/count", &["get"]),
     ("/api/sales/inbox/undo", &["post"]),
