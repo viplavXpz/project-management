@@ -275,7 +275,9 @@ pub async fn mark_needs_reconnect(
 
 /// A live access token for `user`: the stored one while it has more than two minutes left,
 /// else a refreshed one (kept sealed). Google refusing the refresh marks the connection
-/// `needs_reconnect` and answers [`GoogleAuthError::NeedsReconnect`].
+/// `needs_reconnect` and answers [`GoogleAuthError::NeedsReconnect`]. A job never gets a token
+/// of someone who no longer uses sales (deactivated, or their sales role taken): to it, they
+/// are not connected.
 pub async fn access_token(
     state: &AppState,
     ctx: Ctx,
@@ -289,7 +291,13 @@ pub async fn access_token(
         return Err(GoogleAuthError::NotSetUp);
     };
     let now = state.clock.now();
-    let row = in_ctx(state, ctx, async |c| connections::get(c, user).await).await?;
+    let row = in_ctx(state, ctx, async |c| {
+        if matches!(ctx, Ctx::System(_)) && !connections::uses_sales(c, user).await? {
+            return Ok::<_, sqlx::Error>(None);
+        }
+        connections::get(c, user).await
+    })
+    .await?;
     let Some(row) = row else {
         return Err(GoogleAuthError::NotConnected);
     };

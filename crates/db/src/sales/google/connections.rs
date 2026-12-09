@@ -170,11 +170,30 @@ pub async fn delete(conn: &mut PgConnection, user: UserId) -> Result<bool, sqlx:
     Ok(n > 0)
 }
 
-/// Reps of the context's studio whose connection is live (the mailbox check; system context).
+/// The job that revokes a connection at Google and forgets it, once its user no longer uses
+/// sales (payload `{ "user_id": … }`; queued when the sales role is taken).
+pub const FORGET_JOB: &str = "google.forget";
+
+/// Whether `user` may still have their mailbox read: active, and holding a sales grant with
+/// `sales.use` (`app.sales_reps`). A deactivated person, or one whose sales role was taken, is
+/// not: the grant was per-rep consent for sales work (design §8.5, review finding S4).
+pub async fn uses_sales(conn: &mut PgConnection, user: UserId) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select exists (select 1 from app.sales_reps(app.sales_studio_id()) r where r.user_id = $1)",
+    )
+    .bind(user.as_uuid())
+    .fetch_one(conn)
+    .await
+}
+
+/// Reps of the context's studio whose connection is live and who still use sales (see
+/// [`uses_sales`]): the mailbox check, system context.
 pub async fn connected_users(conn: &mut PgConnection) -> Result<Vec<UserId>, sqlx::Error> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
-        "select user_id from app.sales_google_connections where state = 'connected' \
-         order by checked_at nulls first, user_id",
+        "select g.user_id from app.sales_google_connections g \
+         where g.state = 'connected' \
+           and g.user_id in (select r.user_id from app.sales_reps(app.sales_studio_id()) r) \
+         order by g.checked_at nulls first, g.user_id",
     )
     .fetch_all(conn)
     .await?;

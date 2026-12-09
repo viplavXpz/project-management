@@ -206,6 +206,35 @@ pub async fn known_addresses(
     Ok(out)
 }
 
+/// Which of `addresses` belong to people `rep` owns in `studio` (lower case → person; the most
+/// recently active one when two share an address). Looked up in the database through the
+/// address index, so every one of the rep's people counts, not only the most recent ones.
+pub async fn people_by_addresses(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    addresses: &[String],
+) -> Result<HashMap<String, SalesPersonId>, sqlx::Error> {
+    if addresses.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(String, Uuid)> = sqlx::query_as(
+        "select lower(email::text), id from app.sales_people \
+         where studio_id = $1 and email = any($3::public.citext[]) and owner_id = $2 \
+         order by last_activity_at desc nulls last, id",
+    )
+    .bind(studio.as_uuid())
+    .bind(rep.as_uuid())
+    .bind(addresses)
+    .fetch_all(conn)
+    .await?;
+    let mut out = HashMap::with_capacity(rows.len());
+    for (email, id) in rows {
+        out.entry(email).or_insert(SalesPersonId(id));
+    }
+    Ok(out)
+}
+
 /// The address bounced: no more email to this person.
 pub async fn set_bounced(
     conn: &mut PgConnection,

@@ -817,7 +817,8 @@ async fn leaving_ms_for_ni_needs_a_reason(pool: PgPool) {
         ),
         (Some("NI"), Some("closed"), Some("Budget"))
     );
-    // Onboarding from a meeting needs none; neither does leaving a plain status.
+    // Company onboarded is not a plain status change (onboarding sets it, review finding P4);
+    // leaving a plain status for a closed one needs no reason.
     let q = person_of(
         &h,
         &w,
@@ -836,7 +837,7 @@ async fn leaving_ms_for_ni_needs_a_reason(pool: PgPool) {
         Some(json!({ "code": "CO" })),
     )
     .await;
-    assert_eq!(st, StatusCode::OK);
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
     let r = person_of(&h, &w, w.rep_a, "Nord", "Priya Nair", "CB", "+919876501236").await;
     let (st, _) = send(
         &h,
@@ -1183,4 +1184,114 @@ async fn search_on_a_big_table_answers_quickly(pool: PgPool) {
         "{:?}",
         started.elapsed()
     );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_rep_cannot_add_another_reps_number_to_their_own_person(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    // Rep B's lead has the number.
+    person_of(
+        &h,
+        &w,
+        w.rep_b,
+        "Lumen Audio",
+        "Rohan Shah",
+        "CB",
+        "+919876501234",
+    )
+    .await;
+    let mine = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "UNKNOWN",
+        "+919876509999",
+    )
+    .await;
+    let my_other = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Kestrel",
+        "Kiran Das",
+        "UNKNOWN",
+        "+919876508888",
+    )
+    .await;
+    let base = format!("/api/sales/people/{mine}/phones");
+    // Adding it, even as the main number: taken, and nothing about whose.
+    let (st, b) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &base,
+        Some(json!({ "raw": "+91 98765 01234", "is_main": true })),
+    )
+    .await;
+    assert_eq!(
+        (st, b["code"].as_str()),
+        (StatusCode::CONFLICT, Some("with_sales_team")),
+        "{b}"
+    );
+    assert!(b.get("id").is_none(), "{b}");
+    // Changing an own number to it: the same.
+    let (_, d) = send(
+        &h,
+        w.rep_a,
+        Method::GET,
+        &format!("/api/sales/people/{mine}"),
+        None,
+    )
+    .await;
+    let phone_id = d["phones"][0]["id"].as_str().unwrap().to_string();
+    let (st, b) = send(
+        &h,
+        w.rep_a,
+        Method::PATCH,
+        &format!("{base}/{phone_id}"),
+        Some(json!({ "raw": "09876501234" })),
+    )
+    .await;
+    assert_eq!(
+        (st, b["code"].as_str()),
+        (StatusCode::CONFLICT, Some("with_sales_team")),
+        "{b}"
+    );
+    // Another of the rep's own people's numbers: named, as at create.
+    let (st, b) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &base,
+        Some(json!({ "raw": "+919876508888" })),
+    )
+    .await;
+    assert_eq!(
+        (st, b["code"].as_str(), b["id"].as_str()),
+        (
+            StatusCode::CONFLICT,
+            Some("duplicate"),
+            Some(my_other.to_string().as_str())
+        ),
+        "{b}"
+    );
+    // Writing the same number again in another spelling is still fine.
+    let (st, b) = send(
+        &h,
+        w.rep_a,
+        Method::PATCH,
+        &format!("{base}/{phone_id}"),
+        Some(json!({ "raw": "+91 98765 09999" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    // Nothing was written: the number is still on rep B's lead only.
+    let holders: i64 =
+        sqlx::query_scalar("select count(*) from app.sales_phones where e164 = '+919876501234'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(holders, 1);
 }

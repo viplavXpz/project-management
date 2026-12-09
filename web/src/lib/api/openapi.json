@@ -12495,7 +12495,7 @@
             "description": "not_found"
           },
           "422": {
-            "description": "not_a_closed_status | too_many"
+            "description": "not_a_closed_status | onboard_instead | too_many"
           }
         },
         "security": [
@@ -12946,7 +12946,7 @@
             "description": ""
           },
           "409": {
-            "description": ""
+            "description": "phone_exists, duplicate (names the person) or with_sales_team"
           },
           "422": {
             "description": ""
@@ -13049,7 +13049,7 @@
             "description": ""
           },
           "409": {
-            "description": ""
+            "description": "phone_exists, duplicate (names the person) or with_sales_team"
           },
           "422": {
             "description": ""
@@ -13104,7 +13104,7 @@
             "description": ""
           },
           "422": {
-            "description": "follow_up_date_required, meeting_time_required, unknown_status or reason_required"
+            "description": "follow_up_date_required, meeting_time_required, unknown_status, reason_required or onboard_instead (CO is set by onboarding)"
           }
         },
         "security": [
@@ -13223,7 +13223,7 @@
             "description": "already_wrapped_up"
           },
           "422": {
-            "description": "invalid"
+            "description": "invalid, or onboard_instead (CO is set by onboarding, except saving CO again for someone at CO)"
           }
         },
         "security": [
@@ -31760,6 +31760,7 @@
           "rep_name",
           "called_today",
           "target",
+          "time_zone",
           "sections"
         ],
         "properties": {
@@ -31785,6 +31786,10 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "The rep's own day zone (IANA; their `day.rep` setting, the studio's by default): the\nzone their day, follow-up dates and call-back times are read in."
           }
         }
       },

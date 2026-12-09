@@ -5,7 +5,7 @@ use chrono::{DateTime, Duration, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::crm::wrapup::{WrapUpError, plan, summary_text};
 use domain::sales::ids::{SalesCallId, SalesPersonId};
-use domain::sales::status::{StatusError, apply_status};
+use domain::sales::status::{Lane, StatusError, apply_status, plain_change};
 use domain::sales::timeline::{EntryKind, NewEntry};
 use domain::sales::wrapup::{CallSource, WrapUp};
 use serde_json::json;
@@ -83,6 +83,9 @@ pub async fn wrap_up(
     let Some((current, owner)) = row else {
         return Err(WrapUpFail::NotFound);
     };
+    // Visibility is decided here, once: a covering rep keeps the covered person to the end of
+    // this wrap-up even when the new follow-up or retry falls after the cover.
+    super::status::hold_cover(conn, person).await?;
     let plan = plan(&current, w)?;
 
     // A named call must be this person's and not yet wrapped up (before anything is judged).
@@ -107,6 +110,7 @@ pub async fn wrap_up(
     // Validate the status before anything is written.
     let mut status_write = None;
     if let Some(req) = &plan.status {
+        plain_change(&current, &req.code)?;
         let def = people::status_def(conn, &req.code)
             .await?
             .ok_or(StatusError::UnknownStatus)?;
@@ -198,6 +202,11 @@ pub async fn wrap_up(
     }
     let outcome = day::record_attempt(conn, studio, person, w.connected, now).await?;
     let summary = summary_text(&after, w.connected, plan.remark.as_deref(), outcome.tries);
+    // A close carries its reason, so Numbers count it as "not going ahead" (review finding C3).
+    let lost_reason = status_write
+        .as_ref()
+        .filter(|s| s.lane == Lane::Closed && s.code != current)
+        .and_then(|s| s.lost_reason.clone());
     let entry = timeline::add(
         conn,
         studio,
@@ -214,6 +223,7 @@ pub async fn wrap_up(
                 "to": after,
                 "remark": plan.remark,
                 "follow_up_on": status_write.as_ref().and_then(|s| s.follow_up_on),
+                "lost_reason": lost_reason,
                 "fp": fingerprint,
             }),
             ref_id: Some(call_id.as_uuid()),

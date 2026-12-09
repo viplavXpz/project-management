@@ -510,3 +510,32 @@ async fn today_answers_under_300_ms_with_5000_owned_people(pool: PgPool) {
     let plan = plan.join("\n");
     assert!(!plan.contains("Seq Scan on sales_people"), "{plan}");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn today_names_the_reps_own_time_zone(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    super::topup::set_day(
+        &h,
+        &w,
+        w.rep_a,
+        json!({ "target": 50, "time_zone": "Europe/London" }),
+    )
+    .await;
+    let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["time_zone"], "Europe/London");
+    // No zone of their own: the studio's.
+    let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
+    assert_eq!(body["time_zone"], "Asia/Kolkata");
+    // The lead looking at rep A's day sees rep A's zone.
+    let (_, body) = send(
+        &h,
+        Method::GET,
+        &format!("/api/sales/today?rep_id={}", w.rep_a),
+        w.lead,
+        None,
+    )
+    .await;
+    assert_eq!(body["time_zone"], "Europe/London");
+}

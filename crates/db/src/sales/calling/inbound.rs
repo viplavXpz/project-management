@@ -150,7 +150,8 @@ pub async fn taken_by(
 
 /// The unassigned lead of an unknown number: the one made at an earlier call, or a new one
 /// named "Unknown caller +91…" with that number (system context). One per number: calls from
-/// the same number at the same moment wait for each other.
+/// the same number at the same moment wait for each other. A number of a known person is that
+/// person; a number shared between reps goes to its [`people::shared_number_person`].
 pub async fn unknown_caller(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -163,13 +164,19 @@ pub async fn unknown_caller(
         .bind(e164)
         .execute(&mut *conn)
         .await?;
-    if let Some(owner) = people::owner_of_phone(conn, studio, e164).await? {
-        return Ok(owner.person);
+    match people::match_phone(conn, studio, e164).await? {
+        people::PhoneMatch::One(owner) => return Ok(owner.person),
+        // Two reps' people have it: the sales lead's to sort out, never a lead a rep claims.
+        people::PhoneMatch::Shared => {
+            return people::shared_number_person(conn, studio, e164, now).await;
+        }
+        people::PhoneMatch::Nobody => {}
     }
     let id: Uuid = sqlx::query_scalar(
         "insert into app.sales_people (studio_id, name, status, lane, country, time_zone, \
-           data_source, created_at, updated_at) \
-         values ($1, $2, 'UNKNOWN', 'working', $3, $4, 'Incoming call', $5, $5) returning id",
+           data_source, unknown_caller, created_at, updated_at) \
+         values ($1, $2, 'UNKNOWN', 'working', $3, $4, 'Incoming call', true, $5, $5) \
+         returning id",
     )
     .bind(studio.as_uuid())
     .bind(format!("{UNKNOWN_CALLER} {e164}"))

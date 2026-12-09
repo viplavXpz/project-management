@@ -443,8 +443,59 @@ pub enum PhoneError {
     /// The person already has this number (409 `phone_exists`).
     #[error("phone_exists")]
     Exists,
+    /// Another person the caller sees has this number (409 `duplicate`, names them).
+    #[error("duplicate")]
+    Duplicate(Uuid),
+    /// Someone the caller does not see has this number (409 `with_sales_team`, names nothing).
+    #[error("with_sales_team")]
+    WithSalesTeam,
     #[error(transparent)]
     Db(#[from] sqlx::Error),
+}
+
+/// The "already with the sales team" check of [`create_person`], for a number given to
+/// `person`: the same rules, so a number never ends up on two reps' people (whose replies and
+/// incoming calls would then go to whichever was touched last). Another person the caller sees
+/// with it is named; one they do not see answers only that it is taken. Invalid numbers are
+/// kept as text and not checked, as at create. Takes the number's create lock.
+async fn number_free(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    person: SalesPersonId,
+    p: &ParsedPhone,
+) -> Result<(), PhoneError> {
+    if !p.valid {
+        return Ok(());
+    }
+    lock_keys(
+        conn,
+        studio,
+        &dupe::key(None, std::slice::from_ref(&p.e164)),
+    )
+    .await?;
+    let seen: Option<Uuid> = sqlx::query_scalar(
+        "select ph.person_id from app.sales_phones ph \
+         join app.sales_people p on p.id = ph.person_id \
+         where ph.studio_id = $1 and ph.valid and ph.e164 = $2 and ph.person_id <> $3 \
+         order by ph.person_id limit 1",
+    )
+    .bind(studio.as_uuid())
+    .bind(&p.e164)
+    .bind(person.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(id) = seen {
+        return Err(PhoneError::Duplicate(id));
+    }
+    // The person's own rows were checked by the caller, so any hit is someone else's.
+    let taken: bool = sqlx::query_scalar("select app.sales_person_taken(null, $1)")
+        .bind(std::slice::from_ref(&p.e164))
+        .fetch_one(&mut *conn)
+        .await?;
+    if taken {
+        return Err(PhoneError::WithSalesTeam);
+    }
+    Ok(())
 }
 
 async fn lock_person(
@@ -485,6 +536,7 @@ pub async fn add_phone(
     if same {
         return Err(PhoneError::Exists);
     }
+    number_free(conn, studio, person, p).await?;
     let has_main: bool = sqlx::query_scalar(
         "select exists (select 1 from app.sales_phones where person_id = $1 and is_main)",
     )
@@ -540,6 +592,10 @@ pub async fn update_phone(
         .await?;
         if clash {
             return Err(PhoneError::Exists);
+        }
+        // The same number written again (another spelling of it) is not a new number.
+        if p.e164 != current.e164 {
+            number_free(conn, studio, person, p).await?;
         }
         sqlx::query("update app.sales_phones set e164 = $2, raw = $3, valid = $4 where id = $1")
             .bind(phone)

@@ -42,8 +42,9 @@ pub struct Share {
     pub counted: bool,
 }
 
-/// What a rep needs: the target less everyone already on their Today (due, timed, retry and
-/// fresh), never below zero.
+/// What a rep needs: the target less the people already counted for the day (everyone on their
+/// Today not yet called, due, timed, retry and fresh, plus the different people called today),
+/// never below zero.
 pub fn need(target: u32, listed: i64) -> u32 {
     let listed = u32::try_from(listed.max(0)).unwrap_or(u32::MAX);
     target.saturating_sub(listed)

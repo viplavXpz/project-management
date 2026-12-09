@@ -585,3 +585,92 @@ async fn it_returns_what_record_attempt_and_next_in_today_say(pool: PgPool) {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(state(&h, p).await.0, "DC");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_plain_change_to_co_is_refused_onboarding_does_it(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let dc = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "DC",
+        "+919876501234",
+    )
+    .await;
+    let before = state(&h, dc).await;
+    // From the person page.
+    let (st, b) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &format!("/api/sales/people/{dc}/status"),
+        Some(json!({ "code": "CO" })),
+    )
+    .await;
+    assert_eq!(
+        (st, b["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("onboard_instead")),
+        "{b}"
+    );
+    // On the wrap-up card.
+    let (st, b) = wrap(
+        &h,
+        w.rep_a,
+        dc,
+        json!({ "source": "phone", "connected": true, "status": { "code": "CO" } }),
+    )
+    .await;
+    assert_eq!(
+        (st, b["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("onboard_instead")),
+        "{b}"
+    );
+    assert_eq!(state(&h, dc).await, before, "nothing saved");
+    // Parked leads cannot be closed as CO either.
+    sqlx::query("update app.sales_people set parked_at = now(), tries = 4 where id = $1")
+        .bind(dc.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let (st, b) = send(
+        &h,
+        w.lead,
+        Method::POST,
+        "/api/sales/parked/close",
+        Some(json!({ "person_ids": [dc], "status": "CO" })),
+    )
+    .await;
+    assert_eq!(
+        (st, b["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("onboard_instead")),
+        "{b}"
+    );
+    assert_eq!(state(&h, dc).await.0, "DC");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_wrap_up_at_co_after_onboarding_is_saved(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    // Onboarded from the wrap-up card: the person is at CO, and the card then saves the call.
+    let co = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "CO",
+        "+919876501234",
+    )
+    .await;
+    let (st, b) = wrap(
+        &h,
+        w.rep_a,
+        co,
+        json!({ "source": "phone", "connected": true, "remark": "Signed", "status": { "code": "CO" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(state(&h, co).await.0, "CO");
+}

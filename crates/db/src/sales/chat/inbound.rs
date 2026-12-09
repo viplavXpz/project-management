@@ -83,14 +83,20 @@ pub async fn sales_inbound(
     stop: bool,
     now: DateTime<Utc>,
 ) -> Result<SalesHandled, sqlx::Error> {
-    let Some(owner) = people::owner_of_phone(conn, studio, &m.from_e164).await? else {
-        return Ok(SalesHandled::NOT_SALES);
+    // A number two reps' people share is nobody's guess: it goes to the sales lead's person
+    // for that number, never to whichever rep touched theirs last.
+    let (person, rep) = match people::match_phone(conn, studio, &m.from_e164).await? {
+        people::PhoneMatch::Nobody => return Ok(SalesHandled::NOT_SALES),
+        people::PhoneMatch::One(o) => (o.person, o.owner),
+        people::PhoneMatch::Shared => (
+            people::shared_number_person(conn, studio, &m.from_e164, now).await?,
+            None,
+        ),
     };
     let portal_user: bool = sqlx::query_scalar("select app.sales_wa_portal_user($1)")
         .bind(&m.from_e164)
         .fetch_one(&mut *conn)
         .await?;
-    let person = owner.person;
     let at = m.sent_at.map(|t| t.min(now)).unwrap_or(now);
     let body = if !m.text.trim().is_empty() {
         m.text.clone()
@@ -188,7 +194,7 @@ pub async fn sales_inbound(
     }
 
     // An open thread refreshes: the rep, and the sales lead.
-    if let Some(rep) = owner.owner {
+    if let Some(rep) = rep {
         live::hint_user(
             conn,
             studio,

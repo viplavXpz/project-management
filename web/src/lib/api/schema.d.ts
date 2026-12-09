@@ -9775,6 +9775,11 @@ export interface components {
             sections: components["schemas"]["TodaySection"][];
             /** Format: int32 */
             target: number;
+            /**
+             * @description The rep's own day zone (IANA; their `day.rep` setting, the studio's by default): the
+             *     zone their day, follow-up dates and call-back times are read in.
+             */
+            time_zone: string;
         };
         /**
          * @description One section of Today: `due`, `timed`, `retry` or `fresh`, at most 100 items and the true
@@ -19879,7 +19884,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description not_a_closed_status | too_many */
+            /** @description not_a_closed_status | onboard_instead | too_many */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20144,6 +20149,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description phone_exists, duplicate (names the person) or with_sales_team */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20214,6 +20220,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description phone_exists, duplicate (names the person) or with_sales_team */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20257,7 +20264,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description follow_up_date_required, meeting_time_required, unknown_status or reason_required */
+            /** @description follow_up_date_required, meeting_time_required, unknown_status, reason_required or onboard_instead (CO is set by onboarding) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20333,7 +20340,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid */
+            /** @description invalid, or onboard_instead (CO is set by onboarding, except saving CO again for someone at CO) */
             422: {
                 headers: {
                     [name: string]: unknown;

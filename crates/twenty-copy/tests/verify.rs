@@ -196,3 +196,31 @@ async fn verify_names_a_field_that_differs(pool: PgPool) {
         vec!["status"]
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn verify_reports_numbers_shared_between_reps(pool: PgPool) {
+    let w = setup(pool).await;
+    // Four people with one number: two of Ravi's, two of Rina's.
+    seeded(&w).await;
+    copy(&w, |_| {}).await;
+    let out = twenty_copy::verify::verify_pools(&options(&w), &w.src, w.pool.clone())
+        .await
+        .unwrap();
+    let text = out.render();
+    // A warning for the sales lead, not a failed copy; ids only, never the number.
+    assert!(out.ok(), "{text}");
+    assert_eq!(text.matches("number shared").count(), 4, "{text}");
+    assert!(!text.contains("9876501234"), "{text}");
+    // Once the number is on one rep's people only, nothing is reported.
+    sqlx::query(
+        "delete from app.sales_phones ph using app.sales_people p \
+         where p.id = ph.person_id and p.name in ('Chitra X', 'Dev X')",
+    )
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    let out = twenty_copy::verify::verify_pools(&options(&w), &w.src, w.pool.clone())
+        .await
+        .unwrap();
+    assert_eq!(out.render().matches("number shared").count(), 0);
+}

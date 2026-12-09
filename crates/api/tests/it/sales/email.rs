@@ -604,3 +604,111 @@ async fn needs_reconnect_stops_the_check_and_says_so_on_send(pool: PgPool) {
     assert_eq!(v["why_not"], "needs_reconnect");
     assert_eq!(v["google"]["state"], "needs_reconnect");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn mailbox_check_skips_a_rep_whose_role_was_taken(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    // Ravi moves to a studio job: Admin takes his sales role.
+    let admin = g.h.session_for(g.w.admin).await;
+    let res = g
+        .req(
+            Method::PUT,
+            &format!("/api/sales/reps/{}/role", g.w.rep_a),
+            &admin,
+            None,
+            Some(json!({ "role": null })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Still there?", ""),
+    );
+    // His mailbox is no longer read: not listed, and a direct check keeps nothing.
+    let studio = g.w.studio;
+    let listed = db::sales::with_system(&g.h.db.app, studio, async |c| {
+        db::sales::google::connections::connected_users(c).await
+    })
+    .await
+    .unwrap();
+    assert!(!listed.contains(&g.w.rep_a), "{listed:?}");
+    let done = check_rep(&g.h.state, studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 0);
+    assert!(!g.needs_email(anita).await);
+    // The grant is revoked at Google and forgotten.
+    while api::sales_jobs::run_once(&g.h.state, &api::sales_jobs::handlers(), 4).await > 0 {}
+    assert_eq!(g.oauth.revoked(), vec!["fake-refresh.ravi@xperie.nz"]);
+    assert_eq!(
+        g.count("select count(*) from app.sales_google_connections")
+            .await,
+        0
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn mailbox_check_skips_a_deactivated_rep(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    sqlx::query(
+        "update app.users set status = 'deactivated', deactivated_at = now() where id = $1",
+    )
+    .bind(g.w.rep_a.as_uuid())
+    .execute(&g.h.db.admin)
+    .await
+    .unwrap();
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(ANITA, &["ravi@xperie.nz"], "Hello?", ""),
+    );
+    let studio = g.w.studio;
+    let listed = db::sales::with_system(&g.h.db.app, studio, async |c| {
+        db::sales::google::connections::connected_users(c).await
+    })
+    .await
+    .unwrap();
+    assert!(listed.is_empty(), "{listed:?}");
+    let done = check_rep(&g.h.state, studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 0);
+    assert!(!g.needs_email(anita).await);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reply_from_beyond_the_2000_most_recent_people_is_kept(pool: PgPool) {
+    let g = g_harness(pool).await;
+    // Ravi owns 2,001 people with addresses; lead 2001 is the least recently active.
+    sqlx::query(
+        "insert into app.sales_people (studio_id, owner_id, name, email, last_activity_at) \
+         select $1, $2, 'Lead ' || i, 'lead' || i || '@example.com', now() - i * interval '1 hour' \
+         from generate_series(1, 2001) i",
+    )
+    .bind(g.w.studio.as_uuid())
+    .bind(g.w.rep_a.as_uuid())
+    .execute(&g.h.db.admin)
+    .await
+    .unwrap();
+    let oldest: uuid::Uuid =
+        sqlx::query_scalar("select id from app.sales_people where email = 'lead2001@example.com'")
+            .fetch_one(&g.h.db.admin)
+            .await
+            .unwrap();
+    let oldest = SalesPersonId(oldest);
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(
+            "Lead2001@Example.com",
+            &["ravi@xperie.nz"],
+            "Back from leave",
+            "",
+        ),
+    );
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 1, "{done:?}");
+    assert!(g.needs_email(oldest).await);
+}

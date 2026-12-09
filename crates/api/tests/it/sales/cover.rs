@@ -560,3 +560,89 @@ async fn an_artist_gets_404_on_the_sales_team(pool: PgPool) {
         .await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_covering_rep_saves_wrap_ups_that_take_the_person_out_of_the_cover(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    h.clock.set(ist(TUE, 10, 0));
+    let a = Some(w.rep_a);
+    let cb = person_with(&h, &w, a, "Callback", "CB", "follow_up_on = '2026-12-08'").await;
+    let nr = person_with(
+        &h,
+        &w,
+        a,
+        "No reply",
+        "NR",
+        "next_try_at = '2026-12-08 09:00+05:30', tries = 1",
+    )
+    .await;
+    // A one-day cover: Tuesday to Tuesday.
+    let (status, body) = cover(&h, w.lead, w.rep_a, w.rep_b, "2026-12-08", "2026-12-08").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    // Rep B rings the call-back from the browser; it connects.
+    let call = {
+        let mut c = h.db.admin.acquire().await.unwrap();
+        fx::call(&mut c, cb, w.rep_b, "answered", ist(TUE, 9, 55))
+            .await
+            .unwrap()
+    };
+    // Connected, call back next Monday: past the cover's end.
+    let (status, body) = send(
+        &h,
+        Method::POST,
+        &format!("/api/sales/people/{cb}/wrap-up"),
+        w.rep_b,
+        Some(json!({
+            "call_id": call, "source": "browser", "connected": true, "remark": "Busy this week",
+            "status": { "code": "CB", "follow_up_on": "2026-12-14" },
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Not connected: the next try (two working days on) is past the cover's end too.
+    let (status, body) = send(
+        &h,
+        Method::POST,
+        &format!("/api/sales/people/{nr}/wrap-up"),
+        w.rep_b,
+        Some(json!({ "source": "phone", "connected": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for p in [cb, nr] {
+        let entries: i64 = sqlx::query_scalar(
+            "select count(*) from app.sales_timeline where person_id = $1 and kind = 'call' and actor_id = $2",
+        )
+        .bind(p.as_uuid())
+        .bind(w.rep_b.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+        assert_eq!(entries, 1, "{p}");
+    }
+    let (_, pending) = send(
+        &h,
+        Method::GET,
+        "/api/sales/calls/pending-wrap-up",
+        w.rep_b,
+        None,
+    )
+    .await;
+    assert_eq!(pending, json!([]));
+    // Ownership did not change; the people are out of rep B's sight again.
+    assert_eq!(owner(&h, cb).await, Some(w.rep_a.as_uuid()));
+    assert_eq!(open_status(&h, w.rep_b, cb).await, StatusCode::NOT_FOUND);
+    // A status change from the person page that takes a covered person out of the cover works
+    // the same way.
+    let fp = person_with(&h, &w, a, "Prospect", "CB", "follow_up_on = '2026-12-08'").await;
+    let (status, body) = send(
+        &h,
+        Method::POST,
+        &format!("/api/sales/people/{fp}/status"),
+        w.rep_b,
+        Some(json!({ "code": "FP", "follow_up_on": "2027-03-01" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

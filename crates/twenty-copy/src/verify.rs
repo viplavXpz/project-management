@@ -24,6 +24,10 @@ pub struct Outcome {
     pub checks: Vec<Check>,
     /// (Twenty person id, field name)
     pub mismatches: Vec<(String, String)>,
+    /// People (Twenty id, or the portal id of a person made in the portal) whose number another
+    /// rep's person also has. A warning, not a failure: the portal gives such a number to the
+    /// sales lead rather than guess a rep, and the lead should leave it on one person.
+    pub shared_numbers: Vec<String>,
 }
 
 impl Outcome {
@@ -56,6 +60,11 @@ impl Outcome {
         }
         for (id, field) in &self.mismatches {
             out.push_str(&format!("person {id}: field {field} differs\n"));
+        }
+        for id in &self.shared_numbers {
+            out.push_str(&format!(
+                "person {id}: number shared with another rep's person (warning: for the sales lead)\n"
+            ));
         }
         out.push_str(if self.ok() {
             "verify: ok\n"
@@ -202,6 +211,22 @@ pub async fn verify_pools(opts: &Options, src: &PgPool, dst: PgPool) -> Result<O
         expected: wanted,
         found: set,
     });
+
+    // Numbers that people of more than one rep have (ids only, never the number).
+    out.shared_numbers = sqlx::query_scalar(
+        "select distinct coalesce(p.twenty_id, p.id::text) \
+         from app.sales_phones ph join app.sales_people p on p.id = ph.person_id \
+         where ph.studio_id = $1 and ph.valid and p.owner_id is not null \
+           and ph.e164 in ( \
+             select ph2.e164 from app.sales_phones ph2 \
+             join app.sales_people p2 on p2.id = ph2.person_id \
+             where ph2.studio_id = $1 and ph2.valid and p2.owner_id is not null \
+             group by ph2.e164 having count(distinct p2.owner_id) > 1) \
+         order by 1",
+    )
+    .bind(studio)
+    .fetch_all(&dst)
+    .await?;
 
     // 20 people compared field by field.
     let company_owner: HashMap<Uuid, Option<Uuid>> = {

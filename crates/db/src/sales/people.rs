@@ -222,36 +222,128 @@ pub struct PhoneOwner {
 /// (person, company, owner, name, company name)
 type PhoneOwnerRow = (Uuid, Option<Uuid>, Option<Uuid>, String, Option<String>);
 
-/// The person a number belongs to, main or extra number, in `studio`. Meant for the system
-/// context ([`super::with_system`]); in a person's context it finds only people they see. When
-/// several people share the number, a main number wins, then the most recent activity.
-pub async fn owner_of_phone(
+/// Whose a number is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhoneMatch {
+    /// Nobody in the book has it.
+    Nobody,
+    /// One rep's person (or, with no rep holding it, an unassigned person).
+    One(PhoneOwner),
+    /// People of more than one rep have it: nobody can tell whose it is, so it is the sales
+    /// lead's to sort out (design §5: a rep never sees another rep's person).
+    Shared,
+}
+
+/// Whose a number is, main or extra number, in `studio`. Meant for the system context
+/// ([`super::with_system`]); in a person's context it finds only people they see.
+///
+/// Never a guess between reps: when people of two or more reps have the number, the answer is
+/// [`PhoneMatch::Shared`]. Among the people of one rep (and unassigned people), a rep's person
+/// wins, then a main number, then the most recent activity.
+pub async fn match_phone(
     conn: &mut PgConnection,
     studio: StudioId,
     e164: &str,
-) -> Result<Option<PhoneOwner>, sqlx::Error> {
-    let row: Option<PhoneOwnerRow> = sqlx::query_as(
+) -> Result<PhoneMatch, sqlx::Error> {
+    let rows: Vec<PhoneOwnerRow> = sqlx::query_as(
         "select p.id, p.company_id, p.owner_id, p.name, c.name \
          from app.sales_phones ph \
          join app.sales_people p on p.id = ph.person_id \
          left join app.sales_companies c on c.id = p.company_id \
          where ph.studio_id = $1 and ph.e164 = $2 and ph.valid \
-         order by ph.is_main desc, p.last_activity_at desc nulls last, p.created_at desc, p.id \
-         limit 1",
+         order by p.owner_id is null, ph.is_main desc, p.last_activity_at desc nulls last, \
+                  p.created_at desc, p.id",
     )
     .bind(studio.as_uuid())
     .bind(e164)
-    .fetch_optional(conn)
+    .fetch_all(conn)
     .await?;
-    Ok(
-        row.map(|(person, company, owner, name, company_name)| PhoneOwner {
+    let mut owners = rows.iter().filter_map(|r| r.2).collect::<Vec<_>>();
+    owners.sort();
+    owners.dedup();
+    if owners.len() > 1 {
+        return Ok(PhoneMatch::Shared);
+    }
+    Ok(match rows.into_iter().next() {
+        None => PhoneMatch::Nobody,
+        Some((person, company, owner, name, company_name)) => PhoneMatch::One(PhoneOwner {
             person: SalesPersonId(person),
             company: company.map(SalesCompanyId),
             owner: owner.map(UserId),
             name,
             company_name,
         }),
+    })
+}
+
+/// The person a number belongs to (see [`match_phone`]): `None` when nobody has it, and when
+/// it is shared between reps (then it is treated as an unknown number).
+pub async fn owner_of_phone(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    e164: &str,
+) -> Result<Option<PhoneOwner>, sqlx::Error> {
+    Ok(match match_phone(conn, studio, e164).await? {
+        PhoneMatch::One(o) => Some(o),
+        PhoneMatch::Nobody | PhoneMatch::Shared => None,
+    })
+}
+
+/// What a shared number's person is called (followed by the number).
+pub const SHARED_NUMBER: &str = "Shared number";
+
+/// Where messages and missed calls from a number shared between reps go: one unassigned person
+/// for the number that only the sales lead and Admin see (system context). Closed (`RE`,
+/// repetitive entry), so no list and no top-up ever hands them to a rep, and never an unknown
+/// caller a rep may claim. Made at the first need; one per number: callers at the same moment
+/// wait for each other (the same lock as an unknown caller's lead).
+pub async fn shared_number_person(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    e164: &str,
+    now: DateTime<Utc>,
+) -> Result<SalesPersonId, sqlx::Error> {
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended('sales_unknown_caller:' || $1, 0))")
+        .bind(e164)
+        .execute(&mut *conn)
+        .await?;
+    let found: Option<Uuid> = sqlx::query_scalar(
+        "select p.id from app.sales_people p \
+         join app.sales_phones ph on ph.person_id = p.id \
+         where ph.studio_id = $1 and ph.e164 = $2 and p.owner_id is null \
+           and p.data_source = $3 \
+         order by p.created_at, p.id limit 1",
     )
+    .bind(studio.as_uuid())
+    .bind(e164)
+    .bind(SHARED_NUMBER)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(id) = found {
+        return Ok(SalesPersonId(id));
+    }
+    let id: Uuid = sqlx::query_scalar(
+        "insert into app.sales_people (studio_id, name, status, lane, data_source, created_at, \
+           updated_at) \
+         values ($1, $2, 'RE', 'closed', $3, $4, $4) returning id",
+    )
+    .bind(studio.as_uuid())
+    .bind(format!("{SHARED_NUMBER} {e164}"))
+    .bind(SHARED_NUMBER)
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await?;
+    sqlx::query(
+        "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, created_at) \
+         values ($1, $2, $3, true, $3, $4)",
+    )
+    .bind(studio.as_uuid())
+    .bind(id)
+    .bind(e164)
+    .bind(now)
+    .execute(conn)
+    .await?;
+    Ok(SalesPersonId(id))
 }
 
 /// What [`set_status`] changed.

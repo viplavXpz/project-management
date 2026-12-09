@@ -382,3 +382,85 @@ async fn answered_on_the_owners_mobile_is_a_phone_call(pool: PgPool) {
     assert_eq!(rep, Some(t.w.rep_a.as_uuid()));
     assert_eq!(source, "phone");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_rung_rep_cannot_read_the_caller_after_the_call_ended(pool: PgPool) {
+    let t = two_reps(pool).await;
+    ask(&t, "CallSid=in-1&CallFrom=09876501234").await;
+    let id = incoming_call(&t, "in-1").await;
+    // Rep A (the owner) did not answer: rep B is rung and sees the card while it rings.
+    ask(
+        &t,
+        "CallSid=in-1&CallFrom=09876501234&DialCallStatus=no-answer&DialCallSid=leg-1",
+    )
+    .await;
+    let (s, card) = t
+        .call(
+            Method::GET,
+            &format!("/api/sales/calls/{id}/caller"),
+            &t.rep_b,
+            None,
+        )
+        .await;
+    assert_eq!(
+        (s, card["name"].as_str()),
+        (StatusCode::OK, Some("Anita Rao"))
+    );
+    // The call is over (missed): rep A's lead is nothing of rep B's any more.
+    over(&t, "in-1", unanswered(30)).await;
+    for uri in [
+        format!("/api/sales/calls/{id}/caller"),
+        format!("/api/sales/calls/{id}"),
+    ] {
+        let (s, b) = t.call(Method::GET, &uri, &t.rep_b, None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{uri} {b}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn caller_after_hand_over_is_404(pool: PgPool) {
+    let t = two_reps(pool).await;
+    // Rep A takes an incoming call from their own lead Anita.
+    ask(&t, "CallSid=in-1&CallFrom=09876501234").await;
+    let id = incoming_call(&t, "in-1").await;
+    ask(
+        &t,
+        "CallSid=in-1&CallFrom=09876501234&DialCallStatus=completed&DialCallSid=leg-1",
+    )
+    .await;
+    over(&t, "in-1", completed(30)).await;
+    let (s, _) = t
+        .call(
+            Method::GET,
+            &format!("/api/sales/calls/{id}/caller"),
+            &t.rep_a,
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    // Anita (and her company) is handed over to rep B.
+    let mut c = t.h.db.admin.acquire().await.unwrap();
+    sqlx::query(
+        "update app.sales_companies set owner_id = $1 \
+         where id = (select company_id from app.sales_people where id = $2)",
+    )
+    .bind(t.w.rep_b.as_uuid())
+    .bind(t.anita.as_uuid())
+    .execute(&mut *c)
+    .await
+    .unwrap();
+    sqlx::query("update app.sales_people set owner_id = $1 where id = $2")
+        .bind(t.w.rep_b.as_uuid())
+        .bind(t.anita.as_uuid())
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    drop(c);
+    for uri in [
+        format!("/api/sales/calls/{id}/caller"),
+        format!("/api/sales/calls/{id}"),
+    ] {
+        let (s, b) = t.call(Method::GET, &uri, &t.rep_a, None).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{uri} {b}");
+    }
+}

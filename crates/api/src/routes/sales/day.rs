@@ -386,7 +386,7 @@ async fn bring_back(
     responses(
         (status = 200, body = ParkedCount),
         (status = 404, description = "not_found"),
-        (status = 422, description = "not_a_closed_status | too_many")
+        (status = 422, description = "not_a_closed_status | onboard_instead | too_many")
     )
 )]
 async fn close_parked(
@@ -412,6 +412,12 @@ async fn close_parked(
             ..SetStatus::default()
         };
         for id in &ids {
+            // Company onboarded only by onboarding: the whole close is refused, nothing saved.
+            let from = db::sales::crm::status::current_status(c, SalesPersonId(*id))
+                .await?
+                .ok_or(ApiError::NotFound)?;
+            domain::sales::status::plain_change(&from, &body.status)
+                .map_err(|e| ApiError::Unprocessable(e.code()))?;
             people::set_status(c, p.user_id, SalesPersonId(*id), &req, now)
                 .await
                 .map_err(|e| match e {
@@ -474,6 +480,9 @@ pub struct TodayResponse {
     /// Different people called today (the rep's day).
     pub called_today: i64,
     pub target: u32,
+    /// The rep's own day zone (IANA; their `day.rep` setting, the studio's by default): the
+    /// zone their day, follow-up dates and call-back times are read in.
+    pub time_zone: String,
     pub sections: Vec<TodaySection>,
 }
 
@@ -536,6 +545,7 @@ fn shape_today(
         rep_name,
         called_today: data.called_today,
         target: data.rep_day.target,
+        time_zone: rep_zone.name().to_string(),
         sections,
     }
 }

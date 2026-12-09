@@ -25,7 +25,9 @@ use serde_json::json;
 
 use super::{BoxFuture, Handler, JobError, Periodic};
 use crate::AppState;
-use crate::sales_deps::google::{Ctx, GoogleAuthError, access_token, mark_needs_reconnect};
+use crate::sales_deps::google::{
+    Ctx, GoogleAuthError, TokenKey, access_token, mark_needs_reconnect, open,
+};
 
 /// Reads connected reps' mailboxes for mail with known people. Payload `{}` (the periodic run:
 /// every connected rep of the studio) or `{ "user_id": … }` (one rep, right after Connect).
@@ -40,7 +42,52 @@ pub const SEARCH_MAX_ADDRESSES: i64 = 2000;
 const SEARCH_MAX_RESULTS: u32 = 100;
 
 pub fn handlers() -> Vec<(&'static str, Handler)> {
-    vec![(MAILBOX_CHECK, mailbox_check)]
+    vec![
+        (MAILBOX_CHECK, mailbox_check),
+        (connections::FORGET_JOB, forget),
+    ]
+}
+
+/// Someone stopped using sales (their sales role was taken): revoke their grant at Google
+/// (best effort) and forget the connection, so nothing keeps a standing grant to read their
+/// mailbox. Payload `{ "user_id": … }`. A person given a sales role again meanwhile keeps it.
+fn forget(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>> {
+    Box::pin(async move {
+        let Some(user) = ctx
+            .payload
+            .get("user_id")
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.parse().ok())
+            .map(UserId)
+        else {
+            return Err(JobError::Dead("no user_id".into()));
+        };
+        let row = with_system(&state.db, ctx.studio, async |c| {
+            if connections::uses_sales(c, user).await? {
+                return Ok::<_, sqlx::Error>(None);
+            }
+            connections::get(c, user).await
+        })
+        .await
+        .map_err(|e| JobError::Retry(e.to_string()))?;
+        let Some(row) = row else {
+            return Ok(());
+        };
+        let deps = &state.sales.google;
+        if let (Some(TokenKey(key)), Some(oauth)) = (deps.key, deps.oauth_client(&state.config))
+            && let Ok(plain) = open(&key, &row.refresh_token_enc)
+            && let Ok(token) = String::from_utf8(plain)
+            && let Err(e) = oauth.revoke(&token).await
+        {
+            tracing::warn!(reason = %e, "forget google: revoke failed");
+        }
+        with_system(&state.db, ctx.studio, async |c| {
+            connections::delete(c, user).await
+        })
+        .await
+        .map_err(|e| JobError::Retry(e.to_string()))?;
+        Ok(())
+    })
 }
 
 pub fn periodic() -> Vec<Periodic> {
@@ -120,7 +167,8 @@ pub async fn check_rep(
     else {
         return Ok(Checked::default());
     };
-    let known = with_system(&state.db, studio, async |c| {
+    // The fallback search is bounded to the rep's most recently active people (Ruling E9).
+    let recent = with_system(&state.db, studio, async |c| {
         threads::known_addresses(c, rep, SEARCH_MAX_ADDRESSES).await
     })
     .await?;
@@ -132,13 +180,13 @@ pub async fn check_rep(
             Ok(ch) => Ok((ch.message_ids, Some(ch.history_id))),
             Err(MailError::HistoryExpired) => {
                 checked.fell_back = true;
-                fallback(state, &token, &known).await
+                fallback(state, &token, &recent).await
             }
             Err(e) => Err(e),
         },
         None => {
             checked.fell_back = true;
-            fallback(state, &token, &known).await
+            fallback(state, &token, &recent).await
         }
     };
     let (ids, next_marker) = match listed {
@@ -150,7 +198,6 @@ pub async fn check_rep(
         Err(e) => return Err(CheckError::Mail(e)),
     };
 
-    let known_set: HashSet<String> = known.keys().cloned().collect();
     for id in ids {
         let have = with_system(&state.db, studio, async |c| {
             threads::have_message(c, rep, &id).await
@@ -169,7 +216,24 @@ pub async fn check_rep(
             Err(e) => return Err(CheckError::Mail(e)),
         };
         let facts = facts_of(&m);
-        if let Some(addr) = mail::is_bounce(&facts) {
+        // Whose this message is, from the database: any of the rep's people, not only the
+        // most recently active ones the fallback search is bounded to (review finding C5).
+        let bounce = mail::is_bounce(&facts);
+        let mut addrs: Vec<String> = std::iter::once(&facts.from)
+            .chain(&facts.to)
+            .chain(&facts.cc)
+            .chain(bounce.iter())
+            .map(|a| mail::normalise(a))
+            .filter(|a| !a.is_empty())
+            .collect();
+        addrs.sort();
+        addrs.dedup();
+        let known = with_system(&state.db, studio, async |c| {
+            threads::people_by_addresses(c, studio, rep, &addrs).await
+        })
+        .await?;
+        let known_set: HashSet<String> = known.keys().cloned().collect();
+        if let Some(addr) = bounce {
             if let Some(person) = known.get(&addr) {
                 bounced(state, studio, *person, &m).await?;
                 checked.bounces += 1;
