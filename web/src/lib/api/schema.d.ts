@@ -474,6 +474,118 @@ export interface paths {
         patch: operations["update"];
         trace?: never;
     };
+    "/api/assistant/cards/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["assistant_card"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/cards/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assistant_card_answer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/cards/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assistant_card_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/cards/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assistant_card_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assistant_chat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["assistant_settings"];
+        put: operations["assistant_settings_change"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["assistant_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/code/request": {
         parameters: {
             query?: never;
@@ -4498,6 +4610,61 @@ export interface components {
             accept_access_ends?: boolean;
             user_ids: string[];
         };
+        AssistantChatAnswer: {
+            card?: null | components["schemas"]["CardView"];
+            guide?: null | components["schemas"]["GuideRef"];
+            /** @description The conversation to send back next time: text only, at most 40 messages. */
+            history: components["schemas"]["ChatMessage"][];
+            /** @description What the helper says. */
+            reply: string;
+        };
+        AssistantChatBody: {
+            context: components["schemas"]["PageContext"];
+            /** @description The conversation so far, as the panel kept it (at most 40 messages). */
+            history?: components["schemas"]["ChatMessage"][];
+            /** @description What the person asked (1 to 4,000 characters). */
+            text: string;
+        };
+        AssistantSettingsBody: {
+            /**
+             * Format: int32
+             * @description 1 to 1000.
+             */
+            daily_messages: number;
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description 0 to 1,000,000,000.
+             */
+            monthly_tokens: number;
+        };
+        AssistantSettingsView: {
+            /**
+             * Format: int32
+             * @description Messages one person may send in a day.
+             */
+            daily_messages: number;
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Tokens the studio has used so far this month (IST), everyone's.
+             */
+            month_tokens_used: number;
+            /**
+             * Format: int64
+             * @description The studio's monthly cap, in Gemini tokens.
+             */
+            monthly_tokens: number;
+        };
+        AssistantStatus: {
+            available: boolean;
+            reason?: null | components["schemas"]["AssistantUnavailable"];
+        };
+        /**
+         * @description Why the helper is not available to the caller.
+         * @enum {string}
+         */
+        AssistantUnavailable: "off" | "not_allowed" | "freelancer" | "preview" | "not_configured";
         /** @description A decision recorded for the client (Plan 3B). The recorder is the row's `actor`. */
         AuditOnBehalf: {
             /** Format: date */
@@ -4533,6 +4700,8 @@ export interface components {
             /** Format: uuid */
             target_id?: string | null;
             target_type: string;
+            /** @description Done by confirming a change card of the AI helper, not by a click in the page. */
+            via_assistant: boolean;
         };
         /** @description Days a rep is away (both ends included). */
         Away: {
@@ -4852,6 +5021,127 @@ export interface components {
             client: components["schemas"]["CapGroup"][];
             studio: components["schemas"]["CapGroup"][];
         };
+        /** @description The answer to the line that asked first. */
+        CardAnswerBody: {
+            /** @description One of its choices' `id`. */
+            choice: string;
+            /**
+             * Format: int32
+             * @description The asked line's number.
+             */
+            line: number;
+            /** @description The reason the client reads, for a choice that `needs_reason` (1-500 characters). */
+            reason?: string | null;
+        };
+        /** @description What became of a card's lines. */
+        CardApplyResult: {
+            /** @description One per line, in order. */
+            outcomes: components["schemas"]["CardOutcomeView"][];
+            /** @description `asked` while a line waits for an answer, else `done`. */
+            state: components["schemas"]["CardState"];
+        };
+        /** @description One answer to a line that asked first. */
+        CardChoiceView: {
+            /** @description What to send back as `choice`. */
+            id: string;
+            /** @description The page's button. */
+            label: string;
+            /** @description Send the reason the client will read with it ("Ask the client"). */
+            needs_reason: boolean;
+        };
+        /** @description The lines to run. */
+        CardConfirmBody: {
+            /** @description The ticked lines' numbers (at least one). */
+            lines: number[];
+        };
+        /** @description One line of a card, as the person reads it. */
+        CardLineView: {
+            /**
+             * @description The portal's own page for this line (a path, prefilled where the page takes it), so the
+             *     person can make the change by hand. Left out when no page fits.
+             */
+            edit_href?: string | null;
+            /**
+             * Format: int32
+             * @description The line's number, from 1.
+             */
+            n: number;
+            /**
+             * @description The server could prepare the line. A line that was not is never applied: the panel shows
+             *     why it has no tick box.
+             */
+            prepared: boolean;
+            /** @description What the line does, in the server's words. */
+            text: string;
+            /** @description What the person should know before confirming ("Emails Riya", "The client is notified"). */
+            warning?: string | null;
+        };
+        /** @description What became of one line. */
+        CardOutcomeView: {
+            /** Format: int32 */
+            n: number;
+            /** @enum {string} */
+            outcome: "applied";
+        } | {
+            code: string;
+            limit?: string | null;
+            message: string;
+            /** Format: int32 */
+            n: number;
+            /** @enum {string} */
+            outcome: "failed";
+            /** Format: int32 */
+            status: number;
+        } | {
+            choices: components["schemas"]["CardChoiceView"][];
+            /** Format: int32 */
+            n: number;
+            /** @enum {string} */
+            outcome: "asked";
+            question: string;
+        } | {
+            /** Format: uuid */
+            milestone_id: string;
+            /** Format: int32 */
+            n: number;
+            /** @enum {string} */
+            outcome: "open_record_form";
+            /** Format: uuid */
+            project_id: string;
+        } | {
+            /** Format: int32 */
+            n: number;
+            /** @enum {string} */
+            outcome: "not_applied";
+            reason: string;
+        } | {
+            /** Format: int32 */
+            n: number;
+            /** @enum {string} */
+            outcome: "waiting";
+        } | {
+            /** Format: int32 */
+            n: number;
+            /** @enum {string} */
+            outcome: "unknown";
+            reason: string;
+        };
+        /**
+         * @description Where a card stands.
+         * @enum {string}
+         */
+        CardState: "open" | "applying" | "asked" | "done" | "cancelled" | "expired" | "interrupted";
+        /** @description A change card: what the helper will do once the person confirms it. */
+        CardView: {
+            /** @description When it can no longer be confirmed. */
+            expires_at: string;
+            /** Format: uuid */
+            id: string;
+            lines: components["schemas"]["CardLineView"][];
+            /** @description What became of each line, once confirmed (empty before). */
+            outcomes?: components["schemas"]["CardOutcomeView"][];
+            state: components["schemas"]["CardState"];
+        };
         /** @description A sent comment of an earlier version the studio has not addressed yet (CLIENT-3). */
         CarriedOpen: {
             /** Format: uuid */
@@ -4995,6 +5285,26 @@ export interface components {
             email?: boolean | null;
             /** @description Whether WhatsApp is on for the category; absent when the category has none. */
             whatsapp?: boolean | null;
+        };
+        /** @description One message of the conversation, as the panel keeps it. */
+        ChatMessage: {
+            /** @enum {string} */
+            role: "user";
+            text: string;
+        } | {
+            /** @enum {string} */
+            role: "model";
+            text: string;
+        } | {
+            args: Record<string, never>;
+            name: string;
+            /** @enum {string} */
+            role: "tool_call";
+        } | {
+            name: string;
+            result: Record<string, never>;
+            /** @enum {string} */
+            role: "tool_result";
         };
         /** @description The client home. */
         ClientHome: {
@@ -6199,6 +6509,11 @@ export interface components {
              *     `connected` or `needs_reconnect`.
              */
             state: string;
+        };
+        /** @description The walk-through the answer points to. */
+        GuideRef: {
+            id: string;
+            title: string;
         };
         HandOverAnswer: {
             /**
@@ -7532,6 +7847,24 @@ export interface components {
             /** @description The client has it now (shared, or released). */
             with_client: boolean;
         };
+        /** @description The page the person is on (the web's `PageContext`). */
+        PageContext: {
+            /** @description The walk-throughs the helper may offer. */
+            guides?: components["schemas"]["PageGuide"][];
+            /** Format: uuid */
+            projectId?: string | null;
+            /** @description The route pattern, e.g. `/projects/[id]/versions`. */
+            route: string;
+            /** @description The page's title as the person sees it. */
+            title: string;
+        };
+        /** @description A walk-through the page offers (`GUIDES` on the web). */
+        PageGuide: {
+            id: string;
+            title: string;
+            /** @description One line the model reads to choose it. */
+            when: string;
+        };
         /** @description Parked leads to bring back, to their owner or to another rep. */
         ParkedBringBackBody: {
             person_ids: string[];
@@ -7978,6 +8311,7 @@ export interface components {
             name: string;
             status: components["schemas"]["WorkStatus"];
         };
+        /** @description `POST /api/projects/{id}/invitations` (also the helper's `invite_client` line). */
         ProjectBody: {
             display_name: string;
             email?: string | null;
@@ -11749,6 +12083,411 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_card: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Card id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardView"];
+                };
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found: not the caller's card, or none */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_card_answer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Card id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardAnswerBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardApplyResult"];
+                };
+            };
+            /** @description invalid_request: not the line that asked */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found: not the caller's card, or none */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description card_used: no line is waiting for an answer; assistant_off: the helper is switched off (with a plain `message`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description card_expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_choice, invalid_reason */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description apply_interrupted: the run was cut off; `outcomes` say what each line did, `message` which lines were done */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_card_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Card id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled: nothing more of it runs */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found: not the caller's card, or none */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description card_used: already applied or cancelled */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_card_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Card id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardConfirmBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardApplyResult"];
+                };
+            };
+            /** @description invalid_request: no line, or one the card does not have */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found: not the caller's card, or none */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description card_used: already confirmed, cancelled or replaced; assistant_off: the helper is switched off (with a plain `message`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description card_expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description apply_interrupted: the run was cut off; `outcomes` say what each line did, `message` which lines were done */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_chat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantChatBody"];
+            };
+        };
+        responses: {
+            /** @description The answer; also a switched-off helper, a limit reached or a model that failed, in words */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantChatAnswer"];
+                };
+            };
+            /** @description invalid_request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found: no assistant.use, a freelancer, or a client */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantSettingsView"];
+                };
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found: needs settings.manage */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_settings_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantSettingsBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantSettingsView"];
+                };
+            };
+            /** @description invalid_request: a limit is out of range */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found: needs settings.manage */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assistant_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether the Ask button shows, and why not */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantStatus"];
+                };
+            };
+            /** @description signed_out */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

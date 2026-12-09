@@ -1397,6 +1397,381 @@
         ]
       }
     },
+    "/api/assistant/cards/{id}": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "assistant_card",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Card id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": "not_found: not the caller's card, or none"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/assistant/cards/{id}/answer": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "assistant_card_answer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Card id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardAnswerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardApplyResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request: not the line that asked"
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": "not_found: not the caller's card, or none"
+          },
+          "409": {
+            "description": "card_used: no line is waiting for an answer; assistant_off: the helper is switched off (with a plain `message`)"
+          },
+          "410": {
+            "description": "card_expired"
+          },
+          "422": {
+            "description": "invalid_choice, invalid_reason"
+          },
+          "500": {
+            "description": "apply_interrupted: the run was cut off; `outcomes` say what each line did, `message` which lines were done"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/assistant/cards/{id}/cancel": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "assistant_card_cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Card id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cancelled: nothing more of it runs"
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": "not_found: not the caller's card, or none"
+          },
+          "409": {
+            "description": "card_used: already applied or cancelled"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/assistant/cards/{id}/confirm": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "assistant_card_confirm",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Card id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardConfirmBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardApplyResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request: no line, or one the card does not have"
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": "not_found: not the caller's card, or none"
+          },
+          "409": {
+            "description": "card_used: already confirmed, cancelled or replaced; assistant_off: the helper is switched off (with a plain `message`)"
+          },
+          "410": {
+            "description": "card_expired"
+          },
+          "500": {
+            "description": "apply_interrupted: the run was cut off; `outcomes` say what each line did, `message` which lines were done"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/assistant/chat": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "assistant_chat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantChatBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The answer; also a switched-off helper, a limit reached or a model that failed, in words",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request"
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": "not_found: no assistant.use, a freelancer, or a client"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/assistant/settings": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "assistant_settings",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantSettingsView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "404": {
+            "description": "not_found: needs settings.manage"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "assistant_settings_change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantSettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantSettingsView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request: a limit is out of range"
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "404": {
+            "description": "not_found: needs settings.manage"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/assistant/status": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "operationId": "assistant_status",
+        "responses": {
+          "200": {
+            "description": "Whether the Ask button shows, and why not",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "signed_out"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/auth/code/request": {
       "post": {
         "tags": [
@@ -15435,6 +15810,157 @@
         },
         "additionalProperties": false
       },
+      "AssistantChatAnswer": {
+        "type": "object",
+        "required": [
+          "reply",
+          "history"
+        ],
+        "properties": {
+          "card": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CardView",
+                "description": "The changes the helper proposes, for the person to confirm. Nothing changed yet."
+              }
+            ]
+          },
+          "guide": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/GuideRef",
+                "description": "A walk-through to offer with a Show me button."
+              }
+            ]
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "description": "The conversation to send back next time: text only, at most 40 messages."
+          },
+          "reply": {
+            "type": "string",
+            "description": "What the helper says."
+          }
+        }
+      },
+      "AssistantChatBody": {
+        "type": "object",
+        "required": [
+          "context",
+          "text"
+        ],
+        "properties": {
+          "context": {
+            "$ref": "#/components/schemas/PageContext"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "description": "The conversation so far, as the panel kept it (at most 40 messages)."
+          },
+          "text": {
+            "type": "string",
+            "description": "What the person asked (1 to 4,000 characters)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AssistantSettingsBody": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "daily_messages",
+          "monthly_tokens"
+        ],
+        "properties": {
+          "daily_messages": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 to 1000."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "monthly_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0 to 1,000,000,000."
+          }
+        }
+      },
+      "AssistantSettingsView": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "daily_messages",
+          "monthly_tokens",
+          "month_tokens_used"
+        ],
+        "properties": {
+          "daily_messages": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Messages one person may send in a day."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "month_tokens_used": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens the studio has used so far this month (IST), everyone's."
+          },
+          "monthly_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The studio's monthly cap, in Gemini tokens."
+          }
+        }
+      },
+      "AssistantStatus": {
+        "type": "object",
+        "required": [
+          "available"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AssistantUnavailable",
+                "description": "Present when not available, except after an internal failure."
+              }
+            ]
+          }
+        }
+      },
+      "AssistantUnavailable": {
+        "type": "string",
+        "description": "Why the helper is not available to the caller.",
+        "enum": [
+          "off",
+          "not_allowed",
+          "freelancer",
+          "preview",
+          "not_configured"
+        ]
+      },
       "AuditOnBehalf": {
         "type": "object",
         "description": "A decision recorded for the client (Plan 3B). The recorder is the row's `actor`.",
@@ -15510,7 +16036,8 @@
           "action",
           "group",
           "target_type",
-          "data"
+          "data",
+          "via_assistant"
         ],
         "properties": {
           "action": {
@@ -15580,6 +16107,10 @@
           },
           "target_type": {
             "type": "string"
+          },
+          "via_assistant": {
+            "type": "boolean",
+            "description": "Done by confirming a change card of the AI helper, not by a click in the page."
           }
         }
       },
@@ -16524,6 +17055,386 @@
           }
         }
       },
+      "CardAnswerBody": {
+        "type": "object",
+        "description": "The answer to the line that asked first.",
+        "required": [
+          "line",
+          "choice"
+        ],
+        "properties": {
+          "choice": {
+            "type": "string",
+            "description": "One of its choices' `id`."
+          },
+          "line": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The asked line's number.",
+            "minimum": 0
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reason the client reads, for a choice that `needs_reason` (1-500 characters)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CardApplyResult": {
+        "type": "object",
+        "description": "What became of a card's lines.",
+        "required": [
+          "outcomes",
+          "state"
+        ],
+        "properties": {
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CardOutcomeView"
+            },
+            "description": "One per line, in order."
+          },
+          "state": {
+            "$ref": "#/components/schemas/CardState",
+            "description": "`asked` while a line waits for an answer, else `done`."
+          }
+        }
+      },
+      "CardChoiceView": {
+        "type": "object",
+        "description": "One answer to a line that asked first.",
+        "required": [
+          "id",
+          "label",
+          "needs_reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "What to send back as `choice`."
+          },
+          "label": {
+            "type": "string",
+            "description": "The page's button."
+          },
+          "needs_reason": {
+            "type": "boolean",
+            "description": "Send the reason the client will read with it (\"Ask the client\")."
+          }
+        }
+      },
+      "CardConfirmBody": {
+        "type": "object",
+        "description": "The lines to run.",
+        "required": [
+          "lines"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "The ticked lines' numbers (at least one)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CardLineView": {
+        "type": "object",
+        "description": "One line of a card, as the person reads it.",
+        "required": [
+          "n",
+          "text",
+          "prepared"
+        ],
+        "properties": {
+          "edit_href": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The portal's own page for this line (a path, prefilled where the page takes it), so the\nperson can make the change by hand. Left out when no page fits."
+          },
+          "n": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The line's number, from 1.",
+            "minimum": 0
+          },
+          "prepared": {
+            "type": "boolean",
+            "description": "The server could prepare the line. A line that was not is never applied: the panel shows\nwhy it has no tick box."
+          },
+          "text": {
+            "type": "string",
+            "description": "What the line does, in the server's words."
+          },
+          "warning": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the person should know before confirming (\"Emails Riya\", \"The client is notified\")."
+          }
+        }
+      },
+      "CardOutcomeView": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Done, as a click in the page would have.",
+            "required": [
+              "n",
+              "outcome"
+            ],
+            "properties": {
+              "n": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "applied"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The route refused it. The web words `code` (and a 429's `limit`) as the page does;\n`message` is a plain sentence for a code it does not know.",
+            "required": [
+              "n",
+              "status",
+              "code",
+              "message",
+              "outcome"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "limit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "n": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              },
+              "status": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The route asks first, in the page's words; answer with one of `choices` (none: the\npage offers nothing here, and the run ended).",
+            "required": [
+              "n",
+              "question",
+              "choices",
+              "outcome"
+            ],
+            "properties": {
+              "choices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CardChoiceView"
+                }
+              },
+              "n": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "asked"
+                ]
+              },
+              "question": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Recording the client's agreement is the page's own form: open it on this milestone. The\nrun ended here.",
+            "required": [
+              "n",
+              "project_id",
+              "milestone_id",
+              "outcome"
+            ],
+            "properties": {
+              "milestone_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "n": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "open_record_form"
+                ]
+              },
+              "project_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Not run; `reason` says why.",
+            "required": [
+              "n",
+              "reason",
+              "outcome"
+            ],
+            "properties": {
+              "n": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "not_applied"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Runs after the answer to an earlier line (or is running now).",
+            "required": [
+              "n",
+              "outcome"
+            ],
+            "properties": {
+              "n": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "waiting"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The run was interrupted with no record of this line: it may or may not have happened.",
+            "required": [
+              "n",
+              "reason",
+              "outcome"
+            ],
+            "properties": {
+              "n": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "unknown"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "What became of one line."
+      },
+      "CardState": {
+        "type": "string",
+        "description": "Where a card stands.",
+        "enum": [
+          "open",
+          "applying",
+          "asked",
+          "done",
+          "cancelled",
+          "expired",
+          "interrupted"
+        ]
+      },
+      "CardView": {
+        "type": "object",
+        "description": "A change card: what the helper will do once the person confirms it.",
+        "required": [
+          "id",
+          "lines",
+          "expires_at",
+          "state"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "description": "When it can no longer be confirmed."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CardLineView"
+            }
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CardOutcomeView"
+            },
+            "description": "What became of each line, once confirmed (empty before)."
+          },
+          "state": {
+            "$ref": "#/components/schemas/CardState"
+          }
+        }
+      },
       "CarriedOpen": {
         "type": "object",
         "description": "A sent comment of an earlier version the studio has not addressed yet (CLIENT-3).",
@@ -17009,6 +17920,93 @@
             "description": "Whether WhatsApp is on for the category; absent when the category has none."
           }
         }
+      },
+      "ChatMessage": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "role"
+            ],
+            "properties": {
+              "role": {
+                "type": "string",
+                "enum": [
+                  "user"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "role"
+            ],
+            "properties": {
+              "role": {
+                "type": "string",
+                "enum": [
+                  "model"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Accepted from the client only to be dropped (never sent to the model).",
+            "required": [
+              "name",
+              "args",
+              "role"
+            ],
+            "properties": {
+              "args": {
+                "type": "object"
+              },
+              "name": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "tool_call"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Accepted from the client only to be dropped (never sent to the model).",
+            "required": [
+              "name",
+              "result",
+              "role"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "result": {
+                "type": "object"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "tool_result"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "One message of the conversation, as the panel keeps it."
       },
       "ClientHome": {
         "type": "object",
@@ -20791,6 +21789,22 @@
           "state": {
             "type": "string",
             "description": "`not_set_up` (no token key or Google client on this server), `not_connected`,\n`connected` or `needs_reconnect`."
+          }
+        }
+      },
+      "GuideRef": {
+        "type": "object",
+        "description": "The walk-through the answer points to.",
+        "required": [
+          "id",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -24771,6 +25785,59 @@
           }
         }
       },
+      "PageContext": {
+        "type": "object",
+        "description": "The page the person is on (the web's `PageContext`).",
+        "required": [
+          "route",
+          "title"
+        ],
+        "properties": {
+          "guides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageGuide"
+            },
+            "description": "The walk-throughs the helper may offer."
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "route": {
+            "type": "string",
+            "description": "The route pattern, e.g. `/projects/[id]/versions`."
+          },
+          "title": {
+            "type": "string",
+            "description": "The page's title as the person sees it."
+          }
+        }
+      },
+      "PageGuide": {
+        "type": "object",
+        "description": "A walk-through the page offers (`GUIDES` on the web).",
+        "required": [
+          "id",
+          "title",
+          "when"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "when": {
+            "type": "string",
+            "description": "One line the model reads to choose it."
+          }
+        }
+      },
       "ParkedBringBackBody": {
         "type": "object",
         "description": "Parked leads to bring back, to their owner or to another rep.",
@@ -26330,6 +27397,7 @@
       },
       "ProjectBody": {
         "type": "object",
+        "description": "`POST /api/projects/{id}/invitations` (also the helper's `invite_client` line).",
         "required": [
           "display_name",
           "role_id"
