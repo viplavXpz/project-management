@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PEOPLE_MESSAGES } from './messages';
+import { PEOPLE_MESSAGES, PHONE_MESSAGES } from './messages';
 import { numberEditItems, zoneOptions } from './numbers';
 
 // A person's numbers are added, corrected, removed and made main on the person page, and the
@@ -25,6 +25,13 @@ describe('editing a number', () => {
 	it('refusals_are_in_words', () => {
 		expect(PEOPLE_MESSAGES.phone_exists).toBe('This number is already on the person.');
 		expect(PEOPLE_MESSAGES.invalid_phone).toBe('Enter a phone number.');
+	});
+
+	it('a_number_held_elsewhere_is_refused_in_words_about_the_number', () => {
+		// Review S1: adding or correcting a number runs the same check as creating a person.
+		expect(PHONE_MESSAGES.duplicate).toBe('Another of your people has this number. Open them instead.');
+		expect(PHONE_MESSAGES.with_sales_team).toBe('This number is already with the sales team. Ask the sales lead.');
+		expect(PHONE_MESSAGES.phone_exists).toBe(PEOPLE_MESSAGES.phone_exists);
 	});
 });
 

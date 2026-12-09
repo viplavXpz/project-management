@@ -13,7 +13,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { personPatcher } from './api';
-	import { PEOPLE_MESSAGES } from './messages';
+	import { PEOPLE_MESSAGES, PHONE_MESSAGES } from './messages';
 	import { numberEditItems, zoneOptions } from './numbers';
 	import PhoneMenu from './PhoneMenu.svelte';
 	import type { PersonDetail } from './types';
@@ -68,7 +68,7 @@
 		}
 		const r = await mutator.run(() => postJson(fetch, phonesUrl, { raw: addRaw.trim(), is_main: addMain }), {
 			done: 'Number added',
-			messages: PEOPLE_MESSAGES,
+			messages: PHONE_MESSAGES,
 			onOk: () => {
 				adding = false;
 				patcher.reset();
@@ -92,7 +92,7 @@
 		const id = correcting;
 		const r = await mutator.run(() => sendJson(fetch, 'PATCH', `${phonesUrl}/${id}`, { raw: correctRaw.trim() }), {
 			done: 'Number corrected',
-			messages: PEOPLE_MESSAGES,
+			messages: PHONE_MESSAGES,
 			onOk: () => {
 				correctOpen = false;
 				patcher.reset();
@@ -103,7 +103,7 @@
 	async function makeMain(id: string) {
 		await mutator.run(() => sendJson(fetch, 'PATCH', `${phonesUrl}/${id}`, { is_main: true }), {
 			done: 'Main number changed',
-			messages: PEOPLE_MESSAGES,
+			messages: PHONE_MESSAGES,
 			onOk: () => patcher.reset()
 		});
 	}
@@ -119,7 +119,7 @@
 		if (!(await confirmAction(ask))) return;
 		await mutator.run(() => sendJson(fetch, 'DELETE', `${phonesUrl}/${id}`), {
 			done: 'Number removed',
-			messages: PEOPLE_MESSAGES,
+			messages: PHONE_MESSAGES,
 			onOk: () => patcher.reset()
 		});
 	}

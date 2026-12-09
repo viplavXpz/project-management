@@ -12,7 +12,11 @@ export function viewingLine(name: string): string {
 	return `You are viewing ${first}'s day`;
 }
 
-type Listed = { sections: { total: number; items: { person_id: string }[] }[]; target: number };
+type Listed = {
+	sections: { total: number; items: { person_id: string }[] }[];
+	target: number;
+	called_today?: number;
+};
 
 /** The first person to call ("Start calling"), or null when the day is empty. */
 export function firstPerson(today: Listed): string | null {
@@ -20,7 +24,9 @@ export function firstPerson(today: Listed): string | null {
 	return null;
 }
 
-/** Fewer people on the list than the target: time to ask for fresh leads. */
+/** Fewer people listed (not yet called) plus already called today than the target: time to ask
+ *  for fresh leads. The server counts the same way (review C2). */
 export function isShort(today: Listed): boolean {
-	return today.sections.reduce((n, s) => n + s.total, 0) < today.target;
+	const listed = today.sections.reduce((n, s) => n + s.total, 0);
+	return listed + (today.called_today ?? 0) < today.target;
 }

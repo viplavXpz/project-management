@@ -33,3 +33,11 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
 	status_in_use: 'People are still on that status. Move them first.',
 	invalid_status: 'A status needs a code in capitals, a name, and for a new one a lane.'
 };
+
+/** The people messages, with the two duplicate refusals worded for a number being added or
+ *  corrected (the same check as creating a person, review S1). */
+export const PHONE_MESSAGES: Record<string, string> = {
+	...PEOPLE_MESSAGES,
+	duplicate: 'Another of your people has this number. Open them instead.',
+	with_sales_team: 'This number is already with the sales team. Ask the sales lead.'
+};
