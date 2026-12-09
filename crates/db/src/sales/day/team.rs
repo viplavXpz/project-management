@@ -3,7 +3,7 @@
 //! refuses anyone else (`app.sales_may_grant`).
 
 use chrono::{DateTime, Utc};
-use domain::ids::UserId;
+use domain::ids::{StudioId, UserId};
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -101,6 +101,20 @@ pub async fn set_role(
             if gone.rows_affected() == 0 {
                 return Ok(RoleChange::NotFound);
             }
+            // No longer in sales: their Google grant, if any, is revoked and forgotten.
+            let studio: Uuid = sqlx::query_scalar("select app.current_studio_id()")
+                .fetch_one(&mut *conn)
+                .await?;
+            let job = crate::sales::google::connections::FORGET_JOB;
+            crate::sales::jobs::enqueue(
+                conn,
+                StudioId(studio),
+                job,
+                &json!({ "user_id": user }),
+                &format!("{job}:{user}:{}", now.timestamp_micros()),
+                now,
+            )
+            .await?;
         }
         Some(key) => {
             let role_id: Option<Uuid> = sqlx::query_scalar(
