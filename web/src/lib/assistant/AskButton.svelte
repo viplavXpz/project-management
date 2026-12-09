@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Icon from '$lib/ui/Icon.svelte';
+	import { ASK } from '$lib/ui/icons';
 	/**
 	 * AskButton: opens the helper's panel, in the top bar just before the bell. It shows only when
 	 * `GET /api/assistant/status` says the helper is available to this person (never judged from
@@ -39,12 +41,36 @@
 		aria-keyshortcuts="/"
 		onclick={() => assistant.toggle()}
 	>
-		Ask
+		<span class="icon"><Icon path={ASK} /></span><span class="word">Ask</span>
 	</button>
 {/if}
 
 <style>
 	.ask {
 		margin-inline-end: var(--space-2);
+	}
+	.icon {
+		display: none;
+	}
+	/* A phone's top bar has no room for the word: the bubble keeps a full touch size, and the
+	   word stays for screen readers. */
+	@media (max-width: 767px) {
+		.ask {
+			min-width: var(--hit);
+			padding: 0;
+			justify-content: center;
+			margin-inline-end: 0;
+		}
+		.icon {
+			display: inline-flex;
+		}
+		.word {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip: rect(0 0 0 0);
+			white-space: nowrap;
+		}
 	}
 </style>

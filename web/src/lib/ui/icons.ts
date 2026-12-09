@@ -66,3 +66,5 @@ export function statusTone(kind: StatusKind): StatusTone {
 	}
 }
 export const WARNING = 'M12 4l9 16H3zM12 10v5M12 17.5v.01';
+/** A speech bubble: the AI helper's Ask button where there is no room for its word. */
+export const ASK = 'M4 5h16v11H9l-5 4z';

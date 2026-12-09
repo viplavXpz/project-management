@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { scrollHint } from './scroll-hint';
 	/**
 	 * TopBar: the one header row, at every width. The app layout draws it on every page; a page
 	 * never does. A page that needs the room (the review) returns `topBar` from its load and gets
@@ -64,7 +65,7 @@
 	{:else}
 		<a class="brand" href="/" aria-label="Xperienz"><Brand size={26} /></a>
 		{#if links.length}
-			<nav aria-label="Main">
+			<nav aria-label="Main" use:scrollHint>
 				{#each links as l (l.href)}
 					<a href={l.href} class:wide={l.wide} aria-current={l.current ? 'page' : undefined}>{l.label}</a>
 				{/each}
@@ -213,8 +214,24 @@
 			padding-left: 0;
 			gap: 0;
 		}
+		/* Links keep their full size: when they don't fit, the row scrolls (with a fading edge)
+		   instead of squeezing them. */
 		nav {
-			gap: var(--space-4);
+			gap: var(--space-3);
+			overflow-x: auto;
+			scrollbar-width: none;
+		}
+		nav a {
+			flex: none;
+		}
+		nav:global([data-more-right]) {
+			mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+		}
+		nav:global([data-more-left]) {
+			mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+		}
+		nav:global([data-more-left][data-more-right]) {
+			mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
 		}
 		/* The menu bar needs the room: the logo mark stays, the name goes. */
 		.brand:has(+ nav) :global(.ui-brand > span) {
