@@ -107,7 +107,7 @@
 
 <section class="status" aria-label="Status">
 	<h2>Status</h2>
-	<StatusPicker personId={person.id} current={person.status} />
+	<StatusPicker personId={person.id} current={person.status} companyId={person.company_id ?? null} />
 </section>
 
 <Tabs bind:value={tab} {tabs} label="Person sections">

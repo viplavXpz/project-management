@@ -4,11 +4,14 @@
 	 * another, tries reset, on tomorrow's list) or "Close as…" a closed status.
 	 */
 	import { invalidate } from '$app/navigation';
-	import { postJson } from '$lib/api/client';
+	import { api, postJson } from '$lib/api/client';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import OnboardFor from '../lead/OnboardFor.svelte';
+	import { ONBOARD_TEXT, parkedCloseChoice } from '../lead/onboard';
+	import { PEOPLE_MESSAGES } from '../people/messages';
 	import { CLOSED_STATUSES } from './closed';
 	import type { ParkedItem, RepView } from './types';
 
@@ -53,14 +56,42 @@
 		if (result.status === 'error') attempt++;
 	}
 
+	// "Company onboarded" onboards the lead's company instead (review P4).
+	let onboarding = $state<string | null>(null);
+	async function onboardPicked() {
+		const choice = parkedCloseChoice(closeAs, picked.length);
+		if (choice === 'one_at_a_time') {
+			message = ONBOARD_TEXT.one_at_a_time;
+			attempt++;
+			return;
+		}
+		try {
+			const res = await api(fetch, `/api/sales/people/${picked[0]}`);
+			const person = res.ok ? ((await res.json()) as { company_id?: string | null }) : null;
+			if (!person) throw new Error(String(res.status));
+			if (!person.company_id) {
+				message = ONBOARD_TEXT.no_company;
+				attempt++;
+				return;
+			}
+			message = '';
+			onboarding = person.company_id;
+		} catch {
+			message = 'We could not reach the server. Check your connection and try again.';
+			attempt++;
+		}
+	}
+
 	async function close() {
 		if (none) return;
+		if (parkedCloseChoice(closeAs, picked.length) !== 'close') return onboardPicked();
 		const label = CLOSED_STATUSES.find((s) => s.value === closeAs)?.label ?? closeAs;
 		const result = await mutator.run<{ count: number }>(
 			() => postJson(fetch, '/api/sales/parked/close', { person_ids: picked, status: closeAs }),
 			{
 				done: (d) => `${plural(d?.count ?? 0)} closed as ${label}`,
 				invalidate: false,
+				messages: { onboard_instead: PEOPLE_MESSAGES.onboard_instead },
 				onOk: async () => {
 					picked = [];
 					await invalidate('app:sales_today');
@@ -76,6 +107,14 @@
 </script>
 
 <FormMessage {message} {attempt} />
+
+<OnboardFor
+	bind:companyId={onboarding}
+	ondone={async () => {
+		picked = [];
+		await invalidate('app:sales_today');
+	}}
+/>
 
 {#if items.length === 0}
 	<EmptyState line={paged ? 'No more parked leads.' : 'No parked leads. Leads land here when their tries run out.'} testid="parked-empty" />

@@ -5,6 +5,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { pickOption } from './controls';
 import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -122,6 +123,24 @@ test('onboarding a company makes the project and an Admin sees the notice @integ
 	await admin.goto('/notifications');
 	await hydrated(admin);
 	await expect(admin.getByText(`Sales onboarded ${company.name}. Set up the project.`)).toBeVisible();
+});
+
+test('choosing Company onboarded on the person page opens onboarding, not a plain status', async ({ page }) => {
+	const company = f.companies.find((c) => c.owner_id === f.rep_a.id)!;
+	const person = f.people.find((p) => p.company_id === company.id)!;
+	await signInAs(page, f.rep_a.email);
+	const set = await page.request.post(`/api/sales/people/${person.id}/status`, { data: { code: 'DC' } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+	await page.goto(`/sales/people/${person.id}`);
+	await hydrated(page);
+	await pickOption(page.getByTestId('status-more'), 'CO · Company onboarded');
+	const dialog = page.getByRole('dialog', { name: `Mark ${company.name} onboarded` });
+	await expect(dialog).toBeVisible();
+	await dialog.getByLabel('Project name').fill('Launch film');
+	await dialog.getByRole('button', { name: 'Mark onboarded' }).click();
+	await expect(page.getByText(`${company.name} onboarded`)).toBeVisible();
+	const after = (await (await page.request.get(`/api/sales/people/${person.id}`)).json()) as { status: string };
+	expect(after.status).toBe('CO');
 });
 
 for (const path of ['/sales/team', '/sales/numbers']) {

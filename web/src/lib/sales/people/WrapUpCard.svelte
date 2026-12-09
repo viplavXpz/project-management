@@ -176,7 +176,15 @@
 			<button type="button" class="btn quiet" aria-pressed={callBackOpen} onclick={() => (callBackOpen = !callBackOpen)} data-testid="call-back-on">Call back on…</button>
 		</div>
 	{:else}
-		<StatusPicker personId={pending.personId} current={person?.status ?? 'UNKNOWN'} draft={(b) => (status = b)} />
+		<!-- Onboarding the company from here leaves the person at Company onboarded: the call is
+			saved with that status. -->
+		<StatusPicker
+			personId={pending.personId}
+			current={person?.status ?? 'UNKNOWN'}
+			companyId={person?.company_id ?? null}
+			draft={(b) => (status = b)}
+			onboarded={() => (status = { code: 'CO' })}
+		/>
 		<label class="remark"
 			>Remark
 			<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>

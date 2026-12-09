@@ -61,3 +61,25 @@ export const ONBOARD_MESSAGES: Record<string, string> = {
 	already_onboarded: 'This company was already onboarded.',
 	client_exists: 'A client with this name already exists. Choose to use the existing client.'
 };
+
+/** The status "Company onboarded": reached only by onboarding the company, which makes the
+ *  client, the project and the notice (design §11; review P4). */
+export const ONBOARD_CODE = 'CO';
+
+/** What choosing a status does: Company onboarded opens onboarding for the person's company
+ *  (or says to add one); anything else sets the status. */
+export function statusChoice(code: string, companyId: string | null | undefined): 'status' | 'onboard' | 'no_company' {
+	if (code !== ONBOARD_CODE) return 'status';
+	return companyId ? 'onboard' : 'no_company';
+}
+
+/** "Close as…" on Parked: Company onboarded onboards one lead's company at a time. */
+export function parkedCloseChoice(code: string, picked: number): 'close' | 'onboard' | 'one_at_a_time' {
+	if (code !== ONBOARD_CODE) return 'close';
+	return picked === 1 ? 'onboard' : 'one_at_a_time';
+}
+
+export const ONBOARD_TEXT = {
+	no_company: 'Add a company first. Company onboarded is set by onboarding the company.',
+	one_at_a_time: 'Onboard one company at a time: select one lead.'
+};

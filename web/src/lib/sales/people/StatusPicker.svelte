@@ -14,6 +14,8 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
 	import BookMeeting from '../google/BookMeeting.svelte';
+	import OnboardFor from '../lead/OnboardFor.svelte';
+	import { ONBOARD_TEXT, statusChoice } from '../lead/onboard';
 	import { repZone, zonedToday } from '../rep-zone';
 	import { PEOPLE_MESSAGES } from './messages';
 	import { loadStatuses } from './statuses';
@@ -29,11 +31,15 @@
 	} from './status-picker';
 	import type { SetStatusBody, StatusDef, StatusesResponse } from './types';
 
-	let { personId, current, onsaved, draft, zone: ownZone }: {
+	let { personId, current, companyId = null, onsaved, onboarded, draft, zone: ownZone }: {
 		personId: string;
 		/** The person's status code now. */
 		current: string;
+		/** The person's company: "Company onboarded" onboards it instead of setting the status. */
+		companyId?: string | null;
 		onsaved?: () => void;
+		/** The company was onboarded from here (the person is now at Company onboarded). */
+		onboarded?: () => void;
 		draft?: (body: SetStatusBody | null) => void;
 		/** The zone a typed time is read in: the rep's own (`repZone`) unless given. */
 		zone?: string;
@@ -70,7 +76,17 @@
 		return chosen ? buildStatusBody(chosen, input, current, zone) : null;
 	}
 
+	// "Company onboarded" makes the client and the project: it opens onboarding (review P4).
+	let onboarding = $state<string | null>(null);
+
 	function pick(def: StatusDef) {
+		const choice = statusChoice(def.code, companyId);
+		if (choice !== 'status') {
+			chosen = null;
+			error = choice === 'no_company' ? ONBOARD_TEXT.no_company : '';
+			if (choice === 'onboard') onboarding = companyId;
+			return;
+		}
 		chosen = def;
 		input = { ...EMPTY_INPUT };
 		error = '';
@@ -118,6 +134,14 @@
 		if (def) pick(def);
 	}
 </script>
+
+<OnboardFor
+	bind:companyId={onboarding}
+	ondone={() => {
+		onboarded?.();
+		if (!draft) onsaved?.();
+	}}
+/>
 
 <div class="picker" data-testid="status-picker">
 	{#if failed}
