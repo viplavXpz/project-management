@@ -34,6 +34,7 @@ mod board;
 mod journeys;
 mod numbers;
 mod onboard;
+mod speed;
 
 pub mod routes_a;
 pub mod routes_b;

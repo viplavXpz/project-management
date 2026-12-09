@@ -92,25 +92,15 @@ pub async fn people(
          from app.sales_people p left join app.sales_companies c on c.id = p.company_id \
          where true",
     );
+    // Name, email, company name or part of a number: matched through the trigram indexes by a
+    // definer function (under row-level security LIKE cannot use them; migration 0064), which
+    // answers only people the caller may see.
     for term in &f.terms {
-        let like = format!("%{term}%");
-        q.push(" and p.id in (select id from app.sales_people where lower(name) like ")
-            .push_bind(like.clone())
-            .push(
-                " escape '\\' union select id from app.sales_people where lower(email::text) like ",
-            )
-            .push_bind(like.clone())
-            .push(
-                " escape '\\' union select p2.id from app.sales_people p2 \
-             join app.sales_companies c2 on c2.id = p2.company_id where lower(c2.name) like ",
-            )
-            .push_bind(like)
-            .push(" escape '\\'");
-        if let Some(digits) = phone_digits(term) {
-            q.push(" union select person_id from app.sales_phones where e164 like ")
-                .push_bind(format!("%{digits}%"));
-        }
-        q.push(")");
+        q.push(" and p.id in (select app.sales_people_search_ids(")
+            .push_bind(format!("%{term}%"))
+            .push(", ")
+            .push_bind(phone_digits(term))
+            .push("))");
     }
     if let Some(s) = &f.status {
         q.push(" and p.status = ").push_bind(s.clone());
