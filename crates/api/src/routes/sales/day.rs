@@ -480,6 +480,9 @@ pub struct TodayResponse {
     /// Different people called today (the rep's day).
     pub called_today: i64,
     pub target: u32,
+    /// The rep's own day zone (IANA; their `day.rep` setting, the studio's by default): the
+    /// zone their day, follow-up dates and call-back times are read in.
+    pub time_zone: String,
     pub sections: Vec<TodaySection>,
 }
 
@@ -542,6 +545,7 @@ fn shape_today(
         rep_name,
         called_today: data.called_today,
         target: data.rep_day.target,
+        time_zone: rep_zone.name().to_string(),
         sections,
     }
 }
