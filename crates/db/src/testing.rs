@@ -471,6 +471,9 @@ pub struct StudioFixture {
     pub id: StudioId,
 }
 
+/// The name of [`StudioFixture::limited_artist`]'s role.
+pub const LIMITED_ARTIST: &str = "Artist (limited)";
+
 impl StudioFixture {
     /// A role with exactly `caps`. `scope` must be `Some` for studio roles and `None` for client roles.
     pub async fn role(
@@ -492,6 +495,33 @@ impl StudioFixture {
         .await?;
         self.set_role_caps(RoleId(id), caps).await?;
         Ok(RoleId(id))
+    }
+
+    /// "Artist (limited)": the test worlds' artist, a studio person on the projects they are put on
+    /// without a Lead's rights. Since 9 Dec 2026 the built-in Artist runs their own projects (it
+    /// creates, plans, shares and delivers: migration 0085), so the worlds written for an artist
+    /// who does not give their artists this custom role, holding the built-in Artist's list from
+    /// before that day. Made once per studio (found by name after that).
+    pub async fn limited_artist(&self) -> sqlx::Result<RoleId> {
+        let found: Option<Uuid> = sqlx::query_scalar(
+            "select id from app.roles where studio_id = $1 and side = 'studio' and name = $2",
+        )
+        .bind(self.id.as_uuid())
+        .bind(LIMITED_ARTIST)
+        .fetch_optional(&self.admin)
+        .await?;
+        if let Some(id) = found {
+            return Ok(RoleId(id));
+        }
+        let mut caps: Vec<Cap> = crate::roles::FREELANCER_CAPS.to_vec();
+        caps.push(Cap::AssistantUse);
+        self.role(
+            Side::Studio,
+            LIMITED_ARTIST,
+            Some(ProjectScope::Assigned),
+            &caps,
+        )
+        .await
     }
 
     /// A built-in role (`is_builtin`, `builtin_key` e.g. `"admin"`, `"artist"`, `"client_lead"`)

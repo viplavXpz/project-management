@@ -9397,6 +9397,17 @@ export interface components {
             recorded: boolean;
             via?: null | components["schemas"]["Channel"];
         };
+        /**
+         * @description A person is busy on a project the caller cannot see: the days only (an artist reads the whole
+         *     studio's schedule but reaches only their own projects).
+         */
+        ScheduleBusy: {
+            /** Format: date */
+            end: string;
+            person: components["schemas"]["UserId"];
+            /** Format: date */
+            start: string;
+        };
         ScheduleHoliday: {
             /** Format: date */
             date: string;
@@ -9489,6 +9500,11 @@ export interface components {
         };
         /** @description The schedule of one window, as studio people with `schedule.view_all` read it. */
         ScheduleView: {
+            /**
+             * @description When people are busy on projects this caller cannot see (no project data). Empty for a role
+             *     that reaches every project.
+             */
+            busy: components["schemas"]["ScheduleBusy"][];
             /** @description `schedule.edit`. */
             can_edit: boolean;
             /** Format: date */

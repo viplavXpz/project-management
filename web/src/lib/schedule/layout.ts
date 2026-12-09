@@ -82,6 +82,8 @@ export interface RowModel {
 	height: number;
 	/** By person: this person's double-booked intervals. */
 	overbooked: { start: string; end: string }[];
+	/** By person: when they are busy on projects the viewer cannot see (days only). */
+	busy?: { start: string; end: string }[];
 	isFreelancer?: boolean;
 	accessEndsOn?: string;
 }
@@ -277,6 +279,7 @@ function byPerson(ctx: Context, hideFinished: boolean): RowModel[] {
 		}
 	}
 	const overbookedOf = groupBy(view.overbooked, (o) => o.person);
+	const busyOf = groupBy(view.busy ?? [], (b) => b.person);
 	return view.people.map((p, i) => {
 		const row = bars.get(p.id) ?? [];
 		const mine = mergePeriods(overbookedOf.get(p.id) ?? []);
@@ -290,6 +293,7 @@ function byPerson(ctx: Context, hideFinished: boolean): RowModel[] {
 			lanes,
 			height: rowHeight(lanes, mine.length ? DOUBLE_STRIP : 0, NAME_PAD + NAME_LINE * (1 + (p.is_freelancer ? 1 : 0) + (mine.length ? 1 : 0))),
 			overbooked: mine.map((o) => ({ start: o.start, end: o.end })),
+			busy: mergePeriods(busyOf.get(p.id) ?? []),
 			isFreelancer: p.is_freelancer,
 			accessEndsOn: p.access_ends_on ?? undefined
 		};
@@ -479,6 +483,8 @@ function busyDays(view: ScheduleView, span: { start: string; end: string }): Map
 			for (const person of m.assignees) claims(person, m.start, m.end);
 		}
 	}
+	// Busy on a project this viewer cannot see counts too: they are not free then.
+	for (const b of view.busy ?? []) claims(b.person, b.start, b.end);
 	return busy;
 }
 

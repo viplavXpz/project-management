@@ -1161,6 +1161,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "invite_reserve_delivery",
         "invite_reserve_request",
         "job_enqueue",
+        // 0085: an artist joins the project they have just created (only their own, only when
+        // their role reaches only the projects they are on).
+        "join_created_project",
         "joinable_round",
         "live_capture",
         // 0044: who has a live invitation (no address), for the daily summary and the studio home.
@@ -1264,6 +1267,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "soft_delete_file",
         "soft_delete_slot",
         "soft_delete_version",
+        // 0086: when colleagues are busy on projects the caller cannot see (no project data).
+        "studio_busy",
         "studio_working_days",
         // FX5 (MEDIA-7): a cancelled upload takes the slot its begin created away again.
         // UX redesign (0046): who still sends a file to a version, and the Lead's way to stop waiting.

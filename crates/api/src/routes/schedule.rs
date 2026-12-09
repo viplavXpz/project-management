@@ -207,6 +207,15 @@ pub struct ScheduleOverbooked {
     pub items: Vec<ScheduleItemRef>,
 }
 
+/// A person is busy on a project the caller cannot see: the days only (an artist reads the whole
+/// studio's schedule but reaches only their own projects).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ScheduleBusy {
+    pub person: UserId,
+    pub start: NaiveDate,
+    pub end: NaiveDate,
+}
+
 /// The schedule of one window, as studio people with `schedule.view_all` read it.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ScheduleView {
@@ -227,6 +236,9 @@ pub struct ScheduleView {
     pub milestones: Vec<ScheduleMilestone>,
     pub tasks: Vec<ScheduleTask>,
     pub overbooked: Vec<ScheduleOverbooked>,
+    /// When people are busy on projects this caller cannot see (no project data). Empty for a role
+    /// that reaches every project.
+    pub busy: Vec<ScheduleBusy>,
 }
 
 fn parse_day(raw: Option<&str>) -> Result<NaiveDate, ApiError> {
@@ -240,7 +252,13 @@ pub fn bookings(w: &Window) -> Vec<Booking> {
     db::schedule::bookings(w)
 }
 
-fn view(p: &Principal, span: Span, today: NaiveDate, w: Window) -> ScheduleView {
+fn view(
+    p: &Principal,
+    span: Span,
+    today: NaiveDate,
+    w: Window,
+    busy: Vec<(UserId, NaiveDate, NaiveDate)>,
+) -> ScheduleView {
     let can_edit = can(p, Cap::ScheduleEdit, None);
     let names = sees_artist_names(p);
     let holiday_days: Vec<NaiveDate> = w.holidays.iter().map(|(d, _)| *d).collect();
@@ -346,6 +364,10 @@ fn view(p: &Principal, span: Span, today: NaiveDate, w: Window) -> ScheduleView 
             })
             .collect(),
         overbooked,
+        busy: busy
+            .into_iter()
+            .map(|(person, start, end)| ScheduleBusy { person, start, end })
+            .collect(),
     }
 }
 
@@ -366,15 +388,21 @@ pub(crate) async fn read(
     let span = check_window(from, to).map_err(ApiError::Unprocessable)?;
     let today = today_ist(state.clock.now());
     let outcome = with_user_read_only(&state.db, p.user_id, async |c| {
-        db::schedule::window(c, span).await
+        let outcome = db::schedule::window(c, span).await?;
+        let busy = match &outcome {
+            WindowOutcome::Rows(_) => db::schedule::busy_elsewhere(c, span).await?,
+            WindowOutcome::TooLarge => Vec::new(),
+        };
+        Ok::<_, sqlx::Error>((outcome, busy))
     })
     .await
     .inspect_err(|e| {
         tracing::error!(error = %e, days = span.days(), from = %span.start, "schedule window read failed");
     })?;
+    let (outcome, busy) = outcome;
     match outcome {
         WindowOutcome::TooLarge => Err(ApiError::Unprocessable("schedule_too_large")),
-        WindowOutcome::Rows(w) => Ok(Json(view(&p, span, today, w))),
+        WindowOutcome::Rows(w) => Ok(Json(view(&p, span, today, w, busy))),
     }
 }
 

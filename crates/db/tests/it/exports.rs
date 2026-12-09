@@ -386,10 +386,12 @@ async fn builtin_lead_and_admin_gain_history_export(pool: PgPool) {
         assert_eq!(has(role).await, ["admin", "lead"].contains(&key), "{key}");
     }
     assert!(!has(custom).await, "custom roles are not touched");
+    // Freshly seeded: Admin and Lead, and since 9 Dec 2026 (0085) the Artist, who runs their own
+    // projects and exports their history.
     for r in db::roles::BUILTIN_ROLES.iter() {
         assert_eq!(
             r.caps().contains(&Cap::HistoryExport),
-            ["admin", "lead"].contains(&r.key),
+            ["admin", "lead", "artist"].contains(&r.key),
             "freshly seeded {}",
             r.key
         );

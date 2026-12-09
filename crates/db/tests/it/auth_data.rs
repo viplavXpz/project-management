@@ -32,8 +32,46 @@ fn as_strings(set: &BTreeSet<&str>) -> BTreeSet<String> {
     set.iter().map(|s| s.to_string()).collect()
 }
 
+/// What the Freelancer role holds: the built-in Artist's list before 9 Dec 2026, less the AI helper.
+const FREELANCER: &[&str] = &[
+    "project.view",
+    "milestone.view_internal_work",
+    "version.view_internal",
+    "version.view_shared",
+    "version.upload",
+    "comment.create",
+    "comment.resolve_own",
+    "files.view_internal",
+    "brief.upload",
+    "final.download",
+    "final.upload",
+    "work.status_own",
+    "people.view_artist_names",
+];
+/// The built-in Artist: since 9 Dec 2026 (migration 0085) an artist runs their own projects.
 const ARTIST: &[&str] = &[
     "project.view",
+    "project.create",
+    "project.edit",
+    "project.archive",
+    "milestone.edit",
+    "task.edit",
+    "task.assign",
+    "plan.send",
+    "date_change.request",
+    "client_decision.record",
+    "delay_flag.view",
+    "studio_note.post",
+    "schedule.view_all",
+    "version.share",
+    "comment.assign",
+    "comment.resolve_any",
+    "round.mark_not_counted",
+    "extra_round.decide",
+    "watermark.manage",
+    "people.view_client_contacts",
+    "client.invite",
+    "history.export",
     "milestone.view_internal_work",
     "version.view_internal",
     "version.view_shared",
@@ -94,12 +132,7 @@ async fn builtin_role_capabilities_match_brief(pool: PgPool) {
         .filter(|k| !LEAD_EXCLUDED.contains(k) && !k.starts_with("sales."))
         .collect();
     let artist: BTreeSet<&str> = ARTIST.iter().copied().collect();
-    // The Freelancer role: Artist's list less the AI helper.
-    let freelancer: BTreeSet<&str> = artist
-        .iter()
-        .copied()
-        .filter(|k| *k != "assistant.use")
-        .collect();
+    let freelancer: BTreeSet<&str> = FREELANCER.iter().copied().collect();
     let expect = [
         (
             "admin",

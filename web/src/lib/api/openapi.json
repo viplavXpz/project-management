@@ -30708,6 +30708,28 @@
           }
         }
       },
+      "ScheduleBusy": {
+        "type": "object",
+        "description": "A person is busy on a project the caller cannot see: the days only (an artist reads the whole\nstudio's schedule but reaches only their own projects).",
+        "required": [
+          "person",
+          "start",
+          "end"
+        ],
+        "properties": {
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "person": {
+            "$ref": "#/components/schemas/UserId"
+          },
+          "start": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "ScheduleHoliday": {
         "type": "object",
         "required": [
@@ -31022,9 +31044,17 @@
           "projects",
           "milestones",
           "tasks",
-          "overbooked"
+          "overbooked",
+          "busy"
         ],
         "properties": {
+          "busy": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleBusy"
+            },
+            "description": "When people are busy on projects this caller cannot see (no project data). Empty for a role\nthat reaches every project."
+          },
           "can_edit": {
             "type": "boolean",
             "description": "`schedule.edit`."

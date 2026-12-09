@@ -80,6 +80,12 @@
 			.map((o) => ({ ...o, s: dayNumber(o.start), e: dayNumber(o.end) }))
 			.filter((o) => clipToDays(o.s, o.e, fromN, toN))
 	);
+	// Busy on a project this viewer cannot see: drawn behind the bars, days only.
+	const elsewhere = $derived(
+		(row.busy ?? [])
+			.map((o) => ({ ...o, s: dayNumber(o.start), e: dayNumber(o.end) }))
+			.filter((o) => clipToDays(o.s, o.e, fromN, toN))
+	);
 	const diamonds = $derived(
 		shown.filter(({ bar }) => bar.agreedDate && bar.kind !== 'task' && dayNumber(bar.agreedDate) >= fromN && dayNumber(bar.agreedDate) <= toN)
 	);
@@ -97,6 +103,14 @@
 	<div class="head" data-row-head style="width:{nameWidth}px">
 		{@render header()}
 	</div>
+	{#if elsewhere.length > 0}
+		<span class="sr-only">Busy on other projects: {elsewhere.map((o) => formatRange(o.start, o.end)).join(', ')}</span>
+	{/if}
+	{#each elsewhere as o (o.start)}
+		<div class="busy" style="left:{x(o.s)}px;width:{(o.e - o.s + 1) * dayWidth}px" data-busy={o.start} aria-hidden="true">
+			{#if (o.e - o.s + 1) * dayWidth >= 120}<span>Busy elsewhere</span>{/if}
+		</div>
+	{/each}
 	{#each bands as o (o.start)}
 		<div
 			class="double"
@@ -159,6 +173,23 @@
 		border-right: 1px solid var(--border);
 		overflow: hidden;
 		font-size: 13px;
+	}
+	/* Another project, not shown to this viewer: a quiet hatch behind the bars, never over them. */
+	.busy {
+		position: absolute;
+		top: 2px;
+		bottom: 2px;
+		border-radius: 4px;
+		background: repeating-linear-gradient(135deg, var(--surface-3) 0 6px, transparent 6px 12px);
+		pointer-events: none;
+	}
+	.busy span {
+		position: absolute;
+		left: 6px;
+		bottom: 2px;
+		font-size: 12px;
+		color: var(--text-2);
+		white-space: nowrap;
 	}
 	.double {
 		position: absolute;

@@ -155,7 +155,8 @@ async fn small(state: &AppState, with_planner: bool) -> Result<Json<Value>, ApiE
     .await?
     .ok_or(ApiError::Unprocessable("no_lead"))?;
     let lead = UserId(lead);
-    let artist = role(&roles, "artist")?;
+    // "Artist (limited)": the fixture's artists have no Lead's rights (see `limited_artist`).
+    let artist = s.limited_artist().await?;
     let freelancer = role(&roles, "freelancer")?;
     let meera = s.staff("Meera", "meera@xperie.nz", artist).await?;
     let ravi = s.staff("Ravi", "ravi@xperie.nz", artist).await?;

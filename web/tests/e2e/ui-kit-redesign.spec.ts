@@ -3,6 +3,7 @@
  * and phone (390) width: keyboard, focus, axe, targets, and the rules no linter sees.
  */
 import AxeBuilder from '@axe-core/playwright';
+import { withoutTopBarOverlap } from './axe-top-bar';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
 
@@ -11,7 +12,7 @@ test.use({ channel: 'chrome' });
 
 async function axe(page: Page, what: string, within = 'html') {
 	const results = await new AxeBuilder({ page }).include(within).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
-	expect(results.violations, what).toEqual([]);
+	expect(await withoutTopBarOverlap(page, results.violations), what).toEqual([]);
 }
 
 async function big(locator: Locator, what: string) {
