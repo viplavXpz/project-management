@@ -61,7 +61,10 @@ pub async fn rep_counts(
               and c.direction = 'out' and c.result = 'answered' \
               and c.started_at >= r.window_from and c.started_at < r.today_to), \
            (select count(*) from app.sales_timeline t join app.sales_people p on p.id = t.person_id \
-              where t.studio_id = $1 and t.kind = 'status' and t.data ->> 'to' = 'MS' \
+              where t.studio_id = $1 and t.data ->> 'to' = 'MS' \
+                and (t.kind = 'status' \
+                     or (t.kind = 'call' and (t.data ->> 'to') in ('MS', 'DC') \
+                         and (t.data ->> 'from') is distinct from (t.data ->> 'to'))) \
                 and t.at >= r.week_from and t.at < r.today_to \
                 and coalesce(t.actor_id, p.owner_id) = r.rep), \
            (select count(*) from app.sales_people p where p.studio_id = $1 and p.owner_id = r.rep \
