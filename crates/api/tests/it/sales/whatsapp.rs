@@ -859,3 +859,72 @@ async fn the_number_health_check_writes_the_setting(pool: PgPool) {
     assert_eq!(t["number_health"]["rating"], "YELLOW");
     assert!(t["number_health"]["checked_at"].is_string());
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_number_on_two_reps_people_is_not_routed_to_the_newest(pool: PgPool) {
+    let W { h, w, anita } = world(pool).await;
+    // Old data: rep B's person has Anita's number too, as main, and was touched last.
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_b), "Lumen")
+        .await
+        .unwrap();
+    let rohan = fx::person(&mut c, co, "Rohan Shah", "UNKNOWN", Some(ANITA_PHONE))
+        .await
+        .unwrap();
+    sqlx::query("update app.sales_people set last_activity_at = $2 where id = $1")
+        .bind(rohan.as_uuid())
+        .bind(now(&h))
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    drop(c);
+    assert_eq!(
+        webhook(
+            &h,
+            &text_msg("919876501234", "wamid.S1", "Price list please")
+        )
+        .await,
+        StatusCode::OK
+    );
+    // Neither rep's person gets it, and neither rep's Inbox shows it.
+    assert!(thread_messages(&h, w.rep_a, anita).await.is_empty());
+    assert!(thread_messages(&h, w.rep_b, rohan).await.is_empty());
+    for rep in [w.rep_a, w.rep_b] {
+        let s = h.session_for(rep).await;
+        let res = h
+            .call(Method::GET, "/api/sales/inbox", Some(&s), None)
+            .await;
+        let page = body_json(res).await;
+        assert_eq!(page["items"], json!([]), "{page}");
+    }
+    // It waits for the sales lead, on an unassigned person for that number that no list hands
+    // to a rep.
+    let (person, owner, lane, body): (uuid::Uuid, Option<uuid::Uuid>, String, String) =
+        sqlx::query_as(
+            "select p.id, p.owner_id, p.lane, m.body from app.sales_wa_messages m \
+             join app.sales_people p on p.id = m.person_id",
+        )
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!((owner, lane.as_str()), (None, "closed"));
+    assert_eq!(body, "Price list please");
+    let lead = thread_messages(&h, w.lead, SalesPersonId(person)).await;
+    assert_eq!(lead.len(), 1);
+    let s = h.session_for(w.lead).await;
+    let res = h
+        .call(Method::GET, "/api/sales/inbox?filter=all", Some(&s), None)
+        .await;
+    let page = body_json(res).await;
+    assert_eq!(page["items"][0]["person_id"], json!(person), "{page}");
+    // A second message goes to the same place.
+    webhook(&h, &text_msg("919876501234", "wamid.S2", "Hello?")).await;
+    assert_eq!(
+        count(
+            &h,
+            "select count(distinct person_id) from app.sales_wa_messages"
+        )
+        .await,
+        1
+    );
+}

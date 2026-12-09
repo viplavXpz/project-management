@@ -899,3 +899,84 @@ async fn an_unknown_incoming_call_has_no_rep(pool: PgPool) {
     .await;
     assert!(res.is_err(), "an outgoing call always has a rep");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_number_on_two_owners_is_not_routed_to_the_newest(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let w = fx::world(&db).await.unwrap();
+    let mut c = db.admin.acquire().await.unwrap();
+    let ca = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf")
+        .await
+        .unwrap();
+    let cb = fx::company(&mut c, w.studio, Some(w.rep_b), "Lumen")
+        .await
+        .unwrap();
+    let anita = fx::person(&mut c, ca, "Anita Rao", "CB", Some("+919876501234"))
+        .await
+        .unwrap();
+    // An unassigned duplicate does not make a number shared: the rep's person wins.
+    let pool_dupe = fx::person_alone(&mut c, w.studio, None, "Anita R", "UNKNOWN", None)
+        .await
+        .unwrap();
+    fx::phone_for(&mut c, w.studio, pool_dupe, "+919876501234", true)
+        .await
+        .unwrap();
+    sqlx::query("update app.sales_people set last_activity_at = now() where id = $1")
+        .bind(pool_dupe.as_uuid())
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    drop(c);
+    let owner = |number: &'static str| {
+        let app = db.app.clone();
+        let studio = w.studio;
+        async move {
+            with_system(&app, studio, async |c| {
+                people::owner_of_phone(c, studio, number).await
+            })
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(owner("+919876501234").await.map(|o| o.person), Some(anita));
+    // Rep B's person gets the number too (old data), as main, touched last.
+    let mut c = db.admin.acquire().await.unwrap();
+    let rohan = fx::person(&mut c, cb, "Rohan Shah", "CB", Some("+919876501234"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "update app.sales_people set last_activity_at = now() + interval '1 hour' where id = $1",
+    )
+    .bind(rohan.as_uuid())
+    .execute(&mut *c)
+    .await
+    .unwrap();
+    drop(c);
+    // Nobody's guess: treated as an unknown number.
+    assert_eq!(owner("+919876501234").await, None);
+    // A missed call from it goes to one unassigned, closed person for the number (the sales
+    // lead's), the same one each time; never a lead a rep may claim.
+    let now = Utc::now();
+    let studio = w.studio;
+    let first = with_system(&db.app, studio, async |c| {
+        db::sales::calling::inbound::unknown_caller(c, studio, "+919876501234", None, None, now)
+            .await
+    })
+    .await
+    .unwrap();
+    let again = with_system(&db.app, studio, async |c| {
+        db::sales::calling::inbound::unknown_caller(c, studio, "+919876501234", None, None, now)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(first, again);
+    assert!(![anita, rohan, pool_dupe].contains(&first));
+    let (owner_id, lane): (Option<uuid::Uuid>, String) =
+        sqlx::query_as("select owner_id, lane from app.sales_people where id = $1")
+            .bind(first.as_uuid())
+            .fetch_one(&db.admin)
+            .await
+            .unwrap();
+    assert_eq!((owner_id, lane.as_str()), (None, "closed"));
+}

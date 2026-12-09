@@ -145,6 +145,11 @@ fn phone_fail(e: PhoneError) -> Fail {
     match e {
         PhoneError::NotFound => not_found(),
         PhoneError::Exists => coded(StatusCode::CONFLICT, "phone_exists"),
+        PhoneError::Duplicate(id) => Fail::Coded(
+            StatusCode::CONFLICT,
+            json!({ "error": "duplicate", "code": "duplicate", "id": id }),
+        ),
+        PhoneError::WithSalesTeam => coded(StatusCode::CONFLICT, "with_sales_team"),
         PhoneError::Db(d) => d.into(),
     }
 }
@@ -785,7 +790,11 @@ fn one_phone(b: &PhoneBody) -> Result<record::ParsedPhone, Fail> {
     security(("session" = [])),
     params(("id" = Uuid, Path)),
     request_body = PhoneBody,
-    responses((status = 201, body = PhoneView), (status = 404), (status = 409), (status = 422))
+    responses(
+        (status = 201, body = PhoneView), (status = 404),
+        (status = 409, description = "phone_exists, duplicate (names the person) or with_sales_team"),
+        (status = 422)
+    )
 )]
 async fn add_phone(
     State(state): State<AppState>,
@@ -820,7 +829,11 @@ pub struct PatchPhone {
     security(("session" = [])),
     params(("id" = Uuid, Path), ("phone_id" = Uuid, Path)),
     request_body = PatchPhone,
-    responses((status = 200, body = PhoneView), (status = 404), (status = 409), (status = 422))
+    responses(
+        (status = 200, body = PhoneView), (status = 404),
+        (status = 409, description = "phone_exists, duplicate (names the person) or with_sales_team"),
+        (status = 422)
+    )
 )]
 async fn update_phone(
     State(state): State<AppState>,
