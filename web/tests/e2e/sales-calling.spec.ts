@@ -7,12 +7,13 @@
  * menu and the wrap-up card of lane A, the person page's tabs) carry `@integration`.
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
+import { localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
 
-test.beforeEach(async ({ request }) => {
+test.beforeEach(async ({ context, request }) => {
+	await localOnly(context);
 	const res = await request.post(`${API}/api/test/seed`);
 	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
 });
@@ -206,6 +207,12 @@ test('the Calls tab plays a recording @integration', async ({ page, request }) =
 		recording_url: url
 	});
 	await page.getByTestId('call-hang-up').click();
+	// The wrap-up card opens over the page: shrink it to its pill (Escape in the card) to reach
+	// the tabs behind it.
+	const wrap = page.getByTestId('wrapup-card');
+	await expect(wrap).toBeVisible({ timeout: 15_000 });
+	await wrap.locator('h2').press('Escape');
+	await expect(wrap).toBeHidden();
 	await page.getByRole('tab', { name: 'Calls' }).click();
 	await expect(page.getByTestId('calls-tab')).toContainText('Answered');
 	await page.getByRole('button', { name: 'Play' }).click({ timeout: 30_000 });

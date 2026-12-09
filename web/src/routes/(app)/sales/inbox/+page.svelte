@@ -17,7 +17,9 @@
 	let extra = $state<InboxItem[]>([]);
 	let cursor = $state<string | null>(null);
 	let loadingMore = $state(false);
-	let seen = $state<unknown>(null);
+	// The page last taken in. A plain variable: as `$state` it would hold a proxy of the page, never
+	// equal to `data.page`, and the effect would run itself forever ("Something went wrong").
+	let seen: unknown = null;
 	$effect(() => {
 		if (seen !== data.page) {
 			seen = data.page;

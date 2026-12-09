@@ -69,11 +69,13 @@ export function createCallMachine(now: () => number) {
 			phase = 'starting';
 			return true;
 		},
-		/** The server started it. */
+		/** The server started it. Exotel can ring (and the phone answer) the rep's own leg before
+		 *  this reply arrives, and the rep can even hang up first: the call keeps its id whatever
+		 *  the phase, so the hang-up still ends in its wrap-up. */
 		started(s: { callId: string; providerCallId: string | null }) {
-			if (!call || phase !== 'starting') return;
+			if (!call || call.direction !== 'out' || call.callId) return;
 			call = { ...call, callId: s.callId, providerCallId: s.providerCallId };
-			phase = 'ringing';
+			if (phase === 'starting') phase = 'ringing';
 		},
 		/** Another tab of this rep pressed Call: this tab is the phone, so it answers the leg. */
 		dialledElsewhere(s: { personId: string; name: string; callId: string; providerCallId: string | null }) {

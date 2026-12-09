@@ -1,11 +1,11 @@
 /**
  * Sales CRM Wave 0 (contract C6): the sales area's shell. A rep signs in and lands on Today with
- * the four tabs; the studio side is not there for them; a studio artist does not get the sales
+ * their five tabs; the studio side is not there for them; a studio artist does not get the sales
  * area; the shell has no accessibility violations at desktop and phone width.
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { salesFixture, signInAs } from './sales-helpers';
+import { localOnly, salesFixture, signInAs } from './sales-helpers';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
@@ -15,7 +15,8 @@ interface Seed {
 }
 let seed: Seed;
 
-test.beforeEach(async ({ request }) => {
+test.beforeEach(async ({ context, request }) => {
+	await localOnly(context);
 	const res = await request.post(`${API}/api/test/seed`);
 	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
 	seed = await res.json();
@@ -25,14 +26,15 @@ async function hydrated(page: Page) {
 	await page.locator('html[data-hydrated]').waitFor();
 }
 
-test('a rep signs in and lands on Today with the four tabs', async ({ page, request }) => {
+test('a rep signs in and lands on Today with the five tabs', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/');
 	await expect(page).toHaveURL(/\/sales\/today$/);
 	await hydrated(page);
 	const tabs = page.getByRole('navigation', { name: 'Sales' }).getByRole('link');
-	await expect(tabs).toHaveText(['Today', 'Inbox', 'People', 'Companies']);
+	// Numbers is there for a rep too: they see their own (fix round P9).
+	await expect(tabs).toHaveText(['Today', 'Inbox', 'People', 'Companies', 'Numbers']);
 	await expect(page.getByRole('link', { name: 'Today' })).toHaveAttribute('aria-current', 'page');
 	await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
 });

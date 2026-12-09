@@ -48,6 +48,8 @@
 	let channel: BroadcastChannel | null = null;
 	let keepReady: ReturnType<typeof setInterval> | null = null;
 	let resultWait: ReturnType<typeof setTimeout> | null = null;
+	/** The server's answer to the last Call pressed here, while it is on its way. */
+	let starting: Promise<unknown> | null = null;
 
 	function sync() {
 		phase = machine.phase;
@@ -65,7 +67,10 @@
 	async function dial(person: PersonRef, ph: PhoneRef) {
 		if (!machine.press({ personId: person.id, name: person.name })) return;
 		sync();
-		const r = await calls.startCall(person.id, ph.id);
+		const req = calls.startCall(person.id, ph.id);
+		starting = req;
+		const r = await req;
+		if (starting === req) starting = null;
 		if (!r.ok) {
 			machine.failed();
 			sync();
@@ -124,12 +129,14 @@
 		const c = machine.call;
 		machine.ended();
 		sync();
-		if (!c?.callId) {
+		// Hung up before the server's "started" reply arrived: wait for it, so the call has its id.
+		if (c && !c.callId && c.direction === 'out' && starting) await starting.catch(() => null);
+		const id = machine.call?.callId ?? null;
+		if (!id) {
 			machine.reset();
 			sync();
 			return;
 		}
-		const id = c.callId;
 		checking = true;
 		await calls.callEnded(id);
 		// Up to 10 s for the provider's record; then the wrap-up opens with both forms.

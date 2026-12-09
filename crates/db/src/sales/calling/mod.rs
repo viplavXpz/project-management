@@ -9,6 +9,7 @@ pub mod softphones;
 use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::ids::SalesCallId;
+use domain::sales::live::SalesTopic;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -231,9 +232,25 @@ pub async fn set_recording(
     .bind(studio.as_uuid())
     .bind(recording)
     .bind(now)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
-    Ok(())
+    // A Calls tab left open shows the change (the rep's, and the lead's), as a call's result does.
+    let rep: Option<Option<Uuid>> =
+        sqlx::query_scalar("select rep_id from app.sales_calls where id = $1")
+            .bind(call.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+    if let Some(Some(rep)) = rep {
+        super::live::hint_user(
+            conn,
+            studio,
+            UserId(rep),
+            SalesTopic::Calls,
+            Some(call.as_uuid()),
+        )
+        .await?;
+    }
+    super::live::hint_all(conn, studio, SalesTopic::Calls, Some(call.as_uuid())).await
 }
 
 /// A call as the person's Calls tab lists it.

@@ -1401,15 +1401,24 @@ mod dev {
             }
             Script::Enable { user_id } => {
                 let now = state.clock.now();
+                // The rep's address, read as the rep: the system context sees no studio user, so
+                // it read nothing and every incoming call found no softphone to ring.
+                let email: Option<String> = with_user(&state.db, UserId(user_id), async |c| {
+                    sqlx::query_scalar::<_, Option<String>>(
+                        "select email::text from app.users where id = $1",
+                    )
+                    .bind(user_id)
+                    .fetch_optional(&mut *c)
+                    .await
+                })
+                .await?
+                .flatten();
+                let email = email.unwrap_or_default();
+                let user = match email.split('@').next() {
+                    Some(u) if !u.is_empty() => u.to_string(),
+                    _ => "rep".to_string(),
+                };
                 with_system(&state.db, studio, async |c| {
-                    let email: Option<String> =
-                        sqlx::query_scalar("select email::text from app.users where id = $1")
-                            .bind(user_id)
-                            .fetch_optional(&mut *c)
-                            .await?
-                            .flatten();
-                    let email = email.unwrap_or_default();
-                    let user = email.split('@').next().unwrap_or("rep").to_string();
                     softphones::provisioned(
                         c,
                         studio,

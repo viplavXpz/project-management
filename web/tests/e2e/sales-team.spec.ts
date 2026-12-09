@@ -6,7 +6,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { pickOption } from './controls';
-import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
+import { localContext, localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
@@ -18,7 +18,8 @@ interface Seed {
 let seed: Seed;
 let f: SalesFixture;
 
-test.beforeEach(async ({ request }) => {
+test.beforeEach(async ({ context, request }) => {
+	await localOnly(context);
 	const res = await request.post(`${API}/api/test/seed`);
 	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
 	seed = await res.json();
@@ -55,7 +56,7 @@ test('a rep with too many late follow-ups is flagged @integration', async ({ pag
 	const mine = f.people.filter((p) => p.owner_id === f.rep_a.id).slice(0, 6);
 	await signInAs(page, f.rep_a.email);
 	await lateFollowUps(page, mine.map((p) => p.id));
-	const lead = await (await browser.newContext({ baseURL: WEB })).newPage();
+	const lead = await (await localContext(browser)).newPage();
 	await signInAs(lead, f.lead.email);
 	await lead.goto('/sales/team');
 	await hydrated(lead);
@@ -69,7 +70,7 @@ test('clicking a rep opens their day, read-only @integration', async ({ page }) 
 	await page.goto('/sales/team');
 	await hydrated(page);
 	await page.getByRole('link', { name: 'Ravi Rep' }).click();
-	await expect(page).toHaveURL(new RegExp(`/sales/today\?rep=${f.rep_a.id}$`));
+	await expect(page).toHaveURL(new RegExp(`/sales/today\\?rep=${f.rep_a.id}$`));
 	await expect(page.getByText("You are viewing Ravi's day")).toBeVisible();
 });
 
@@ -118,7 +119,7 @@ test('onboarding a company makes the project and an Admin sees the notice @integ
 	await dialog.getByRole('button', { name: 'Mark onboarded' }).click();
 	await expect(page.getByTestId('onboarded')).toContainText('Onboarded');
 
-	const admin = await (await browser.newContext({ baseURL: WEB })).newPage();
+	const admin = await (await localContext(browser)).newPage();
 	await signInAs(admin, seed.admin_email);
 	await admin.goto('/notifications');
 	await hydrated(admin);
@@ -138,7 +139,9 @@ test('choosing Company onboarded on the person page opens onboarding, not a plai
 	await expect(dialog).toBeVisible();
 	await dialog.getByLabel('Project name').fill('Launch film');
 	await dialog.getByRole('button', { name: 'Mark onboarded' }).click();
-	await expect(page.getByText(`${company.name} onboarded`)).toBeVisible();
+	// Saved: the dialog (titled "Mark … onboarded") closes and the toast says so.
+	await expect(dialog).toHaveCount(0);
+	await expect(page.getByText(`${company.name} onboarded`, { exact: true })).toBeVisible();
 	const after = (await (await page.request.get(`/api/sales/people/${person.id}`)).json()) as { status: string };
 	expect(after.status).toBe('CO');
 });

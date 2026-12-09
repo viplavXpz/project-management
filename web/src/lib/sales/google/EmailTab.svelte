@@ -56,7 +56,8 @@
 		<p class="quiet">Loading…</p>
 	{:else}
 		{#if view.google.state !== 'connected'}
-			<ConnectGoogle status={view.google} returnTo={page.url.pathname} compact />
+			<!-- Back from Google on this tab, not on the page's first one. -->
+			<ConnectGoogle status={view.google} returnTo="{page.url.pathname}?tab=email" compact />
 		{/if}
 		{#if personBlock}
 			<p class="quiet" data-testid="email-person-block">{personBlock}</p>

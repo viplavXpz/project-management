@@ -6,12 +6,13 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { pickOption } from './controls';
-import { salesFixture, signInAs } from './sales-helpers';
+import { localContext, localOnly, salesFixture, signInAs } from './sales-helpers';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
 
-test.beforeEach(async ({ request }) => {
+test.beforeEach(async ({ context, request }) => {
+	await localOnly(context);
 	const res = await request.post(`${API}/api/test/seed`);
 	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
 });
@@ -52,14 +53,19 @@ test('a wrap-up elsewhere updates the header without a reload @integration', asy
 	await page.goto('/sales/today');
 	await hydrated(page);
 	await expect(page.getByTestId('today-progress')).toHaveText('0 of 50 called today');
-	// The same rep in another tab logs a call from their phone (lane A's wrap-up card).
-	const other = await browser.newPage();
+	// The same rep in another tab logs a call from their phone (lane A's wrap-up card): the phone
+	// number's menu, then "Save and next" on the card.
+	const ctx = await localContext(browser);
+	const other = await ctx.newPage();
 	await signInAs(other, f.rep_a.email);
 	await other.goto(`/sales/people/${p.id}`);
-	await other.getByRole('button', { name: /call from my phone/i }).first().click();
-	await other.getByRole('button', { name: /save and next/i }).click();
+	await hydrated(other);
+	await other.getByTestId('phone-menu').first().click();
+	await other.getByRole('menuitem', { name: 'Call from my phone' }).click();
+	await other.getByTestId('wrapup-card').getByRole('button', { name: /save and next/i }).first().click();
+	await expect(other.getByTestId('wrapup-card')).toHaveCount(0);
 	await expect(page.getByTestId('today-progress')).toHaveText('1 of 50 called today');
-	await other.close();
+	await ctx.close();
 });
 
 test("the sales lead sees a rep's day read-only", async ({ page, request }) => {
@@ -79,11 +85,18 @@ test("the sales lead sees a rep's day read-only", async ({ page, request }) => {
 test('Parked: the lead brings a lead back to another rep @integration', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	const p = f.people.find((x) => x.owner_id === f.rep_a.id)!;
-	// Four unanswered calls from rep A's phone (lane A's wrap-up) park the lead.
+	// Four unanswered calls from rep A's phone (lane A's wrap-up) park the lead. One to each of her
+	// four numbers: the same wrap-up again within a minute is the same click, refused (Ruling A4).
 	await signInAs(page, f.rep_a.email);
-	for (let i = 0; i < 4; i++) {
+	const numbers = [p.phone];
+	for (const raw of ['+919811100001', '+919811100002', '+919811100003']) {
+		const res = await page.request.post(`/api/sales/people/${p.id}/phones`, { data: { raw } });
+		expect(res.ok(), await res.text()).toBeTruthy();
+		numbers.push(raw);
+	}
+	for (const number of numbers) {
 		const res = await page.request.post(`/api/sales/people/${p.id}/wrap-up`, {
-			data: { source: 'phone', connected: false }
+			data: { source: 'phone', connected: false, number_e164: number }
 		});
 		expect(res.status(), await res.text()).toBe(200);
 	}
