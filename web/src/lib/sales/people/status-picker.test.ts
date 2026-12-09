@@ -4,6 +4,7 @@ import {
 	addDays,
 	buildStatusBody,
 	followUpChips,
+	bookedMeeting,
 	instantAt,
 	moreStatuses,
 	quickStatuses,
@@ -95,5 +96,27 @@ describe('buildStatusBody', () => {
 	it('ignores a follow-up date for a status that does not keep one', () => {
 		const r = buildStatusBody(NR, { ...EMPTY_INPUT, followUpOn: '2026-12-04' }, 'UNKNOWN');
 		expect(r).toEqual({ ok: true, body: { code: 'NR' } });
+	});
+});
+
+describe('a meeting booked on the wrap-up card (QA I2)', () => {
+	it('chooses MS with the booked day and time on the rep clock, keeping the remarks', () => {
+		const before = { ...EMPTY_INPUT, followUpOn: '2026-12-10', meetingRemarks: 'Bring the reel' };
+		const b = bookedMeeting([CB, MS], before, '2026-12-11T10:00:00.000Z', 'Asia/Kolkata');
+		expect(b?.def.code).toBe('MS');
+		expect(b?.input).toEqual({ ...EMPTY_INPUT, meetingDay: '2026-12-11', meetingTime: '15:30', meetingRemarks: 'Bring the reel' });
+	});
+
+	it('builds the same request the booking made', () => {
+		const at = '2026-12-11T14:00:00.000Z';
+		const b = bookedMeeting([MS], EMPTY_INPUT, at, 'America/New_York');
+		expect(b?.input.meetingDay).toBe('2026-12-11');
+		expect(b?.input.meetingTime).toBe('09:00');
+		const built = buildStatusBody(b!.def, b!.input, 'CB', 'America/New_York');
+		expect(built).toEqual({ ok: true, body: { code: 'MS', meeting_at: at } });
+	});
+
+	it('is nothing without a meeting status', () => {
+		expect(bookedMeeting([CB], EMPTY_INPUT, '2026-12-11T10:00:00.000Z', 'UTC')).toBeNull();
 	});
 });

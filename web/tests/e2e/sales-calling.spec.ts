@@ -6,7 +6,7 @@
  * the test ring the phone (`window.__ring`). Specs that need another lane's screens (the phone
  * menu and the wrap-up card of lane A, the person page's tabs) carry `@integration`.
  */
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -217,4 +217,62 @@ test('the Calls tab plays a recording @integration', async ({ page, request }) =
 	await expect(page.getByTestId('calls-tab')).toContainText('Answered');
 	await page.getByRole('button', { name: 'Play' }).click({ timeout: 30_000 });
 	await expect(page.getByTestId('call-recording')).toBeVisible();
+});
+
+/** A tap anywhere along the middle of `l` (start, centre, end) lands on `l` itself. */
+async function reachable(l: Locator): Promise<boolean> {
+	return l.evaluate((el) => {
+		const r = el.getBoundingClientRect();
+		const y = r.top + r.height / 2;
+		return [r.left + Math.min(12, r.width / 2), r.left + r.width / 2, r.right - Math.min(12, r.width / 2)].every((x) => {
+			const hit = document.elementFromPoint(x, y);
+			return !!hit && (hit === el || el.contains(hit));
+		});
+	});
+}
+
+test('at phone width the dock keeps clear of the page, the wrap-up card and dialogs @integration', async ({ page, request }) => {
+	// QA I3: the Ready pill sat over a name in Today, the card's "WhatsApp instead", and the
+	// Cancel of the meeting dialog.
+	await page.setViewportSize({ width: 390, height: 844 });
+	const f = await salesFixture(request);
+	const anita = anitaOf(f);
+	await callingOn(request, f.rep_a.id);
+	await fakeSoftphone(page);
+	await page.route('tel:*', (r) => r.abort());
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/today');
+	await hydrated(page);
+	const dock = page.getByTestId('phone-dock');
+	await expect(dock).toContainText('Ready');
+	// Any row brought into view (as the keyboard or a link does) stands clear of the dock, and so
+	// does the end of the page.
+	const rows = page.getByTestId(/today-row/);
+	await expect(rows.nth(3)).toBeVisible();
+	for (const row of [rows.nth(1), rows.nth(3), rows.last()]) {
+		await row.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+		expect(await reachable(row)).toBe(true);
+	}
+	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+	expect(await reachable(rows.last())).toBe(true);
+
+	// A dialog is above the dock.
+	await page.goto(`/sales/people/${anita.id}`);
+	await hydrated(page);
+	await page.getByTestId('book-meeting').first().click();
+	await expect(page.getByRole('dialog', { name: 'Book a meeting' })).toBeVisible();
+	expect(await reachable(dock)).toBe(false);
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog', { name: 'Book a meeting' })).toHaveCount(0);
+
+	// The wrap-up card is above the dock: every one of its buttons can be pressed.
+	await page.getByTestId('phone-menu').first().click();
+	await page.getByRole('menuitem', { name: 'Call from my phone' }).click();
+	const card = page.getByTestId('wrapup-card');
+	await expect(card).toBeVisible();
+	for (const id of ['wrapup-save', 'call-again', 'whatsapp-instead', 'call-back-on']) {
+		const b = card.getByTestId(id);
+		await b.scrollIntoViewIfNeeded();
+		expect(await reachable(b), id).toBe(true);
+	}
 });

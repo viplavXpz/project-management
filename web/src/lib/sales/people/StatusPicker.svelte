@@ -22,6 +22,7 @@
 	import {
 		EMPTY_INPUT,
 		MISSING_TEXT,
+		bookedMeeting,
 		buildStatusBody,
 		followUpChips,
 		moreStatuses,
@@ -124,6 +125,20 @@
 			}
 		});
 		if (r.status === 'error') error = r.message;
+	}
+
+	/**
+	 * A meeting was booked (the wrap-up card's Book meeting): show MS chosen with its day and time,
+	 * so the picker shows what the card will save (QA I2). Returns false when there is no meeting
+	 * status to show.
+	 */
+	export function showBooked(at: string): boolean {
+		const b = bookedMeeting(defs, input, at, zone);
+		if (!b) return false;
+		chosen = b.def;
+		input = b.input;
+		error = '';
+		return true;
 	}
 
 	// "More…" acts only on a choice (a click, or Enter on an option), never on an arrow key.

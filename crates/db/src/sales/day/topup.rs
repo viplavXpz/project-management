@@ -192,7 +192,8 @@ pub async fn top_up(
 
 /// The unassigned pool, in sharing order: list priority, then lead date, then id. People with
 /// no rep, in the working lane, still UNKNOWN or FU, not do-not-contact, not parked, with a
-/// valid main number. Rows another run holds are skipped.
+/// valid main number. Never an unknown caller: they wait in the Inbox for a rep to claim them
+/// (design §8.6, fix S3). Rows another run holds are skipped.
 async fn pool(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -206,6 +207,7 @@ async fn pool(
          left join app.sales_lists l on l.id = p.list_id \
          where p.studio_id = $1 and p.owner_id is null and p.lane = 'working' \
            and p.status in ('UNKNOWN', 'FU') and not p.do_not_contact and p.parked_at is null \
+           and not p.unknown_caller \
            and exists (select 1 from app.sales_phones ph \
                        where ph.person_id = p.id and ph.is_main and ph.valid) \
          order by coalesce(l.priority, 2147483647), p.lead_date nulls last, p.id \
