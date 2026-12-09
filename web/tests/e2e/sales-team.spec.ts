@@ -85,8 +85,10 @@ test('the numbers table changes with Cut by', async ({ page }) => {
 
 test('a rep sees only their own numbers, without a cut', async ({ page }) => {
 	await signInAs(page, f.rep_a.email);
-	await page.goto('/sales/numbers');
+	await page.goto('/sales/today');
 	await hydrated(page);
+	await page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Numbers' }).click();
+	await expect(page.getByRole('heading', { name: 'Numbers', level: 1 })).toBeVisible();
 	await expect(page.getByRole('combobox', { name: 'Cut by' })).toHaveCount(0);
 	await expect(page.getByTestId('numbers-csv')).toHaveCount(0);
 });
