@@ -233,6 +233,81 @@
         ]
       }
     },
+    "/api/admin/invitations/sales": {
+      "post": {
+        "tags": [
+          "invitations"
+        ],
+        "operationId": "invite_sales",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SalesInviteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "already_exists (an account: give a sales role on the Sales team screen), already_invited"
+          },
+          "422": {
+            "description": "invalid_display_name, invalid_identifier, workspace_email_required, unknown_role, role_area_mismatch, role_exceeds_actor"
+          },
+          "429": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/invitations/sales-roles": {
+      "get": {
+        "tags": [
+          "invitations"
+        ],
+        "operationId": "sales_roles",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesInviteRoles"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/admin/invitations/studio": {
       "post": {
         "tags": [
@@ -14652,6 +14727,13 @@
               "null"
             ],
             "description": "Studio users only: a client user's roles are per project."
+          },
+          "sales_role_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Studio users only: their sales role (sales CRM), if any. A sales-only person has this and\nno `role_id`."
           },
           "side": {
             "type": "string"
@@ -29234,6 +29316,66 @@
             "items": {
               "$ref": "#/components/schemas/SalesCoverView"
             }
+          }
+        }
+      },
+      "SalesInviteBody": {
+        "type": "object",
+        "description": "A person who will only use sales: a Workspace email (they sign in with Google) and a\nsales-area role.",
+        "required": [
+          "display_name",
+          "email",
+          "role_id"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "role_id": {
+            "$ref": "#/components/schemas/RoleId"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SalesInviteRole": {
+        "type": "object",
+        "description": "A sales role the caller may give a new sales-only person.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "builtin_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`sales_rep` or `sales_lead` for the built-ins."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "SalesInviteRoles": {
+        "type": "object",
+        "required": [
+          "roles"
+        ],
+        "properties": {
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SalesInviteRole"
+            },
+            "description": "Sales rep, Sales lead, then custom sales roles by name; only those the caller holds every\ncapability of."
           }
         }
       },

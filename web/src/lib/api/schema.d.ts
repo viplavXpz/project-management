@@ -52,6 +52,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/invitations/sales": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["invite_sales"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/invitations/sales-roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sales_roles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/invitations/studio": {
         parameters: {
             query?: never;
@@ -4253,6 +4285,11 @@ export interface components {
             role_id?: string | null;
             /** @description Studio users only: a client user's roles are per project. */
             role_name?: string | null;
+            /**
+             * @description Studio users only: their sales role (sales CRM), if any. A sales-only person has this and
+             *     no `role_id`.
+             */
+            sales_role_name?: string | null;
             side: string;
             status: string;
         };
@@ -8929,6 +8966,30 @@ export interface components {
         SalesCoversResponse: {
             covers: components["schemas"]["SalesCoverView"][];
         };
+        /**
+         * @description A person who will only use sales: a Workspace email (they sign in with Google) and a
+         *     sales-area role.
+         */
+        SalesInviteBody: {
+            display_name: string;
+            email: string;
+            role_id: components["schemas"]["RoleId"];
+        };
+        /** @description A sales role the caller may give a new sales-only person. */
+        SalesInviteRole: {
+            /** @description `sales_rep` or `sales_lead` for the built-ins. */
+            builtin_key?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        SalesInviteRoles: {
+            /**
+             * @description Sales rep, Sales lead, then custom sales roles by name; only those the caller holds every
+             *     capability of.
+             */
+            roles: components["schemas"]["SalesInviteRole"][];
+        };
         SalesNoteBody: {
             text: string;
         };
@@ -10655,6 +10716,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CapabilitiesResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    invite_sales: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SalesInviteBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description already_exists (an account: give a sales role on the Sales team screen), already_invited */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_display_name, invalid_identifier, workspace_email_required, unknown_role, role_area_mismatch, role_exceeds_actor */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sales_roles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesInviteRoles"];
                 };
             };
             404: {

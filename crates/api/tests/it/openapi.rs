@@ -30,6 +30,8 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         ("/api/projects/{id}", &["get"]),
         ("/api/projects/{id}/invitations", &["post"]),
         ("/api/admin/invitations/studio", &["post"]),
+        ("/api/admin/invitations/sales", &["post"]),
+        ("/api/admin/invitations/sales-roles", &["get"]),
         ("/api/admin/invitations/{id}", &["delete"]),
         ("/api/admin/invitations/{id}/resend", &["post"]),
         ("/api/admin/capabilities", &["get"]),
