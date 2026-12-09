@@ -1,0 +1,153 @@
+/**
+ * Sales CRM lane F: imports. The sales lead brings in the 30-row sheet (made-up people), checks
+ * the columns and the counts, starts it, watches it finish, decides the row that waits, undoes
+ * the import and orders the lists with the keyboard. A rep cannot open the page. Written in
+ * Wave 1, run in Wave 2 with the whole stack up (the import job runs in the API process).
+ *
+ * The test that opens a person's page (lane A's screen) is tagged `@integration`.
+ */
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
+import { API, WEB } from './stack';
+import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
+
+test.use({ baseURL: WEB });
+
+const SHEET = fileURLToPath(new URL('../../../crates/api/tests/fixtures/sales/old_sheet_30.csv', import.meta.url));
+
+let f: SalesFixture;
+
+test.beforeEach(async ({ request }) => {
+	const seed = await request.post(`${API}/api/test/seed`);
+	expect(seed.ok(), 'the test seed must succeed').toBeTruthy();
+	f = await salesFixture(request);
+});
+
+async function open(page: Page, path = '/sales/imports') {
+	await page.goto(path);
+	await page.locator('html[data-hydrated]').waitFor();
+}
+
+/** Upload the sheet and get to the "check" step. */
+async function check(page: Page) {
+	await open(page);
+	await page.getByTestId('import-file').setInputFiles(SHEET);
+	await page.getByTestId('import-check').click();
+	await expect(page.getByTestId('import-check-step')).toBeVisible();
+}
+
+test('the lead uploads the sheet, checks the columns, starts, and watches it finish', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await check(page);
+
+	// The old sheet's 23 columns are recognised by themselves.
+	const selects = page.getByTestId('mapping-select');
+	await expect(selects).toHaveCount(23);
+	await expect(page.getByLabel('What column KDM Name holds')).toHaveValue('name');
+	await expect(page.getByLabel('What column Contact No holds')).toHaveValue('phone');
+	await expect(page.getByTestId('preview-counts')).toContainText(
+		'26 new, 1 already here, 2 without a number, 1 to review'
+	);
+
+	await page.getByTestId('import-list-name').fill('Autumn sheet');
+	await page.getByTestId('import-start').click();
+
+	// The progress page: it finishes, with its counts, and lists who was added.
+	await expect(page).toHaveURL(/\/sales\/imports\/[0-9a-f-]{36}$/);
+	await expect(page.getByTestId('import-progress')).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+	await expect(page.getByTestId('import-results')).toContainText('26 added');
+	await expect(page.getByTestId('import-results')).toContainText('2 left out for having no number');
+	await expect(page.getByTestId('import-results')).toContainText('1 waiting for you');
+	await expect(page.getByTestId('import-person').first()).toBeVisible();
+	await expect(page.getByTestId('see-people')).toBeVisible();
+});
+
+test('mapping: a clash or a missing name stops Start, and says why', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await check(page);
+	const start = page.getByTestId('import-start');
+	await expect(start).not.toHaveAttribute('aria-disabled', 'true');
+
+	// Two columns holding the phone: an error under both, Start waits.
+	await page.getByLabel('What column Call Date holds').selectOption('phone');
+	await expect(page.getByText('Another column is also set as phone.')).toHaveCount(2);
+	await expect(start).toHaveAttribute('aria-disabled', 'true');
+	await page.getByLabel('What column Call Date holds').selectOption('');
+	await expect(start).not.toHaveAttribute('aria-disabled', 'true');
+
+	// No name column: Start waits and the screen says which column is missing.
+	await page.getByLabel('What column KDM Name holds').selectOption('');
+	await expect(page.getByText('Choose the column that holds the name.')).toBeVisible();
+	await expect(start).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('a row that waits is decided, and the queue empties', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await check(page);
+	await page.getByTestId('import-start').click();
+	await expect(page.getByTestId('import-progress')).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+
+	const queue = page.getByTestId('review-queue');
+	await expect(queue).toContainText('1 row needs a decision');
+	await expect(page.getByTestId('review-reason')).toContainText('cannot be read as a number');
+	await expect(page.getByTestId('review-incoming')).toContainText('Badnumber Person');
+	await page.getByTestId('review-skip').click();
+	await expect(queue).toHaveCount(0);
+	await expect(page.getByTestId('import-results')).not.toContainText('waiting for you');
+});
+
+test('undo says what stays, and removes the people nobody has contacted', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await check(page);
+	await page.getByTestId('import-start').click();
+	await expect(page.getByTestId('import-progress')).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+
+	await page.getByTestId('undo-import').click();
+	const dialog = page.getByRole('dialog', { name: 'Undo this import?' });
+	await expect(dialog).toContainText('Removes 26 people nobody has contacted.');
+	await dialog.getByRole('button', { name: 'Undo import' }).click();
+	await expect(page.getByTestId('import-progress')).toHaveAttribute('data-state', 'undone');
+	await expect(page.getByText('This import was undone.')).toBeVisible();
+});
+
+test('the lists are ordered with the keyboard', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await open(page);
+	const rows = page.getByTestId('list-row');
+	await expect(rows).toHaveCount(2);
+	const first = await rows.nth(0).locator('strong').innerText();
+	const second = await rows.nth(1).locator('strong').innerText();
+	// Down on the first list: it goes below the second, said aloud and shown.
+	await rows.nth(0).getByTestId('list-down').focus();
+	await page.keyboard.press('Enter');
+	await expect(rows.nth(0).locator('strong')).toHaveText(second);
+	await expect(rows.nth(1).locator('strong')).toHaveText(first);
+	await expect(page.getByRole('status').filter({ hasText: 'moved down' })).toBeVisible();
+});
+
+test('a rep cannot open the imports page', async ({ page }) => {
+	await signInAs(page, f.rep_a.email);
+	const res = await page.goto('/sales/imports');
+	expect(res?.status()).toBe(404);
+});
+
+test('the imports pages pass axe', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await check(page);
+	let results = await new AxeBuilder({ page }).analyze();
+	expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
+	await page.getByTestId('import-start').click();
+	await expect(page.getByTestId('import-progress')).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+	results = await new AxeBuilder({ page }).analyze();
+	expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
+});
+
+test('@integration the people of an import open on their own page', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await check(page);
+	await page.getByTestId('import-start').click();
+	await expect(page.getByTestId('import-progress')).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
+	await page.getByTestId('import-person').first().getByRole('link').first().click();
+	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]{36}$/);
+});

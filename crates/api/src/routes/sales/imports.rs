@@ -1,15 +1,1520 @@
 //! Imports and lists. Owner: lane F. Path prefixes: `/api/sales/imports`, `/api/sales/lists`.
-//! Laid empty by the foundation (contract C5.2); the lane fills the router and the doc.
+//!
+//! An import has three steps. `POST /api/sales/imports/preview` reads a file (sent as the raw
+//! request body, with `?file_name=`) or an Apollo list (a JSON body) and *stages* its rows:
+//! nothing is written to people. `POST /api/sales/imports` starts the job, which writes the rows
+//! in batches of 200 in the background (`crate::sales_jobs::imports`). Doubtful rows wait in the
+//! review queue; an import can be undone.
+//!
+//! Everything here needs `sales.import`; anyone else gets `404`.
 
-use axum::Router;
+use std::io::Write as _;
+use std::path::{Path as FsPath, PathBuf};
 
-use crate::AppState;
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
+    http::{StatusCode, header},
+    routing::{get, patch, post, put},
+};
+use db::sales::imports::{
+    jobs::{self, ImportJob, Options},
+    lists as db_lists, review as db_review,
+    stage::{self, Staged},
+    undo as db_undo, write as db_write,
+};
+use db::tx::{with_user, with_user_read_only};
+use domain::capability::Cap;
+use domain::ids::{StudioId, UserId};
+use domain::sales::imports::apollo::{ApolloContact, from_contact};
+use domain::sales::imports::{
+    Decision, Mapping, PreviewCounts, Target, clean_list_name, import_list_name, suggest_mapping,
+};
+use providers::apollo::ApolloError;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::sync::mpsc;
+use tokio_stream::StreamExt;
+use uuid::Uuid;
+
+use super::SalesUser;
+use crate::{AppState, error::ApiError};
+
+/// The largest file taken, in bytes.
+const MAX_FILE_BYTES: usize = 60 * 1024 * 1024;
+/// The most rows a file may hold.
+const MAX_ROWS: usize = 100_000;
+/// The most pages read from an Apollo list (100 contacts a page).
+const MAX_APOLLO_PAGES: u32 = 500;
+/// Rows staged per transaction.
+const CHUNK: usize = db::sales::imports::STAGE_CHUNK;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route(
+            "/api/sales/imports/preview",
+            post(preview).layer(DefaultBodyLimit::disable()),
+        )
+        .route("/api/sales/imports/apollo/lists", get(apollo_lists))
+        .route("/api/sales/imports", get(list_imports).post(start))
+        .route("/api/sales/imports/{id}", get(get_import))
+        .route("/api/sales/imports/{id}/recount", post(recount))
+        .route("/api/sales/imports/{id}/people", get(import_people))
+        .route("/api/sales/imports/{id}/undo", post(undo))
+        .route("/api/sales/imports/{id}/review", get(review_page))
+        .route("/api/sales/imports/{id}/review/{n}", post(review_decide))
+        .route("/api/sales/lists", get(lists))
+        .route("/api/sales/lists/order", put(lists_order))
+        .route("/api/sales/lists/{id}", patch(list_rename))
+}
+
+// ------------------------------------------------------------------------------------------
+// Shapes
+// ------------------------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct PreviewQuery {
+    /// The file's name (its ending says whether it is a `.csv` or an `.xlsx`).
+    pub file_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ApolloPreviewBody {
+    pub apollo_list_id: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ImportColumn {
+    pub header: String,
+    /// The first values of the column.
+    pub sample: Vec<String>,
+    /// What the column holds by itself (the old sheet's names are recognised); `null`: ignored.
+    pub target: Option<Target>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ImportPreview {
+    /// Pass it to start the import.
+    pub token: Uuid,
+    pub columns: Vec<ImportColumn>,
+    pub rows: i64,
+    pub counts: PreviewCounts,
+    /// Things worth a look before starting, in plain words.
+    pub problems: Vec<String>,
+    pub suggested_list_name: String,
+    pub file_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct RecountBody {
+    /// One entry per column; `null` ignores a column.
+    pub mapping: Option<Vec<Option<Target>>>,
+    pub keep_without_number: Option<bool>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ImportRecount {
+    pub counts: PreviewCounts,
+    pub problems: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct StartBody {
+    pub token: Uuid,
+    pub list_name: Option<String>,
+    pub mapping: Option<Vec<Option<Target>>>,
+    #[serde(default)]
+    pub keep_without_number: bool,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StartedImport {
+    pub id: Uuid,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ImportView {
+    pub id: Uuid,
+    /// `sheet` or `apollo`.
+    pub source: String,
+    /// `running`, `done`, `failed` or `undone`.
+    pub state: String,
+    pub list_name: Option<String>,
+    pub file_name: Option<String>,
+    pub total: i32,
+    pub done: i32,
+    pub created: i32,
+    pub merged: i32,
+    pub skipped_no_number: i32,
+    pub skipped_other: i32,
+    /// Rows that needed a decision (all raised so far).
+    pub review: i32,
+    /// Rows still waiting for one.
+    pub review_open: i64,
+    pub keep_without_number: bool,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub finished_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub error: Option<String>,
+    /// What an undo would do now (a finished import only).
+    pub undo: Option<UndoPreview>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct UndoPreview {
+    /// People the import made that nobody has contacted: an undo removes them.
+    pub removable: i64,
+    /// People the import made who have been called, written to or noted: they stay.
+    pub kept: i64,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ImportList {
+    pub items: Vec<ImportView>,
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct PeopleQuery {
+    /// `created` (default) or `merged`.
+    pub kind: Option<String>,
+    pub cursor: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ImportPersonLine {
+    pub id: Uuid,
+    pub name: String,
+    pub company_name: Option<String>,
+    pub status: String,
+    pub phone: Option<String>,
+    pub assigned: bool,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ImportPeoplePage {
+    pub items: Vec<ImportPersonLine>,
+    pub next_cursor: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct UndoResult {
+    /// People removed: made by the import and never contacted.
+    pub removed: i64,
+    /// People made by the import who stay: someone has called, written or noted them.
+    pub kept: i64,
+    pub companies_removed: i64,
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct ReviewQuery {
+    pub cursor: Option<i32>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ReviewPerson {
+    pub id: Uuid,
+    pub name: String,
+    pub email: Option<String>,
+    pub status: String,
+    pub company_name: Option<String>,
+    pub phone: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ReviewItemView {
+    /// The row's number in the file.
+    pub n: i32,
+    /// `status_would_change`, `name_differs_on_phone_match`, `matches_two_people` or `bad_number`.
+    pub reason: String,
+    /// The reason in plain words.
+    pub reason_words: String,
+    pub incoming: domain::sales::imports::MappedRow,
+    pub matches: Vec<ReviewPerson>,
+    /// What can be decided for this row.
+    pub choices: Vec<Decision>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ReviewPage {
+    pub items: Vec<ReviewItemView>,
+    pub next_cursor: Option<i32>,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ReviewBody {
+    pub decision: Decision,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ReviewDone {
+    /// `created`, `merged` or `skipped`.
+    pub outcome: String,
+    pub person_id: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ApolloListView {
+    pub id: String,
+    pub name: String,
+    pub count: u64,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ApolloLists {
+    pub lists: Vec<ApolloListView>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ListView {
+    pub id: Uuid,
+    pub name: String,
+    pub priority: i32,
+    pub source: String,
+    pub people: i64,
+    pub unassigned: i64,
+    pub called: i64,
+    pub meetings: i64,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ListsView {
+    pub items: Vec<ListView>,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct OrderBody {
+    /// List ids, highest priority first.
+    pub ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct RenameBody {
+    pub name: String,
+}
+
+fn parse_uuid(s: &str) -> Result<Uuid, ApiError> {
+    Uuid::parse_str(s).map_err(|_| ApiError::NotFound)
+}
+
+fn view(job: &ImportJob, review_open: i64) -> ImportView {
+    ImportView {
+        id: job.id,
+        source: job.source.clone(),
+        state: job.state.clone(),
+        list_name: job.list_name.clone(),
+        file_name: job.file_name.clone(),
+        total: job.total,
+        done: job.done,
+        created: job.created,
+        merged: job.merged,
+        skipped_no_number: job.skipped_no_number,
+        skipped_other: job.skipped_other,
+        review: job.review,
+        review_open,
+        keep_without_number: job.options().keep_without_number,
+        created_at: job.created_at,
+        finished_at: job.finished_at,
+        error: job.error.clone(),
+        undo: None,
+    }
+}
+
+fn apollo_error(e: ApolloError) -> ApiError {
+    match e {
+        ApolloError::NotSetUp => ApiError::Conflict("apollo_not_set_up"),
+        ApolloError::RateLimited => ApiError::Unprocessable("apollo_busy"),
+        ApolloError::Forbidden(_) => ApiError::Unprocessable("apollo_key_cannot_read"),
+        ApolloError::UnknownList => ApiError::NotFound,
+        ApolloError::Rejected(_) => ApiError::Unprocessable("apollo_rejected"),
+        ApolloError::Unavailable(_) => ApiError::Unprocessable("apollo_unavailable"),
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// Reading files
+// ------------------------------------------------------------------------------------------
+
+mod files {
+    //! Spreadsheet files, read row by row on a blocking thread. Only a chunk of rows is ever in
+    //! memory: the upload goes to a temporary file, and the reader hands rows over in chunks of
+    //! 1,000 through a small channel, so a slow database slows the reader down.
+
+    use super::*;
+    use calamine::{DataRef, Reader, Xlsx, open_workbook};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Kind {
+        Csv,
+        Xlsx,
+    }
+
+    /// What the reader sends.
+    pub enum Parsed {
+        Headers(Vec<String>),
+        /// `(row number in the file, cells)`
+        Rows(Vec<(i32, Vec<String>)>),
+    }
+
+    pub type Sender = mpsc::Sender<Result<Parsed, &'static str>>;
+
+    /// A temporary file that goes away when dropped.
+    pub struct TempFile(pub PathBuf);
+
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    pub fn kind_of(file_name: &str) -> Option<Kind> {
+        let lower = file_name.to_lowercase();
+        let ext = lower.rsplit('.').next()?;
+        match ext {
+            "csv" | "tsv" | "txt" => Some(Kind::Csv),
+            "xlsx" | "xlsm" => Some(Kind::Xlsx),
+            _ => None,
+        }
+    }
+
+    /// Write the request body to a temporary file, refusing more than [`MAX_FILE_BYTES`].
+    pub async fn save_upload(body: Body) -> Result<TempFile, ApiError> {
+        let path = std::env::temp_dir().join(format!("xp-import-{}.upload", Uuid::now_v7()));
+        let guard = TempFile(path.clone());
+        let (tx, mut rx) = mpsc::channel::<axum::body::Bytes>(4);
+        let writer = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            let mut f = std::fs::File::create(&path)?;
+            while let Some(chunk) = rx.blocking_recv() {
+                f.write_all(&chunk)?;
+            }
+            f.flush()
+        });
+        let mut stream = body.into_data_stream();
+        let mut total = 0usize;
+        let mut too_big = false;
+        let mut broken = false;
+        while let Some(next) = stream.next().await {
+            match next {
+                Ok(chunk) => {
+                    total += chunk.len();
+                    if total > MAX_FILE_BYTES {
+                        too_big = true;
+                        break;
+                    }
+                    if tx.send(chunk).await.is_err() {
+                        broken = true;
+                        break;
+                    }
+                }
+                Err(_) => {
+                    broken = true;
+                    break;
+                }
+            }
+        }
+        drop(tx);
+        let written = writer.await;
+        if too_big {
+            return Err(ApiError::Unprocessable("file_too_large"));
+        }
+        if broken || !matches!(written, Ok(Ok(()))) || total == 0 {
+            return Err(ApiError::Unprocessable("unreadable_file"));
+        }
+        Ok(guard)
+    }
+
+    /// Read the file on a blocking thread, sending the header row and then the rows.
+    pub fn spawn_reader(path: PathBuf, kind: Kind, tx: Sender) -> tokio::task::JoinHandle<()> {
+        tokio::task::spawn_blocking(move || {
+            let result = match kind {
+                Kind::Csv => read_csv(&path, &tx),
+                Kind::Xlsx => read_xlsx(&path, &tx),
+            };
+            if let Err(code) = result {
+                let _ = tx.blocking_send(Err(code));
+            }
+        })
+    }
+
+    fn send(tx: &Sender, p: Parsed) -> Result<(), &'static str> {
+        tx.blocking_send(Ok(p)).map_err(|_| "unreadable_file")
+    }
+
+    fn decode(bytes: &[u8]) -> String {
+        match std::str::from_utf8(bytes) {
+            Ok(s) => s.trim().to_string(),
+            // A file saved by Excel in the old Windows code page: read each byte as a letter.
+            Err(_) => bytes
+                .iter()
+                .map(|&b| char::from(b))
+                .collect::<String>()
+                .trim()
+                .to_string(),
+        }
+    }
+
+    /// The delimiter of the first line: the one that appears most outside quotes.
+    pub fn delimiter(path: &FsPath) -> std::io::Result<u8> {
+        use std::io::Read;
+        let mut buf = vec![0u8; 64 * 1024];
+        let n = std::fs::File::open(path)?.read(&mut buf)?;
+        let (mut commas, mut semis, mut tabs) = (0usize, 0usize, 0usize);
+        let mut quoted = false;
+        for &b in &buf[..n] {
+            match b {
+                b'"' => quoted = !quoted,
+                b'\n' if !quoted => break,
+                b',' if !quoted => commas += 1,
+                b';' if !quoted => semis += 1,
+                b'\t' if !quoted => tabs += 1,
+                _ => {}
+            }
+        }
+        Ok(if semis > commas && semis >= tabs {
+            b';'
+        } else if tabs > commas && tabs > semis {
+            b'\t'
+        } else {
+            b','
+        })
+    }
+
+    fn read_csv(path: &FsPath, tx: &Sender) -> Result<(), &'static str> {
+        let delim = delimiter(path).map_err(|_| "unreadable_file")?;
+        let mut rdr = csv::ReaderBuilder::new()
+            .delimiter(delim)
+            .has_headers(false)
+            .flexible(true)
+            .from_path(path)
+            .map_err(|_| "unreadable_file")?;
+        let mut record = csv::ByteRecord::new();
+        let mut headers_sent = false;
+        let mut chunk: Vec<(i32, Vec<String>)> = Vec::with_capacity(CHUNK);
+        let mut rows = 0usize;
+        let mut line = 0i32;
+        while rdr
+            .read_byte_record(&mut record)
+            .map_err(|_| "unreadable_file")?
+        {
+            line += 1;
+            let cells: Vec<String> = record.iter().map(decode).collect();
+            if cells.iter().all(String::is_empty) {
+                continue;
+            }
+            if !headers_sent {
+                let h = cells
+                    .into_iter()
+                    .map(|c| c.trim_start_matches('\u{feff}').trim().to_string())
+                    .collect();
+                send(tx, Parsed::Headers(h))?;
+                headers_sent = true;
+                continue;
+            }
+            rows += 1;
+            if rows > MAX_ROWS {
+                return Err("too_many_rows");
+            }
+            chunk.push((line, cells));
+            if chunk.len() >= CHUNK {
+                send(tx, Parsed::Rows(std::mem::take(&mut chunk)))?;
+            }
+        }
+        if !headers_sent {
+            return Err("empty_file");
+        }
+        if !chunk.is_empty() {
+            send(tx, Parsed::Rows(chunk))?;
+        }
+        Ok(())
+    }
+
+    fn cell_text(v: &DataRef<'_>) -> String {
+        match v {
+            DataRef::Int(i) => i.to_string(),
+            DataRef::Float(f) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", *f as i64),
+            DataRef::Float(f) => f.to_string(),
+            DataRef::String(s) => s.trim().to_string(),
+            DataRef::SharedString(s) => s.trim().to_string(),
+            DataRef::Bool(b) => b.to_string(),
+            // A date or time as Excel's day number; the importer reads it as a date.
+            DataRef::DateTime(d) => d.as_f64().to_string(),
+            DataRef::DateTimeIso(s) | DataRef::DurationIso(s) => s.clone(),
+            DataRef::Error(_) | DataRef::Empty => String::new(),
+        }
+    }
+
+    fn read_xlsx(path: &FsPath, tx: &Sender) -> Result<(), &'static str> {
+        let mut wb: Xlsx<_> = open_workbook(path).map_err(|_| "unreadable_file")?;
+        let name = wb.sheet_names().first().cloned().ok_or("unreadable_file")?;
+        let mut reader = wb
+            .worksheet_cells_reader(&name)
+            .map_err(|_| "unreadable_file")?;
+        let mut state = XlsxState::default();
+        let mut row_cells: Vec<String> = Vec::new();
+        let mut current: Option<u32> = None;
+        while let Some(cell) = reader.next_cell().map_err(|_| "unreadable_file")? {
+            let (r, c) = cell.get_position();
+            if current != Some(r) {
+                if let Some(prev) = current {
+                    state.flush(prev, std::mem::take(&mut row_cells), tx)?;
+                }
+                current = Some(r);
+            }
+            let c = c as usize;
+            if row_cells.len() <= c {
+                row_cells.resize(c + 1, String::new());
+            }
+            row_cells[c] = cell_text(cell.get_value());
+        }
+        if let Some(prev) = current {
+            state.flush(prev, row_cells, tx)?;
+        }
+        if !state.headers_sent {
+            return Err("empty_file");
+        }
+        if !state.chunk.is_empty() {
+            send(tx, Parsed::Rows(state.chunk))?;
+        }
+        Ok(())
+    }
+
+    #[derive(Default)]
+    struct XlsxState {
+        headers_sent: bool,
+        chunk: Vec<(i32, Vec<String>)>,
+        rows: usize,
+    }
+
+    impl XlsxState {
+        fn flush(&mut self, row: u32, cells: Vec<String>, tx: &Sender) -> Result<(), &'static str> {
+            if cells.iter().all(String::is_empty) {
+                return Ok(());
+            }
+            if !self.headers_sent {
+                send(
+                    tx,
+                    Parsed::Headers(cells.into_iter().map(|c| c.trim().to_string()).collect()),
+                )?;
+                self.headers_sent = true;
+                return Ok(());
+            }
+            self.rows += 1;
+            if self.rows > MAX_ROWS {
+                return Err("too_many_rows");
+            }
+            self.chunk.push((row as i32 + 1, cells));
+            if self.chunk.len() >= CHUNK {
+                send(tx, Parsed::Rows(std::mem::take(&mut self.chunk)))?;
+            }
+            Ok(())
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// Preview
+// ------------------------------------------------------------------------------------------
+
+fn file_stem(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    match base.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem.to_string(),
+        _ => base.to_string(),
+    }
+}
+
+/// Stage a file or an Apollo list and say what an import of it would do. Nothing is written to
+/// people. A file is the raw request body with `?file_name=`; an Apollo list is a JSON body.
+#[utoipa::path(
+    post, path = "/api/sales/imports/preview", tag = "sales_imports", security(("session" = [])),
+    params(PreviewQuery),
+    request_body(content(
+        (ApolloPreviewBody = "application/json"),
+        ("application/octet-stream")
+    )),
+    responses(
+        (status = 200, body = ImportPreview),
+        (status = 404, description = "not_found"),
+        (status = 409, description = "apollo_not_set_up"),
+        (status = 422, description = "unsupported_file | file_too_large | too_many_rows | unreadable_file | empty_file | apollo_busy | apollo_key_cannot_read")
+    )
+)]
+async fn preview(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Query(q): Query<PreviewQuery>,
+    req: Request,
+) -> Result<Json<ImportPreview>, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let (parts, body) = req.into_parts();
+    let is_json = parts
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.to_ascii_lowercase().starts_with("application/json"));
+    if is_json {
+        let bytes = axum::body::to_bytes(body, 16 * 1024)
+            .await
+            .map_err(|_| ApiError::InvalidRequest)?;
+        let b: ApolloPreviewBody =
+            serde_json::from_slice(&bytes).map_err(|_| ApiError::InvalidRequest)?;
+        return preview_apollo(&state, &user, b.apollo_list_id)
+            .await
+            .map(Json);
+    }
+    let file_name = q
+        .file_name
+        .as_deref()
+        .map(|n| n.rsplit(['/', '\\']).next().unwrap_or(n).trim().to_string())
+        .filter(|n| !n.is_empty())
+        .map(|n| n.chars().take(200).collect::<String>())
+        .ok_or(ApiError::BadBody(Some("file_name".into())))?;
+    let kind = files::kind_of(&file_name).ok_or(ApiError::Unprocessable("unsupported_file"))?;
+    preview_file(&state, &user, file_name, kind, body)
+        .await
+        .map(Json)
+}
+
+async fn preview_file(
+    state: &AppState,
+    user: &SalesUser,
+    file_name: String,
+    kind: files::Kind,
+    body: Body,
+) -> Result<ImportPreview, ApiError> {
+    let uid = user.0.user_id;
+    let studio = user.0.studio_id;
+    let tmp = files::save_upload(body).await?;
+    let (tx, mut rx) = mpsc::channel(2);
+    let reader = files::spawn_reader(tmp.0.clone(), kind, tx);
+    let now = state.clock.now();
+    let mut job: Option<Uuid> = None;
+    let mut headers: Vec<String> = Vec::new();
+    let mut total: i64 = 0;
+    let mut failure: Option<ApiError> = None;
+    while let Some(msg) = rx.recv().await {
+        match msg {
+            Ok(files::Parsed::Headers(h)) => {
+                let id = with_user(&state.db, uid, async |c| {
+                    jobs::create_staged(c, studio, "sheet", Some(&file_name), None, &h, uid, now)
+                        .await
+                })
+                .await?;
+                job = Some(id);
+                headers = h;
+            }
+            Ok(files::Parsed::Rows(rows)) => {
+                let Some(id) = job else { continue };
+                total += rows.len() as i64;
+                let staged: Vec<(i32, Staged)> = rows
+                    .into_iter()
+                    .map(|(n, c)| (n, Staged::Cells(c)))
+                    .collect();
+                with_user(&state.db, uid, async |c| {
+                    stage::insert_rows(c, studio, id, &staged).await
+                })
+                .await?;
+            }
+            Err(code) => {
+                failure = Some(ApiError::Unprocessable(code));
+                break;
+            }
+        }
+    }
+    drop(rx);
+    let _ = reader.await;
+    drop(tmp);
+    let Some(job_id) = job else {
+        return Err(failure.unwrap_or(ApiError::Unprocessable("empty_file")));
+    };
+    if let Some(e) = failure {
+        with_user(&state.db, uid, async |c| {
+            jobs::delete_staged(c, job_id).await
+        })
+        .await?;
+        return Err(e);
+    }
+    with_user(&state.db, uid, async |c| {
+        jobs::set_total(c, job_id, total as i32).await
+    })
+    .await?;
+
+    let mapping = suggest_mapping(&headers);
+    let options = Options::default();
+    let sample: Vec<(i32, Staged)> =
+        with_user_read_only(&state.db, uid, async |c| stage::page(c, job_id, 0, 3).await).await?;
+    let columns = headers
+        .iter()
+        .enumerate()
+        .map(|(i, h)| ImportColumn {
+            header: h.clone(),
+            sample: sample
+                .iter()
+                .filter_map(|(_, s)| match s {
+                    Staged::Cells(c) => c.get(i).cloned(),
+                    Staged::Mapped(_) => None,
+                })
+                .filter(|v| !v.is_empty())
+                .collect(),
+            target: mapping.0.get(i).copied().flatten(),
+        })
+        .collect();
+    with_user(&state.db, uid, async |c| {
+        jobs::set_choice(c, job_id, Some(&mapping), &options).await
+    })
+    .await?;
+    let (counts, mut problems) = count_all(state, uid, job_id, &mapping, &options).await?;
+    problems.splice(0..0, mapping.problems());
+    Ok(ImportPreview {
+        token: job_id,
+        columns,
+        rows: total,
+        counts,
+        problems,
+        suggested_list_name: import_list_name(false, None, None, Some(&file_stem(&file_name))),
+        file_name: Some(file_name),
+    })
+}
+
+async fn preview_apollo(
+    state: &AppState,
+    user: &SalesUser,
+    list_id: String,
+) -> Result<ImportPreview, ApiError> {
+    let uid = user.0.user_id;
+    let studio = user.0.studio_id;
+    let list_id = list_id.trim().to_string();
+    if list_id.is_empty() || list_id.len() > 100 {
+        return Err(ApiError::BadBody(Some("apollo_list_id".into())));
+    }
+    let deps = state.sales.apollo.clone();
+    let client = deps
+        .client
+        .clone()
+        .ok_or(ApiError::Conflict("apollo_not_set_up"))?;
+    // The list's name, from the account's own lists (a read).
+    let lists = client.lists().await.map_err(apollo_error)?;
+    let name = lists
+        .iter()
+        .find(|l| l.id == list_id)
+        .map(|l| l.name.clone())
+        .ok_or(ApiError::NotFound)?;
+    let now = state.clock.now();
+    let job_id = with_user(&state.db, uid, async |c| {
+        jobs::create_staged(c, studio, "apollo", None, Some(&list_id), &[], uid, now).await
+    })
+    .await?;
+    let staged = stage_apollo(state, uid, studio, job_id, &list_id).await;
+    let total = match staged {
+        Ok(t) => t,
+        Err(e) => {
+            with_user(&state.db, uid, async |c| {
+                jobs::delete_staged(c, job_id).await
+            })
+            .await?;
+            return Err(e);
+        }
+    };
+    with_user(&state.db, uid, async |c| {
+        jobs::set_total(c, job_id, total as i32).await
+    })
+    .await?;
+    let mapping = Mapping::default();
+    let options = Options::default();
+    let (counts, problems) = count_all(state, uid, job_id, &mapping, &options).await?;
+    Ok(ImportPreview {
+        token: job_id,
+        columns: vec![],
+        rows: total,
+        counts,
+        problems,
+        suggested_list_name: import_list_name(true, Some(&name), Some(&list_id), None),
+        file_name: None,
+    })
+}
+
+/// Read the list page by page (100 a page, a pause between pages) and stage each contact.
+async fn stage_apollo(
+    state: &AppState,
+    uid: UserId,
+    studio: StudioId,
+    job_id: Uuid,
+    list_id: &str,
+) -> Result<i64, ApiError> {
+    let deps = state.sales.apollo.clone();
+    let client = deps
+        .client
+        .clone()
+        .ok_or(ApiError::Conflict("apollo_not_set_up"))?;
+    let mut n = 0i32;
+    let mut page = 1u32;
+    loop {
+        let got = client.contacts(list_id, page).await.map_err(apollo_error)?;
+        let rows: Vec<(i32, Staged)> = got
+            .contacts
+            .into_iter()
+            .map(|v| {
+                n += 1;
+                let contact: ApolloContact = serde_json::from_value(v).unwrap_or_default();
+                (n, Staged::Mapped(Box::new(from_contact(&contact))))
+            })
+            .collect();
+        with_user(&state.db, uid, async |c| {
+            stage::insert_rows(c, studio, job_id, &rows).await
+        })
+        .await?;
+        if !got.has_more || page >= MAX_APOLLO_PAGES {
+            break;
+        }
+        page += 1;
+        if !deps.page_pause.is_zero() {
+            tokio::time::sleep(deps.page_pause).await;
+        }
+    }
+    Ok(i64::from(n))
+}
+
+/// Count every staged row as an import would treat it (in chunks, writing nothing).
+async fn count_all(
+    state: &AppState,
+    uid: UserId,
+    job_id: Uuid,
+    mapping: &Mapping,
+    options: &Options,
+) -> Result<(PreviewCounts, Vec<String>), ApiError> {
+    let job = with_user_read_only(&state.db, uid, async |c| jobs::get(c, job_id).await)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let mut st = db_write::PreviewState::default();
+    let mut after = 0;
+    loop {
+        let more = with_user_read_only(&state.db, uid, async |c| {
+            let page = stage::page(c, job_id, after, CHUNK as i64).await?;
+            if page.is_empty() {
+                return Ok::<_, sqlx::Error>(None);
+            }
+            db_write::count_chunk(c, &job, mapping, options, &page, &mut st).await?;
+            Ok(page.last().map(|(n, _)| *n))
+        })
+        .await?;
+        match more {
+            Some(n) => after = n,
+            None => break,
+        }
+    }
+    let mut issues: Vec<(String, i64)> = st.issues.into_iter().collect();
+    issues.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let problems = issues
+        .into_iter()
+        .take(8)
+        .map(|(issue, n)| format!("{n} {}: {issue}", if n == 1 { "row" } else { "rows" }))
+        .collect();
+    Ok((st.counts, problems))
+}
+
+/// A mapping for the job: the one given (it must have one entry per column), else the one saved
+/// on the job, else the suggestion.
+fn mapping_for(job: &ImportJob, given: Option<Vec<Option<Target>>>) -> Result<Mapping, ApiError> {
+    if job.is_apollo() {
+        return Ok(Mapping::default());
+    }
+    let headers = job.header_list();
+    match given {
+        Some(m) if m.len() == headers.len() => Ok(Mapping(m)),
+        Some(_) => Err(ApiError::BadBody(Some("mapping".into()))),
+        None => {
+            let saved = job.mapping();
+            Ok(if saved.0.len() == headers.len() {
+                saved
+            } else {
+                suggest_mapping(&headers)
+            })
+        }
+    }
+}
+
+/// Count a staged file again with another mapping or option.
+#[utoipa::path(
+    post, path = "/api/sales/imports/{id}/recount", tag = "sales_imports", security(("session" = [])),
+    params(("id" = String, Path, description = "The preview's token")),
+    request_body = RecountBody,
+    responses((status = 200, body = ImportRecount), (status = 404, description = "not_found"))
+)]
+async fn recount(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(id): Path<String>,
+    body: Result<Json<RecountBody>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<ImportRecount>, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let id = parse_uuid(&id)?;
+    let uid = user.0.user_id;
+    let job = with_user_read_only(&state.db, uid, async |c| jobs::get(c, id).await)
+        .await?
+        .filter(|j| j.state == "staged")
+        .ok_or(ApiError::NotFound)?;
+    let mapping = mapping_for(&job, body.mapping)?;
+    let options = Options {
+        keep_without_number: body
+            .keep_without_number
+            .unwrap_or(job.options().keep_without_number),
+    };
+    with_user(&state.db, uid, async |c| {
+        jobs::set_choice(c, id, Some(&mapping), &options).await
+    })
+    .await?;
+    let (counts, mut problems) = count_all(&state, uid, id, &mapping, &options).await?;
+    if !job.is_apollo() {
+        problems.splice(0..0, mapping.problems());
+    }
+    Ok(Json(ImportRecount { counts, problems }))
+}
+
+// ------------------------------------------------------------------------------------------
+// Start, progress, people, undo
+// ------------------------------------------------------------------------------------------
+
+/// Start the import of a previewed file or list. It runs in the background.
+#[utoipa::path(
+    post, path = "/api/sales/imports", tag = "sales_imports", security(("session" = [])),
+    request_body = StartBody,
+    responses(
+        (status = 202, body = StartedImport),
+        (status = 404, description = "not_found"),
+        (status = 409, description = "already_started"),
+        (status = 422, description = "invalid_mapping")
+    )
+)]
+async fn start(
+    State(state): State<AppState>,
+    user: SalesUser,
+    body: Result<Json<StartBody>, axum::extract::rejection::JsonRejection>,
+) -> Result<(StatusCode, Json<StartedImport>), ApiError> {
+    user.require(Cap::SalesImport)?;
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let uid = user.0.user_id;
+    let studio = user.0.studio_id;
+    let now = state.clock.now();
+    let job = with_user_read_only(&state.db, uid, async |c| jobs::get(c, body.token).await)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if job.state != "staged" {
+        return Err(ApiError::Conflict("already_started"));
+    }
+    let mapping = mapping_for(&job, body.mapping)?;
+    if !job.is_apollo() && !mapping.problems().is_empty() {
+        return Err(ApiError::Unprocessable("invalid_mapping"));
+    }
+    let options = Options {
+        keep_without_number: body.keep_without_number,
+    };
+    let stem = job.file_name.as_deref().map(file_stem);
+    let list_name = import_list_name(
+        job.is_apollo(),
+        body.list_name.as_deref(),
+        job.apollo_list_id.as_deref(),
+        stem.as_deref(),
+    );
+    let source = if job.is_apollo() { "apollo" } else { "sheet" };
+    let id = job.id;
+    with_user(&state.db, uid, async |c| {
+        let list_id = db_lists::ensure(c, &list_name, source, now).await?;
+        let used = jobs::mark_started(
+            c,
+            id,
+            list_id,
+            &list_name,
+            (!job.is_apollo()).then_some(&mapping),
+            &options,
+            now,
+        )
+        .await?;
+        if !used {
+            return Err(ApiError::Conflict("already_started"));
+        }
+        db::audit::record(
+            c,
+            db::audit::AuditEntry {
+                actor: Some(uid),
+                preview_of: user.0.preview_of,
+                action: "sales.import_started",
+                target_type: "sales_import",
+                target_id: Some(id),
+                data: json!({ "list": list_name, "source": source, "rows": job.total }),
+                at: now,
+            },
+        )
+        .await?;
+        db::sales::jobs::enqueue(
+            c,
+            studio,
+            "imports.run",
+            &json!({ "job_id": id }),
+            &format!("imports.run:{id}:0"),
+            now,
+        )
+        .await?;
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    Ok((StatusCode::ACCEPTED, Json(StartedImport { id })))
+}
+
+/// The newest imports.
+#[utoipa::path(
+    get, path = "/api/sales/imports", tag = "sales_imports", security(("session" = [])),
+    responses((status = 200, body = ImportList), (status = 404, description = "not_found"))
+)]
+async fn list_imports(
+    State(state): State<AppState>,
+    user: SalesUser,
+) -> Result<Json<ImportList>, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let items = with_user_read_only(&state.db, user.0.user_id, async |c| {
+        let jobs = jobs::recent(c, 50).await?;
+        let mut out = Vec::with_capacity(jobs.len());
+        for j in &jobs {
+            let open = if j.review > 0 {
+                jobs::open_reviews(c, j.id).await?
+            } else {
+                0
+            };
+            out.push(view(j, open));
+        }
+        Ok::<_, sqlx::Error>(out)
+    })
+    .await?;
+    Ok(Json(ImportList { items }))
+}
+
+/// One import: its progress and counts.
+#[utoipa::path(
+    get, path = "/api/sales/imports/{id}", tag = "sales_imports", security(("session" = [])),
+    params(("id" = String, Path, description = "Import id")),
+    responses((status = 200, body = ImportView), (status = 404, description = "not_found"))
+)]
+async fn get_import(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(id): Path<String>,
+) -> Result<Json<ImportView>, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let id = parse_uuid(&id)?;
+    let out = with_user_read_only(&state.db, user.0.user_id, async |c| {
+        let Some(job) = jobs::get(c, id).await? else {
+            return Ok::<_, sqlx::Error>(None);
+        };
+        let open = jobs::open_reviews(c, id).await?;
+        let mut v = view(&job, open);
+        if job.state == "done" {
+            let (removable, kept) = db_undo::preview(c, &job).await?;
+            v.undo = Some(UndoPreview { removable, kept });
+        }
+        Ok(Some(v))
+    })
+    .await?
+    .filter(|v| v.state != "staged")
+    .ok_or(ApiError::NotFound)?;
+    Ok(Json(out))
+}
+
+/// The people an import made (`kind=created`) or found again (`kind=merged`).
+#[utoipa::path(
+    get, path = "/api/sales/imports/{id}/people", tag = "sales_imports", security(("session" = [])),
+    params(("id" = String, Path, description = "Import id"), PeopleQuery),
+    responses((status = 200, body = ImportPeoplePage), (status = 404, description = "not_found"))
+)]
+async fn import_people(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(id): Path<String>,
+    Query(q): Query<PeopleQuery>,
+) -> Result<Json<ImportPeoplePage>, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let id = parse_uuid(&id)?;
+    let created = match q.kind.as_deref() {
+        None | Some("created") => true,
+        Some("merged") => false,
+        Some(_) => return Err(ApiError::BadBody(Some("kind".into()))),
+    };
+    const LIMIT: i64 = 50;
+    let lines = with_user_read_only(&state.db, user.0.user_id, async |c| {
+        if jobs::get(c, id).await?.is_none() {
+            return Ok::<_, sqlx::Error>(None);
+        }
+        Ok(Some(
+            db_undo::people(c, id, created, q.cursor, LIMIT).await?,
+        ))
+    })
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let next_cursor = (lines.len() as i64 == LIMIT)
+        .then(|| lines.last().map(|l| l.id))
+        .flatten();
+    Ok(Json(ImportPeoplePage {
+        items: lines
+            .into_iter()
+            .map(|l| ImportPersonLine {
+                id: l.id,
+                name: l.name,
+                company_name: l.company_name,
+                status: l.status,
+                phone: l.phone,
+                assigned: l.owner_id.is_some(),
+            })
+            .collect(),
+        next_cursor,
+    }))
+}
+
+/// Remove the people this import made that nobody has contacted. People who were called,
+/// written to or noted stay; the answer says how many of each.
+#[utoipa::path(
+    post, path = "/api/sales/imports/{id}/undo", tag = "sales_imports", security(("session" = [])),
+    params(("id" = String, Path, description = "Import id")),
+    responses(
+        (status = 200, body = UndoResult),
+        (status = 404, description = "not_found"),
+        (status = 409, description = "not_finished | already_undone")
+    )
+)]
+async fn undo(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(id): Path<String>,
+) -> Result<Json<UndoResult>, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let id = parse_uuid(&id)?;
+    let uid = user.0.user_id;
+    let now = state.clock.now();
+    let r = with_user(&state.db, uid, async |c| {
+        let job = jobs::get(c, id).await?.ok_or(ApiError::NotFound)?;
+        match job.state.as_str() {
+            "done" => {}
+            "undone" => return Err(ApiError::Conflict("already_undone")),
+            "staged" => return Err(ApiError::NotFound),
+            _ => return Err(ApiError::Conflict("not_finished")),
+        }
+        let r = db_undo::undo(c, &job, now).await?;
+        db::audit::record(
+            c,
+            db::audit::AuditEntry {
+                actor: Some(uid),
+                preview_of: user.0.preview_of,
+                action: "sales.import_undone",
+                target_type: "sales_import",
+                target_id: Some(id),
+                data: json!({ "removed": r.removed, "kept": r.kept }),
+                at: now,
+            },
+        )
+        .await?;
+        Ok::<_, ApiError>(r)
+    })
+    .await?;
+    Ok(Json(UndoResult {
+        removed: r.removed,
+        kept: r.kept,
+        companies_removed: r.companies_removed,
+    }))
+}
+
+// ------------------------------------------------------------------------------------------
+// Review queue
+// ------------------------------------------------------------------------------------------
+
+fn choices(reason: &str, matches: usize) -> Vec<Decision> {
+    use Decision::*;
+    let reason = domain::sales::imports::ReviewReason::parse(reason);
+    let mut out = Vec::new();
+    if reason != Some(domain::sales::imports::ReviewReason::BadNumber) && matches > 0 {
+        out.push(Merge);
+    }
+    out.push(Create);
+    if reason == Some(domain::sales::imports::ReviewReason::MatchesTwoPeople) && matches >= 2 {
+        out.push(MarkRepeat);
+    }
+    out.push(Skip);
+    out
+}
+
+/// The rows waiting for a decision, with both sides.
+#[utoipa::path(
+    get, path = "/api/sales/imports/{id}/review", tag = "sales_imports", security(("session" = [])),
+    params(("id" = String, Path, description = "Import id"), ReviewQuery),
+    responses((status = 200, body = ReviewPage), (status = 404, description = "not_found"))
+)]
+async fn review_page(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(id): Path<String>,
+    Query(q): Query<ReviewQuery>,
+) -> Result<Json<ReviewPage>, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let id = parse_uuid(&id)?;
+    const LIMIT: i64 = 20;
+    let items = with_user_read_only(&state.db, user.0.user_id, async |c| {
+        let Some(job) = jobs::get(c, id).await? else {
+            return Ok::<_, sqlx::Error>(None);
+        };
+        Ok(Some(
+            db_review::page(c, &job, q.cursor.unwrap_or(0), LIMIT).await?,
+        ))
+    })
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let next_cursor = (items.len() as i64 == LIMIT)
+        .then(|| items.last().map(|i| i.n))
+        .flatten();
+    Ok(Json(ReviewPage {
+        items: items
+            .into_iter()
+            .map(|i| ReviewItemView {
+                n: i.n,
+                choices: choices(&i.reason, i.matches.len()),
+                reason_words: db_write::reason_words(&i.reason).to_string(),
+                reason: i.reason,
+                incoming: i.incoming,
+                matches: i
+                    .matches
+                    .into_iter()
+                    .map(|m| ReviewPerson {
+                        id: m.id,
+                        name: m.name,
+                        email: m.email,
+                        status: m.status,
+                        company_name: m.company_name,
+                        phone: m.phone,
+                    })
+                    .collect(),
+            })
+            .collect(),
+        next_cursor,
+    }))
+}
+
+/// Decide one row: merge it into the person, create a new person, skip it, or (for a row that
+/// fits two people) mark the newer as a repeat entry and merge into the older.
+#[utoipa::path(
+    post, path = "/api/sales/imports/{id}/review/{n}", tag = "sales_imports",
+    security(("session" = [])),
+    params(
+        ("id" = String, Path, description = "Import id"),
+        ("n" = i32, Path, description = "The row's number")
+    ),
+    request_body = ReviewBody,
+    responses(
+        (status = 200, body = ReviewDone),
+        (status = 404, description = "not_found"),
+        (status = 409, description = "already_decided"),
+        (status = 422, description = "not_allowed")
+    )
+)]
+async fn review_decide(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path((id, n)): Path<(String, i32)>,
+    body: Result<Json<ReviewBody>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<ReviewDone>, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let id = parse_uuid(&id)?;
+    let uid = user.0.user_id;
+    let now = state.clock.now();
+    let d = with_user(&state.db, uid, async |c| {
+        let job = jobs::get(c, id).await?.ok_or(ApiError::NotFound)?;
+        if job.state == "staged" || job.list_id.is_none() {
+            return Err(ApiError::NotFound);
+        }
+        db_review::decide(c, &job, n, body.decision, uid, now)
+            .await
+            .map_err(|e| match e {
+                db_review::ReviewError::NotFound => ApiError::NotFound,
+                db_review::ReviewError::AlreadyDecided => ApiError::Conflict("already_decided"),
+                db_review::ReviewError::NotAllowed => ApiError::Unprocessable("not_allowed"),
+                db_review::ReviewError::Db(e) => e.into(),
+            })
+    })
+    .await?;
+    Ok(Json(ReviewDone {
+        outcome: d.outcome.to_string(),
+        person_id: d.person_id,
+    }))
+}
+
+// ------------------------------------------------------------------------------------------
+// Apollo lists and import lists
+// ------------------------------------------------------------------------------------------
+
+/// The Apollo account's saved contact lists. `409 apollo_not_set_up` without the key.
+#[utoipa::path(
+    get, path = "/api/sales/imports/apollo/lists", tag = "sales_imports", security(("session" = [])),
+    responses(
+        (status = 200, body = ApolloLists),
+        (status = 404, description = "not_found"),
+        (status = 409, description = "apollo_not_set_up")
+    )
+)]
+async fn apollo_lists(
+    State(state): State<AppState>,
+    user: SalesUser,
+) -> Result<Json<ApolloLists>, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let client = state
+        .sales
+        .apollo
+        .client
+        .clone()
+        .ok_or(ApiError::Conflict("apollo_not_set_up"))?;
+    let lists = client.lists().await.map_err(apollo_error)?;
+    Ok(Json(ApolloLists {
+        lists: lists
+            .into_iter()
+            .map(|l| ApolloListView {
+                id: l.id,
+                name: l.name,
+                count: l.count,
+            })
+            .collect(),
+    }))
+}
+
+/// Import lists in priority order, with what each holds.
+#[utoipa::path(
+    get, path = "/api/sales/lists", tag = "sales_imports", security(("session" = [])),
+    responses((status = 200, body = ListsView), (status = 404, description = "not_found"))
+)]
+async fn lists(
+    State(state): State<AppState>,
+    user: SalesUser,
+) -> Result<Json<ListsView>, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let items = with_user_read_only(&state.db, user.0.user_id, async |c| {
+        db_lists::with_counts(c).await
+    })
+    .await?;
+    Ok(Json(ListsView {
+        items: items.into_iter().map(list_view).collect(),
+    }))
+}
+
+fn list_view(l: db_lists::ListWithCounts) -> ListView {
+    ListView {
+        id: l.id,
+        name: l.name,
+        priority: l.priority,
+        source: l.source,
+        people: l.people,
+        unassigned: l.unassigned,
+        called: l.called,
+        meetings: l.meetings,
+        created_at: l.created_at,
+    }
+}
+
+/// Put the lists in this order (priority 10, 20, 30 and so on).
+#[utoipa::path(
+    put, path = "/api/sales/lists/order", tag = "sales_imports", security(("session" = [])),
+    request_body = OrderBody,
+    responses((status = 200, body = ListsView), (status = 404, description = "not_found"))
+)]
+async fn lists_order(
+    State(state): State<AppState>,
+    user: SalesUser,
+    body: Result<Json<OrderBody>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<ListsView>, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let items = with_user(&state.db, user.0.user_id, async |c| {
+        db_lists::set_order(c, &body.ids).await?;
+        db_lists::with_counts(c).await
+    })
+    .await?;
+    Ok(Json(ListsView {
+        items: items.into_iter().map(list_view).collect(),
+    }))
+}
+
+/// Rename a list.
+#[utoipa::path(
+    patch, path = "/api/sales/lists/{id}", tag = "sales_imports", security(("session" = [])),
+    params(("id" = String, Path, description = "List id")),
+    request_body = RenameBody,
+    responses(
+        (status = 204),
+        (status = 404, description = "not_found"),
+        (status = 409, description = "name_taken")
+    )
+)]
+async fn list_rename(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(id): Path<String>,
+    body: Result<Json<RenameBody>, axum::extract::rejection::JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    user.require(Cap::SalesImport)?;
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let id = parse_uuid(&id)?;
+    let name = clean_list_name(Some(&body.name)).ok_or(ApiError::BadBody(Some("name".into())))?;
+    with_user(&state.db, user.0.user_id, async |c| {
+        db_lists::rename(c, id, &name).await.map_err(|e| match e {
+            db_lists::RenameError::NotFound => ApiError::NotFound,
+            db_lists::RenameError::NameTaken => ApiError::Conflict("name_taken"),
+            db_lists::RenameError::Db(e) => e.into(),
+        })
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// This module's slice of the OpenAPI contract.
 #[derive(utoipa::OpenApi)]
-#[openapi()]
+#[openapi(
+    paths(
+        preview,
+        recount,
+        start,
+        list_imports,
+        get_import,
+        import_people,
+        undo,
+        review_page,
+        review_decide,
+        apollo_lists,
+        lists,
+        lists_order,
+        list_rename
+    ),
+    components(schemas(
+        ApolloPreviewBody,
+        ImportColumn,
+        ImportPreview,
+        RecountBody,
+        ImportRecount,
+        StartBody,
+        StartedImport,
+        ImportView,
+        UndoPreview,
+        ImportList,
+        ImportPersonLine,
+        ImportPeoplePage,
+        UndoResult,
+        ReviewPerson,
+        ReviewItemView,
+        ReviewPage,
+        ReviewBody,
+        ReviewDone,
+        ApolloListView,
+        ApolloLists,
+        ListView,
+        ListsView,
+        OrderBody,
+        RenameBody,
+        Target,
+        domain::sales::imports::MappedRow,
+        Decision,
+        PreviewCounts
+    ))
+)]
 pub struct Doc;

@@ -1,1 +1,26 @@
-//! Lane-owned sales domain code (see the sales CRM build overview). Empty in Wave 0.
+//! Imports (lane F): spreadsheet and Apollo rows, mapped, matched against the people already
+//! here, and merged. Pure functions only; the files, the database and the job are elsewhere.
+//!
+//! Ported from the old CRM's `src/lib/import` (headers, map-rows, merge, normalize, dates,
+//! job-name) with its rules and tests, with one change: the "10-digit Indian mobiles only"
+//! rule is dropped. Any number [`parse_phone`](super::phone::parse_phone) accepts is kept.
+
+pub mod apollo;
+pub mod dates;
+pub mod headers;
+pub mod matching;
+pub mod merge;
+pub mod rows;
+pub mod types;
+
+pub use dates::{parse_date, parse_time};
+pub use headers::{Mapping, Target, preset, suggest_mapping};
+pub use matching::{
+    By, ExistingPerson, LookupIndex, Match, Plan, ReviewReason, SkipReason, decide, plan,
+};
+pub use merge::{
+    CompanyWrite, ExistingCompany, FieldWrite, company_key, company_matches, merge_company_fields,
+    merge_fields, name_key, site_domain,
+};
+pub use rows::{MappedRow, clean_list_name, country_from_location, import_list_name, map_row};
+pub use types::{Decision, PreviewCounts};
