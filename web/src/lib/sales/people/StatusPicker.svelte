@@ -12,6 +12,7 @@
 	import { istToday } from '$lib/format';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
 	import BookMeeting from '../google/BookMeeting.svelte';
 	import { PEOPLE_MESSAGES } from './messages';
@@ -106,10 +107,11 @@
 		if (r.status === 'error') error = r.message;
 	}
 
-	function pickMore(e: Event) {
-		const code = (e.currentTarget as HTMLSelectElement).value;
+	// "More…" acts only on a choice (a click, or Enter on an option), never on an arrow key.
+	let moreValue = $state('');
+	function pickMore(code: string) {
 		const def = defs.find((d) => d.code === code);
-		(e.currentTarget as HTMLSelectElement).value = '';
+		moreValue = '';
 		if (def) pick(def);
 	}
 </script>
@@ -131,13 +133,16 @@
 				>
 			{/each}
 			{#if more.length}
-				<label class="more">
-					<span class="sr-only">More statuses</span>
-					<select class="input" onchange={pickMore} data-testid="status-more">
-						<option value="">More…</option>
-						{#each more as d (d.code)}<option value={d.code}>{d.code} · {d.label}</option>{/each}
-					</select>
-				</label>
+				<div class="more">
+					<Select
+						bind:value={moreValue}
+						label="More statuses"
+						placeholder="More…"
+						options={more.map((d) => ({ value: d.code, label: `${d.code} · ${d.label}` }))}
+						onValueChange={pickMore}
+						testid="status-more"
+					/>
+				</div>
 			{/if}
 		</div>
 
@@ -178,10 +183,7 @@
 				{#if chosen.lane === 'closed' && reasonNeeded(current, chosen)}
 					<div class="row">
 						<label class="label" for="why-{personId}">Why not going ahead</label>
-						<select id="why-{personId}" class="input" bind:value={input.reason} data-testid="lost-reason">
-							<option value="">Choose a reason</option>
-							{#each reasons as r (r)}<option value={r}>{r}</option>{/each}
-						</select>
+						<Select id="why-{personId}" bind:value={input.reason} placeholder="Choose a reason" options={reasons.map((r) => ({ value: r, label: r }))} testid="lost-reason" />
 					</div>
 				{/if}
 				{#if error}<FormMessage message={error} />{/if}
@@ -213,8 +215,8 @@
 		border-color: var(--text-strong);
 		background: var(--surface-3);
 	}
-	.more select {
-		min-width: 9rem;
+	.more {
+		min-width: 11rem;
 	}
 	.detail {
 		display: grid;
