@@ -1,15 +1,688 @@
-//! Team board, numbers, onboarding. Owner: lane H. Path prefixes: `/api/sales/board`, `/api/sales/numbers`, `/api/sales/onboard`, `/api/sales/settings/lead`.
-//! Laid empty by the foundation (contract C5.2); the lane fills the router and the doc.
+//! Team board, numbers, onboarding. Owner: lane H. Path prefixes: `/api/sales/board`,
+//! `/api/sales/numbers`, `/api/sales/onboard`, `/api/sales/settings/lead`.
+//!
+//! The board and the numbers are read-only; the numbers go through a definer function that
+//! checks `sales.numbers` / `sales.see_all` inside (a rep's row-level security hides their
+//! colleagues' rows). Onboarding makes the portal client company and a draft project; it never
+//! invites the client.
 
-use axum::Router;
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State, rejection::JsonRejection},
+    http::{HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use chrono::{DateTime, Days, NaiveDate, Utc};
+use db::audit::{AuditEntry, record};
+use db::sales::lead::{board as db_board, numbers as db_numbers, onboard as db_onboard};
+use db::tx::with_user;
+use domain::capability::Cap;
+use domain::sales::lead::days::{
+    day_bounds, is_away, local_today, week_start, working_window_start, zone,
+};
+use domain::sales::lead::flags::{Alert, RepFlag, RepStats, TeamStats, alerts, rate, rep_flags};
+use domain::sales::lead::numbers::{
+    By, Counts, NumbersRow, Per100, check_range, totals, week_label,
+};
+use domain::sales::lead::onboard::{OnboardRequest, check as check_request};
+use domain::sales::lead::settings::{BoardKey, BoardRules, clean_reasons};
+use domain::sales::settings::{LostReasons, LostReasonsKey, NumberHealthKey};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use uuid::Uuid;
 
-use crate::AppState;
+use super::SalesUser;
+use crate::export::csv_cell;
+use crate::{AppState, error::ApiError};
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route(
+            "/api/sales/settings/lead",
+            get(get_settings).put(put_settings),
+        )
+        .route("/api/sales/board", get(board))
+        .route("/api/sales/numbers", get(numbers))
+        .route("/api/sales/numbers.csv", get(numbers_csv))
+        .route("/api/sales/onboard/{company_id}/check", get(onboard_check))
+        .route("/api/sales/onboard", post(onboard))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct LeadSettings {
+    pub board: BoardRules,
+    /// Reasons for "not going ahead".
+    pub lost_reasons: Vec<String>,
+}
+
+#[utoipa::path(
+    get, path = "/api/sales/settings/lead", tag = "sales",
+    security(("session" = [])),
+    responses((status = 200, body = LeadSettings), (status = 404))
+)]
+async fn get_settings(
+    State(state): State<AppState>,
+    user: SalesUser,
+) -> Result<Json<LeadSettings>, ApiError> {
+    user.require(Cap::SalesSettings)?;
+    let p = user.0;
+    let (board, reasons) = with_user(&state.db, p.user_id, async |c| {
+        let board = db::sales::settings::get::<BoardKey>(c, p.studio_id).await?;
+        let reasons = db::sales::settings::get::<LostReasonsKey>(c, p.studio_id).await?;
+        Ok::<_, ApiError>((board, reasons))
+    })
+    .await?;
+    Ok(Json(LeadSettings {
+        board,
+        lost_reasons: reasons.0,
+    }))
+}
+
+#[utoipa::path(
+    put, path = "/api/sales/settings/lead", tag = "sales",
+    security(("session" = [])),
+    request_body = LeadSettings,
+    responses((status = 200, body = LeadSettings), (status = 403, description = "preview_read_only"), (status = 404), (status = 422))
+)]
+async fn put_settings(
+    State(state): State<AppState>,
+    user: SalesUser,
+    body: Result<Json<LeadSettings>, JsonRejection>,
+) -> Result<Json<LeadSettings>, ApiError> {
+    user.require(Cap::SalesSettings)?;
+    let p = user.0;
+    if p.preview_of.is_some() {
+        return Err(ApiError::PreviewReadOnly);
+    }
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    if let Some(problem) = body.board.problem() {
+        return Err(ApiError::Unprocessable(problem));
+    }
+    let reasons = clean_reasons(&body.lost_reasons).map_err(ApiError::Unprocessable)?;
+    with_user(&state.db, p.user_id, async |c| {
+        db::sales::settings::put::<BoardKey>(c, p.studio_id, p.user_id, &body.board).await?;
+        db::sales::settings::put::<LostReasonsKey>(
+            c,
+            p.studio_id,
+            p.user_id,
+            &LostReasons(reasons.clone()),
+        )
+        .await?;
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    Ok(Json(LeadSettings {
+        board: body.board,
+        lost_reasons: reasons,
+    }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Board
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct BoardRep {
+    pub rep_id: Uuid,
+    pub name: String,
+    /// Different people called today.
+    pub called_today: i64,
+    pub target: u32,
+    /// Calls made today.
+    pub dials_today: i64,
+    /// Pick-up rate over the last working days, 0 to 1.
+    pub pickup_rate_3d: f64,
+    pub team_pickup_rate_3d: f64,
+    pub meetings_week: i64,
+    pub late_follow_ups: i64,
+    pub flags: Vec<RepFlag>,
+    pub away_today: bool,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct BoardResponse {
+    pub reps: Vec<BoardRep>,
+    pub alerts: Vec<Alert>,
+}
+
+fn small(n: i64) -> u32 {
+    u32::try_from(n.max(0)).unwrap_or(u32::MAX)
+}
+
+#[utoipa::path(
+    get, path = "/api/sales/board", tag = "sales",
+    security(("session" = [])),
+    responses((status = 200, body = BoardResponse), (status = 404))
+)]
+async fn board(
+    State(state): State<AppState>,
+    user: SalesUser,
+) -> Result<Json<BoardResponse>, ApiError> {
+    user.require(Cap::SalesSeeAll)?;
+    let p = user.0;
+    let now = state.clock.now();
+    let studio = p.studio_id;
+    let out = with_user(&state.db, p.user_id, async |c| {
+        let reps = db::sales::access::sales_reps(c, studio).await?;
+        let rules = db::sales::settings::get::<BoardKey>(c, studio).await?;
+        let health = db::sales::settings::get::<NumberHealthKey>(c, studio).await?;
+        let mut windows = Vec::new();
+        let mut meta = Vec::new();
+        for r in &reps {
+            let day = db_board::rep_day(c, r.user_id).await?;
+            let away = db_board::away_ranges(c, r.user_id).await?;
+            let tz = zone(&day.time_zone);
+            let today = local_today(now, tz);
+            let (today_from, today_to) = day_bounds(today, tz);
+            let first = working_window_start(today, &day.working_days, rules.pickup_days);
+            windows.push(db_board::RepWindow {
+                rep: r.user_id,
+                today,
+                today_from,
+                today_to,
+                window_from: day_bounds(first, tz).0,
+                week_from: day_bounds(week_start(today), tz).0,
+            });
+            meta.push((r.clone(), day.target, is_away(&away, today)));
+        }
+        let counts = db_board::rep_counts(c, studio, &windows).await?;
+        let pool = db_board::fresh_pool(c, studio).await?;
+        let parked = db_board::parked(c, studio).await?;
+        Ok::<_, ApiError>((meta, counts, pool, parked, rules, health))
+    })
+    .await?;
+    let (meta, counts, pool, parked, rules, health) = out;
+    // The sales lead is listed only when they made calls in the window: they are not one of
+    // the callers whose day the board follows.
+    let rows: Vec<_> = meta
+        .into_iter()
+        .zip(counts)
+        .filter(|((r, _, _), (_, n))| !r.is_lead || n.dials_window > 0 || n.dials_today > 0)
+        .collect();
+    let team = TeamStats {
+        dials: small(rows.iter().map(|(_, (_, n))| n.dials_window).sum()),
+        answered: small(rows.iter().map(|(_, (_, n))| n.answered_window).sum()),
+    };
+    let team_rate = rate(team.answered, team.dials);
+    let team_daily_target: u32 = rows
+        .iter()
+        .filter(|((_, _, away), _)| !away)
+        .map(|((_, target, _), _)| *target)
+        .sum();
+    let reps = rows
+        .into_iter()
+        .map(|((r, target, away), (_, n))| {
+            let stats = RepStats {
+                dials: small(n.dials_window),
+                answered: small(n.answered_window),
+                late_follow_ups: small(n.late_follow_ups),
+                away_today: away,
+            };
+            BoardRep {
+                rep_id: r.user_id.as_uuid(),
+                name: r.name,
+                called_today: n.called_today,
+                target,
+                dials_today: n.dials_today,
+                pickup_rate_3d: rate(stats.answered, stats.dials),
+                team_pickup_rate_3d: team_rate,
+                meetings_week: n.meetings_week,
+                late_follow_ups: n.late_follow_ups,
+                flags: rep_flags(&stats, &team, &rules),
+                away_today: away,
+            }
+        })
+        .collect();
+    Ok(Json(BoardResponse {
+        reps,
+        alerts: alerts(
+            small(pool),
+            team_daily_target,
+            small(parked),
+            &health,
+            &rules,
+        ),
+    }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Numbers
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct NumbersQuery {
+    /// First day (the reps' local dates); default 29 days before `to`.
+    from: Option<NaiveDate>,
+    /// Last day, inclusive; default today.
+    to: Option<NaiveDate>,
+    /// `rep`, `list`, `segment`, `country` or `week` (default).
+    by: Option<String>,
+    /// Only this rep.
+    rep_id: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ReasonCount {
+    pub reason: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct NumbersResponse {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    /// The cut used (a caller without `sales.numbers` always gets `week`).
+    pub by: By,
+    pub rows: Vec<NumbersRow>,
+    pub totals: NumbersRow,
+    pub reasons: Vec<ReasonCount>,
+}
+
+struct Resolved {
+    from: NaiveDate,
+    to: NaiveDate,
+    by: By,
+    rep: Option<Uuid>,
+}
+
+fn resolve(
+    p: &domain::principal::Principal,
+    q: &NumbersQuery,
+    now: DateTime<Utc>,
+) -> Result<Resolved, ApiError> {
+    let to = q.to.unwrap_or_else(|| domain::planning::today_ist(now));
+    let from = q.from.unwrap_or(to - Days::new(29));
+    check_range(from, to).map_err(ApiError::Unprocessable)?;
+    let by = match q.by.as_deref() {
+        None | Some("") => By::Week,
+        Some(s) => By::parse(s).ok_or(ApiError::Unprocessable("invalid_by"))?,
+    };
+    let sees_team =
+        domain::can::can(p, Cap::SalesNumbers, None) || domain::can::can(p, Cap::SalesSeeAll, None);
+    Ok(if sees_team {
+        Resolved {
+            from,
+            to,
+            by,
+            rep: q.rep_id,
+        }
+    } else {
+        // A rep sees their own numbers by week, whatever they ask for.
+        Resolved {
+            from,
+            to,
+            by: By::Week,
+            rep: Some(p.user_id.as_uuid()),
+        }
+    })
+}
+
+async fn make_numbers(
+    state: &AppState,
+    p: &domain::principal::Principal,
+    r: &Resolved,
+) -> Result<NumbersResponse, ApiError> {
+    let studio = p.studio_id;
+    let (cuts, reasons) = with_user(&state.db, p.user_id, async |c| {
+        let cuts = db_numbers::cuts(c, studio, r.from, r.to, r.by, r.rep).await?;
+        let reasons = db_numbers::reasons(c, studio, r.from, r.to, r.rep).await?;
+        Ok::<_, ApiError>((cuts, reasons))
+    })
+    .await?;
+    let all: Vec<Counts> = cuts.iter().map(|c| c.counts).collect();
+    let rows = cuts
+        .into_iter()
+        .map(|cut| {
+            let label = if r.by == By::Week {
+                cut.key
+                    .parse::<NaiveDate>()
+                    .map_or_else(|_| cut.label.clone(), week_label)
+            } else {
+                cut.label
+            };
+            let people = if r.by == By::List { cut.people } else { None };
+            NumbersRow::new(cut.key, label, &cut.counts, people)
+        })
+        .collect();
+    Ok(NumbersResponse {
+        from: r.from,
+        to: r.to,
+        by: r.by,
+        rows,
+        totals: totals(&all),
+        reasons: reasons
+            .into_iter()
+            .map(|(reason, count)| ReasonCount { reason, count })
+            .collect(),
+    })
+}
+
+#[utoipa::path(
+    get, path = "/api/sales/numbers", tag = "sales",
+    security(("session" = [])),
+    params(NumbersQuery),
+    responses((status = 200, body = NumbersResponse), (status = 404), (status = 422))
+)]
+async fn numbers(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Query(q): Query<NumbersQuery>,
+) -> Result<Json<NumbersResponse>, ApiError> {
+    let p = user.0;
+    let r = resolve(&p, &q, state.clock.now())?;
+    Ok(Json(make_numbers(&state, &p, &r).await?))
+}
+
+fn cut_name(by: By) -> &'static str {
+    match by {
+        By::Rep => "Rep",
+        By::List => "List",
+        By::Segment => "Segment",
+        By::Country => "Country",
+        By::Week => "Week",
+    }
+}
+
+fn percent(x: f64) -> String {
+    format!("{:.1}", x * 100.0)
+}
+
+fn csv_body(res: &NumbersResponse) -> Vec<u8> {
+    let mut out = Vec::with_capacity(256 + res.rows.len() * 120);
+    out.extend_from_slice("\u{feff}".as_bytes());
+    let mut line = |cells: Vec<String>| {
+        out.extend_from_slice(
+            cells
+                .iter()
+                .map(|c| csv_cell(c))
+                .collect::<Vec<_>>()
+                .join(",")
+                .as_bytes(),
+        );
+        out.extend_from_slice(b"\r\n");
+    };
+    line(
+        [
+            cut_name(res.by),
+            "Dials",
+            "People called",
+            "Pick-ups",
+            "Pick-up rate (%)",
+            "Talk minutes",
+            "Meetings booked",
+            "Discovery calls done",
+            "Onboarded",
+            "Not going ahead",
+            "Pick-ups per 100 people",
+            "Meetings per 100 people",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect(),
+    );
+    for r in &res.rows {
+        let per = r
+            .per_100_people
+            .as_ref()
+            .map(|p: &Per100| (p.pickups.to_string(), p.meetings.to_string()));
+        line(vec![
+            r.label.clone(),
+            r.dials.to_string(),
+            r.people_called.to_string(),
+            r.pickups.to_string(),
+            percent(r.pickup_rate),
+            r.talk_minutes.to_string(),
+            r.meetings.to_string(),
+            r.discovery_done.to_string(),
+            r.onboarded.to_string(),
+            r.not_going_ahead.to_string(),
+            per.as_ref().map(|p| p.0.clone()).unwrap_or_default(),
+            per.map(|p| p.1).unwrap_or_default(),
+        ]);
+    }
+    out
+}
+
+#[utoipa::path(
+    get, path = "/api/sales/numbers.csv", tag = "sales",
+    security(("session" = [])),
+    params(NumbersQuery),
+    responses(
+        (status = 200, content_type = "text/csv", description = "One line per row"),
+        (status = 403, description = "preview_read_only"),
+        (status = 404),
+        (status = 422)
+    )
+)]
+async fn numbers_csv(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Query(q): Query<NumbersQuery>,
+) -> Result<Response, ApiError> {
+    user.require(Cap::SalesNumbers)?;
+    let p = user.0;
+    if p.preview_of.is_some() {
+        return Err(ApiError::PreviewReadOnly);
+    }
+    if q.from.is_none() || q.to.is_none() {
+        // A download names its days; there is no default window for a file.
+        return Err(ApiError::Unprocessable("range_needed"));
+    }
+    let now = state.clock.now();
+    let r = resolve(&p, &q, now)?;
+    let res = make_numbers(&state, &p, &r).await?;
+    with_user(&state.db, p.user_id, async |c| {
+        record(
+            c,
+            AuditEntry {
+                actor: Some(p.user_id),
+                preview_of: None,
+                action: "sales.exported",
+                target_type: "sales_numbers",
+                target_id: None,
+                data: json!({
+                    "from": r.from,
+                    "to": r.to,
+                    "by": r.by.as_str(),
+                    "rows": res.rows.len(),
+                    "rep": r.rep,
+                }),
+                at: now,
+            },
+        )
+        .await?;
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    let name = format!("sales-numbers-{}.csv", now.format("%Y%m%d"));
+    let mut resp = (StatusCode::OK, csv_body(&res)).into_response();
+    let h = resp.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/csv; charset=utf-8"),
+    );
+    h.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("attachment; filename=\"{name}\""))
+            .map_err(|_| ApiError::Internal("disposition"))?,
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(resp)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Onboarding
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ClientRef {
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SalesContactView {
+    pub id: Uuid,
+    pub name: String,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    /// Status code, for example `DC`.
+    pub status: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SalesOnboardCheck {
+    pub company_name: String,
+    pub already_onboarded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<Uuid>,
+    /// Portal clients with the same name, any letter case.
+    pub existing_clients: Vec<ClientRef>,
+    pub people: Vec<SalesContactView>,
+}
+
+#[utoipa::path(
+    get, path = "/api/sales/onboard/{company_id}/check", tag = "sales",
+    security(("session" = [])),
+    params(("company_id" = Uuid, Path)),
+    responses((status = 200, body = SalesOnboardCheck), (status = 404))
+)]
+async fn onboard_check(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path(company_id): Path<Uuid>,
+) -> Result<Json<SalesOnboardCheck>, ApiError> {
+    let info = with_user(&state.db, p.user_id, async |c| {
+        db_onboard::check(c, company_id).await
+    })
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    Ok(Json(SalesOnboardCheck {
+        company_name: info.company_name,
+        already_onboarded: info.already_onboarded,
+        project_id: info.project_id,
+        existing_clients: info
+            .existing_clients
+            .into_iter()
+            .map(|(id, name)| ClientRef { id, name })
+            .collect(),
+        people: info
+            .people
+            .into_iter()
+            .map(|c| SalesContactView {
+                id: c.id,
+                name: c.name,
+                email: c.email,
+                phone: c.phone,
+                status: c.status,
+            })
+            .collect(),
+    }))
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SalesOnboarded {
+    pub client_company_id: Uuid,
+    pub project_id: Uuid,
+    pub project_code: String,
+}
+
+#[utoipa::path(
+    post, path = "/api/sales/onboard", tag = "sales",
+    security(("session" = [])),
+    request_body = OnboardRequest,
+    responses(
+        (status = 201, body = SalesOnboarded),
+        (status = 403, description = "preview_read_only"),
+        (status = 404),
+        (status = 409, description = "already_onboarded (with project_id) or client_exists (with client_company_id)"),
+        (status = 422)
+    )
+)]
+async fn onboard(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    body: Result<Json<OnboardRequest>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    if p.preview_of.is_some() {
+        return Err(ApiError::PreviewReadOnly);
+    }
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let req = check_request(&body).map_err(|e| ApiError::Unprocessable(e.code()))?;
+    let now = state.clock.now();
+    let outcome = with_user(&state.db, p.user_id, async |c| {
+        db_onboard::onboard(c, p.studio_id, p.user_id, p.preview_of, &req, now).await
+    })
+    .await?;
+    use db_onboard::Outcome as O;
+    Ok(match outcome {
+        O::Done(d) => (
+            StatusCode::CREATED,
+            Json(SalesOnboarded {
+                client_company_id: d.client_company_id,
+                project_id: d.project_id,
+                project_code: d.project_code,
+            }),
+        )
+            .into_response(),
+        O::AlreadyOnboarded { project_id } => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "already_onboarded",
+                "code": "already_onboarded",
+                "project_id": project_id,
+            })),
+        )
+            .into_response(),
+        O::ClientExists { id } => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "client_exists",
+                "code": "client_exists",
+                "client_company_id": id,
+            })),
+        )
+            .into_response(),
+        O::NotFound => return Err(ApiError::NotFound),
+        O::UnknownClient => return Err(ApiError::Unprocessable("unknown_company")),
+        O::ContactNotAtCompany => return Err(ApiError::Unprocessable("contact_not_at_company")),
+    })
 }
 
 /// This module's slice of the OpenAPI contract.
 #[derive(utoipa::OpenApi)]
-#[openapi()]
+#[openapi(
+    paths(
+        get_settings,
+        put_settings,
+        board,
+        numbers,
+        numbers_csv,
+        onboard_check,
+        onboard
+    ),
+    components(schemas(
+        LeadSettings,
+        BoardRules,
+        BoardRep,
+        BoardResponse,
+        RepFlag,
+        Alert,
+        NumbersResponse,
+        NumbersRow,
+        Per100,
+        By,
+        ReasonCount,
+        ClientRef,
+        SalesContactView,
+        SalesOnboardCheck,
+        OnboardRequest,
+        SalesOnboarded
+    ))
+)]
 pub struct Doc;

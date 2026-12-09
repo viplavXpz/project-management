@@ -1,2 +1,527 @@
-//! Sales CRM API tests, owned by lane H. Laid empty by the foundation (declared in
-//! `sales/mod.rs` so no lane edits that file).
+//! Lane H: the numbers and their CSV (design §9.5).
+
+use axum::http::{Method, StatusCode};
+use chrono::{DateTime, TimeZone, Utc};
+use db::sales::testing as fx;
+use domain::ids::UserId;
+use domain::sales::ids::SalesPersonId;
+use domain::sales::status::SetStatus;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+use crate::common::*;
+
+fn at(day: u32, h: u32, m: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, day, h, m, 0).unwrap()
+}
+
+fn nov(day: u32, h: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 11, day, h, 0, 0).unwrap()
+}
+
+async fn status(
+    h: &Harness,
+    rep: UserId,
+    person: SalesPersonId,
+    code: &str,
+    reason: Option<&str>,
+    now: DateTime<Utc>,
+) {
+    db::tx::with_user(&h.db.app, rep, async |c| {
+        db::sales::people::set_status(
+            c,
+            rep,
+            person,
+            &SetStatus {
+                code: code.into(),
+                follow_up_on: None,
+                follow_up_time: None,
+                meeting_at: (code == "MS").then(|| now + chrono::Duration::days(3)),
+                meeting_remarks: None,
+                lost_reason: reason.map(String::from),
+            },
+            now,
+        )
+        .await
+    })
+    .await
+    .unwrap();
+}
+
+async fn get(h: &Harness, user: UserId, uri: &str) -> (StatusCode, Value) {
+    let s = h.session_for(user).await;
+    let res = h.call(Method::GET, uri, Some(&s), None).await;
+    (res.status(), body_json(res).await)
+}
+
+fn row<'a>(b: &'a Value, label: &str) -> &'a Value {
+    b["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["label"] == label)
+        .unwrap_or_else(|| panic!("no row {label}: {b}"))
+}
+
+const RANGE: &str = "from=2026-11-01&to=2026-12-31";
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn by_rep_adds_up_to_the_totals(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let ca = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let cb = fx::company(&mut c, w.studio, Some(w.rep_b), "Beta")
+        .await
+        .unwrap();
+    let pa = fx::person(&mut c, ca, "Anu", "UNKNOWN", Some("+919800000001"))
+        .await
+        .unwrap();
+    let pb = fx::person(&mut c, cb, "Bela", "UNKNOWN", Some("+919800000002"))
+        .await
+        .unwrap();
+    fx::call(&mut c, pa, w.rep_a, "answered", at(1, 5, 0))
+        .await
+        .unwrap();
+    fx::call(&mut c, pa, w.rep_a, "answered", at(1, 6, 0))
+        .await
+        .unwrap();
+    fx::call(&mut c, pa, w.rep_a, "no_answer", at(1, 7, 0))
+        .await
+        .unwrap();
+    fx::call(&mut c, pb, w.rep_b, "answered", at(1, 5, 0))
+        .await
+        .unwrap();
+    fx::call(&mut c, pb, w.rep_b, "busy", at(1, 6, 0))
+        .await
+        .unwrap();
+    // An incoming call is not a dial.
+    sqlx::query(
+        "update app.sales_calls set direction = 'in' where person_id = $1 and result = 'busy'",
+    )
+    .bind(pb.as_uuid())
+    .execute(&mut *c)
+    .await
+    .unwrap();
+    drop(c);
+    status(&h, w.rep_a, pa, "MS", None, at(1, 8, 0)).await;
+    status(&h, w.rep_b, pb, "DC", None, at(1, 8, 0)).await;
+    let (st, b) = get(&h, w.lead, &format!("/api/sales/numbers?by=rep&{RANGE}")).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let a = row(&b, "Ravi Rep");
+    assert_eq!(
+        (a["dials"].as_i64(), a["pickups"].as_i64()),
+        (Some(3), Some(2))
+    );
+    assert_eq!(a["people_called"], 1);
+    assert_eq!(a["meetings"], 1);
+    assert_eq!(a["talk_minutes"], 2); // two answered calls of 50 s each, rounded to minutes
+    let r = row(&b, "Rina Rep");
+    assert_eq!(
+        (r["dials"].as_i64(), r["pickups"].as_i64()),
+        (Some(1), Some(1))
+    );
+    assert_eq!(r["discovery_done"], 1);
+    let t = &b["totals"];
+    assert_eq!(t["dials"], 4);
+    assert_eq!(t["pickups"], 3);
+    assert_eq!(t["meetings"], 1);
+    assert_eq!(t["discovery_done"], 1);
+    assert_eq!(b["by"], "rep");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn by_list_gives_per_100_people(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let mut hot = Vec::new();
+    for i in 0..4 {
+        let p = fx::person(
+            &mut c,
+            co,
+            &format!("Hot {i}"),
+            "UNKNOWN",
+            Some(&format!("+91980000000{i}")),
+        )
+        .await
+        .unwrap();
+        sqlx::query("update app.sales_people set list_id = $2 where id = $1")
+            .bind(p.as_uuid())
+            .bind(w.list_hot.as_uuid())
+            .execute(&mut *c)
+            .await
+            .unwrap();
+        hot.push(p);
+    }
+    for p in &hot[..2] {
+        fx::call(&mut c, *p, w.rep_a, "answered", at(1, 5, 0))
+            .await
+            .unwrap();
+    }
+    fx::call(&mut c, hot[2], w.rep_a, "no_answer", at(1, 5, 5))
+        .await
+        .unwrap();
+    drop(c);
+    status(&h, w.rep_a, hot[0], "MS", None, at(1, 8, 0)).await;
+    let (_, b) = get(&h, w.lead, &format!("/api/sales/numbers?by=list&{RANGE}")).await;
+    let r = row(&b, "Hot list");
+    assert_eq!(r["pickups"], 2);
+    assert_eq!(
+        r["per_100_people"],
+        json!({ "pickups": 50.0, "meetings": 25.0 })
+    );
+    // Other cuts carry no per-100 figure.
+    let (_, w2) = get(&h, w.lead, &format!("/api/sales/numbers?by=rep&{RANGE}")).await;
+    assert!(w2["rows"][0].get("per_100_people").is_none());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn by_week_groups_on_monday_weeks(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, co, "Anu", "UNKNOWN", Some("+919800000001"))
+        .await
+        .unwrap();
+    // Sunday 29 Nov (week of 23 Nov); Monday 30 Nov and Tuesday 1 Dec (one week across two months).
+    fx::call(&mut c, p, w.rep_a, "no_answer", nov(29, 6))
+        .await
+        .unwrap();
+    fx::call(&mut c, p, w.rep_a, "no_answer", nov(30, 6))
+        .await
+        .unwrap();
+    fx::call(&mut c, p, w.rep_a, "no_answer", at(1, 6, 0))
+        .await
+        .unwrap();
+    drop(c);
+    let (_, b) = get(&h, w.lead, &format!("/api/sales/numbers?by=week&{RANGE}")).await;
+    let keys: Vec<_> = b["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["key"].clone(), r["label"].clone(), r["dials"].clone()))
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            (json!("2026-11-23"), json!("2026-W48"), json!(1)),
+            (json!("2026-11-30"), json!("2026-W49"), json!(2)),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_calls_day_is_the_reps_own(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, co, "Anu", "UNKNOWN", Some("+919800000001"))
+        .await
+        .unwrap();
+    // 20:00 UTC on 1 Dec is 01:30 on 2 Dec in Kolkata.
+    fx::call(&mut c, p, w.rep_a, "no_answer", at(1, 20, 0))
+        .await
+        .unwrap();
+    drop(c);
+    let (_, one) = get(
+        &h,
+        w.lead,
+        "/api/sales/numbers?by=week&from=2026-12-01&to=2026-12-01",
+    )
+    .await;
+    assert_eq!(one["totals"]["dials"], 0);
+    let (_, two) = get(
+        &h,
+        w.lead,
+        "/api/sales/numbers?by=week&from=2026-12-02&to=2026-12-02",
+    )
+    .await;
+    assert_eq!(two["totals"]["dials"], 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_rep_sees_only_their_own_numbers(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let ca = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let cb = fx::company(&mut c, w.studio, Some(w.rep_b), "Beta")
+        .await
+        .unwrap();
+    let pa = fx::person(&mut c, ca, "Anu", "UNKNOWN", Some("+919800000001"))
+        .await
+        .unwrap();
+    let pb = fx::person(&mut c, cb, "Bela", "UNKNOWN", Some("+919800000002"))
+        .await
+        .unwrap();
+    fx::call(&mut c, pa, w.rep_a, "answered", at(1, 5, 0))
+        .await
+        .unwrap();
+    for m in 0..5 {
+        fx::call(&mut c, pb, w.rep_b, "answered", at(1, 6, m))
+            .await
+            .unwrap();
+    }
+    drop(c);
+    // Asking for the team, by rep, or for the other rep changes nothing.
+    for q in [
+        format!("by=rep&{RANGE}"),
+        format!("by=list&rep_id={}&{RANGE}", w.rep_b),
+        RANGE.to_string(),
+    ] {
+        let (st, b) = get(&h, w.rep_a, &format!("/api/sales/numbers?{q}")).await;
+        assert_eq!(st, StatusCode::OK, "{q}: {b}");
+        assert_eq!(b["by"], "week", "{q}");
+        assert_eq!(b["totals"]["dials"], 1, "{q}");
+        assert_eq!(b["rows"].as_array().unwrap().len(), 1, "{q}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn reasons_are_counted_from_lost_reason(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let mut ps = Vec::new();
+    for i in 0..4 {
+        ps.push(
+            fx::person(
+                &mut c,
+                co,
+                &format!("P{i}"),
+                "UNKNOWN",
+                Some(&format!("+91980000000{i}")),
+            )
+            .await
+            .unwrap(),
+        );
+    }
+    drop(c);
+    status(&h, w.rep_a, ps[0], "NNF", Some("Budget"), at(1, 5, 0)).await;
+    status(&h, w.rep_a, ps[1], "NNF", Some("Budget"), at(1, 5, 1)).await;
+    status(&h, w.rep_a, ps[2], "NNF", Some("Timing"), at(1, 5, 2)).await;
+    // A closed status with no reason is not a "not going ahead".
+    status(&h, w.rep_a, ps[3], "NI", None, at(1, 5, 3)).await;
+    let (_, b) = get(&h, w.lead, &format!("/api/sales/numbers?by=rep&{RANGE}")).await;
+    assert_eq!(
+        b["reasons"],
+        json!([{ "reason": "Budget", "count": 2 }, { "reason": "Timing", "count": 1 }])
+    );
+    assert_eq!(b["totals"]["not_going_ahead"], 3);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn csv_has_a_header_and_one_line_per_row_and_is_audited(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let ca = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let cb = fx::company(&mut c, w.studio, Some(w.rep_b), "Beta")
+        .await
+        .unwrap();
+    let pa = fx::person(&mut c, ca, "Anu", "UNKNOWN", Some("+919800000001"))
+        .await
+        .unwrap();
+    let pb = fx::person(&mut c, cb, "Bela", "UNKNOWN", Some("+919800000002"))
+        .await
+        .unwrap();
+    fx::call(&mut c, pa, w.rep_a, "answered", at(1, 5, 0))
+        .await
+        .unwrap();
+    fx::call(&mut c, pb, w.rep_b, "no_answer", at(1, 5, 0))
+        .await
+        .unwrap();
+    drop(c);
+    let lead = h.session_for(w.lead).await;
+    let res = h
+        .call(
+            Method::GET,
+            &format!("/api/sales/numbers.csv?by=rep&{RANGE}"),
+            Some(&lead),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(
+        res.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/csv")
+    );
+    assert!(
+        res.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment")
+    );
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    let text = text.trim_start_matches('\u{feff}');
+    let lines: Vec<&str> = text.trim_end().split("\r\n").collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(
+        lines[0].starts_with("\"Rep\",\"Dials\",\"People called\""),
+        "{text}"
+    );
+    assert!(
+        lines[1].starts_with("\"Ravi Rep\",\"1\",\"1\",\"1\",\"100.0\""),
+        "{text}"
+    );
+    assert!(
+        lines[2].starts_with("\"Rina Rep\",\"1\",\"1\",\"0\",\"0.0\""),
+        "{text}"
+    );
+    let audited: i64 = sqlx::query_scalar(
+        "select count(*) from app.audit_events where action = 'sales.exported' and actor_user_id = $1",
+    )
+    .bind(w.lead.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(audited, 1);
+    // A rep cannot download the team's numbers.
+    let rep = h.session_for(w.rep_a).await;
+    let res = h
+        .call(Method::GET, "/api/sales/numbers.csv", Some(&rep), None)
+        .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_range_over_400_days_is_refused(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    drop(c);
+    let (st, b) = get(
+        &h,
+        w.lead,
+        "/api/sales/numbers?from=2025-01-01&to=2026-12-01",
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(b["error"], "range_too_long");
+    let (st, b) = get(
+        &h,
+        w.lead,
+        "/api/sales/numbers?from=2026-12-02&to=2026-12-01",
+    )
+    .await;
+    assert_eq!(
+        (st, &b["error"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!("invalid_range"))
+    );
+    let (st, _) = get(&h, w.lead, "/api/sales/numbers?by=month").await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn no_sequential_scan_on_sales_calls_for_a_month_range(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    sqlx::query("set enable_seqscan = off")
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    let src: String = sqlx::query_scalar(
+        "select prosrc from pg_proc where proname = 'sales_numbers_core' and pronamespace = 'app'::regnamespace",
+    )
+    .fetch_one(&mut *c)
+    .await
+    .unwrap();
+    sqlx::query(&format!("prepare q(uuid, date, date, text, uuid) as {src}"))
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    for (by, rep) in [("week", None), ("rep", Some(w.rep_a.as_uuid()))] {
+        let plan: Vec<String> = sqlx::query_scalar(&format!(
+            "explain execute q('{}', '2026-11-01', '2026-11-30', '{by}', {})",
+            w.studio.as_uuid(),
+            rep.map_or("null".to_string(), |r| format!("'{r}'"))
+        ))
+        .fetch_all(&mut *c)
+        .await
+        .unwrap();
+        let plan = plan.join("\n");
+        for table in ["sales_calls", "sales_timeline"] {
+            assert!(
+                !plan.contains(&format!("Seq Scan on {table}")),
+                "{by}: sequential scan on {table}:\n{plan}"
+            );
+            assert!(plan.contains(table), "{by}: {table} not read:\n{plan}");
+        }
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_year_of_calls_answers_fast(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, co, "Anu", "UNKNOWN", Some("+919800000001"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into app.sales_calls (studio_id, person_id, rep_id, direction, source, number_e164, \
+           result, started_at, answered_at, ended_at, duration_s, talk_s) \
+         select $1, $2, case when g % 2 = 0 then $3 else $4 end, 'out', 'browser', '+919800000001', \
+           case when g % 7 = 0 then 'answered' else 'no_answer' end, \
+           timestamptz '2026-01-01 00:00:00+00' + g * interval '210 seconds', null, null, 30, \
+           case when g % 7 = 0 then 20 end \
+         from generate_series(1, 150000) g",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(p.as_uuid())
+    .bind(w.rep_a.as_uuid())
+    .bind(w.rep_b.as_uuid())
+    .execute(&mut *c)
+    .await
+    .unwrap();
+    sqlx::query("analyze app.sales_calls")
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    drop(c);
+    let s = h.session_for(w.lead).await;
+    for by in ["week", "rep"] {
+        let started = std::time::Instant::now();
+        let res = h
+            .call(
+                Method::GET,
+                &format!("/api/sales/numbers?by={by}&from=2026-01-01&to=2026-12-01"),
+                Some(&s),
+                None,
+            )
+            .await;
+        let took = started.elapsed();
+        assert_eq!(res.status(), StatusCode::OK);
+        let b = body_json(res).await;
+        assert!(b["totals"]["dials"].as_i64().unwrap() > 100_000, "{b}");
+        assert!(took.as_millis() < 3000, "by {by} took {took:?}");
+    }
+}

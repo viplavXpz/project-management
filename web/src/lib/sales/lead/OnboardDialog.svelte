@@ -1,0 +1,127 @@
+<script lang="ts">
+	/**
+	 * Mark onboarded (design §11): the project name and the client contacts. Making the client and
+	 * the draft project happens on the server; nobody is invited.
+	 */
+	import { postJson } from '$lib/api/client';
+	import Dialog from '$lib/ui/Dialog.svelte';
+	import Field from '$lib/ui/Field.svelte';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { canSave, existingClient, existingText, ONBOARD_MESSAGES, preselected, requestBody, type OnboardCheck } from './onboard';
+
+	let {
+		open = $bindable(false),
+		companyId,
+		check,
+		ondone
+	}: {
+		open?: boolean;
+		companyId: string;
+		check: OnboardCheck;
+		/** The project was made; `projectId` for the "Open project" link. */
+		ondone?: (projectId: string) => void;
+	} = $props();
+
+	const existing = $derived(existingClient(check));
+	let projectName = $state('');
+	let contacts = $state<string[]>([]);
+	let useExisting = $state(true);
+	let message = $state('');
+	const mutator = createMutator();
+
+	// Each time it opens: nothing typed yet, DC and MS people ticked, the existing client chosen.
+	$effect(() => {
+		if (!open) return;
+		projectName = '';
+		contacts = preselected(check.people);
+		useExisting = true;
+		message = '';
+	});
+
+	const form = $derived({ projectName, contacts, useExisting });
+	const ready = $derived(canSave(form));
+
+	function toggle(id: string) {
+		contacts = contacts.includes(id) ? contacts.filter((c) => c !== id) : [...contacts, id];
+	}
+
+	async function save(event: SubmitEvent) {
+		event.preventDefault();
+		message = '';
+		if (!ready) return;
+		const result = await mutator.run<{ project_id: string }>(
+			() => postJson(fetch, '/api/sales/onboard', requestBody(companyId, form, check)),
+			{
+				messages: ONBOARD_MESSAGES,
+				done: `${check.company_name} onboarded`,
+				onOk: (data) => {
+					open = false;
+					if (data?.project_id) ondone?.(data.project_id);
+				}
+			}
+		);
+		message = messageOf(result);
+	}
+</script>
+
+<Dialog bind:open title="Mark {check.company_name} onboarded" size="md" dismissible={!mutator.busy}>
+	<form onsubmit={save} novalidate>
+		<p class="lead">This makes {check.company_name} a client with a draft project. Nobody is invited yet.</p>
+		<Field label="Project name">
+			{#snippet children(a)}
+				<input class="input" bind:value={projectName} maxlength="120" autocomplete="off" {...a.input} />
+			{/snippet}
+		</Field>
+		<fieldset class="contacts">
+			<legend class="label">Client contacts</legend>
+			{#each check.people as p (p.id)}
+				<label class="contact">
+					<input type="checkbox" checked={contacts.includes(p.id)} onchange={() => toggle(p.id)} />
+					<span>{p.name}</span>
+					<span class="muted">{[p.email, p.phone].filter(Boolean).join(', ')}</span>
+				</label>
+			{/each}
+		</fieldset>
+		{#if existing}
+			<label class="contact existing">
+				<input type="checkbox" bind:checked={useExisting} />
+				<span>{existingText(existing)}</span>
+			</label>
+		{/if}
+		<FormMessage {message} />
+		<div class="ui-dialog__actions">
+			<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
+			<button type="submit" class="btn" aria-disabled={!ready || mutator.busy ? 'true' : undefined}>
+				{mutator.busy ? 'Saving' : 'Mark onboarded'}
+			</button>
+		</div>
+	</form>
+</Dialog>
+
+<style>
+	.lead {
+		margin: 0 0 var(--space-4);
+		color: var(--text);
+	}
+	.contacts {
+		border: 0;
+		padding: 0;
+		margin: var(--space-4) 0;
+		display: grid;
+		gap: var(--space-2);
+	}
+	.contact {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: var(--space-2) var(--space-3);
+		color: var(--text-strong);
+	}
+	.existing {
+		margin-bottom: var(--space-4);
+	}
+	.muted {
+		color: var(--text-2);
+	}
+</style>

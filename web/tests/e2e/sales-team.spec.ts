@@ -1,0 +1,136 @@
+/**
+ * Sales CRM lane H: the sales lead's views. The team board shows the reps and what needs
+ * attention; the Numbers page cuts the same calls other ways; onboarding a company makes the
+ * portal client and project and tells the studio. Written in Wave 1, run in Wave 2.
+ */
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
+import { API, WEB } from './stack';
+
+test.use({ baseURL: WEB });
+
+interface Seed {
+	admin_email: string;
+	artist_email: string;
+}
+let seed: Seed;
+let f: SalesFixture;
+
+test.beforeEach(async ({ request }) => {
+	const res = await request.post(`${API}/api/test/seed`);
+	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
+	seed = await res.json();
+	f = await salesFixture(request);
+});
+
+async function hydrated(page: Page) {
+	await page.locator('html[data-hydrated]').waitFor();
+}
+
+/** Make `n` of the rep's people late for a follow-up, as the rep would (through Lane A's status call). */
+async function lateFollowUps(page: Page, personIds: string[]) {
+	for (const id of personIds) {
+		const res = await page.request.post(`/api/sales/people/${id}/status`, {
+			data: { code: 'CB', follow_up_on: '2026-01-05' }
+		});
+		expect(res.ok(), await res.text()).toBeTruthy();
+	}
+}
+
+test('the board shows the reps in a row each', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/team');
+	await hydrated(page);
+	await expect(page.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
+	const rows = page.getByTestId('board-row');
+	await expect(rows).toHaveCount(2);
+	await expect(rows.first()).toContainText('Ravi Rep');
+	await expect(rows.nth(1)).toContainText('Rina Rep');
+	await expect(rows.first().getByTestId('board-check')).toHaveText(/On track/);
+});
+
+test('a rep with too many late follow-ups is flagged @integration', async ({ page, browser }) => {
+	const mine = f.people.filter((p) => p.owner_id === f.rep_a.id).slice(0, 6);
+	await signInAs(page, f.rep_a.email);
+	await lateFollowUps(page, mine.map((p) => p.id));
+	const lead = await (await browser.newContext({ baseURL: WEB })).newPage();
+	await signInAs(lead, f.lead.email);
+	await lead.goto('/sales/team');
+	await hydrated(lead);
+	const row = lead.getByTestId('board-row').filter({ hasText: 'Ravi Rep' });
+	await expect(row.getByTestId('board-check')).toHaveText(/Behind on follow-ups/);
+	await expect(lead.getByTestId('board-alerts')).toBeVisible();
+});
+
+test('clicking a rep opens their day, read-only @integration', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/team');
+	await hydrated(page);
+	await page.getByRole('link', { name: 'Ravi Rep' }).click();
+	await expect(page).toHaveURL(new RegExp(`/sales/today\?rep=${f.rep_a.id}$`));
+	await expect(page.getByText("You are viewing Ravi's day")).toBeVisible();
+});
+
+test('the numbers table changes with Cut by', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/numbers');
+	await hydrated(page);
+	await expect(page.getByRole('heading', { name: 'Numbers', level: 1 })).toBeVisible();
+	await page.getByRole('combobox', { name: 'Cut by' }).click();
+	await page.getByRole('option', { name: 'Rep' }).click();
+	await expect(page).toHaveURL(/by=rep/);
+	await expect(page.getByTestId('numbers-csv')).toHaveAttribute('href', /by=rep/);
+});
+
+test('a rep sees only their own numbers, without a cut', async ({ page }) => {
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/numbers');
+	await hydrated(page);
+	await expect(page.getByRole('combobox', { name: 'Cut by' })).toHaveCount(0);
+	await expect(page.getByTestId('numbers-csv')).toHaveCount(0);
+});
+
+test('a rep cannot open Team', async ({ page }) => {
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/team');
+	await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
+	await page.goto('/sales/today');
+	await hydrated(page);
+	await expect(page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Team' })).toHaveCount(0);
+});
+
+test('onboarding a company makes the project and an Admin sees the notice @integration', async ({ page, browser }) => {
+	const company = f.companies.find((c) => c.owner_id === f.rep_a.id)!;
+	const person = f.people.find((p) => p.company_id === company.id)!;
+	await signInAs(page, f.rep_a.email);
+	// The contact has had the discovery call.
+	const set = await page.request.post(`/api/sales/people/${person.id}/status`, { data: { code: 'DC' } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+	await page.goto(`/sales/companies/${company.id}`);
+	await hydrated(page);
+	await page.getByTestId('onboard-button').click();
+	const dialog = page.getByRole('dialog', { name: `Mark ${company.name} onboarded` });
+	await dialog.getByLabel('Project name').fill('Launch film');
+	await dialog.getByRole('button', { name: 'Mark onboarded' }).click();
+	await expect(page.getByTestId('onboarded')).toContainText('Onboarded');
+
+	const admin = await (await browser.newContext({ baseURL: WEB })).newPage();
+	await signInAs(admin, seed.admin_email);
+	await admin.goto('/notifications');
+	await hydrated(admin);
+	await expect(admin.getByText(`Sales onboarded ${company.name}. Set up the project.`)).toBeVisible();
+});
+
+for (const path of ['/sales/team', '/sales/numbers']) {
+	for (const width of [1280, 390]) {
+		test(`${path} has no accessibility violations at ${width}px`, async ({ page }) => {
+			await page.setViewportSize({ width, height: 900 });
+			await signInAs(page, f.lead.email);
+			await page.goto(path);
+			await hydrated(page);
+			const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+			expect(axe.violations.map((v) => v.id)).toEqual([]);
+		});
+	}
+}

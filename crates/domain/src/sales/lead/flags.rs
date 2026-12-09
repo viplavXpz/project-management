@@ -1,0 +1,253 @@
+//! What the team board flags (design §9.4). Pure rules; the thresholds are settings.
+
+use serde::Serialize;
+
+use super::settings::BoardRules;
+use crate::sales::settings::NumberHealth;
+
+/// One rep over the board's window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RepStats {
+    /// Outgoing calls in the pick-up window (the last working days, today included).
+    pub dials: u32,
+    /// Of those, answered.
+    pub answered: u32,
+    /// Follow-ups due before today, the person not closed.
+    pub late_follow_ups: u32,
+    pub away_today: bool,
+}
+
+/// The whole team over the same window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TeamStats {
+    pub dials: u32,
+    pub answered: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RepFlag {
+    PickupFarBelowTeam,
+    BehindOnFollowUps,
+}
+
+/// Answered over dials; 0 (not NaN) when nothing was dialled.
+pub fn rate(answered: u32, dials: u32) -> f64 {
+    if dials == 0 {
+        0.0
+    } else {
+        f64::from(answered) / f64::from(dials)
+    }
+}
+
+/// The flags of one rep, pick-up first. A rep who is away has none.
+pub fn rep_flags(rep: &RepStats, team: &TeamStats, rules: &BoardRules) -> Vec<RepFlag> {
+    let mut out = Vec::new();
+    if rep.away_today {
+        return out;
+    }
+    if rep.dials >= rules.pickup_min_dials
+        && rate(rep.answered, rep.dials)
+            < f64::from(rules.pickup_ratio) * rate(team.answered, team.dials)
+    {
+        out.push(RepFlag::PickupFarBelowTeam);
+    }
+    if rep.late_follow_ups > rules.late_follow_ups {
+        out.push(RepFlag::BehindOnFollowUps);
+    }
+    out
+}
+
+/// Something for the lead to act on, above the table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Alert {
+    /// Fresh leads cover fewer working days than the rules want.
+    FreshLeadsLow { days_left: u32, left: u32 },
+    /// Leads out of tries wait for review.
+    ParkedWaiting { count: u32 },
+    /// The WhatsApp number's rating fell to yellow or red.
+    NumberRatingDropped { rating: String },
+}
+
+/// The alerts: `pool` fresh leads left, `team_daily_target` people a day for the whole team,
+/// `parked` leads waiting, the number's health.
+pub fn alerts(
+    pool: u32,
+    team_daily_target: u32,
+    parked: u32,
+    health: &NumberHealth,
+    rules: &BoardRules,
+) -> Vec<Alert> {
+    let mut out = Vec::new();
+    if let Some(days_left) = pool.checked_div(team_daily_target)
+        && days_left < u32::from(rules.fresh_days)
+    {
+        out.push(Alert::FreshLeadsLow {
+            days_left,
+            left: pool,
+        });
+    }
+    if parked > 0 {
+        out.push(Alert::ParkedWaiting { count: parked });
+    }
+    if let Some(r) = health.rating.as_deref() {
+        let r = r.to_ascii_uppercase();
+        if r == "YELLOW" || r == "RED" {
+            out.push(Alert::NumberRatingDropped { rating: r });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rules() -> BoardRules {
+        BoardRules::default()
+    }
+
+    #[test]
+    fn pickup_flag_needs_the_minimum_dials() {
+        // 3 dials, 0 answered: far below the team, but far too few calls to say so.
+        let rep = RepStats {
+            dials: 3,
+            answered: 0,
+            ..Default::default()
+        };
+        let team = TeamStats {
+            dials: 600,
+            answered: 66,
+        };
+        assert_eq!(rep_flags(&rep, &team, &rules()), vec![]);
+        let rep = RepStats {
+            dials: 60,
+            answered: 0,
+            ..Default::default()
+        };
+        assert_eq!(
+            rep_flags(&rep, &team, &rules()),
+            vec![RepFlag::PickupFarBelowTeam]
+        );
+    }
+
+    #[test]
+    fn pickup_flag_when_under_half_the_team_over_three_days() {
+        let team = TeamStats {
+            dials: 1000,
+            answered: 110,
+        }; // 11%
+        let flagged = RepStats {
+            dials: 100,
+            answered: 5,
+            ..Default::default()
+        }; // 5% < 5.5%
+        let fine = RepStats {
+            dials: 100,
+            answered: 6,
+            ..Default::default()
+        }; // 6%
+        assert_eq!(
+            rep_flags(&flagged, &team, &rules()),
+            vec![RepFlag::PickupFarBelowTeam]
+        );
+        assert_eq!(rep_flags(&fine, &team, &rules()), vec![]);
+        // A team nobody picked up for has no rate to be below.
+        let dead = TeamStats {
+            dials: 1000,
+            answered: 0,
+        };
+        assert_eq!(rep_flags(&flagged, &dead, &rules()), vec![]);
+    }
+
+    #[test]
+    fn more_than_five_late_follow_ups_flags() {
+        let team = TeamStats::default();
+        let five = RepStats {
+            late_follow_ups: 5,
+            ..Default::default()
+        };
+        let six = RepStats {
+            late_follow_ups: 6,
+            ..Default::default()
+        };
+        assert_eq!(rep_flags(&five, &team, &rules()), vec![]);
+        assert_eq!(
+            rep_flags(&six, &team, &rules()),
+            vec![RepFlag::BehindOnFollowUps]
+        );
+    }
+
+    #[test]
+    fn both_flags_can_show() {
+        let team = TeamStats {
+            dials: 1000,
+            answered: 200,
+        };
+        let rep = RepStats {
+            dials: 100,
+            answered: 2,
+            late_follow_ups: 9,
+            away_today: false,
+        };
+        assert_eq!(
+            rep_flags(&rep, &team, &rules()),
+            vec![RepFlag::PickupFarBelowTeam, RepFlag::BehindOnFollowUps]
+        );
+        let away = RepStats {
+            away_today: true,
+            ..rep
+        };
+        assert_eq!(rep_flags(&away, &team, &rules()), vec![]);
+    }
+
+    #[test]
+    fn rate_of_nothing_is_zero() {
+        assert_eq!(rate(0, 0), 0.0);
+        assert!((rate(1, 4) - 0.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn fresh_leads_low_when_under_five_days_of_targets() {
+        let got = alerts(310, 80, 0, &NumberHealth::default(), &rules());
+        assert_eq!(
+            got,
+            vec![Alert::FreshLeadsLow {
+                days_left: 3,
+                left: 310
+            }]
+        );
+        // Exactly five days is enough.
+        assert!(alerts(400, 80, 0, &NumberHealth::default(), &rules()).is_empty());
+    }
+
+    #[test]
+    fn no_alert_when_the_pool_is_healthy() {
+        let health = NumberHealth {
+            rating: Some("GREEN".into()),
+            checked_at: None,
+        };
+        assert!(alerts(5000, 80, 0, &health, &rules()).is_empty());
+        // No targets at all: nothing to run out of.
+        assert!(alerts(0, 0, 0, &health, &rules()).is_empty());
+    }
+
+    #[test]
+    fn a_red_or_yellow_rating_alerts_and_green_does_not() {
+        let with = |r: &str| NumberHealth {
+            rating: Some(r.into()),
+            checked_at: None,
+        };
+        assert_eq!(
+            alerts(5000, 80, 0, &with("RED"), &rules()),
+            vec![Alert::NumberRatingDropped {
+                rating: "RED".into()
+            }]
+        );
+        assert_eq!(alerts(5000, 80, 0, &with("YELLOW"), &rules()).len(), 1);
+        assert!(alerts(5000, 80, 0, &with("GREEN"), &rules()).is_empty());
+        let parked = alerts(5000, 80, 46, &with("GREEN"), &rules());
+        assert_eq!(parked, vec![Alert::ParkedWaiting { count: 46 }]);
+    }
+}
