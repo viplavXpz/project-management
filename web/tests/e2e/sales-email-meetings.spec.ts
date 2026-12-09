@@ -136,7 +136,10 @@ test('send the brochure from the wrap-up card @integration', async ({ page, requ
 	// The rep sends it after a call.
 	await signInAs(page, f.rep_a.email);
 	await connect(page, f.rep_a.email, `/sales/people/${p.id}`);
-	await page.getByRole('button', { name: 'Call from my phone' }).first().click();
+	// No dialler in a test browser.
+	await page.route('tel:*', (r) => r.abort());
+	await page.getByTestId('phone-menu').first().click();
+	await page.getByRole('menuitem', { name: 'Call from my phone' }).click();
 	await page.getByRole('button', { name: 'Connected' }).click();
 	await page.getByTestId('send-brochure').click();
 	await expect(page.getByText(/Brochure sent to .*\(anita@brightleaf\.example\)/)).toBeVisible();
@@ -158,7 +161,11 @@ test('book a meeting and copy the text @integration', async ({ page, request, co
 	await done.getByTestId('meeting-copy').click();
 	await expect(page.getByText('Copied')).toBeVisible();
 	await done.getByRole('button', { name: 'Close' }).click();
-	await expect(page.getByTestId('meeting-line')).toContainText('Check your calendar if this was changed there.');
+	const line = page.getByTestId('meeting-line');
+	await expect(line).toContainText('Check your calendar if this was changed there.');
+	await expect(line.getByRole('link', { name: 'Meet link' })).toHaveAttribute('href', /^https:\/\/meet\.google\.com\//);
+	await expect(line.getByTestId('meeting-move')).toBeVisible();
+	await expect(line.getByTestId('meeting-cancel')).toBeVisible();
 });
 
 for (const [name, width] of [

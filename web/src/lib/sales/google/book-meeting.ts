@@ -2,6 +2,7 @@
  * Book meeting's rules: the default time, the date and time fields in a zone, the result view.
  * Kept free of Svelte so the unit tests run them.
  */
+import type { MeetingList } from './types';
 
 /** Working hours in the person's own time (design §7.1 default). */
 export const DAY_START = 9 * 60;
@@ -118,4 +119,28 @@ export function onceOnly<T>(fn: ((m: T) => void) | undefined): (m: T) => void {
 		done = true;
 		fn?.(m);
 	};
+}
+
+/** One line of the person page's meetings. `id` is null for a meeting set with the status only
+ *  (no calendar event: nothing to move or cancel here). */
+export type ShownMeeting = {
+	id: string | null;
+	at: string;
+	minutes: number | null;
+	meetUrl: string | null;
+	mine: boolean;
+	remarks: string | null;
+};
+
+/** The meetings the person page shows: the booked calendar meetings; else the meeting time set
+ *  with the status (MS), when there is one. */
+export function shownMeetings(
+	list: MeetingList | null,
+	fromStatus: { at: string; remarks?: string | null } | null
+): ShownMeeting[] {
+	const booked = (list?.meetings ?? [])
+		.filter((m) => m.state === 'booked')
+		.map((m) => ({ id: m.id, at: m.at, minutes: m.minutes, meetUrl: m.meet_url ?? null, mine: m.mine, remarks: null }));
+	if (booked.length > 0 || !fromStatus) return booked;
+	return [{ id: null, at: fromStatus.at, minutes: null, meetUrl: null, mine: false, remarks: fromStatus.remarks ?? null }];
 }
