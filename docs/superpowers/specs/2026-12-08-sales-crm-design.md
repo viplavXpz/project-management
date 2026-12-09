@@ -187,6 +187,7 @@ Every person has one timeline, newest first: notes, calls, status changes, Whats
 - For a call-back with a time, the rep gets an in-app reminder 5 minutes before, and a browser notification if a portal tab is open. Notifications carry no lead names ("Call-back in 5 minutes"). **[owner, old CRM rule on notifications]**
 
 ## 8. Talking to people
+- **Later today** **[owner, Dec 2026]**: on the wrap-up card of a connected call, one click sets a call-back for later today without an exact time: CB, a few hours from now (default 3, a setting). If that falls after the rep's working hours, it becomes the next working morning.
 
 ### 8.1 Calling (Exotel in the browser) **[owner, old CRM design of 30 Nov]**
 
@@ -255,6 +256,7 @@ Save sets NR (unless already further along), counts the attempt and sets the ret
 - **Only mail to or from a known sales person's address is copied into the CRM.** The rest of the rep's mailbox is never stored. **[my call]**
 - Replies are picked up by a background check of the rep's mailbox every few minutes, and land in Inbox.
 - **Send brochure** on the wrap-up card and person page sends the chosen brochure template with its attachment or link in one click, and records it on the timeline. Status becomes MB only if the rep picks it. **[default: one brochure template at launch; the sales lead adds more]**
+- **WhatsApp after the email** **[owner, Dec 2026]**: once Send brochure succeeds, one click sends the WhatsApp follow-up template (`cgi_call_followup`, or the one chosen in settings) to that person, under the usual opt-out, do-not-contact and 24-hour rules, recorded on the timeline.
 - An address that bounced, or a person who opted out of email, cannot be emailed.
 - If a rep has not connected Google, email and meeting buttons say so and link to the connect page.
 
@@ -280,10 +282,11 @@ Save sets NR (unless already further along), counts the attempt and sets the ret
 ## 9. For the sales lead
 
 ### 9.1 Retry rule **[owner: customisable] [default values]**
-- Settings: how many tries (default **4**), how far apart (default **2 working days**), and whether to alternate time of day (default **yes**: a morning try is followed by an afternoon one).
+- Settings: how many tries (default **5**, was 4 — owner, Dec 2026), how far apart (default **2 working days**), and whether to alternate time of day (default **yes**: a morning try is followed by an afternoon one).
 - After an unanswered call the person returns to Today on the retry date.
 - A connected call or any status change by the rep resets the count.
-- **When tries run out the lead is parked** **[default]**: it leaves the rep's Today and waits in a **Parked** list. Nothing is sent, and it is not moved to another rep. The sales lead reviews the list and can bring leads back (same rep or another, tries reset), or close them, in bulk.
+- **When tries run out the lead moves once to another rep** **[owner, Dec 2026: "5 tries, then reshuffle"]**: the first time a rep's tries run out with no answer, the lead goes by itself to another rep (never the same one; not away that day; within their country, segment and list limits; fewest open leads first), with tries reset. The timeline says so ("No answer 5 times; moved from Asha to Meera"). A person whose company has other open people stays with their rep (one rep per company, §5) and is parked instead.
+- **When the second rep's tries also run out, or no rep qualifies, the lead is parked** **[owner: "Park for her review"]**: it leaves the rep's Today and waits in a **Parked** list. Nothing is sent, and it is not marked Cold. The sales lead reviews the list and can bring leads back (same rep or another, tries reset), or close them, in bulk.
 
 ### 9.2 Sharing out fresh leads **[owner: automatic] [default rules]**
 - Per rep: daily target, working days, time zone, away dates, and optional limits on which countries, segments or import lists they take. **[default: no limits, equal shares]**
@@ -354,6 +357,7 @@ Targets and working hours; retry rule; sharing rules and list priority; statuses
   3. tells Admins and studio Leads: "Sales onboarded Brightleaf. Set up the project."
 - **The client is not invited automatically.** The studio invites them when the project is ready to show, using the portal's normal invitation. The contacts' details are pre-filled. **[my call]**
 - The company page in the sales area then shows a link to the project, visible to people who can open projects.
+- **Closer after a meeting** **[owner, Dec 2026]**: a sales setting names the person who closes deals after a meeting (empty = off). When a lead reaches **DC**, the lead and its company move to that person (one rep per company, §5), who gets the follow-up on their Today. The rep who booked the meeting stays shown on the lead ("Meeting booked by …") and keeps the meeting's credit in the numbers.
 
 ## 12. Switch-over **[owner: everyone on one day]**
 
