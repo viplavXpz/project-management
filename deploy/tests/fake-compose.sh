@@ -66,7 +66,16 @@ start)
 	;;
 config)
 	if [[ " $* " == *" --services "* ]]; then
-		printf '%s\n' postgres migrate api web worker-video worker-general render notifier watchdog caddy
+		if [[ -n "${FAKE_SLOW_SERVICES:-}" ]]; then
+			# Like real Compose on a busy server: the names arrive one by one, so a reader that stops at
+			# its match (grep -q) has closed the pipe while names are still being written.
+			for name in postgres notifier watchdog migrate api web worker-video worker-general render caddy; do
+				printf '%s\n' "$name" || exit 141
+				sleep 0.05
+			done
+		else
+			printf '%s\n' postgres migrate api web worker-video worker-general render notifier watchdog caddy
+		fi
 	fi
 	;;
 ps)

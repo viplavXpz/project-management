@@ -65,6 +65,7 @@ run_in() {
 		FAKE_LOG="$d/calls.log" XP_WAIT_MAX=2 XP_WAIT_STEP=1 \
 		FAKE_FAIL="${FAKE_FAIL:-}" FAKE_UNHEALTHY="${FAKE_UNHEALTHY:-}" \
 		FAKE_NO_POSTGRES="${FAKE_NO_POSTGRES:-}" FAKE_FAIL_CURL="${FAKE_FAIL_CURL:-}" FAKE_ANSWERS="${FAKE_ANSWERS:-}" \
+		FAKE_SLOW_SERVICES="${FAKE_SLOW_SERVICES:-}" \
 		RESTORE_ARCHIVE_WAIT_SECS=3 RESTORE_WAIT_STEP=1 RESTORE_WAIT_SECS=3 \
 		bash "$d/$script" "$@" 2>&1 <<<"${STDIN_TEXT:-}")"
 	status=$?
@@ -87,6 +88,22 @@ case_failed_migrate() {
 	if grep -q "action=release$" "$d/releases.log" 2>/dev/null; then fail release_stops_on_failed_migrate "a release was recorded"; return; fi
 	grep -q "Nothing running was touched" <<<"$out" || { fail release_stops_on_failed_migrate "no 'untouched' message: $out"; return; }
 	pass release_stops_on_failed_migrate
+}
+
+# --- release_rolls_notifier_when_compose_lists_slowly --------------------------------------------
+# 9 Dec 2026: on the server the release stopped the notifier and never started it again, and left
+# the watchdog on the old image. `has_service` piped `compose config --services` into `grep -q`,
+# which stops at its match; under `set -o pipefail` the writer's broken pipe made the check false.
+case_roll_with_slow_service_list() {
+	local d svc
+	d="$(new_dir)"
+	FAKE_SLOW_SERVICES=1 run_in "$d" release.sh abc123
+	if ((status != 0)); then fail release_rolls_notifier_when_compose_lists_slowly "release failed: $out"; return; fi
+	for svc in notifier watchdog; do
+		grep -F "up -d --no-deps $svc" <<<"$log" | grep -q "tag=abc123" ||
+			{ fail release_rolls_notifier_when_compose_lists_slowly "release did not start $svc with the new tag"; return; }
+	done
+	pass release_rolls_notifier_when_compose_lists_slowly
 }
 
 # --- release_and_rollback_roll_notifier_and_watchdog --------------------------------------------
@@ -801,6 +818,7 @@ case_persist_tag
 case_postgres_tag
 case_first_deploy
 case_restore_tag
+case_roll_with_slow_service_list
 case_restore_order
 case_restore_switch_wal
 case_restore_time
