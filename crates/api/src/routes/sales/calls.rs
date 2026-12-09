@@ -361,7 +361,12 @@ async fn start_call(
     }
 }
 
-/// The call when it is the caller's: their own call, or an incoming call ringing their phone.
+/// The call when it is the caller's (Ruling C2, narrowed by review finding S2):
+/// - their own call, while they still see its person under their own access (a person handed
+///   over to another rep is gone from every route, this one too);
+/// - an incoming call ringing their phone, only while it is not over (the ring card).
+///
+/// Anything else is 404.
 async fn mine(
     state: &AppState,
     me: UserId,
@@ -376,15 +381,28 @@ async fn mine(
         Ok(Some((call, st)))
     })
     .await?;
-    match found {
-        Some((call, st))
-            if call.rep_id == Some(me.as_uuid())
-                || (call.rep_id.is_none()
-                    && st.as_ref().and_then(|s| s.rung_user_id) == Some(me.as_uuid())) =>
-        {
-            Ok((call, st))
+    let Some((call, st)) = found else {
+        return Err(ApiError::NotFound);
+    };
+    if call.rep_id == Some(me.as_uuid()) {
+        if let Some(person) = call.person_id {
+            let seen = with_user(&state.db, me, async |c| {
+                people::person(c, SalesPersonId(person)).await
+            })
+            .await?;
+            if seen.is_none() {
+                return Err(ApiError::NotFound);
+            }
         }
-        _ => Err(ApiError::NotFound),
+        return Ok((call, st));
+    }
+    let ringing_me = call.rep_id.is_none()
+        && call.result.is_none()
+        && st.as_ref().and_then(|s| s.rung_user_id) == Some(me.as_uuid());
+    if ringing_me {
+        Ok((call, st))
+    } else {
+        Err(ApiError::NotFound)
     }
 }
 
