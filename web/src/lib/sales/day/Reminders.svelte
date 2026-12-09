@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Call-back reminders, mounted once in the sales layout (contract C6). Five minutes before a
+	 * Call-back reminders, mounted once in the signed-in layout (contract C6). Five minutes before a
 	 * timed call-back on the rep's own Today it shows "Call-back in 5 minutes", and a browser
 	 * notification with the same words when the rep has allowed them. No lead's name is shown in
 	 * either. The day is fetched when the area opens and again on a `sales_today` live hint; the

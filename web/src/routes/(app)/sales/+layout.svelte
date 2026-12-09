@@ -1,14 +1,11 @@
 <script lang="ts">
 	/**
-	 * The sales area (contract C6): its tabs, and the pieces that live across its pages — the
-	 * phone dock (lane C), call-back reminders (lane B) and the wrap-up card (lane A). Frozen
-	 * after Wave 0.
+	 * The sales area (contract C6): its tabs. The pieces that live across pages — the phone dock
+	 * (lane C), call-back reminders (lane B) and the wrap-up card (lane A) — are mounted in the
+	 * signed-in layout, so leaving the sales area mid-call keeps the call (review P7).
 	 */
 	import { page } from '$app/state';
 	import { salesLinks } from '$lib/sales/nav';
-	import PhoneDock from '$lib/sales/calls/PhoneDock.svelte';
-	import Reminders from '$lib/sales/day/Reminders.svelte';
-	import WrapUpHost from '$lib/sales/people/WrapUpHost.svelte';
 	import InboxBadge from '$lib/sales/whatsapp/InboxBadge.svelte';
 
 	let { data, children } = $props();
@@ -25,10 +22,6 @@
 <div class="body">
 	{@render children()}
 </div>
-
-<PhoneDock />
-<Reminders />
-<WrapUpHost />
 
 <style>
 	.tabs {

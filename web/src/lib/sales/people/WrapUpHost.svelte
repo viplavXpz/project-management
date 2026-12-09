@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * Mounted once in the sales layout (contract C6): draws the wrap-up card for the pending call,
-	 * or the pill when it has been shrunk. Owner: lane A. State lives in `wrapUp` (frozen).
+	 * Mounted once in the signed-in layout for people in sales (contract C6): draws the wrap-up
+	 * card for the pending call, or the pill when it has been shrunk. Owner: lane A. State lives in `wrapUp` (frozen).
 	 */
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
