@@ -1,5 +1,5 @@
 /** Plain-language sentences for the API's error codes (never show a raw code to a person). */
-const MESSAGES: Record<string, string> = {
+export const MESSAGES: Record<string, string> = {
 	last_admin: 'At least one Admin must remain.',
 	locked_cap_for_client_role: "Clients can't be given that permission.",
 	locked_cap_for_studio_role: 'That permission is only for clients.',
@@ -227,6 +227,7 @@ export const FILE_FAILURE_TEXT: Record<string, string> = {
 export const FILE_FAILED_FALLBACK = 'This file could not be prepared. Upload it again, or ask an Admin to check it.';
 
 const FALLBACK = "That change isn't allowed.";
+const GENERIC_5XX = 'Something went wrong on our side and nothing was changed. Please try again in a moment.';
 
 /** The sentence for a lost session; `FormMessage` adds a sign-in link that comes back here. */
 export const SESSION_ENDED = 'Your session has ended. Please sign in again.';
@@ -243,8 +244,16 @@ export async function errorText(
 	if (res.status === 404)
 		return overrides.not_found ?? "That doesn't exist, or you no longer have access to it.";
 	// A server-side failure is not a refusal: say so, so nobody reads it as a permission problem.
-	if (res.status >= 500)
-		return 'Something went wrong on our side and nothing was changed. Please try again in a moment.';
+	if (res.status >= 500) {
+		// A cut-off helper run says which lines were done: never the general sentence.
+		try {
+			const body = await res.clone().json();
+			if (body?.error === 'apply_interrupted' && typeof body.message === 'string' && body.message) return body.message;
+		} catch {
+			/* not JSON: the general sentence */
+		}
+		return GENERIC_5XX;
+	}
 	try {
 		const body = await res.json();
 		const code = rateLimitKey(body);
@@ -585,3 +594,24 @@ Object.assign(MESSAGES, {
 
 /** The sentence for `file_too_large`: finals may be 10 GB, every other file 2 GB. */
 export const FINAL_TOO_LARGE_TEXT = 'This file is over 10 GB. Final files can be at most 10 GB; split it or compress it.';
+
+// AI helper change cards (Task 3.3)
+Object.assign(MESSAGES, {
+	card_used: 'This change list was already used or replaced. Ask again to make a new one.',
+	assistant_off: 'The helper is switched off. An admin can turn it on in Admin, System.',
+	card_expired: 'This change list expired after 30 minutes. Ask again to make a new one.',
+	apply_interrupted: 'The changes were cut off part of the way. Check the pages before trying again.',
+	invalid_choice: 'That choice is no longer on offer.',
+	invalid_reason: 'Write the reason the client will read (up to 500 characters).'
+});
+
+/**
+ * The sentence for one line a helper card could not apply: the portal's own words for its code and
+ * status, the server's `message` for a code the portal has no sentence for.
+ */
+export function failedLineText(f: { status: number; code: string; limit?: string | null; message?: string }): string {
+	if (f.status === 401) return SESSION_ENDED;
+	if (f.status === 404) return "That doesn't exist, or you no longer have access to it.";
+	if (f.status >= 500) return GENERIC_5XX;
+	return MESSAGES[rateLimitKey({ error: f.code, limit: f.limit })] ?? MESSAGES[f.code] ?? (f.message || FALLBACK);
+}

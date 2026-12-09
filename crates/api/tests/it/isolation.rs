@@ -68,6 +68,7 @@ async fn world(pool: PgPool) -> World {
         whatsapp: Arc::new(FakeWhatsApp::new()),
         google: Arc::new(auth::google::UnconfiguredVerifier),
         storage: Arc::new(storage::MemoryStore::new()),
+        assistant: api::state::AssistantDeps::not_configured(),
     };
     World {
         app: build_app(state),

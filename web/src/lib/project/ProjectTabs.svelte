@@ -41,6 +41,7 @@
 			href={tab.href}
 			aria-current={tab.current ? 'page' : undefined}
 			data-state={tab.current ? 'active' : 'inactive'}
+			data-guide="tab-{tab.label.toLowerCase()}"
 			data-testid="project-tab-{tab.label.toLowerCase()}">{tab.label}</a
 		>
 	{/each}

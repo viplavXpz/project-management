@@ -66,6 +66,27 @@ const ARTIST_CAPS: &[Cap] = &[
     Cap::PeopleViewArtistNames,
     // Plan 5 D16: artists set the status of their own work from My work.
     Cap::WorkStatusOwn,
+    // AI helper (design 5.5). Not in the Freelancer role's list; the helper also refuses anyone
+    // marked as a freelancer whatever their role.
+    Cap::AssistantUse,
+];
+
+/// The built-in Freelancer role: Artist's list less the AI helper (controller ruling), because of
+/// the data the helper sends out.
+const FREELANCER_CAPS: &[Cap] = &[
+    Cap::ProjectView,
+    Cap::MilestoneViewInternalWork,
+    Cap::VersionViewInternal,
+    Cap::VersionViewShared,
+    Cap::VersionUpload,
+    Cap::CommentCreate,
+    Cap::CommentResolveOwn,
+    Cap::FilesViewInternal,
+    Cap::BriefUpload,
+    Cap::FinalDownload,
+    Cap::FinalUpload,
+    Cap::PeopleViewArtistNames,
+    Cap::WorkStatusOwn,
 ];
 
 /// The six built-in roles, in seeding order.
@@ -104,7 +125,7 @@ pub const BUILTIN_ROLES: [BuiltinRole; 6] = [
         name: "Freelancer",
         side: Side::Studio,
         scope: Some(ProjectScope::Assigned),
-        caps: BuiltinCaps::Exactly(ARTIST_CAPS),
+        caps: BuiltinCaps::Exactly(FREELANCER_CAPS),
     },
     BuiltinRole {
         key: "client_lead",
@@ -478,4 +499,20 @@ pub async fn freelancer_holds(conn: &mut PgConnection, id: RoleId) -> Result<boo
     .bind(id.as_uuid())
     .fetch_one(conn)
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn freelancer_is_artist_less_the_helper() {
+        let artist: Vec<Cap> = ARTIST_CAPS
+            .iter()
+            .copied()
+            .filter(|c| *c != Cap::AssistantUse)
+            .collect();
+        assert_eq!(FREELANCER_CAPS.to_vec(), artist);
+        assert!(!FREELANCER_CAPS.contains(&Cap::AssistantUse));
+    }
 }

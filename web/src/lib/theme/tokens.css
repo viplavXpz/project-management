@@ -78,6 +78,7 @@
 	--z-dialog: 1000;
 	--z-popover: 1100;
 	--z-tooltip: 1200;
+	--z-guide: 1250; /* a walk-through: over dialogs and menus, under toasts */
 	--z-toast: 1300;
 
 	color-scheme: dark;

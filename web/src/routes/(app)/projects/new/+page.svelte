@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import { postJson } from '$lib/api/client';
 	import { istToday, rowDay } from '$lib/format';
 	import { acceptFor } from '$lib/upload/plan';
@@ -24,7 +25,8 @@
 	const mutator = createMutator();
 	// Empty by default, always: the wrong client is the worst slip in a confidential product.
 	let client = $state('');
-	let name = $state('');
+	// The AI helper's Edit link may bring a name (`?name=`): only the name, the rest stays empty.
+	let name = $state(untrack(() => page.url.searchParams.get('name')?.slice(0, 120) ?? ''));
 	let delivery = $state('');
 	let person = $state('');
 	let contact = $state('');

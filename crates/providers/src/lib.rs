@@ -1,4 +1,6 @@
 pub mod email;
+// AI helper: the model behind a trait.
+pub mod gemini;
 pub mod whatsapp;
 
 pub use email::{CaptureEmail, EmailMessage, EmailSender, SesEmail};

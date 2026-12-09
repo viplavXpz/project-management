@@ -167,6 +167,7 @@
 					detail={detail(v)}
 					date={shortDay(v.shared_at ?? v.created_at)}
 					testid="version-row"
+					guide={v.visibility === 'shared' ? undefined : 'draft-row'}
 					menu={[
 						...(v.items.length > 0 ? [{ label: 'Open the review', href: `/projects/${projectId}/versions/${v.id}` }] : []),
 						{ label: 'Files and sharing', onselect: () => panel.open(v.id) }

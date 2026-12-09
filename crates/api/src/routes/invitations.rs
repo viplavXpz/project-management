@@ -82,13 +82,14 @@ struct StudioBody {
     access_ends_on: Option<NaiveDate>,
 }
 
+/// `POST /api/projects/{id}/invitations` (also the helper's `invite_client` line).
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
-struct ProjectBody {
-    display_name: String,
-    email: Option<String>,
-    phone: Option<String>,
-    role_id: RoleId,
+pub(crate) struct ProjectBody {
+    pub(crate) display_name: String,
+    pub(crate) email: Option<String>,
+    pub(crate) phone: Option<String>,
+    pub(crate) role_id: RoleId,
 }
 
 /// `{id, expires_at}`: the same for every audience.

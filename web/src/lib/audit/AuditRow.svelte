@@ -39,6 +39,9 @@
 		{#if row.preview_of}
 			<span class="tag" data-testid="audit-preview">previewing</span>
 		{/if}
+		{#if row.via_assistant}
+			<span class="tag" data-testid="audit-via-assistant">via the AI helper</span>
+		{/if}
 	</td>
 	<td class="what" data-label="What">
 		<button type="button" class="label" aria-expanded={open} aria-controls="audit-{row.id}" data-testid="audit-label" onclick={() => (open = !open)}>{label}</button>

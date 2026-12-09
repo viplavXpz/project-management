@@ -94,6 +94,8 @@ pub struct Harness {
     pub wa: providers::FakeWhatsApp,
     /// The in-memory object store in the app's state.
     pub storage: Arc<storage::MemoryStore>,
+    /// The AI helper's model: scripted per test (`push`, `push_err`), records every request.
+    pub gemini: Arc<providers::gemini::FakeGemini>,
     /// What the share runner runs on.
     pub state: api::AppState,
 }
@@ -120,6 +122,7 @@ pub async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harn
     let email = providers::CaptureEmail::new();
     let wa = providers::FakeWhatsApp::new();
     let storage = Arc::new(storage::MemoryStore::new());
+    let gemini = Arc::new(providers::gemini::FakeGemini::default());
     let state = AppState {
         db: db.app.clone(),
         live: api::live::Hub::new(db.app.clone()),
@@ -129,6 +132,7 @@ pub async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harn
         whatsapp: Arc::new(wa.clone()),
         google: google.clone(),
         storage: storage.clone(),
+        assistant: api::state::AssistantDeps::new(gemini.clone()),
     };
     Harness {
         app: build_app(state.clone()),
@@ -141,6 +145,7 @@ pub async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harn
         email,
         wa,
         storage,
+        gemini,
     }
 }
 

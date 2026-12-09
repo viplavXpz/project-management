@@ -6,7 +6,8 @@
 	 * confirmation, a form that needs a decision, a short wizard step. For a small panel that
 	 * hangs off a control and does not block the page, use `Popover`.
 	 *
-	 * Behaviour you get for free: focus is trapped inside while it is open, Tab loops, Escape
+	 * Behaviour you get for free: focus is trapped inside while it is open (not while a
+	 * walk-through is on screen, so its note can be reached; see lib/guides), Tab loops, Escape
 	 * closes it, the page behind cannot be scrolled or clicked, it is announced as a modal
 	 * `dialog` named by its title, and focus goes back to the control that was focused when it
 	 * opened (even if it was opened from code, not from a trigger).
@@ -25,6 +26,7 @@
 	 */
 	import { Dialog } from 'bits-ui';
 	import type { Snippet } from 'svelte';
+	import { guides } from '$lib/guides/run.svelte';
 
 	let {
 		open = $bindable(false),
@@ -92,6 +94,7 @@
 			class="ui-dialog {size} {className}"
 			escapeKeydownBehavior={dismissible ? 'close' : 'ignore'}
 			interactOutsideBehavior="ignore"
+			trapFocus={!guides.active}
 			onOpenAutoFocus={openAutoFocus}
 			onCloseAutoFocus={closeAutoFocus}
 		>

@@ -121,7 +121,7 @@ The model can call only these. Read actions run straight away. Change actions on
 - Every applied line is written to the audit log as normal, marked "via the helper". This needs one new column on the audit table, set for the request the card runs. **[builder: how the flag reaches the db layer, for example a transaction setting]**
 - **What is sent to Gemini:**
   - the person's first name, role and rights;
-  - the current page and project;
+  - the current page and project, sent as a labelled page-data block in the conversation, never inside the model's instructions;
   - the results of read actions the model asked for.
   Never sent: files, media, passwords, or anything from projects the person can't see.
 - **Client comments and client contact details may be sent** when a job needs them, such as assigning comments or inviting a client. **[owner, 8 Dec]** This is why the paid Gemini plan is required.

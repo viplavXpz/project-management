@@ -326,8 +326,8 @@ fn client_view(
 }
 
 #[derive(Debug, Deserialize)]
-struct ListQuery {
-    include_archived: Option<bool>,
+pub(crate) struct ListQuery {
+    pub(crate) include_archived: Option<bool>,
 }
 
 #[utoipa::path(
@@ -336,7 +336,7 @@ struct ListQuery {
     params(("include_archived" = Option<bool>, Query, description = "Studio users only: also list archived projects")),
     responses((status = 200, body = ProjectListDoc, description = "Studio users get the studio shape, client users the client shape"), (status = 401, description = "signed_out"))
 )]
-async fn list(
+pub(crate) async fn list(
     State(state): State<AppState>,
     Authed(p): Authed,
     Query(q): Query<ListQuery>,
@@ -400,7 +400,7 @@ async fn list(
     params(("id" = uuid::Uuid, Path, description = "Resource id")),
     responses((status = 200, body = ProjectDetailDoc), (status = 401, description = "signed_out"), (status = 404, description = "not_found: unknown OR inaccessible, identical"))
 )]
-async fn detail(
+pub(crate) async fn detail(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path(raw): Path<String>,

@@ -35,6 +35,8 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
 # Plan 7: server-sent events (S6).
 tokio-stream.workspace = true
+# AI helper: a confirmed card's lines are replayed through the app's own router (`oneshot`).
+tower = { workspace = true, features = ["util"] }
 tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

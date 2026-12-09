@@ -208,7 +208,7 @@ pub(super) fn clean_name(text: &str) -> Result<String, ApiError> {
     params(("id" = uuid::Uuid, Path, description = "Project id")),
     responses((status = 200, body = MilestoneListDoc), (status = 404))
 )]
-async fn list(
+pub(crate) async fn list(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path(raw): Path<String>,

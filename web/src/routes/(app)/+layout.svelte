@@ -25,6 +25,11 @@
 	import { adminMenuLabel } from '$lib/admin/health';
 	import { page } from '$app/state';
 	import Loading from '$lib/client/Loading.svelte';
+	// AI helper: the Ask button (lane 2) and the walk-through overlay (lane 1).
+	import AskButton from '$lib/assistant/AskButton.svelte';
+	import AskPanel from '$lib/assistant/Panel.svelte';
+	import { assistant } from '$lib/assistant/instance';
+	import GuideOverlay from '$lib/guides/Overlay.svelte';
 
 	let { data, children } = $props();
 
@@ -37,6 +42,14 @@
 		void refreshHealthDot();
 		const timer = setInterval(() => void refreshHealthDot(), 5 * 60_000);
 		return () => clearInterval(timer);
+	});
+
+	// The Ask button shows only when the API says the helper is available to this person: asked
+	// once per page load (and again when an admin changes the switch). What this tab said to the
+	// helper is forgotten when the layout goes (sign-out, or the session ended).
+	onMount(() => {
+		void assistant.refreshStatus();
+		return () => assistant.clear();
 	});
 
 	// A Lead sees My work in the menu only with work of their own: asked once, and again on a hint.
@@ -59,6 +72,8 @@
 	const account = $derived<MenuEntry[]>([
 		{ type: 'label', label: data.me.display_name },
 		{ label: 'Settings', href: '/settings/notifications' },
+		// Help and its walk-throughs are for the studio's people only.
+		...(data.me.side === 'studio' ? [{ label: 'Help', href: page.params.id ? `/help?project=${page.params.id}` : '/help' }] : []),
 		...(adminHref ? [{ label: adminMenuLabel(problems), href: access.health && problems > 0 ? '/admin/health' : adminHref }] : []),
 		{ type: 'separator' },
 		{ label: 'Sign out', onselect: () => void signOut() }
@@ -94,6 +109,7 @@
 		// The next person on this tab must not find what this one was typing (XSEC-11).
 		clearDrafts();
 		watchQc(null);
+		assistant.clear();
 		await invalidateAll();
 	}
 
@@ -120,6 +136,7 @@
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="app">
 	<TopBar {links} person={data.me.display_name} {account} focused={page.data.topBar} mark={problems > 0 ? adminMenuLabel(problems) : ''}>
+		{#snippet ask()}<AskButton />{/snippet}
 		{#snippet bell()}<NoticeBell readOnly={!!data.me.preview_of} />{/snippet}
 	</TopBar>
 	<LiveStatus />
@@ -131,6 +148,9 @@
 		{@render children()}
 	</main>
 </div>
+
+<AskPanel />
+<GuideOverlay />
 
 <style>
 	.content {

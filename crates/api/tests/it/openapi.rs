@@ -116,6 +116,14 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         ("/api/home/studio", &["get"]),
         ("/api/projects/{id}/overview", &["get"]),
         ("/api/projects/{id}/delay-flags/{fid}/settle", &["post"]),
+        // AI helper.
+        ("/api/assistant/chat", &["post"]),
+        ("/api/assistant/status", &["get"]),
+        ("/api/assistant/settings", &["get", "put"]),
+        ("/api/assistant/cards/{id}", &["get"]),
+        ("/api/assistant/cards/{id}/confirm", &["post"]),
+        ("/api/assistant/cards/{id}/answer", &["post"]),
+        ("/api/assistant/cards/{id}/cancel", &["post"]),
     ] {
         let item = paths
             .get(path)
@@ -123,6 +131,29 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         for m in methods {
             assert!(item.get(m).is_some(), "{m} {path} is not documented");
         }
+    }
+    // The helper's operations carry stable ids for the web's generated client.
+    assert_eq!(
+        paths["/api/assistant/chat"]["post"]["operationId"],
+        "assistant_chat"
+    );
+    assert_eq!(
+        paths["/api/assistant/status"]["get"]["operationId"],
+        "assistant_status"
+    );
+    assert_eq!(
+        paths["/api/assistant/cards/{id}"]["get"]["operationId"],
+        "assistant_card"
+    );
+    for (path, id) in [
+        ("confirm", "assistant_card_confirm"),
+        ("answer", "assistant_card_answer"),
+        ("cancel", "assistant_card_cancel"),
+    ] {
+        assert_eq!(
+            paths[format!("/api/assistant/cards/{{id}}/{path}").as_str()]["post"]["operationId"],
+            id
+        );
     }
 }
 
