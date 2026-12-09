@@ -23,6 +23,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
+use db::sales::chat::inbound;
 use domain::ids::UserId;
 use domain::notify::catalogue::{Category, Channel};
 use notify::webhooks::{
@@ -165,13 +166,128 @@ async fn whatsapp(
     };
     if !events.is_empty() {
         let now = state.clock.now();
+        let sales = SalesSide::new(&state, &body);
+        let mut sales_failed = false;
         let mut tx = state.db.begin().await?;
         for e in &events {
-            meta::apply_meta(&mut tx, e, now).await?;
+            // The sales side first (lane D): it stores what belongs to a sales person and tells
+            // whether the studio should hear of it too. The portal's own handling is the same as
+            // ever for everything else.
+            let forward = match sales.handle(e, now, &mut tx).await {
+                Ok(forward) => forward,
+                Err(err) => {
+                    tracing::error!("sales whatsapp handling failed: {err}");
+                    sales_failed = true;
+                    true
+                }
+            };
+            if forward {
+                meta::apply_meta(&mut tx, e, now).await?;
+            }
         }
         tx.commit().await?;
+        // Nothing of the studio's was lost; Meta sends it again so the sales side is saved (a
+        // repeat is stored once).
+        if sales_failed {
+            return Err(ApiError::Internal("sales_whatsapp_failed"));
+        }
     }
     Ok(StatusCode::OK.into_response())
+}
+
+/// The sales side of the shared WhatsApp number (lane D, design §8.4): a message from a sales
+/// person's number goes to their thread and their rep's Inbox; a delivery status of a sales
+/// message updates its ticks. Each runs in its own transaction in the sales system context (the
+/// webhook has no signed-in user); the portal's handling happens in the caller's transaction.
+struct SalesSide<'a> {
+    state: &'a AppState,
+    details: Vec<meta::InboundDetail>,
+}
+
+impl<'a> SalesSide<'a> {
+    fn new(state: &'a AppState, body: &[u8]) -> Self {
+        SalesSide {
+            state,
+            details: meta::parse_details(body),
+        }
+    }
+
+    /// The only studio, when there is exactly one (the sales side needs a studio to work in).
+    async fn studio(&self) -> Option<domain::ids::StudioId> {
+        db::users::single_studio_id(&self.state.db).await.ok()
+    }
+
+    /// Handle `e` for sales. Answers whether the portal should handle it too.
+    async fn handle(
+        &self,
+        e: &meta::MetaEvent,
+        now: chrono::DateTime<chrono::Utc>,
+        portal: &mut sqlx::PgConnection,
+    ) -> Result<bool, sqlx::Error> {
+        let Some(studio) = self.studio().await else {
+            return Ok(true);
+        };
+        match e {
+            meta::MetaEvent::Inbound {
+                message_id,
+                from_e164,
+                text,
+            } => {
+                let detail = self.details.iter().find(|d| &d.message_id == message_id);
+                let kind = detail.map_or("text", |d| d.kind.as_str());
+                let is_text = matches!(kind, "text" | "button");
+                let msg = inbound::InboundMessage {
+                    wa_message_id: message_id.clone(),
+                    from_e164: from_e164.clone(),
+                    kind: kind.to_string(),
+                    text: if is_text {
+                        text.clone()
+                    } else {
+                        detail.and_then(|d| d.caption.clone()).unwrap_or_default()
+                    },
+                    media_id: detail.and_then(|d| d.media_id.clone()),
+                    mime_type: detail.and_then(|d| d.mime_type.clone()),
+                    file_name: detail.and_then(|d| d.file_name.clone()),
+                    sent_at: detail
+                        .and_then(|d| d.timestamp)
+                        .and_then(|t| chrono::DateTime::from_timestamp(t, 0)),
+                };
+                let stop = is_text && meta::is_stop(text);
+                let handled = db::sales::with_system(&self.state.db, studio, async |c| {
+                    inbound::sales_inbound(c, studio, &msg, stop, now).await
+                })
+                .await?;
+                Ok(handled.forward_to_studio())
+            }
+            meta::MetaEvent::Status {
+                message_id,
+                status,
+                error_code,
+            } => {
+                if !matches!(status.as_str(), "sent" | "delivered" | "read" | "failed") {
+                    return Ok(true);
+                }
+                let ours = db::sales::with_system(&self.state.db, studio, async |c| {
+                    inbound::sales_status(c, studio, message_id, status, *error_code, now).await
+                })
+                .await?;
+                if ours {
+                    return Ok(false);
+                }
+                // Not a sales message we know: the portal's own send, or a sales message whose
+                // id we have not saved yet. The portal looks first; if it is not its own, the
+                // status waits for the sales message.
+                if meta::apply_status(portal, message_id, status, *error_code, now).await? {
+                    return Ok(false);
+                }
+                db::sales::with_system(&self.state.db, studio, async |c| {
+                    inbound::park_status(c, studio, message_id, status, *error_code, now).await
+                })
+                .await?;
+                Ok(false)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
