@@ -135,6 +135,39 @@ async fn the_morning_job_fills_each_rep_to_target(pool_: PgPool) {
     assert_eq!(given, 2);
 }
 
+/// Design §8.6, fix S3: the lead a missed call from an unknown number makes waits in the Inbox for
+/// a rep to claim it; the top-up never hands it out (Wave 2 ruling P18).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unknown_caller_is_never_shared_out(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    small_targets(&h, &w).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let caller = db::sales::calling::inbound::unknown_caller(
+        &mut c,
+        w.studio,
+        "+919812300001",
+        Some("IN"),
+        Some("Asia/Kolkata"),
+        h.clock.now(),
+    )
+    .await
+    .unwrap();
+    drop(c);
+    pool(&h, &w, 2, "Lead", w.list_cold).await;
+    h.clock.set(ist(TUE, 6, 5));
+    run_jobs(&h).await;
+    // The reps want six and get the two ordinary leads; the caller stays unassigned.
+    assert_eq!(owned(&h, w.rep_a).await + owned(&h, w.rep_b).await, 2);
+    let owner: Option<uuid::Uuid> =
+        sqlx::query_scalar("select owner_id from app.sales_people where id = $1")
+            .bind(caller.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(owner, None);
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn running_it_twice_gives_nothing_more(pool_: PgPool) {
     let h = harness(pool_).await;

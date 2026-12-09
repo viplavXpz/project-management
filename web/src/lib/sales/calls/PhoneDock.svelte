@@ -291,6 +291,15 @@
 		};
 	});
 
+	// While the dock shows, the page keeps room for it (QA I3): a row scrolled into view, by the
+	// keyboard or a link, stops above it, and the end of the page clears it.
+	$effect(() => {
+		if (!enabled) return;
+		const root = document.documentElement;
+		root.setAttribute('data-phone-dock', '');
+		return () => root.removeAttribute('data-phone-dock');
+	});
+
 	const label = $derived(
 		phone.state.dock === 'other_tab'
 			? 'This tab is not your phone'
@@ -357,7 +366,26 @@
 		border-radius: 999px;
 		background: var(--surface-1);
 		font: var(--t-label);
-		z-index: var(--z-popover);
+		/* Above the page, under the wrap-up card (40) and every dialog, menu and toast. */
+		z-index: 30;
+	}
+	/* A phone: a strip across the bottom, never a pill over a line of text. */
+	@media (max-width: 640px) {
+		.dock {
+			left: 0;
+			right: 0;
+			bottom: 0;
+			padding: var(--space-2) var(--space-4);
+			border-width: 1px 0 0;
+			border-radius: 0;
+			background: var(--bg);
+		}
+	}
+	:global(html[data-phone-dock]) {
+		scroll-padding-bottom: var(--space-8);
+	}
+	:global(html[data-phone-dock] main#main) {
+		padding-bottom: calc(var(--space-8) + var(--space-7));
 	}
 	.dot {
 		width: 8px;

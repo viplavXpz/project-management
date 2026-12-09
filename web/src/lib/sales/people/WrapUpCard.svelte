@@ -54,6 +54,7 @@
 	// The rep's own today and zone, not India's (review P10).
 	const today = $derived(repZone.today());
 	let heading: HTMLElement | undefined = $state();
+	let picker: ReturnType<typeof StatusPicker> | undefined = $state();
 	let card: HTMLElement | undefined = $state();
 
 	$effect(() => {
@@ -179,6 +180,7 @@
 		<!-- Onboarding the company from here leaves the person at Company onboarded: the call is
 			saved with that status. -->
 		<StatusPicker
+			bind:this={picker}
 			personId={pending.personId}
 			current={person?.status ?? 'UNKNOWN'}
 			companyId={person?.company_id ?? null}
@@ -190,7 +192,14 @@
 			<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
 		</label>
 		<div class="actions">
-			<BookMeeting personId={pending.personId} onbooked={(m) => (status = { code: 'MS', meeting_at: m.at })} />
+			<!-- The booking sets MS with its time (design §8.8): the picker shows MS chosen, so the card
+				shows what it will save; without the picker, the status is set here. -->
+			<BookMeeting
+				personId={pending.personId}
+				onbooked={(m) => {
+					if (!picker?.showBooked(m.at)) status = { code: 'MS', meeting_at: m.at };
+				}}
+			/>
 			<SendBrochure personId={pending.personId} />
 			<button type="button" class="btn" aria-disabled={disabled} onclick={() => save()} data-testid="wrapup-save">Save and next</button>
 		</div>

@@ -110,6 +110,45 @@ export function buildStatusBody(
 	return { ok: true, body };
 }
 
+/** `at` (an instant) on the wall clock of `zone`: its day (`YYYY-MM-DD`) and time (`HH:MM`). */
+export function wallClock(at: string, zone: string): { day: string; time: string } {
+	const p = Object.fromEntries(
+		new Intl.DateTimeFormat('en-CA', {
+			timeZone: zone,
+			year: 'numeric',
+			month: '2-digit',
+			day: '2-digit',
+			hour: '2-digit',
+			minute: '2-digit',
+			hourCycle: 'h23'
+		})
+			.formatToParts(new Date(at))
+			.map((x) => [x.type, x.value])
+	);
+	return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+}
+
+/**
+ * What the status picker shows after a meeting is booked from the wrap-up card (design §8.8: the
+ * booking sets MS with the meeting's date and time): MS chosen, the meeting's day and time on the
+ * rep's clock, the meeting remarks kept, any follow-up the rep had picked dropped. Null when the
+ * studio has no meeting status.
+ */
+export function bookedMeeting(
+	defs: StatusDef[],
+	input: StatusInput,
+	at: string,
+	zone: string
+): { def: StatusDef; input: StatusInput } | null {
+	const def = defs.find((d) => d.code === 'MS') ?? defs.find((d) => d.lane === 'meeting');
+	if (!def) return null;
+	const { day, time } = wallClock(at, zone);
+	return {
+		def,
+		input: { ...EMPTY_INPUT, meetingDay: day, meetingTime: time, meetingRemarks: input.meetingRemarks }
+	};
+}
+
 /** The plain sentence for each thing that can be missing. */
 export const MISSING_TEXT: Record<BuildError, string> = {
 	follow_up_date_required: 'Pick the day to follow up.',

@@ -165,6 +165,41 @@ test('send the brochure from the wrap-up card @integration', async ({ page, requ
 	await expect(page.getByText(/Brochure sent to .*\(anita@brightleaf\.example\)/)).toBeVisible();
 });
 
+test('a meeting booked on the wrap-up card shows as MS on the card and is what is saved @integration', async ({ page, request }) => {
+	// QA I2: the card kept CB and Tomorrow pressed while the save recorded MS.
+	const p = await lead(request);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, p.id);
+	await page.route('tel:*', (r) => r.abort());
+	await page.getByTestId('phone-menu').first().click();
+	await page.getByRole('menuitem', { name: 'Call from my phone' }).click();
+	const card = page.getByTestId('wrapup-card');
+	await card.getByRole('button', { name: 'Connected' }).click();
+	await card.getByTestId('status-CB').click();
+	await card.getByTestId('chip-Tomorrow').click();
+	await card.getByTestId('wrapup-remark').fill('Wants to see the reel.');
+	await card.getByTestId('book-meeting').click();
+	const dialog = page.getByRole('dialog', { name: 'Book a meeting' });
+	await dialog.getByTestId('meeting-book').click();
+	const done = page.getByRole('dialog', { name: 'Meeting booked' });
+	await expect(done.getByTestId('meet-link')).toBeVisible();
+	await done.getByRole('button', { name: 'Close' }).click();
+	// The card now says what will be saved: MS with the meeting, not CB tomorrow.
+	await expect(card.getByTestId('status-MS')).toHaveAttribute('aria-pressed', 'true');
+	await expect(card.getByTestId('status-CB')).toHaveAttribute('aria-pressed', 'false');
+	await expect(card.getByTestId('status-detail')).toContainText('MS · Meeting scheduled');
+	await card.getByTestId('wrapup-save').click();
+	await expect(card).toHaveCount(0);
+	const after = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as {
+		status: string;
+		meeting_at: string | null;
+		follow_up_on: string | null;
+	};
+	expect(after.status).toBe('MS');
+	expect(after.meeting_at).not.toBeNull();
+	expect(after.follow_up_on).toBeNull();
+});
+
 test('book a meeting and copy the text @integration', async ({ page, request, context }) => {
 	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	const p = await lead(request);
