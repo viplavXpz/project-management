@@ -1,17 +1,75 @@
-//! Apollo import settings (lane F). The lane adds its fields, reads its own environment variables in
-//! [`ApolloDeps::from_env`] (never `config.rs`) and gives a fake in [`ApolloDeps::fake`] for tests. It lists
-//! its variables in its report; the coordinator adds them to `deploy/.env.example`.
+//! Apollo import settings (lane F). Reads its own environment variable here, never in
+//! `config.rs`; the coordinator lists it in `deploy/.env.example`.
+//!
+//! - `APOLLO_API_KEY`: the Apollo account's API key. Without it the Apollo choice says "Apollo
+//!   is not set up yet". The key only ever reads saved lists (see `providers::apollo`).
 
-/// Laid empty by the foundation (contract C5.5).
-#[derive(Clone, Default)]
-pub struct ApolloDeps {}
+use std::sync::Arc;
+use std::time::Duration;
+
+use providers::apollo::{Apollo, ApolloHttp, FakeApollo};
+use serde_json::json;
+
+/// Pause between two pages of a list (Apollo limits how fast a key may read).
+const PAGE_PAUSE: Duration = Duration::from_millis(1200);
+
+#[derive(Clone)]
+pub struct ApolloDeps {
+    /// `None`: Apollo is not set up.
+    pub client: Option<Arc<dyn Apollo>>,
+    pub page_pause: Duration,
+}
+
+impl Default for ApolloDeps {
+    fn default() -> Self {
+        Self::not_set_up()
+    }
+}
 
 impl ApolloDeps {
     pub fn from_env() -> Self {
-        Self::default()
+        match std::env::var("APOLLO_API_KEY") {
+            Ok(key) if !key.trim().is_empty() => ApolloDeps {
+                client: Some(Arc::new(ApolloHttp::new(key.trim()))),
+                page_pause: PAGE_PAUSE,
+            },
+            _ => Self::not_set_up(),
+        }
     }
 
+    /// No key: the Apollo choice says so.
+    pub fn not_set_up() -> Self {
+        ApolloDeps {
+            client: None,
+            page_pause: Duration::ZERO,
+        }
+    }
+
+    /// Any client, no pause between pages (tests).
+    pub fn with_client(client: Arc<dyn Apollo>) -> Self {
+        ApolloDeps {
+            client: Some(client),
+            page_pause: Duration::ZERO,
+        }
+    }
+
+    /// A fake Apollo with one small made-up list, for tests and the dev server.
     pub fn fake() -> Self {
-        Self::default()
+        let contacts = (1..=5)
+            .map(|i| {
+                json!({
+                    "id": format!("sample-{i}"),
+                    "first_name": format!("Sample{i}"),
+                    "last_name": "Contact",
+                    "title": "Head of Sales",
+                    "email": format!("sample{i}@sample-co.example"),
+                    "country": "India",
+                    "mobile_phone": format!("+91 98765 0{i}000"),
+                    "organization": {"name": "Sample Co Pvt Ltd", "website_url": "https://sample-co.example"}
+                })
+            })
+            .collect();
+        let fake = FakeApollo::new().with_list("sample-list", "Sample list", contacts);
+        Self::with_client(Arc::new(fake))
     }
 }

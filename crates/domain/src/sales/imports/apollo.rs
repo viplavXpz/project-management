@@ -1,0 +1,267 @@
+//! Apollo contacts as the list already holds them. Only what is there is read: nothing here
+//! reveals or enriches (that spends Apollo credits and is done in Apollo).
+
+use serde::{Deserialize, Serialize};
+
+use super::rows::{MappedRow, clean_email, country_from_location};
+use crate::sales::phone::parse_phone;
+
+/// A contact of a saved Apollo list. Every field is optional: Apollo's answers vary.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ApolloContact {
+    pub id: Option<String>,
+    pub contact_id: Option<String>,
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
+    pub last_name_obfuscated: Option<String>,
+    pub name: Option<String>,
+    pub title: Option<String>,
+    pub email: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub city: Option<String>,
+    pub state: Option<String>,
+    pub country: Option<String>,
+    pub mobile_phone: Option<String>,
+    pub sanitized_phone: Option<String>,
+    pub do_not_contact: Option<bool>,
+    pub do_not_call: Option<bool>,
+    pub phone_numbers: Vec<ApolloPhone>,
+    pub organization: Option<ApolloOrganization>,
+    pub organization_name: Option<String>,
+    pub website_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ApolloPhone {
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    pub sanitized_number: Option<String>,
+    pub raw_number: Option<String>,
+    pub number: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ApolloOrganization {
+    pub name: Option<String>,
+    pub website_url: Option<String>,
+    pub primary_domain: Option<String>,
+    pub domain: Option<String>,
+    pub phone: Option<String>,
+    pub sanitized_phone: Option<String>,
+    pub industry: Option<String>,
+}
+
+impl ApolloPhone {
+    fn text(&self) -> Option<String> {
+        [&self.sanitized_number, &self.raw_number, &self.number]
+            .into_iter()
+            .flatten()
+            .map(|s| s.trim().trim_start_matches('\'').trim().to_string())
+            .find(|s| !s.is_empty())
+    }
+
+    fn kind_has(&self, word: &str) -> bool {
+        self.kind
+            .as_deref()
+            .is_some_and(|k| k.to_lowercase().contains(word))
+    }
+}
+
+fn clean(v: &Option<String>) -> Option<String> {
+    v.as_deref()
+        .map(|s| s.trim().trim_start_matches('\'').trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Turn one contact into a row. The person's number is the first that reads as a number among:
+/// a mobile, the typed work or direct lines, Apollo's sanitized phone; the company's switchboard
+/// goes in the corporate number (and is the main number when nothing else is there).
+pub fn from_contact(c: &ApolloContact) -> MappedRow {
+    let org = c.organization.clone().unwrap_or_default();
+    let location = [&c.city, &c.state, &c.country]
+        .into_iter()
+        .filter_map(clean)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let location = (!location.is_empty()).then_some(location);
+    let default_country = c
+        .country
+        .as_deref()
+        .and_then(country_from_location)
+        .or_else(|| location.as_deref().and_then(country_from_location))
+        .unwrap_or("IN");
+
+    let typed = |word: &str| -> Option<String> {
+        c.phone_numbers
+            .iter()
+            .filter(|p| p.kind_has(word) && !p.kind_has("hq"))
+            .find_map(ApolloPhone::text)
+    };
+    let corporate_text = c
+        .phone_numbers
+        .iter()
+        .filter(|p| p.kind_has("corporate") || p.kind_has("hq"))
+        .find_map(ApolloPhone::text)
+        .or_else(|| clean(&org.phone))
+        .or_else(|| clean(&org.sanitized_phone));
+    let personal: Vec<String> = [
+        typed("mobile"),
+        clean(&c.mobile_phone),
+        typed("work"),
+        typed("direct"),
+        clean(&c.sanitized_phone).filter(|s| Some(s) != corporate_text.as_ref()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
+    let mut row = MappedRow {
+        name: full_name(c),
+        job_title: clean(&c.title),
+        company_name: clean(&org.name).or_else(|| clean(&c.organization_name)),
+        website: clean(&org.website_url)
+            .or_else(|| clean(&org.primary_domain))
+            .or_else(|| clean(&org.domain))
+            .or_else(|| clean(&c.website_url)),
+        linkedin_url: clean(&c.linkedin_url),
+        location,
+        data_source: Some("Apollo".into()),
+        apollo_id: clean(&c.id).or_else(|| clean(&c.contact_id)),
+        do_not_contact: c.do_not_contact == Some(true) || c.do_not_call == Some(true),
+        ..MappedRow::default()
+    };
+    if let Some(raw) = clean(&c.email) {
+        match clean_email(&raw) {
+            Some(e) => row.email = Some(e),
+            None => row.issues.push("Invalid email".into()),
+        }
+    }
+    for text in &personal {
+        if let Ok(p) = parse_phone(text, Some(default_country)) {
+            row.phone_country = p.country_str().map(str::to_string);
+            row.phone = Some(p.e164);
+            break;
+        }
+    }
+    if let Some(text) = &corporate_text
+        && let Ok(p) = parse_phone(text, Some(default_country))
+    {
+        if row.phone.is_none() {
+            row.phone_country = p.country_str().map(str::to_string);
+        }
+        row.corporate_phone = Some(p.e164);
+    }
+    if row.phone.is_none() && row.corporate_phone.is_none() {
+        // Written but not readable: kept as written, never dropped.
+        row.raw_phone = personal.first().cloned().or(corporate_text);
+        if row.raw_phone.is_some() {
+            row.issues.push("Not a phone number".into());
+        }
+    }
+    row
+}
+
+fn full_name(c: &ApolloContact) -> Option<String> {
+    let last = clean(&c.last_name)
+        .or_else(|| clean(&c.last_name_obfuscated))
+        .map(|l| l.replace('•', ""))
+        .filter(|l| !l.trim().is_empty());
+    let joined = [clean(&c.first_name), last]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if joined.is_empty() {
+        clean(&c.name)
+    } else {
+        Some(joined)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contact(json: serde_json::Value) -> ApolloContact {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn a_mobile_is_preferred_over_other_numbers() {
+        let c = contact(serde_json::json!({
+            "id": "ap1", "first_name": "Anita", "last_name": "Rao", "title": "Head of Sales",
+            "email": "Anita@Brightleaf.example", "country": "India", "city": "Pune",
+            "phone_numbers": [
+                {"type": "work_direct", "sanitized_number": "+912025531234"},
+                {"type": "mobile", "sanitized_number": "+919876501234"}
+            ],
+            "organization": {"name": "Brightleaf Appliances Pvt Ltd", "website_url": "https://brightleaf.example", "phone": "+912040001234"}
+        }));
+        let row = from_contact(&c);
+        assert_eq!(row.phone.as_deref(), Some("+919876501234"));
+        assert_eq!(row.corporate_phone.as_deref(), Some("+912040001234"));
+        assert_eq!(row.name.as_deref(), Some("Anita Rao"));
+        assert_eq!(row.email.as_deref(), Some("anita@brightleaf.example"));
+        assert_eq!(row.apollo_id.as_deref(), Some("ap1"));
+        assert_eq!(row.data_source.as_deref(), Some("Apollo"));
+        assert_eq!(row.location.as_deref(), Some("Pune, India"));
+        assert_eq!(
+            row.company_name.as_deref(),
+            Some("Brightleaf Appliances Pvt Ltd")
+        );
+    }
+
+    #[test]
+    fn a_contact_with_no_number_has_none_to_keep() {
+        let row = from_contact(&contact(
+            serde_json::json!({"id": "ap2", "first_name": "Ravi"}),
+        ));
+        assert_eq!(row.main_phone(), None);
+        assert_eq!(row.raw_phone, None);
+        assert!(row.issues.is_empty());
+    }
+
+    #[test]
+    fn a_contact_with_only_a_company_number_keeps_it_as_the_main_number() {
+        let row = from_contact(&contact(serde_json::json!({
+            "id": "ap3", "first_name": "Ravi", "country": "India",
+            "organization": {"name": "Acme", "phone": "+91 20 4000 1234"}
+        })));
+        assert_eq!(row.phone, None);
+        assert_eq!(row.corporate_phone.as_deref(), Some("+912040001234"));
+        assert_eq!(row.main_phone(), Some("+912040001234"));
+    }
+
+    #[test]
+    fn a_sanitized_phone_that_is_the_switchboard_is_not_the_persons() {
+        let row = from_contact(&contact(serde_json::json!({
+            "id": "ap4", "first_name": "Ravi", "sanitized_phone": "+912040001234",
+            "phone_numbers": [{"type": "work_hq", "sanitized_number": "+912040001234"}]
+        })));
+        assert_eq!(row.phone, None);
+        assert_eq!(row.corporate_phone.as_deref(), Some("+912040001234"));
+    }
+
+    #[test]
+    fn an_unreadable_number_is_kept_as_written() {
+        let row = from_contact(&contact(serde_json::json!({
+            "id": "ap5", "first_name": "Ravi", "mobile_phone": "12345"
+        })));
+        assert_eq!(row.phone, None);
+        assert_eq!(row.raw_phone.as_deref(), Some("12345"));
+    }
+
+    #[test]
+    fn an_obfuscated_last_name_and_do_not_contact() {
+        let row = from_contact(&contact(serde_json::json!({
+            "id": "ap6", "first_name": "Ravi", "last_name_obfuscated": "I••", "do_not_contact": true,
+            "mobile_phone": "+971 50 123 4567"
+        })));
+        assert_eq!(row.name.as_deref(), Some("Ravi I"));
+        assert!(row.do_not_contact);
+        assert_eq!(row.phone.as_deref(), Some("+971501234567"));
+    }
+}
