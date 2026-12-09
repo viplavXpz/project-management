@@ -676,3 +676,39 @@ async fn mailbox_check_skips_a_deactivated_rep(pool: PgPool) {
     assert_eq!(done.kept, 0);
     assert!(!g.needs_email(anita).await);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_reply_from_beyond_the_2000_most_recent_people_is_kept(pool: PgPool) {
+    let g = g_harness(pool).await;
+    // Ravi owns 2,001 people with addresses; lead 2001 is the least recently active.
+    sqlx::query(
+        "insert into app.sales_people (studio_id, owner_id, name, email, last_activity_at) \
+         select $1, $2, 'Lead ' || i, 'lead' || i || '@example.com', now() - i * interval '1 hour' \
+         from generate_series(1, 2001) i",
+    )
+    .bind(g.w.studio.as_uuid())
+    .bind(g.w.rep_a.as_uuid())
+    .execute(&g.h.db.admin)
+    .await
+    .unwrap();
+    let oldest: uuid::Uuid =
+        sqlx::query_scalar("select id from app.sales_people where email = 'lead2001@example.com'")
+            .fetch_one(&g.h.db.admin)
+            .await
+            .unwrap();
+    let oldest = SalesPersonId(oldest);
+    g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    g.mail.deliver(
+        "ravi@xperie.nz",
+        g.incoming(
+            "Lead2001@Example.com",
+            &["ravi@xperie.nz"],
+            "Back from leave",
+            "",
+        ),
+    );
+    let done = check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
+    assert_eq!(done.kept, 1, "{done:?}");
+    assert!(g.needs_email(oldest).await);
+}

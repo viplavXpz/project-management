@@ -167,7 +167,8 @@ pub async fn check_rep(
     else {
         return Ok(Checked::default());
     };
-    let known = with_system(&state.db, studio, async |c| {
+    // The fallback search is bounded to the rep's most recently active people (Ruling E9).
+    let recent = with_system(&state.db, studio, async |c| {
         threads::known_addresses(c, rep, SEARCH_MAX_ADDRESSES).await
     })
     .await?;
@@ -179,13 +180,13 @@ pub async fn check_rep(
             Ok(ch) => Ok((ch.message_ids, Some(ch.history_id))),
             Err(MailError::HistoryExpired) => {
                 checked.fell_back = true;
-                fallback(state, &token, &known).await
+                fallback(state, &token, &recent).await
             }
             Err(e) => Err(e),
         },
         None => {
             checked.fell_back = true;
-            fallback(state, &token, &known).await
+            fallback(state, &token, &recent).await
         }
     };
     let (ids, next_marker) = match listed {
@@ -197,7 +198,6 @@ pub async fn check_rep(
         Err(e) => return Err(CheckError::Mail(e)),
     };
 
-    let known_set: HashSet<String> = known.keys().cloned().collect();
     for id in ids {
         let have = with_system(&state.db, studio, async |c| {
             threads::have_message(c, rep, &id).await
@@ -216,7 +216,24 @@ pub async fn check_rep(
             Err(e) => return Err(CheckError::Mail(e)),
         };
         let facts = facts_of(&m);
-        if let Some(addr) = mail::is_bounce(&facts) {
+        // Whose this message is, from the database: any of the rep's people, not only the
+        // most recently active ones the fallback search is bounded to (review finding C5).
+        let bounce = mail::is_bounce(&facts);
+        let mut addrs: Vec<String> = std::iter::once(&facts.from)
+            .chain(&facts.to)
+            .chain(&facts.cc)
+            .chain(bounce.iter())
+            .map(|a| mail::normalise(a))
+            .filter(|a| !a.is_empty())
+            .collect();
+        addrs.sort();
+        addrs.dedup();
+        let known = with_system(&state.db, studio, async |c| {
+            threads::people_by_addresses(c, studio, rep, &addrs).await
+        })
+        .await?;
+        let known_set: HashSet<String> = known.keys().cloned().collect();
+        if let Some(addr) = bounce {
             if let Some(person) = known.get(&addr) {
                 bounced(state, studio, *person, &m).await?;
                 checked.bounces += 1;
