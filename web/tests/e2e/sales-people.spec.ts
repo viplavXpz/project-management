@@ -6,6 +6,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { pickDate } from './controls';
 import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -77,6 +78,33 @@ test('a rep sets a call back for tomorrow', async ({ page }) => {
 	// Without a date nothing is saved: the person stays at CB.
 	await page.getByTestId('status-NI').click();
 	await expect(page.getByTestId('timeline').getByText('CB → NI')).toBeVisible();
+});
+
+test.describe('a rep in London', () => {
+	test.use({ timezoneId: 'Europe/London' });
+
+	test('a meeting typed at 15:00 is 15:00 on the rep’s clock, not India’s', async ({ page }) => {
+		const p = mine();
+		// The lead puts rep A's day in London.
+		await signInAs(page, f.lead.email);
+		const reps = (await (await page.request.get('/api/sales/reps')).json()) as { reps: { user_id: string; day: Record<string, unknown>; takes: unknown; away: unknown }[] };
+		const a = reps.reps.find((r) => r.user_id === f.rep_a.id)!;
+		const put = await page.request.put(`/api/sales/reps/${f.rep_a.id}/day`, {
+			data: { day: { ...a.day, time_zone: 'Europe/London' }, takes: a.takes, away: a.away }
+		});
+		expect(put.ok(), await put.text()).toBeTruthy();
+
+		await signInAs(page, f.rep_a.email);
+		await page.goto(`/sales/people/${p.id}`);
+		await hydrated(page);
+		await page.getByTestId('status-MS').click();
+		await pickDate(page.getByRole('button', { name: /^Meeting day/ }).first(), '2027-06-10');
+		await page.getByTestId('status-detail').getByTestId('meeting-time').fill('15:00');
+		await page.getByTestId('status-save').click();
+		await expect(page.getByTestId('timeline').getByText('UNKNOWN → MS')).toBeVisible();
+		const person = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { meeting_at: string };
+		expect(Date.parse(person.meeting_at)).toBe(Date.parse('2027-06-10T14:00:00Z'));
+	});
 });
 
 test('the phone menu opens with the keyboard and Copy number copies the number', async ({ page, context }) => {

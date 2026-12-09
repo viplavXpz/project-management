@@ -14,6 +14,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { repZone } from '../rep-zone';
 	import ConnectGoogle from './ConnectGoogle.svelte';
 	import { WHY_NOT } from './composer';
 	import { LENGTHS, clockIn, defaultStart, inputsFor, instantOf, onceOnly, resultOf } from './book-meeting';
@@ -36,9 +37,12 @@
 	const mutator = createMutator();
 	let finish = onceOnly<{ at: string }>((m) => onbooked?.(m));
 
-	const at = $derived(instantOf(date, time));
+	// Typed in the rep's own zone, the same as the status picker's meeting time (review P10).
+	const zone = $derived(repZone.zone);
+	const today = $derived(repZone.today());
+	const at = $derived(instantOf(date, time, zone));
 	const theirTime = $derived(at && personZone ? clockIn(at, personZone) : null);
-	const sameTime = $derived(at && personZone ? clockIn(at) === clockIn(at, personZone) : true);
+	const sameTime = $derived(at && personZone ? clockIn(at, zone) === clockIn(at, personZone) : true);
 
 	async function prepare() {
 		const [list, status] = await Promise.all([
@@ -49,7 +53,7 @@
 		members = list?.team ?? [];
 		google = status;
 		const start = defaultStart(new Date(), personZone, minutes);
-		({ date, time } = inputsFor(start));
+		({ date, time } = inputsFor(start, zone));
 	}
 
 	$effect(() => {
@@ -135,7 +139,7 @@
 		<form class="ui-form" onsubmit={book} novalidate>
 			<div class="when">
 				<Field label="Date" width="date">
-					{#snippet children(a)}<DatePicker bind:value={date} label="Meeting day" testid="meeting-date" {...a.kit} />{/snippet}
+					{#snippet children(a)}<DatePicker bind:value={date} label="Meeting day" min={today} {today} testid="meeting-date" {...a.kit} />{/snippet}
 				</Field>
 				<Field label="Time" width="date" hint={theirTime && !sameTime ? `${theirTime} their time` : undefined}>
 					{#snippet children(a)}<input class="input" type="time" step="900" bind:value={time} required {...a.input} data-testid="meeting-time" />{/snippet}

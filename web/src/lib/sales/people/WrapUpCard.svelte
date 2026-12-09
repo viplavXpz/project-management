@@ -8,13 +8,13 @@
 	 */
 	import { goto } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
-	import { istToday } from '$lib/format';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
 	import { callItem } from '../calls/menu';
 	import BookMeeting from '../google/BookMeeting.svelte';
 	import SendBrochure from '../google/SendBrochure.svelte';
+	import { repZone } from '../rep-zone';
 	import { whatsappItem } from '../whatsapp/menu';
 	import { wrapUp, type PendingWrapUp } from '../wrapup.svelte';
 	import { PEOPLE_MESSAGES } from './messages';
@@ -51,7 +51,8 @@
 	let callBackDay = $state('');
 	let error = $state('');
 	let saving = $state(false);
-	const today = istToday();
+	// The rep's own today and zone, not India's (review P10).
+	const today = $derived(repZone.today());
 	let heading: HTMLElement | undefined = $state();
 	let card: HTMLElement | undefined = $state();
 
@@ -105,7 +106,7 @@
 		const r = await mutator.run<WrapUpResult>(
 			() => sendJson(fetch, 'POST', `/api/sales/people/${pending.personId}/wrap-up`, body),
 			{
-				done: (d) => (form === 'no_answer' && d ? comesBackText(d) || 'Call saved' : 'Call saved'),
+				done: (d) => (form === 'no_answer' && d ? comesBackText(d, repZone.zone) || 'Call saved' : 'Call saved'),
 				messages: PEOPLE_MESSAGES,
 				onOk: (d) => {
 					wrapUp.close();
@@ -165,7 +166,7 @@
 				{#each followUpChips(today) as c (c.label)}
 					<button type="button" class="btn quiet" aria-pressed={callBackDay === c.date} onclick={() => (callBackDay = c.date)}>{c.label}</button>
 				{/each}
-				<DatePicker bind:value={callBackDay} label="Call back on" min={today} placeholder="Pick date" />
+				<DatePicker bind:value={callBackDay} label="Call back on" min={today} {today} placeholder="Pick date" />
 			</div>
 		{/if}
 		<div class="actions">

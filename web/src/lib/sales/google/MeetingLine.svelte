@@ -11,6 +11,7 @@
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { repZone } from '../rep-zone';
 	import { clockIn, inputsFor, instantOf } from './book-meeting';
 	import { WHY_NOT } from './composer';
 	import type { MeetingList } from './types';
@@ -41,17 +42,19 @@
 	});
 
 	const booked = $derived((list?.meetings ?? []).filter((m) => m.state === 'booked'));
-	const day = (at: Date) => at.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+	// Shown and moved in the rep's own zone (design §8.8; review P10).
+	const zone = $derived(repZone.zone);
+	const day = (at: Date) => at.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: zone });
 	const messages = { ...WHY_NOT, not_your_calendar: 'Only the rep whose calendar it is on can change it.', in_the_past: 'That time has already passed.' };
 
 	function startMove(id: string, at: string) {
 		moving = id;
-		({ date, time } = inputsFor(new Date(at)));
+		({ date, time } = inputsFor(new Date(at), zone));
 	}
 
 	async function move(event: SubmitEvent, id: string) {
 		event.preventDefault();
-		const at = instantOf(date, time);
+		const at = instantOf(date, time, zone);
 		if (!at) return;
 		const r = await mutator.run(() => sendJson(fetch, 'PATCH', `/api/sales/meetings/${id}`, { at: at.toISOString() }), {
 			done: 'Meeting moved. Google sent the new time to everyone invited',
@@ -84,7 +87,7 @@
 			{@const at = new Date(m.at)}
 			<div class="meeting">
 				<p>
-					Meeting {day(at)}, {clockIn(at)}{#if list?.person_time_zone && clockIn(at, list.person_time_zone) !== clockIn(at)}
+					Meeting {day(at)}, {clockIn(at, zone)}{#if list?.person_time_zone && clockIn(at, list.person_time_zone) !== clockIn(at, zone)}
 						({clockIn(at, list.person_time_zone)} their time){/if} · {m.minutes} min
 					{#if m.meet_url}· <a href={m.meet_url} target="_blank" rel="noopener noreferrer">Meet link</a>{/if}
 				</p>
@@ -92,7 +95,7 @@
 					{#if moving === m.id}
 						<form class="move" onsubmit={(e) => move(e, m.id)}>
 							<span class="lbl" aria-hidden="true">Date</span>
-							<DatePicker bind:value={date} label="New meeting day" testid="meeting-move-date" />
+							<DatePicker bind:value={date} label="New meeting day" min={repZone.today()} today={repZone.today()} testid="meeting-move-date" />
 							<label>Time <input class="input" type="time" step="900" bind:value={time} required data-testid="meeting-move-time" /></label>
 							<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined}>Move</button>
 							<button type="button" class="btn quiet" onclick={() => (moving = null)}>Keep the time</button>

@@ -9,12 +9,12 @@
 	 */
 	import { onMount } from 'svelte';
 	import { sendJson } from '$lib/api/client';
-	import { istToday } from '$lib/format';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
 	import BookMeeting from '../google/BookMeeting.svelte';
+	import { repZone, zonedToday } from '../rep-zone';
 	import { PEOPLE_MESSAGES } from './messages';
 	import { loadStatuses } from './statuses';
 	import {
@@ -29,14 +29,16 @@
 	} from './status-picker';
 	import type { SetStatusBody, StatusDef, StatusesResponse } from './types';
 
-	let { personId, current, onsaved, draft, zone = 'Asia/Kolkata' }: {
+	let { personId, current, onsaved, draft, zone: ownZone }: {
 		personId: string;
 		/** The person's status code now. */
 		current: string;
 		onsaved?: () => void;
 		draft?: (body: SetStatusBody | null) => void;
+		/** The zone a typed time is read in: the rep's own (`repZone`) unless given. */
 		zone?: string;
 	} = $props();
+	const zone = $derived(ownZone ?? repZone.zone);
 
 	const mutator = useMutator();
 	let loaded = $state<StatusesResponse | null>(null);
@@ -44,7 +46,8 @@
 	let chosen = $state<StatusDef | null>(null);
 	let input = $state<StatusInput>({ ...EMPTY_INPUT });
 	let error = $state('');
-	const today = istToday();
+	// The rep's own today: the shortcuts and the earliest day count from it (review P10).
+	const today = $derived(zonedToday(zone));
 
 	onMount(async () => {
 		try {
@@ -161,7 +164,7 @@
 								onclick={() => (input.followUpOn = c.date)}>{c.label}</button
 							>
 						{/each}
-						<DatePicker bind:value={input.followUpOn} label="Follow-up day" min={today} placeholder="Pick date" />
+						<DatePicker bind:value={input.followUpOn} label="Follow-up day" min={today} {today} placeholder="Pick date" />
 						<label class="time"
 							><span class="sr-only">Time (optional)</span><input class="input" type="time" bind:value={input.followUpTime} data-testid="follow-up-time" /></label
 						>
@@ -170,7 +173,7 @@
 				{#if chosen.lane === 'meeting'}
 					<div class="row">
 						<span class="label">Meeting</span>
-						<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} placeholder="Pick day" />
+						<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} {today} placeholder="Pick day" />
 						<label class="time"
 							><span class="sr-only">Meeting time</span><input class="input" type="time" bind:value={input.meetingTime} data-testid="meeting-time" /></label
 						>

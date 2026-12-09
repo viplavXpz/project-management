@@ -10,6 +10,7 @@
 	import { api } from '$lib/api/client';
 	import { onLive } from '$lib/live/connection.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
+	import { repZone, zoneFromToday } from '../rep-zone';
 	import { due, reminderKey, REMINDER_TEXT, type Timed } from './reminders';
 	import type { Today } from './types';
 
@@ -21,7 +22,9 @@
 		try {
 			const res = await api(fetch, '/api/sales/today');
 			if (!res.ok) return;
-			const today = (await res.json()) as Today;
+			const today = (await res.json()) as Today & { time_zone?: string | null };
+			// The rep's own zone, from their day settings (read once here for the whole app).
+			repZone.set(zoneFromToday(today));
 			timed = today.sections
 				.filter((s) => s.key === 'timed')
 				.flatMap((s) => s.items.map((i) => ({ person_id: i.person_id, due_at: i.due_at ?? null })));
