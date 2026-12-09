@@ -307,6 +307,17 @@ input.ui-field {
 	border-bottom: 1px solid var(--border);
 	scrollbar-width: thin;
 }
+/* A row with `use:scrollRow` (scroll-row.ts) fades the edge that hides more tabs, so a phone
+   shows there is more to scroll to. */
+.ui-tabs__list[data-more='end'] {
+	mask-image: linear-gradient(to right, #000 calc(100% - var(--space-6)), transparent);
+}
+.ui-tabs__list[data-more='start'] {
+	mask-image: linear-gradient(to left, #000 calc(100% - var(--space-6)), transparent);
+}
+.ui-tabs__list[data-more='both'] {
+	mask-image: linear-gradient(to right, transparent, #000 var(--space-6), #000 calc(100% - var(--space-6)), transparent);
+}
 .ui-tabs__tab {
 	flex: none;
 	min-height: 44px;

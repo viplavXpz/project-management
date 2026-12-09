@@ -18,7 +18,9 @@ interface Seed {
 let seed: Seed;
 let f: SalesFixture;
 
-test.beforeEach(async ({ request }) => {
+test.beforeEach(async ({ context, request }) => {
+	// Never reach a live provider (Google, Exotel, Meta).
+	await context.route(/^https?:\/\/([a-z0-9-]+\.)*(google|googleapis|gstatic|exotel|facebook|whatsapp)\.(com|in|net)\//, (r) => r.abort());
 	const res = await request.post(`${API}/api/test/seed`);
 	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
 	seed = await res.json();
@@ -101,6 +103,40 @@ test('a rep cannot open Team', async ({ page }) => {
 	await page.goto('/sales/today');
 	await hydrated(page);
 	await expect(page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Team' })).toHaveCount(0);
+});
+
+/** Whether the tab named `label` shows whole inside the tab row (not under its faded edge). */
+async function inRow(page: Page, label: string) {
+	const nav = page.getByRole('navigation', { name: 'Sales' });
+	const row = (await nav.boundingBox())!;
+	const tab = (await nav.getByRole('link', { name: label, exact: true }).boundingBox())!;
+	return tab.x >= row.x && tab.x + tab.width <= row.x + row.width;
+}
+
+test('at phone width the tabs that do not fit are hinted, and the open one shows', async ({ page }) => {
+	// QA I4: at 390 px Team, Numbers, Imports, Parked and Settings were off-screen with no hint.
+	await page.setViewportSize({ width: 390, height: 844 });
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/today');
+	await hydrated(page);
+	const nav = page.getByRole('navigation', { name: 'Sales' });
+	await expect(nav.getByRole('link')).toHaveText(['Today', 'Inbox', 'People', 'Companies', 'Team', 'Numbers', 'Imports', 'Parked', 'Settings'].map((l) => new RegExp(`^${l}`)));
+	// More to the right: that edge fades.
+	await expect(nav).toHaveAttribute('data-more', 'end');
+	expect(await nav.evaluate((n) => getComputedStyle(n).maskImage)).toContain('gradient');
+	expect(await inRow(page, 'Settings')).toBe(false);
+	// Opening a page at the far end brings its tab into view; now the start fades.
+	await page.goto('/sales/settings');
+	await hydrated(page);
+	await expect.poll(() => inRow(page, 'Settings')).toBe(true);
+	await expect(nav).toHaveAttribute('data-more', 'start');
+	// And back by the tabs themselves.
+	await nav.getByRole('link', { name: 'Team', exact: true }).click();
+	await expect(page.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
+	await expect.poll(() => inRow(page, 'Team')).toBe(true);
+	// At desktop width every tab fits: no fade.
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await expect(nav).not.toHaveAttribute('data-more', /./);
 });
 
 test('onboarding a company makes the project and an Admin sees the notice @integration', async ({ page, browser }) => {
