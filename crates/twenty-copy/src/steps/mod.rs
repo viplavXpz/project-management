@@ -7,8 +7,10 @@ pub mod flags;
 pub mod lists;
 pub mod notes;
 pub mod people;
+pub mod recordings;
 pub mod reps;
 pub mod templates;
+pub mod whatsapp;
 
 use std::collections::HashMap;
 
@@ -21,7 +23,7 @@ use crate::report::Report;
 use crate::sink::Sink;
 use crate::source::Snapshot;
 
-pub const STEPS: [&str; 8] = [
+pub const STEPS: [&str; 10] = [
     "reps",
     "lists",
     "companies",
@@ -30,6 +32,8 @@ pub const STEPS: [&str; 8] = [
     "calls",
     "flags",
     "templates",
+    "whatsapp",
+    "recordings",
 ];
 
 pub struct Ctx {

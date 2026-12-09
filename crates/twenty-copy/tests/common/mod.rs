@@ -45,12 +45,14 @@ create table tw."_voipCall" (id uuid primary key default gen_random_uuid(), "cre
   "deletedAt" timestamptz, "exotelCallSid" text, direction text, status text, "repMemberId" text,
   "fromNumber" text, "toNumber" text, "startedAt" timestamptz, "answeredAt" timestamptz, "endedAt" timestamptz,
   "durationSec" float8, "talkSec" float8, "wrappedUpAt" timestamptz, transcript text, "aiSummary" text,
-  "aiKeyFacts" text, "aiSuggestedStatus" text, "personId" uuid, "recordingSourceUrl" text);
+  "aiKeyFacts" text, "aiSuggestedStatus" text, "personId" uuid, "recordingSourceUrl" text, recording jsonb);
 create table tw."_suppression" (id uuid primary key default gen_random_uuid(), "deletedAt" timestamptz,
   email text, reason text);
 create table tw."_emailTemplate" (id uuid primary key default gen_random_uuid(), "deletedAt" timestamptz,
   name text, subject text, body text, "letterFiles" text);
-create table tw."_whatsAppMessage" (id uuid primary key default gen_random_uuid(), "deletedAt" timestamptz);
+create table tw."_whatsAppMessage" (id uuid primary key default gen_random_uuid(), "createdAt" timestamptz default '2026-11-01T00:00:00Z',
+  "deletedAt" timestamptz, direction text, body text, status text, "waMessageId" text, "templateName" text, error text,
+  "sentAt" timestamptz, "personId" uuid);
 "#;
 
 pub struct World {

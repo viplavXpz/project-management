@@ -162,6 +162,17 @@ pub async fn verify_pools(opts: &Options, src: &PgPool, dst: PgPool) -> Result<O
             .count() as u64;
         out.checks.push(Check { step: "calls".into(), expected, found: count("select count(*) from app.sales_calls where studio_id = $1 and twenty_id is not null").await? });
     }
+    // whatsapp
+    let wa = snap
+        .whatsapp
+        .iter()
+        .filter(|m| !m.deleted && m.person.is_some_and(|p| look.people.contains_key(&p)))
+        .count() as u64;
+    out.checks.push(Check {
+        step: "whatsapp".into(),
+        expected: wa,
+        found: count("select count(*) from app.sales_wa_messages where studio_id = $1 and twenty_id is not null").await?,
+    });
     // flags: every person Twenty marks must carry the flag here
     let mut wanted = 0u64;
     let mut set = 0u64;

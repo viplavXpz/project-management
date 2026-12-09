@@ -52,6 +52,8 @@ pub async fn run_pools(opts: &Options, src: &PgPool, dst: PgPool) -> Result<Repo
     steps::calls::run(&mut ctx).await?;
     steps::flags::run(&mut ctx).await?;
     steps::templates::run(&mut ctx).await?;
+    steps::whatsapp::run(&mut ctx).await?;
+    steps::recordings::run(&mut ctx).await?;
     finalize(&mut ctx).await?;
     let Ctx { sink, report, .. } = ctx;
     sink.finish().await?;
