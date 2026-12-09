@@ -3,7 +3,8 @@
 	 * The wrap-up card after a call (design §8.2). Not connected: one click ("Save and next"),
 	 * with "Call again", "WhatsApp instead" and "Call back on…". Connected: the status buttons, a
 	 * remark and the follow-up. While the provider has not said, both forms with a toggle.
-	 * Escape shrinks it to the pill; it is never closed until the call is saved. Owner: lane A.
+	 * Escape in the card shrinks it to the pill, keeping what was chosen and typed; it is never closed
+	 * until the call is saved. Owner: lane A.
 	 */
 	import { goto } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
@@ -27,13 +28,16 @@
 		destination,
 		formFor,
 		noAnswerHeading,
-		saveDisabled
+		saveDisabled,
+		shrinksOn
 	} from './wrapup-form';
 
-	let { pending, person, onshrink }: {
+	let { pending, person, expanded = true, onshrink }: {
 		pending: PendingWrapUp;
 		/** The person, once loaded. */
 		person: PersonDetail | null;
+		/** False while shrunk to the pill: the card stays, hidden, so nothing chosen is lost. */
+		expanded?: boolean;
 		onshrink: () => void;
 	} = $props();
 
@@ -49,6 +53,7 @@
 	let saving = $state(false);
 	const today = istToday();
 	let heading: HTMLElement | undefined = $state();
+	let card: HTMLElement | undefined = $state();
 
 	$effect(() => {
 		// A different pending call starts a fresh card.
@@ -64,8 +69,9 @@
 		void form;
 		status = null;
 	});
+	// Opening (or opening again from the pill) puts focus on the heading.
 	$effect(() => {
-		heading?.focus();
+		if (expanded) heading?.focus();
 	});
 
 	// The "Call back on…" choice of the no-answer form.
@@ -125,7 +131,9 @@
 		void save(() => wa?.run());
 	}
 	function onkey(e: KeyboardEvent) {
-		if (e.key === 'Escape') {
+		if (!expanded) return;
+		const inCard = !!card && e.target instanceof Node && card.contains(e.target);
+		if (shrinksOn(e, inCard)) {
 			e.preventDefault();
 			onshrink();
 		}
@@ -134,7 +142,7 @@
 
 <svelte:window onkeydown={onkey} />
 
-<div class="card" role="dialog" aria-modal="false" aria-labelledby="wrapup-h" data-testid="wrapup-card">
+<div class="card" role="dialog" aria-modal="false" aria-labelledby="wrapup-h" hidden={!expanded} bind:this={card} data-testid="wrapup-card">
 	<h2 id="wrapup-h" tabindex="-1" bind:this={heading}>
 		{#if form === 'no_answer'}
 			{noAnswerHeading(person?.name ?? 'this person', person ? person.tries + 1 : null)}
@@ -197,6 +205,9 @@
 		border-radius: var(--radius-card);
 		background: var(--surface-1);
 		box-shadow: var(--shadow-float);
+	}
+	.card[hidden] {
+		display: none;
 	}
 	h2 {
 		margin: 0;

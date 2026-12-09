@@ -35,9 +35,9 @@
 </script>
 
 {#if pending}
-	{#if expanded}
-		<WrapUpCard {pending} {person} onshrink={() => (expanded = false)} />
-	{:else}
+	<!-- Shrunk, the card stays mounted (hidden): the status, remark and day chosen are kept. -->
+	<WrapUpCard {pending} {person} {expanded} onshrink={() => (expanded = false)} />
+	{#if !expanded}
 		<WrapUpPill onopen={() => (expanded = true)} />
 	{/if}
 {/if}

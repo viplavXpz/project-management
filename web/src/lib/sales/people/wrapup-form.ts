@@ -33,6 +33,13 @@ export function onEscape(card: Card): Card {
 	return { ...card, expanded: false };
 }
 
+/** Whether a key shrinks the card: Escape pressed in the card itself. An Escape a date picker,
+ *  menu or dialog has already used (`defaultPrevented`), or one pressed elsewhere on the page,
+ *  leaves the card as it is. Shrinking keeps what the rep chose and typed. */
+export function shrinksOn(e: { key: string; defaultPrevented: boolean }, inCard: boolean): boolean {
+	return e.key === 'Escape' && !e.defaultPrevented && inCard;
+}
+
 /** Save is off while a save runs, and for a connected call until a status is chosen. */
 export function saveDisabled(form: 'no_answer' | 'connected', card: Card, status: SetStatusBody | null): boolean {
 	return card.saving || (form === 'connected' && !status);
