@@ -140,6 +140,32 @@ test('a rep adds a number, makes it main, removes the old one and corrects the t
 	await expect(page.getByTestId('edit-time-zone')).toContainText('Europe/London');
 });
 
+test('the sales lead moves unassigned people to a rep, who then has them', async ({ page }) => {
+	const free = f.people.filter((p) => p.owner_id === null);
+	expect(free.length, 'the fixture has unassigned people').toBeGreaterThan(0);
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/people?unassigned=true');
+	await hydrated(page);
+	const rows = page.getByTestId('person-row');
+	await expect(rows.first()).toContainText('Unassigned');
+	const names: string[] = [];
+	for (const p of free.slice(0, 2)) {
+		const row = rows.filter({ hasText: p.name });
+		await row.getByTestId('person-pick').check();
+		names.push(p.name);
+	}
+	await page.getByTestId('people-move').click();
+	const dialog = page.getByRole('dialog', { name: /^Move \d+ (person|people)$/ });
+	await pickOption(dialog.getByTestId('move-to'), 'Ravi Rep');
+	await dialog.getByTestId('move-save').click();
+	await expect(page.getByText(/moved to Ravi Rep/)).toBeVisible();
+
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/people');
+	await hydrated(page);
+	for (const name of names) await expect(page.getByTestId('person-row').filter({ hasText: name })).toBeVisible();
+});
+
 test('the phone menu opens with the keyboard and Copy number copies the number', async ({ page, context }) => {
 	const p = mine();
 	await context.grantPermissions(['clipboard-read', 'clipboard-write']);

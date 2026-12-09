@@ -14,6 +14,8 @@
 	import BookMeeting from '$lib/sales/google/BookMeeting.svelte';
 	import EmailTab from '$lib/sales/google/EmailTab.svelte';
 	import MeetingLine from '$lib/sales/google/MeetingLine.svelte';
+	import MoveDialog from '$lib/sales/people/MoveDialog.svelte';
+	import { canAssign, ownerText } from '$lib/sales/people/assign';
 	import SendBrochure from '$lib/sales/google/SendBrochure.svelte';
 	import WhatsAppTab from '$lib/sales/whatsapp/WhatsAppTab.svelte';
 	import CompanyPeople from '$lib/sales/people/CompanyPeople.svelte';
@@ -68,6 +70,11 @@
 	// What a live hint about this person refetches is the page's own key (`depends` in the load).
 	$effect(() => onLive(['sales_person'], () => void invalidate(`app:sales_person:${person.id}`)));
 
+	// The lead sees who has the person and moves them by hand (design §9.2).
+	const canSeeAll = $derived((data.me.sales_caps ?? []).includes('sales.see_all'));
+	const canMove = $derived(canAssign(data.me));
+	let moving = $state(false);
+
 	// A meeting booked from the header redraws the meeting line straight away.
 	let booked = $state(0);
 
@@ -77,6 +84,7 @@
 			person.job_title,
 			person.company_name,
 			person.location,
+			canSeeAll ? `Owner: ${ownerText(person)}` : '',
 			person.time_zone && localTime(person.time_zone) ? `local time ${localTime(person.time_zone)}` : ''
 		]
 			.filter(Boolean)
@@ -102,8 +110,15 @@
 	{#snippet side()}
 		<BookMeeting personId={person.id} onbooked={() => booked++} />
 		<SendBrochure personId={person.id} />
+		{#if canMove}
+			<button type="button" class="btn quiet" onclick={() => (moving = true)} data-testid="person-move">Move to…</button>
+		{/if}
 	{/snippet}
 </PageHeader>
+
+{#if canMove}
+	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} />
+{/if}
 
 <PersonHeader {person} />
 
