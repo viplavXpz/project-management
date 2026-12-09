@@ -1,0 +1,143 @@
+//! The team board's counts (design §9.4). Plain queries in a `with_user` transaction: the board
+//! is for holders of `sales.see_all`, who see every row.
+
+use chrono::{DateTime, NaiveDate, Utc};
+use domain::ids::{StudioId, UserId};
+use domain::sales::settings::{RepDay, RepDayKey};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+/// The instants one rep's counts run over, worked out in the rep's own time zone.
+#[derive(Debug, Clone)]
+pub struct RepWindow {
+    pub rep: UserId,
+    /// The rep's local date.
+    pub today: NaiveDate,
+    pub today_from: DateTime<Utc>,
+    pub today_to: DateTime<Utc>,
+    /// Start of the pick-up window (the first of the last few working days).
+    pub window_from: DateTime<Utc>,
+    /// Start of the rep's week (Monday).
+    pub week_from: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RepCounts {
+    pub dials_today: i64,
+    pub called_today: i64,
+    pub dials_window: i64,
+    pub answered_window: i64,
+    pub meetings_week: i64,
+    pub late_follow_ups: i64,
+}
+
+type CountRow = (Uuid, i64, i64, i64, i64, i64, i64);
+
+/// The counts of each window's rep, in the order given.
+pub async fn rep_counts(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    windows: &[RepWindow],
+) -> Result<Vec<(UserId, RepCounts)>, sqlx::Error> {
+    if windows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let reps: Vec<Uuid> = windows.iter().map(|w| w.rep.as_uuid()).collect();
+    let today: Vec<NaiveDate> = windows.iter().map(|w| w.today).collect();
+    let today_from: Vec<DateTime<Utc>> = windows.iter().map(|w| w.today_from).collect();
+    let today_to: Vec<DateTime<Utc>> = windows.iter().map(|w| w.today_to).collect();
+    let window_from: Vec<DateTime<Utc>> = windows.iter().map(|w| w.window_from).collect();
+    let week_from: Vec<DateTime<Utc>> = windows.iter().map(|w| w.week_from).collect();
+    let rows: Vec<CountRow> = sqlx::query_as(
+        "select r.rep, \
+           (select count(*) from app.sales_calls c where c.studio_id = $1 and c.rep_id = r.rep \
+              and c.direction = 'out' and c.started_at >= r.today_from and c.started_at < r.today_to), \
+           (select count(distinct c.person_id) from app.sales_calls c where c.studio_id = $1 \
+              and c.rep_id = r.rep and c.direction = 'out' \
+              and c.started_at >= r.today_from and c.started_at < r.today_to), \
+           (select count(*) from app.sales_calls c where c.studio_id = $1 and c.rep_id = r.rep \
+              and c.direction = 'out' and c.started_at >= r.window_from and c.started_at < r.today_to), \
+           (select count(*) from app.sales_calls c where c.studio_id = $1 and c.rep_id = r.rep \
+              and c.direction = 'out' and c.result = 'answered' \
+              and c.started_at >= r.window_from and c.started_at < r.today_to), \
+           (select count(*) from app.sales_timeline t join app.sales_people p on p.id = t.person_id \
+              where t.studio_id = $1 and t.kind = 'status' and t.data ->> 'to' = 'MS' \
+                and t.at >= r.week_from and t.at < r.today_to \
+                and coalesce(t.actor_id, p.owner_id) = r.rep), \
+           (select count(*) from app.sales_people p where p.studio_id = $1 and p.owner_id = r.rep \
+              and p.lane in ('working', 'meeting') and p.follow_up_on < r.today) \
+         from unnest($2::uuid[], $3::date[], $4::timestamptz[], $5::timestamptz[], \
+                     $6::timestamptz[], $7::timestamptz[]) \
+              as r(rep, today, today_from, today_to, window_from, week_from)",
+    )
+    .bind(studio.as_uuid())
+    .bind(&reps)
+    .bind(&today)
+    .bind(&today_from)
+    .bind(&today_to)
+    .bind(&window_from)
+    .bind(&week_from)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(rep, a, b, c, d, e, f)| {
+            (
+                UserId(rep),
+                RepCounts {
+                    dials_today: a,
+                    called_today: b,
+                    dials_window: c,
+                    answered_window: d,
+                    meetings_week: e,
+                    late_follow_ups: f,
+                },
+            )
+        })
+        .collect())
+}
+
+/// Fresh leads left: unassigned people in the working lane at UNKNOWN or FU with a valid main
+/// phone.
+pub async fn fresh_pool(conn: &mut PgConnection, studio: StudioId) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "select count(*) from app.sales_people p \
+         where p.studio_id = $1 and p.owner_id is null and p.lane = 'working' \
+           and p.status in ('UNKNOWN', 'FU') \
+           and exists (select 1 from app.sales_phones ph \
+                       where ph.person_id = p.id and ph.is_main and ph.valid)",
+    )
+    .bind(studio.as_uuid())
+    .fetch_one(conn)
+    .await
+}
+
+/// Leads out of tries, waiting for review.
+pub async fn parked(conn: &mut PgConnection, studio: StudioId) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "select count(*) from app.sales_people where studio_id = $1 and parked_at is not null",
+    )
+    .bind(studio.as_uuid())
+    .fetch_one(conn)
+    .await
+}
+
+/// A rep's day settings (target, working days, time zone).
+pub async fn rep_day(conn: &mut PgConnection, rep: UserId) -> Result<RepDay, sqlx::Error> {
+    crate::sales::settings::rep_get::<RepDayKey>(conn, rep).await
+}
+
+/// The dates a rep is away, as lane B stores them (rep setting `day.away`: a list of
+/// `{from, to}` days, both inclusive). Anything unreadable counts as no leave.
+pub async fn away_ranges(
+    conn: &mut PgConnection,
+    rep: UserId,
+) -> Result<Vec<(NaiveDate, NaiveDate)>, sqlx::Error> {
+    let raw: Option<serde_json::Value> = sqlx::query_scalar(
+        "select value from app.sales_rep_settings where user_id = $1 and key = 'day.away'",
+    )
+    .bind(rep.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(domain::sales::lead::days::parse_away(raw.as_ref()))
+}

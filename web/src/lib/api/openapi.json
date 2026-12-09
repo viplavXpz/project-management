@@ -9636,6 +9636,287 @@
         ]
       }
     },
+    "/api/sales/board": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "board",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/numbers": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "numbers",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "path",
+            "description": "First day (the reps' local dates); default 29 days before `to`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "path",
+            "description": "Last day, inclusive; default today.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "path",
+            "description": "`rep`, `list`, `segment`, `country` or `week` (default).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "rep_id",
+            "in": "path",
+            "description": "Only this rep.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NumbersResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/numbers.csv": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "numbers_csv",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "path",
+            "description": "First day (the reps' local dates); default 29 days before `to`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "path",
+            "description": "Last day, inclusive; default today.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          },
+          {
+            "name": "by",
+            "in": "path",
+            "description": "`rep`, `list`, `segment`, `country` or `week` (default).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "rep_id",
+            "in": "path",
+            "description": "Only this rep.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One line per row",
+            "content": {
+              "text/csv": {}
+            }
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/onboard": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "onboard",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesOnboarded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "already_onboarded (with project_id) or client_exists (with client_company_id)"
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/onboard/{company_id}/check": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "onboard_check",
+        "parameters": [
+          {
+            "name": "company_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesOnboardCheck"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/people/{id}/wrap-up": {
       "post": {
         "tags": [
@@ -9679,6 +9960,76 @@
           },
           "422": {
             "description": "invalid"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/settings/lead": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "get_settings",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadSettings"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "put_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeadSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadSettings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
           }
         },
         "security": [
@@ -10340,6 +10691,78 @@
             "description": "`call | meeting | email | whatsapp | other`."
           }
         }
+      },
+      "Alert": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Fresh leads cover fewer working days than the rules want.",
+            "required": [
+              "days_left",
+              "left",
+              "kind"
+            ],
+            "properties": {
+              "days_left": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "fresh_leads_low"
+                ]
+              },
+              "left": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Leads out of tries wait for review.",
+            "required": [
+              "count",
+              "kind"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "parked_waiting"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The WhatsApp number's rating fell to yellow or red.",
+            "required": [
+              "rating",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "number_rating_dropped"
+                ]
+              },
+              "rating": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "Something for the lead to act on, above the table."
       },
       "AnchorBody": {
         "type": "object",
@@ -11127,6 +11550,133 @@
           }
         }
       },
+      "BoardRep": {
+        "type": "object",
+        "required": [
+          "rep_id",
+          "name",
+          "called_today",
+          "target",
+          "dials_today",
+          "pickup_rate_3d",
+          "team_pickup_rate_3d",
+          "meetings_week",
+          "late_follow_ups",
+          "flags",
+          "away_today"
+        ],
+        "properties": {
+          "away_today": {
+            "type": "boolean"
+          },
+          "called_today": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Different people called today."
+          },
+          "dials_today": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Calls made today."
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepFlag"
+            }
+          },
+          "late_follow_ups": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "meetings_week": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pickup_rate_3d": {
+            "type": "number",
+            "format": "double",
+            "description": "Pick-up rate over the last working days, 0 to 1."
+          },
+          "rep_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "team_pickup_rate_3d": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "BoardResponse": {
+        "type": "object",
+        "required": [
+          "reps",
+          "alerts"
+        ],
+        "properties": {
+          "alerts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            }
+          },
+          "reps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BoardRep"
+            }
+          }
+        }
+      },
+      "BoardRules": {
+        "type": "object",
+        "description": "When the board flags a rep or raises an alert (design §9.4).",
+        "properties": {
+          "fresh_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Fresh leads for fewer working days of team targets than this raise an alert.",
+            "default": 5,
+            "minimum": 0
+          },
+          "late_follow_ups": {
+            "type": "integer",
+            "format": "int32",
+            "description": "More late follow-ups than this flags a rep.",
+            "default": 5,
+            "minimum": 0
+          },
+          "pickup_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Working days the pick-up rate is read over.",
+            "default": 3,
+            "minimum": 0
+          },
+          "pickup_min_dials": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The fewest dials in those days for the flag to apply.",
+            "default": 60,
+            "minimum": 0
+          },
+          "pickup_ratio": {
+            "type": "number",
+            "format": "float",
+            "description": "A rep's pick-up rate under this share of the team's is flagged.",
+            "default": 0.5
+          }
+        }
+      },
       "BookedWork": {
         "type": "object",
         "description": "One of the things a person is booked on at the same time.",
@@ -11395,6 +11945,17 @@
           }
         },
         "additionalProperties": false
+      },
+      "By": {
+        "type": "string",
+        "description": "What the numbers are cut by.",
+        "enum": [
+          "rep",
+          "list",
+          "segment",
+          "country",
+          "week"
+        ]
       },
       "CalendarView": {
         "type": "object",
@@ -12226,6 +12787,22 @@
                 "description": "\"Your turn\": the first item of `needs_you` the caller can do something about and that does\nnot wait for another one. Absent when it is nobody's turn, or a colleague's."
               }
             ]
+          }
+        }
+      },
+      "ClientRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -14368,6 +14945,7 @@
           "double_booked",
           "digest",
           "admin_alert",
+          "sales_onboarded",
           "test"
         ]
       },
@@ -15816,6 +16394,25 @@
           "version_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "LeadSettings": {
+        "type": "object",
+        "required": [
+          "board",
+          "lost_reasons"
+        ],
+        "properties": {
+          "board": {
+            "$ref": "#/components/schemas/BoardRules"
+          },
+          "lost_reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Reasons for \"not going ahead\"."
           }
         }
       },
@@ -17442,6 +18039,118 @@
           }
         }
       },
+      "NumbersResponse": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "by",
+          "rows",
+          "totals",
+          "reasons"
+        ],
+        "properties": {
+          "by": {
+            "$ref": "#/components/schemas/By",
+            "description": "The cut used (a caller without `sales.numbers` always gets `week`)."
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReasonCount"
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NumbersRow"
+            }
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/NumbersRow"
+          }
+        }
+      },
+      "NumbersRow": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "dials",
+          "people_called",
+          "pickups",
+          "pickup_rate",
+          "talk_minutes",
+          "meetings",
+          "discovery_done",
+          "onboarded",
+          "not_going_ahead"
+        ],
+        "properties": {
+          "dials": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "discovery_done": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "meetings": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "not_going_ahead": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "onboarded": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "people_called": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "per_100_people": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Per100",
+                "description": "Only when cut by list, with the people in the list as the base."
+              }
+            ]
+          },
+          "pickup_rate": {
+            "type": "number",
+            "format": "double",
+            "description": "Answered over dials, 0 to 1."
+          },
+          "pickups": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "talk_minutes": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "OnBehalfClient": {
         "type": "object",
         "description": "A decision the studio recorded on the client's behalf, as the client reads it: how, when\nand the note; never who recorded it.",
@@ -17501,6 +18210,38 @@
         "properties": {
           "on": {
             "type": "boolean"
+          }
+        }
+      },
+      "OnboardRequest": {
+        "type": "object",
+        "required": [
+          "company_id",
+          "project_name",
+          "contact_person_ids"
+        ],
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "contact_person_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "use_client_company_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Reuse this portal client instead of making one."
           }
         }
       },
@@ -17892,6 +18633,24 @@
               "type": "string"
             },
             "description": "Project names."
+          }
+        }
+      },
+      "Per100": {
+        "type": "object",
+        "description": "Pick-ups and meetings per 100 people of an import list.",
+        "required": [
+          "pickups",
+          "meetings"
+        ],
+        "properties": {
+          "meetings": {
+            "type": "number",
+            "format": "double"
+          },
+          "pickups": {
+            "type": "number",
+            "format": "double"
           }
         }
       },
@@ -19386,6 +20145,22 @@
           }
         }
       },
+      "ReasonCount": {
+        "type": "object",
+        "required": [
+          "reason",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
       "RecentAlertView": {
         "type": "object",
         "description": "An admin alert raised lately (P-9).",
@@ -20059,6 +20834,13 @@
           }
         },
         "additionalProperties": false
+      },
+      "RepFlag": {
+        "type": "string",
+        "enum": [
+          "pickup_far_below_team",
+          "behind_on_follow_ups"
+        ]
       },
       "Reprocess": {
         "type": "object",
@@ -21121,6 +21903,97 @@
       "SalesCallId": {
         "type": "string",
         "format": "uuid"
+      },
+      "SalesContactView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "Status code, for example `DC`."
+          }
+        }
+      },
+      "SalesOnboardCheck": {
+        "type": "object",
+        "required": [
+          "company_name",
+          "already_onboarded",
+          "existing_clients",
+          "people"
+        ],
+        "properties": {
+          "already_onboarded": {
+            "type": "boolean"
+          },
+          "company_name": {
+            "type": "string"
+          },
+          "existing_clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientRef"
+            },
+            "description": "Portal clients with the same name, any letter case."
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SalesContactView"
+            }
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "SalesOnboarded": {
+        "type": "object",
+        "required": [
+          "client_company_id",
+          "project_id",
+          "project_code"
+        ],
+        "properties": {
+          "client_company_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_code": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       },
       "SalesPersonId": {
         "type": "string",

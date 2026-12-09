@@ -2729,6 +2729,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["board"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/numbers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["numbers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/numbers.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["numbers_csv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/onboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["onboard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/onboard/{company_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["onboard_check"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/people/{id}/wrap-up": {
         parameters: {
             query?: never;
@@ -2739,6 +2819,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["wrap_up"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/settings/lead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_settings"];
+        put: operations["put_settings"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2958,6 +3054,24 @@ export interface components {
             note: string;
             /** @description `call | meeting | email | whatsapp | other`. */
             via: string;
+        };
+        /** @description Something for the lead to act on, above the table. */
+        Alert: {
+            /** Format: int32 */
+            days_left: number;
+            /** @enum {string} */
+            kind: "fresh_leads_low";
+            /** Format: int32 */
+            left: number;
+        } | {
+            /** Format: int32 */
+            count: number;
+            /** @enum {string} */
+            kind: "parked_waiting";
+        } | {
+            /** @enum {string} */
+            kind: "number_rating_dropped";
+            rating: string;
         };
         /** @description A mark as the browser sends it. There is no frame rate: the server copies it from the file. */
         AnchorBody: {
@@ -3187,6 +3301,73 @@ export interface components {
              */
             version_id?: string | null;
         };
+        BoardRep: {
+            away_today: boolean;
+            /**
+             * Format: int64
+             * @description Different people called today.
+             */
+            called_today: number;
+            /**
+             * Format: int64
+             * @description Calls made today.
+             */
+            dials_today: number;
+            flags: components["schemas"]["RepFlag"][];
+            /** Format: int64 */
+            late_follow_ups: number;
+            /** Format: int64 */
+            meetings_week: number;
+            name: string;
+            /**
+             * Format: double
+             * @description Pick-up rate over the last working days, 0 to 1.
+             */
+            pickup_rate_3d: number;
+            /** Format: uuid */
+            rep_id: string;
+            /** Format: int32 */
+            target: number;
+            /** Format: double */
+            team_pickup_rate_3d: number;
+        };
+        BoardResponse: {
+            alerts: components["schemas"]["Alert"][];
+            reps: components["schemas"]["BoardRep"][];
+        };
+        /** @description When the board flags a rep or raises an alert (design §9.4). */
+        BoardRules: {
+            /**
+             * Format: int32
+             * @description Fresh leads for fewer working days of team targets than this raise an alert.
+             * @default 5
+             */
+            fresh_days: number;
+            /**
+             * Format: int32
+             * @description More late follow-ups than this flags a rep.
+             * @default 5
+             */
+            late_follow_ups: number;
+            /**
+             * Format: int32
+             * @description Working days the pick-up rate is read over.
+             * @default 3
+             */
+            pickup_days: number;
+            /**
+             * Format: int32
+             * @description The fewest dials in those days for the flag to apply.
+             * @default 60
+             */
+            pickup_min_dials: number;
+            /**
+             * Format: float
+             * @description A rep's pick-up rate under this share of the team's is flagged.
+             * @default 0.5
+             */
+            pickup_ratio: number;
+        };
         /** @description One of the things a person is booked on at the same time. */
         BookedWork: {
             /** Format: uuid */
@@ -3269,6 +3450,11 @@ export interface components {
              */
             item_id?: string | null;
         };
+        /**
+         * @description What the numbers are cut by.
+         * @enum {string}
+         */
+        By: "rep" | "list" | "segment" | "country" | "week";
         CalendarView: {
             /** @description `HH:MM` */
             day_end: string;
@@ -3516,6 +3702,11 @@ export interface components {
             /** @description Finals taken back by the studio and not released again (D13), oldest first. */
             withdrawn_finals: components["schemas"]["WithdrawnFinalView"][];
             your_turn?: null | components["schemas"]["NeedItem"];
+        };
+        ClientRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         /**
          * @description What a client reads: Draft · With the studio · Being worked on · Changed in Version N ·
@@ -4218,7 +4409,7 @@ export interface components {
          * @description Every event of the catalogue.
          * @enum {string}
          */
-        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "handed_over" | "artist_shared" | "share_failed" | "qc_requested" | "qc_answered" | "qc_ended" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
+        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "handed_over" | "artist_shared" | "share_failed" | "qc_requested" | "qc_answered" | "qc_ended" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "sales_onboarded" | "test";
         /** @description The planned dates as the page showed them. */
         ExpectedDates: {
             /** Format: date */
@@ -4696,6 +4887,11 @@ export interface components {
             state: components["schemas"]["ReviewState"];
             /** Format: uuid */
             version_id: string;
+        };
+        LeadSettings: {
+            board: components["schemas"]["BoardRules"];
+            /** @description Reasons for "not going ahead". */
+            lost_reasons: string[];
         };
         /**
          * @description The 3D lighting presets, generated in code (D36).
@@ -5238,6 +5434,43 @@ export interface components {
             /** @description WhatsApp notifications really go out (`NOTIFY_WHATSAPP=on`, P-3). */
             whatsapp_live: boolean;
         };
+        NumbersResponse: {
+            /** @description The cut used (a caller without `sales.numbers` always gets `week`). */
+            by: components["schemas"]["By"];
+            /** Format: date */
+            from: string;
+            reasons: components["schemas"]["ReasonCount"][];
+            rows: components["schemas"]["NumbersRow"][];
+            /** Format: date */
+            to: string;
+            totals: components["schemas"]["NumbersRow"];
+        };
+        NumbersRow: {
+            /** Format: int64 */
+            dials: number;
+            /** Format: int64 */
+            discovery_done: number;
+            key: string;
+            label: string;
+            /** Format: int64 */
+            meetings: number;
+            /** Format: int64 */
+            not_going_ahead: number;
+            /** Format: int64 */
+            onboarded: number;
+            /** Format: int64 */
+            people_called: number;
+            per_100_people?: null | components["schemas"]["Per100"];
+            /**
+             * Format: double
+             * @description Answered over dials, 0 to 1.
+             */
+            pickup_rate: number;
+            /** Format: int64 */
+            pickups: number;
+            /** Format: int64 */
+            talk_minutes: number;
+        };
         /**
          * @description A decision the studio recorded on the client's behalf, as the client reads it: how, when
          *     and the note; never who recorded it.
@@ -5260,6 +5493,17 @@ export interface components {
         };
         OnBody: {
             on: boolean;
+        };
+        OnboardRequest: {
+            /** Format: uuid */
+            company_id: string;
+            contact_person_ids: string[];
+            project_name: string;
+            /**
+             * Format: uuid
+             * @description Reuse this portal client instead of making one.
+             */
+            use_client_company_id?: string | null;
         };
         OneItem: {
             /**
@@ -5404,6 +5648,13 @@ export interface components {
             code: string;
             /** @description Project names. */
             projects: string[];
+        };
+        /** @description Pick-ups and meetings per 100 people of an import list. */
+        Per100: {
+            /** Format: double */
+            meetings: number;
+            /** Format: double */
+            pickups: number;
         };
         /** @description The person as the personal-data page shows them. */
         PersonPrivacyView: {
@@ -5879,6 +6130,11 @@ export interface components {
             /** @description When the reader last told them about this version. */
             told_at?: string | null;
         };
+        ReasonCount: {
+            /** Format: int64 */
+            count: number;
+            reason: string;
+        };
         /** @description An admin alert raised lately (P-9). */
         RecentAlertView: {
             at: string;
@@ -6094,6 +6350,8 @@ export interface components {
             /** @description Every milestone of the project, in the new order. */
             ids: string[];
         };
+        /** @enum {string} */
+        RepFlag: "pickup_far_below_team" | "behind_on_follow_ups";
         Reprocess: {
             /** @description EXR files only: `standard` (sRGB) or `aces_sdr`. */
             exr_view?: string | null;
@@ -6424,6 +6682,31 @@ export interface components {
         };
         /** Format: uuid */
         SalesCallId: string;
+        SalesContactView: {
+            email?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            phone?: string | null;
+            /** @description Status code, for example `DC`. */
+            status: string;
+        };
+        SalesOnboardCheck: {
+            already_onboarded: boolean;
+            company_name: string;
+            /** @description Portal clients with the same name, any letter case. */
+            existing_clients: components["schemas"]["ClientRef"][];
+            people: components["schemas"]["SalesContactView"][];
+            /** Format: uuid */
+            project_id?: string | null;
+        };
+        SalesOnboarded: {
+            /** Format: uuid */
+            client_company_id: string;
+            project_code: string;
+            /** Format: uuid */
+            project_id: string;
+        };
         /** Format: uuid */
         SalesPersonId: string;
         /**
@@ -14922,6 +15205,195 @@ export interface operations {
             };
         };
     };
+    board: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    numbers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description First day (the reps' local dates); default 29 days before `to`. */
+                from: string | null;
+                /** @description Last day, inclusive; default today. */
+                to: string | null;
+                /** @description `rep`, `list`, `segment`, `country` or `week` (default). */
+                by: string | null;
+                /** @description Only this rep. */
+                rep_id: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NumbersResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    numbers_csv: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description First day (the reps' local dates); default 29 days before `to`. */
+                from: string | null;
+                /** @description Last day, inclusive; default today. */
+                to: string | null;
+                /** @description `rep`, `list`, `segment`, `country` or `week` (default). */
+                by: string | null;
+                /** @description Only this rep. */
+                rep_id: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One line per row */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                };
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    onboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnboardRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesOnboarded"];
+                };
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description already_onboarded (with project_id) or client_exists (with client_company_id) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    onboard_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesOnboardCheck"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     wrap_up: {
         parameters: {
             query?: never;
@@ -14953,6 +15425,73 @@ export interface operations {
                 content?: never;
             };
             /** @description invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadSettings"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeadSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadSettings"];
+                };
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
