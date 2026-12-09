@@ -77,6 +77,7 @@ async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harness 
         google: Arc::new(auth::google::UnconfiguredVerifier),
         storage: Arc::new(storage::MemoryStore::new()),
         sales: std::sync::Arc::new(api::sales_deps::SalesDeps::fake()),
+        assistant: api::state::AssistantDeps::not_configured(),
     };
     Harness {
         app: build_app(state),

@@ -136,6 +136,7 @@ async fn world_with(pool: PgPool, timing: LiveTiming, tweak: impl FnOnce(&mut Co
         google: Arc::new(auth::google::UnconfiguredVerifier),
         storage: Arc::new(storage::MemoryStore::new()),
         sales: std::sync::Arc::new(api::sales_deps::SalesDeps::fake()),
+        assistant: api::state::AssistantDeps::not_configured(),
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

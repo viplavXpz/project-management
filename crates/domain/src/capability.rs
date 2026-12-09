@@ -113,6 +113,8 @@ catalogue! {
     SalesNumbers, "sales.numbers", "Sales", "See team numbers", StudioOnly, false, true;
     SalesRecordingsAll, "sales.recordings_all", "Sales", "Listen to any call recording", StudioOnly, false, true;
     SalesCallingAdmin, "sales.calling_admin", "Sales", "Manage calling users", StudioOnly, true, true;
+    // AI helper (design 5.5): Lead and Artist by default, Admin by being Admin; never a freelancer.
+    AssistantUse, "assistant.use", "Assistant", "Use the AI helper", StudioOnly, false, true;
 }
 
 impl Cap {

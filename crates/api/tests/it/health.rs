@@ -35,6 +35,7 @@ fn app_with_store(pool: PgPool, storage: Arc<dyn ObjectStore>) -> axum::Router {
         google: Arc::new(auth::google::UnconfiguredVerifier),
         storage,
         sales: std::sync::Arc::new(api::sales_deps::SalesDeps::fake()),
+        assistant: api::state::AssistantDeps::not_configured(),
     })
 }
 

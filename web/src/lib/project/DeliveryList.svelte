@@ -292,15 +292,13 @@
 				<button class="btn" class:quiet={s.finals.length > 0} type="button" aria-disabled={busy} onclick={() => startFinal(s.deliveryMilestone!.id)}>
 					{s.finals.length === 0 ? 'Add final files' : 'Add other final files'}
 				</button>
-			{:else}
-				<p class="muted">Add a final delivery milestone to the plan first.</p>
 			{/if}
 			<FormMessage message={messages.start ?? ''} />
 		</div>
 	{/if}
 
 	{#if s.finals.length === 0}
-		<EmptyState testid="no-finals" line="No final files yet." />
+		<EmptyState testid="no-finals" line={s.can.upload && !s.archived && !s.readOnly && !s.deliveryMilestone ? 'No final files yet. Add a final delivery milestone to the plan first.' : 'No final files yet.'} />
 	{/if}
 
 	{#each s.finals as v (v.id)}

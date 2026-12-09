@@ -4,12 +4,11 @@
 	import ClientHistory from '$lib/client/ClientHistory.svelte';
 	import ExportButtons from '$lib/export/ExportButtons.svelte';
 	import History from '$lib/project/History.svelte';
-	import ProjectTabs from '$lib/project/ProjectTabs.svelte';
+	import ProjectHeadPanel from '$lib/studio/ProjectHeadPanel.svelte';
 	import { HISTORY_PAGE, MAX_SEARCH_PAGES, entryIdOf, hasMore } from '$lib/project/history-page';
 	import type { HistoryEntryClient, HistoryEntryStudio } from '$lib/project/types';
 
 	import Dialog from '$lib/ui/Dialog.svelte';
-	import PageHeader from '$lib/ui/PageHeader.svelte';
 
 	let { data } = $props();
 	let exporting = $state(false);
@@ -121,6 +120,7 @@
 	<ClientHistory
 		id={data.id}
 		name={data.name}
+		head={data.clientHead!}
 		entries={entries as HistoryEntryClient[]}
 		{more}
 		{loading}
@@ -131,8 +131,13 @@
 		bind:notice
 	/>
 {:else}
-<PageHeader title="History" parent={{ label: data.name, href: `/projects/${data.id}` }} menu={data.canExport && !data.previewing ? [{ label: 'Export the history', onselect: () => (exporting = true) }] : []} />
-<ProjectTabs id={data.id} side="studio" />
+<ProjectHeadPanel
+	id={data.id}
+	head={data.studioHead!}
+	section="History"
+	previewing={data.previewing}
+	menu={data.canExport ? [{ label: 'Export the history', onselect: () => (exporting = true) }, { type: 'separator' }] : []}
+/>
 
 {#if missing}
 	<p class="studio-note" role="status" tabindex="-1" bind:this={notice} data-testid="entry-missing">

@@ -3,6 +3,8 @@ pub mod admin_jobs;
 pub mod admin_roles;
 pub mod admin_users;
 pub mod assignments;
+// AI helper
+pub mod assistant;
 pub mod audit;
 pub mod auth;
 pub mod briefs;

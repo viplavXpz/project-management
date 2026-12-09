@@ -24,7 +24,7 @@
 	import type { DayRange, Option } from '$lib/ui/types';
 	import PeopleCell from './PeopleCell.svelte';
 	import StatusCell from './StatusCell.svelte';
-	import { reviewFacts, versionTitle, type Row } from './milestones';
+	import { KIND_HINT, reviewFacts, versionTitle, type Row } from './milestones';
 	import { askPlanChange } from './plan-change';
 
 	const KINDS: Option[] = [
@@ -275,7 +275,7 @@
 				</div>
 			{/if}
 			{#if !isDelivery}
-				<Field label="Kind" hint={locked ? 'Agreed with the client: ask them to make it internal' : f.kind === 'internal' ? 'Clients see this name and its status' : undefined} width="full">
+				<Field label="Kind" hint={locked ? 'Agreed with the client: ask them to make it internal' : KIND_HINT[f.kind]} width="full">
 					{#snippet children(a)}
 						<Select bind:value={f.kind} options={KINDS} disabled={locked} onValueChange={() => (message = '')} {...a.kit} />
 					{/snippet}

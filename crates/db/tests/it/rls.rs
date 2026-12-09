@@ -94,6 +94,12 @@ const ALL_TABLES: &[&str] = &[
     "ops_sign_in_alerts",
     // Plan 7 x 8 (C7-3): hashes of opted-out numbers of erased people.
     "notify_whatsapp_tombstones",
+    // AI helper (0080): the studio's helper switch and limits.
+    "assistant_settings",
+    // AI helper (0081): each person's messages and tokens per day.
+    "assistant_usage",
+    // AI helper (0082): each person's change cards.
+    "assistant_cards",
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions,
@@ -661,6 +667,33 @@ async fn populate_everything(w: &World) {
     .execute(&w.db.admin)
     .await
     .unwrap();
+    // AI helper (0080): the studio's helper settings.
+    sqlx::query(
+        "insert into app.assistant_settings (studio_id, enabled, updated_by, updated_at) \
+         values ($1, true, $2, now())",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.admin.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    // AI helper (0081): one person's day of helper use.
+    sqlx::query(
+        "insert into app.assistant_usage (studio_id, user_id, day, messages, tokens)          values ($1, $2, '2026-12-01', 1, 100)",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.admin.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap(); // AI helper (0082): one person's change card.
+    sqlx::query(
+        "insert into app.assistant_cards (id, studio_id, user_id, lines, created_at, expires_at)          values (uuidv7(), $1, $2, '[]', now(), now() + interval '30 minutes')",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.admin.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
 }
 
 async fn app_tables(admin: &PgPool) -> Vec<(String, bool, bool)> {
@@ -1043,6 +1076,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
     let expected_definers = [
         "admin_delete_invitee",
         "ask_plan_question",
+        // AI helper (0081): the studio's monthly tokens and the once-a-month notice.
+        "assistant_claim_warning",
+        "assistant_studio_tokens",
         // Plan 8 H2: the audit project derivation (trigger and its map), the owner's alone.
         "audit_backfill_projects",
         "audit_commit_order",
@@ -2603,4 +2639,211 @@ async fn pending_shares_are_the_studios_and_follow_the_rule(pool: PgPool) {
         let code = e.as_database_error().and_then(|d| d.code()).unwrap();
         assert_eq!(code, "42501", "{sql}");
     }
+}
+
+/// AI helper (0080): every active studio person reads the studio's helper settings (the panel
+/// needs the switch); only a holder of `settings.manage` writes them; clients read nothing and
+/// nobody deletes the row.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn assistant_settings_are_read_by_the_studio_and_written_by_settings_managers(pool: PgPool) {
+    let w = world(pool).await;
+    let studio = w.s.id.as_uuid();
+    let insert = async |user: UserId| {
+        with_user(&w.db.app, user, async |c| {
+            sqlx::query(
+                "insert into app.assistant_settings (studio_id, updated_by, updated_at) \
+                 values ($1, $2, now())",
+            )
+            .bind(studio)
+            .bind(user.as_uuid())
+            .execute(c)
+            .await
+            .map(|r| r.rows_affected())
+        })
+        .await
+    };
+    let update = async |user: UserId| {
+        with_user(&w.db.app, user, async |c| {
+            sqlx::query("update app.assistant_settings set daily_messages = 5, updated_by = $1")
+                .bind(user.as_uuid())
+                .execute(c)
+                .await
+                .map(|r| r.rows_affected())
+        })
+        .await
+    };
+    let seen = async |user: UserId| {
+        with_user(&w.db.app, user, async |c| {
+            sqlx::query_scalar::<_, i64>("select count(*) from app.assistant_settings")
+                .fetch_one(c)
+                .await
+        })
+        .await
+        .unwrap()
+    };
+
+    // An artist (no settings.manage) and a client cannot create the row.
+    assert_permission_denied(insert(w.artist).await, "artist insert");
+    assert_permission_denied(insert(w.riya).await, "client insert");
+    // The Admin can; the defaults are the design's.
+    assert_eq!(insert(w.admin).await.unwrap(), 1);
+    let defaults: (bool, i32, i64, Option<DateTime<Utc>>) = sqlx::query_as(
+        "select enabled, daily_messages, monthly_tokens, warned_at from app.assistant_settings",
+    )
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(defaults, (false, 100, 20_000_000, None));
+
+    // Studio people read it; a client does not.
+    assert_eq!(seen(w.admin).await, 1);
+    assert_eq!(seen(w.artist).await, 1);
+    assert_eq!(seen(w.riya).await, 0);
+
+    // Only settings.manage changes it.
+    assert_eq!(update(w.artist).await.unwrap(), 0);
+    assert_eq!(update(w.riya).await.unwrap(), 0);
+    assert_eq!(update(w.admin).await.unwrap(), 1);
+
+    // Nobody deletes it through the app.
+    let deleted = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query("delete from app.assistant_settings")
+            .execute(c)
+            .await
+            .map(|r| r.rows_affected())
+    })
+    .await;
+    assert_permission_denied(deleted, "admin delete");
+}
+
+/// AI helper (0081): a person counts and reads only their own usage; a holder of
+/// `settings.manage` reads the studio's; the studio's monthly total and the once-a-month notice
+/// go through definer functions that answer a number or a yes, never whose.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn assistant_usage_is_each_persons_own(pool: PgPool) {
+    let w = world(pool).await;
+    let studio = w.s.id;
+    let day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+    for (who, tokens) in [(w.artist, 100), (w.admin, 50)] {
+        with_user(&w.db.app, who, async |c| {
+            assert!(db::assistant::count_message(c, studio, who, day, 2).await?);
+            db::assistant::add_tokens(c, studio, who, day, tokens).await
+        })
+        .await
+        .unwrap();
+    }
+    let rows = async |user: UserId| {
+        with_user(&w.db.app, user, async |c| {
+            sqlx::query_scalar::<_, i64>("select count(*) from app.assistant_usage")
+                .fetch_one(c)
+                .await
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(rows(w.artist).await, 1);
+    assert_eq!(rows(w.admin).await, 2);
+    assert_eq!(rows(w.riya).await, 0);
+
+    // Nobody counts for someone else.
+    let forged = with_user(&w.db.app, w.artist, async |c| {
+        db::assistant::add_tokens(c, studio, w.admin, day, 1).await
+    })
+    .await;
+    assert!(forged.is_err());
+
+    // Everyone's tokens make the studio's month; the daily limit holds.
+    let (total, third) = with_user(&w.db.app, w.artist, async |c| {
+        let total = db::assistant::studio_tokens(c, day, day).await?;
+        db::assistant::count_message(c, studio, w.artist, day, 2).await?;
+        let third = db::assistant::count_message(c, studio, w.artist, day, 2).await?;
+        Ok::<_, sqlx::Error>((total, third))
+    })
+    .await
+    .unwrap();
+    assert_eq!((total, third), (150, false));
+
+    // The notice is claimed once per month, by anyone in the studio.
+    sqlx::query("insert into app.assistant_settings (studio_id, enabled) values ($1, true)")
+        .bind(studio.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    let claim = async |user: UserId, month: DateTime<Utc>, now: DateTime<Utc>| {
+        with_user(&w.db.app, user, async |c| {
+            db::assistant::claim_warning(c, month, now).await
+        })
+        .await
+        .unwrap()
+    };
+    let dec = Utc.with_ymd_and_hms(2026, 11, 30, 18, 30, 0).unwrap();
+    let jan = Utc.with_ymd_and_hms(2026, 12, 31, 18, 30, 0).unwrap();
+    assert!(claim(w.artist, dec, t0()).await);
+    assert!(!claim(w.admin, dec, t0() + Duration::days(3)).await);
+    assert!(claim(w.admin, jan, jan + Duration::hours(1)).await);
+}
+
+/// AI helper (0082): a change card is its maker's alone. Nobody else in the studio reads it or
+/// changes it, and nobody stores one for someone else.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn assistant_cards_are_their_makers(pool: PgPool) {
+    let w = world(pool).await;
+    let studio = w.s.id;
+    let id = Uuid::now_v7();
+    let lines = serde_json::json!([{ "n": 1, "tool": "send_plan", "args": {}, "text": "Send", "warning": null }]);
+    with_user(&w.db.app, w.artist, async |c| {
+        db::assistant::insert_card(
+            c,
+            studio,
+            w.artist,
+            id,
+            &lines,
+            t0(),
+            t0() + Duration::minutes(30),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    let read = async |user: UserId| {
+        with_user(&w.db.app, user, async |c| db::assistant::card(c, id).await)
+            .await
+            .unwrap()
+    };
+    let mine = read(w.artist).await.expect("the maker reads it");
+    assert_eq!((mine.state.as_str(), mine.lines), ("open", lines.clone()));
+    assert_eq!(read(w.admin).await, None);
+    assert_eq!(read(w.riya).await, None);
+
+    // Nobody else changes it, or stores one in someone else's name.
+    let changed = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query("update app.assistant_cards set state = 'cancelled'")
+            .execute(c)
+            .await
+            .map(|r| r.rows_affected())
+    })
+    .await
+    .unwrap();
+    assert_eq!(changed, 0);
+    let forged = with_user(&w.db.app, w.admin, async |c| {
+        db::assistant::insert_card(
+            c,
+            studio,
+            w.artist,
+            Uuid::now_v7(),
+            &lines,
+            t0(),
+            t0() + Duration::minutes(30),
+        )
+        .await
+    })
+    .await;
+    assert!(forged.is_err());
+    let deleted = with_user(&w.db.app, w.artist, async |c| {
+        sqlx::query("delete from app.assistant_cards")
+            .execute(c)
+            .await
+    })
+    .await;
+    assert_permission_denied(deleted, "the maker deletes");
 }

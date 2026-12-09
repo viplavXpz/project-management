@@ -5,6 +5,8 @@ compile_error!("the `test-endpoints` feature must never be enabled in a release 
 
 // Plan 8 H4: rate limits and the burst alert.
 pub mod abuse;
+/// The AI helper's chat engine: its instructions, read tools and limits (routes in `routes::assistant`).
+pub mod assistant;
 pub mod bootstrap;
 pub mod config;
 pub mod cookies;
@@ -32,6 +34,8 @@ pub mod share_runner;
 pub mod state;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support;
+#[cfg(feature = "test-endpoints")]
+pub mod test_support_assistant;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support_client_home;
 #[cfg(feature = "test-endpoints")]
@@ -128,6 +132,8 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::studio_home::router())
         // Sales CRM: every lane's routes (contract C5.2).
         .merge(routes::sales::router())
+        // AI helper.
+        .merge(routes::assistant::router())
         .merge(openapi::router());
     #[cfg(feature = "test-endpoints")]
     let app = app
@@ -137,7 +143,13 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(test_support_client_home::router())
         .merge(test_support_notify::router())
         .merge(test_support_hooks::router())
-        .merge(test_support_sales::router());
+        .merge(test_support_sales::router())
+        .merge(test_support_assistant::router());
+    // AI helper: a request replayed for a confirmed card line marks its audit entries "via the
+    // helper" (innermost: inside the idempotency layer's own task, around every handler).
+    let app = app.layer(axum::middleware::from_fn(
+        assistant::apply::via_assistant_scope,
+    ));
     // PERM-3, FUZZ-1: a project the caller cannot see is `404`, an archived one is read-only for
     // planning writes, before any handler reads the body. Inside the record limit below, which
     // counts attempts however the request ends.
@@ -171,7 +183,9 @@ pub fn build_app(state: AppState) -> axum::Router {
         state.clone(),
         preview_guard::session_context,
     ));
-    app.merge(live)
+    let assistant = state.assistant.clone();
+    let app = app
+        .merge(live)
         // Plan 8 H6: the cross-site guard and `no-store`, outermost after the request log.
         .layer(axum::middleware::from_fn(security::json_errors))
         .layer(axum::middleware::from_fn_with_state(
@@ -179,5 +193,12 @@ pub fn build_app(state: AppState) -> axum::Router {
             security::layer,
         ))
         .layer(ops::trace_layer())
-        .with_state(state)
+        .with_state(state);
+    // AI helper: a confirmed card replays its lines through this very router, every layer
+    // included (`assistant::apply`). The state holds the router and the router holds the state:
+    // an `Arc` cycle that is never freed, which is right for the one app a process serves (a
+    // test harness leaks one per test). Set once; a second `build_app` on the same state keeps
+    // the first.
+    let _ = assistant.router.set(app.clone());
+    app
 }

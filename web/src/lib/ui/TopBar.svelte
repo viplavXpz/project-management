@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { scrollHint } from './scroll-hint';
 	/**
 	 * TopBar: the one header row, at every width. The app layout draws it on every page; a page
 	 * never does. A page that needs the room (the review) returns `topBar` from its load and gets
@@ -15,13 +16,15 @@
 	import { BACK, CHEVRON_DOWN } from './icons';
 	import type { MenuEntry } from './types';
 
-	let { links = [], person, account, bell, focused, mark = '' }: {
+	let { links = [], person, account, ask, bell, focused, mark = '' }: {
 		/** At most 4; the current one is light with a white line. */
-		links?: { label: string; href: string; current: boolean }[];
+		links?: { label: string; href: string; current: boolean; wide?: boolean }[];
 		/** The signed-in person's name. */
 		person: string;
 		/** The account menu's items. */
 		account: MenuEntry[];
+		/** The AI helper's Ask button, just before the bell. */
+		ask?: Snippet;
 		bell?: Snippet;
 		/** The page's own head instead of the menu. */
 		focused?: App.PageData['topBar'];
@@ -62,14 +65,15 @@
 	{:else}
 		<a class="brand" href="/" aria-label="Xperienz"><Brand size={26} /></a>
 		{#if links.length}
-			<nav aria-label="Main">
+			<nav aria-label="Main" use:scrollHint>
 				{#each links as l (l.href)}
-					<a href={l.href} aria-current={l.current ? 'page' : undefined}>{l.label}</a>
+					<a href={l.href} class:wide={l.wide} aria-current={l.current ? 'page' : undefined}>{l.label}</a>
 				{/each}
 			</nav>
 		{/if}
 	{/if}
 	<div class="end">
+		{@render ask?.()}
 		{@render bell?.()}
 		<Menu label="{initials}, account of {person}{mark ? `, ${mark}` : ''}" items={account} align="end">
 			{#snippet trigger({ props })}
@@ -81,12 +85,21 @@
 
 <style>
 	.top {
+		/* Stays at the top while the page scrolls: the way to every other page is always there. */
+		position: sticky;
+		top: 0;
+		z-index: var(--z-sticky);
 		display: flex;
 		align-items: center;
 		gap: var(--space-5);
 		height: var(--top);
 		padding: 0 var(--space-5);
 		border-bottom: 1px solid var(--border);
+		background: var(--bg);
+	}
+	/* While previewing as someone, the banner is what stays at the top. */
+	:global(.previewing) > .top {
+		position: static;
 	}
 	.focused {
 		height: 48px;
@@ -210,8 +223,24 @@
 			padding-left: 0;
 			gap: 0;
 		}
+		/* Links keep their full size: when they don't fit, the row scrolls (with a fading edge)
+		   instead of squeezing them. */
 		nav {
-			gap: var(--space-4);
+			gap: var(--space-3);
+			overflow-x: auto;
+			scrollbar-width: none;
+		}
+		nav a {
+			flex: none;
+		}
+		nav:global([data-more-right]) {
+			mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+		}
+		nav:global([data-more-left]) {
+			mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+		}
+		nav:global([data-more-left][data-more-right]) {
+			mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
 		}
 		/* The menu bar needs the room: the logo mark stays, the name goes. */
 		.brand:has(+ nav) :global(.ui-brand > span) {
@@ -220,6 +249,12 @@
 		.brand:has(+ nav) {
 			min-width: var(--hit);
 			justify-content: center;
+		}
+	}
+	/* The phone's top bar has room for three: Admin is in the account menu there. */
+	@media (max-width: 767px) {
+		a.wide {
+			display: none;
 		}
 	}
 </style>

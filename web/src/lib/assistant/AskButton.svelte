@@ -1,0 +1,76 @@
+<script lang="ts">
+	import Icon from '$lib/ui/Icon.svelte';
+	import { ASK } from '$lib/ui/icons';
+	/**
+	 * AskButton: opens the helper's panel, in the top bar just before the bell. It shows only when
+	 * `GET /api/assistant/status` says the helper is available to this person (never judged from
+	 * their rights here). `/` opens the panel too, unless focus is in a field.
+	 */
+	import { guides } from '$lib/guides/run.svelte';
+	import { assistant } from './instance';
+
+	function typing(el: EventTarget | null): boolean {
+		if (!(el instanceof HTMLElement)) return false;
+		return el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName);
+	}
+
+	function onkeydown(e: KeyboardEvent) {
+		if (!assistant.available || e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || typing(e.target)) return;
+		// Not over a walk-through, or a dialog, menu or list that is open: the panel would move the
+		// page under the highlight, or fight the dialog's focus trap.
+		if (guides.active || document.querySelector('[data-state="open"]:is(.ui-dialog, .ui-overlay, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"])')) return;
+		e.preventDefault();
+		// Already open: the cursor goes back to the question box.
+		if (assistant.shown) {
+			document.getElementById('ask-input')?.focus();
+			return;
+		}
+		assistant.open();
+	}
+</script>
+
+<svelte:window {onkeydown} />
+
+{#if assistant.available}
+	<button
+		type="button"
+		class="btn quiet ask"
+		data-testid="ask-button"
+		aria-expanded={assistant.shown}
+		aria-controls="ask-panel"
+		aria-keyshortcuts="/"
+		onclick={() => assistant.toggle()}
+	>
+		<span class="icon"><Icon path={ASK} /></span><span class="word">Ask</span>
+	</button>
+{/if}
+
+<style>
+	.ask {
+		margin-inline-end: var(--space-2);
+	}
+	.icon {
+		display: none;
+	}
+	/* A phone's top bar has no room for the word: the bubble keeps a full touch size, and the
+	   word stays for screen readers. */
+	@media (max-width: 767px) {
+		.ask {
+			min-width: var(--hit);
+			padding: 0;
+			justify-content: center;
+			margin-inline-end: 0;
+		}
+		.icon {
+			display: inline-flex;
+		}
+		.word {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip: rect(0 0 0 0);
+			white-space: nowrap;
+		}
+	}
+</style>

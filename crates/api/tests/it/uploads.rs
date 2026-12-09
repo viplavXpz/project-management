@@ -1011,6 +1011,7 @@ async fn storage_down_is_503_and_nothing_written(pool: PgPool) {
         google: w.h.google.clone(),
         storage: switch.clone(),
         sales: std::sync::Arc::new(api::sales_deps::SalesDeps::fake()),
+        assistant: api::state::AssistantDeps::not_configured(),
     });
     let body = json!({ "purpose": "review", "filename": "hero.mp4", "size": 1000 });
     let res =

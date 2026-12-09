@@ -56,4 +56,6 @@ export interface Action {
 	 *  It must begin with the label. */
 	name?: string;
 	testid?: string;
+	/** The `data-guide` mark a walk-through points at. */
+	guide?: string;
 }

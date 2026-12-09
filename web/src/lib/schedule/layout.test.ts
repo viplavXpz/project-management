@@ -259,6 +259,12 @@ describe('row heights (QA-6)', () => {
 		const empty = buildLayout({ ...view(), milestones: [], tasks: [] }, 'project', { hideFinished: false });
 		for (const r of empty.rows) expect(r.height).toBe(PROJECT_ROW_MIN);
 	});
+	it('a freelancer row is tall enough for the name and the "Freelancer until" line, with room to spare', () => {
+		const { rows } = buildLayout(view(), 'person', { hideFinished: false });
+		const ravi = rows.find((r) => r.key === RAVI || r.label === 'Ravi');
+		// 22 px name + 18 px note + the cell's 4 px padding above and below, and 4 px of air.
+		expect(ravi!.height).toBeGreaterThanOrEqual(48);
+	});
 });
 
 describe('layout cost (QA-10)', () => {

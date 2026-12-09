@@ -18,6 +18,8 @@ pub mod addresses;
 pub mod approval_requests;
 pub mod approvals;
 pub mod assignments;
+// AI helper: settings and usage.
+pub mod assistant;
 pub mod audit;
 pub mod audit_read;
 pub mod briefs;

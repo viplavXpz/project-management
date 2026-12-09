@@ -23,6 +23,7 @@
 	let { data }: {
 		data: {
 			id: string;
+			head: import('$lib/project/head').ClientHead;
 			name: string;
 			userId: string;
 			people: PeopleClient;
@@ -114,8 +115,9 @@
 </script>
 
 <div class="page">
-	<PageHeader title="People" parent={{ label: data.name, href: `/projects/${data.id}` }} />
+	<PageHeader title={data.head.title} parent={data.head.parent} meta={data.head.meta} />
 	<ProjectTabs id={data.id} side="client" />
+	<h2 class="sr-only">People</h2>
 	<!-- svelte-ignore a11y_no_redundant_roles -->
 	<ul role="list" aria-label="People on this project">
 		{#each data.people.people as p, i (i)}

@@ -316,45 +316,6 @@
 	.always {
 		color: var(--text-2);
 	}
-	/* A switch: a checkbox drawn as a track with a knob; the position and a word, not colour
-	   alone, say whether it is on (screen readers read "on" / "off" from the role). */
-	.switch {
-		appearance: none;
-		-webkit-appearance: none;
-		position: relative;
-		flex: none;
-		width: 48px;
-		height: 28px;
-		margin: 8px 0;
-		border-radius: 14px;
-		background: var(--surface-3);
-		border: 2px solid var(--control-line);
-		cursor: pointer;
-		transition: background-color var(--fast);
-	}
-	.switch::after {
-		content: '';
-		position: absolute;
-		top: 2px;
-		left: 2px;
-		width: 20px;
-		height: 20px;
-		border-radius: 50%;
-		background: var(--text-2);
-		transition: transform var(--fast);
-	}
-	.switch:checked {
-		background: var(--text-strong);
-		border-color: var(--text-strong);
-	}
-	.switch:checked::after {
-		transform: translateX(20px);
-		background: var(--bg);
-	}
-	.switch:disabled {
-		opacity: 0.55;
-		cursor: not-allowed;
-	}
 	/* Phone width: one block per topic, switches beside their channel names. */
 	@media (max-width: 767px) {
 		.prefs,

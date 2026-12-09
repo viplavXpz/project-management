@@ -9,7 +9,8 @@
 //! - Guardrails are distinct `422 {"error": <code>}` answers: `locked_cap_for_client_role`,
 //!   `locked_cap_for_studio_role`, `unknown_capability`, `builtin_role_not_deletable`,
 //!   `role_in_use`, `last_admin`, `admin_role_fixed`, `builtin_scope_fixed`,
-//!   `freelancer_requires_assigned_scope`, `side_mismatch`, `invalid_project_scope`,
+//!   `freelancer_requires_assigned_scope`, `role_not_allowed_for_freelancer` (a freelancer holds
+//!   it and the change goes beyond the Freelancer role's list), `side_mismatch`, `invalid_project_scope`,
 //!   `invalid_name`; a duplicate name is `409 name_taken`. They are answered before the
 //!   database guards (migration 0003) are reached, which stay as the second lock.
 //! - Every change and its audit entry (`role.created|updated|deleted`, with the before/after
@@ -495,6 +496,15 @@ async fn update(
         }
         if scope_change == Some(ProjectScope::All) && roles::freelancer_holds(conn, id).await? {
             return Err(unprocessable("freelancer_requires_assigned_scope"));
+        }
+        // A role a freelancer holds stays within the Freelancer role's list (9 Dec 2026).
+        if let Some(c) = &caps_change
+            && !c
+                .iter()
+                .all(|k| Cap::from_key(k).is_some_and(|cap| roles::FREELANCER_CAPS.contains(&cap)))
+            && roles::freelancer_holds(conn, id).await?
+        {
+            return Err(unprocessable("role_not_allowed_for_freelancer"));
         }
         let name_change = name.as_deref().filter(|n| *n != before.name);
         if let Some(n) = name_change

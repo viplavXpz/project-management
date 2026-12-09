@@ -69,6 +69,7 @@ async fn world(pool: PgPool) -> World {
         google: Arc::new(auth::google::UnconfiguredVerifier),
         storage: Arc::new(storage::MemoryStore::new()),
         sales: std::sync::Arc::new(api::sales_deps::SalesDeps::fake()),
+        assistant: api::state::AssistantDeps::not_configured(),
     };
     World {
         app: build_app(state),

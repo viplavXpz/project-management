@@ -61,6 +61,7 @@
 		milestoneName,
 		label = 'Upload',
 		main = false,
+		small = false,
 		bare = false,
 		replace = null,
 		fixes: given,
@@ -73,6 +74,8 @@
 		milestoneName: string;
 		label?: string;
 		main?: boolean;
+		/** A small button, for a line under a row. */
+		small?: boolean;
 		/** Without its own button: the page opens the chooser with `choose()` (the review room's bar). */
 		bare?: boolean;
 		replace?: { id: string; name: string } | null;
@@ -367,11 +370,12 @@
 >
 	{#if !bare}<button
 		type="button"
-		class={main ? 'btn' : 'btn quiet'}
+		class={main ? 'btn' : small ? 'btn quiet small' : 'btn quiet'}
 		bind:this={button}
 		aria-disabled={disabled ? 'true' : undefined}
 		onclick={press}
 		data-testid="add-files"
+		data-guide={given ? 'upload-fix' : 'add-files'}
 	>
 		<Icon path={UPLOAD} />{label}<span class="sr-only"> to {milestoneName}</span>
 	</button>{/if}

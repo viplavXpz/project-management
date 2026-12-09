@@ -114,13 +114,14 @@ struct SalesInviteRoles {
     roles: Vec<SalesInviteRole>,
 }
 
+/// `POST /api/projects/{id}/invitations` (also the helper's `invite_client` line).
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
-struct ProjectBody {
-    display_name: String,
-    email: Option<String>,
-    phone: Option<String>,
-    role_id: RoleId,
+pub(crate) struct ProjectBody {
+    pub(crate) display_name: String,
+    pub(crate) email: Option<String>,
+    pub(crate) phone: Option<String>,
+    pub(crate) role_id: RoleId,
 }
 
 /// `{id, expires_at}`: the same for every audience.
@@ -518,6 +519,17 @@ async fn invite_studio(
         // A freelancer signs in with a code, so they must not hold a role that reaches every
         // project (never Admin/Lead-like access without Google).
         if body.is_freelancer && role.scope != Some(ProjectScope::Assigned) {
+            return Ok(StudioResult::Rejected(unprocessable(
+                "role_not_allowed_for_freelancer",
+            )));
+        }
+        // Nor more than the Freelancer role's list: freelancers do not run projects (9 Dec 2026).
+        if body.is_freelancer
+            && !db::roles::get_role(conn, body.role_id)
+                .await?
+                .as_ref()
+                .is_some_and(crate::scope::role_fits_freelancer)
+        {
             return Ok(StudioResult::Rejected(unprocessable(
                 "role_not_allowed_for_freelancer",
             )));

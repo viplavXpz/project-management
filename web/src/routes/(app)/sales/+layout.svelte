@@ -7,7 +7,7 @@
 	import { page } from '$app/state';
 	import { salesLinks } from '$lib/sales/nav';
 	import InboxBadge from '$lib/sales/whatsapp/InboxBadge.svelte';
-	import { scrollRow } from '$lib/ui/scroll-row';
+	import { scrollHint } from '$lib/ui/scroll-hint';
 
 	let { data, children } = $props();
 
@@ -16,7 +16,7 @@
 
 <!-- On a phone the row scrolls sideways: the edge with more tabs fades, and the open tab is kept
      in view (QA I4). -->
-<nav class="ui-tabs__list tabs" aria-label="Sales" use:scrollRow={page.url.pathname}>
+<nav class="ui-tabs__list tabs" aria-label="Sales" use:scrollHint>
 	{#each tabs as t (t.href)}
 		<a class="ui-tabs__tab" href={t.href} data-state={t.current ? 'active' : 'inactive'} aria-current={t.current ? 'page' : undefined}>{t.label}{#if t.href === '/sales/inbox'}<InboxBadge />{/if}</a>
 	{/each}

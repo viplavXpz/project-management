@@ -68,3 +68,13 @@ export const initials = (name: string): string =>
 		.filter((w, i, all) => i === 0 || i === all.length - 1)
 		.map((w) => [...w][0]?.toUpperCase() ?? '')
 		.join('');
+
+/**
+ * One line under "Kind" for every kind, so choosing another kind never adds or removes a line
+ * (and moves the fields under it).
+ */
+export const KIND_HINT: Record<string, string> = {
+	review: 'Versions are shared with the client for review',
+	internal: 'Clients see this name and its status',
+	delivery: 'The final files are delivered to the client'
+};

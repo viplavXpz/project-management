@@ -355,7 +355,7 @@ fn view(p: &Principal, span: Span, today: NaiveDate, w: Window) -> ScheduleView 
     params(ScheduleQuery),
     responses((status = 200, body = ScheduleView), (status = 404), (status = 422))
 )]
-async fn read(
+pub(crate) async fn read(
     State(state): State<AppState>,
     Authed(p): Authed,
     Query(q): Query<ScheduleQuery>,

@@ -32,13 +32,16 @@
 }
 .ui-dialog {
 	position: fixed;
-	inset: 0;
-	margin: auto;
+	/* Hung from the top, not centred: when an answer adds or removes lines the dialog grows
+	   downwards and its title, and what the person is pressing, stay where they are. */
+	--ui-dialog-top: clamp(var(--space-4), 12vh, 7.5rem);
+	inset: var(--ui-dialog-top) 0 auto;
+	margin: 0 auto;
 	height: fit-content;
 	z-index: var(--z-dialog);
 	width: min(var(--ui-dialog-width, 520px), calc(100vw - 2 * var(--space-4)));
-	max-height: calc(100vh - 2 * var(--space-4));
-	max-height: calc(100dvh - 2 * var(--space-4));
+	max-height: calc(100vh - var(--ui-dialog-top) - var(--space-4));
+	max-height: calc(100dvh - var(--ui-dialog-top) - var(--space-4));
 	overflow-y: auto;
 	background: var(--surface-1);
 	color: var(--text);
@@ -307,16 +310,20 @@ input.ui-field {
 	border-bottom: 1px solid var(--border);
 	scrollbar-width: thin;
 }
-/* A row with `use:scrollRow` (scroll-row.ts) fades the edge that hides more tabs, so a phone
-   shows there is more to scroll to. */
-.ui-tabs__list[data-more='end'] {
-	mask-image: linear-gradient(to right, #000 calc(100% - var(--space-6)), transparent);
+/* More tabs past an edge (scroll-hint.ts): that edge fades out, so the row reads as scrollable. */
+.ui-tabs__list[data-more-right] {
+	mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
 }
-.ui-tabs__list[data-more='start'] {
-	mask-image: linear-gradient(to left, #000 calc(100% - var(--space-6)), transparent);
+.ui-tabs__list[data-more-left] {
+	mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent);
 }
-.ui-tabs__list[data-more='both'] {
-	mask-image: linear-gradient(to right, transparent, #000 var(--space-6), #000 calc(100% - var(--space-6)), transparent);
+.ui-tabs__list[data-more-left][data-more-right] {
+	mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+}
+@media (max-width: 767px) {
+	.ui-tabs__list .ui-tabs__tab {
+		padding: 0 var(--space-3);
+	}
 }
 .ui-tabs__tab {
 	flex: none;
@@ -473,6 +480,12 @@ input.ui-field {
 .ui-inline.none {
 	color: var(--text-2);
 }
+/* Text changed in place wraps like the text it is: a date range in a narrow column shows whole,
+   never cut to "Fri 1 Mar 2030 to Fri 8 Mar 2…". */
+.ui-inline > .ui-value {
+	overflow: visible;
+	white-space: normal;
+}
 
 /* ---- Status pill (Status.svelte): the kind's colour at 14% behind its own text colour --------- */
 .ui-pill {
@@ -628,4 +641,72 @@ button.ui-pill:disabled {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--space-3);
+}
+
+/* ---- Switch --------------------------------------------------------------------------------
+   `<input type="checkbox" role="switch" class="switch">` beside its label. */
+/* A switch: a checkbox drawn as a track with a knob; the position and a word, not colour
+   alone, say whether it is on (screen readers read "on" / "off" from the role). */
+input.switch {
+	appearance: none;
+	-webkit-appearance: none;
+	position: relative;
+	flex: none;
+	width: 48px;
+	height: 28px;
+	margin: 8px 0;
+	border-radius: 14px;
+	background: var(--surface-3);
+	border: 2px solid var(--control-line);
+	cursor: pointer;
+	transition: background-color var(--fast);
+}
+input.switch::after {
+	content: '';
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	width: 20px;
+	height: 20px;
+	border-radius: 50%;
+	background: var(--text-2);
+	transition: transform var(--fast);
+}
+input.switch:checked {
+	background: var(--text-strong);
+	border-color: var(--text-strong);
+}
+input.switch:checked::after {
+	transform: translateX(20px);
+	background: var(--bg);
+}
+input.switch:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+/* ---- Fold-outs (<details>) -------------------------------------------------------------------
+   Every one shows that it opens: a small arrow before its words, turned down when open. (A
+   summary laid out with flex loses the browser's own arrow and reads as plain text.) */
+details > summary {
+	cursor: pointer;
+	list-style: none;
+}
+details > summary::-webkit-details-marker {
+	display: none;
+}
+details > summary::before {
+	content: '';
+	display: inline-block;
+	flex: none;
+	width: 7px;
+	height: 7px;
+	margin: 0 var(--space-2) 2px 2px;
+	border: solid currentColor;
+	border-width: 0 2px 2px 0;
+	transform: rotate(-45deg);
+	transition: transform var(--fast);
+}
+details[open] > summary::before {
+	transform: rotate(45deg);
 }

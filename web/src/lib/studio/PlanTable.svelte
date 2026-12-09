@@ -18,16 +18,18 @@
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import type { Option } from '$lib/ui/types';
-	import { addRow, fromMilestones, isDirty, payloadOf, shownToClient, type TableRow } from './plan-table';
+	import { addRow, fromMilestones, isDirty, pastAgreed, payloadOf, shownToClient, type TableRow } from './plan-table';
 	import { askPlanChange } from './plan-change';
 
-	let { projectId, milestones, people, canAssign, planStatus, onclose }: {
+	let { projectId, milestones, people, canAssign, planStatus, onclose, onlater }: {
 		projectId: string;
 		milestones: StudioMilestone[];
 		people: Person[];
 		canAssign: boolean;
 		planStatus: string;
 		onclose: () => void;
+		/** An end chosen after the date agreed with the client: the page asks the client for it. */
+		onlater?: (milestoneId: string, to: string) => void;
 	} = $props();
 
 	const mutator = useMutator();
@@ -137,6 +139,20 @@
 		});
 	});
 	const locked = (r: TableRow) => before.find((m) => m.id === r.id)?.agreed_date;
+	// The end each row stands on. A day after the agreed one is not kept here: the row goes back
+	// to this and the page asks the client for the new date (as the row and the side panel do).
+	const ends = new Map<string, string>();
+	function endChosen(r: TableRow) {
+		const stood = ends.get(r.key) ?? before.find((m) => m.id === r.id)?.planned_end ?? '';
+		if (r.id && pastAgreed(r.end, locked(r))) {
+			const to = r.end;
+			r.end = stood;
+			onlater?.(r.id, to);
+			return;
+		}
+		ends.set(r.key, r.end);
+		r.touched = true;
+	}
 	const hasDelivery = $derived(rows.some((r) => r.kind === 'delivery'));
 	const kindOptions = (r: TableRow): Option[] => [
 		{ value: 'review', label: 'Review' },
@@ -172,7 +188,7 @@
 				<input class="input name" type="text" maxlength="120" aria-label="Name of {name}" aria-invalid={badRow === i ? 'true' : undefined} bind:value={r.name} />
 				<div class="kind"><Select label="Kind of {name}" bind:value={r.kind} options={kindOptions(r)} disabled={!!day || (r.kind === 'delivery' && !!r.id)} /></div>
 				<div class="from"><DatePicker label="{name} starts" bind:value={r.start} onValueChange={() => (r.touched = true)} /></div>
-				<div class="to"><DatePicker label="{name} ends" max={day ?? undefined} bind:value={r.end} onValueChange={() => (r.touched = true)} /></div>
+				<div class="to"><DatePicker label="{name} ends" bind:value={r.end} onValueChange={() => endChosen(r)} /></div>
 				{#if taskCount(r) > 0}
 					<span class="small who">Its tasks have people</span>
 				{:else}
@@ -232,7 +248,7 @@
 	.head,
 	li {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 9.5rem 10rem 10rem 10rem var(--hit);
+		grid-template-columns: minmax(9rem, 1fr) 9rem 12rem 12rem 10rem var(--hit);
 		align-items: center;
 		gap: var(--space-2);
 	}

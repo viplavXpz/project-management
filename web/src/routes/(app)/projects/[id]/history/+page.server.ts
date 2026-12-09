@@ -3,6 +3,8 @@ import { api } from '$lib/api/client';
 import type { HistoryEntryClient, HistoryEntryStudio } from '$lib/project/types';
 import { projectCaps } from '$lib/project/versions';
 import { canReadCorrectionHelp } from '$lib/help/links';
+import { projectGetter } from '$lib/project/versions-load';
+import { loadClientHead, loadStudioHead } from '$lib/server/project-head';
 import type { PageServerLoad } from './$types';
 
 /** The whole history of one project, for either audience (Plan 6 D14): the newest page here, older pages on request. */
@@ -23,11 +25,18 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 
 	const side = locals.me?.side === 'studio' ? ('studio' as const) : ('client' as const);
 	const project = await get<{ name: string }>('');
-	const entries = await get<(HistoryEntryClient | HistoryEntryStudio)[]>('/history');
 	const studio = locals.me?.side === 'studio';
+	const headGet = projectGetter(fetch, request, params.id, `/projects/${params.id}/history`);
+	const [entries, studioHead, clientHead] = await Promise.all([
+		get<(HistoryEntryClient | HistoryEntryStudio)[]>('/history'),
+		studio ? loadStudioHead(headGet, projectCaps(locals.me, params.id)) : null,
+		studio ? null : loadClientHead(headGet, fetch, request, locals.me ?? {}, params.id)
+	]);
 	return {
 		id: params.id,
 		side,
+		studioHead,
+		clientHead,
 		name: project.name,
 		entries,
 		// Plan 8 H3 (ruling H3-R1): the export is studio-only, never offered while previewing as

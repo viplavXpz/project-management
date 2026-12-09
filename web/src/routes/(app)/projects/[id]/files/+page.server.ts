@@ -2,6 +2,7 @@ import type { BriefClient, BriefStudio, DeliveryClient, DeliveryStudio, SlotView
 import type { ClientProject, StudioMilestone, StudioProject } from '$lib/project/types';
 import { projectCaps } from '$lib/project/versions';
 import { projectGetter } from '$lib/project/versions-load';
+import { loadClientHead, loadStudioHead } from '$lib/server/project-head';
 import type { PageServerLoad } from './$types';
 
 /** Every file of one project: the final files and the brief, for either side. The old addresses
@@ -14,10 +15,11 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 		depends('app:versions');
 		// The project first: one that is not theirs is the plain not-found page.
 		const project = (await get<StudioProject>(''))!;
-		const [milestones, delivery, brief] = await Promise.all([
+		const [milestones, delivery, brief, head] = await Promise.all([
 			get<StudioMilestone[]>('/milestones'),
 			get<DeliveryStudio>('/delivery'),
-			get<BriefStudio>('/brief')
+			get<BriefStudio>('/brief'),
+			loadStudioHead(get, caps)
 		]);
 		const milestone = milestones!.find((m) => m.kind === 'delivery') ?? null;
 		// The delivery milestone's items, for numbering and checking new names (P-1).
@@ -28,6 +30,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 		return {
 			side: 'studio' as const,
 			id: params.id,
+			head,
 			name: project.name,
 			archived: project.archived,
 			previewing: !!me.preview_of,
@@ -56,10 +59,15 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 	}
 	depends('app:client-progress');
 	const project = (await get<ClientProject>(''))!;
-	const [delivery, brief] = await Promise.all([get<DeliveryClient>('/delivery'), get<BriefClient>('/brief')]);
+	const [delivery, brief, head] = await Promise.all([
+		get<DeliveryClient>('/delivery'),
+		get<BriefClient>('/brief'),
+		loadClientHead(get, fetch, request, me, params.id, { project })
+	]);
 	return {
 		side: 'client' as const,
 		id: params.id,
+		head,
 		name: project.name,
 		userId: me.user_id as string,
 		archived: project.archived,

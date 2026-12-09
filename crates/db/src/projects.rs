@@ -132,6 +132,18 @@ pub struct NewProject<'a> {
     pub now: DateTime<Utc>,
 }
 
+/// The caller joins the project they have just created, when their role reaches only the projects
+/// they are on (`app.join_created_project`). `Ok(true)` when they joined.
+pub async fn join_created(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select app.join_created_project($1)")
+        .bind(project.as_uuid())
+        .fetch_one(conn)
+        .await
+}
+
 /// `Ok(false)` when the studio already has a project with that code.
 pub async fn insert(conn: &mut PgConnection, p: &NewProject<'_>) -> Result<bool, sqlx::Error> {
     let rows = sqlx::query(

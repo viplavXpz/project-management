@@ -79,6 +79,14 @@ export function payloadOf(rows: TableRow[], removed: string[], before: StudioMil
 	};
 }
 
+/**
+ * An end date after the one agreed with the client never moves by itself: it is a question to the
+ * client, here as in the milestone's row and its side panel.
+ */
+export function pastAgreed(end: string, agreed: string | null | undefined): boolean {
+	return !!agreed && end > agreed;
+}
+
 export function isDirty(rows: TableRow[], removed: string[], before: StudioMilestone[]): boolean {
 	if (removed.length > 0 || rows.length !== before.length) return true;
 	return rows.some((r, i) => {

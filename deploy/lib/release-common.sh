@@ -89,7 +89,14 @@ wait_healthy() {
 }
 
 # Services of this stack that exist in the compose file (an older stack may lack the notifier or the watchdog).
-has_service() { "${compose[@]}" config --services 2>/dev/null | grep -qx "$1"; }
+# The whole list is read first: piping Compose straight into `grep -q`, which stops at its match,
+# broke Compose's pipe and, under `set -o pipefail`, made a present service read as missing (9 Dec
+# 2026: a release left the notifier stopped).
+has_service() {
+	local services
+	services="$("${compose[@]}" config --services 2>/dev/null)" || return 1
+	grep -qx -- "$1" <<<"$services"
+}
 
 # Check the public address through Caddy (the path real users take): /api/health/ready must answer.
 # $1 names the step in the log. Fails (non-zero) after the retries.

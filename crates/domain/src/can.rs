@@ -98,7 +98,7 @@ mod tests {
 
     /// Rows in the catalogue table of the brief (Plan 8: + `history.export`; after a merge with
     /// Plans 6/7 this is the merged total).
-    const CATALOGUE_ROWS: usize = 55; // 44 + Plan 7 notify.digest, alerts.receive + Plan 8 history.export + 8 sales
+    const CATALOGUE_ROWS: usize = 56; // 44 + Plan 7 notify.digest, alerts.receive + Plan 8 history.export + 8 sales + AI helper assistant.use
 
     fn grant(caps: impl IntoIterator<Item = Cap>, scope: ProjectScope) -> RoleGrant {
         RoleGrant {
@@ -229,6 +229,41 @@ mod tests {
         );
         assert!(can(&lead, Cap::ScheduleViewAll, None));
         assert!(!can(&lead, Cap::ProjectEdit, None));
+    }
+
+    /// AI helper: `assistant.use` is studio-wide (no project needed), studio-only, and read-only,
+    /// so a client never holds it even if it appears in stored data.
+    #[test]
+    fn assistant_use_is_studio_wide() {
+        let lead = studio_principal(
+            grant([Cap::ProjectView, Cap::AssistantUse], ProjectScope::All),
+            HashMap::new(),
+        );
+        assert!(can(&lead, Cap::AssistantUse, None));
+        let artist = studio_principal(
+            grant([Cap::AssistantUse], ProjectScope::Assigned),
+            HashMap::new(),
+        );
+        assert!(can(&artist, Cap::AssistantUse, None));
+        let without =
+            studio_principal(grant([Cap::ProjectView], ProjectScope::All), HashMap::new());
+        assert!(!can(&without, Cap::AssistantUse, None));
+        let a = ProjectId::new();
+        let client = client_principal(HashMap::from([(
+            a,
+            grant(
+                [Cap::ProjectView, Cap::AssistantUse],
+                ProjectScope::Assigned,
+            ),
+        )]));
+        assert!(!can(&client, Cap::AssistantUse, None));
+        assert!(!can(&client, Cap::AssistantUse, Some(a)));
+        let meta = Cap::AssistantUse.meta();
+        assert_eq!(Cap::AssistantUse.key(), "assistant.use");
+        assert_eq!((meta.group, meta.label), ("Assistant", "Use the AI helper"));
+        assert_eq!(meta.sides, Sides::StudioOnly);
+        assert!(!meta.mutating && meta.studio_global);
+        assert!(!client_offerable_caps().contains(&Cap::AssistantUse));
     }
 
     #[test]

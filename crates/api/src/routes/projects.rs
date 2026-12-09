@@ -44,7 +44,7 @@ use domain::planning::{
     Health, MilestoneKind, PlanStatus, PlanUpdate, Stage, Turn, client_late, client_overdue_days,
     delivery_date, health, plan_update, stage, today_ist, turn, turn_due_with,
 };
-use domain::principal::{Principal, Side};
+use domain::principal::{Principal, ProjectScope, Side};
 use domain::schedule::Calendar;
 use domain::spread::spread_back;
 use domain::studio_home::{HealthReasonCode, HealthReasonView};
@@ -326,8 +326,8 @@ fn client_view(
 }
 
 #[derive(Debug, Deserialize)]
-struct ListQuery {
-    include_archived: Option<bool>,
+pub(crate) struct ListQuery {
+    pub(crate) include_archived: Option<bool>,
 }
 
 #[utoipa::path(
@@ -336,7 +336,7 @@ struct ListQuery {
     params(("include_archived" = Option<bool>, Query, description = "Studio users only: also list archived projects")),
     responses((status = 200, body = ProjectListDoc, description = "Studio users get the studio shape, client users the client shape"), (status = 401, description = "signed_out"))
 )]
-async fn list(
+pub(crate) async fn list(
     State(state): State<AppState>,
     Authed(p): Authed,
     Query(q): Query<ListQuery>,
@@ -400,7 +400,7 @@ async fn list(
     params(("id" = uuid::Uuid, Path, description = "Resource id")),
     responses((status = 200, body = ProjectDetailDoc), (status = 401, description = "signed_out"), (status = 404, description = "not_found: unknown OR inaccessible, identical"))
 )]
-async fn detail(
+pub(crate) async fn detail(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path(raw): Path<String>,
@@ -660,7 +660,9 @@ async fn create(
     let person = match &body.client_person {
         None => None,
         Some(person) => {
-            require_in(&p, Cap::ClientInvite, id)?;
+            // The project does not exist yet: its creator will be on it (an artist joins what they
+            // make), so the role's own rights decide here.
+            require_in(&as_creator(&p, id), Cap::ClientInvite, id)?;
             let person = checked_person(&state, person)?;
             // Counted whatever becomes of the project, as on the invitation route: in its own
             // transaction, so a refusal below does not give the attempt back.
@@ -709,6 +711,9 @@ async fn create(
                     .ok_or(ApiError::Conflict("code_taken"))?
             }
         };
+        // An artist (a role that reaches only its own projects) joins the project they made, so
+        // they see it and the plan below is written on a project they reach.
+        db::projects::join_created(c, id).await?;
         let mut warnings = Vec::new();
         match (body.delivery_date, &template) {
             (Some(delivery), template) => {
@@ -743,8 +748,15 @@ async fn create(
         let (invitation, deliver) = match &person {
             None => (None, None),
             Some(person) => {
-                let (made, send) =
-                    invite_person(c, &p, id, ClientCompanyId(company.id), person, now).await?;
+                let (made, send) = invite_person(
+                    c,
+                    &as_creator(&p, id),
+                    id,
+                    ClientCompanyId(company.id),
+                    person,
+                    now,
+                )
+                .await?;
                 (Some(made), send)
             }
         };
@@ -763,6 +775,20 @@ async fn create(
         super::invitations::deliver(&state, id, delivery, Some(invite));
     }
     Ok((StatusCode::CREATED, Json(made)).into_response())
+}
+
+/// The principal as it stands once it has made `project`: a role that reaches only the projects
+/// it is on is on this one (`db::projects::join_created`), with the role's own rights.
+fn as_creator(p: &Principal, project: ProjectId) -> Principal {
+    let mut mine = p.clone();
+    if let Some(role) = &p.studio_role
+        && role.scope == ProjectScope::Assigned
+    {
+        mine.memberships
+            .entry(project)
+            .or_insert_with(|| role.clone());
+    }
+    mine
 }
 
 /// The client company as the request names it.

@@ -218,6 +218,8 @@ pub struct AuditRow {
     pub project: Option<(ProjectId, String, String)>,
     pub on_behalf: Option<OnBehalfAudit>,
     pub data: serde_json::Value,
+    /// Made by a change card of the AI helper the person confirmed (migration 0083).
+    pub via_assistant: bool,
 }
 
 fn ist() -> FixedOffset {
@@ -252,7 +254,8 @@ const PAGE_SQL: &str = "\
 select e.id, e.at, e.actor_user_id, au.display_name as actor_name, \
        e.preview_of, pu.display_name as preview_name, \
        e.action, e.target_type, e.target_id, \
-       e.project_id, p.code as project_code, p.name as project_name, e.data \
+       e.project_id, p.code as project_code, p.name as project_name, e.data, \
+       e.via_assistant \
   from app.audit_events e \
   left join app.users au on au.id = e.actor_user_id and au.studio_id = e.studio_id \
   left join app.users pu on pu.id = e.preview_of and pu.studio_id = e.studio_id \
@@ -351,6 +354,7 @@ pub async fn page(
             }),
             on_behalf: on_behalf_of(&data),
             data,
+            via_assistant: r.try_get("via_assistant")?,
         });
     }
     Ok(out)

@@ -3,6 +3,7 @@ import type { ClientProgress } from '$lib/home/types';
 import type { ClientProject, PeopleClient } from '$lib/project/types';
 import { projectCaps } from '$lib/project/versions';
 import { projectGetter } from '$lib/project/versions-load';
+import { loadClientHead } from '$lib/server/project-head';
 import type { PageServerLoad } from './$types';
 
 /** The client's people on one project, for those who may invite (the API answers 404 to the
@@ -17,6 +18,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 	const [people, progress] = await Promise.all([get<PeopleClient>('/people'), get<ClientProgress>('/progress')]);
 	return {
 		id: params.id,
+		head: await loadClientHead(get, fetch, request, me, params.id, { project, progress: progress! }),
 		name: project.name,
 		userId: me.user_id as string,
 		people: people!,

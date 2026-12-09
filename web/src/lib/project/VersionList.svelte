@@ -72,7 +72,6 @@
 
 	const openVersion = $derived(versions.find((v) => v.id === panel.id) ?? null);
 	/** "No versions yet" once for the page when no milestone has one; else a quiet line per milestone. */
-	const allEmpty = $derived(groups.length > 0 && groups.every((g) => g.versions.length === 0));
 	const openGroup = $derived(openVersion ? groups.find((g) => g.milestone.id === openVersion.milestone_id) : undefined);
 
 	/** Remove an item from the milestone altogether (only one no version holds, P-1). */
@@ -124,9 +123,6 @@
 	}
 </script>
 
-{#if allEmpty}
-	<EmptyState line="No versions yet." />
-{/if}
 
 {#each groups as g (g.milestone.id)}
 	{@const m = g.milestone}
@@ -136,7 +132,7 @@
 		<div class="ms-head">
 			<div class="ms-title">
 				<h2 id="ms-{m.id}">{m.name}</h2>
-				{#if mKind === 'internal'}<p class="meta">Internal, never shown to the client</p>{/if}
+				{#if mKind === 'internal'}<p class="meta">Internal, never shown to the client</p>{:else if mKind === 'review'}<p class="meta">Shared with the client for review</p>{/if}
 			</div>
 			{#if canCreate && mKind !== 'delivery'}
 				<!-- Also while a share waits: new files then start the next draft (pickDraft). -->
@@ -158,7 +154,7 @@
 		{/if}
 
 		{#if g.versions.length === 0}
-			{#if !allEmpty}<p class="meta quiet">No versions yet.</p>{/if}
+			<p class="meta quiet">No versions yet.</p>
 		{:else}
 		<List label={`Versions of ${m.name}`} hideLabel count={g.versions.length}>
 			{#each g.versions as v (v.id)}
@@ -171,6 +167,7 @@
 					detail={detail(v)}
 					date={shortDay(v.shared_at ?? v.created_at)}
 					testid="version-row"
+					guide={v.visibility === 'shared' ? undefined : 'draft-row'}
 					menu={[
 						...(v.items.length > 0 ? [{ label: 'Open the review', href: `/projects/${projectId}/versions/${v.id}` }] : []),
 						{ label: 'Files and sharing', onselect: () => panel.open(v.id) }

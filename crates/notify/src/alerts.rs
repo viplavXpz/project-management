@@ -36,10 +36,12 @@ pub enum AlertKind {
     NotifierStalled,
     /// The System page's "Send a test alert".
     OpsTest,
+    /// AI helper (migration 0081, appended): the studio passed 80% of the month's allowance.
+    AssistantBudget,
 }
 
 impl AlertKind {
-    pub const ALL: [AlertKind; 16] = [
+    pub const ALL: [AlertKind; 17] = [
         AlertKind::SiteDown,
         AlertKind::DiskFull,
         AlertKind::BackupFailed,
@@ -56,6 +58,7 @@ impl AlertKind {
         AlertKind::ArchiverFailing,
         AlertKind::NotifierStalled,
         AlertKind::OpsTest,
+        AlertKind::AssistantBudget,
     ];
 
     /// The stored name (`app.notify_alert_kinds()`), also the CLI's `--kind`.
@@ -77,6 +80,7 @@ impl AlertKind {
             AlertKind::ArchiverFailing => "archiver_failing",
             AlertKind::NotifierStalled => "notifier_stalled",
             AlertKind::OpsTest => "ops_test",
+            AlertKind::AssistantBudget => "assistant.budget",
         }
     }
 

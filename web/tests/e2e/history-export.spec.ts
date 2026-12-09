@@ -71,7 +71,8 @@ async function recordedApproval(req: APIRequestContext, note: string) {
 /** The export is in the page's "…". */
 async function openExport(page: Page) {
 	await page.locator('html[data-hydrated]').waitFor();
-	await page.getByRole('button', { name: 'More for History' }).click();
+	// The project's head (and its "...") is the same on every tab: the export is in it on History.
+	await page.locator('header.ph').getByRole('button', { name: /^More for / }).click();
 	await page.getByRole('menuitem', { name: 'Export the history' }).click();
 	await expect(page.getByRole('dialog', { name: 'Export the history' })).toBeVisible();
 }
@@ -131,7 +132,11 @@ test('artist_has_no_link_and_gets_404 @ci', async ({ browser }) => {
 	// The full history may be read (Plan 6 opens it to every audience); the export is not offered,
 	// and the export itself is the identical 404.
 	await open(artist, historyPage());
-	await expect(artist.getByRole('button', { name: 'More for History' })).toHaveCount(0);
+	// The project's "..." is there for everyone; the export is not among its items.
+	await artist.locator('header.ph').getByRole('button', { name: /^More for / }).click();
+	await expect(artist.getByRole('menuitem', { name: 'Review rounds' })).toBeVisible();
+	await expect(artist.getByRole('menuitem', { name: 'Export the history' })).toHaveCount(0);
+	await artist.keyboard.press('Escape');
 	await expect(artist.getByRole('button', { name: 'Download CSV' })).toHaveCount(0);
 	await expect(artist.getByRole('button', { name: 'Make PDF' })).toHaveCount(0);
 	for (const r of [
@@ -150,7 +155,8 @@ test('client_gets_404 @ci', async ({ page }) => {
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
 	await expect(page.getByRole('region', { name: 'Export' })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'More for History' })).toHaveCount(0);
+	// The client's head has no "..." at all.
+	await expect(page.locator('header.ph').getByRole('button', { name: /^More for / })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Download CSV' })).toHaveCount(0);
 	for (const r of [
 		await page.request.get(`/api/projects/${seed.project_visible}/history/export.csv`),

@@ -31,7 +31,8 @@ export const DOUBLE_STRIP = 12;
 export const PROJECT_ROW_MIN = 68;
 /** One line of a person's name column (name, freelancer note, double-booked note) and its padding. */
 const NAME_LINE = 18;
-const NAME_PAD = 8;
+// The name cell's padding (4 px above and below) plus 4 px of air, so a second line never touches the rule.
+const NAME_PAD = 12;
 
 export type BarKind = 'milestone' | 'task' | 'band';
 

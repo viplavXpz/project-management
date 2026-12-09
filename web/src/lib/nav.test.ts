@@ -13,9 +13,11 @@ describe('landing and menu (redesign spec 4)', () => {
 	});
 
 	it('the_menu_per_role', () => {
-		expect(names(mainLinks(lead, '/', false))).toEqual(['Home', 'Schedule']);
-		expect(names(mainLinks(lead, '/', true))).toEqual(['Home', 'Schedule', 'My work']);
-		expect(names(mainLinks(lead, '/my-work', false))).toEqual(['Home', 'Schedule', 'My work']);
+		// A Lead may create projects, so the client list (Admin) is theirs too.
+		expect(names(mainLinks(lead, '/', false))).toEqual(['Home', 'Schedule', 'Admin']);
+		expect(names(mainLinks(lead, '/', true))).toEqual(['Home', 'Schedule', 'My work', 'Admin']);
+		expect(names(mainLinks(lead, '/my-work', false))).toEqual(['Home', 'Schedule', 'My work', 'Admin']);
+		expect(names(mainLinks(admin, '/', false))).toEqual(['Home', 'Admin']);
 		expect(names(mainLinks(artist, '/my-work', false))).toEqual(['My work', 'Projects']);
 		expect(mainLinks(client, '/', true)).toEqual([]);
 	});
@@ -25,7 +27,8 @@ describe('landing and menu (redesign spec 4)', () => {
 		expect(current(lead, '/projects/abc/versions')).toEqual(['Home']);
 		expect(current(lead, '/schedule')).toEqual(['Schedule']);
 		expect(current(lead, '/settings/notifications')).toEqual([]);
-		expect(current(lead, '/admin/people')).toEqual([]);
+		expect(current(lead, '/admin/people')).toEqual(['Admin']);
+		expect(current(admin, '/admin/people')).toEqual(['Admin']);
 		expect(current(artist, '/projects/abc')).toEqual(['Projects']);
 	});
 
@@ -39,8 +42,8 @@ describe('landing and menu (redesign spec 4)', () => {
 	it('a_lead_with_sales_caps_sees_a_Sales_link_after_Schedule', () => {
 		const both = { ...lead, sales_caps: ['sales.use', 'sales.see_all'] };
 		expect(landing(both)).toBe('home');
-		expect(names(mainLinks(both, '/', false))).toEqual(['Home', 'Schedule', 'Sales']);
-		expect(names(mainLinks(both, '/', true))).toEqual(['Home', 'Schedule', 'Sales', 'My work']);
+		expect(names(mainLinks(both, '/', false))).toEqual(['Home', 'Schedule', 'Sales', 'Admin']);
+		expect(names(mainLinks(both, '/', true))).toEqual(['Home', 'Schedule', 'Sales', 'My work', 'Admin']);
 		const artistToo = { ...artist, sales_caps: ['sales.use'] };
 		expect(names(mainLinks(artistToo, '/my-work', false))).toEqual(['My work', 'Projects', 'Sales']);
 	});
@@ -50,5 +53,16 @@ describe('landing and menu (redesign spec 4)', () => {
 			expect(names(mainLinks(me, '/', true))).not.toContain('Sales');
 		}
 		expect(mainLinks({ ...client, sales_caps: ['sales.use'] }, '/', true)).toEqual([]);
+	});
+
+	it('a_lead_who_does_work_always_sees_my_work_so_it_never_comes_and_goes', () => {
+		const doer = { side: 'studio', studio_caps: ['project.create', 'schedule.view_all', 'work.status_own'] };
+		expect(names(mainLinks(doer, '/', false))).toContain('My work');
+	});
+
+	it('admin_goes_to_the_first_admin_page_the_person_may_open', () => {
+		expect(mainLinks(admin, '/', false).find((l) => l.label === 'Admin')?.href).toBe('/admin/people');
+		expect(mainLinks(lead, '/', false).find((l) => l.label === 'Admin')?.href).toBe('/admin/clients');
+		expect(mainLinks(artist, '/', false).find((l) => l.label === 'Admin')).toBeUndefined();
 	});
 });

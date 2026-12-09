@@ -3,14 +3,16 @@
 	 *  links (`#entry-{id}`); this draws it. */
 	import { historyLine } from '$lib/project/history';
 	import { rowDay } from '$lib/format';
+	import type { ClientHead } from '$lib/project/head';
 	import type { HistoryEntryClient } from '$lib/project/types';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import ProjectTabs from '$lib/project/ProjectTabs.svelte';
 
-	let { id, name, entries, more, loading, failed, missing, searching, onolder, notice = $bindable() }: {
+	let { id, name, head, entries, more, loading, failed, missing, searching, onolder, notice = $bindable() }: {
 		id: string;
 		name: string;
+		head: ClientHead;
 		entries: HistoryEntryClient[];
 		more: boolean;
 		loading: boolean;
@@ -24,8 +26,9 @@
 </script>
 
 <div class="page">
-	<PageHeader title="History" parent={{ label: name, href: `/projects/${id}` }} />
+	<PageHeader title={head.title} parent={head.parent} meta={head.meta} />
 	<ProjectTabs id={id} side="client" />
+	<h2 class="sr-only">History</h2>
 	{#if missing}
 		<p role="status" tabindex="-1" bind:this={notice} data-testid="entry-missing">This entry is no longer available.</p>
 	{:else if searching}

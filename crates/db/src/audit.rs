@@ -4,6 +4,10 @@
 //! connection of `db::tx::with_user`), so a change and its audit entry commit or roll back
 //! together. The studio comes from the RLS context; the instant comes from the injected clock
 //! (ruling R8), hence `at`.
+//!
+//! An entry written while the AI helper applies a card line is marked `via_assistant`: the
+//! column's default reads the transaction setting `app.via_assistant`, which `db::tx` sets for
+//! such a request (`tx::run_via_assistant`), so no writer passes it.
 
 use chrono::{DateTime, Utc};
 use domain::ids::UserId;

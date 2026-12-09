@@ -219,6 +219,64 @@ test('the_plan_table_saves_several_rows_at_once_and_names_a_refused_one', async 
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 });
 
+test('the_project_head_stays_put_on_every_tab_and_people_opens_in_place', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	const base = `/projects/${seed.project_visible}`;
+	await open(page, base);
+	const where = async () => ({
+		title: await page.locator('h1').innerText(),
+		tabs: (await page.locator('.project-tabs').boundingBox())!.y,
+		buttons: (await page.locator('header.ph .side').boundingBox())!.x
+	});
+	const overview = await where();
+	for (const tab of ['versions', 'files', 'history']) {
+		await page.getByTestId(`project-tab-${tab}`).click();
+		await page.waitForURL(new RegExp(`/${tab}$`));
+		await expect(page.getByTestId(`project-tab-${tab}`)).toHaveAttribute('aria-current', 'page');
+		// The same name, the tabs at the same height and the buttons at the same place: nothing moves.
+		expect(await where(), tab).toEqual(overview);
+	}
+	// "People" is a panel over the page the person is on, never a jump to the overview.
+	await page.getByTestId('project-tab-people').click();
+	await expect(page.getByTestId('side-panel').getByRole('heading', { name: 'People', exact: true })).toBeVisible();
+	expect(new URL(page.url()).pathname).toBe(`${base}/history`);
+	await page.keyboard.press('Escape');
+	await expect(page.getByTestId('side-panel')).toBeHidden();
+	// The button in the head does the same, and a link to the panel opens it on this page.
+	await page.getByRole('button', { name: /^People: / }).click();
+	await expect(page.getByTestId('side-panel').getByRole('heading', { name: 'People', exact: true })).toBeVisible();
+	await open(page, `${base}/versions?open=people`);
+	await expect(page.getByTestId('side-panel').getByRole('heading', { name: 'People', exact: true })).toBeVisible();
+	await page.keyboard.press('Escape');
+	// "Client said…" opens here too; the rare things in "..." open on the overview.
+	await expect(await openSaid(page)).toContainText('Alpha');
+	await page.keyboard.press('Escape');
+	await chooseFrom(page, 'Alpha', 'Project details');
+	await expect(page.getByTestId('side-panel').getByRole('heading', { name: 'Project details', exact: true })).toBeVisible();
+	expect(new URL(page.url()).pathname).toBe(base);
+});
+
+test('a_later_end_in_the_plan_table_asks_the_client_like_the_row_does', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	// The plan is confirmed: Layout review is agreed for 14 Mar 2030.
+	expect((await page.request.post(`${API}/api/test/decisions-fixture`, { data: { project_id: seed.project_visible, state: 'sent' } })).ok()).toBeTruthy();
+	await open(page, `/projects/${seed.project_visible}`);
+	await recordSaid(await openSaid(page), [/^Yes to the plan/], 'Call');
+	await page.getByRole('button', { name: 'Edit the plan' }).click();
+	const table = page.getByTestId('plan-table');
+	// A day after the agreed one can be chosen: it becomes the question to the client, and the
+	// row keeps its date until they answer.
+	await pickDate(table.getByLabel('Layout review ends'), '2030-03-18');
+	const ask = page.getByRole('dialog', { name: 'New date for Layout review' });
+	await expect(ask).toContainText('Agreed now: Thu 14 Mar 2030');
+	await expect(ask).toContainText('18 Mar 2030');
+	await ask.getByRole('button', { name: 'Cancel' }).click();
+	await expect(table.getByLabel('Layout review ends')).toContainText('14 Mar 2030');
+	// An earlier day is the studio's own to change.
+	await pickDate(table.getByLabel('Layout review ends'), '2030-03-12');
+	await expect(table.getByLabel('Layout review ends')).toContainText('12 Mar 2030');
+});
+
 test('old_addresses_open_the_right_thing', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	const list = await (await page.request.get(`/api/projects/${seed.project_visible}/milestones`)).json();
