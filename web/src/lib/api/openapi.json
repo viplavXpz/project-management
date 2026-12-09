@@ -9636,6 +9636,645 @@
         ]
       }
     },
+    "/api/sales/email/templates": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`GET /api/sales/email/templates` (`sales.settings`): every template, active or not.",
+        "operationId": "list_templates",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EmailTemplateOut"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`PUT /api/sales/email/templates {templates}` (`sales.settings`): create (no `id`) or change\neach template; answers every template. A template is never deleted, only made inactive.",
+        "operationId": "save_templates",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailTemplatesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EmailTemplateOut"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/email/templates/{id}/attachment": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`POST /api/sales/email/templates/{id}/attachment?file_name=…` (`sales.settings`): the body is\nthe brochure PDF (`Content-Type: application/pdf`, at most 15 MB). Replaces the template's\nfile. `422 not_a_pdf`, `413 too_large`.",
+        "operationId": "upload_brochure",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "file_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/pdf": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailTemplateOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "413": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/email/{person_id}": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`GET /api/sales/email/{person_id}`: the conversation with the person, whether the caller can\nemail them, and the templates filled in for them.",
+        "operationId": "email_view",
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/email/{person_id}/brochure": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`POST /api/sales/email/{person_id}/brochure {template_id}`: send a brochure template, filled\nin, with its file or link. `422 brochure_has_no_file` until one is uploaded or linked.",
+        "operationId": "send_brochure",
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailBrochureBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentEmail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/email/{person_id}/send": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox.\n`409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,\n`bounced`, `request_in_progress`.",
+        "operationId": "send_email",
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailSendBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentEmail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/google": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`GET /api/sales/google`: the signed-in rep's connection.",
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleStatus"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`DELETE /api/sales/google`: revoke the grant at Google (best effort) and forget it. `204`.",
+        "operationId": "disconnect",
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/google/callback": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`GET /api/sales/google/callback`: Google sends the rep back here. On success the tokens are\nsealed and stored, the first mailbox check is queued, and the browser goes to\n`/sales/settings?google=connected#email`. Otherwise nothing is stored and the outcome is one\nof `declined`, `wrong_account`, `missing_access`, `not_set_up`, `failed`.",
+        "operationId": "callback",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Back to settings with the outcome"
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/google/connect": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`GET /api/sales/google/connect?return_to=/sales/…`: `302` to Google's consent page (offline\naccess, a fresh consent, exactly the three scopes, the rep's own address as the hint), with a\nsigned state cookie bound to the rep. The rep comes back to `return_to` (a sales page; default\nthe settings page's Email section) with `?google=<outcome>`. Without email set up: straight\nback with `google=not_set_up`.",
+        "operationId": "connect",
+        "parameters": [
+          {
+            "name": "return_to",
+            "in": "query",
+            "description": "A sales page to come back to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "To Google, or back to the page"
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/meetings": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`GET /api/sales/meetings?person_id=`: the person's meetings, newest first. The tool keeps its\nown time: a change made in Google Calendar itself is not read back.",
+        "operationId": "list_meetings",
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,\ninvitations to the person and the chosen colleagues, status MS with the meeting time, a\ntimeline entry, and the ready text to copy. `409 {code}` as for email (nothing changes),\nand `no_email` when the person has no address (book with `invite_person: false` instead).",
+        "operationId": "book_meeting",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeetingBookBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/meetings/{id}": {
+      "delete": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`DELETE /api/sales/meetings/{id}`: cancel the caller's own meeting; the calendar event is\ncancelled (Google tells the guests). The person's status is left for the rep to change.",
+        "operationId": "cancel_meeting",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`PATCH /api/sales/meetings/{id} {at?, minutes?}`: move the caller's own meeting; the\ncalendar event (and its invitations) and the person's meeting time follow.",
+        "operationId": "move_meeting",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeetingMoveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          },
+          "503": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/people/{id}/wrap-up": {
       "post": {
         "tags": [
@@ -14200,6 +14839,64 @@
           }
         }
       },
+      "EmailBrochureBody": {
+        "type": "object",
+        "required": [
+          "template_id"
+        ],
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "EmailMessageOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "direction",
+          "from",
+          "to",
+          "at",
+          "snippet",
+          "body_text",
+          "has_attachments"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "body_text": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string",
+            "description": "`in` (from the person) or `out`."
+          },
+          "from": {
+            "type": "string"
+          },
+          "has_attachments": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "snippet": {
+            "type": "string"
+          },
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "EmailPausedView": {
         "type": "object",
         "required": [
@@ -14216,6 +14913,38 @@
             "type": "string"
           }
         }
+      },
+      "EmailSendBody": {
+        "type": "object",
+        "required": [
+          "subject",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "template_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The template it started from (recorded only)."
+          },
+          "thread_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "A thread of the caller's own (reply in it)."
+          }
+        },
+        "additionalProperties": false
       },
       "EmailState": {
         "type": "object",
@@ -14301,6 +15030,260 @@
           "sends_30d": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "EmailTemplateChoice": {
+        "type": "object",
+        "description": "A template filled in for one person.",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "subject",
+          "body",
+          "unknown_tokens",
+          "has_attachment"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "has_attachment": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`email` or `brochure`."
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "unknown_tokens": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tokens the template uses that the tool does not know (left as written)."
+          }
+        }
+      },
+      "EmailTemplateFile": {
+        "type": "object",
+        "required": [
+          "id",
+          "file_name",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "file_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "EmailTemplateIn": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "body": {
+            "type": "string"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent: a new template."
+          },
+          "kind": {
+            "type": "string"
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "EmailTemplateOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "subject",
+          "body",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "body": {
+            "type": "string"
+          },
+          "file": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EmailTemplateFile"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`email` or `brochure`."
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        }
+      },
+      "EmailTemplatesBody": {
+        "type": "object",
+        "required": [
+          "templates"
+        ],
+        "properties": {
+          "templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailTemplateIn"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "EmailThreadOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "subject",
+          "last_at",
+          "mine",
+          "messages"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailMessageOut"
+            }
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "The thread is in the caller's own mailbox (a reply can go into it)."
+          },
+          "subject": {
+            "type": "string"
+          }
+        }
+      },
+      "EmailView": {
+        "type": "object",
+        "description": "The Email tab of a person.",
+        "required": [
+          "can_send",
+          "name",
+          "google",
+          "threads",
+          "templates"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's address."
+          },
+          "can_send": {
+            "type": "boolean"
+          },
+          "google": {
+            "$ref": "#/components/schemas/GoogleStatus"
+          },
+          "name": {
+            "type": "string",
+            "description": "The person's name."
+          },
+          "templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailTemplateChoice"
+            }
+          },
+          "threads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailThreadOut"
+            }
+          },
+          "why_not": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out` or `bounced`."
           }
         }
       },
@@ -15064,6 +16047,26 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "GoogleStatus": {
+        "type": "object",
+        "description": "The connection as the rep sees it. Never a token.",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The connected Google address."
+          },
+          "state": {
+            "type": "string",
+            "description": "`not_set_up` (no token key or Google client on this server), `not_connected`,\n`connected` or `needs_reconnect`."
           }
         }
       },
@@ -16400,6 +17403,179 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "MeetingBookBody": {
+        "type": "object",
+        "required": [
+          "person_id",
+          "at",
+          "minutes"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The instant it starts."
+          },
+          "invite_person": {
+            "type": "boolean",
+            "description": "Send the person a calendar invitation (default true). With `false` a person with no\naddress can still have a meeting."
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Length in minutes (the screen offers 30, 45 and 60)."
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "remarks": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team_user_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Sales colleagues who join."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MeetingList": {
+        "type": "object",
+        "required": [
+          "meetings",
+          "team"
+        ],
+        "properties": {
+          "meetings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeetingOut"
+            }
+          },
+          "person_time_zone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeetingTeamMember"
+            },
+            "description": "Colleagues who can be invited (the sales team, without the caller)."
+          }
+        }
+      },
+      "MeetingMoveBody": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MeetingOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "person_id",
+          "rep_id",
+          "at",
+          "minutes",
+          "state",
+          "attendees",
+          "mine",
+          "rep_time_zone",
+          "copy_text"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attendees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "copy_text": {
+            "type": "string",
+            "description": "Ready to paste into WhatsApp."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "meet_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "On the caller's own calendar (they can move or cancel it)."
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rep_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rep_time_zone": {
+            "type": "string",
+            "description": "The rep's zone, in which the copy text is written."
+          },
+          "state": {
+            "type": "string",
+            "description": "`booked` or `cancelled`."
+          }
+        }
+      },
+      "MeetingTeamMember": {
+        "type": "object",
+        "description": "A sales colleague who can join a meeting.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -21796,6 +22972,29 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "SentEmail": {
+        "type": "object",
+        "description": "A sent email.",
+        "required": [
+          "id",
+          "thread_id",
+          "to"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "thread_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "to": {
+            "type": "string",
+            "description": "The address it went to."
           }
         }
       },

@@ -2729,6 +2729,222 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/email/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `GET /api/sales/email/templates` (`sales.settings`): every template, active or not. */
+        get: operations["list_templates"];
+        /**
+         * `PUT /api/sales/email/templates {templates}` (`sales.settings`): create (no `id`) or change
+         *     each template; answers every template. A template is never deleted, only made inactive.
+         */
+        put: operations["save_templates"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/email/templates/{id}/attachment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/sales/email/templates/{id}/attachment?file_name=…` (`sales.settings`): the body is
+         *     the brochure PDF (`Content-Type: application/pdf`, at most 15 MB). Replaces the template's
+         *     file. `422 not_a_pdf`, `413 too_large`.
+         */
+        post: operations["upload_brochure"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/email/{person_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/sales/email/{person_id}`: the conversation with the person, whether the caller can
+         *     email them, and the templates filled in for them.
+         */
+        get: operations["email_view"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/email/{person_id}/brochure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/sales/email/{person_id}/brochure {template_id}`: send a brochure template, filled
+         *     in, with its file or link. `422 brochure_has_no_file` until one is uploaded or linked.
+         */
+        post: operations["send_brochure"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/email/{person_id}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox.
+         *     `409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,
+         *     `bounced`, `request_in_progress`.
+         */
+        post: operations["send_email"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/google": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `GET /api/sales/google`: the signed-in rep's connection. */
+        get: operations["status"];
+        put?: never;
+        post?: never;
+        /** `DELETE /api/sales/google`: revoke the grant at Google (best effort) and forget it. `204`. */
+        delete: operations["disconnect"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/google/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/sales/google/callback`: Google sends the rep back here. On success the tokens are
+         *     sealed and stored, the first mailbox check is queued, and the browser goes to
+         *     `/sales/settings?google=connected#email`. Otherwise nothing is stored and the outcome is one
+         *     of `declined`, `wrong_account`, `missing_access`, `not_set_up`, `failed`.
+         */
+        get: operations["callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/google/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/sales/google/connect?return_to=/sales/…`: `302` to Google's consent page (offline
+         *     access, a fresh consent, exactly the three scopes, the rep's own address as the hint), with a
+         *     signed state cookie bound to the rep. The rep comes back to `return_to` (a sales page; default
+         *     the settings page's Email section) with `?google=<outcome>`. Without email set up: straight
+         *     back with `google=not_set_up`.
+         */
+        get: operations["connect"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/meetings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/sales/meetings?person_id=`: the person's meetings, newest first. The tool keeps its
+         *     own time: a change made in Google Calendar itself is not read back.
+         */
+        get: operations["list_meetings"];
+        put?: never;
+        /**
+         * `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
+         *     invitations to the person and the chosen colleagues, status MS with the meeting time, a
+         *     timeline entry, and the ready text to copy. `409 {code}` as for email (nothing changes),
+         *     and `no_email` when the person has no address (book with `invite_person: false` instead).
+         */
+        post: operations["book_meeting"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/meetings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * `DELETE /api/sales/meetings/{id}`: cancel the caller's own meeting; the calendar event is
+         *     cancelled (Google tells the guests). The person's status is left for the rep to change.
+         */
+        delete: operations["cancel_meeting"];
+        options?: never;
+        head?: never;
+        /**
+         * `PATCH /api/sales/meetings/{id} {at?, minutes?}`: move the caller's own meeting; the
+         *     calendar event (and its invitations) and the person's meeting time follow.
+         */
+        patch: operations["move_meeting"];
+        trace?: never;
+    };
     "/api/sales/people/{id}/wrap-up": {
         parameters: {
             query?: never;
@@ -4168,9 +4384,40 @@ export interface components {
         EditResult: {
             plan_status: components["schemas"]["PlanStatus"];
         };
+        EmailBrochureBody: {
+            /** Format: uuid */
+            template_id: string;
+        };
+        EmailMessageOut: {
+            /** Format: date-time */
+            at: string;
+            body_text: string;
+            /** @description `in` (from the person) or `out`. */
+            direction: string;
+            from: string;
+            has_attachments: boolean;
+            /** Format: uuid */
+            id: string;
+            snippet: string;
+            to: string[];
+        };
         EmailPausedView: {
             reason?: string | null;
             since: string;
+        };
+        EmailSendBody: {
+            body: string;
+            subject: string;
+            /**
+             * Format: uuid
+             * @description The template it started from (recorded only).
+             */
+            template_id?: string | null;
+            /**
+             * Format: uuid
+             * @description A thread of the caller's own (reply in it).
+             */
+            thread_id?: string | null;
         };
         EmailState: {
             address?: string | null;
@@ -4205,6 +4452,78 @@ export interface components {
             paused?: null | components["schemas"]["EmailPausedView"];
             /** Format: int64 */
             sends_30d: number;
+        };
+        /** @description A template filled in for one person. */
+        EmailTemplateChoice: {
+            body: string;
+            has_attachment: boolean;
+            /** Format: uuid */
+            id: string;
+            /** @description `email` or `brochure`. */
+            kind: string;
+            link?: string | null;
+            name: string;
+            subject: string;
+            /** @description Tokens the template uses that the tool does not know (left as written). */
+            unknown_tokens: string[];
+        };
+        EmailTemplateFile: {
+            /** Format: int64 */
+            bytes: number;
+            file_name: string;
+            /** Format: uuid */
+            id: string;
+        };
+        EmailTemplateIn: {
+            active?: boolean;
+            body?: string;
+            /**
+             * Format: uuid
+             * @description Absent: a new template.
+             */
+            id?: string | null;
+            kind: string;
+            link?: string | null;
+            name: string;
+            subject?: string;
+        };
+        EmailTemplateOut: {
+            active: boolean;
+            body: string;
+            file?: null | components["schemas"]["EmailTemplateFile"];
+            /** Format: uuid */
+            id: string;
+            /** @description `email` or `brochure`. */
+            kind: string;
+            link?: string | null;
+            name: string;
+            subject: string;
+        };
+        EmailTemplatesBody: {
+            templates: components["schemas"]["EmailTemplateIn"][];
+        };
+        EmailThreadOut: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            last_at: string;
+            messages: components["schemas"]["EmailMessageOut"][];
+            /** @description The thread is in the caller's own mailbox (a reply can go into it). */
+            mine: boolean;
+            subject: string;
+        };
+        /** @description The Email tab of a person. */
+        EmailView: {
+            /** @description The person's address. */
+            address?: string | null;
+            can_send: boolean;
+            google: components["schemas"]["GoogleStatus"];
+            /** @description The person's name. */
+            name: string;
+            templates: components["schemas"]["EmailTemplateChoice"][];
+            threads: components["schemas"]["EmailThreadOut"][];
+            /** @description `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out` or `bounced`. */
+            why_not?: string | null;
         };
         EraseBody: {
             /** @description The person's name, typed by the Admin. */
@@ -4446,6 +4765,16 @@ export interface components {
             den: number;
             /** Format: int32 */
             num: number;
+        };
+        /** @description The connection as the rep sees it. Never a token. */
+        GoogleStatus: {
+            /** @description The connected Google address. */
+            email?: string | null;
+            /**
+             * @description `not_set_up` (no token key or Google client on this server), `not_connected`,
+             *     `connected` or `needs_reconnect`.
+             */
+            state: string;
         };
         HandOverAnswer: {
             /**
@@ -4864,6 +5193,68 @@ export interface components {
             tile_height: number;
             /** Format: int64 */
             tile_width: number;
+        };
+        MeetingBookBody: {
+            /**
+             * Format: date-time
+             * @description The instant it starts.
+             */
+            at: string;
+            /**
+             * @description Send the person a calendar invitation (default true). With `false` a person with no
+             *     address can still have a meeting.
+             */
+            invite_person?: boolean;
+            /**
+             * Format: int32
+             * @description Length in minutes (the screen offers 30, 45 and 60).
+             */
+            minutes: number;
+            /** Format: uuid */
+            person_id: string;
+            remarks?: string | null;
+            /** @description Sales colleagues who join. */
+            team_user_ids?: string[];
+        };
+        MeetingList: {
+            meetings: components["schemas"]["MeetingOut"][];
+            person_time_zone?: string | null;
+            /** @description Colleagues who can be invited (the sales team, without the caller). */
+            team: components["schemas"]["MeetingTeamMember"][];
+        };
+        MeetingMoveBody: {
+            /** Format: date-time */
+            at?: string | null;
+            /** Format: int32 */
+            minutes?: number | null;
+        };
+        MeetingOut: {
+            /** Format: date-time */
+            at: string;
+            attendees: string[];
+            /** @description Ready to paste into WhatsApp. */
+            copy_text: string;
+            /** Format: uuid */
+            id: string;
+            meet_url?: string | null;
+            /** @description On the caller's own calendar (they can move or cancel it). */
+            mine: boolean;
+            /** Format: int32 */
+            minutes: number;
+            /** Format: uuid */
+            person_id: string;
+            /** Format: uuid */
+            rep_id: string;
+            /** @description The rep's zone, in which the copy text is written. */
+            rep_time_zone: string;
+            /** @description `booked` or `cancelled`. */
+            state: string;
+        };
+        /** @description A sales colleague who can join a meeting. */
+        MeetingTeamMember: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         /** @description A milestone as client users see it: no tasks, no people, no dates of internal milestones. */
         MilestoneClientView: {
@@ -6639,6 +7030,15 @@ export interface components {
             round_id?: string | null;
             /** Format: int32 */
             rounds_used: number;
+        };
+        /** @description A sent email. */
+        SentEmail: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            thread_id: string;
+            /** @description The address it went to. */
+            to: string;
         };
         SetContact: {
             /**
@@ -14915,6 +15315,509 @@ export interface operations {
             };
             /** @description project_archived */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_templates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailTemplateOut"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    save_templates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailTemplatesBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailTemplateOut"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    upload_brochure: {
+        parameters: {
+            query?: {
+                file_name?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/pdf": number[];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailTemplateOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    email_view: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    send_brochure: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                person_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailBrochureBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentEmail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    send_email: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                person_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailSendBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentEmail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleStatus"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    disconnect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    callback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Back to settings with the outcome */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    connect: {
+        parameters: {
+            query?: {
+                /** @description A sales page to come back to */
+                return_to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To Google, or back to the page */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_meetings: {
+        parameters: {
+            query: {
+                person_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    book_meeting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeetingBookBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    cancel_meeting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    move_meeting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeetingMoveBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
