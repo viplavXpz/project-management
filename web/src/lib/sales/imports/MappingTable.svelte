@@ -1,5 +1,6 @@
 <script lang="ts">
 	/** Step two for a file: what each column holds. The old sheet's columns are already set. */
+	import Select from '$lib/ui/Select.svelte';
 	import { TARGETS, columnError } from './mapping';
 	import type { ImportColumn, Mapping, Target } from './types';
 
@@ -22,19 +23,16 @@
 				<th scope="row">{c.header || `Column ${i + 1}`}</th>
 				<td class="sample">{c.sample.slice(0, 3).join(' · ')}</td>
 				<td>
-					<select
-						class="input"
-						aria-label={`What column ${c.header || i + 1} holds`}
-						aria-invalid={error ? 'true' : undefined}
-						value={mapping[i] ?? ''}
-						onchange={(e) => choose(i, e.currentTarget.value)}
-						data-testid="mapping-select"
-					>
-						<option value="">Leave out</option>
-						{#each TARGETS as t (t.value)}
-							<option value={t.value}>{t.label}</option>
-						{/each}
-					</select>
+					<div class="pick">
+						<Select
+							label={`What column ${c.header || i + 1} holds`}
+							invalid={!!error}
+							value={mapping[i] ?? ''}
+							options={[{ value: '', label: 'Leave out' }, ...TARGETS]}
+							onValueChange={(v) => choose(i, v)}
+							testid="mapping-select"
+						/>
+					</div>
 					{#if error}<p class="err" role="alert">{error}</p>{/if}
 				</td>
 			</tr>
@@ -73,7 +71,7 @@
 		font: var(--t-label);
 		color: var(--danger);
 	}
-	select {
+	.pick {
 		max-width: 16rem;
 	}
 	@media (max-width: 767px) {

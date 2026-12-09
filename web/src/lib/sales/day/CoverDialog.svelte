@@ -5,7 +5,10 @@
 	 * are simply back. The dates also become this rep's away dates, so no fresh leads go to them.
 	 */
 	import { postJson } from '$lib/api/client';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import Field from '$lib/ui/Field.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import type { RepView } from './types';
@@ -62,26 +65,18 @@
 <Dialog bind:open title="Cover for {covered.name}" description="Ownership does not change. Their due people come back to them after the last day.">
 	<form class="ui-form" onsubmit={save} novalidate>
 		<FormMessage {message} {attempt} />
-		<label class="fld">
-			<span>Who covers</span>
-			<select class="input" bind:value={covering} data-testid="cover-by">
-				<option value="" disabled>Choose a rep</option>
-				{#each others as r (r.user_id)}<option value={r.user_id}>{r.name}</option>{/each}
-			</select>
-		</label>
-		<label class="fld"><span>First day</span><input class="input" type="date" bind:value={from} data-testid="cover-from" /></label>
-		<label class="fld"><span>Last day</span><input class="input" type="date" bind:value={to} data-testid="cover-to" /></label>
+		<Field label="Who covers">
+			{#snippet children(a)}<Select bind:value={covering} placeholder="Choose a rep" options={others.map((r) => ({ value: r.user_id, label: r.name }))} testid="cover-by" {...a.kit} />{/snippet}
+		</Field>
+		<Field label="First day" width="date">
+			{#snippet children(a)}<DatePicker bind:value={from} label="First day" testid="cover-from" {...a.kit} />{/snippet}
+		</Field>
+		<Field label="Last day" width="date">
+			{#snippet children(a)}<DatePicker bind:value={to} label="Last day" min={from || undefined} testid="cover-to" {...a.kit} />{/snippet}
+		</Field>
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
 			<button type="submit" class="btn primary" data-testid="cover-save">Start cover</button>
 		</div>
 	</form>
 </Dialog>
-
-<style>
-	.fld {
-		display: grid;
-		gap: var(--space-1);
-		margin-bottom: var(--space-3);
-	}
-</style>

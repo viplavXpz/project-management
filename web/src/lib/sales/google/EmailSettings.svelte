@@ -8,11 +8,17 @@
 	import { page } from '$app/state';
 	import { api, sendJson } from '$lib/api/client';
 	import Field from '$lib/ui/Field.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import ConnectGoogle from './ConnectGoogle.svelte';
 	import { OUTCOME, type GoogleStatus, type TemplateRow } from './types';
+
+	const KINDS = [
+		{ value: 'email', label: 'Email' },
+		{ value: 'brochure', label: 'Brochure' }
+	];
 
 	const MAX_PDF = 15 * 1024 * 1024;
 
@@ -133,10 +139,7 @@
 					{#if !t.id}
 						<Field label="Kind">
 							{#snippet children(a)}
-								<select class="input" bind:value={t.kind} {...a.input}>
-									<option value="email">Email</option>
-									<option value="brochure">Brochure</option>
-								</select>
+								<Select bind:value={t.kind} options={KINDS} {...a.kit} />
 							{/snippet}
 						</Field>
 					{/if}

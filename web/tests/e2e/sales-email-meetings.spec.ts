@@ -149,7 +149,7 @@ test('book a meeting and copy the text @integration', async ({ page, request, co
 	await connect(page, f.rep_a.email, `/sales/people/${p.id}`);
 	await page.getByTestId('book-meeting').first().click();
 	const dialog = page.getByRole('dialog', { name: 'Book a meeting' });
-	await expect(dialog.getByTestId('meeting-date')).not.toHaveValue('');
+	await expect(dialog.getByTestId('meeting-date')).toHaveAttribute('data-value', /^\d{4}-\d{2}-\d{2}$/);
 	await dialog.getByLabel('45 min').check();
 	await dialog.getByTestId('meeting-book').click();
 	const done = page.getByRole('dialog', { name: 'Meeting booked' });

@@ -22,4 +22,12 @@ describe('sales controls', () => {
 			expect(f.text, name).not.toMatch(/<select\b/);
 		}
 	});
+
+	it('no_native_select_or_date_field_in_sales', () => {
+		// The portal's Select and DatePicker, as on every other page (review P11).
+		const raw = files
+			.filter((f) => /<select\b|type="date"/.test(f.text))
+			.map((f) => f.name);
+		expect(raw).toEqual([]);
+	});
 });

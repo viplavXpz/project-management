@@ -93,7 +93,7 @@ test('Parked: the lead brings a lead back to another rep @integration', async ({
 	await expect(page.getByTestId('parked-row')).toHaveCount(1);
 	await expect(page.getByTestId('parked-row')).toContainText(p.name);
 	await page.getByTestId('parked-all').check();
-	await page.getByTestId('parked-to').selectOption({ label: 'Rina Rep' });
+	await pickOption(page.getByTestId('parked-to'), 'Rina Rep');
 	await page.getByTestId('parked-bring-back').click();
 	await expect(page.getByText(/back on Rina Rep's list tomorrow/)).toBeVisible();
 	await expect(page.getByTestId('parked-empty')).toBeVisible();

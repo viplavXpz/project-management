@@ -7,6 +7,7 @@
 	import { postJson } from '$lib/api/client';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { CLOSED_STATUSES } from './closed';
 	import type { ParkedItem, RepView } from './types';
@@ -86,20 +87,15 @@
 		</label>
 		<span class="count">{none ? 'None selected' : `${plural(picked.length)} selected`}</span>
 		<span class="gap"></span>
-		<label class="pick">
-			<span>Bring back to</span>
-			<select class="input" bind:value={to} data-testid="parked-to">
-				<option value="">Their own rep</option>
-				{#each reps as r (r.user_id)}<option value={r.user_id}>{r.name}</option>{/each}
-			</select>
-		</label>
+		<div class="pick">
+			<label for="parked-to">Bring back to</label>
+			<Select id="parked-to" bind:value={to} options={[{ value: '', label: 'Their own rep' }, ...reps.map((r) => ({ value: r.user_id, label: r.name }))]} testid="parked-to" />
+		</div>
 		<button type="button" class="btn quiet" aria-disabled={none ? 'true' : undefined} onclick={bringBack} data-testid="parked-bring-back">Bring back</button>
-		<label class="pick">
-			<span>Close as</span>
-			<select class="input" bind:value={closeAs} data-testid="parked-close-as">
-				{#each CLOSED_STATUSES as s (s.value)}<option value={s.value}>{s.label}</option>{/each}
-			</select>
-		</label>
+		<div class="pick">
+			<label for="parked-close-as">Close as</label>
+			<Select id="parked-close-as" bind:value={closeAs} options={CLOSED_STATUSES} testid="parked-close-as" />
+		</div>
 		<button type="button" class="btn quiet" aria-disabled={none ? 'true' : undefined} onclick={close} data-testid="parked-close">Close</button>
 	</div>
 

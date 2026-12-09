@@ -8,6 +8,7 @@
 	import { api, sendJson } from '$lib/api/client';
 	import { onLive } from '$lib/live/connection.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { clockIn, inputsFor, instantOf } from './book-meeting';
@@ -90,8 +91,9 @@
 				{#if m.mine}
 					{#if moving === m.id}
 						<form class="move" onsubmit={(e) => move(e, m.id)}>
-							<label>Date <input class="input" type="date" bind:value={date} required /></label>
-							<label>Time <input class="input" type="time" step="900" bind:value={time} required /></label>
+							<span class="lbl" aria-hidden="true">Date</span>
+							<DatePicker bind:value={date} label="New meeting day" testid="meeting-move-date" />
+							<label>Time <input class="input" type="time" step="900" bind:value={time} required data-testid="meeting-move-time" /></label>
 							<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined}>Move</button>
 							<button type="button" class="btn quiet" onclick={() => (moving = null)}>Keep the time</button>
 						</form>
@@ -130,6 +132,10 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);
-		align-items: end;
+		align-items: center;
+	}
+	.lbl {
+		font: var(--t-label);
+		color: var(--text-2);
 	}
 </style>

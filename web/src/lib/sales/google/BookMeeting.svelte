@@ -8,6 +8,7 @@
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { api, postJson } from '$lib/api/client';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -134,7 +135,7 @@
 		<form class="ui-form" onsubmit={book} novalidate>
 			<div class="when">
 				<Field label="Date" width="date">
-					{#snippet children(a)}<input class="input" type="date" bind:value={date} required {...a.input} data-testid="meeting-date" />{/snippet}
+					{#snippet children(a)}<DatePicker bind:value={date} label="Meeting day" testid="meeting-date" {...a.kit} />{/snippet}
 				</Field>
 				<Field label="Time" width="date" hint={theirTime && !sameTime ? `${theirTime} their time` : undefined}>
 					{#snippet children(a)}<input class="input" type="time" step="900" bind:value={time} required {...a.input} data-testid="meeting-time" />{/snippet}

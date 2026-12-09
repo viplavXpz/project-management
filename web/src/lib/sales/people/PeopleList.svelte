@@ -9,6 +9,7 @@
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { EMPTY_FILTERS, activeCount, toApiQuery, toQuery, type PeopleFilters } from './filters';
 	import type { PersonItem, PersonPage, StatusDef } from './types';
@@ -72,6 +73,20 @@
 		}
 	}
 
+	const LANES = [
+		{ value: '', label: 'Any lane' },
+		{ value: 'working', label: 'Working' },
+		{ value: 'meeting', label: 'Meeting' },
+		{ value: 'closed', label: 'Closed' }
+	];
+	const FOLLOW_UPS = [
+		{ value: '', label: 'Any follow-up' },
+		{ value: 'late', label: 'Late' },
+		{ value: 'today', label: 'Today' },
+		{ value: 'future', label: 'Later' },
+		{ value: 'none', label: 'None set' }
+	];
+
 	const tone = (p: PersonItem) => (p.lane === 'working' ? 'orange' : p.lane === 'meeting' ? 'green' : undefined);
 	const late = (p: PersonItem) => !!p.follow_up_on && p.follow_up_on < today && p.lane === 'working';
 	const detail = (p: PersonItem) => [p.job_title, p.company_name].filter(Boolean).join(' · ');
@@ -90,37 +105,27 @@
 			data-testid="people-search"
 		/>
 	</label>
-	<label>
-		<span class="sr-only">Status</span>
-		<select class="input" value={filters.status} onchange={(e) => apply({ status: e.currentTarget.value })} data-testid="filter-status">
-			<option value="">Any status</option>
-			{#each statuses.filter((s) => !s.hidden || s.code === filters.status) as s (s.code)}<option value={s.code}>{s.code} · {s.label}</option>{/each}
-		</select>
-	</label>
-	<label>
-		<span class="sr-only">Lane</span>
-		<select class="input" value={filters.lane} onchange={(e) => apply({ lane: e.currentTarget.value })} data-testid="filter-lane">
-			<option value="">Any lane</option>
-			<option value="working">Working</option>
-			<option value="meeting">Meeting</option>
-			<option value="closed">Closed</option>
-		</select>
-	</label>
-	<label>
-		<span class="sr-only">Follow-up</span>
-		<select
-			class="input"
+	<div class="filter">
+		<Select
+			label="Status"
+			value={filters.status}
+			options={[{ value: '', label: 'Any status' }, ...statuses.filter((s) => !s.hidden || s.code === filters.status).map((s) => ({ value: s.code, label: `${s.code} · ${s.label}` }))]}
+			onValueChange={(v) => apply({ status: v })}
+			testid="filter-status"
+		/>
+	</div>
+	<div class="filter">
+		<Select label="Lane" value={filters.lane} options={LANES} onValueChange={(v) => apply({ lane: v })} testid="filter-lane" />
+	</div>
+	<div class="filter">
+		<Select
+			label="Follow-up"
 			value={filters.follow_up}
-			onchange={(e) => apply({ follow_up: e.currentTarget.value as PeopleFilters['follow_up'] })}
-			data-testid="filter-follow-up"
-		>
-			<option value="">Any follow-up</option>
-			<option value="late">Late</option>
-			<option value="today">Today</option>
-			<option value="future">Later</option>
-			<option value="none">None set</option>
-		</select>
-	</label>
+			options={FOLLOW_UPS}
+			onValueChange={(v) => apply({ follow_up: v as PeopleFilters['follow_up'] })}
+			testid="filter-follow-up"
+		/>
+	</div>
 	<label>
 		<span class="sr-only">Country</span>
 		<input
@@ -197,6 +202,9 @@
 	}
 	.country {
 		width: 6rem;
+	}
+	.filter {
+		min-width: 10rem;
 	}
 	.check {
 		display: inline-flex;

@@ -6,6 +6,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
+	import Select from '$lib/ui/Select.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { blankTemplate, FIELD_LABEL, FIELDS, healthLine, healthWarns, templateProblem } from './settings';
 	import type { NumberHealth, WaTemplate, WaTemplates } from './types';
@@ -97,9 +98,9 @@
 					<p class="label">Fields, in order</p>
 					{#each t.params as p, j (j)}
 						<div class="field">
-							<select class="input" aria-label={`Field ${j + 1}`} bind:value={t.params[j]}>
-								{#each FIELDS as f (f)}<option value={f}>{FIELD_LABEL[f]}</option>{/each}
-							</select>
+							<div class="pick">
+								<Select label={`Field ${j + 1}`} bind:value={t.params[j]} options={FIELDS.map((f) => ({ value: f, label: FIELD_LABEL[f] }))} />
+							</div>
 							{#if t.param_names.length}
 								<input class="input" aria-label={`WhatsApp name of field ${j + 1}`} placeholder="Name in WhatsApp" bind:value={t.param_names[j]} />
 							{/if}
@@ -162,6 +163,9 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
+	}
+	.pick {
+		min-width: 10rem;
 	}
 	.field,
 	.foot,
