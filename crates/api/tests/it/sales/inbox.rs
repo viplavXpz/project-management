@@ -42,6 +42,17 @@ async fn person(
         .unwrap()
 }
 
+/// An unassigned unknown caller (as a missed call makes one), with a main phone.
+async fn caller_row(h: &Harness, w: &SalesWorld, phone: &str) -> SalesPersonId {
+    let p = person(h, w, None, "Unknown caller", phone).await;
+    sqlx::query("update app.sales_people set unknown_caller = true where id = $1")
+        .bind(p.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    p
+}
+
 /// Mark a channel as waiting from `first` to `last`.
 async fn flag(
     h: &Harness,
@@ -171,7 +182,7 @@ async fn a_rep_sees_mine_and_unassigned_only(pool: PgPool) {
     let W { h, w } = world(pool).await;
     let mine = person(&h, &w, Some(w.rep_a), "Mine", "+919876500001").await;
     let theirs = person(&h, &w, Some(w.rep_b), "Theirs", "+919876500002").await;
-    let nobody = person(&h, &w, None, "Unknown caller", "+919876500003").await;
+    let nobody = caller_row(&h, &w, "+919876500003").await;
     for (p, t) in [(mine, 30), (theirs, 20), (nobody, 10)] {
         flag(
             &h,
@@ -452,7 +463,7 @@ async fn undo_after_a_new_reply_restores_nothing_twice(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn two_claims_at_once_one_wins(pool: PgPool) {
     let W { h, w } = world(pool).await;
-    let caller = person(&h, &w, None, "Unknown caller", "+919876500009").await;
+    let caller = caller_row(&h, &w, "+919876500009").await;
     flag(
         &h,
         caller,
@@ -514,8 +525,8 @@ async fn two_claims_at_once_one_wins(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn sending_to_an_unassigned_row_needs_a_claim(pool: PgPool) {
     let W { h, w } = world(pool).await;
-    let caller = person(&h, &w, None, "Unknown caller", "+919876500009").await;
-    let quiet = person(&h, &w, None, "Nobody waiting", "+919876500010").await;
+    let caller = caller_row(&h, &w, "+919876500009").await;
+    let quiet = caller_row(&h, &w, "+919876500010").await;
     flag(
         &h,
         caller,
@@ -624,6 +635,12 @@ async fn a_claim_takes_the_whole_company(pool: PgPool) {
         .await
         .unwrap();
     drop(c);
+    // Anita rang as an unknown number; the lead has since put her at her company.
+    sqlx::query("update app.sales_people set unknown_caller = true where id = $1")
+        .bind(anita.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
     flag(
         &h,
         anita,
@@ -655,4 +672,113 @@ async fn a_claim_takes_the_whole_company(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(company_owner, Some(w.rep_a.as_uuid()));
+}
+
+/// An unknown caller's lead, made as a missed call makes it (system context).
+async fn unknown_caller(h: &Harness, w: &SalesWorld, phone: &str) -> SalesPersonId {
+    let studio = w.studio;
+    let now = h.clock.now();
+    db::sales::with_system(&h.db.app, studio, async |c| {
+        db::sales::calling::inbound::unknown_caller(c, studio, phone, Some("IN"), None, now).await
+    })
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_pool_lead_who_replies_is_not_in_a_reps_inbox(pool: PgPool) {
+    let W { h, w } = world(pool).await;
+    // An imported lead nobody was given yet replies; an unknown number rings and is missed.
+    let pool_lead = person(&h, &w, None, "Pooja Pool", "+919876500005").await;
+    let caller = unknown_caller(&h, &w, "+919876500006").await;
+    flag(
+        &h,
+        pool_lead,
+        "whatsapp",
+        minutes_ago(&h, 9),
+        minutes_ago(&h, 9),
+        "interested",
+    )
+    .await;
+    flag(
+        &h,
+        caller,
+        "call",
+        minutes_ago(&h, 8),
+        minutes_ago(&h, 8),
+        "Missed call",
+    )
+    .await;
+    let rep = h.session_for(w.rep_a).await;
+    for uri in ["/api/sales/inbox", "/api/sales/inbox?filter=unassigned"] {
+        let (st, page) = get(&h, &rep, uri).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(ids(&page), [caller.to_string()], "{uri}");
+    }
+    let (_, n) = get(&h, &rep, "/api/sales/inbox/count").await;
+    assert_eq!(n["count"], 1);
+    let (_, n) = get(&h, &rep, "/api/sales/inbox/count?filter=unassigned").await;
+    assert_eq!(n["count"], 1);
+    // The sales lead sees both, in every view that holds unassigned rows.
+    let lead = h.session_for(w.lead).await;
+    for uri in [
+        "/api/sales/inbox",
+        "/api/sales/inbox?filter=unassigned",
+        "/api/sales/inbox?filter=all",
+    ] {
+        let (_, page) = get(&h, &lead, uri).await;
+        assert_eq!(
+            ids(&page),
+            [pool_lead.to_string(), caller.to_string()],
+            "{uri}"
+        );
+    }
+    let (_, n) = get(&h, &lead, "/api/sales/inbox/count").await;
+    assert_eq!(n["count"], 2);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_rep_cannot_claim_a_pool_lead(pool: PgPool) {
+    let W { h, w } = world(pool).await;
+    let pool_lead = person(&h, &w, None, "Pooja Pool", "+919876500005").await;
+    let caller = unknown_caller(&h, &w, "+919876500006").await;
+    for p in [pool_lead, caller] {
+        flag(
+            &h,
+            p,
+            "whatsapp",
+            minutes_ago(&h, 9),
+            minutes_ago(&h, 9),
+            "hi",
+        )
+        .await;
+    }
+    let rep = h.session_for(w.rep_a).await;
+    let (st, _) = post(
+        &h,
+        &rep,
+        &format!("/api/sales/inbox/{pool_lead}/claim"),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    // Nor does sending or Done tell a rep the pool lead exists.
+    let (st, _) = post(
+        &h,
+        &rep,
+        &format!("/api/sales/inbox/{pool_lead}/done"),
+        Some(json!({ "seen_at": h.clock.now() })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let owner: Option<uuid::Uuid> =
+        sqlx::query_scalar("select owner_id from app.sales_people where id = $1")
+            .bind(pool_lead.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(owner, None);
+    // An unknown caller is the rep's to claim.
+    let (st, b) = post(&h, &rep, &format!("/api/sales/inbox/{caller}/claim"), None).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
 }
