@@ -26,7 +26,7 @@
 	import { sendPlan } from './send-plan';
 	import { actionLabel, lateText, orderActions, splitActions, subjectOf, thingFacts, thingSentence, thingTone, type HomeAction, type Thing } from './things';
 
-	let { label, rows, today, inList = false, showProject = true, limit, waiting = [], planHere, readOnly = false, testid }: {
+	let { label, rows, today, inList = false, showProject = true, limit, waiting = [], planHere, readOnly = false, lead = false, testid }: {
 		/** Names the list. */
 		label: string;
 		rows: Thing[];
@@ -43,6 +43,8 @@
 		planHere?: () => void;
 		/** A preview: rows without buttons. */
 		readOnly?: boolean;
+		/** The first row is what to do now: its button is the page's main one. */
+		lead?: boolean;
 		testid?: string;
 	} = $props();
 
@@ -182,7 +184,7 @@
 </script>
 
 {#snippet items()}
-	{#each shown as t (t.key)}
+	{#each shown as t, i (t.key)}
 		{@const facts = thingFacts(t, today)}
 		{@const late = lateText(t)}
 		{@const sentence = thingSentence(t, today)}
@@ -207,7 +209,7 @@
 				{@const href = linkOf(a, t)}
 				<div class="action">
 					<ActionButton
-						look="quiet"
+						look={lead && i === 0 ? 'main' : 'quiet'}
 						class="small"
 						action={{
 							label: actionLabel(a, t),

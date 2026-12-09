@@ -11,9 +11,8 @@
 	import { loadReach, loadSending, planTold } from '$lib/notify/sending';
 	import { withConsent, askAccessEnds } from '$lib/project/access-ends';
 	import { viaPhrase } from '$lib/project/history';
-	import ProjectTabs from '$lib/project/ProjectTabs.svelte';
+	import { studioHead } from '$lib/project/head';
 	import type { ChangeKind, DateChange, MilestoneKind, StudioMilestone } from '$lib/project/types';
-	import { roundsUsedLine } from '$lib/review/round-lines';
 	import ClientSaid from '$lib/said/ClientSaid.svelte';
 	import type { Subject } from '$lib/said/said';
 	import type { StudioProjectData } from '$lib/server/studio-project';
@@ -27,9 +26,7 @@
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import Select from '$lib/ui/Select.svelte';
-	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import SidePanel from '$lib/ui/SidePanel.svelte';
-	import Status from '$lib/ui/Status.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { PLUS } from '$lib/ui/icons';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
@@ -47,13 +44,14 @@
 	import PeopleCell from './PeopleCell.svelte';
 	import PeoplePanel from './PeoplePanel.svelte';
 	import PlanTable from './PlanTable.svelte';
+	import ProjectHead from './ProjectHead.svelte';
 	import RoundsPanel from './RoundsPanel.svelte';
 	import StatusCell from './StatusCell.svelte';
 	import Things from './Things.svelte';
-	import { initials, showsWork, reviewFacts, versionTitle, type Row } from './milestones';
+	import { KIND_HINT, showsWork, reviewFacts, versionTitle, type Row } from './milestones';
 	import { askPlanChange } from './plan-change';
 	import { sendPlan } from './send-plan';
-	import { healthText, type Thing } from './things';
+	import type { Thing } from './things';
 
 	let { data }: { data: StudioProjectData } = $props();
 
@@ -377,12 +375,10 @@
 		...(has('project.archive') ? [{ label: project.archived ? 'Bring back from the archive' : 'Archive project', onselect: () => void archive() }] : [])
 	]);
 
-	// ---- people
-	const everyone = $derived.by(() => {
-		const names = (data.projectPeople?.people ?? []).filter((p) => p.status !== 'withdrawn').map((p) => p.name);
-		const working = overview.milestones.flatMap((m) => m.people ?? []).map((p) => p.name);
-		return [...new Set([...names, ...working])];
-	});
+	// ---- the head, the same on every tab of the project
+	const head = $derived(
+		studioHead({ overview, plan, dateChanges: data.dateChanges, projectPeople: data.projectPeople, studioPeople: data.studioPeople, contact: data.contact })
+	);
 
 	/** Links of messages, the schedule and old pages: `#plan`, `#milestone-…`, `#change-…`. */
 	async function followHash() {
@@ -405,32 +401,14 @@
 	const asked = (m: StudioMilestone) => data.dateChanges.find((c) => c.status === 'pending' && c.milestone_id === m.id);
 </script>
 
-<PageHeader title={project.name} parent={{ label: 'Home', href: '/' }} menu={data.previewing ? [] : menu}>
-	{#snippet status()}
-		{#if project.archived}<Status kind="not_started" text="Archived" />
-		{:else if project.health !== 'on_track'}<span data-testid="health"><Status kind={project.health} text={healthText(project.health, project.health_reason, today)} /></span>{/if}
-	{/snippet}
-	{#snippet meta()}
-		{client}, {project.delivery_date ? `delivery ${rowDay(project.delivery_date, today)}` : 'no delivery date yet'}. <span data-testid="rounds-used">{roundsUsedLine(project)}</span>
-	{/snippet}
-	{#snippet side()}
-		{#if allowed.people}
-			<button type="button" class="btn quiet people" data-guide="people" aria-label="People: {everyone.join(', ') || 'nobody yet'}" aria-expanded={key === 'people'} onclick={() => panel.open('people')}>
-				{#if everyone.length > 0}
-					<span class="faces" aria-hidden="true">
-						{#each everyone.slice(0, 4) as name (name)}<span class="face" data-i={initials(name)}></span>{/each}
-						{#if everyone.length > 4}<span class="face" data-i="+{everyone.length - 4}"></span>{/if}
-					</span>
-					People
-				{:else}
-					<Icon path={PLUS} size={18} />Add people
-				{/if}
-			</button>
-		{/if}
-		{#if canRecord && !data.previewing}<button type="button" class="btn quiet" data-guide="record-decision" onclick={() => clientSaid()}>Client said…</button>{/if}
-	{/snippet}
-</PageHeader>
-<ProjectTabs {id} side="studio" people={allowed.people} />
+<ProjectHead
+	{id}
+	{head}
+	menu={data.previewing ? [] : menu}
+	peopleOpen={key === 'people'}
+	onpeople={allowed.people ? () => panel.open('people') : undefined}
+	onsaid={canRecord && !data.previewing ? () => clientSaid() : undefined}
+/>
 
 {#if project.archived}
 	<div class="archived">
@@ -444,7 +422,7 @@
 {#if now.length > 0}
 	<section class="now" data-testid="now">
 		<List label="Now" count={now.length}>
-			<Things label="Now" rows={now} {today} inList showProject={false} limit={3} waiting={overview.waiting} readOnly={data.previewing} />
+			<Things label="Now" rows={now} {today} inList showProject={false} limit={3} waiting={overview.waiting} readOnly={data.previewing} lead={toDo > 0 && !(unsent && maySend)} />
 		</List>
 	</section>
 {:else if !project.archived && !unsent}
@@ -466,7 +444,13 @@
 	{/if}
 	<FormMessage message={rowMessage} />
 	{#if editing}
-		<PlanTable projectId={id} {milestones} people={data.people} canAssign={has('task.assign')} planStatus={plan.plan_status} onclose={() => (editing = false)} />
+		<PlanTable projectId={id} {milestones} people={data.people} canAssign={has('task.assign')} planStatus={plan.plan_status}
+			onclose={() => (editing = false)}
+			onlater={(mid, to) => {
+				const m = milestones.find((x) => x.id === mid);
+				if (m) request(m, 'move', to);
+			}}
+		/>
 	{:else}
 		{#snippet rows(list: StudioMilestone[])}
 			{#each list as m (m.id)}
@@ -486,7 +470,8 @@
 					{#snippet date()}
 						<DatesCell milestone={m} projectId={id} planStatus={plan.plan_status} canEdit={canEdit && !project.archived} onlater={(to) => request(m, 'move', to)} />
 						{#if m.dates_placeholder}<span class="warn">Template dates</span>{/if}
-						{#if m.agreed_date}<span>Agreed {rowDay(m.agreed_date, today)}</span>{/if}
+						<!-- The same day as the end beside it is not written out twice. -->
+						{#if m.agreed_date}<span class="agreed">Agreed <span class:sr-only={m.agreed_date === m.planned_end}>{rowDay(m.agreed_date, today)}</span></span>{/if}
 						{#if pending}<span class="asked" id="change-{pending.id}">{pending.kind === 'move' ? `Asked: ${rowDay(pending.to_date, today)}` : pending.kind === 'remove' ? 'Asked: take it off' : 'Asked: internal'}</span>{/if}
 					{/snippet}
 					{#snippet status()}<StatusCell milestone={m} row={r} projectId={id} canEdit={has('task.edit') && !project.archived} />{/snippet}
@@ -505,7 +490,7 @@
 							{:else}
 								{#if r.latest_version}<a href="/projects/{id}/versions/{r.latest_version.id}" aria-label="Open {m.name}">Open</a>{/if}
 								
-								{#if has('version.upload') && !project.archived && !data.previewing}<AddFiles project={id} milestoneId={m.id} milestoneName={m.name} label="Add files" />{/if}
+								{#if has('version.upload') && !project.archived && !data.previewing}<AddFiles project={id} milestoneId={m.id} milestoneName={m.name} label="Add files" small />{/if}
 							{/if}
 						</div>
 					</li>
@@ -516,7 +501,7 @@
 			{#snippet empty()}<EmptyState line="No milestones yet. The last one is the final delivery." />{/snippet}
 			{#if finished.length > 0}
 				<li class="fold">
-					<button type="button" class="btn quiet small" aria-expanded={showFinished} onclick={() => (showFinished = !showFinished)}>
+					<button type="button" class="btn text small" aria-expanded={showFinished} onclick={() => (showFinished = !showFinished)}>
 						{showFinished ? 'Hide' : 'Show'} {finished.length} finished
 					</button>
 				</li>
@@ -605,7 +590,7 @@
 			<Field label="Name" width="full" error={addTried && !add.name.trim() ? 'Give it a name.' : ''}>
 				{#snippet children(a)}<input class="input" type="text" maxlength="120" bind:value={add.name} {...a.input} />{/snippet}
 			</Field>
-			<Field label="Kind" width="full" hint={add.kind === 'internal' ? 'Clients see this name and its status' : undefined}>
+			<Field label="Kind" width="full" hint={KIND_HINT[add.kind]}>
 				{#snippet children(a)}
 					<Select
 						bind:value={add.kind}
@@ -659,29 +644,6 @@
 </Dialog>
 
 <style>
-	.faces {
-		display: inline-flex;
-		padding-left: 4px;
-	}
-	.face {
-		display: grid;
-		place-items: center;
-		width: 26px;
-		height: 26px;
-		margin-left: -4px;
-		border: 2px solid var(--bg);
-		border-radius: var(--radius-round);
-		background: var(--surface-3);
-		font: var(--t-tiny);
-		color: var(--text-strong);
-	}
-	/* Drawn, not text: the button's name is the people's names. */
-	.face[data-i]::before {
-		content: attr(data-i);
-	}
-	.people:hover .face {
-		border-color: var(--surface-2);
-	}
 	.archived {
 		margin: 0 0 var(--space-5);
 	}
@@ -718,6 +680,10 @@
 	#plan :global(.date > span) {
 		display: block;
 	}
+	/* Close under the dates it belongs to. */
+	#plan :global(.date > span.agreed) {
+		margin-top: calc(-1 * var(--space-2));
+	}
 	.warn {
 		color: var(--warning);
 	}
@@ -730,8 +696,11 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0 var(--space-4);
-		padding: 0 var(--space-4) var(--space-2) var(--space-5);
+		margin-top: calc(-1 * var(--space-2));
+		padding: 0 var(--space-4) var(--space-2);
 		border-bottom: 1px solid var(--border);
+		font: var(--t-label);
+		font-weight: 400;
 		color: var(--text-2);
 	}
 	#plan :global(li.row:has(+ .more)) {
@@ -739,7 +708,7 @@
 	}
 	.more strong {
 		margin-right: var(--space-2);
-		font: var(--t-strong);
+		font: var(--t-label);
 		color: var(--text);
 	}
 	.links {
@@ -751,13 +720,12 @@
 	.links a {
 		display: inline-flex;
 		align-items: center;
-		min-height: var(--hit);
+		min-height: 32px;
 	}
 	.fold {
+		min-height: 0;
+		padding: var(--space-1) var(--space-2);
 		border-bottom: 1px solid var(--border);
-	}
-	.fold {
-		padding: var(--space-2) 0;
 	}
 	.add {
 		margin-top: var(--space-3);

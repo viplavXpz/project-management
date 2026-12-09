@@ -1,0 +1,65 @@
+/**
+ * The head of a project, the same on every one of its pages (Overview, Versions, Files, History,
+ * People): the title, the line under it and the buttons never change between tabs, so nothing
+ * on the page moves when a tab is pressed.
+ */
+import type { components } from '$lib/api/schema';
+import { deliveryLine } from '$lib/client/words';
+import type { ClientProgress } from '$lib/home/types';
+import type { ClientProject, ContactView, DateChange, PeopleStudio, StudioPlan, StudioProjectPerson } from './types';
+
+type Overview = components['schemas']['ProjectOverview'];
+
+/** What the studio's project head shows, and what its People panel needs. */
+export interface StudioHead {
+	project: Overview['project'];
+	today: string;
+	/** Everyone on the project by name: the client's people, then who works on a milestone. */
+	everyone: string[];
+	projectPeople: PeopleStudio | null;
+	studioPeople: StudioProjectPerson[] | null;
+	contact: ContactView | null;
+	planStatus: StudioPlan['plan_status'];
+	/** A plan or a date change waits for the client's decision. */
+	decisionWaits: boolean;
+}
+
+export function studioHead(p: {
+	overview: Overview;
+	plan: StudioPlan;
+	dateChanges: DateChange[];
+	projectPeople: PeopleStudio | null;
+	studioPeople: StudioProjectPerson[] | null;
+	contact: ContactView | null;
+}): StudioHead {
+	const names = (p.projectPeople?.people ?? []).filter((x) => x.status !== 'withdrawn').map((x) => x.name);
+	const working = p.overview.milestones.flatMap((m) => m.people ?? []).map((x) => x.name);
+	return {
+		project: p.overview.project,
+		today: p.overview.today,
+		everyone: [...new Set([...names, ...working])],
+		projectPeople: p.projectPeople,
+		studioPeople: p.studioPeople,
+		contact: p.contact,
+		planStatus: p.plan.plan_status,
+		decisionWaits: p.plan.plan_status === 'sent' || p.dateChanges.some((c) => c.status === 'pending')
+	};
+}
+
+/** The client's project head: the project's name, where it sits and its one delivery fact. */
+export interface ClientHead {
+	title: string;
+	parent?: { label: string; href: string };
+	meta: string;
+}
+
+export function clientHead(project: ClientProject, progress: ClientProgress, others: { id: string; name: string }[]): ClientHead {
+	// The list only exists with two or more running projects (with one, it opens that project).
+	const parent =
+		others.length + (project.archived ? 0 : 1) > 1
+			? { label: 'Projects', href: '/' }
+			: others.length === 1
+				? { label: others[0].name, href: `/projects/${others[0].id}` }
+				: undefined;
+	return { title: project.name, parent, meta: deliveryLine(project, progress.files_ready?.released_on, progress.today) };
+}

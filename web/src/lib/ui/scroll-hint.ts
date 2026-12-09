@@ -12,6 +12,11 @@ export function edges(el: { scrollLeft: number; scrollWidth: number; clientWidth
 	return { left: el.scrollLeft > 1, right: rest > 1 };
 }
 
+/** How far to scroll a row so the item at `left` (from the row's start) sits in its middle; never before the start. */
+export function centred(left: number, width: number, rowWidth: number): number {
+	return Math.max(0, left - (rowWidth - width) / 2);
+}
+
 export function scrollHint(node: HTMLElement) {
 	const mark = () => {
 		const e = edges(node);
@@ -20,7 +25,10 @@ export function scrollHint(node: HTMLElement) {
 	};
 	const current = node.querySelector<HTMLElement>('[aria-current="page"], [data-state="active"]');
 	if (current && node.scrollWidth > node.clientWidth) {
-		node.scrollLeft = Math.max(0, current.offsetLeft - (node.clientWidth - current.offsetWidth) / 2);
+		// Both lefts are measured from the same ancestor: their difference is the place in the row.
+		// (Without the row's own left, the first item of a row that starts after a logo was pushed
+		// half out of sight.)
+		node.scrollLeft = centred(current.offsetLeft - node.offsetLeft, current.offsetWidth, node.clientWidth);
 	}
 	mark();
 	node.addEventListener('scroll', mark, { passive: true });

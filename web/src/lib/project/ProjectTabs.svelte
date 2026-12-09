@@ -8,7 +8,8 @@
 	 * <PageHeader … />
 	 * <ProjectTabs id={data.id} side="studio" />
 	 *
-	 * Which tabs exist follows the person's rights on this project.
+	 * Which tabs exist follows the person's rights on this project. The studio's People is a side
+	 * panel: with `onpeople` its tab opens the panel on the page the person is on.
 	 * ```
 	 */
 	import { page } from '$app/state';
@@ -16,11 +17,15 @@
 	import { projectCaps } from './versions';
 	import { scrollHint } from '$lib/ui/scroll-hint';
 
-	let { id, side, people }: {
+	let { id, side, people, peopleOpen = false, onpeople }: {
 		id: string;
 		side: 'studio' | 'client';
 		/** Whether the People panel can open for this person (the project page knows); default: the studio sees it. */
 		people?: boolean;
+		/** The studio's People is a panel, not a page: it is open now. */
+		peopleOpen?: boolean;
+		/** Opens that panel on the page the person is on. */
+		onpeople?: () => void;
 	} = $props();
 
 	// What the person may open decides which tabs exist: versions for the studio's people who
@@ -36,14 +41,30 @@
 
 <nav class="ui-tabs__list project-tabs" aria-label="Project pages" use:scrollHint>
 	{#each tabs as tab (tab.href)}
-		<a
-			class="ui-tabs__tab"
-			href={tab.href}
-			aria-current={tab.current ? 'page' : undefined}
-			data-state={tab.current ? 'active' : 'inactive'}
-			data-guide="tab-{tab.label.toLowerCase()}"
-			data-testid="project-tab-{tab.label.toLowerCase()}">{tab.label}</a
-		>
+		{#if tab.label === 'People' && onpeople}
+			<!-- The panel opens over this page: the address keeps the page and adds `?open=people`. -->
+			<a
+				class="ui-tabs__tab"
+				href="{page.url.pathname}?open=people"
+				aria-expanded={peopleOpen}
+				data-state="inactive"
+				data-guide="tab-people"
+				data-testid="project-tab-people"
+				onclick={(e) => {
+					e.preventDefault();
+					onpeople();
+				}}>{tab.label}</a
+			>
+		{:else}
+			<a
+				class="ui-tabs__tab"
+				href={tab.href}
+				aria-current={tab.current ? 'page' : undefined}
+				data-state={tab.current ? 'active' : 'inactive'}
+				data-guide="tab-{tab.label.toLowerCase()}"
+				data-testid="project-tab-{tab.label.toLowerCase()}">{tab.label}</a
+			>
+		{/if}
 	{/each}
 </nav>
 

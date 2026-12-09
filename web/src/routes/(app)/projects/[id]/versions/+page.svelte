@@ -17,6 +17,7 @@
 	} from '$lib/project/versions';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
+	import ProjectHeadPanel from '$lib/studio/ProjectHeadPanel.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
 
@@ -89,8 +90,7 @@
 
 {#key data.id}
 	{#if data.side === 'studio'}
-		<PageHeader title="Versions" parent={{ label: data.project.name, href: `/projects/${data.id}` }} meta={data.project.client_company_name ?? ""} />
-		<ProjectTabs id={data.id} side="studio" />
+		<ProjectHeadPanel id={data.id} head={data.head} section="Versions" previewing={data.previewing} />
 		{#if archived}
 			<p class="banner" role="status">This project is archived: versions can be viewed and unshared, but not changed or shared.</p>
 		{/if}
@@ -119,7 +119,10 @@
 		/>
 	{:else}
 		<div class="client">
-			<PageHeader title="Versions" parent={{ label: data.project.name, href: `/projects/${data.id}` }} />
+			<PageHeader title={data.head.title} parent={data.head.parent} meta={data.head.meta} />
+			<ProjectTabs id={data.id} side="client" />
+			<!-- The client has no Versions tab: the page names itself (the milestones are its headings). -->
+			<p class="here">Versions</p>
 			{#if clientGroups.length === 0}
 				<p data-testid="no-versions">The studio hasn’t shared a version with you yet. It appears here when they do.</p>
 			{/if}
@@ -158,5 +161,10 @@
 	}
 	h2 {
 		margin: 0 0 var(--space-2);
+	}
+	.here {
+		margin: 0 0 var(--space-5);
+		font: var(--t-label);
+		color: var(--text-2);
 	}
 </style>

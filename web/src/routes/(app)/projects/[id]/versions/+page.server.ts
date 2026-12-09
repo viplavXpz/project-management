@@ -2,6 +2,7 @@ import type { SlotView, VersionClient, VersionStudio } from '$lib/media/types';
 import type { ClientMilestone, ClientProject, StudioMilestone, StudioProject } from '$lib/project/types';
 import { projectGetter } from '$lib/project/versions-load';
 import { projectCaps } from '$lib/project/versions';
+import { loadClientHead, loadStudioHead } from '$lib/server/project-head';
 import type { PageServerLoad } from './$types';
 
 interface MediaSettings {
@@ -21,10 +22,11 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 
 	if (locals.me?.side === 'studio') {
 		const project = (await get<StudioProject>(''))!;
-		const [milestones, versions, settings] = await Promise.all([
+		const [milestones, versions, settings, head] = await Promise.all([
 			get<StudioMilestone[]>('/milestones').then((x) => x ?? []),
 			get<VersionStudio[]>('/versions', true).then((x) => x ?? []),
-			get<MediaSettings>('/media-settings', true)
+			get<MediaSettings>('/media-settings', true),
+			loadStudioHead(get, caps)
 		]);
 		// Each milestone's items, for adding a file to an item the milestone already has.
 		const slots: Record<string, SlotView[]> = {};
@@ -37,6 +39,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 		return {
 			side: 'studio' as const,
 			id: params.id,
+			head,
 			project,
 			milestones,
 			versions,
@@ -49,9 +52,10 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 	}
 
 	const project = (await get<ClientProject>(''))!;
-	const [milestones, versions] = await Promise.all([
+	const [milestones, versions, head] = await Promise.all([
 		get<ClientMilestone[]>('/milestones').then((x) => x ?? []),
-		get<VersionClient[]>('/versions', true).then((x) => x ?? [])
+		get<VersionClient[]>('/versions', true).then((x) => x ?? []),
+		loadClientHead(get, fetch, request, locals.me ?? {}, params.id, { project })
 	]);
-	return { side: 'client' as const, id: params.id, project, milestones, versions, can: [...caps], previewing: !!locals.me?.preview_of };
+	return { side: 'client' as const, id: params.id, head, project, milestones, versions, can: [...caps], previewing: !!locals.me?.preview_of };
 };

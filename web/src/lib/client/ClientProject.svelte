@@ -13,6 +13,7 @@
 	import type { ClientMilestone, ClientPlan, ClientProject, DateChange } from '$lib/project/types';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import ProjectTabs from '$lib/project/ProjectTabs.svelte';
+	import { clientHead } from '$lib/project/head';
 	import Status from '$lib/ui/Status.svelte';
 	import FinalsCard from './FinalsCard.svelte';
 	import Steps from './Steps.svelte';
@@ -47,14 +48,8 @@
 	const me = $derived(page.data.me);
 	const userId = $derived<string>(me?.user_id ?? '');
 	const previewing = $derived(!!me?.preview_of);
-	/** The list only exists with two or more running projects (with one, it opens that project). */
-	const parent = $derived(
-		others.length + (project.archived ? 0 : 1) > 1
-			? { label: 'Projects', href: '/' }
-			: others.length === 1
-				? { label: others[0].name, href: `/projects/${others[0].id}` }
-				: undefined
-	);
+	/** The same head as on Files, History and People. */
+	const head = $derived(clientHead(project, progress, others));
 	const today = $derived(progress.today);
 	const contact = $derived(progress.contact);
 	const email = $derived(mailTo(contact, `About ${project.name}`));
@@ -76,11 +71,7 @@
 </script>
 
 <div class="page">
-	<PageHeader
-		title={project.name}
-		{parent}
-		meta={deliveryLine(project, finals?.released_on, today)}
-	/>
+	<PageHeader title={head.title} parent={head.parent} meta={head.meta} />
 	<ProjectTabs id={id} side="client" />
 
 	{#if project.late}

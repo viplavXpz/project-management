@@ -134,7 +134,7 @@
 <LiveInvalidator />
 
 <a class="skip-link" href="#main">Skip to content</a>
-<div class="app">
+<div class="app" class:previewing={!!data.me.preview_of}>
 	<TopBar {links} person={data.me.display_name} {account} focused={page.data.topBar} mark={problems > 0 ? adminMenuLabel(problems) : ''}>
 		{#snippet ask()}<AskButton />{/snippet}
 		{#snippet bell()}<NoticeBell readOnly={!!data.me.preview_of} />{/snippet}

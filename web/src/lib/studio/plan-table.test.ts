@@ -48,3 +48,14 @@ describe('the plan table', () => {
 		expect(shownToClient(addRow(fromMilestones(plan)), [], plan).joins).toBe(true);
 	});
 });
+
+describe('pastAgreed', () => {
+	it('is a question to the client only for a later day than the agreed one', async () => {
+		const { pastAgreed } = await import('./plan-table');
+		expect(pastAgreed('2026-12-12', '2026-12-05')).toBe(true);
+		expect(pastAgreed('2026-12-05', '2026-12-05')).toBe(false);
+		expect(pastAgreed('2026-12-01', '2026-12-05')).toBe(false);
+		expect(pastAgreed('2026-12-12', null)).toBe(false);
+		expect(pastAgreed('2026-12-12', undefined)).toBe(false);
+	});
+});

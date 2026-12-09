@@ -17,6 +17,7 @@
 	let { data }: {
 		data: {
 			id: string;
+			head: import('$lib/project/head').ClientHead;
 			name: string;
 			userId: string;
 			archived: boolean;
@@ -43,8 +44,9 @@
 </script>
 
 <div class="page">
-	<PageHeader title="Files" parent={{ label: data.name, href: `/projects/${data.id}` }} />
+	<PageHeader title={data.head.title} parent={data.head.parent} meta={data.head.meta} />
 	<ProjectTabs id={data.id} side="client" />
+	<h2 class="sr-only">Files</h2>
 	{#if data.previewing}
 		<p data-testid="preview-note">You're previewing, so files can be viewed but not uploaded, downloaded or removed.</p>
 	{/if}

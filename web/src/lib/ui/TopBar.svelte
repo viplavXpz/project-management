@@ -85,12 +85,21 @@
 
 <style>
 	.top {
+		/* Stays at the top while the page scrolls: the way to every other page is always there. */
+		position: sticky;
+		top: 0;
+		z-index: var(--z-sticky);
 		display: flex;
 		align-items: center;
 		gap: var(--space-5);
 		height: var(--top);
 		padding: 0 var(--space-5);
 		border-bottom: 1px solid var(--border);
+		background: var(--bg);
+	}
+	/* While previewing as someone, the banner is what stays at the top. */
+	:global(.previewing) > .top {
+		position: static;
 	}
 	.focused {
 		height: 48px;

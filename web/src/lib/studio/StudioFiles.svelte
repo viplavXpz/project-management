@@ -5,12 +5,13 @@
 	import DeliveryList from '$lib/project/DeliveryList.svelte';
 	import type { UnfinishedUpload } from '$lib/upload/client.svelte';
 	import UnfinishedUploads from '$lib/upload/UnfinishedUploads.svelte';
-	import ProjectTabs from '$lib/project/ProjectTabs.svelte';
-	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import type { StudioHead } from '$lib/project/head';
+	import ProjectHeadPanel from './ProjectHeadPanel.svelte';
 
 	let { data }: {
 		data: {
 			id: string;
+			head: StudioHead;
 			name: string;
 			archived: boolean;
 			previewing: boolean;
@@ -43,8 +44,7 @@
 </script>
 
 <div class="page">
-	<PageHeader title="Files" parent={{ label: data.name, href: `/projects/${data.id}` }} />
-	<ProjectTabs id={data.id} side="studio" />
+	<ProjectHeadPanel id={data.id} head={data.head} section="Files" previewing={data.previewing} />
 	{#if data.previewing}
 		<p data-testid="preview-note">You're previewing, so files can be viewed but not uploaded, delivered, downloaded or removed.</p>
 	{/if}

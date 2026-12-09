@@ -32,13 +32,16 @@
 }
 .ui-dialog {
 	position: fixed;
-	inset: 0;
-	margin: auto;
+	/* Hung from the top, not centred: when an answer adds or removes lines the dialog grows
+	   downwards and its title, and what the person is pressing, stay where they are. */
+	--ui-dialog-top: clamp(var(--space-4), 12vh, 7.5rem);
+	inset: var(--ui-dialog-top) 0 auto;
+	margin: 0 auto;
 	height: fit-content;
 	z-index: var(--z-dialog);
 	width: min(var(--ui-dialog-width, 520px), calc(100vw - 2 * var(--space-4)));
-	max-height: calc(100vh - 2 * var(--space-4));
-	max-height: calc(100dvh - 2 * var(--space-4));
+	max-height: calc(100vh - var(--ui-dialog-top) - var(--space-4));
+	max-height: calc(100dvh - var(--ui-dialog-top) - var(--space-4));
 	overflow-y: auto;
 	background: var(--surface-1);
 	color: var(--text);
