@@ -7,6 +7,7 @@
  */
 import { createSubscriber } from 'svelte/reactivity';
 import type { CallSource } from './types';
+import { dropKept, keep, kept } from './wrapup-keep';
 
 export interface PendingWrapUp {
 	personId: string;
@@ -14,6 +15,8 @@ export interface PendingWrapUp {
 	/** Unknown (undefined) until the provider says; the card then shows both forms. */
 	connected?: boolean;
 	source: CallSource;
+	/** The person's name, to say who a kept call was with when it can no longer be wrapped up. */
+	name?: string;
 }
 
 // Plain state made reactive with `createSubscriber` (no runes here, so the unit tests can run it
@@ -27,8 +30,15 @@ const subscribe = createSubscriber((update) => {
 	};
 });
 
+// Where a phone call's wrap-up is kept across a reload (set by `remember`).
+let store: { storage: Storage; userId: string } | null = null;
+
 function set(next: PendingWrapUp | null) {
 	current = next;
+	if (store) {
+		if (next) keep(store.storage, store.userId, next);
+		else dropKept(store.storage, store.userId);
+	}
 	changed?.();
 }
 
@@ -46,5 +56,22 @@ export const wrapUp = {
 	},
 	close(): void {
 		set(null);
+	},
+	/** Keep a "Call from my phone" wrap-up in `storage` for `userId` from now on, and bring back
+	 *  one kept before a reload. One too old to bring back is returned as `expired`, to say so.
+	 *  `remember(null, '')` stops keeping (sign-out, tests). */
+	remember(
+		storage: Storage | null,
+		userId: string,
+		now = Date.now()
+	): { restored: boolean; expired: PendingWrapUp | null } {
+		store = storage && userId ? { storage, userId } : null;
+		if (!store || current) return { restored: false, expired: null };
+		const k = kept(store.storage, store.userId, now);
+		if (!k) return { restored: false, expired: null };
+		if (k.expired) return { restored: false, expired: k.pending };
+		current = { ...k.pending };
+		changed?.();
+		return { restored: true, expired: null };
 	}
 };

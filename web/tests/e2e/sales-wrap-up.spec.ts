@@ -121,6 +121,26 @@ test('Escape in the date picker closes the picker only; the card keeps what was 
 	await expect(card.getByTestId('status-CB')).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('a call from my phone survives a reload until it is saved', async ({ page }) => {
+	const p = mineAt(1);
+	await noDialler(page);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await callFromPhone(page);
+	await page.reload();
+	await hydrated(page);
+	await expect(page.getByTestId('wrapup-card')).toBeVisible();
+	await page.getByTestId('toggle-no-answer').click();
+	await page.getByTestId('wrapup-save').click();
+	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+	// Saved: a reload brings nothing back.
+	await page.reload();
+	await hydrated(page);
+	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+	await expect(page.getByTestId('wrapup-pill')).toHaveCount(0);
+});
+
 test('a call back from the no answer form sets CB', async ({ page }) => {
 	const p = mineAt(3);
 	await noDialler(page);
