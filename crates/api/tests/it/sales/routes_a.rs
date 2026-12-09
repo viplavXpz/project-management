@@ -3,8 +3,23 @@
 
 /// (path template, methods) the lane documents.
 pub const ROUTES: &[(&str, &[&str])] = &[
+    ("/api/sales/people", &["get", "post"]),
+    ("/api/sales/people/{id}", &["get", "patch"]),
+    ("/api/sales/people/{id}/phones", &["post"]),
+    (
+        "/api/sales/people/{id}/phones/{phone_id}",
+        &["patch", "delete"],
+    ),
+    ("/api/sales/people/{id}/status", &["post"]),
+    ("/api/sales/people/{id}/timeline", &["get"]),
+    ("/api/sales/people/{id}/notes", &["post"]),
     // Laid by the foundation (contract C5.1).
     ("/api/sales/people/{id}/wrap-up", &["post"]),
+    ("/api/sales/companies", &["get", "post"]),
+    ("/api/sales/companies/{id}", &["get", "patch"]),
+    ("/api/sales/assign", &["post"]),
+    ("/api/sales/statuses", &["get"]),
+    ("/api/sales/settings/statuses", &["put"]),
 ];
 
 /// (method, path template) that answer without a session (provider callbacks).

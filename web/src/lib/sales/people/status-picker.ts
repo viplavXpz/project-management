@@ -1,0 +1,118 @@
+/** The rules behind the status picker (design §6.2, §7.3, §9.4): which buttons, which dates, what
+ *  is missing. Pure, so it runs in the unit tests; `StatusPicker.svelte` draws it. */
+import type { SetStatusBody, StatusDef } from './types';
+
+/** `day` (YYYY-MM-DD) plus `n` calendar days. */
+export function addDays(day: string, n: number): string {
+	const [y, m, d] = day.split('-').map(Number);
+	const t = new Date(Date.UTC(y, m - 1, d + n));
+	return t.toISOString().slice(0, 10);
+}
+
+export interface Chip {
+	label: string;
+	date: string;
+}
+
+/** The follow-up shortcuts: Tomorrow, 3 days, Next week. ("Pick date" is the date picker.) */
+export function followUpChips(today: string): Chip[] {
+	return [
+		{ label: 'Tomorrow', date: addDays(today, 1) },
+		{ label: '3 days', date: addDays(today, 3) },
+		{ label: 'Next week', date: addDays(today, 7) }
+	];
+}
+
+const byPosition = (a: StatusDef, b: StatusDef) => a.position - b.position;
+
+/** The buttons shown up front: the quick ones, not hidden, in list order. */
+export function quickStatuses(defs: StatusDef[]): StatusDef[] {
+	return defs.filter((d) => d.quick_button && !d.hidden).sort(byPosition);
+}
+
+/** What is under "More": everything else that is not hidden. */
+export function moreStatuses(defs: StatusDef[]): StatusDef[] {
+	return defs.filter((d) => !d.quick_button && !d.hidden).sort(byPosition);
+}
+
+/** Leaving a meeting or a discovery call for a closed status other than "company onboarded"
+ *  needs a reason (the server's rule). */
+export function reasonNeeded(from: string, to: StatusDef): boolean {
+	return (from === 'MS' || from === 'DC') && to.lane === 'closed' && to.code !== 'CO';
+}
+
+/** The instant of `day` at `time` ("HH:MM") on the wall clock of `zone`, as an ISO string in UTC. */
+export function instantAt(day: string, time: string, zone: string): string {
+	const [y, m, d] = day.split('-').map(Number);
+	const [hh, mm] = time.split(':').map(Number);
+	const guess = Date.UTC(y, m - 1, d, hh, mm);
+	const offsetMs = (at: number): number => {
+		const f = new Intl.DateTimeFormat('en-GB', {
+			timeZone: zone,
+			year: 'numeric',
+			month: 'numeric',
+			day: 'numeric',
+			hour: 'numeric',
+			minute: 'numeric',
+			second: 'numeric',
+			hourCycle: 'h23'
+		});
+		const p = Object.fromEntries(f.formatToParts(new Date(at)).map((x) => [x.type, Number(x.value)]));
+		return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second) - at;
+	};
+	const first = guess - offsetMs(guess);
+	const second = guess - offsetMs(first);
+	return new Date(second).toISOString();
+}
+
+export interface StatusInput {
+	followUpOn: string;
+	followUpTime: string;
+	meetingDay: string;
+	meetingTime: string;
+	meetingRemarks: string;
+	reason: string;
+}
+
+export const EMPTY_INPUT: StatusInput = {
+	followUpOn: '',
+	followUpTime: '',
+	meetingDay: '',
+	meetingTime: '',
+	meetingRemarks: '',
+	reason: ''
+};
+
+export type BuildError = 'follow_up_date_required' | 'meeting_time_required' | 'reason_required';
+
+/** The request for choosing `def`, or what is missing: nothing is sent until it is complete. */
+export function buildStatusBody(
+	def: StatusDef,
+	input: StatusInput,
+	from: string,
+	zone = 'Asia/Kolkata'
+): { ok: true; body: SetStatusBody } | { ok: false; error: BuildError } {
+	const body: SetStatusBody = { code: def.code };
+	if (def.needs_follow_up) {
+		if (!input.followUpOn) return { ok: false, error: 'follow_up_date_required' };
+		body.follow_up_on = input.followUpOn;
+		if (input.followUpTime) body.follow_up_time = `${input.followUpTime}:00`.slice(0, 8);
+	}
+	if (def.lane === 'meeting') {
+		if (!input.meetingDay || !input.meetingTime) return { ok: false, error: 'meeting_time_required' };
+		body.meeting_at = instantAt(input.meetingDay, input.meetingTime, zone);
+		if (input.meetingRemarks.trim()) body.meeting_remarks = input.meetingRemarks.trim();
+	}
+	if (def.lane === 'closed' && reasonNeeded(from, def)) {
+		if (!input.reason.trim()) return { ok: false, error: 'reason_required' };
+	}
+	if (def.lane === 'closed' && input.reason.trim()) body.lost_reason = input.reason.trim();
+	return { ok: true, body };
+}
+
+/** The plain sentence for each thing that can be missing. */
+export const MISSING_TEXT: Record<BuildError, string> = {
+	follow_up_date_required: 'Pick the day to follow up.',
+	meeting_time_required: 'Pick the day and time of the meeting.',
+	reason_required: 'Say why it is not going ahead.'
+};

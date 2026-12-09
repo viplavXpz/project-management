@@ -2729,6 +2729,166 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/companies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_companies"];
+        put?: never;
+        post: operations["create_company"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/companies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_company"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_company"];
+        trace?: never;
+    };
+    "/api/sales/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_people"];
+        put?: never;
+        post: operations["create_person"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/people/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_person"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_person"];
+        trace?: never;
+    };
+    "/api/sales/people/{id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_note"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/people/{id}/phones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_phone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/people/{id}/phones/{phone_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_phone"];
+        options?: never;
+        head?: never;
+        patch: operations["update_phone"];
+        trace?: never;
+    };
+    "/api/sales/people/{id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["set_status"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/people/{id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["timeline_page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/people/{id}/wrap-up": {
         parameters: {
             query?: never;
@@ -2739,6 +2899,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["wrap_up"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/settings/statuses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_statuses_route"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/statuses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["statuses"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3074,6 +3266,15 @@ export interface components {
              */
             version: number;
         };
+        AssignBody: {
+            company_ids?: string[];
+            person_ids?: string[];
+            /**
+             * Format: uuid
+             * @description A sales rep, or null to return them to the unassigned pool.
+             */
+            to?: string | null;
+        };
         AssignManyAnswer: {
             assigned: string[];
             /** @description Not given to anyone: ask the client first. */
@@ -3086,6 +3287,10 @@ export interface components {
             skip_disputed?: boolean;
             /** Format: uuid */
             user_id: string;
+        };
+        AssignResult: {
+            companies: number;
+            people: number;
         };
         /** @description A studio person comments can be assigned to. */
         Assignable: {
@@ -3555,6 +3760,14 @@ export interface components {
             /** Format: uuid */
             user_id: string;
         };
+        ColleagueView: {
+            /** Format: uuid */
+            id: string;
+            job_title?: string | null;
+            main_phone?: string | null;
+            name: string;
+            status: string;
+        };
         /** @description Who has a comment, as studio users read it (the name as in `ActorRef`). */
         CommentAssignee: {
             handed_over: null | components["schemas"]["HandedOver"];
@@ -3731,6 +3944,49 @@ export interface components {
             /** @description The caller holds `client_decision.record` (the "Log client feedback" mode). */
             may_log: boolean;
         };
+        CompanyDetail: {
+            /** Format: uuid */
+            client_company_id?: string | null;
+            country?: string | null;
+            /** Format: uuid */
+            id: string;
+            location?: string | null;
+            name: string;
+            notes?: string | null;
+            /** Format: uuid */
+            owner_id?: string | null;
+            owner_name?: string | null;
+            people: components["schemas"]["ColleagueView"][];
+            segment?: string | null;
+            sub_segment?: string | null;
+            /** Format: date-time */
+            updated_at: string;
+            website?: string | null;
+        };
+        CompanyListItem: {
+            /** Format: uuid */
+            client_company_id?: string | null;
+            country?: string | null;
+            /** Format: uuid */
+            id: string;
+            location?: string | null;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Only for callers who hold `sales.see_all`.
+             */
+            owner_id?: string | null;
+            owner_name?: string | null;
+            /** Format: int64 */
+            people_count: number;
+            segment?: string | null;
+            sub_segment?: string | null;
+            website?: string | null;
+        };
+        CompanyPage: {
+            items: components["schemas"]["CompanyListItem"][];
+            next_cursor?: string | null;
+        };
         CompanyView: {
             /** Format: uuid */
             id: string;
@@ -3847,6 +4103,21 @@ export interface components {
             /** Format: date */
             planned_start: string;
         };
+        CreatePerson: {
+            /**
+             * Format: uuid
+             * @description An existing company of the caller's.
+             */
+            company_id?: string | null;
+            /** @description Or a company by name: the caller's own of that name, else a new one. */
+            company_name?: string | null;
+            email?: string | null;
+            job_title?: string | null;
+            linkedin_url?: string | null;
+            location?: string | null;
+            name: string;
+            phones?: components["schemas"]["PhoneBody"][];
+        };
         CreateProject: {
             client_person?: null | components["schemas"]["ClientPerson"];
             /** @description Left out: made from the client's name and the year ("KEST-26-1"). */
@@ -3890,6 +4161,15 @@ export interface components {
              * @description Required for a move; must be absent otherwise.
              */
             to_date?: string | null;
+        };
+        CreateSalesCompany: {
+            country?: string | null;
+            location?: string | null;
+            name: string;
+            notes?: string | null;
+            segment?: string | null;
+            sub_segment?: string | null;
+            website?: string | null;
         };
         CreateTask: {
             /**
@@ -4585,6 +4865,10 @@ export interface components {
             /** @description Empty when the project is not `detailed`. */
             steps: components["schemas"]["ProgressStep"][];
         };
+        IdResponse: {
+            /** Format: uuid */
+            id: string;
+        };
         InformedBody: {
             /** @description The person's answer on the notice: leave WhatsApp on, or turn it off. */
             whatsapp_on: boolean;
@@ -4682,6 +4966,8 @@ export interface components {
             status: string;
             updated_at: string;
         };
+        /** @enum {string} */
+        Lane: "working" | "meeting" | "closed";
         /** @description "Latest seen" (D12): the review version shared most recently. */
         LatestSeenView: {
             approved_how?: null | components["schemas"]["ApprovalHow"];
@@ -5391,6 +5677,46 @@ export interface components {
             /** @description Part numbers (1-based), 1 to 50 distinct ones. */
             parts: number[];
         };
+        PatchCompany: {
+            country?: string | null;
+            location?: string | null;
+            name?: string | null;
+            notes?: string | null;
+            segment?: string | null;
+            sub_segment?: string | null;
+            /**
+             * Format: date-time
+             * @description The company's `updated_at` as read; a company changed since answers `409 stale`.
+             */
+            updated_at: string;
+            website?: string | null;
+        };
+        /** @description Fields of a person a rep may edit. A missing field is left alone; an empty text clears it. */
+        PatchPerson: {
+            country?: string | null;
+            data_source?: string | null;
+            do_not_contact?: boolean | null;
+            email?: string | null;
+            email_opt_out?: boolean | null;
+            job_title?: string | null;
+            lead_category?: string | null;
+            linkedin_url?: string | null;
+            location?: string | null;
+            name?: string | null;
+            time_zone?: string | null;
+            /**
+             * Format: date-time
+             * @description The person's `updated_at` as read; a person changed since answers `409 stale`.
+             */
+            updated_at: string;
+            whatsapp_opt_out?: boolean | null;
+        };
+        PatchPhone: {
+            /** @description Make this the main number (it cannot be switched off: make another one main instead). */
+            is_main?: boolean | null;
+            /** @description A new number text. */
+            raw?: string | null;
+        };
         /** @description The answer of a people change that has nothing else to say. */
         PeopleChangeResult: {
             notices: components["schemas"]["PeopleNotice"][];
@@ -5404,6 +5730,94 @@ export interface components {
             code: string;
             /** @description Project names. */
             projects: string[];
+        };
+        PersonCounts: {
+            /** Format: int64 */
+            calls: number;
+        };
+        /** @description The person page. */
+        PersonDetail: {
+            colleagues: components["schemas"]["ColleagueView"][];
+            /** Format: uuid */
+            company_id?: string | null;
+            company_name?: string | null;
+            country?: string | null;
+            counts: components["schemas"]["PersonCounts"];
+            data_source?: string | null;
+            do_not_contact: boolean;
+            email?: string | null;
+            email_bounced: boolean;
+            email_opt_out: boolean;
+            /** Format: date */
+            follow_up_on?: string | null;
+            follow_up_time?: string | null;
+            /** Format: uuid */
+            id: string;
+            job_title?: string | null;
+            lane: string;
+            /** Format: date-time */
+            last_activity_at?: string | null;
+            lead_category?: string | null;
+            /** Format: date */
+            lead_date?: string | null;
+            linkedin_url?: string | null;
+            list_name?: string | null;
+            location?: string | null;
+            lost_reason?: string | null;
+            main_phone?: string | null;
+            /** Format: date-time */
+            meeting_at?: string | null;
+            meeting_remarks?: string | null;
+            name: string;
+            /** Format: uuid */
+            owner_id?: string | null;
+            owner_name?: string | null;
+            parked: boolean;
+            phones: components["schemas"]["PhoneView"][];
+            status: string;
+            time_zone?: string | null;
+            /** Format: int32 */
+            tries: number;
+            /**
+             * Format: date-time
+             * @description Send back with an edit: a changed person answers `409 stale`.
+             */
+            updated_at: string;
+            whatsapp_opt_out: boolean;
+        };
+        /** @description One row of the People list. */
+        PersonListItem: {
+            /** Format: uuid */
+            company_id?: string | null;
+            company_name?: string | null;
+            country?: string | null;
+            /** Format: date */
+            follow_up_on?: string | null;
+            follow_up_time?: string | null;
+            /** Format: uuid */
+            id: string;
+            job_title?: string | null;
+            lane: string;
+            /** Format: date-time */
+            last_activity_at?: string | null;
+            main_phone?: string | null;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Only for callers who hold `sales.see_all`.
+             */
+            owner_id?: string | null;
+            /** @description Only for callers who hold `sales.see_all`. */
+            owner_name?: string | null;
+            parked: boolean;
+            status: string;
+            time_zone?: string | null;
+            /** Format: int32 */
+            tries: number;
+        };
+        PersonPage: {
+            items: components["schemas"]["PersonListItem"][];
+            next_cursor?: string | null;
         };
         /** @description The person as the personal-data page shows them. */
         PersonPrivacyView: {
@@ -5431,6 +5845,19 @@ export interface components {
             quiet: boolean;
             /** @description They can get WhatsApp messages. */
             whatsapp: boolean;
+        };
+        PhoneBody: {
+            is_main?: boolean;
+            /** @description The number as typed ("98765 01234", "+44 7911 123456"). */
+            raw: string;
+        };
+        PhoneView: {
+            e164: string;
+            /** Format: uuid */
+            id: string;
+            is_main: boolean;
+            raw?: string | null;
+            valid: boolean;
         };
         /**
          * @description What the picker is for.
@@ -5795,6 +6222,9 @@ export interface components {
         };
         ProjectWatermarkBody: {
             enabled: boolean;
+        };
+        PutStatuses: {
+            statuses: components["schemas"]["SalesStatusBody"][];
         };
         QcAnswerBody: {
             /** @description `false`: needs work. */
@@ -6424,8 +6854,22 @@ export interface components {
         };
         /** Format: uuid */
         SalesCallId: string;
+        SalesNoteBody: {
+            text: string;
+        };
         /** Format: uuid */
         SalesPersonId: string;
+        /** @description One status of the list. */
+        SalesStatusBody: {
+            /** @description Capital letters, digits and `_`, starting with a letter, up to 20. */
+            code: string;
+            colour?: string | null;
+            hidden: boolean;
+            label: string;
+            lane?: null | components["schemas"]["Lane"];
+            needs_follow_up: boolean;
+            quick_button: boolean;
+        };
         /**
          * @description How a client date was agreed: `recorded` when the studio recorded it for the client (with
          *     the channel), otherwise the client agreed in the portal. `on` is the day agreed (IST).
@@ -6772,8 +7216,23 @@ export interface components {
         StatusBody: {
             status: components["schemas"]["WorkStatus"];
         };
+        /** @description One row of `app.sales_statuses`. */
+        StatusDef: {
+            code: string;
+            hidden: boolean;
+            label: string;
+            lane: components["schemas"]["Lane"];
+            needs_follow_up: boolean;
+            /** Format: int32 */
+            position: number;
+            quick_button: boolean;
+        };
         /** @enum {string} */
         StatusIn: "active" | "deactivated";
+        StatusesResponse: {
+            lost_reasons: string[];
+            statuses: components["schemas"]["StatusDef"][];
+        };
         /**
          * @description A studio status action. `Reopen` undoes `not_changing` or `in_progress` (client comments)
          *     or `resolved` (studio comments) back to `open`.
@@ -7020,6 +7479,30 @@ export interface components {
             source: string;
             /** @description The IANA name in use (IST, `Asia/Kolkata`, when none is stored). */
             tz: string;
+        };
+        /** @description One line of a person's timeline. */
+        TimelineItem: {
+            /** Format: uuid */
+            actor_id?: string | null;
+            actor_name?: string | null;
+            /** Format: date-time */
+            at: string;
+            data: unknown;
+            /** Format: uuid */
+            id: string;
+            /** @description `note`, `status`, `owner`, `import`, `meeting`, `whatsapp`, `email`, `call` or `onboarded`. */
+            kind: string;
+            /** Format: uuid */
+            ref_id?: string | null;
+            summary: string;
+        };
+        TimelinePage: {
+            items: components["schemas"]["TimelineItem"][];
+            /**
+             * Format: date-time
+             * @description Pass as `before` for the next older page; null at the end.
+             */
+            next_before?: string | null;
         };
         /** @description One step of the project, as the client reads the plan. */
         TimelineRow: {
@@ -14922,6 +15405,562 @@ export interface operations {
             };
         };
     };
+    assign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignResult"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_companies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                q: string | null;
+                owner_id: string | null;
+                unassigned: boolean | null;
+                cursor: string | null;
+                limit: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_company: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSalesCompany"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdResponse"];
+                };
+            };
+            /** @description duplicate (names the company) or with_sales_team */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_company: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patch_company: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchCompany"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_people: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Search words: name, company, email or part of a number. */
+                q: string | null;
+                status: string | null;
+                lane: string | null;
+                list_id: string | null;
+                country: string | null;
+                /** @description Needs `sales.see_all`; a rep sees only their own anyway. */
+                owner_id: string | null;
+                /** @description Only people nobody owns (the sales lead's pool). */
+                unassigned: boolean | null;
+                /** @description `late`, `today`, `future` or `none`. */
+                follow_up: string | null;
+                parked: boolean | null;
+                cursor: string | null;
+                /** @description 1 to 100; default 50. */
+                limit: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_person: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePerson"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description duplicate (names the person) or with_sales_team */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_person: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patch_person: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchPerson"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    add_note: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SalesNoteBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineItem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    add_phone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhoneBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_phone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                phone_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_phone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                phone_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchPhone"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetStatus"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description follow_up_date_required, meeting_time_required, unknown_status or reason_required */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    timeline_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                before: string | null;
+                /** @description 1 to 100; default 30. */
+                limit: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelinePage"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     wrap_up: {
         parameters: {
             query?: never;
@@ -14952,8 +15991,76 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description already_wrapped_up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description invalid */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_statuses_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutStatuses"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusesResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description too_many_quick_buttons, builtin_cannot_be_deleted, status_in_use or invalid_status */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    statuses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusesResponse"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

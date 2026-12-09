@@ -1,29 +1,1043 @@
-//! People, companies, statuses and assignment. Owner: lane A. Path prefixes:
+//! People, companies, statuses, assignment and the wrap-up. Owner: lane A. Path prefixes:
 //! `/api/sales/people`, `/api/sales/companies`, `/api/sales/statuses`, `/api/sales/assign`.
 //!
-//! The foundation lays the wrap-up seam (contract C5.1) as a stub that answers `501` for a
-//! person the caller sees (`404` otherwise); lane A replaces its body, never its path or shapes.
+//! - A rep sees only what they own; anything else answers `404`, and the check comes before the
+//!   body is read, so a body never tells a rep that a record exists.
+//! - "Already exists": `409 { error: "duplicate", code: "duplicate", id }` for the caller's own
+//!   record; `409 { error: "with_sales_team", code: "with_sales_team" }` for anyone else's, with
+//!   no id and no name.
+//! - Refusals carry the code under both `error` (the portal's style) and `code`.
+
+use std::collections::HashMap;
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{
+        Path, Query, State,
+        rejection::{JsonRejection, QueryRejection},
+    },
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, patch, post},
 };
-use chrono::{DateTime, Utc};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use db::sales::crm::list::{self, Cursor, FollowUp, OwnerFilter, PersonFilter};
+use db::sales::crm::status::{StatusFail, change_status};
+use db::sales::crm::wrapup::{self as db_wrapup, WrapUpFail};
+use db::sales::crm::write::{
+    self, Actor, CompanyPatch, CompanyRef, CreateError, NewCompany, NewPerson, PatchError,
+    PersonPatch, PhoneError,
+};
+use db::sales::people::{self, CompanyRow, PersonRow, PhoneRow};
+use db::sales::timeline;
 use db::tx::with_user;
-use domain::sales::ids::SalesPersonId;
+use domain::can::can;
+use domain::capability::Cap;
+use domain::principal::Principal;
+use domain::sales::crm::record::{
+    self, Invalid, MAX_PHONES, NOTE_MAX_CHARS, PhoneInput, TEXT_MAX_CHARS,
+};
+use domain::sales::crm::search;
+use domain::sales::ids::{SalesCompanyId, SalesPersonId};
+use domain::sales::settings::{LostReasonsKey, RepDayKey};
+use domain::sales::status::{SetStatus, StatusDef};
 use domain::sales::wrapup::WrapUp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 
 use super::SalesUser;
 use crate::{AppState, error::ApiError};
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/api/sales/people/{id}/wrap-up", post(wrap_up))
+    Router::new()
+        .route("/api/sales/people", get(list_people).post(create_person))
+        .route(
+            "/api/sales/people/{id}",
+            get(get_person).patch(patch_person),
+        )
+        .route("/api/sales/people/{id}/phones", post(add_phone))
+        .route(
+            "/api/sales/people/{id}/phones/{phone_id}",
+            patch(update_phone).delete(delete_phone),
+        )
+        .route("/api/sales/people/{id}/status", post(set_status))
+        .route("/api/sales/people/{id}/timeline", get(timeline_page))
+        .route("/api/sales/people/{id}/notes", post(add_note))
+        .route("/api/sales/people/{id}/wrap-up", post(wrap_up))
+        .route(
+            "/api/sales/companies",
+            get(list_companies).post(create_company),
+        )
+        .route(
+            "/api/sales/companies/{id}",
+            get(get_company).patch(patch_company),
+        )
+        .route("/api/sales/assign", post(assign))
+        .route("/api/sales/statuses", get(statuses))
 }
+
+// ---------------------------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------------------------
+
+/// A refusal with a body of its own, or one of the portal's standard errors.
+pub(super) enum Fail {
+    Api(ApiError),
+    Coded(StatusCode, serde_json::Value),
+}
+
+impl From<sqlx::Error> for Fail {
+    fn from(e: sqlx::Error) -> Self {
+        Fail::Api(ApiError::from(e))
+    }
+}
+
+impl From<ApiError> for Fail {
+    fn from(e: ApiError) -> Self {
+        Fail::Api(e)
+    }
+}
+
+impl IntoResponse for Fail {
+    fn into_response(self) -> Response {
+        match self {
+            Fail::Api(e) => e.into_response(),
+            Fail::Coded(status, body) => (status, Json(body)).into_response(),
+        }
+    }
+}
+
+pub(super) fn coded(status: StatusCode, code: &'static str) -> Fail {
+    Fail::Coded(status, json!({ "error": code, "code": code }))
+}
+
+pub(super) fn unprocessable(code: &'static str) -> Fail {
+    coded(StatusCode::UNPROCESSABLE_ENTITY, code)
+}
+
+pub(super) fn not_found() -> Fail {
+    Fail::Api(ApiError::NotFound)
+}
+
+fn create_fail(e: CreateError) -> Fail {
+    match e {
+        CreateError::NotFound => not_found(),
+        CreateError::Duplicate(id) => Fail::Coded(
+            StatusCode::CONFLICT,
+            json!({ "error": "duplicate", "code": "duplicate", "id": id }),
+        ),
+        CreateError::WithSalesTeam => coded(StatusCode::CONFLICT, "with_sales_team"),
+        CreateError::Db(d) => d.into(),
+    }
+}
+
+fn patch_fail(e: PatchError) -> Fail {
+    match e {
+        PatchError::NotFound => not_found(),
+        PatchError::Stale => coded(StatusCode::CONFLICT, "stale"),
+        PatchError::Db(d) => d.into(),
+    }
+}
+
+fn phone_fail(e: PhoneError) -> Fail {
+    match e {
+        PhoneError::NotFound => not_found(),
+        PhoneError::Exists => coded(StatusCode::CONFLICT, "phone_exists"),
+        PhoneError::Db(d) => d.into(),
+    }
+}
+
+fn status_fail(e: StatusFail) -> Fail {
+    match e {
+        StatusFail::NotFound => not_found(),
+        StatusFail::Status(s) => unprocessable(s.code()),
+        StatusFail::ReasonRequired => unprocessable("reason_required"),
+        StatusFail::Db(d) => d.into(),
+    }
+}
+
+fn wrap_up_fail(e: WrapUpFail) -> Fail {
+    match e {
+        WrapUpFail::NotFound => not_found(),
+        WrapUpFail::AlreadyWrappedUp => coded(StatusCode::CONFLICT, "already_wrapped_up"),
+        WrapUpFail::Plan(p) => unprocessable(p.code()),
+        WrapUpFail::Status(s) => status_fail(s),
+        WrapUpFail::CallRequired => unprocessable("call_required"),
+        WrapUpFail::NumberRequired => unprocessable("number_required"),
+        WrapUpFail::Db(d) => d.into(),
+    }
+}
+
+pub(super) fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, Fail> {
+    body.map(|Json(b)| b)
+        .map_err(|e| Fail::Api(ApiError::bad_json(e)))
+}
+
+fn query_of<T>(q: Result<Query<T>, QueryRejection>) -> Result<T, Fail> {
+    q.map(|Query(q)| q)
+        .map_err(|e| Fail::Api(ApiError::from_serde_message(&e.body_text())))
+}
+
+fn actor_of(p: &Principal) -> Actor {
+    Actor {
+        user: p.user_id,
+        studio: p.studio_id,
+        sees_all: can(p, Cap::SalesSeeAll, None),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shapes
+// ---------------------------------------------------------------------------------------------
+
+/// One row of the People list.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PersonListItem {
+    pub id: Uuid,
+    pub name: String,
+    pub job_title: Option<String>,
+    pub company_id: Option<Uuid>,
+    pub company_name: Option<String>,
+    pub status: String,
+    pub lane: String,
+    pub follow_up_on: Option<NaiveDate>,
+    pub follow_up_time: Option<NaiveTime>,
+    pub main_phone: Option<String>,
+    pub country: Option<String>,
+    pub time_zone: Option<String>,
+    pub tries: i32,
+    pub parked: bool,
+    pub last_activity_at: Option<DateTime<Utc>>,
+    /// Only for callers who hold `sales.see_all`.
+    pub owner_id: Option<Uuid>,
+    /// Only for callers who hold `sales.see_all`.
+    pub owner_name: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PersonPage {
+    pub items: Vec<PersonListItem>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PhoneView {
+    pub id: Uuid,
+    pub e164: String,
+    pub is_main: bool,
+    pub valid: bool,
+    pub raw: Option<String>,
+}
+
+impl From<PhoneRow> for PhoneView {
+    fn from(p: PhoneRow) -> Self {
+        PhoneView {
+            id: p.id,
+            e164: p.e164,
+            is_main: p.is_main,
+            valid: p.valid,
+            raw: p.raw,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ColleagueView {
+    pub id: Uuid,
+    pub name: String,
+    pub job_title: Option<String>,
+    pub status: String,
+    pub main_phone: Option<String>,
+}
+
+impl From<list::Colleague> for ColleagueView {
+    fn from(c: list::Colleague) -> Self {
+        ColleagueView {
+            id: c.id,
+            name: c.name,
+            job_title: c.job_title,
+            status: c.status,
+            main_phone: c.main_phone,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PersonCounts {
+    pub calls: i64,
+}
+
+/// The person page.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PersonDetail {
+    pub id: Uuid,
+    pub name: String,
+    pub job_title: Option<String>,
+    pub company_id: Option<Uuid>,
+    pub company_name: Option<String>,
+    pub status: String,
+    pub lane: String,
+    pub follow_up_on: Option<NaiveDate>,
+    pub follow_up_time: Option<NaiveTime>,
+    pub main_phone: Option<String>,
+    pub country: Option<String>,
+    pub time_zone: Option<String>,
+    pub tries: i32,
+    pub parked: bool,
+    pub last_activity_at: Option<DateTime<Utc>>,
+    pub owner_id: Option<Uuid>,
+    pub owner_name: Option<String>,
+    pub email: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub location: Option<String>,
+    pub meeting_at: Option<DateTime<Utc>>,
+    pub meeting_remarks: Option<String>,
+    pub lost_reason: Option<String>,
+    pub do_not_contact: bool,
+    pub whatsapp_opt_out: bool,
+    pub email_opt_out: bool,
+    pub email_bounced: bool,
+    pub lead_date: Option<NaiveDate>,
+    pub data_source: Option<String>,
+    pub lead_category: Option<String>,
+    pub list_name: Option<String>,
+    /// Send back with an edit: a changed person answers `409 stale`.
+    pub updated_at: DateTime<Utc>,
+    pub phones: Vec<PhoneView>,
+    pub colleagues: Vec<ColleagueView>,
+    pub counts: PersonCounts,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct IdResponse {
+    pub id: Uuid,
+}
+
+/// The names of owners, for callers who see every owner.
+async fn owner_names(
+    c: &mut sqlx::PgConnection,
+    p: &Principal,
+) -> Result<HashMap<Uuid, String>, sqlx::Error> {
+    if !can(p, Cap::SalesSeeAll, None) {
+        return Ok(HashMap::new());
+    }
+    let reps = db::sales::access::sales_reps(c, p.studio_id).await?;
+    Ok(reps
+        .into_iter()
+        .map(|r| (r.user_id.as_uuid(), r.name))
+        .collect())
+}
+
+async fn person_detail(
+    c: &mut sqlx::PgConnection,
+    p: &Principal,
+    id: SalesPersonId,
+) -> Result<Option<PersonDetail>, sqlx::Error> {
+    let Some(row) = people::person(c, id).await? else {
+        return Ok(None);
+    };
+    let phones = people::phones(c, id).await?;
+    let extras = list::person_extras(c, id).await?;
+    let colleagues = match row.company_id {
+        Some(co) => list::company_people(c, SalesCompanyId(co), Some(id)).await?,
+        None => Vec::new(),
+    };
+    let names = owner_names(c, p).await?;
+    Ok(Some(detail_of(
+        &row,
+        phones,
+        extras,
+        colleagues,
+        &names,
+        can(p, Cap::SalesSeeAll, None),
+    )))
+}
+
+fn detail_of(
+    row: &PersonRow,
+    phones: Vec<PhoneRow>,
+    extras: Option<list::PersonExtras>,
+    colleagues: Vec<list::Colleague>,
+    names: &HashMap<Uuid, String>,
+    see_all: bool,
+) -> PersonDetail {
+    let main_phone = phones.iter().find(|p| p.is_main).map(|p| p.e164.clone());
+    let (company_name, list_name, calls) = extras
+        .map(|e| (e.company_name, e.list_name, e.calls))
+        .unwrap_or((None, None, 0));
+    PersonDetail {
+        id: row.id,
+        name: row.name.clone(),
+        job_title: row.job_title.clone(),
+        company_id: row.company_id,
+        company_name,
+        status: row.status.clone(),
+        lane: row.lane.clone(),
+        follow_up_on: row.follow_up_on,
+        follow_up_time: row.follow_up_time,
+        main_phone,
+        country: row.country.clone(),
+        time_zone: row.time_zone.clone(),
+        tries: row.tries,
+        parked: row.parked_at.is_some(),
+        last_activity_at: row.last_activity_at,
+        owner_id: see_all.then_some(row.owner_id).flatten(),
+        owner_name: row.owner_id.and_then(|o| names.get(&o).cloned()),
+        email: row.email.clone(),
+        linkedin_url: row.linkedin_url.clone(),
+        location: row.location.clone(),
+        meeting_at: row.meeting_at,
+        meeting_remarks: row.meeting_remarks.clone(),
+        lost_reason: row.lost_reason.clone(),
+        do_not_contact: row.do_not_contact,
+        whatsapp_opt_out: row.whatsapp_opt_out,
+        email_opt_out: row.email_opt_out,
+        email_bounced: row.email_bounced,
+        lead_date: row.lead_date,
+        data_source: row.data_source.clone(),
+        lead_category: row.lead_category.clone(),
+        list_name,
+        updated_at: row.updated_at,
+        phones: phones.into_iter().map(Into::into).collect(),
+        colleagues: colleagues.into_iter().map(Into::into).collect(),
+        counts: PersonCounts { calls },
+    }
+}
+
+/// `404` unless the person is visible to the caller: the check that comes before any body.
+async fn require_visible(c: &mut sqlx::PgConnection, id: SalesPersonId) -> Result<(), Fail> {
+    let seen: bool =
+        sqlx::query_scalar("select exists (select 1 from app.sales_people where id = $1)")
+            .bind(id.as_uuid())
+            .fetch_one(c)
+            .await?;
+    if seen { Ok(()) } else { Err(not_found()) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cursors
+// ---------------------------------------------------------------------------------------------
+
+fn encode_cursor(c: &Cursor) -> String {
+    URL_SAFE_NO_PAD.encode(format!("{}|{}", c.id, c.key))
+}
+
+fn decode_cursor(raw: &str) -> Result<Cursor, Fail> {
+    let bad = || Fail::Api(ApiError::InvalidRequest);
+    let bytes = URL_SAFE_NO_PAD.decode(raw).map_err(|_| bad())?;
+    let text = String::from_utf8(bytes).map_err(|_| bad())?;
+    let (id, key) = text.split_once('|').ok_or_else(bad)?;
+    Ok(Cursor {
+        key: key.to_string(),
+        id: Uuid::parse_str(id).map_err(|_| bad())?,
+    })
+}
+
+fn limit_of(raw: Option<i64>) -> Result<i64, Fail> {
+    match raw {
+        None => Ok(50),
+        Some(n) if (1..=list::MAX_LIMIT).contains(&n) => Ok(n),
+        Some(_) => Err(Fail::Api(ApiError::OutOfRange(Some("limit".into())))),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// People
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct PeopleQuery {
+    /// Search words: name, company, email or part of a number.
+    pub q: Option<String>,
+    pub status: Option<String>,
+    pub lane: Option<String>,
+    pub list_id: Option<Uuid>,
+    pub country: Option<String>,
+    /// Needs `sales.see_all`; a rep sees only their own anyway.
+    pub owner_id: Option<Uuid>,
+    /// Only people nobody owns (the sales lead's pool).
+    pub unassigned: Option<bool>,
+    /// `late`, `today`, `future` or `none`.
+    pub follow_up: Option<String>,
+    pub parked: Option<bool>,
+    pub cursor: Option<String>,
+    /// 1 to 100; default 50.
+    pub limit: Option<i64>,
+}
+
+#[utoipa::path(
+    get, path = "/api/sales/people", tag = "sales",
+    security(("session" = [])),
+    params(PeopleQuery),
+    responses((status = 200, body = PersonPage), (status = 400), (status = 404))
+)]
+async fn list_people(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    query: Result<Query<PeopleQuery>, QueryRejection>,
+) -> Result<Json<PersonPage>, Fail> {
+    let q = query_of(query)?;
+    let limit = limit_of(q.limit)?;
+    let after = q.cursor.as_deref().map(decode_cursor).transpose()?;
+    let follow_up = match q.follow_up.as_deref() {
+        None | Some("") => None,
+        Some("late") => Some(FollowUp::Late),
+        Some("today") => Some(FollowUp::Today),
+        Some("future") => Some(FollowUp::Future),
+        Some("none") => Some(FollowUp::None),
+        Some(_) => return Err(Fail::Api(ApiError::InvalidRequest)),
+    };
+    let see_all = can(&p, Cap::SalesSeeAll, None);
+    let now = state.clock.now();
+    let page = with_user(&state.db, p.user_id, async |c| {
+        let rep_day = db::sales::settings::rep_get::<RepDayKey>(c, p.user_id).await?;
+        let owner = if q.unassigned == Some(true) {
+            OwnerFilter::Unassigned
+        } else {
+            q.owner_id.map_or(OwnerFilter::Any, OwnerFilter::Is)
+        };
+        let filter = PersonFilter {
+            terms: search::terms(q.q.as_deref().unwrap_or("")),
+            status: q.status.clone().filter(|s| !s.is_empty()),
+            lane: q.lane.clone().filter(|s| !s.is_empty()),
+            list_id: q.list_id,
+            country: q
+                .country
+                .as_deref()
+                .and_then(|c| record::clean_country(c).ok().flatten()),
+            owner,
+            follow_up,
+            parked: q.parked,
+            today: Some(record::local_today(&rep_day.time_zone, now)),
+        };
+        let (rows, next) = list::people(c, &filter, after.as_ref(), limit).await?;
+        let names = owner_names(c, &p).await?;
+        let items = rows
+            .into_iter()
+            .map(|r| PersonListItem {
+                id: r.id,
+                name: r.name,
+                job_title: r.job_title,
+                company_id: r.company_id,
+                company_name: r.company_name,
+                status: r.status,
+                lane: r.lane,
+                follow_up_on: r.follow_up_on,
+                follow_up_time: r.follow_up_time,
+                main_phone: r.main_phone,
+                country: r.country,
+                time_zone: r.time_zone,
+                tries: r.tries,
+                parked: r.parked,
+                last_activity_at: r.last_activity_at,
+                owner_id: see_all.then_some(r.owner_id).flatten(),
+                owner_name: r.owner_id.and_then(|o| names.get(&o).cloned()),
+            })
+            .collect();
+        Ok::<_, Fail>(PersonPage {
+            items,
+            next_cursor: next.as_ref().map(encode_cursor),
+        })
+    })
+    .await?;
+    Ok(Json(page))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct PhoneBody {
+    /// The number as typed ("98765 01234", "+44 7911 123456").
+    pub raw: String,
+    #[serde(default)]
+    pub is_main: bool,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreatePerson {
+    pub name: String,
+    /// An existing company of the caller's.
+    pub company_id: Option<Uuid>,
+    /// Or a company by name: the caller's own of that name, else a new one.
+    pub company_name: Option<String>,
+    pub job_title: Option<String>,
+    pub email: Option<String>,
+    #[serde(default)]
+    pub phones: Vec<PhoneBody>,
+    pub linkedin_url: Option<String>,
+    pub location: Option<String>,
+}
+
+/// The default country for numbers typed without a country code.
+const DEFAULT_COUNTRY: &str = "IN";
+
+fn text_field(raw: &Option<String>, code: &'static str) -> Result<Option<String>, Fail> {
+    match raw {
+        None => Ok(None),
+        Some(s) => record::clean_text(s, TEXT_MAX_CHARS).map_err(|Invalid| unprocessable(code)),
+    }
+}
+
+/// The country of a new person: the main number's country code, then the location text.
+fn new_country(phones: &[record::ParsedPhone], location: Option<&str>) -> Option<String> {
+    phones
+        .iter()
+        .find(|p| p.is_main && p.valid)
+        .and_then(|p| p.country.clone())
+        .or_else(|| {
+            location
+                .and_then(record::country_from_location)
+                .map(str::to_string)
+        })
+}
+
+#[utoipa::path(
+    post, path = "/api/sales/people", tag = "sales",
+    security(("session" = [])),
+    request_body = CreatePerson,
+    responses((status = 201, body = IdResponse), (status = 404),
+              (status = 409, description = "duplicate (names the person) or with_sales_team"),
+              (status = 422))
+)]
+async fn create_person(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    body: Result<Json<CreatePerson>, JsonRejection>,
+) -> Result<Response, Fail> {
+    let b = json_body(body)?;
+    let name = record::clean_name(&b.name).ok_or_else(|| unprocessable("invalid_name"))?;
+    if b.company_id.is_some() && b.company_name.is_some() {
+        return Err(unprocessable("one_company"));
+    }
+    let company = match (&b.company_id, &b.company_name) {
+        (Some(id), _) => CompanyRef::Existing(SalesCompanyId(*id)),
+        (None, Some(n)) => CompanyRef::Named(
+            record::clean_name(n).ok_or_else(|| unprocessable("invalid_company_name"))?,
+        ),
+        (None, None) => CompanyRef::None,
+    };
+    let email = match &b.email {
+        None => None,
+        Some(e) => record::clean_email(e).map_err(|Invalid| unprocessable("invalid_email"))?,
+    };
+    if b.phones.len() > MAX_PHONES {
+        return Err(unprocessable("too_many_phones"));
+    }
+    let inputs: Vec<PhoneInput> = b
+        .phones
+        .iter()
+        .map(|p| PhoneInput {
+            raw: p.raw.clone(),
+            is_main: p.is_main,
+        })
+        .collect();
+    let phones = record::parse_phones(&inputs, Some(DEFAULT_COUNTRY));
+    let location = text_field(&b.location, "invalid_location")?;
+    let new = NewPerson {
+        name,
+        company,
+        job_title: text_field(&b.job_title, "invalid_job_title")?,
+        email,
+        country: new_country(&phones, location.as_deref()),
+        phones,
+        linkedin_url: text_field(&b.linkedin_url, "invalid_linkedin_url")?,
+        location,
+    };
+    let actor = actor_of(&p);
+    let now = state.clock.now();
+    let id = with_user(&state.db, p.user_id, async |c| {
+        write::create_person(c, &actor, &new, now)
+            .await
+            .map_err(create_fail)
+    })
+    .await?;
+    Ok((StatusCode::CREATED, Json(IdResponse { id: id.as_uuid() })).into_response())
+}
+
+#[utoipa::path(
+    get, path = "/api/sales/people/{id}", tag = "sales",
+    security(("session" = [])),
+    params(("id" = Uuid, Path)),
+    responses((status = 200, body = PersonDetail), (status = 404))
+)]
+async fn get_person(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path(id): Path<Uuid>,
+) -> Result<Json<PersonDetail>, Fail> {
+    let detail = with_user(&state.db, p.user_id, async |c| {
+        person_detail(c, &p, SalesPersonId(id)).await
+    })
+    .await?;
+    detail.map(Json).ok_or_else(not_found)
+}
+
+/// Fields of a person a rep may edit. A missing field is left alone; an empty text clears it.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PatchPerson {
+    /// The person's `updated_at` as read; a person changed since answers `409 stale`.
+    pub updated_at: DateTime<Utc>,
+    pub name: Option<String>,
+    pub job_title: Option<String>,
+    pub email: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub location: Option<String>,
+    pub country: Option<String>,
+    pub time_zone: Option<String>,
+    pub lead_category: Option<String>,
+    pub data_source: Option<String>,
+    pub do_not_contact: Option<bool>,
+    pub whatsapp_opt_out: Option<bool>,
+    pub email_opt_out: Option<bool>,
+}
+
+fn opt_text(raw: &Option<String>, code: &'static str) -> Result<Option<Option<String>>, Fail> {
+    match raw {
+        None => Ok(None),
+        Some(s) => record::clean_text(s, TEXT_MAX_CHARS)
+            .map(Some)
+            .map_err(|Invalid| unprocessable(code)),
+    }
+}
+
+fn opt_country(raw: &Option<String>) -> Result<Option<Option<String>>, Fail> {
+    match raw {
+        None => Ok(None),
+        Some(v) => record::clean_country(v)
+            .map(Some)
+            .map_err(|Invalid| unprocessable("invalid_country")),
+    }
+}
+
+#[utoipa::path(
+    patch, path = "/api/sales/people/{id}", tag = "sales",
+    security(("session" = [])),
+    params(("id" = Uuid, Path)),
+    request_body = PatchPerson,
+    responses((status = 200, body = PersonDetail), (status = 404), (status = 409), (status = 422))
+)]
+async fn patch_person(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path(id): Path<Uuid>,
+    body: Result<Json<PatchPerson>, JsonRejection>,
+) -> Result<Json<PersonDetail>, Fail> {
+    let now = state.clock.now();
+    let person = SalesPersonId(id);
+    let detail = with_user(&state.db, p.user_id, async |c| {
+        require_visible(c, person).await?;
+        let b = json_body(body)?;
+        let patch = PersonPatch {
+            name: match &b.name {
+                None => None,
+                Some(n) => {
+                    Some(record::clean_name(n).ok_or_else(|| unprocessable("invalid_name"))?)
+                }
+            },
+            job_title: opt_text(&b.job_title, "invalid_job_title")?,
+            email: match &b.email {
+                None => None,
+                Some(e) => {
+                    Some(record::clean_email(e).map_err(|Invalid| unprocessable("invalid_email"))?)
+                }
+            },
+            linkedin_url: opt_text(&b.linkedin_url, "invalid_linkedin_url")?,
+            location: opt_text(&b.location, "invalid_location")?,
+            country: opt_country(&b.country)?,
+            time_zone: match &b.time_zone {
+                None => None,
+                Some(v) => Some(
+                    record::clean_zone(v).map_err(|Invalid| unprocessable("invalid_time_zone"))?,
+                ),
+            },
+            lead_category: opt_text(&b.lead_category, "invalid_lead_category")?,
+            data_source: opt_text(&b.data_source, "invalid_data_source")?,
+            do_not_contact: b.do_not_contact,
+            whatsapp_opt_out: b.whatsapp_opt_out,
+            email_opt_out: b.email_opt_out,
+        };
+        write::patch_person(c, person, b.updated_at, &patch, now)
+            .await
+            .map_err(patch_fail)?;
+        person_detail(c, &p, person).await?.ok_or_else(not_found)
+    })
+    .await?;
+    Ok(Json(detail))
+}
+
+fn one_phone(b: &PhoneBody) -> Result<record::ParsedPhone, Fail> {
+    let mut parsed = record::parse_phones(
+        &[PhoneInput {
+            raw: b.raw.clone(),
+            is_main: b.is_main,
+        }],
+        Some(DEFAULT_COUNTRY),
+    );
+    let mut one = parsed.pop().ok_or_else(|| unprocessable("invalid_phone"))?;
+    one.is_main = b.is_main;
+    Ok(one)
+}
+
+#[utoipa::path(
+    post, path = "/api/sales/people/{id}/phones", tag = "sales",
+    security(("session" = [])),
+    params(("id" = Uuid, Path)),
+    request_body = PhoneBody,
+    responses((status = 201, body = PhoneView), (status = 404), (status = 409), (status = 422))
+)]
+async fn add_phone(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path(id): Path<Uuid>,
+    body: Result<Json<PhoneBody>, JsonRejection>,
+) -> Result<Response, Fail> {
+    let person = SalesPersonId(id);
+    let row = with_user(&state.db, p.user_id, async |c| {
+        require_visible(c, person).await?;
+        let b = json_body(body)?;
+        let parsed = one_phone(&b)?;
+        write::add_phone(c, person, &parsed)
+            .await
+            .map_err(phone_fail)
+    })
+    .await?;
+    Ok((StatusCode::CREATED, Json(PhoneView::from(row))).into_response())
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PatchPhone {
+    /// A new number text.
+    pub raw: Option<String>,
+    /// Make this the main number (it cannot be switched off: make another one main instead).
+    pub is_main: Option<bool>,
+}
+
+#[utoipa::path(
+    patch, path = "/api/sales/people/{id}/phones/{phone_id}", tag = "sales",
+    security(("session" = [])),
+    params(("id" = Uuid, Path), ("phone_id" = Uuid, Path)),
+    request_body = PatchPhone,
+    responses((status = 200, body = PhoneView), (status = 404), (status = 409), (status = 422))
+)]
+async fn update_phone(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path((id, phone_id)): Path<(Uuid, Uuid)>,
+    body: Result<Json<PatchPhone>, JsonRejection>,
+) -> Result<Json<PhoneView>, Fail> {
+    let person = SalesPersonId(id);
+    let row = with_user(&state.db, p.user_id, async |c| {
+        require_visible(c, person).await?;
+        let b = json_body(body)?;
+        let new = match &b.raw {
+            None => None,
+            Some(raw) => Some(one_phone(&PhoneBody {
+                raw: raw.clone(),
+                is_main: false,
+            })?),
+        };
+        write::update_phone(c, person, phone_id, new.as_ref(), b.is_main == Some(true))
+            .await
+            .map_err(phone_fail)
+    })
+    .await?;
+    Ok(Json(row.into()))
+}
+
+#[utoipa::path(
+    delete, path = "/api/sales/people/{id}/phones/{phone_id}", tag = "sales",
+    security(("session" = [])),
+    params(("id" = Uuid, Path), ("phone_id" = Uuid, Path)),
+    responses((status = 204), (status = 404))
+)]
+async fn delete_phone(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path((id, phone_id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, Fail> {
+    let person = SalesPersonId(id);
+    with_user(&state.db, p.user_id, async |c| {
+        require_visible(c, person).await?;
+        write::delete_phone(c, person, phone_id)
+            .await
+            .map_err(phone_fail)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post, path = "/api/sales/people/{id}/status", tag = "sales",
+    security(("session" = [])),
+    params(("id" = Uuid, Path)),
+    request_body = SetStatus,
+    responses((status = 200, body = PersonDetail), (status = 404),
+              (status = 422, description = "follow_up_date_required, meeting_time_required, unknown_status or reason_required"))
+)]
+async fn set_status(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path(id): Path<Uuid>,
+    body: Result<Json<SetStatus>, JsonRejection>,
+) -> Result<Json<PersonDetail>, Fail> {
+    let now = state.clock.now();
+    let person = SalesPersonId(id);
+    let detail = with_user(&state.db, p.user_id, async |c| {
+        require_visible(c, person).await?;
+        let req = json_body(body)?;
+        change_status(c, p.user_id, person, &req, now)
+            .await
+            .map_err(status_fail)?;
+        person_detail(c, &p, person).await?.ok_or_else(not_found)
+    })
+    .await?;
+    Ok(Json(detail))
+}
+
+/// One line of a person's timeline.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct TimelineItem {
+    pub id: Uuid,
+    pub at: DateTime<Utc>,
+    pub actor_id: Option<Uuid>,
+    pub actor_name: Option<String>,
+    /// `note`, `status`, `owner`, `import`, `meeting`, `whatsapp`, `email`, `call` or `onboarded`.
+    pub kind: String,
+    pub summary: String,
+    pub data: serde_json::Value,
+    pub ref_id: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct TimelinePage {
+    pub items: Vec<TimelineItem>,
+    /// Pass as `before` for the next older page; null at the end.
+    pub next_before: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct TimelineQuery {
+    pub before: Option<DateTime<Utc>>,
+    /// 1 to 100; default 30.
+    pub limit: Option<i64>,
+}
+
+async fn actor_names(
+    c: &mut sqlx::PgConnection,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, String>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("select id, display_name from app.users where id = any($1)")
+            .bind(ids)
+            .fetch_all(c)
+            .await?;
+    Ok(rows.into_iter().collect())
+}
+
+fn item_of(e: timeline::EntryRow, names: &HashMap<Uuid, String>) -> TimelineItem {
+    TimelineItem {
+        id: e.id,
+        at: e.at,
+        actor_name: e.actor_id.and_then(|a| names.get(&a).cloned()),
+        actor_id: e.actor_id,
+        kind: e.kind,
+        summary: e.summary,
+        data: e.data,
+        ref_id: e.ref_id,
+    }
+}
+
+#[utoipa::path(
+    get, path = "/api/sales/people/{id}/timeline", tag = "sales",
+    security(("session" = [])),
+    params(("id" = Uuid, Path), TimelineQuery),
+    responses((status = 200, body = TimelinePage), (status = 404))
+)]
+async fn timeline_page(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path(id): Path<Uuid>,
+    query: Result<Query<TimelineQuery>, QueryRejection>,
+) -> Result<Json<TimelinePage>, Fail> {
+    let person = SalesPersonId(id);
+    let page = with_user(&state.db, p.user_id, async |c| {
+        require_visible(c, person).await?;
+        let q = query_of(query)?;
+        let limit = match q.limit {
+            None => 30,
+            Some(n) if (1..=100).contains(&n) => n,
+            Some(_) => return Err(Fail::Api(ApiError::OutOfRange(Some("limit".into())))),
+        };
+        let rows = timeline::page(c, person, q.before, limit).await?;
+        let next_before = (rows.len() as i64 == limit)
+            .then(|| rows.last().map(|r| r.at))
+            .flatten();
+        let actors: Vec<Uuid> = rows.iter().filter_map(|r| r.actor_id).collect();
+        let names = actor_names(c, &actors).await?;
+        Ok::<_, Fail>(TimelinePage {
+            items: rows.into_iter().map(|r| item_of(r, &names)).collect(),
+            next_before,
+        })
+    })
+    .await?;
+    Ok(Json(page))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SalesNoteBody {
+    pub text: String,
+}
+
+#[utoipa::path(
+    post, path = "/api/sales/people/{id}/notes", tag = "sales",
+    security(("session" = [])),
+    params(("id" = Uuid, Path)),
+    request_body = SalesNoteBody,
+    responses((status = 201, body = TimelineItem), (status = 404), (status = 422))
+)]
+async fn add_note(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path(id): Path<Uuid>,
+    body: Result<Json<SalesNoteBody>, JsonRejection>,
+) -> Result<Response, Fail> {
+    let now = state.clock.now();
+    let person = SalesPersonId(id);
+    let item = with_user(&state.db, p.user_id, async |c| {
+        require_visible(c, person).await?;
+        let b = json_body(body)?;
+        let text = record::clean_text(&b.text, NOTE_MAX_CHARS)
+            .map_err(|Invalid| unprocessable("invalid_note"))?
+            .ok_or_else(|| unprocessable("empty_note"))?;
+        let entry = write::add_note(c, p.user_id, person, &text, now)
+            .await
+            .map_err(phone_fail)?;
+        let me = actor_names(c, &[p.user_id.as_uuid()]).await?;
+        Ok::<_, Fail>(TimelineItem {
+            id: entry,
+            at: now,
+            actor_id: Some(p.user_id.as_uuid()),
+            actor_name: me.get(&p.user_id.as_uuid()).cloned(),
+            kind: "note".into(),
+            summary: text,
+            data: json!({}),
+            ref_id: None,
+        })
+    })
+    .await?;
+    Ok((StatusCode::CREATED, Json(item)).into_response())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Wrap-up (contract C5.1)
+// ---------------------------------------------------------------------------------------------
 
 /// What the wrap-up answers (contract C5.1).
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -43,6 +1057,7 @@ pub struct WrapUpResponse {
     responses(
         (status = 200, body = WrapUpResponse),
         (status = 404, description = "not_found"),
+        (status = 409, description = "already_wrapped_up"),
         (status = 422, description = "invalid")
     )
 )]
@@ -50,26 +1065,460 @@ async fn wrap_up(
     State(state): State<AppState>,
     SalesUser(p): SalesUser,
     Path(id): Path<Uuid>,
-    body: Result<Json<WrapUp>, axum::extract::rejection::JsonRejection>,
-) -> Result<Response, ApiError> {
+    body: Result<Json<WrapUp>, JsonRejection>,
+) -> Result<Json<WrapUpResponse>, Fail> {
     let person = SalesPersonId(id);
-    let seen = with_user(&state.db, p.user_id, async |c| {
-        db::sales::people::person(c, person).await
+    let now = state.clock.now();
+    let done = with_user(&state.db, p.user_id, async |c| {
+        require_visible(c, person).await?;
+        let w = json_body(body)?;
+        db_wrapup::wrap_up(c, p.studio_id, p.user_id, person, &w, now)
+            .await
+            .map_err(wrap_up_fail)
     })
     .await?;
-    if seen.is_none() {
-        return Err(ApiError::NotFound);
+    Ok(Json(WrapUpResponse {
+        next_person_id: done.next_person,
+        tries: done.tries,
+        next_try_at: done.next_try_at,
+        parked: done.parked,
+    }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Companies
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct CompanyListItem {
+    pub id: Uuid,
+    pub name: String,
+    pub website: Option<String>,
+    pub location: Option<String>,
+    pub country: Option<String>,
+    pub segment: Option<String>,
+    pub sub_segment: Option<String>,
+    pub client_company_id: Option<Uuid>,
+    pub people_count: i64,
+    /// Only for callers who hold `sales.see_all`.
+    pub owner_id: Option<Uuid>,
+    pub owner_name: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct CompanyPage {
+    pub items: Vec<CompanyListItem>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct CompaniesQuery {
+    pub q: Option<String>,
+    pub owner_id: Option<Uuid>,
+    pub unassigned: Option<bool>,
+    pub cursor: Option<String>,
+    pub limit: Option<i64>,
+}
+
+#[utoipa::path(
+    get, path = "/api/sales/companies", tag = "sales",
+    security(("session" = [])),
+    params(CompaniesQuery),
+    responses((status = 200, body = CompanyPage), (status = 400), (status = 404))
+)]
+async fn list_companies(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    query: Result<Query<CompaniesQuery>, QueryRejection>,
+) -> Result<Json<CompanyPage>, Fail> {
+    let q = query_of(query)?;
+    let limit = limit_of(q.limit)?;
+    let after = q.cursor.as_deref().map(decode_cursor).transpose()?;
+    let see_all = can(&p, Cap::SalesSeeAll, None);
+    let page = with_user(&state.db, p.user_id, async |c| {
+        let owner = if q.unassigned == Some(true) {
+            OwnerFilter::Unassigned
+        } else {
+            q.owner_id.map_or(OwnerFilter::Any, OwnerFilter::Is)
+        };
+        let terms = search::terms(q.q.as_deref().unwrap_or(""));
+        let (rows, next) = list::companies(c, &terms, owner, after.as_ref(), limit).await?;
+        let names = owner_names(c, &p).await?;
+        let items = rows
+            .into_iter()
+            .map(|r| CompanyListItem {
+                id: r.id,
+                name: r.name,
+                website: r.website,
+                location: r.location,
+                country: r.country,
+                segment: r.segment,
+                sub_segment: r.sub_segment,
+                client_company_id: r.client_company_id,
+                people_count: r.people_count,
+                owner_id: see_all.then_some(r.owner_id).flatten(),
+                owner_name: r.owner_id.and_then(|o| names.get(&o).cloned()),
+            })
+            .collect();
+        Ok::<_, Fail>(CompanyPage {
+            items,
+            next_cursor: next.as_ref().map(encode_cursor),
+        })
+    })
+    .await?;
+    Ok(Json(page))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateSalesCompany {
+    pub name: String,
+    pub website: Option<String>,
+    pub location: Option<String>,
+    pub country: Option<String>,
+    pub segment: Option<String>,
+    pub sub_segment: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[utoipa::path(
+    post, path = "/api/sales/companies", tag = "sales",
+    security(("session" = [])),
+    request_body = CreateSalesCompany,
+    responses((status = 201, body = IdResponse),
+              (status = 409, description = "duplicate (names the company) or with_sales_team"),
+              (status = 422))
+)]
+async fn create_company(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    body: Result<Json<CreateSalesCompany>, JsonRejection>,
+) -> Result<Response, Fail> {
+    let b = json_body(body)?;
+    let new = NewCompany {
+        name: record::clean_name(&b.name).ok_or_else(|| unprocessable("invalid_name"))?,
+        website: text_field(&b.website, "invalid_website")?,
+        location: text_field(&b.location, "invalid_location")?,
+        country: opt_country(&b.country)?.flatten(),
+        segment: text_field(&b.segment, "invalid_segment")?,
+        sub_segment: text_field(&b.sub_segment, "invalid_sub_segment")?,
+        notes: match &b.notes {
+            None => None,
+            Some(n) => record::clean_text(n, NOTE_MAX_CHARS)
+                .map_err(|Invalid| unprocessable("invalid_notes"))?,
+        },
+    };
+    let actor = actor_of(&p);
+    let now = state.clock.now();
+    let id = with_user(&state.db, p.user_id, async |c| {
+        write::create_company(c, &actor, &new, now)
+            .await
+            .map_err(create_fail)
+    })
+    .await?;
+    Ok((StatusCode::CREATED, Json(IdResponse { id: id.as_uuid() })).into_response())
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct CompanyDetail {
+    pub id: Uuid,
+    pub name: String,
+    pub website: Option<String>,
+    pub location: Option<String>,
+    pub country: Option<String>,
+    pub segment: Option<String>,
+    pub sub_segment: Option<String>,
+    pub notes: Option<String>,
+    pub client_company_id: Option<Uuid>,
+    pub owner_id: Option<Uuid>,
+    pub owner_name: Option<String>,
+    pub updated_at: DateTime<Utc>,
+    pub people: Vec<ColleagueView>,
+}
+
+async fn company_detail(
+    c: &mut sqlx::PgConnection,
+    p: &Principal,
+    row: CompanyRow,
+) -> Result<CompanyDetail, sqlx::Error> {
+    let people = list::company_people(c, SalesCompanyId(row.id), None).await?;
+    let names = owner_names(c, p).await?;
+    let see_all = can(p, Cap::SalesSeeAll, None);
+    Ok(CompanyDetail {
+        id: row.id,
+        name: row.name,
+        website: row.website,
+        location: row.location,
+        country: row.country,
+        segment: row.segment,
+        sub_segment: row.sub_segment,
+        notes: row.notes,
+        client_company_id: row.client_company_id,
+        owner_id: see_all.then_some(row.owner_id).flatten(),
+        owner_name: row.owner_id.and_then(|o| names.get(&o).cloned()),
+        updated_at: row.updated_at,
+        people: people.into_iter().map(Into::into).collect(),
+    })
+}
+
+#[utoipa::path(
+    get, path = "/api/sales/companies/{id}", tag = "sales",
+    security(("session" = [])),
+    params(("id" = Uuid, Path)),
+    responses((status = 200, body = CompanyDetail), (status = 404))
+)]
+async fn get_company(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path(id): Path<Uuid>,
+) -> Result<Json<CompanyDetail>, Fail> {
+    let d = with_user(&state.db, p.user_id, async |c| {
+        let Some(row) = people::company(c, SalesCompanyId(id)).await? else {
+            return Err(not_found());
+        };
+        Ok::<_, Fail>(company_detail(c, &p, row).await?)
+    })
+    .await?;
+    Ok(Json(d))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PatchCompany {
+    /// The company's `updated_at` as read; a company changed since answers `409 stale`.
+    pub updated_at: DateTime<Utc>,
+    pub name: Option<String>,
+    pub website: Option<String>,
+    pub location: Option<String>,
+    pub country: Option<String>,
+    pub segment: Option<String>,
+    pub sub_segment: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[utoipa::path(
+    patch, path = "/api/sales/companies/{id}", tag = "sales",
+    security(("session" = [])),
+    params(("id" = Uuid, Path)),
+    request_body = PatchCompany,
+    responses((status = 200, body = CompanyDetail), (status = 404), (status = 409), (status = 422))
+)]
+async fn patch_company(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path(id): Path<Uuid>,
+    body: Result<Json<PatchCompany>, JsonRejection>,
+) -> Result<Json<CompanyDetail>, Fail> {
+    let now = state.clock.now();
+    let company = SalesCompanyId(id);
+    let d = with_user(&state.db, p.user_id, async |c| {
+        if people::company(c, company).await?.is_none() {
+            return Err(not_found());
+        }
+        let b = json_body(body)?;
+        let patch = CompanyPatch {
+            name: match &b.name {
+                None => None,
+                Some(n) => {
+                    Some(record::clean_name(n).ok_or_else(|| unprocessable("invalid_name"))?)
+                }
+            },
+            website: opt_text(&b.website, "invalid_website")?,
+            location: opt_text(&b.location, "invalid_location")?,
+            country: opt_country(&b.country)?,
+            segment: opt_text(&b.segment, "invalid_segment")?,
+            sub_segment: opt_text(&b.sub_segment, "invalid_sub_segment")?,
+            notes: match &b.notes {
+                None => None,
+                Some(n) => Some(
+                    record::clean_text(n, NOTE_MAX_CHARS)
+                        .map_err(|Invalid| unprocessable("invalid_notes"))?,
+                ),
+            },
+        };
+        let row = write::patch_company(c, company, b.updated_at, &patch, now)
+            .await
+            .map_err(patch_fail)?;
+        Ok::<_, Fail>(company_detail(c, &p, row).await?)
+    })
+    .await?;
+    Ok(Json(d))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Assign
+// ---------------------------------------------------------------------------------------------
+
+/// Most records one assignment moves.
+const ASSIGN_MAX: usize = 500;
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssignBody {
+    #[serde(default)]
+    pub company_ids: Vec<Uuid>,
+    #[serde(default)]
+    pub person_ids: Vec<Uuid>,
+    /// A sales rep, or null to return them to the unassigned pool.
+    pub to: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct AssignResult {
+    pub companies: usize,
+    pub people: usize,
+}
+
+#[utoipa::path(
+    post, path = "/api/sales/assign", tag = "sales",
+    security(("session" = [])),
+    request_body = AssignBody,
+    responses((status = 200, body = AssignResult), (status = 404), (status = 422))
+)]
+async fn assign(
+    State(state): State<AppState>,
+    user: SalesUser,
+    body: Result<Json<AssignBody>, JsonRejection>,
+) -> Result<Json<AssignResult>, Fail> {
+    user.require(Cap::SalesAssign)?;
+    let SalesUser(p) = user;
+    let b = json_body(body)?;
+    let mut companies = b.company_ids.clone();
+    companies.sort();
+    companies.dedup();
+    let mut persons = b.person_ids.clone();
+    persons.sort();
+    persons.dedup();
+    if companies.len() + persons.len() > ASSIGN_MAX {
+        return Err(unprocessable("too_many"));
     }
-    let Json(_body) = body.map_err(ApiError::bad_json)?;
-    // Lane A builds the wrap-up. Until then: not built yet.
-    Ok((
-        StatusCode::NOT_IMPLEMENTED,
-        Json(serde_json::json!({ "error": "not_implemented" })),
-    )
-        .into_response())
+    if companies.is_empty() && persons.is_empty() {
+        return Err(unprocessable("nothing_to_assign"));
+    }
+    let now = state.clock.now();
+    let result = with_user(&state.db, p.user_id, async |c| {
+        // Only a sales rep (or nobody) may receive them.
+        let to = match b.to {
+            None => None,
+            Some(user) => {
+                let reps = db::sales::access::sales_reps(c, p.studio_id).await?;
+                if !reps.iter().any(|r| r.user_id.as_uuid() == user) {
+                    return Err(unprocessable("not_a_rep"));
+                }
+                Some(domain::ids::UserId(user))
+            }
+        };
+        let gone = |e: sqlx::Error| match e {
+            sqlx::Error::RowNotFound => not_found(),
+            other => Fail::from(other),
+        };
+        for co in &companies {
+            people::assign_company(c, Some(p.user_id), SalesCompanyId(*co), to, now)
+                .await
+                .map_err(gone)?;
+        }
+        for pe in &persons {
+            people::assign_person(c, Some(p.user_id), SalesPersonId(*pe), to, now)
+                .await
+                .map_err(gone)?;
+        }
+        Ok::<_, Fail>(AssignResult {
+            companies: companies.len(),
+            people: persons.len(),
+        })
+    })
+    .await?;
+    Ok(Json(result))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Statuses
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StatusesResponse {
+    pub statuses: Vec<StatusDef>,
+    pub lost_reasons: Vec<String>,
+}
+
+/// The studio's statuses (hidden ones included, flagged) and the reasons for "not going ahead".
+pub(super) async fn statuses_of(
+    c: &mut sqlx::PgConnection,
+    studio: domain::ids::StudioId,
+) -> Result<StatusesResponse, sqlx::Error> {
+    let statuses = people::statuses(c).await?;
+    let reasons = db::sales::settings::get::<LostReasonsKey>(c, studio).await?;
+    Ok(StatusesResponse {
+        statuses,
+        lost_reasons: reasons.0,
+    })
+}
+
+#[utoipa::path(
+    get, path = "/api/sales/statuses", tag = "sales",
+    security(("session" = [])),
+    responses((status = 200, body = StatusesResponse), (status = 404))
+)]
+async fn statuses(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+) -> Result<Json<StatusesResponse>, Fail> {
+    let r = with_user(&state.db, p.user_id, async |c| {
+        statuses_of(c, p.studio_id).await
+    })
+    .await?;
+    Ok(Json(r))
 }
 
 /// This module's slice of the OpenAPI contract.
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(wrap_up), components(schemas(WrapUpResponse, WrapUp)))]
+#[openapi(
+    paths(
+        list_people,
+        create_person,
+        get_person,
+        patch_person,
+        add_phone,
+        update_phone,
+        delete_phone,
+        set_status,
+        timeline_page,
+        add_note,
+        wrap_up,
+        list_companies,
+        create_company,
+        get_company,
+        patch_company,
+        assign,
+        statuses
+    ),
+    components(schemas(
+        PersonListItem,
+        PersonPage,
+        PhoneView,
+        PhoneBody,
+        ColleagueView,
+        PersonCounts,
+        PersonDetail,
+        IdResponse,
+        CreatePerson,
+        PatchPerson,
+        PatchPhone,
+        TimelineItem,
+        TimelinePage,
+        SalesNoteBody,
+        WrapUpResponse,
+        WrapUp,
+        SetStatus,
+        CompanyListItem,
+        CompanyPage,
+        CreateSalesCompany,
+        CompanyDetail,
+        PatchCompany,
+        AssignBody,
+        AssignResult,
+        StatusesResponse,
+        StatusDef
+    ))
+)]
 pub struct Doc;
