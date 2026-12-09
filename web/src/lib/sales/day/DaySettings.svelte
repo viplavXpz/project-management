@@ -148,7 +148,7 @@
 	}
 	.title {
 		margin: 0 0 var(--space-4);
-		font: var(--t-h2, var(--t-strong));
+		font: var(--t-head);
 	}
 	.rule {
 		display: flex;

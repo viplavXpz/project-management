@@ -114,8 +114,8 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		border: 1px solid var(--line);
-		border-radius: var(--radius);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
 	}
 	li {
 		display: flex;
@@ -123,7 +123,7 @@
 		gap: var(--space-3);
 		min-height: var(--row);
 		padding: var(--space-2) var(--space-4);
-		border-bottom: 1px solid var(--line);
+		border-bottom: 1px solid var(--border);
 		cursor: grab;
 	}
 	li:last-child {

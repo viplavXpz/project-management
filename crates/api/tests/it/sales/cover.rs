@@ -45,6 +45,19 @@ async fn wrap_up_status(h: &Harness, who: UserId, person: impl std::fmt::Display
     status
 }
 
+/// Whether `who` can open the person (no side effects, unlike a wrap-up).
+async fn open_status(h: &Harness, who: UserId, person: impl std::fmt::Display) -> StatusCode {
+    let (status, _) = send(
+        h,
+        Method::GET,
+        &format!("/api/sales/people/{person}"),
+        who,
+        None,
+    )
+    .await;
+    status
+}
+
 async fn owner(h: &Harness, p: impl Into<Uuid>) -> Option<Uuid> {
     sqlx::query_scalar("select owner_id from app.sales_people where id = $1")
         .bind(p.into())
@@ -99,11 +112,7 @@ async fn during_cover_the_covering_rep_sees_and_can_wrap_up_the_due_people_only(
 
     // The due people (to the cover's end) can be opened and wrapped up; nobody else.
     for p in [due, timed, retry, later] {
-        assert_eq!(
-            wrap_up_status(&h, w.rep_b, p).await,
-            StatusCode::NOT_IMPLEMENTED,
-            "{p}"
-        );
+        assert_eq!(wrap_up_status(&h, w.rep_b, p).await, StatusCode::OK, "{p}");
     }
     for p in [fresh, after] {
         assert_eq!(
@@ -226,17 +235,11 @@ async fn the_tick_uses_the_clock_not_the_database_time(pool: PgPool) {
     let (status, body) = cover(&h, w.lead, w.rep_a, w.rep_b, "2030-01-07", "2030-01-08").await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(body["active"], json!(false));
-    assert_eq!(
-        wrap_up_status(&h, w.rep_b, due).await,
-        StatusCode::NOT_FOUND
-    );
+    assert_eq!(open_status(&h, w.rep_b, due).await, StatusCode::NOT_FOUND);
 
     h.clock.set(ist((2030, 1, 7), 0, 5));
     run_jobs(&h).await;
-    assert_eq!(
-        wrap_up_status(&h, w.rep_b, due).await,
-        StatusCode::NOT_IMPLEMENTED
-    );
+    assert_eq!(open_status(&h, w.rep_b, due).await, StatusCode::OK);
     // In the covered rep's zone: a London rep's cover starts at London midnight.
     sqlx::query("update app.sales_cover set active = false")
         .execute(&h.db.admin)
@@ -253,16 +256,10 @@ async fn the_tick_uses_the_clock_not_the_database_time(pool: PgPool) {
     .unwrap();
     h.clock.set(at_in("Europe/London", (2030, 1, 6), 23, 0));
     run_jobs(&h).await;
-    assert_eq!(
-        wrap_up_status(&h, w.rep_b, due).await,
-        StatusCode::NOT_FOUND
-    );
+    assert_eq!(open_status(&h, w.rep_b, due).await, StatusCode::NOT_FOUND);
     h.clock.set(at_in("Europe/London", (2030, 1, 7), 0, 20));
     run_jobs(&h).await;
-    assert_eq!(
-        wrap_up_status(&h, w.rep_b, due).await,
-        StatusCode::NOT_IMPLEMENTED
-    );
+    assert_eq!(open_status(&h, w.rep_b, due).await, StatusCode::OK);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

@@ -16,7 +16,7 @@
 		display: inline-block;
 		margin-left: var(--space-3);
 		padding: 0 var(--space-2);
-		border-radius: var(--radius-pill, 999px);
+		border-radius: var(--radius-round);
 		background: var(--surface-2);
 		color: var(--text-strong);
 	}

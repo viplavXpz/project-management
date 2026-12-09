@@ -137,7 +137,7 @@
 		color: var(--text-2);
 	}
 	.tick.read {
-		color: var(--accent);
+		color: var(--text-strong);
 	}
 	.pic {
 		display: block;

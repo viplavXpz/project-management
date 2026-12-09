@@ -17,9 +17,7 @@ create index sales_timeline_lead_idx on app.sales_timeline (studio_id, at)
 -- The fresh pool the board counts: unassigned, working, still unknown or in follow-up.
 create index sales_people_fresh_idx on app.sales_people (studio_id)
     where owner_id is null and lane = 'working' and status in ('UNKNOWN', 'FU');
--- Parked leads waiting for review.
-create index sales_people_parked_idx on app.sales_people (studio_id)
-    where parked_at is not null;
+-- Parked leads waiting for review: lane B's sales_people_parked_idx (0057) already covers them.
 
 ------------------------------------------------------------------------------------------
 -- Numbers

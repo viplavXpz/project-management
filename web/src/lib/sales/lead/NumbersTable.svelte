@@ -95,7 +95,7 @@
 	}
 	tbody tr,
 	tfoot tr {
-		border-top: 1px solid var(--hairline, var(--surface-2));
+		border-top: 1px solid var(--border);
 	}
 	tfoot td,
 	tfoot th {

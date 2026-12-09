@@ -112,8 +112,8 @@
 		gap: var(--space-3);
 		margin-bottom: var(--space-6);
 		padding: var(--space-4);
-		border: 1px solid var(--line);
-		border-radius: var(--radius);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
 	}
 	h2,
 	h3 {

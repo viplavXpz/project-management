@@ -14,9 +14,9 @@ const phone: PhoneRef = { id: 'ph1', e164: '+919876501234', is_main: true, valid
 afterEach(() => vi.unstubAllGlobals());
 
 describe('phoneMenuItems', () => {
-	it('with the foundation defaults offers calling from the phone, and Copy number', () => {
+	it('offers Call, WhatsApp on the main number, and Copy number', () => {
 		const items = phoneMenuItems(person, phone);
-		expect(items.map((i) => i.label)).toEqual(['Call from my phone', 'Copy number']);
+		expect(items.map((i) => i.label)).toEqual(['Call from my phone', 'WhatsApp', 'Copy number']);
 		expect(items.every((i) => !i.disabled)).toBe(true);
 	});
 
@@ -24,7 +24,7 @@ describe('phoneMenuItems', () => {
 		const items = phoneMenuItems({ ...person, do_not_contact: true }, phone);
 		expect(items[0].disabled).toBe(true);
 		expect(items[0].reason).toBe('Marked do not contact');
-		// Enter then runs Copy number, the first one that works.
+		// WhatsApp is refused too; Enter then runs Copy number, the first one that works.
 		expect(firstEnabled(items)?.label).toBe('Copy number');
 	});
 

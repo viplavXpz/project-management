@@ -22,9 +22,9 @@ describe('the WhatsApp menu item', () => {
 
 	it('is_disabled_when_opted_out_or_do_not_contact', () => {
 		expect(whatsappItem({ ...person, whatsapp_opt_out: true }, main)?.reason).toBe('Opted out of WhatsApp');
-		expect(whatsappItem({ ...person, do_not_contact: true }, main)?.reason).toBe('Do not contact');
+		expect(whatsappItem({ ...person, do_not_contact: true }, main)?.reason).toBe('Marked do not contact');
 		// Do not contact is the stronger reason.
-		expect(whatsappItem({ ...person, do_not_contact: true, whatsapp_opt_out: true }, main)?.reason).toBe('Do not contact');
+		expect(whatsappItem({ ...person, do_not_contact: true, whatsapp_opt_out: true }, main)?.reason).toBe('Marked do not contact');
 	});
 
 	it('is_disabled_for_a_number_that_is_not_valid', () => {

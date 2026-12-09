@@ -100,7 +100,11 @@ describe('the pages declare the keys the hints refresh (Plan 6 x 7, ruling 3)', 
 	});
 
 	it('refreshes every declared key from some hint', () => {
-		const reachable = new Set(TOPICS.flatMap((t) => keysFor(c(t))));
+		// A sales_person hint names its person in `s` (the page's `${params.id}` reads as P here).
+		const reachable = new Set([
+			...TOPICS.flatMap((t) => keysFor(c(t))),
+			...keysFor({ t: 'sales_person', p: null, s: P })
+		]);
 		for (const k of declared) {
 			if (!NOT_LIVE.has(k)) expect(reachable, k).toContain(k);
 		}

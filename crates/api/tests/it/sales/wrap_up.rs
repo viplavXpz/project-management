@@ -62,7 +62,11 @@ async fn no_answer_sets_nr_counts_the_try_and_adds_one_timeline_entry(pool: PgPo
     .await;
     assert_eq!(st, StatusCode::OK, "{r}");
     assert_eq!(r["tries"], 1);
-    assert!(r["next_try_at"].is_null() && r["next_person_id"].is_null());
+    // Lane B's retry rule gives the next try; nobody else is on Today.
+    assert!(
+        r["next_try_at"].is_string() && r["next_person_id"].is_null(),
+        "{r}"
+    );
     assert_eq!(r["parked"], false);
     assert_eq!(state(&h, p).await, ("NR".into(), 1, None, 1, 1));
     let (kind, summary, ref_id): (String, String, Option<uuid::Uuid>) =
@@ -555,7 +559,8 @@ async fn it_returns_what_record_attempt_and_next_in_today_say(pool: PgPool) {
         "+919876501234",
     )
     .await;
-    // The foundation's defaults: one try, no retry date, not parked, nobody next.
+    // Lane B's record_attempt: the first no-answer is tried again two working days on at 10:30
+    // (IST); next_in_today has nobody else for this rep.
     let (st, r) = wrap(
         &h,
         w.rep_a,
@@ -566,7 +571,7 @@ async fn it_returns_what_record_attempt_and_next_in_today_say(pool: PgPool) {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(
         r,
-        json!({ "next_person_id": null, "tries": 1, "next_try_at": null, "parked": false })
+        json!({ "next_person_id": null, "tries": 1, "next_try_at": "2026-12-03T05:00:00Z", "parked": false })
     );
     // The lead can wrap up a rep's person too.
     h.clock.set(h.clock.now() + chrono::Duration::hours(1));

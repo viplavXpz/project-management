@@ -32,7 +32,7 @@
 	}
 	.sentence {
 		margin: 0;
-		font: var(--t-lead, inherit);
+		font: var(--t-head);
 		font-weight: 600;
 	}
 	.keep {

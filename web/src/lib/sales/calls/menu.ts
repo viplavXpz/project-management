@@ -19,7 +19,7 @@ export function callItem(person: PersonRef, phone: PhoneRef): MenuItem {
 	const pending = wrapUp.pending;
 	const other = pending !== null && pending.personId !== person.id;
 	const blocked = person.do_not_contact
-		? 'Do not contact'
+		? 'Marked do not contact'
 		: !phone.valid
 			? 'Not a valid number'
 			: other

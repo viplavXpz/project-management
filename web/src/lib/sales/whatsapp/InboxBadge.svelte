@@ -86,8 +86,8 @@
 		margin-left: var(--space-2);
 		padding: 0 var(--space-1);
 		border-radius: var(--radius-round);
-		background: var(--accent);
-		color: var(--on-accent);
+		background: var(--text-strong);
+		color: var(--bg);
 		font: var(--t-tiny);
 	}
 	.sr {

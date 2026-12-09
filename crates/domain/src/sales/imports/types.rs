@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 /// What the sales lead decides for a row that waited in the review queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = ImportDecision)]
 pub enum Decision {
     /// Fill the matched person from the row (and take the row's status when that is the doubt).
     Merge,

@@ -51,7 +51,7 @@
 	td {
 		text-align: left;
 		padding: var(--space-2) var(--space-3);
-		border-bottom: 1px solid var(--line);
+		border-bottom: 1px solid var(--border);
 		vertical-align: top;
 	}
 	thead th {

@@ -150,6 +150,8 @@ export const LABELS: Record<string, string> = {
 	'sales.calling_user_changed': "Changed a rep's calling setup",
 	'sales.import_started': 'Started an import of sales leads',
 	'sales.import_undone': 'Undid an import of sales leads',
+	'sales.onboarded': 'Onboarded a sales company as a client',
+	'sales.exported': 'Exported the sales numbers',
 
 	// Operations
 	'job.replayed': 'Ran a background job again',

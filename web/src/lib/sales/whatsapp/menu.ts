@@ -11,7 +11,7 @@ export function whatsappHref(personId: string): string {
 
 export function whatsappItem(person: PersonRef, phone: PhoneRef): MenuItem | null {
 	const reason = person.do_not_contact
-		? 'Do not contact'
+		? 'Marked do not contact'
 		: person.whatsapp_opt_out
 			? 'Opted out of WhatsApp'
 			: !phone.is_main

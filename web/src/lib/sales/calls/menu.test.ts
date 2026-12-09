@@ -60,7 +60,7 @@ describe('the Call entry of a phone menu', () => {
 		ready();
 		const item = callItem({ ...anita, do_not_contact: true }, main);
 		expect(item.disabled).toBe(true);
-		expect(item.reason).toBe('Do not contact');
+		expect(item.reason).toBe('Marked do not contact');
 	});
 
 	it('an_invalid_number_is_disabled', () => {

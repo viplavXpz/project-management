@@ -58,7 +58,7 @@
 	}
 	td {
 		padding: var(--space-3);
-		border-top: 1px solid var(--hairline, var(--surface-2));
+		border-top: 1px solid var(--border);
 		color: var(--text);
 		vertical-align: middle;
 	}
@@ -91,7 +91,7 @@
 			display: grid;
 			gap: var(--space-1);
 			padding: var(--space-3) var(--space-4);
-			border-top: 1px solid var(--hairline, var(--surface-2));
+			border-top: 1px solid var(--border);
 		}
 		.board td {
 			display: flex;

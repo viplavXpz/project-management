@@ -693,6 +693,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/hooks/calls/exotel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["hook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hooks/calls/exotel/route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["route"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/hooks/ses": {
         parameters: {
             query?: never;
@@ -2745,6 +2777,198 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["board"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/calling/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["config"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/calling/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ready"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/calling/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["users"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/calling/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_user"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/calling/users/{user_id}/provision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["provision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_call"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/calls/pending-wrap-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["pending_wrap_up"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/calls/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_call"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/calls/{id}/caller": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["caller"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/calls/{id}/ended": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ended"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/calls/{id}/recording": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["recording"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/companies": {
         parameters: {
             query?: never;
@@ -2777,6 +3001,660 @@ export interface paths {
         patch: operations["patch_company"];
         trace?: never;
     };
+    "/api/sales/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_covers"];
+        put?: never;
+        post: operations["create_cover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/cover/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["end_cover"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/email/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `GET /api/sales/email/templates` (`sales.settings`): every template, active or not. */
+        get: operations["list_templates"];
+        /**
+         * `PUT /api/sales/email/templates {templates}` (`sales.settings`): create (no `id`) or change
+         *     each template; answers every template. A template is never deleted, only made inactive.
+         */
+        put: operations["save_templates"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/email/templates/{id}/attachment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/sales/email/templates/{id}/attachment?file_name=…` (`sales.settings`): the body is
+         *     the brochure PDF (`Content-Type: application/pdf`, at most 15 MB). Replaces the template's
+         *     file. `422 not_a_pdf`, `413 too_large`.
+         */
+        post: operations["upload_brochure"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/email/{person_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/sales/email/{person_id}`: the conversation with the person, whether the caller can
+         *     email them, and the templates filled in for them.
+         */
+        get: operations["email_view"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/email/{person_id}/brochure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/sales/email/{person_id}/brochure {template_id}`: send a brochure template, filled
+         *     in, with its file or link. `422 brochure_has_no_file` until one is uploaded or linked.
+         */
+        post: operations["send_brochure"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/email/{person_id}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox.
+         *     `409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,
+         *     `bounced`, `request_in_progress`.
+         */
+        post: operations["send_email"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/google": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `GET /api/sales/google`: the signed-in rep's connection. */
+        get: operations["status"];
+        put?: never;
+        post?: never;
+        /** `DELETE /api/sales/google`: revoke the grant at Google (best effort) and forget it. `204`. */
+        delete: operations["disconnect"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/google/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/sales/google/callback`: Google sends the rep back here. On success the tokens are
+         *     sealed and stored, the first mailbox check is queued, and the browser goes to
+         *     `/sales/settings?google=connected#email`. Otherwise nothing is stored and the outcome is one
+         *     of `declined`, `wrong_account`, `missing_access`, `not_set_up`, `failed`.
+         */
+        get: operations["callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/google/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/sales/google/connect?return_to=/sales/…`: `302` to Google's consent page (offline
+         *     access, a fresh consent, exactly the three scopes, the rep's own address as the hint), with a
+         *     signed state cookie bound to the rep. The rep comes back to `return_to` (a sales page; default
+         *     the settings page's Email section) with `?google=<outcome>`. Without email set up: straight
+         *     back with `google=not_set_up`.
+         */
+        get: operations["connect"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The newest imports. */
+        get: operations["list_imports"];
+        put?: never;
+        /** Start the import of a previewed file or list. It runs in the background. */
+        post: operations["start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/imports/apollo/lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Apollo account's saved contact lists. `409 apollo_not_set_up` without the key. */
+        get: operations["apollo_lists"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/imports/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stage a file or an Apollo list and say what an import of it would do. Nothing is written to
+         *     people. A file is the raw request body with `?file_name=`; an Apollo list is a JSON body.
+         */
+        post: operations["preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/imports/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One import: its progress and counts. */
+        get: operations["get_import"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/imports/{id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The people an import made (`kind=created`) or found again (`kind=merged`). */
+        get: operations["import_people"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/imports/{id}/recount": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Count a staged file again with another mapping or option. */
+        post: operations["recount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/imports/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The rows waiting for a decision, with both sides. */
+        get: operations["review_page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/imports/{id}/review/{n}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide one row: merge it into the person, create a new person, skip it, or (for a row that
+         *     fits two people) mark the newer as a repeat entry and merge into the older.
+         */
+        post: operations["review_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/imports/{id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove the people this import made that nobody has contacted. People who were called,
+         *     written to or noted stay; the answer says how many of each.
+         */
+        post: operations["undo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/inbox/count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["count"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/inbox/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["undo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/inbox/{person_id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["claim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/inbox/{person_id}/done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["done"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Import lists in priority order, with what each holds. */
+        get: operations["lists"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/lists/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put the lists in this order (priority 10, 20, 30 and so on). */
+        put: operations["lists_order"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/lists/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Rename a list. */
+        patch: operations["list_rename"];
+        trace?: never;
+    };
+    "/api/sales/meetings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/sales/meetings?person_id=`: the person's meetings, newest first. The tool keeps its
+         *     own time: a change made in Google Calendar itself is not read back.
+         */
+        get: operations["list_meetings"];
+        put?: never;
+        /**
+         * `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
+         *     invitations to the person and the chosen colleagues, status MS with the meeting time, a
+         *     timeline entry, and the ready text to copy. `409 {code}` as for email (nothing changes),
+         *     and `no_email` when the person has no address (book with `invite_person: false` instead).
+         */
+        post: operations["book_meeting"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/meetings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * `DELETE /api/sales/meetings/{id}`: cancel the caller's own meeting; the calendar event is
+         *     cancelled (Google tells the guests). The person's status is left for the rep to change.
+         */
+        delete: operations["cancel_meeting"];
+        options?: never;
+        head?: never;
+        /**
+         * `PATCH /api/sales/meetings/{id} {at?, minutes?}`: move the caller's own meeting; the
+         *     calendar event (and its invitations) and the person's meeting time follow.
+         */
+        patch: operations["move_meeting"];
+        trace?: never;
+    };
+    "/api/sales/numbers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["numbers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/numbers.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["numbers_csv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/onboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["onboard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/onboard/{company_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["onboard_check"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/parked": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_parked"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/parked/bring-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["bring_back"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/parked/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["close_parked"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/people": {
         parameters: {
             query?: never;
@@ -2807,6 +3685,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["patch_person"];
+        trace?: never;
+    };
+    "/api/sales/people/{id}/calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["person_calls"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/sales/people/{id}/notes": {
@@ -2905,6 +3799,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/reps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_reps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/reps/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["team"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/reps/{id}/day": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_rep_day"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/reps/{id}/hand-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["hand_over"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/reps/{id}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_role"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/settings/calling": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_settings"];
+        put: operations["put_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/settings/day": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_day_settings"];
+        put: operations["put_day_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/settings/lead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_settings"];
+        put: operations["put_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/settings/statuses": {
         parameters: {
             query?: never;
@@ -2931,6 +3953,102 @@ export interface paths {
         get: operations["statuses"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["today"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/today/top-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ask_top_up"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/whatsapp/media/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["media"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/whatsapp/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["templates_get"];
+        put: operations["templates_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/whatsapp/{person_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["thread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/whatsapp/{person_id}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["send"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3151,6 +4269,24 @@ export interface components {
             /** @description `call | meeting | email | whatsapp | other`. */
             via: string;
         };
+        /** @description Something for the lead to act on, above the table. */
+        Alert: {
+            /** Format: int32 */
+            days_left: number;
+            /** @enum {string} */
+            kind: "fresh_leads_low";
+            /** Format: int32 */
+            left: number;
+        } | {
+            /** Format: int32 */
+            count: number;
+            /** @enum {string} */
+            kind: "parked_waiting";
+        } | {
+            /** @enum {string} */
+            kind: "number_rating_dropped";
+            rating: string;
+        };
         /** @description A mark as the browser sends it. There is no frame rate: the server copies it from the file. */
         AnchorBody: {
             /**
@@ -3189,6 +4325,18 @@ export interface components {
             x?: number | null;
             /** Format: double */
             y?: number | null;
+        };
+        ApolloListView: {
+            /** Format: int64 */
+            count: number;
+            id: string;
+            name: string;
+        };
+        ApolloLists: {
+            lists: components["schemas"]["ApolloListView"][];
+        };
+        ApolloPreviewBody: {
+            apollo_list_id: string;
         };
         ApplyBody: {
             /**
@@ -3349,6 +4497,13 @@ export interface components {
             target_id?: string | null;
             target_type: string;
         };
+        /** @description Days a rep is away (both ends included). */
+        Away: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+        };
         BackupView: {
             /** @description `dump`, `base` or `drill`. */
             kind: string;
@@ -3391,6 +4546,86 @@ export interface components {
              * @description The version the file is meant for (review or final): checked to be editable now.
              */
             version_id?: string | null;
+        };
+        BoardRep: {
+            away_today: boolean;
+            /**
+             * Format: int64
+             * @description Different people called today.
+             */
+            called_today: number;
+            /**
+             * Format: int64
+             * @description Calls made today.
+             */
+            dials_today: number;
+            flags: components["schemas"]["RepFlag"][];
+            /** Format: int64 */
+            late_follow_ups: number;
+            /** Format: int64 */
+            meetings_week: number;
+            name: string;
+            /**
+             * Format: double
+             * @description Pick-up rate over the last working days, 0 to 1.
+             */
+            pickup_rate_3d: number;
+            /** Format: uuid */
+            rep_id: string;
+            /** Format: int32 */
+            target: number;
+            /** Format: double */
+            team_pickup_rate_3d: number;
+        };
+        BoardResponse: {
+            alerts: components["schemas"]["Alert"][];
+            reps: components["schemas"]["BoardRep"][];
+        };
+        /** @description When the board flags a rep or raises an alert (design §9.4). */
+        BoardRules: {
+            /**
+             * Format: int32
+             * @description Fresh leads for fewer working days of team targets than this raise an alert.
+             * @default 5
+             */
+            fresh_days: number;
+            /**
+             * Format: int32
+             * @description More late follow-ups than this flags a rep.
+             * @default 5
+             */
+            late_follow_ups: number;
+            /**
+             * Format: int32
+             * @description Working days the pick-up rate is read over.
+             * @default 3
+             */
+            pickup_days: number;
+            /**
+             * Format: int32
+             * @description The fewest dials in those days for the flag to apply.
+             * @default 60
+             */
+            pickup_min_dials: number;
+            /**
+             * Format: float
+             * @description A rep's pick-up rate under this share of the team's is flagged.
+             * @default 0.5
+             */
+            pickup_ratio: number;
+        };
+        BookHandOverBody: {
+            /** @description One rep takes the whole book; several share it evenly (whole companies). */
+            to: string[];
+        };
+        BookHandOverResponse: {
+            moved: components["schemas"]["BookHandedTo"][];
+        };
+        BookHandedTo: {
+            /** Format: int32 */
+            people: number;
+            /** Format: uuid */
+            rep_id: string;
         };
         /** @description One of the things a person is booked on at the same time. */
         BookedWork: {
@@ -3474,6 +4709,11 @@ export interface components {
              */
             item_id?: string | null;
         };
+        /**
+         * @description What the numbers are cut by.
+         * @enum {string}
+         */
+        By: "rep" | "list" | "segment" | "country" | "week";
         CalendarView: {
             /** @description `HH:MM` */
             day_end: string;
@@ -3483,8 +4723,81 @@ export interface components {
             /** @description ISO weekdays, 1 = Monday ... 7 = Sunday, ascending. */
             weekdays: number[];
         };
+        /**
+         * @description Why a call did not start, in plain words: `409` for a rule (`do_not_contact`,
+         *     `invalid_number`, `country_not_enabled`, `calling_off`, `call_in_progress`,
+         *     `wrap_up_pending`), `502` when the provider refused (`provider_refused`) or could not be
+         *     reached (`provider_unavailable`).
+         */
+        CallRefusal: {
+            code: string;
+            message: string;
+        };
         /** @enum {string} */
         CallSource: "browser" | "phone";
+        /** @description A call as the rep's browser follows it. */
+        CallView: {
+            /** @description `out` or `in`. */
+            direction: string;
+            /** Format: int32 */
+            duration_s?: number | null;
+            /** Format: uuid */
+            id: string;
+            number_e164: string;
+            /** Format: uuid */
+            person_id?: string | null;
+            /** @description `answered`, `no_answer`, `busy`, `declined`, `failed`, `missed`; null until known. */
+            result?: string | null;
+            /** Format: date-time */
+            started_at: string;
+            /** @description `starting` (the provider has not taken it yet), `ringing` (going on), `ended`. */
+            state: string;
+            /** Format: int32 */
+            talk_s?: number | null;
+            wrapped_up: boolean;
+        };
+        /** @description Who is calling, for the incoming call's card. */
+        CallerView: {
+            company_name?: string | null;
+            known: boolean;
+            last_note?: string | null;
+            /** @description The person's name, or "Unknown caller". */
+            name: string;
+            number_e164: string;
+            /** Format: uuid */
+            person_id?: string | null;
+            status?: string | null;
+        };
+        CallingConfig: {
+            /** @description Country codes browser calling is on for (`+91`). */
+            countries: string[];
+            enabled: boolean;
+            login: components["schemas"]["SoftphoneLoginView"];
+        };
+        /** @description The calling settings (studio). */
+        CallingSettingsView: {
+            /** @description Country codes browser calling is on for, each `+<digits>`. */
+            countries: string[];
+            /**
+             * Format: int32
+             * @description Recordings are deleted after this many months.
+             */
+            retention_months: number;
+            ring: components["schemas"]["RingSettings"];
+        };
+        CallingUser: {
+            email?: string | null;
+            enabled: boolean;
+            mobile?: string | null;
+            name: string;
+            /** @description Set up at the provider. */
+            provisioned: boolean;
+            ready: boolean;
+            /** Format: uuid */
+            user_id: string;
+            /** @description A plain note from the last set-up. */
+            warning?: string | null;
+        };
         Candidate: {
             name: string;
             /** Format: uuid */
@@ -3721,6 +5034,11 @@ export interface components {
             /** @description Finals taken back by the studio and not released again (D13), oldest first. */
             withdrawn_finals: components["schemas"]["WithdrawnFinalView"][];
             your_turn?: null | components["schemas"]["NeedItem"];
+        };
+        ClientRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         /**
          * @description What a client reads: Draft · With the studio · Being worked on · Changed in Version N ·
@@ -4365,6 +5683,11 @@ export interface components {
             /** @description `non_working_day` or `holiday`. */
             reason: string;
         };
+        /** @description The studio's day settings: the retry rule and working hours (in each person's zone). */
+        DaySettingsBody: {
+            hours: components["schemas"]["Hours"];
+            retry: components["schemas"]["RetryRule"];
+        };
         DecideBody: {
             approve: boolean;
             note?: string | null;
@@ -4448,9 +5771,40 @@ export interface components {
         EditResult: {
             plan_status: components["schemas"]["PlanStatus"];
         };
+        EmailBrochureBody: {
+            /** Format: uuid */
+            template_id: string;
+        };
+        EmailMessageOut: {
+            /** Format: date-time */
+            at: string;
+            body_text: string;
+            /** @description `in` (from the person) or `out`. */
+            direction: string;
+            from: string;
+            has_attachments: boolean;
+            /** Format: uuid */
+            id: string;
+            snippet: string;
+            to: string[];
+        };
         EmailPausedView: {
             reason?: string | null;
             since: string;
+        };
+        EmailSendBody: {
+            body: string;
+            subject: string;
+            /**
+             * Format: uuid
+             * @description The template it started from (recorded only).
+             */
+            template_id?: string | null;
+            /**
+             * Format: uuid
+             * @description A thread of the caller's own (reply in it).
+             */
+            thread_id?: string | null;
         };
         EmailState: {
             address?: string | null;
@@ -4486,6 +5840,78 @@ export interface components {
             /** Format: int64 */
             sends_30d: number;
         };
+        /** @description A template filled in for one person. */
+        EmailTemplateChoice: {
+            body: string;
+            has_attachment: boolean;
+            /** Format: uuid */
+            id: string;
+            /** @description `email` or `brochure`. */
+            kind: string;
+            link?: string | null;
+            name: string;
+            subject: string;
+            /** @description Tokens the template uses that the tool does not know (left as written). */
+            unknown_tokens: string[];
+        };
+        EmailTemplateFile: {
+            /** Format: int64 */
+            bytes: number;
+            file_name: string;
+            /** Format: uuid */
+            id: string;
+        };
+        EmailTemplateIn: {
+            active?: boolean;
+            body?: string;
+            /**
+             * Format: uuid
+             * @description Absent: a new template.
+             */
+            id?: string | null;
+            kind: string;
+            link?: string | null;
+            name: string;
+            subject?: string;
+        };
+        EmailTemplateOut: {
+            active: boolean;
+            body: string;
+            file?: null | components["schemas"]["EmailTemplateFile"];
+            /** Format: uuid */
+            id: string;
+            /** @description `email` or `brochure`. */
+            kind: string;
+            link?: string | null;
+            name: string;
+            subject: string;
+        };
+        EmailTemplatesBody: {
+            templates: components["schemas"]["EmailTemplateIn"][];
+        };
+        EmailThreadOut: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            last_at: string;
+            messages: components["schemas"]["EmailMessageOut"][];
+            /** @description The thread is in the caller's own mailbox (a reply can go into it). */
+            mine: boolean;
+            subject: string;
+        };
+        /** @description The Email tab of a person. */
+        EmailView: {
+            /** @description The person's address. */
+            address?: string | null;
+            can_send: boolean;
+            google: components["schemas"]["GoogleStatus"];
+            /** @description The person's name. */
+            name: string;
+            templates: components["schemas"]["EmailTemplateChoice"][];
+            threads: components["schemas"]["EmailThreadOut"][];
+            /** @description `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out` or `bounced`. */
+            why_not?: string | null;
+        };
         EraseBody: {
             /** @description The person's name, typed by the Admin. */
             confirm_name: string;
@@ -4498,7 +5924,7 @@ export interface components {
          * @description Every event of the catalogue.
          * @enum {string}
          */
-        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "handed_over" | "artist_shared" | "share_failed" | "qc_requested" | "qc_answered" | "qc_ended" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
+        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "client_ready" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "handed_over" | "artist_shared" | "share_failed" | "qc_requested" | "qc_answered" | "qc_ended" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "sales_onboarded" | "test";
         /** @description The planned dates as the page showed them. */
         ExpectedDates: {
             /** Format: date */
@@ -4727,6 +6153,16 @@ export interface components {
             /** Format: int32 */
             num: number;
         };
+        /** @description The connection as the rep sees it. Never a token. */
+        GoogleStatus: {
+            /** @description The connected Google address. */
+            email?: string | null;
+            /**
+             * @description `not_set_up` (no token key or Google client on this server), `not_connected`,
+             *     `connected` or `needs_reconnect`.
+             */
+            state: string;
+        };
         HandOverAnswer: {
             /**
              * Format: int32
@@ -4865,9 +6301,187 @@ export interface components {
             /** @description Empty when the project is not `detailed`. */
             steps: components["schemas"]["ProgressStep"][];
         };
+        /** @description Working hours, in each person's own time zone. */
+        Hours: {
+            /**
+             * @default 18:00:00
+             * @example 18:00:00
+             */
+            end: string;
+            /**
+             * @default 09:00:00
+             * @example 09:00:00
+             */
+            start: string;
+        };
         IdResponse: {
             /** Format: uuid */
             id: string;
+        };
+        ImportColumn: {
+            header: string;
+            /** @description The first values of the column. */
+            sample: string[];
+            target?: null | components["schemas"]["Target"];
+        };
+        /**
+         * @description What the sales lead decides for a row that waited in the review queue.
+         * @enum {string}
+         */
+        ImportDecision: "merge" | "create" | "skip" | "mark_repeat";
+        ImportList: {
+            items: components["schemas"]["ImportView"][];
+        };
+        ImportPeoplePage: {
+            items: components["schemas"]["ImportPersonLine"][];
+            /** Format: uuid */
+            next_cursor?: string | null;
+        };
+        ImportPersonLine: {
+            assigned: boolean;
+            company_name?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            phone?: string | null;
+            status: string;
+        };
+        ImportPreview: {
+            columns: components["schemas"]["ImportColumn"][];
+            counts: components["schemas"]["PreviewCounts"];
+            file_name?: string | null;
+            /** @description Things worth a look before starting, in plain words. */
+            problems: string[];
+            /** Format: int64 */
+            rows: number;
+            suggested_list_name: string;
+            /**
+             * Format: uuid
+             * @description Pass it to start the import.
+             */
+            token: string;
+        };
+        ImportRecount: {
+            counts: components["schemas"]["PreviewCounts"];
+            problems: string[];
+        };
+        ImportView: {
+            /** Format: int32 */
+            created: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int32 */
+            done: number;
+            error?: string | null;
+            file_name?: string | null;
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            keep_without_number: boolean;
+            list_name?: string | null;
+            /** Format: int32 */
+            merged: number;
+            /**
+             * Format: int32
+             * @description Rows that needed a decision (all raised so far).
+             */
+            review: number;
+            /**
+             * Format: int64
+             * @description Rows still waiting for one.
+             */
+            review_open: number;
+            /** Format: int32 */
+            skipped_no_number: number;
+            /** Format: int32 */
+            skipped_other: number;
+            /** @description `sheet` or `apollo`. */
+            source: string;
+            /** @description `running`, `done`, `failed` or `undone`. */
+            state: string;
+            /** Format: int32 */
+            total: number;
+            undo?: null | components["schemas"]["UndoPreview"];
+        };
+        /**
+         * @description A channel an Inbox row can wait on. (Its own type: the shared `Channel` shares a schema name
+         *     with the notification channels.)
+         * @enum {string}
+         */
+        InboxChannelKind: "whatsapp" | "email" | "call";
+        InboxChannelWait: {
+            /**
+             * Format: date-time
+             * @description Waiting since (the oldest wait on this channel).
+             */
+            at: string;
+            channel: components["schemas"]["InboxChannelKind"];
+            /**
+             * Format: date-time
+             * @description The newest wait on this channel: what Done compares with.
+             */
+            last_at: string;
+        };
+        InboxClaim: {
+            /** Format: uuid */
+            person_id: string;
+        };
+        InboxCount: {
+            /** Format: int64 */
+            count: number;
+        };
+        InboxDone: {
+            /** @description The channels cleared. */
+            cleared: components["schemas"]["InboxChannelKind"][];
+            /**
+             * Format: uuid
+             * @description Undo for 8 seconds; none when nothing was cleared.
+             */
+            undo_token?: string | null;
+        };
+        InboxDoneBody: {
+            /**
+             * Format: date-time
+             * @description The newest wait the rep had seen (the `last_at` of the channels on screen). A reply
+             *     that came after it keeps the row.
+             */
+            seen_at: string;
+        };
+        InboxItem: {
+            channels: components["schemas"]["InboxChannelWait"][];
+            company_name?: string | null;
+            do_not_contact: boolean;
+            main_phone?: null | components["schemas"]["InboxPhone"];
+            name: string;
+            /** Format: uuid */
+            owner_id?: string | null;
+            /** Format: uuid */
+            person_id: string;
+            preview?: string | null;
+            /** @description No rep yet: press Claim before replying. */
+            unassigned: boolean;
+            /** Format: date-time */
+            waiting_since: string;
+            whatsapp_opt_out: boolean;
+        };
+        InboxPage: {
+            items: components["schemas"]["InboxItem"][];
+            next_cursor?: string | null;
+        };
+        InboxPhone: {
+            e164: string;
+            /** Format: uuid */
+            id: string;
+            valid: boolean;
+        };
+        InboxUndo: {
+            /** @description The channels waiting again; none when a newer message has raised the row since. */
+            restored: components["schemas"]["InboxChannelKind"][];
+        };
+        InboxUndoBody: {
+            /** Format: uuid */
+            undo_token: string;
         };
         InformedBody: {
             /** @description The person's answer on the notice: leave WhatsApp on, or turn it off. */
@@ -4983,6 +6597,11 @@ export interface components {
             /** Format: uuid */
             version_id: string;
         };
+        LeadSettings: {
+            board: components["schemas"]["BoardRules"];
+            /** @description Reasons for "not going ahead". */
+            lost_reasons: string[];
+        };
         /**
          * @description The 3D lighting presets, generated in code (D36).
          * @enum {string}
@@ -4991,6 +6610,69 @@ export interface components {
         LinkTarget: {
             /** @description An app path, always starting with `/`. */
             href: string;
+        };
+        ListView: {
+            /** Format: int64 */
+            called: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            meetings: number;
+            name: string;
+            /** Format: int64 */
+            people: number;
+            /** Format: int32 */
+            priority: number;
+            source: string;
+            /** Format: int64 */
+            unassigned: number;
+        };
+        ListsView: {
+            items: components["schemas"]["ListView"][];
+        };
+        /** @description A row after mapping. Stored as JSON in the staged rows, so every field is plain. */
+        MappedRow: {
+            apollo_id?: string | null;
+            assignee?: string | null;
+            /** Format: date */
+            call_date?: string | null;
+            company_name?: string | null;
+            /** @description The company's number, in international form. */
+            corporate_phone?: string | null;
+            data_source?: string | null;
+            do_not_contact: boolean;
+            email?: string | null;
+            /** Format: date */
+            follow_up_date?: string | null;
+            /** @description Things worth telling the sales lead ("Invalid email"), in plain words. */
+            issues: string[];
+            job_title?: string | null;
+            /** Format: date */
+            latest_call_date?: string | null;
+            lead_category?: string | null;
+            /** Format: date */
+            lead_date?: string | null;
+            linkedin_url?: string | null;
+            location?: string | null;
+            /** Format: date */
+            meeting_date?: string | null;
+            meeting_remarks?: string | null;
+            meeting_time?: string | null;
+            name?: string | null;
+            /** @description The person's own number in international form (`+919876501234`). */
+            phone?: string | null;
+            /** @description ISO country of the main number. */
+            phone_country?: string | null;
+            /** @description The number as written, kept when it is not a number we can read (never lost silently). */
+            raw_phone?: string | null;
+            remarks?: string | null;
+            segment?: string | null;
+            /** @description One of the studio's status codes, when the cell said one. */
+            status?: string | null;
+            sub_segment?: string | null;
+            website?: string | null;
         };
         MeResponse: {
             /**
@@ -5150,6 +6832,68 @@ export interface components {
             tile_height: number;
             /** Format: int64 */
             tile_width: number;
+        };
+        MeetingBookBody: {
+            /**
+             * Format: date-time
+             * @description The instant it starts.
+             */
+            at: string;
+            /**
+             * @description Send the person a calendar invitation (default true). With `false` a person with no
+             *     address can still have a meeting.
+             */
+            invite_person?: boolean;
+            /**
+             * Format: int32
+             * @description Length in minutes (the screen offers 30, 45 and 60).
+             */
+            minutes: number;
+            /** Format: uuid */
+            person_id: string;
+            remarks?: string | null;
+            /** @description Sales colleagues who join. */
+            team_user_ids?: string[];
+        };
+        MeetingList: {
+            meetings: components["schemas"]["MeetingOut"][];
+            person_time_zone?: string | null;
+            /** @description Colleagues who can be invited (the sales team, without the caller). */
+            team: components["schemas"]["MeetingTeamMember"][];
+        };
+        MeetingMoveBody: {
+            /** Format: date-time */
+            at?: string | null;
+            /** Format: int32 */
+            minutes?: number | null;
+        };
+        MeetingOut: {
+            /** Format: date-time */
+            at: string;
+            attendees: string[];
+            /** @description Ready to paste into WhatsApp. */
+            copy_text: string;
+            /** Format: uuid */
+            id: string;
+            meet_url?: string | null;
+            /** @description On the caller's own calendar (they can move or cancel it). */
+            mine: boolean;
+            /** Format: int32 */
+            minutes: number;
+            /** Format: uuid */
+            person_id: string;
+            /** Format: uuid */
+            rep_id: string;
+            /** @description The rep's zone, in which the copy text is written. */
+            rep_time_zone: string;
+            /** @description `booked` or `cancelled`. */
+            state: string;
+        };
+        /** @description A sales colleague who can join a meeting. */
+        MeetingTeamMember: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         /** @description A milestone as client users see it: no tasks, no people, no dates of internal milestones. */
         MilestoneClientView: {
@@ -5443,6 +7187,16 @@ export interface components {
              */
             reopens?: string | null;
         };
+        NewSalesCoverBody: {
+            /** Format: uuid */
+            covered_rep: string;
+            /** Format: uuid */
+            covering_rep: string;
+            /** Format: date */
+            from_on: string;
+            /** Format: date */
+            to_on: string;
+        };
         /** @description A project's next date. */
         NextDate: {
             agreed: boolean;
@@ -5525,6 +7279,59 @@ export interface components {
             whatsapp_live: boolean;
         };
         /**
+         * @description Studio setting "chat.number_health": the WhatsApp number's quality rating. Written by lane
+         *     D's daily check; read by lane H's board.
+         */
+        NumberHealth: {
+            /**
+             * Format: date-time
+             * @default null
+             */
+            checked_at: string | null;
+            /**
+             * @description "GREEN" | "YELLOW" | "RED".
+             * @default null
+             */
+            rating: string | null;
+        };
+        NumbersResponse: {
+            /** @description The cut used (a caller without `sales.numbers` always gets `week`). */
+            by: components["schemas"]["By"];
+            /** Format: date */
+            from: string;
+            reasons: components["schemas"]["ReasonCount"][];
+            rows: components["schemas"]["NumbersRow"][];
+            /** Format: date */
+            to: string;
+            totals: components["schemas"]["NumbersRow"];
+        };
+        NumbersRow: {
+            /** Format: int64 */
+            dials: number;
+            /** Format: int64 */
+            discovery_done: number;
+            key: string;
+            label: string;
+            /** Format: int64 */
+            meetings: number;
+            /** Format: int64 */
+            not_going_ahead: number;
+            /** Format: int64 */
+            onboarded: number;
+            /** Format: int64 */
+            people_called: number;
+            per_100_people?: null | components["schemas"]["Per100"];
+            /**
+             * Format: double
+             * @description Answered over dials, 0 to 1.
+             */
+            pickup_rate: number;
+            /** Format: int64 */
+            pickups: number;
+            /** Format: int64 */
+            talk_minutes: number;
+        };
+        /**
          * @description A decision the studio recorded on the client's behalf, as the client reads it: how, when
          *     and the note; never who recorded it.
          */
@@ -5547,6 +7354,17 @@ export interface components {
         OnBody: {
             on: boolean;
         };
+        OnboardRequest: {
+            /** Format: uuid */
+            company_id: string;
+            contact_person_ids: string[];
+            project_name: string;
+            /**
+             * Format: uuid
+             * @description Reuse this portal client instead of making one.
+             */
+            use_client_company_id?: string | null;
+        };
         OneItem: {
             /**
              * Format: uuid
@@ -5558,6 +7376,10 @@ export interface components {
              * @description A file uploaded for this project (exactly one of `file_id` and `carry_from_version_id`).
              */
             file_id?: string | null;
+        };
+        OrderBody: {
+            /** @description List ids, highest priority first. */
+            ids: string[];
         };
         /** @description A date change waiting for the client. */
         OverviewChange: {
@@ -5673,6 +7495,44 @@ export interface components {
             /** @description The client has it now (shared, or released). */
             with_client: boolean;
         };
+        /** @description Parked leads to bring back, to their owner or to another rep. */
+        ParkedBringBackBody: {
+            person_ids: string[];
+            /**
+             * Format: uuid
+             * @description Another rep to give them to (with their whole company).
+             */
+            to?: string | null;
+        };
+        /** @description Parked leads to close with a closed-lane status. */
+        ParkedCloseBody: {
+            person_ids: string[];
+            status: string;
+        };
+        ParkedCount: {
+            count: number;
+        };
+        /** @description A lead whose tries ran out, waiting for the sales lead. */
+        ParkedItem: {
+            company_name?: string | null;
+            /** Format: date-time */
+            last_try_at?: string | null;
+            name: string;
+            /** Format: uuid */
+            owner_id?: string | null;
+            owner_name?: string | null;
+            /** Format: date-time */
+            parked_at: string;
+            /** Format: uuid */
+            person_id: string;
+            status: string;
+            /** Format: int32 */
+            tries: number;
+        };
+        ParkedPage: {
+            items: components["schemas"]["ParkedItem"][];
+            next_cursor?: string | null;
+        };
         PartsRequest: {
             /** @description Part numbers (1-based), 1 to 50 distinct ones. */
             parts: number[];
@@ -5730,6 +7590,36 @@ export interface components {
             code: string;
             /** @description Project names. */
             projects: string[];
+        };
+        /** @description Pick-ups and meetings per 100 people of an import list. */
+        Per100: {
+            /** Format: double */
+            meetings: number;
+            /** Format: double */
+            pickups: number;
+        };
+        PersonCall: {
+            direction: string;
+            /** Format: int32 */
+            duration_s?: number | null;
+            /** Format: uuid */
+            id: string;
+            number_e164: string;
+            /** @description `ready` (it can be played), `waiting` (on its way) or `none`. */
+            recording: string;
+            /** Format: uuid */
+            rep_id?: string | null;
+            rep_name?: string | null;
+            result?: string | null;
+            source: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: int32 */
+            talk_s?: number | null;
+        };
+        PersonCalls: {
+            calls: components["schemas"]["PersonCall"][];
+            next_cursor?: string | null;
         };
         PersonCounts: {
             /** Format: int64 */
@@ -6004,6 +7894,22 @@ export interface components {
             category: string;
             channel: string;
             on: boolean;
+        };
+        /** @description What a preview counts: what an import of the staged rows would do. */
+        PreviewCounts: {
+            /**
+             * Format: int64
+             * @description Rows with nothing in them.
+             */
+            empty: number;
+            /** Format: int64 */
+            new: number;
+            /** Format: int64 */
+            no_number: number;
+            /** Format: int64 */
+            repeats: number;
+            /** Format: int64 */
+            review: number;
         };
         PreviewInfo: {
             /** @description The real Admin behind this preview session. */
@@ -6286,6 +8192,10 @@ export interface components {
             /** @description `false`: the caller told them in the last 12 hours, so no new message went. */
             told: boolean;
         };
+        ReadyBody: {
+            /** @description The phone tab registered (true) or went away (false). */
+            ready: boolean;
+        };
         /** @description A released file. Download: `POST /api/projects/{id}/files/{file_id}/download`. */
         ReadyFile: {
             /** Format: uuid */
@@ -6308,6 +8218,15 @@ export interface components {
             may_tell: boolean;
             /** @description When the reader last told them about this version. */
             told_at?: string | null;
+        };
+        ReadyView: {
+            /** Format: date-time */
+            ready_until?: string | null;
+        };
+        ReasonCount: {
+            /** Format: int64 */
+            count: number;
+            reason: string;
         };
         /** @description An admin alert raised lately (P-9). */
         RecentAlertView: {
@@ -6472,6 +8391,15 @@ export interface components {
              */
             verified: boolean;
         };
+        RecordingUrl: {
+            /** @description A signed address, valid 5 minutes. */
+            url: string;
+        };
+        RecountBody: {
+            keep_without_number?: boolean | null;
+            /** @description One entry per column; `null` ignores a column. */
+            mapping?: (null | components["schemas"]["Target"])[] | null;
+        };
         RedactNoteBody: {
             /** @description Why (1–300 characters, without the person's name or contact details). */
             reason: string;
@@ -6480,6 +8408,9 @@ export interface components {
             id: components["schemas"]["UserId"];
             /** @description `null` without `people.view_artist_names`. */
             name?: string | null;
+        };
+        RenameBody: {
+            name: string;
         };
         /** @enum {string} */
         RenderMode: "shaded" | "clay" | "wireframe";
@@ -6524,6 +8455,42 @@ export interface components {
             /** @description Every milestone of the project, in the new order. */
             ids: string[];
         };
+        /**
+         * @description Rep setting "day.rep": target, working days and time zone. Written by lane B's screens; read
+         *     by lanes B and H.
+         */
+        RepDay: {
+            /**
+             * Format: int32
+             * @description Different people to call a day.
+             * @default 50
+             */
+            target: number;
+            /**
+             * @description IANA zone.
+             * @default Asia/Kolkata
+             */
+            time_zone: string;
+            /**
+             * @description ISO weekdays, 1 = Monday .. 7 = Sunday.
+             * @default [
+             *       1,
+             *       2,
+             *       3,
+             *       4,
+             *       5
+             *     ]
+             */
+            working_days: number[];
+        };
+        /** @description A rep's day settings, written together. */
+        RepDayBody: {
+            away?: components["schemas"]["Away"][];
+            day: components["schemas"]["RepDay"];
+            takes?: components["schemas"]["Takes"];
+        };
+        /** @enum {string} */
+        RepFlag: "pickup_far_below_team" | "behind_on_follow_ups";
         Reprocess: {
             /** @description EXR files only: `standard` (sRGB) or `aces_sdr`. */
             exr_view?: string | null;
@@ -6562,6 +8529,35 @@ export interface components {
             round_number?: number | null;
         };
         RequestsDoc: components["schemas"]["RequestStudio"][] | components["schemas"]["RequestClient"][];
+        /** @description The retry rule (design §9.1): how many tries, how far apart, alternating time of day. */
+        RetryRule: {
+            /**
+             * @description A morning try is followed by an afternoon one, and the other way round.
+             * @default true
+             */
+            alternate_half_day: boolean;
+            /**
+             * Format: int32
+             * @description Working days between two tries.
+             * @default 2
+             */
+            gap_working_days: number;
+            /**
+             * Format: int32
+             * @description Tries before the lead is parked.
+             * @default 4
+             */
+            max_tries: number;
+        };
+        ReviewBody: {
+            decision: components["schemas"]["ImportDecision"];
+        };
+        ReviewDone: {
+            /** @description `created`, `merged` or `skipped`. */
+            outcome: string;
+            /** Format: uuid */
+            person_id?: string | null;
+        };
         /**
          * @description A review event (Plan 4 D41), as both audiences read it. Slices B and D write these keys in
          *     `project_history.facts`; every field but the milestone is optional by kind:
@@ -6596,6 +8592,35 @@ export interface components {
              */
             version_client_number?: number | null;
         };
+        ReviewItemView: {
+            /** @description What can be decided for this row. */
+            choices: components["schemas"]["ImportDecision"][];
+            incoming: components["schemas"]["MappedRow"];
+            matches: components["schemas"]["ReviewPerson"][];
+            /**
+             * Format: int32
+             * @description The row's number in the file.
+             */
+            n: number;
+            /** @description `status_would_change`, `name_differs_on_phone_match`, `matches_two_people` or `bad_number`. */
+            reason: string;
+            /** @description The reason in plain words. */
+            reason_words: string;
+        };
+        ReviewPage: {
+            items: components["schemas"]["ReviewItemView"][];
+            /** Format: int32 */
+            next_cursor?: number | null;
+        };
+        ReviewPerson: {
+            company_name?: string | null;
+            email?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            phone?: string | null;
+            status: string;
+        };
         /** @enum {string} */
         ReviewState: "not_shared" | "with_client" | "with_studio" | "extra_pending" | "approved";
         ReviewStateClient: {
@@ -6616,6 +8641,27 @@ export interface components {
             /** @description Nobody at the client can send feedback in the portal: log what they tell you (D40). */
             nobody_can_send: boolean;
             round_next: components["schemas"]["RoundNext"];
+        };
+        /** @description "calling.ring": the incoming ring order's three numbers (design §8.3). */
+        RingSettings: {
+            /**
+             * Format: int32
+             * @description How long each other ready rep's browser rings.
+             * @default 15
+             */
+            other_seconds: number;
+            /**
+             * Format: int32
+             * @description How many other ready reps ring, one at a time.
+             * @default 3
+             */
+            others: number;
+            /**
+             * Format: int32
+             * @description How long the owner's browser rings.
+             * @default 20
+             */
+            owner_seconds: number;
         };
         RoleChoice: {
             /** @description The role holds `plan.confirm`. */
@@ -6854,11 +8900,75 @@ export interface components {
         };
         /** Format: uuid */
         SalesCallId: string;
+        SalesContactView: {
+            email?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            phone?: string | null;
+            /** @description Status code, for example `DC`. */
+            status: string;
+        };
+        /** @description A rep covering an away colleague's due people for some dates. */
+        SalesCoverView: {
+            /** @description The cover runs today. */
+            active: boolean;
+            covered_name: string;
+            /** Format: uuid */
+            covered_rep: string;
+            covering_name: string;
+            /** Format: uuid */
+            covering_rep: string;
+            /** Format: date */
+            from_on: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            to_on: string;
+        };
+        SalesCoversResponse: {
+            covers: components["schemas"]["SalesCoverView"][];
+        };
         SalesNoteBody: {
             text: string;
         };
+        SalesOnboardCheck: {
+            already_onboarded: boolean;
+            company_name: string;
+            /** @description Portal clients with the same name, any letter case. */
+            existing_clients: components["schemas"]["ClientRef"][];
+            people: components["schemas"]["SalesContactView"][];
+            /** Format: uuid */
+            project_id?: string | null;
+        };
+        SalesOnboarded: {
+            /** Format: uuid */
+            client_company_id: string;
+            project_code: string;
+            /** Format: uuid */
+            project_id: string;
+        };
         /** Format: uuid */
         SalesPersonId: string;
+        /** @description A rep and their day: target, working days, time zone, what leads they take, away dates. */
+        SalesRepView: {
+            away: components["schemas"]["Away"][];
+            day: components["schemas"]["RepDay"];
+            email?: string | null;
+            /** @description The sales lead (holds `sales.see_all`). */
+            is_lead: boolean;
+            name: string;
+            takes: components["schemas"]["Takes"];
+            /** Format: uuid */
+            user_id: string;
+        };
+        SalesRepsResponse: {
+            reps: components["schemas"]["SalesRepView"][];
+        };
+        /** @description The sales role to give (`sales_rep` or `sales_lead`), or null to take it away. */
+        SalesRoleBody: {
+            role?: string | null;
+        };
         /** @description One status of the list. */
         SalesStatusBody: {
             /** @description Capital letters, digits and `_`, starting with a letter, up to 20. */
@@ -6869,6 +8979,18 @@ export interface components {
             lane?: null | components["schemas"]["Lane"];
             needs_follow_up: boolean;
             quick_button: boolean;
+        };
+        /** @description An active studio-side person and their sales role. */
+        SalesTeamMember: {
+            email?: string | null;
+            name: string;
+            /** @description `sales_rep`, `sales_lead`, or null for none. */
+            role?: string | null;
+            /** Format: uuid */
+            user_id: string;
+        };
+        SalesTeamResponse: {
+            people: components["schemas"]["SalesTeamMember"][];
         };
         /**
          * @description How a client date was agreed: `recorded` when the studio recorded it for the client (with
@@ -7084,6 +9206,23 @@ export interface components {
             /** Format: int32 */
             rounds_used: number;
         };
+        /** @description A sent email. */
+        SentEmail: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            thread_id: string;
+            /** @description The address it went to. */
+            to: string;
+        };
+        SetCallingUser: {
+            enabled: boolean;
+            /**
+             * @description The rep's own mobile, the last step of an incoming call. Absent: unchanged; empty:
+             *     removed.
+             */
+            mobile?: string | null;
+        };
         SetContact: {
             /**
              * Format: uuid
@@ -7211,8 +9350,46 @@ export interface components {
             expires_at: string;
             url: string;
         };
+        /**
+         * @description What the browser softphone needs. Read from the provider for the signed-in rep only, per
+         *     request, never stored.
+         */
+        SoftphoneLoginView: {
+            auth_user: string;
+            display_name: string;
+            port: string;
+            secret: string;
+            security: string;
+            sip_domain: string;
+            sip_id: string;
+            user_name: string;
+            wss_host: string;
+        };
         /** @enum {string} */
         Stage: "setting_up" | "in_production" | "with_client" | "delivered";
+        StartBody: {
+            keep_without_number?: boolean;
+            list_name?: string | null;
+            mapping?: (null | components["schemas"]["Target"])[] | null;
+            /** Format: uuid */
+            token: string;
+        };
+        StartCallBody: {
+            /** Format: uuid */
+            person_id: string;
+            /** Format: uuid */
+            phone_id: string;
+        };
+        StartedCall: {
+            /** Format: uuid */
+            call_id: string;
+            /** @description The provider's id of the call (the browser matches its own leg with it). */
+            provider_call_id?: string | null;
+        };
+        StartedImport: {
+            /** Format: uuid */
+            id: string;
+        };
         StatusBody: {
             status: components["schemas"]["WorkStatus"];
         };
@@ -7433,6 +9610,30 @@ export interface components {
             test_alerts_left: number;
             watchdog: components["schemas"]["WatchdogView"];
         };
+        /** @description Which fresh leads a rep takes. Empty = no limit. */
+        Takes: {
+            /**
+             * @description ISO country codes ("IN", "AE").
+             * @default []
+             */
+            countries: string[];
+            /**
+             * @description Import lists.
+             * @default []
+             */
+            list_ids: string[];
+            /**
+             * @description Company segments.
+             * @default []
+             */
+            segments: string[];
+        };
+        /**
+         * @description What a column can hold. The first 23 are the old sheet's columns; `FirstName`, `LastName` and
+         *     `ApolloId` are for exports that split a name or carry Apollo's own id.
+         * @enum {string}
+         */
+        Target: "lead_date" | "data_source" | "lead_category" | "location" | "segment" | "sub_segment" | "company_name" | "name" | "job_title" | "phone" | "corporate_phone" | "email" | "linkedin_url" | "website" | "call_date" | "latest_call_date" | "follow_up_date" | "status" | "remarks" | "meeting_date" | "meeting_time" | "meeting_remarks" | "assignee" | "first_name" | "last_name" | "apollo_id";
         /** Format: uuid */
         TaskId: string;
         TaskStatusBody: {
@@ -7539,6 +9740,57 @@ export interface components {
             /** Format: uuid */
             version_id: string;
         };
+        /** @description One person on Today. */
+        TodayItem: {
+            company_name?: string | null;
+            /**
+             * Format: date-time
+             * @description A timed call-back's moment (its time on the rep's clock), for the 5-minute reminder.
+             */
+            due_at?: string | null;
+            /** @description Inside working hours in the person's zone. */
+            inside_hours: boolean;
+            /** @description The person's own clock now, "11:20 am". */
+            local_time: string;
+            main_phone?: string | null;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /**
+             * @description "2 days late", "today", "3:30 pm", "attempt 3 of 4", "new"; " · covering for <name>"
+             *     when the person belongs to a colleague the rep covers for.
+             */
+            reason: string;
+            status: string;
+        };
+        TodayResponse: {
+            /**
+             * Format: int64
+             * @description Different people called today (the rep's day).
+             */
+            called_today: number;
+            /** Format: uuid */
+            rep_id: string;
+            rep_name: string;
+            sections: components["schemas"]["TodaySection"][];
+            /** Format: int32 */
+            target: number;
+        };
+        /**
+         * @description One section of Today: `due`, `timed`, `retry` or `fresh`, at most 100 items and the true
+         *     total.
+         */
+        TodaySection: {
+            items: components["schemas"]["TodayItem"][];
+            key: string;
+            label: string;
+            /** Format: int64 */
+            total: number;
+        };
+        TopUpQueued: {
+            /** @description The top-up is on its way; Today refreshes when it lands. */
+            queued: boolean;
+        };
         /** @enum {string} */
         Turn: "studio" | "client";
         /**
@@ -7564,6 +9816,32 @@ export interface components {
             slot_id: string;
             /** @description The item's name (never the file's). */
             slot_name: string;
+        };
+        UndoPreview: {
+            /**
+             * Format: int64
+             * @description People the import made who have been called, written to or noted: they stay.
+             */
+            kept: number;
+            /**
+             * Format: int64
+             * @description People the import made that nobody has contacted: an undo removes them.
+             */
+            removable: number;
+        };
+        UndoResult: {
+            /** Format: int64 */
+            companies_removed: number;
+            /**
+             * Format: int64
+             * @description People made by the import who stay: someone has called, written or noted them.
+             */
+            kept: number;
+            /**
+             * Format: int64
+             * @description People removed: made by the import and never contacted.
+             */
+            removed: number;
         };
         UnreachablePersonView: {
             email_suppressed?: null | components["schemas"]["UnreachableReasonView"];
@@ -7848,6 +10126,88 @@ export interface components {
             /** @description `inherit` follows the project's setting; `off` switches the overlay off for this version. */
             mode: components["schemas"]["WatermarkMode"];
         };
+        /** @description A picture or document that came with a message. */
+        WaMedia: {
+            content_type: string;
+            file_name: string;
+            /**
+             * Format: uuid
+             * @description Open it at `/api/sales/whatsapp/media/{id}`.
+             */
+            id: string;
+        };
+        WaMessage: {
+            /** Format: date-time */
+            at: string;
+            body: string;
+            /** @description `in` | `out`. */
+            direction: string;
+            /** @description Why it failed, in plain words. */
+            error?: string | null;
+            /** Format: uuid */
+            id: string;
+            media?: null | components["schemas"]["WaMedia"];
+            /** Format: uuid */
+            sent_by?: string | null;
+            /** @description `queued` | `sent` | `delivered` | `read` | `failed`. */
+            status: string;
+            /** @description The template sent, when it was one. */
+            template?: string | null;
+        };
+        WaSendBody: {
+            /**
+             * Format: date-time
+             * @description The newest message the rep had on screen. Sending clears the Inbox flag only up to this
+             *     moment, so a reply that arrived while typing keeps its row. Default: now.
+             */
+            seen_at?: string | null;
+            /** @description The name of an approved template. */
+            template?: string | null;
+            /** @description Free text (inside the 24-hour window). */
+            text?: string | null;
+        };
+        WaSendResult: {
+            message: components["schemas"]["WaMessage"];
+        };
+        WaTemplate: {
+            active: boolean;
+            label: string;
+            language: string;
+            name: string;
+            param_names: string[];
+            /** @description What each body parameter is filled with: `first_name` | `company` | `rep_name`. */
+            params: string[];
+            preview: string;
+        };
+        WaTemplateIn: {
+            active?: boolean;
+            label: string;
+            language: string;
+            name: string;
+            param_names?: string[];
+            params?: string[];
+            preview?: string;
+        };
+        WaTemplates: {
+            /** @description The sending number's quality rating, from the daily check. */
+            number_health: components["schemas"]["NumberHealth"];
+            templates: components["schemas"]["WaTemplate"][];
+        };
+        WaTemplatesIn: {
+            templates: components["schemas"]["WaTemplateIn"][];
+        };
+        WaThread: {
+            /** @description A message of some kind can be sent (not opted out, not do-not-contact, has a main number). */
+            can_send: boolean;
+            do_not_contact: boolean;
+            /** @description Newest first; `before` the last one's id for the next page. */
+            messages: components["schemas"]["WaMessage"][];
+            opted_out: boolean;
+            /** @description Why not, when `can_send` is false: `do_not_contact` | `opted_out` | `no_main_number`. */
+            send_block?: string | null;
+            templates: components["schemas"]["WaTemplate"][];
+            window: components["schemas"]["Window"];
+        };
         WatchdogView: {
             /** @description The watchdog checked in within the last five minutes. */
             alive: boolean;
@@ -7896,6 +10256,16 @@ export interface components {
              * @description People messaged in the last 24 hours.
              */
             unique_24h: number;
+        };
+        /** @description Whether free text may be sent now. */
+        Window: {
+            /** Format: int64 */
+            minutes_left: number;
+            /** @enum {string} */
+            state: "open";
+        } | {
+            /** @enum {string} */
+            state: "template_required";
         };
         WithdrawBody: {
             /** @description Why the files are taken back (1–300 characters after trimming). The client reads it. */
@@ -9692,6 +12062,77 @@ export interface operations {
                 content?: never;
             };
             /** @description client callers */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    hook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The shared secret of the callback address. */
+                key: string | null;
+            };
+            cookie?: never;
+        };
+        /** @description Exotel's call notification, as it sends it */
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description received */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string | null;
+                /** @description Exotel's id of the incoming call. */
+                CallSid: string | null;
+                /** @description The caller's number. */
+                CallFrom: string | null;
+                /** @description The caller's number (alternative name). */
+                from: string | null;
+                /** @description The outcome of the previous attempt (`completed`, `no-answer`, `busy`, …). */
+                DialCallStatus: string | null;
+                /** @description The previous attempt's own leg. */
+                DialCallSid: string | null;
+                CurrentTime: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exotel's dynamic Connect answer: destination, ring time */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -15440,6 +17881,381 @@ export interface operations {
             };
         };
     };
+    board: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    config: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallingConfig"];
+                };
+            };
+            /** @description calling is off for the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallRefusal"];
+                };
+            };
+        };
+    };
+    ready: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadyBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadyView"];
+                };
+            };
+            /** @description calling is off */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    users: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallingUser"][];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCallingUser"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallingUser"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_mobile */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    provision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallingUser"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallRefusal"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallRefusal"];
+                };
+            };
+        };
+    };
+    start_call: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartCallBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartedCall"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallRefusal"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallRefusal"];
+                };
+            };
+        };
+    };
+    pending_wrap_up: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallView"][];
+                };
+            };
+        };
+    };
+    get_call: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    caller: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallerView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ended: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingUrl"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_companies: {
         parameters: {
             query?: never;
@@ -15575,6 +18391,1495 @@ export interface operations {
                 };
                 content?: never;
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_covers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesCoversResponse"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_cover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSalesCoverBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesCoverView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description same_rep | dates_invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    end_cover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_templates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailTemplateOut"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    save_templates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailTemplatesBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailTemplateOut"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    upload_brochure: {
+        parameters: {
+            query?: {
+                file_name?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/pdf": number[];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailTemplateOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    email_view: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    send_brochure: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                person_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailBrochureBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentEmail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    send_email: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                person_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailSendBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentEmail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleStatus"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    disconnect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    callback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Back to settings with the outcome */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    connect: {
+        parameters: {
+            query?: {
+                /** @description A sales page to come back to */
+                return_to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To Google, or back to the page */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_imports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportList"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartBody"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartedImport"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description already_started */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_mapping */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    apollo_lists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApolloLists"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description apollo_not_set_up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The file's name (its ending says whether it is a `.csv` or an `.xlsx`). */
+                file_name: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApolloPreviewBody"];
+                "application/octet-stream": unknown;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportPreview"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description apollo_not_set_up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description unsupported_file | file_too_large | too_many_rows | unreadable_file | empty_file | apollo_busy | apollo_key_cannot_read */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_import: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    import_people: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import id */
+                id: string;
+                /** @description `created` (default) or `merged`. */
+                kind: string | null;
+                cursor: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportPeoplePage"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    recount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The preview's token */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecountBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportRecount"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    review_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import id */
+                id: string;
+                cursor: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewPage"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    review_decide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import id */
+                id: string;
+                /** @description The row's number */
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewDone"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description already_decided */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_allowed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    undo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoResult"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_finished | already_undone */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `mine` | `unassigned` | `all` (needs see-all). Default: mine plus unassigned. */
+                filter: string | null;
+                /** @description `whatsapp` | `email` | `call`. */
+                channel: string | null;
+                cursor: string | null;
+                /** @description 1 to 100 (default 30). */
+                limit: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    count: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                filter: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxCount"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    undo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxUndoBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxUndo"];
+                };
+            };
+            /** @description undo_expired */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    claim: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxClaim"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description already_claimed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    done: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxDoneBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxDone"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description claim_first */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    lists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListsView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    lists_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListsView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_rename: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description List id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description name_taken */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_meetings: {
+        parameters: {
+            query: {
+                person_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingList"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    book_meeting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeetingBookBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    cancel_meeting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    move_meeting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeetingMoveBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeetingOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    numbers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description First day (the reps' local dates); default 29 days before `to`. */
+                from: string | null;
+                /** @description Last day, inclusive; default today. */
+                to: string | null;
+                /** @description `rep`, `list`, `segment`, `country` or `week` (default). */
+                by: string | null;
+                /** @description Only this rep. */
+                rep_id: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NumbersResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    numbers_csv: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description First day (the reps' local dates); default 29 days before `to`. */
+                from: string | null;
+                /** @description Last day, inclusive; default today. */
+                to: string | null;
+                /** @description `rep`, `list`, `segment`, `country` or `week` (default). */
+                by: string | null;
+                /** @description Only this rep. */
+                rep_id: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One line per row */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                };
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    onboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnboardRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesOnboarded"];
+                };
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description already_onboarded (with project_id) or client_exists (with client_company_id) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    onboard_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesOnboardCheck"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_parked: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description From `next_cursor` of the page before. */
+                cursor: string | null;
+                /** @description 1–200, default 50. */
+                limit: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParkedPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    bring_back: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ParkedBringBackBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParkedCount"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description too_many */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    close_parked: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ParkedCloseBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParkedCount"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_a_closed_status | too_many */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -15736,6 +20041,36 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    person_calls: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                /** @description The `next_cursor` of the previous page. */
+                cursor: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonCalls"];
+                };
+            };
+            /** @description not_found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16007,6 +20342,368 @@ export interface operations {
             };
         };
     };
+    list_reps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesRepsResponse"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesTeamResponse"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_rep_day: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepDayBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepDayBody"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description target_out_of_range | working_days_invalid | time_zone_invalid | away_dates_invalid | country_invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    hand_over: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookHandOverBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookHandOverResponse"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no_one_to_take_it | same_rep */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SalesRoleBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesRoleBody"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description unknown_role */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallingSettingsView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CallingSettingsView"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallingSettingsView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_country, invalid_retention or invalid_ring */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_day_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DaySettingsBody"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_day_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DaySettingsBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DaySettingsBody"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description max_tries_out_of_range | gap_out_of_range | hours_invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadSettings"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeadSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadSettings"];
+                };
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     put_statuses_route: {
         parameters: {
             query?: never;
@@ -16061,6 +20758,255 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    today: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Another rep's day (needs `sales.see_all`); the caller's own by default. */
+                rep_id: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodayResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ask_top_up: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopUpQueued"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description rate_limited: asked less than ten minutes ago */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    media: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the picture or document */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    templates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaTemplates"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    templates_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WaTemplatesIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaTemplates"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    thread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person_id: string;
+                /** @description A message id of this thread: the page of messages before it. */
+                before: string | null;
+                /** @description 1 to 200 (default 50). */
+                limit: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaThread"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description claim_first */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    send: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The same key sends once */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                person_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WaSendBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaSendResult"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description template_required | opted_out | do_not_contact | no_main_number | claim_first */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description provider_refused */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -90,7 +90,7 @@
 	}
 	.title {
 		margin: 0 0 var(--space-2);
-		font: var(--t-h2, var(--t-strong));
+		font: var(--t-head);
 	}
 	.meta {
 		margin: 0 0 var(--space-4);

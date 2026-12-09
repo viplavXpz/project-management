@@ -21,7 +21,7 @@
 		color: var(--surface-1);
 		font: var(--t-strong);
 		cursor: pointer;
-		box-shadow: var(--shadow-2, 0 2px 8px rgb(0 0 0 / 0.2));
+		box-shadow: var(--shadow-float);
 	}
 	.pill:focus-visible {
 		outline: 2px solid var(--focus);
