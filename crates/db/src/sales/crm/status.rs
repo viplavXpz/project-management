@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::crm::reason_needed;
 use domain::sales::ids::SalesPersonId;
-use domain::sales::status::{Lane, SetStatus, StatusDef, StatusError, StatusWrite};
+use domain::sales::status::{Lane, SetStatus, StatusDef, StatusError, StatusWrite, plain_change};
 use serde_json::json;
 use sqlx::PgConnection;
 
@@ -92,6 +92,7 @@ pub async fn change_status(
         .await?
         .ok_or(StatusFail::NotFound)?;
     hold_cover(conn, person).await?;
+    plain_change(&from, &req.code)?;
     let def = people::status_def(conn, &req.code)
         .await?
         .ok_or(StatusError::UnknownStatus)?;

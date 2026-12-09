@@ -817,7 +817,8 @@ async fn leaving_ms_for_ni_needs_a_reason(pool: PgPool) {
         ),
         (Some("NI"), Some("closed"), Some("Budget"))
     );
-    // Onboarding from a meeting needs none; neither does leaving a plain status.
+    // Company onboarded is not a plain status change (onboarding sets it, review finding P4);
+    // leaving a plain status for a closed one needs no reason.
     let q = person_of(
         &h,
         &w,
@@ -836,7 +837,7 @@ async fn leaving_ms_for_ni_needs_a_reason(pool: PgPool) {
         Some(json!({ "code": "CO" })),
     )
     .await;
-    assert_eq!(st, StatusCode::OK);
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
     let r = person_of(&h, &w, w.rep_a, "Nord", "Priya Nair", "CB", "+919876501236").await;
     let (st, _) = send(
         &h,

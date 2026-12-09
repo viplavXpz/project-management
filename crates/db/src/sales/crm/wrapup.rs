@@ -5,7 +5,7 @@ use chrono::{DateTime, Duration, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::crm::wrapup::{WrapUpError, plan, summary_text};
 use domain::sales::ids::{SalesCallId, SalesPersonId};
-use domain::sales::status::{Lane, StatusError, apply_status};
+use domain::sales::status::{Lane, StatusError, apply_status, plain_change};
 use domain::sales::timeline::{EntryKind, NewEntry};
 use domain::sales::wrapup::{CallSource, WrapUp};
 use serde_json::json;
@@ -110,6 +110,7 @@ pub async fn wrap_up(
     // Validate the status before anything is written.
     let mut status_write = None;
     if let Some(req) = &plan.status {
+        plain_change(&current, &req.code)?;
         let def = people::status_def(conn, &req.code)
             .await?
             .ok_or(StatusError::UnknownStatus)?;

@@ -386,7 +386,7 @@ async fn bring_back(
     responses(
         (status = 200, body = ParkedCount),
         (status = 404, description = "not_found"),
-        (status = 422, description = "not_a_closed_status | too_many")
+        (status = 422, description = "not_a_closed_status | onboard_instead | too_many")
     )
 )]
 async fn close_parked(
@@ -412,6 +412,12 @@ async fn close_parked(
             ..SetStatus::default()
         };
         for id in &ids {
+            // Company onboarded only by onboarding: the whole close is refused, nothing saved.
+            let from = db::sales::crm::status::current_status(c, SalesPersonId(*id))
+                .await?
+                .ok_or(ApiError::NotFound)?;
+            domain::sales::status::plain_change(&from, &body.status)
+                .map_err(|e| ApiError::Unprocessable(e.code()))?;
             people::set_status(c, p.user_id, SalesPersonId(*id), &req, now)
                 .await
                 .map_err(|e| match e {

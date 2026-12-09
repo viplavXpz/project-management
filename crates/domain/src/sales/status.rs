@@ -67,6 +67,9 @@ pub enum StatusError {
     FollowUpDateRequired,
     #[error("meeting_time_required")]
     MeetingTimeRequired,
+    /// Company onboarded is reached by onboarding the company, not by a status change.
+    #[error("onboard_instead")]
+    OnboardInstead,
 }
 
 impl StatusError {
@@ -76,7 +79,24 @@ impl StatusError {
             StatusError::UnknownStatus => "unknown_status",
             StatusError::FollowUpDateRequired => "follow_up_date_required",
             StatusError::MeetingTimeRequired => "meeting_time_required",
+            StatusError::OnboardInstead => "onboard_instead",
         }
+    }
+}
+
+/// The status onboarding sets (design §11).
+pub const ONBOARDED: &str = "CO";
+
+/// May a plain status change (the person page, the wrap-up card, closing parked leads) go from
+/// `from` to `to`? Not to Company onboarded: only onboarding makes the client, the draft project
+/// and the notice, and a plain change would skip all three (review finding P4). Saving CO again
+/// for someone already at CO is fine: after onboarding from the wrap-up card, the card saves
+/// the call at CO.
+pub fn plain_change(from: &str, to: &str) -> Result<(), StatusError> {
+    if to == ONBOARDED && from != ONBOARDED {
+        Err(StatusError::OnboardInstead)
+    } else {
+        Ok(())
     }
 }
 
@@ -281,5 +301,20 @@ mod tests {
         for c in ["CB", "MS", "DC", "CO", "NI", "FP", "MB"] {
             assert!(!may_auto_no_response(c), "{c}");
         }
+    }
+
+    #[test]
+    fn company_onboarded_only_by_onboarding() {
+        for from in ["DC", "MS", "UNKNOWN", "NI"] {
+            assert_eq!(
+                plain_change(from, "CO"),
+                Err(StatusError::OnboardInstead),
+                "{from}"
+            );
+        }
+        assert_eq!(plain_change("CO", "CO"), Ok(()));
+        assert_eq!(plain_change("CO", "NI"), Ok(()));
+        assert_eq!(plain_change("DC", "MS"), Ok(()));
+        assert_eq!(StatusError::OnboardInstead.code(), "onboard_instead");
     }
 }
