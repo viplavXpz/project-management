@@ -69,9 +69,11 @@ impl TodayData {
     }
 }
 
-/// The sectioned list. `$1` studio, `$2` rep, `$3` the rep's today, `$4` the end of the rep's
-/// day, `$5` the cap per section.
-pub const TODAY_SQL: &str = "
+/// Everyone on a rep's Today, by section (the first part of [`TODAY_SQL`]): `$1` studio, `$2`
+/// rep, `$3` the rep's today, `$4` the end of the rep's day.
+macro_rules! today_cte {
+    () => {
+        "
 with base as (
     select p.id, p.name, p.company_id, p.owner_id, p.status, p.lane, p.follow_up_on,
            p.follow_up_time, p.next_try_at, p.tries, p.time_zone, p.country::text as country,
@@ -99,7 +101,15 @@ sectioned as (
            end as section
     from base b
     left join app.sales_lists l on l.id = b.list_id
-),
+)"
+    };
+}
+
+/// The sectioned list. `$1` studio, `$2` rep, `$3` the rep's today, `$4` the end of the rep's
+/// day, `$5` the cap per section.
+pub const TODAY_SQL: &str = concat!(
+    today_cte!(),
+    ",
 ranked as (
     select s.*,
            count(*) over (partition by s.section) as total,
@@ -124,7 +134,22 @@ left join app.sales_companies c on c.id = r.company_id
 left join app.users u on u.id = r.owner_id and r.covered
 where r.rn <= $5
 order by case r.section when 'due' then 1 when 'timed' then 2 when 'retry' then 3 else 4 end, r.rn
-";
+"
+);
+
+/// How many people on a rep's Today the rep has not called yet today: `$1`..`$4` as for
+/// [`TODAY_SQL`], `$5` the start of the rep's day.
+pub const LISTED_NOT_CALLED_SQL: &str = concat!(
+    today_cte!(),
+    "
+select count(*) from sectioned s
+where s.section is not null
+  and not exists (
+      select 1 from app.sales_calls k
+      where k.studio_id = $1 and k.rep_id = $2 and k.person_id = s.id
+        and k.started_at >= $5 and k.started_at < $4)
+"
+);
 
 /// Work out `rep`'s Today at `now`, at most `cap` rows per section.
 pub async fn build(
@@ -172,6 +197,25 @@ pub async fn build(
         rule,
         hours,
     })
+}
+
+/// How many people on `rep`'s Today (as `data` was built) the rep has not called yet today.
+pub async fn listed_not_called(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    data: &TodayData,
+) -> Result<i64, sqlx::Error> {
+    let zone = zone_or_default(Some(&data.rep_day.time_zone), None);
+    let (_, day_end) = day_bounds(data.today, zone);
+    sqlx::query_scalar(LISTED_NOT_CALLED_SQL)
+        .bind(studio.as_uuid())
+        .bind(rep.as_uuid())
+        .bind(data.today)
+        .bind(day_end)
+        .bind(data.day_start)
+        .fetch_one(conn)
+        .await
 }
 
 /// Different people `rep` called between `from` and `to`.

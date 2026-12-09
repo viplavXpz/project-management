@@ -3,7 +3,7 @@
 //!
 //! Safe to run twice, and twice at once: each rep's `sales_topups` row for their day is locked
 //! first (reps in id order, so two runs never wait on each other in a circle), their need is
-//! worked out from Today after the lock, the pool is read `for update skip locked`, and a
+//! worked out from Today and the day's calls after the lock, the pool is read `for update skip locked`, and a
 //! company is given only while it still has no rep.
 
 use chrono::{DateTime, NaiveTime, Utc};
@@ -88,12 +88,17 @@ pub async fn top_up(
         if morning && morning_at.is_some() {
             continue;
         }
-        let listed = today::build(conn, studio, rep, now, 1).await?.listed();
+        // People called today count toward the target as well as those still waiting on
+        // Today, so a rep who works through the list is not given it again (design §7.1,
+        // review finding C2).
+        let data = today::build(conn, studio, rep, now, 1).await?;
+        let waiting = today::listed_not_called(conn, studio, rep, &data).await?;
+        let counted = waiting + data.called_today;
         let takes = settings::rep_get::<TakesKey>(conn, rep).await?;
         days.push((rep, day));
         needs.push(RepNeed {
             rep: rep.as_uuid(),
-            need: need(rep_day.target, listed),
+            need: need(rep_day.target, counted),
             takes,
         });
     }

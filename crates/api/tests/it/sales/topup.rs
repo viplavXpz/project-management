@@ -370,3 +370,43 @@ async fn a_preview_cannot_ask_for_fresh_leads(pool_: PgPool) {
         json!({ "error": "preview_read_only" })
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn people_called_today_count_toward_the_target(pool_: PgPool) {
+    let h = harness(pool_).await;
+    let w = world(&h).await;
+    set_day(&h, &w, w.rep_a, json!({ "target": 3 })).await;
+    set_day(&h, &w, w.rep_b, json!({ "target": 0 })).await;
+    pool(&h, &w, 10, "Lead", w.list_cold).await;
+    h.clock.set(ist(TUE, 6, 5));
+    run_jobs(&h).await;
+    assert_eq!(owned(&h, w.rep_a).await, 3);
+    // Rep A calls all three by late morning; none answers, so they leave Today for their retry.
+    h.clock.set(ist(TUE, 11, 0));
+    let mine: Vec<uuid::Uuid> =
+        sqlx::query_scalar("select id from app.sales_people where owner_id = $1")
+            .bind(w.rep_a.as_uuid())
+            .fetch_all(&h.db.admin)
+            .await
+            .unwrap();
+    for p in &mine {
+        let (status, body) = send(
+            &h,
+            Method::POST,
+            &format!("/api/sales/people/{p}/wrap-up"),
+            w.rep_a,
+            Some(json!({ "source": "phone", "connected": false })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(super::today::totals(&today), [0, 0, 0, 0]);
+    assert_eq!(today["called_today"], 3);
+    // Opening Today with an empty list asks for more: three people were called today, so the
+    // target is met and nobody more is given.
+    let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    run_jobs(&h).await;
+    assert_eq!(owned(&h, w.rep_a).await, 3);
+}
