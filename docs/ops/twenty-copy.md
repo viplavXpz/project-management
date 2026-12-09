@@ -116,7 +116,22 @@ MISSED missed, FAILED and CANCELED failed, anything unfinished empty; `provider 
 `provider_call_id` = `exotelCallSid`; times, `durationSec`, `talkSec`, `wrappedUpAt`, `transcript`
 as they are; the AI summary, key facts and suggested status go into `ai_suggestion`. Each call with a
 person also gets a `call` timeline entry. An outgoing call whose rep has no account here is skipped
-and counted (a call must have its rep). Recordings are not copied here (task G5).
+and counted (a call must have its rep). Recordings are copied by the recordings step (below).
+
+### `sales_wa_messages` (whatsapp step)
+One row per non-deleted Twenty WhatsApp message whose person was copied (`twenty_id` = message id):
+`direction` IN/OUT to `in`/`out`, `body`, `template` from `templateName`, `wa_message_id`, `status` lower
+case (unknown means `sent`), `error`, `at` from `sentAt` (else `createdAt`). A re-run adds none twice.
+
+### Recordings (recordings step)
+For each copied call whose Twenty record has a stored recording file (the call's `recording` files
+field): the file is looked up by its file id (name equal to the id or starting with `<id>.`) anywhere
+under `--files <Twenty's stored files folder>`, copied to `<--files-out>/sales/<studio>/recording/<attachment id>`
+(the bucket layout) and an attachment row of kind `recording` is added on the call (`ref_id` = call,
+`twenty_id` = `recording:<call>`, dated by the run's clock so the retention purge treats it as new).
+Upload the `--files-out` folder to the bucket's matching prefix (for example `aws s3 sync <folder>/sales s3://<bucket>/sales`).
+Without `--files` and `--files-out`, recordings are counted as "not copied: no file access". The tool
+does not write to the bucket itself: `twenty-copy` has no `storage` dependency (its `Cargo.toml` is frozen).
 
 ### Flags
 `whatsapp_opt_out` ← `optOutWhatsApp`; `email_opt_out` ← `campaignUnsubscribedAt` or a suppression
@@ -161,12 +176,15 @@ cargo run --release -p twenty-copy -- ... --report rehearsal.json --templates-ou
 cargo run --release -p twenty-copy -- verify ...
 cargo run --release -p twenty-copy -- ...            # second run: every "created" must be 0
 
+# Messages and recordings come with the same copy; add the file folders for recordings:
+#   --files <Twenty stored files> --files-out <folder>   then upload <folder>/sales to the bucket.
+
 # 3. Switch-over day, after Twenty is made read-only and a last backup is restored:
 cargo run --release -p twenty-copy -- ... --twenty-wins --report final.json --templates-out templates.json
 cargo run --release -p twenty-copy -- verify ...      # exit code 1 on any mismatch: stop and look
 ```
 
-`--only <step>` runs one step (`reps lists companies people notes calls flags templates`). Steps need
+`--only <step>` runs one step (`reps lists companies people notes calls flags templates whatsapp recordings`). Steps need
 the ones before them to have run once. Before the first real run: make sure every rep has a portal
 account with a sales role, or their people land unassigned (the report lists the emails).
 

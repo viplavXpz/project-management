@@ -19,6 +19,10 @@ pub struct Options {
     pub only: Option<String>,
     pub report: Option<PathBuf>,
     pub templates_out: Option<PathBuf>,
+    /// Folder holding Twenty's stored files (recordings). Without it recordings are counted, not copied.
+    pub files: Option<PathBuf>,
+    /// Folder the recordings are copied into, laid out like the bucket (`sales/<studio>/recording/<id>`).
+    pub files_out: Option<PathBuf>,
     /// The clock of the run (tests pass a fixed one).
     pub now: DateTime<Utc>,
 }
@@ -35,6 +39,8 @@ impl Options {
             only: None,
             report: None,
             templates_out: None,
+            files: None,
+            files_out: None,
             now: Utc::now(),
         }
     }
@@ -49,6 +55,7 @@ pub enum Command {
 pub const USAGE: &str = "\
 twenty-copy [verify] --twenty-url <url> --portal-url <url> --studio <uuid> --schema <workspace schema>
             [--dry-run] [--twenty-wins] [--only <step>] [--report <file.json>] [--templates-out <file.json>]
+            [--files <twenty files folder> --files-out <folder to upload to the bucket>]
 
 The urls may also come from the environment (TWENTY_COPY_TWENTY_URL, TWENTY_COPY_PORTAL_URL).
 The portal url must log in as the schema owner (xp_migrator).";
@@ -64,6 +71,8 @@ pub fn parse<I: Iterator<Item = String>>(args: I) -> Result<Command, String> {
     let mut only = None;
     let mut report = None;
     let mut templates_out = None;
+    let mut files = None;
+    let mut files_out = None;
     let mut it = args.peekable();
     if it.peek().map(String::as_str) == Some("verify") {
         verify = true;
@@ -85,6 +94,8 @@ pub fn parse<I: Iterator<Item = String>>(args: I) -> Result<Command, String> {
             "--only" => only = Some(value("--only")?),
             "--report" => report = Some(PathBuf::from(value("--report")?)),
             "--templates-out" => templates_out = Some(PathBuf::from(value("--templates-out")?)),
+            "--files" => files = Some(PathBuf::from(value("--files")?)),
+            "--files-out" => files_out = Some(PathBuf::from(value("--files-out")?)),
             "--dry-run" => dry_run = true,
             "--twenty-wins" => twenty_wins = true,
             other => return Err(format!("unknown argument {other}")),
@@ -109,6 +120,11 @@ pub fn parse<I: Iterator<Item = String>>(args: I) -> Result<Command, String> {
     o.only = only;
     o.report = report;
     o.templates_out = templates_out;
+    if files.is_some() != files_out.is_some() {
+        return Err("--files and --files-out go together".into());
+    }
+    o.files = files;
+    o.files_out = files_out;
     Ok(if verify {
         Command::Verify(o)
     } else {

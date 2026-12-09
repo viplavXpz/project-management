@@ -140,6 +140,22 @@ pub struct Call {
     pub ai_suggested_status: Option<String>,
     pub person: Option<Uuid>,
     pub has_recording: bool,
+    /// The copied recording file in Twenty's file storage: (file id, extension).
+    pub recording_file: Option<(String, String)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct WaMessage {
+    pub id: Uuid,
+    pub deleted: bool,
+    pub at: DateTime<Utc>,
+    pub direction: String,
+    pub body: String,
+    pub status: String,
+    pub wa_id: Option<String>,
+    pub template: Option<String>,
+    pub error: Option<String>,
+    pub person: Option<Uuid>,
 }
 
 #[derive(Debug, Clone)]
@@ -173,7 +189,7 @@ pub struct Snapshot {
     pub templates: Vec<Template>,
     /// Counts the other steps need for their reports and for `verify`.
     pub deleted_links: u64,
-    pub whatsapp_messages: u64,
+    pub whatsapp: Vec<WaMessage>,
 }
 
 /// A column to read: its name and the Postgres type to read it as (`text` for enums and jsonb).
@@ -264,6 +280,18 @@ fn phones_from_json(json: Option<String>) -> Vec<RawPhone> {
             })
         })
         .collect()
+}
+
+/// First file of a call's FILES field: `[{"fileId": "...", "label": "x.mp3", ...}]`.
+fn recording_file(json: Option<String>) -> Option<(String, String)> {
+    let v: serde_json::Value = serde_json::from_str(&json?).ok()?;
+    let first = v.as_array()?.first()?;
+    let get = |k: &str| first.get(k).and_then(|x| x.as_str()).map(str::to_owned);
+    let id = get("fileId").or_else(|| get("id"))?;
+    let ext = get("extension")
+        .or_else(|| get("label").and_then(|l| l.rsplit_once('.').map(|x| x.1.to_owned())))
+        .unwrap_or_else(|| "mp3".to_owned());
+    Some((id, ext.trim_start_matches('.').to_lowercase()))
 }
 
 pub async fn load(pool: &PgPool, schema: &str) -> Result<Snapshot> {
@@ -556,6 +584,7 @@ pub async fn load(pool: &PgPool, schema: &str) -> Result<Snapshot> {
             ("aiSuggestedStatus", "text"),
             ("personId", "uuid"),
             ("recordingSourceUrl", "text"),
+            ("recording", "text"),
         ]);
         let mut calls = Vec::new();
         for r in sqlx::query(&q).fetch_all(pool).await? {
@@ -586,7 +615,9 @@ pub async fn load(pool: &PgPool, schema: &str) -> Result<Snapshot> {
                 ai_key_facts: text(&r, "aiKeyFacts"),
                 ai_suggested_status: text(&r, "aiSuggestedStatus"),
                 person: r.get("personId"),
-                has_recording: text(&r, "recordingSourceUrl").is_some(),
+                has_recording: text(&r, "recordingSourceUrl").is_some()
+                    || recording_file(text(&r, "recording")).is_some(),
+                recording_file: recording_file(text(&r, "recording")),
             });
         }
         snap.calls = Some(calls);
@@ -632,15 +663,40 @@ pub async fn load(pool: &PgPool, schema: &str) -> Result<Snapshot> {
         }
     }
 
-    // WhatsApp messages are copied in Wave 2; only counted here.
+    // WhatsApp messages.
     if let Some(t) = Table::open(pool, schema, "_whatsAppMessage").await? {
-        let n: i64 = sqlx::query_scalar(&format!(
-            "select count(*) from \"{}\".\"{}\" where \"deletedAt\" is null",
-            t.schema, t.name
-        ))
-        .fetch_one(pool)
-        .await?;
-        snap.whatsapp_messages = n as u64;
+        let q = t.select(&[
+            ("id", "uuid"),
+            ("deletedAt", "timestamptz"),
+            ("createdAt", "timestamptz"),
+            ("direction", "text"),
+            ("body", "text"),
+            ("status", "text"),
+            ("waMessageId", "text"),
+            ("templateName", "text"),
+            ("error", "text"),
+            ("sentAt", "timestamptz"),
+            ("personId", "uuid"),
+        ]);
+        for r in sqlx::query(&q).fetch_all(pool).await? {
+            let created: DateTime<Utc> = r
+                .get::<Option<DateTime<Utc>>, _>("createdAt")
+                .unwrap_or_default();
+            snap.whatsapp.push(WaMessage {
+                id: r.get("id"),
+                deleted: r.get::<Option<DateTime<Utc>>, _>("deletedAt").is_some(),
+                at: r
+                    .get::<Option<DateTime<Utc>>, _>("sentAt")
+                    .unwrap_or(created),
+                direction: text(&r, "direction").unwrap_or_default().to_uppercase(),
+                body: raw_text(&r, "body"),
+                status: text(&r, "status").unwrap_or_default().to_uppercase(),
+                wa_id: text(&r, "waMessageId"),
+                template: text(&r, "templateName"),
+                error: text(&r, "error"),
+                person: r.get("personId"),
+            });
+        }
     }
     Ok(snap)
 }
