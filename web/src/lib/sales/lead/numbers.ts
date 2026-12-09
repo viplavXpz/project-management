@@ -36,6 +36,24 @@ export function talk(minutes: number): string {
 	return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
 }
 
+/** The number columns, in order: each one's heading and how a row (or the total) shows it. */
+export const COLUMNS: { label: string; value: (r: NumbersRow) => string }[] = [
+	{ label: 'Dials', value: (r) => String(r.dials) },
+	{ label: 'People called', value: (r) => String(r.people_called) },
+	{ label: 'Pick-ups', value: (r) => String(r.pickups) },
+	{ label: 'Pick-up rate', value: rate },
+	{ label: 'Talk time', value: (r) => talk(r.talk_minutes) },
+	{ label: 'Meetings', value: (r) => String(r.meetings) },
+	{ label: 'Discovery calls', value: (r) => String(r.discovery_done) },
+	{ label: 'Onboarded', value: (r) => String(r.onboarded) },
+	{ label: 'Not going ahead', value: (r) => String(r.not_going_ahead) }
+];
+
+/** A row's numbers with their labels: a phone shows the label beside each (the total too). */
+export function cells(r: NumbersRow): { label: string; value: string }[] {
+	return COLUMNS.map((c) => ({ label: c.label, value: c.value(r) }));
+}
+
 /** Per 100 people, for a list: "5.0 pick-ups, 1.5 meetings". */
 export function per100(r: NumbersRow): string {
 	const p = r.per_100_people;

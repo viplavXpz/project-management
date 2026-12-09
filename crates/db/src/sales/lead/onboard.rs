@@ -4,9 +4,7 @@
 use chrono::{DateTime, Utc};
 use domain::ids::{ProjectId, StudioId, UserId};
 use domain::sales::ids::SalesPersonId;
-use domain::sales::lead::onboard::{
-    Checked, Contact, contacts_note, notice_text, timeline_summary,
-};
+use domain::sales::lead::onboard::{Checked, Contact, notice_text, timeline_summary};
 use domain::sales::live::SalesTopic;
 use domain::sales::status::SetStatus;
 use domain::sales::timeline::{EntryKind, NewEntry};
@@ -224,8 +222,11 @@ pub async fn onboard(
         }
     };
 
-    // The draft project with a portal-generated code, and everything that goes with it.
-    let note = contacts_note(
+    // The draft project with a portal-generated code, and everything that goes with it. The
+    // project gets no studio note (that is the client's line, QA I5): the contacts go in the
+    // studio's notice.
+    let (title, body) = notice_text(
+        &company_name,
         &contacts
             .iter()
             .map(|c| Contact {
@@ -235,7 +236,6 @@ pub async fn onboard(
             })
             .collect::<Vec<_>>(),
     );
-    let (title, _) = notice_text(&company_name);
     let project = ProjectId::new();
     let stem = crate::projects::code_stem(&client_name, domain::planning::today_ist(now));
     let mut code = None;
@@ -248,8 +248,8 @@ pub async fn onboard(
                 .bind(project.as_uuid())
                 .bind(&candidate)
                 .bind(&req.project_name)
-                .bind(&note)
                 .bind(&title)
+                .bind(&body)
                 .bind(now)
                 .fetch_one(&mut *conn)
                 .await?;

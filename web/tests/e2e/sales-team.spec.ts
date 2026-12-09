@@ -18,7 +18,9 @@ interface Seed {
 let seed: Seed;
 let f: SalesFixture;
 
-test.beforeEach(async ({ request }) => {
+test.beforeEach(async ({ context, request }) => {
+	// Never reach a live provider (Google, Exotel, Meta).
+	await context.route(/^https?:\/\/([a-z0-9-]+\.)*(google|googleapis|gstatic|exotel|facebook|whatsapp)\.(com|in|net)\//, (r) => r.abort());
 	const res = await request.post(`${API}/api/test/seed`);
 	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
 	seed = await res.json();
@@ -69,7 +71,7 @@ test('clicking a rep opens their day, read-only @integration', async ({ page }) 
 	await page.goto('/sales/team');
 	await hydrated(page);
 	await page.getByRole('link', { name: 'Ravi Rep' }).click();
-	await expect(page).toHaveURL(new RegExp(`/sales/today\?rep=${f.rep_a.id}$`));
+	await expect(page).toHaveURL(new RegExp(`/sales/today\\?rep=${f.rep_a.id}$`));
 	await expect(page.getByText("You are viewing Ravi's day")).toBeVisible();
 });
 
@@ -101,6 +103,58 @@ test('a rep cannot open Team', async ({ page }) => {
 	await page.goto('/sales/today');
 	await hydrated(page);
 	await expect(page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Team' })).toHaveCount(0);
+});
+
+/** Whether the tab named `label` shows whole inside the tab row (not under its faded edge). */
+async function inRow(page: Page, label: string) {
+	const nav = page.getByRole('navigation', { name: 'Sales' });
+	const row = (await nav.boundingBox())!;
+	const tab = (await nav.getByRole('link', { name: label, exact: true }).boundingBox())!;
+	return tab.x >= row.x && tab.x + tab.width <= row.x + row.width;
+}
+
+test('at phone width the tabs that do not fit are hinted, and the open one shows', async ({ page }) => {
+	// QA I4: at 390 px Team, Numbers, Imports, Parked and Settings were off-screen with no hint.
+	await page.setViewportSize({ width: 390, height: 844 });
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/today');
+	await hydrated(page);
+	const nav = page.getByRole('navigation', { name: 'Sales' });
+	await expect(nav.getByRole('link')).toHaveText(['Today', 'Inbox', 'People', 'Companies', 'Team', 'Numbers', 'Imports', 'Parked', 'Settings'].map((l) => new RegExp(`^${l}`)));
+	// More to the right: that edge fades.
+	await expect(nav).toHaveAttribute('data-more', 'end');
+	expect(await nav.evaluate((n) => getComputedStyle(n).maskImage)).toContain('gradient');
+	expect(await inRow(page, 'Settings')).toBe(false);
+	// Opening a page at the far end brings its tab into view; now the start fades.
+	await page.goto('/sales/settings');
+	await hydrated(page);
+	await expect.poll(() => inRow(page, 'Settings')).toBe(true);
+	await expect(nav).toHaveAttribute('data-more', 'start');
+	// And back by the tabs themselves.
+	await nav.getByRole('link', { name: 'Team', exact: true }).click();
+	await expect(page.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
+	await expect.poll(() => inRow(page, 'Team')).toBe(true);
+	// At desktop width every tab fits: no fade.
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await expect(nav).not.toHaveAttribute('data-more', /./);
+});
+
+test('at phone width the total carries its labels', async ({ page }) => {
+	// QA I6: the Total card showed bare numbers (4, 1, 0, 0%…).
+	const person = f.people.find((p) => p.owner_id === f.rep_a.id)!;
+	await signInAs(page, f.rep_a.email);
+	const set = await page.request.post(`/api/sales/people/${person.id}/status`, { data: { code: 'DC' } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/sales/numbers');
+	await hydrated(page);
+	const total = page.getByTestId('numbers-total');
+	await expect(total).toBeVisible();
+	const cells = total.locator('td.n');
+	await expect(cells).toHaveCount(9);
+	const labels = await cells.evaluateAll((tds) => tds.map((td) => getComputedStyle(td, '::before').content));
+	expect(labels).toEqual(['Dials', 'People called', 'Pick-ups', 'Pick-up rate', 'Talk time', 'Meetings', 'Discovery calls', 'Onboarded', 'Not going ahead'].map((l) => `"${l}"`));
+	await expect(cells.nth(6)).toHaveText('1'); // Discovery calls
 });
 
 test('onboarding a company makes the project and an Admin sees the notice @integration', async ({ page, browser }) => {
@@ -138,9 +192,12 @@ test('choosing Company onboarded on the person page opens onboarding, not a plai
 	await expect(dialog).toBeVisible();
 	await dialog.getByLabel('Project name').fill('Launch film');
 	await dialog.getByRole('button', { name: 'Mark onboarded' }).click();
+	// The dialog's own name ("Mark … onboarded") holds the same words: wait for it to go first.
+	await expect(dialog).toBeHidden();
 	await expect(page.getByText(`${company.name} onboarded`)).toBeVisible();
-	const after = (await (await page.request.get(`/api/sales/people/${person.id}`)).json()) as { status: string };
-	expect(after.status).toBe('CO');
+	await expect
+		.poll(async () => ((await (await page.request.get(`/api/sales/people/${person.id}`)).json()) as { status: string }).status)
+		.toBe('CO');
 });
 
 for (const path of ['/sales/team', '/sales/numbers']) {

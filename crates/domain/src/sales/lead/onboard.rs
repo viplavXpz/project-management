@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 /// The longest project name (the portal's own limit).
 pub const PROJECT_NAME_MAX: usize = 120;
-/// The portal's studio note holds at most this many characters.
+/// The contacts line holds at most this many characters (a short line, as a studio note is).
 pub const NOTE_MAX: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
@@ -78,7 +78,8 @@ pub struct Contact {
     pub phone: Option<String>,
 }
 
-/// The studio note "Client contacts from sales: …", at most [`NOTE_MAX`] characters. Names and
+/// The line "Client contacts from sales: …" for the studio's notice (never the project's studio
+/// note, which is the client's to read: QA I5), at most [`NOTE_MAX`] characters. Names and
 /// emails come first; phones follow while they fit; a contact that does not fit is dropped
 /// whole and the note ends "and N more".
 pub fn contacts_note(contacts: &[Contact]) -> String {
@@ -138,11 +139,12 @@ pub fn timeline_summary(project_name: &str) -> String {
     format!("Onboarded. Project: {project_name}")
 }
 
-/// The notice for the studio: title and body.
-pub fn notice_text(company: &str) -> (String, String) {
+/// The notice for the studio's Admins and Leads: title, and the contacts as its body. Only the
+/// studio reads it; the contacts are for the invitation they send later (design §11).
+pub fn notice_text(company: &str, contacts: &[Contact]) -> (String, String) {
     (
         format!("Sales onboarded {company}. Set up the project."),
-        String::new(),
+        contacts_note(contacts),
     )
 }
 
@@ -202,5 +204,17 @@ mod tests {
         assert!(note.chars().count() <= NOTE_MAX, "{note}");
         assert!(note.contains(" more"), "{note}");
         assert!(note.contains("Person0"));
+    }
+
+    #[test]
+    fn the_notice_carries_the_contacts() {
+        let anu = Contact {
+            name: "Anu".into(),
+            email: None,
+            phone: Some("+919800000001".into()),
+        };
+        let (title, body) = notice_text("Brightleaf", &[anu]);
+        assert_eq!(title, "Sales onboarded Brightleaf. Set up the project.");
+        assert_eq!(body, "Client contacts from sales: Anu, +919800000001");
     }
 }
