@@ -14,7 +14,9 @@ test.use({ baseURL: WEB });
 
 let f: SalesFixture;
 
-test.beforeEach(async ({ request }) => {
+test.beforeEach(async ({ context, request }) => {
+	// Never reach a live provider (Google, Exotel, Meta).
+	await context.route(/^https?:\/\/([a-z0-9-]+\.)*(google|googleapis|gstatic|exotel|facebook|whatsapp)\.(com|in|net)\//, (r) => r.abort());
 	const res = await request.post(`${API}/api/test/seed`);
 	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
 	f = await salesFixture(request);
@@ -191,6 +193,28 @@ test('the company page lists the colleagues and adds one', async ({ page }) => {
 	await page.getByTestId('new-phone').fill('98765 43210');
 	await page.getByTestId('new-save').click();
 	await expect(page.getByRole('heading', { name: 'Another KDM', level: 1 })).toBeVisible();
+});
+
+test('at phone width each status sits beside its own person', async ({ page }) => {
+	// QA I7: the status chip was a full-width bar under the name, nearer the next person.
+	await page.setViewportSize({ width: 390, height: 844 });
+	const p = mine();
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/companies/${p.company_id}`);
+	await hydrated(page);
+	const rows = page.getByTestId('company-people').getByRole('listitem');
+	await expect(rows).toHaveCount(4);
+	for (let i = 0; i < 4; i++) {
+		const row = rows.nth(i);
+		const name = (await row.getByRole('link').boundingBox())!;
+		const chip = (await row.locator('.ui-pill').boundingBox())!;
+		// On the name's line, to its right, and only as wide as its word.
+		expect(chip.y, `row ${i}`).toBeLessThan(name.y + name.height);
+		expect(chip.y + chip.height, `row ${i}`).toBeGreaterThan(name.y);
+		expect(chip.x, `row ${i}`).toBeGreaterThanOrEqual(name.x + name.width);
+		expect(chip.width, `row ${i}`).toBeLessThan(200);
+	}
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
 test('adding someone who is another rep\'s says only that the company is with the sales team', async ({ page }) => {
