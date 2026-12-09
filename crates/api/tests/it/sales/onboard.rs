@@ -117,20 +117,9 @@ async fn onboarding_creates_one_client_and_one_draft_project_and_links_them(pool
         count(&h, "select count(*) from app.project_members").await,
         0
     );
-    let note: String =
-        sqlx::query_scalar("select body from app.studio_notes where project_id = $1")
-            .bind(project.parse::<Uuid>().unwrap())
-            .fetch_one(&h.db.admin)
-            .await
-            .unwrap();
-    assert!(
-        note.starts_with(
-            "Client contacts from sales: Anu Rao, anu@brightleaf.example, +919800000001"
-        ),
-        "{note}"
-    );
-    assert!(note.contains("Bela Nair"), "{note}");
-    assert!(!note.contains("Chitra"), "{note}");
+    // The studio note is the project's line for the client (QA I5): onboarding leaves it empty.
+    // The contacts go to the studio's notice instead (`admins_and_leads_are_notified`).
+    assert_eq!(count(&h, "select count(*) from app.studio_notes").await, 0);
     assert_eq!(
         count(&h, "select count(*) from app.audit_events where action in ('sales.onboarded', 'project.created', 'company.created')")
             .await,
@@ -202,6 +191,16 @@ async fn admins_and_leads_are_notified(pool: PgPool) {
             "Sales onboarded Brightleaf. Set up the project."
         );
         assert_eq!(first["read"], false);
+        // The contacts, for the invitation later: only the studio sees this notice (QA I5).
+        let body = first["body"].as_str().unwrap_or_default();
+        assert!(
+            body.starts_with(
+                "Client contacts from sales: Anu Rao, anu@brightleaf.example, +919800000001"
+            ),
+            "{notices}"
+        );
+        assert!(body.contains("Bela Nair"), "{body}");
+        assert!(!body.contains("Chitra"), "{body}");
     }
     let target: String = sqlx::query_scalar(
         "select target from app.notifications where user_id = $1 and event = 'sales_onboarded'",
