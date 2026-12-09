@@ -5,6 +5,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { pickOption } from './controls';
 import { salesFixture, signInAs } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -92,7 +93,7 @@ test('Parked: the lead brings a lead back to another rep @integration', async ({
 	await expect(page.getByTestId('parked-row')).toHaveCount(1);
 	await expect(page.getByTestId('parked-row')).toContainText(p.name);
 	await page.getByTestId('parked-all').check();
-	await page.getByTestId('parked-to').selectOption({ label: 'Rina Rep' });
+	await pickOption(page.getByTestId('parked-to'), 'Rina Rep');
 	await page.getByTestId('parked-bring-back').click();
 	await expect(page.getByText(/back on Rina Rep's list tomorrow/)).toBeVisible();
 	await expect(page.getByTestId('parked-empty')).toBeVisible();
@@ -125,7 +126,13 @@ test('day settings: the lead changes a rep target and the Admin gives a sales ro
 	const team = page.getByTestId('sales-team');
 	await expect(team).toBeVisible();
 	const artist = team.getByTestId('team-row').filter({ hasText: 'Arjun' });
-	await artist.getByTestId('team-role').selectOption('sales_rep');
+	// Arrow keys only move through the list: nothing is given until a choice is confirmed.
+	await artist.getByTestId('team-role').focus();
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Escape');
+	await expect(page.getByText('is now Sales')).toHaveCount(0);
+	await pickOption(artist.getByTestId('team-role'), 'Sales rep');
+	await page.getByRole('button', { name: 'Make Sales rep' }).click();
 	await expect(page.getByText('is now Sales rep')).toBeVisible();
 });
 

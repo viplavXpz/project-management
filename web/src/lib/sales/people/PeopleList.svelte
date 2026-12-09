@@ -9,16 +9,26 @@
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import Status from '$lib/ui/Status.svelte';
+	import { invalidate } from '$app/navigation';
+	import { ownerText } from './assign';
 	import { EMPTY_FILTERS, activeCount, toApiQuery, toQuery, type PeopleFilters } from './filters';
+	import MoveDialog from './MoveDialog.svelte';
 	import type { PersonItem, PersonPage, StatusDef } from './types';
 
-	let { page, filters, statuses, canSeeAll }: {
+	let { page, filters, statuses, canSeeAll, canMove = false }: {
 		page: PersonPage;
 		filters: PeopleFilters;
 		statuses: StatusDef[];
 		canSeeAll: boolean;
+		/** The sales lead: select rows and move them to a rep or the pool (design §9.2). */
+		canMove?: boolean;
 	} = $props();
+
+	let picked = $state<string[]>([]);
+	let moving = $state(false);
+	const toggle = (id: string, on: boolean) => (picked = on ? [...picked, id] : picked.filter((x) => x !== id));
 
 	let extra = $state<PersonItem[]>([]);
 	let cursor = $state<string | null>(null);
@@ -30,6 +40,8 @@
 
 	// A new first page (a filter changed, a live refresh) starts the list again.
 	$effect(() => {
+		void page;
+		picked = [];
 		extra = [];
 		cursor = page.next_cursor;
 		more = page.next_cursor !== null;
@@ -72,9 +84,25 @@
 		}
 	}
 
+	const LANES = [
+		{ value: '', label: 'Any lane' },
+		{ value: 'working', label: 'Working' },
+		{ value: 'meeting', label: 'Meeting' },
+		{ value: 'closed', label: 'Closed' }
+	];
+	const FOLLOW_UPS = [
+		{ value: '', label: 'Any follow-up' },
+		{ value: 'late', label: 'Late' },
+		{ value: 'today', label: 'Today' },
+		{ value: 'future', label: 'Later' },
+		{ value: 'none', label: 'None set' }
+	];
+
 	const tone = (p: PersonItem) => (p.lane === 'working' ? 'orange' : p.lane === 'meeting' ? 'green' : undefined);
 	const late = (p: PersonItem) => !!p.follow_up_on && p.follow_up_on < today && p.lane === 'working';
-	const detail = (p: PersonItem) => [p.job_title, p.company_name].filter(Boolean).join(' · ');
+	// The lead sees who has each person.
+	const detail = (p: PersonItem) => [p.job_title, p.company_name, canSeeAll ? ownerText(p) : ''].filter(Boolean).join(' · ');
+	const allPicked = $derived(items.length > 0 && items.every((p) => picked.includes(p.id)));
 </script>
 
 <div class="bar" role="search">
@@ -90,37 +118,27 @@
 			data-testid="people-search"
 		/>
 	</label>
-	<label>
-		<span class="sr-only">Status</span>
-		<select class="input" value={filters.status} onchange={(e) => apply({ status: e.currentTarget.value })} data-testid="filter-status">
-			<option value="">Any status</option>
-			{#each statuses.filter((s) => !s.hidden || s.code === filters.status) as s (s.code)}<option value={s.code}>{s.code} · {s.label}</option>{/each}
-		</select>
-	</label>
-	<label>
-		<span class="sr-only">Lane</span>
-		<select class="input" value={filters.lane} onchange={(e) => apply({ lane: e.currentTarget.value })} data-testid="filter-lane">
-			<option value="">Any lane</option>
-			<option value="working">Working</option>
-			<option value="meeting">Meeting</option>
-			<option value="closed">Closed</option>
-		</select>
-	</label>
-	<label>
-		<span class="sr-only">Follow-up</span>
-		<select
-			class="input"
+	<div class="filter">
+		<Select
+			label="Status"
+			value={filters.status}
+			options={[{ value: '', label: 'Any status' }, ...statuses.filter((s) => !s.hidden || s.code === filters.status).map((s) => ({ value: s.code, label: `${s.code} · ${s.label}` }))]}
+			onValueChange={(v) => apply({ status: v })}
+			testid="filter-status"
+		/>
+	</div>
+	<div class="filter">
+		<Select label="Lane" value={filters.lane} options={LANES} onValueChange={(v) => apply({ lane: v })} testid="filter-lane" />
+	</div>
+	<div class="filter">
+		<Select
+			label="Follow-up"
 			value={filters.follow_up}
-			onchange={(e) => apply({ follow_up: e.currentTarget.value as PeopleFilters['follow_up'] })}
-			data-testid="filter-follow-up"
-		>
-			<option value="">Any follow-up</option>
-			<option value="late">Late</option>
-			<option value="today">Today</option>
-			<option value="future">Later</option>
-			<option value="none">None set</option>
-		</select>
-	</label>
+			options={FOLLOW_UPS}
+			onValueChange={(v) => apply({ follow_up: v as PeopleFilters['follow_up'] })}
+			testid="filter-follow-up"
+		/>
+	</div>
 	<label>
 		<span class="sr-only">Country</span>
 		<input
@@ -140,6 +158,26 @@
 	{/if}
 </div>
 
+{#if canMove && items.length > 0}
+	<div class="movebar" role="group" aria-label="With the selected people">
+		<label class="check">
+			<input type="checkbox" checked={allPicked} onchange={(e) => (picked = e.currentTarget.checked ? items.map((p) => p.id) : [])} data-testid="people-pick-all" />
+			Select all shown
+		</label>
+		<span class="count">{picked.length === 0 ? 'None selected' : `${picked.length} selected`}</span>
+		<button type="button" class="btn quiet" aria-disabled={picked.length === 0 ? 'true' : undefined} onclick={() => picked.length && (moving = true)} data-testid="people-move">Move to…</button>
+	</div>
+	<MoveDialog
+		bind:open={moving}
+		title={picked.length === 1 ? 'Move 1 person' : `Move ${picked.length} people`}
+		personIds={picked}
+		onmoved={async () => {
+			picked = [];
+			await invalidate('app:sales_today');
+		}}
+	/>
+{/if}
+
 <List label="People" count={items.length} hideLabel testid="people-list">
 	{#snippet empty()}
 		{#if activeCount(filters) > 0}
@@ -149,6 +187,16 @@
 		{/if}
 	{/snippet}
 	{#each items as p (p.id)}
+		{#snippet pickCell()}
+			<input
+				type="checkbox"
+				class="pick"
+				aria-label="Select {p.name}"
+				checked={picked.includes(p.id)}
+				onchange={(e) => toggle(p.id, e.currentTarget.checked)}
+				data-testid="person-pick"
+			/>
+		{/snippet}
 		<ListRow
 			name={p.name}
 			href="/sales/people/{p.id}"
@@ -161,6 +209,7 @@
 				...(p.company_id ? [{ label: 'Open company', href: `/sales/companies/${p.company_id}` }] : [])
 			]}
 			testid="person-row"
+			lead={canMove ? pickCell : undefined}
 		>
 			{#snippet status()}
 				{#if late(p)}
@@ -198,10 +247,27 @@
 	.country {
 		width: 6rem;
 	}
+	.filter {
+		min-width: 10rem;
+	}
 	.check {
 		display: inline-flex;
 		align-items: center;
 		gap: var(--space-2);
+	}
+	.movebar {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2) var(--space-4);
+		align-items: center;
+		margin-bottom: var(--space-3);
+	}
+	.count {
+		color: var(--text-2);
+	}
+	.pick {
+		width: 1.25rem;
+		height: 1.25rem;
 	}
 	.more {
 		display: flex;

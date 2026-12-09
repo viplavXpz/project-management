@@ -8,15 +8,21 @@
 	import type { PersonRef, PhoneRef } from '../types';
 	import { phoneMenuItems } from './phone-menu';
 
-	let { person, phone }: { person: PersonRef; phone: PhoneRef } = $props();
+	let { person, phone, more = [] }: {
+		person: PersonRef;
+		phone: PhoneRef;
+		/** Entries after a line: editing the number, on the person page. */
+		more?: MenuEntry[];
+	} = $props();
 
-	const entries = $derived<MenuEntry[]>(
-		phoneMenuItems(person, phone).map((i) => ({
+	const entries = $derived<MenuEntry[]>([
+		...phoneMenuItems(person, phone).map((i) => ({
 			label: i.reason && i.disabled ? `${i.label} (${i.reason})` : i.label,
 			disabled: i.disabled,
 			onselect: i.run
-		}))
-	);
+		})),
+		...(more.length ? [{ type: 'separator' as const }, ...more] : [])
+	]);
 </script>
 
 <span class="number" class:bad={!phone.valid}>

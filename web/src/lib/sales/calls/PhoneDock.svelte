@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * The phone dock (design §8.1), mounted once in the sales layout. For a rep with calling set
+	 * The phone dock (design §8.1), mounted once in the signed-in layout for people in sales. For a rep with calling set
 	 * up it shows Offline · Ready · On call, or "This tab is not your phone"; for anyone else it
 	 * renders nothing and loads no calling code.
 	 *

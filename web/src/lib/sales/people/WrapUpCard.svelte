@@ -3,17 +3,18 @@
 	 * The wrap-up card after a call (design §8.2). Not connected: one click ("Save and next"),
 	 * with "Call again", "WhatsApp instead" and "Call back on…". Connected: the status buttons, a
 	 * remark and the follow-up. While the provider has not said, both forms with a toggle.
-	 * Escape shrinks it to the pill; it is never closed until the call is saved. Owner: lane A.
+	 * Escape in the card shrinks it to the pill, keeping what was chosen and typed; it is never closed
+	 * until the call is saved. Owner: lane A.
 	 */
 	import { goto } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
-	import { istToday } from '$lib/format';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
 	import { callItem } from '../calls/menu';
 	import BookMeeting from '../google/BookMeeting.svelte';
 	import SendBrochure from '../google/SendBrochure.svelte';
+	import { repZone } from '../rep-zone';
 	import { whatsappItem } from '../whatsapp/menu';
 	import { wrapUp, type PendingWrapUp } from '../wrapup.svelte';
 	import { PEOPLE_MESSAGES } from './messages';
@@ -27,13 +28,16 @@
 		destination,
 		formFor,
 		noAnswerHeading,
-		saveDisabled
+		saveDisabled,
+		shrinksOn
 	} from './wrapup-form';
 
-	let { pending, person, onshrink }: {
+	let { pending, person, expanded = true, onshrink }: {
 		pending: PendingWrapUp;
 		/** The person, once loaded. */
 		person: PersonDetail | null;
+		/** False while shrunk to the pill: the card stays, hidden, so nothing chosen is lost. */
+		expanded?: boolean;
 		onshrink: () => void;
 	} = $props();
 
@@ -47,8 +51,10 @@
 	let callBackDay = $state('');
 	let error = $state('');
 	let saving = $state(false);
-	const today = istToday();
+	// The rep's own today and zone, not India's (review P10).
+	const today = $derived(repZone.today());
 	let heading: HTMLElement | undefined = $state();
+	let card: HTMLElement | undefined = $state();
 
 	$effect(() => {
 		// A different pending call starts a fresh card.
@@ -64,8 +70,9 @@
 		void form;
 		status = null;
 	});
+	// Opening (or opening again from the pill) puts focus on the heading.
 	$effect(() => {
-		heading?.focus();
+		if (expanded) heading?.focus();
 	});
 
 	// The "Call back on…" choice of the no-answer form.
@@ -99,7 +106,7 @@
 		const r = await mutator.run<WrapUpResult>(
 			() => sendJson(fetch, 'POST', `/api/sales/people/${pending.personId}/wrap-up`, body),
 			{
-				done: (d) => (form === 'no_answer' && d ? comesBackText(d) || 'Call saved' : 'Call saved'),
+				done: (d) => (form === 'no_answer' && d ? comesBackText(d, repZone.zone) || 'Call saved' : 'Call saved'),
 				messages: PEOPLE_MESSAGES,
 				onOk: (d) => {
 					wrapUp.close();
@@ -125,7 +132,9 @@
 		void save(() => wa?.run());
 	}
 	function onkey(e: KeyboardEvent) {
-		if (e.key === 'Escape') {
+		if (!expanded) return;
+		const inCard = !!card && e.target instanceof Node && card.contains(e.target);
+		if (shrinksOn(e, inCard)) {
 			e.preventDefault();
 			onshrink();
 		}
@@ -134,7 +143,7 @@
 
 <svelte:window onkeydown={onkey} />
 
-<div class="card" role="dialog" aria-modal="false" aria-labelledby="wrapup-h" data-testid="wrapup-card">
+<div class="card" role="dialog" aria-modal="false" aria-labelledby="wrapup-h" hidden={!expanded} bind:this={card} data-testid="wrapup-card">
 	<h2 id="wrapup-h" tabindex="-1" bind:this={heading}>
 		{#if form === 'no_answer'}
 			{noAnswerHeading(person?.name ?? 'this person', person ? person.tries + 1 : null)}
@@ -157,7 +166,7 @@
 				{#each followUpChips(today) as c (c.label)}
 					<button type="button" class="btn quiet" aria-pressed={callBackDay === c.date} onclick={() => (callBackDay = c.date)}>{c.label}</button>
 				{/each}
-				<DatePicker bind:value={callBackDay} label="Call back on" min={today} placeholder="Pick date" />
+				<DatePicker bind:value={callBackDay} label="Call back on" min={today} {today} placeholder="Pick date" />
 			</div>
 		{/if}
 		<div class="actions">
@@ -167,7 +176,15 @@
 			<button type="button" class="btn quiet" aria-pressed={callBackOpen} onclick={() => (callBackOpen = !callBackOpen)} data-testid="call-back-on">Call back on…</button>
 		</div>
 	{:else}
-		<StatusPicker personId={pending.personId} current={person?.status ?? 'UNKNOWN'} draft={(b) => (status = b)} />
+		<!-- Onboarding the company from here leaves the person at Company onboarded: the call is
+			saved with that status. -->
+		<StatusPicker
+			personId={pending.personId}
+			current={person?.status ?? 'UNKNOWN'}
+			companyId={person?.company_id ?? null}
+			draft={(b) => (status = b)}
+			onboarded={() => (status = { code: 'CO' })}
+		/>
 		<label class="remark"
 			>Remark
 			<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
@@ -197,6 +214,9 @@
 		border-radius: var(--radius-card);
 		background: var(--surface-1);
 		box-shadow: var(--shadow-float);
+	}
+	.card[hidden] {
+		display: none;
 	}
 	h2 {
 		margin: 0;

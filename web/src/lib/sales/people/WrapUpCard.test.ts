@@ -10,6 +10,7 @@ import {
 	noAnswerHeading,
 	onEscape,
 	pillText,
+	shrinksOn,
 	saveDisabled
 } from './wrapup-form';
 
@@ -54,6 +55,15 @@ describe('the card', () => {
 		const shrunk = onEscape(OPEN_CARD);
 		expect(shrunk.expanded).toBe(false);
 		expect(onEscape(shrunk).expanded).toBe(false);
+	});
+	it('escape_inside_a_picker_or_dialog_does_not_shrink_the_card', () => {
+		// The date picker, a menu or the Book meeting dialog closes itself and marks the key used.
+		expect(shrinksOn({ key: 'Escape', defaultPrevented: true }, true)).toBe(false);
+		// Focus is elsewhere on the page (a dialog drawn outside the card, the page itself).
+		expect(shrinksOn({ key: 'Escape', defaultPrevented: false }, false)).toBe(false);
+		// Escape in the card itself shrinks it; other keys do nothing.
+		expect(shrinksOn({ key: 'Escape', defaultPrevented: false }, true)).toBe(true);
+		expect(shrinksOn({ key: 'Enter', defaultPrevented: false }, true)).toBe(false);
 	});
 	it('says how many calls wait', () => {
 		expect(pillText()).toBe('1 call to wrap up');

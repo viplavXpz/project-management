@@ -9,6 +9,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
+import { pickOption } from './controls';
 import { API, WEB } from './stack';
 import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 
@@ -44,8 +45,8 @@ test('the lead uploads the sheet, checks the columns, starts, and watches it fin
 	// The old sheet's 23 columns are recognised by themselves.
 	const selects = page.getByTestId('mapping-select');
 	await expect(selects).toHaveCount(23);
-	await expect(page.getByLabel('What column KDM Name holds')).toHaveValue('name');
-	await expect(page.getByLabel('What column Contact No holds')).toHaveValue('phone');
+	await expect(page.getByLabel('What column KDM Name holds')).toHaveText('Name');
+	await expect(page.getByLabel('What column Contact No holds')).toHaveText('Phone');
 	await expect(page.getByTestId('preview-counts')).toContainText(
 		'26 new, 1 already here, 2 without a number, 1 to review'
 	);
@@ -70,14 +71,14 @@ test('mapping: a clash or a missing name stops Start, and says why', async ({ pa
 	await expect(start).not.toHaveAttribute('aria-disabled', 'true');
 
 	// Two columns holding the phone: an error under both, Start waits.
-	await page.getByLabel('What column Call Date holds').selectOption('phone');
+	await pickOption(page.getByLabel('What column Call Date holds'), 'Phone');
 	await expect(page.getByText('Another column is also set as phone.')).toHaveCount(2);
 	await expect(start).toHaveAttribute('aria-disabled', 'true');
-	await page.getByLabel('What column Call Date holds').selectOption('');
+	await pickOption(page.getByLabel('What column Call Date holds'), 'Leave out');
 	await expect(start).not.toHaveAttribute('aria-disabled', 'true');
 
 	// No name column: Start waits and the screen says which column is missing.
-	await page.getByLabel('What column KDM Name holds').selectOption('');
+	await pickOption(page.getByLabel('What column KDM Name holds'), 'Leave out');
 	await expect(page.getByText('Choose the column that holds the name.')).toBeVisible();
 	await expect(start).toHaveAttribute('aria-disabled', 'true');
 });

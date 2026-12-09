@@ -134,6 +134,28 @@ test('Call from the menu, hang up, and the wrap-up opens with No answer @integra
 	await expect(page.getByText(/No answer · .*Anita/)).toBeVisible({ timeout: 15_000 });
 });
 
+test('leaving the sales area mid-call keeps the call card @integration', async ({ page, request }) => {
+	const f = await salesFixture(request);
+	const anita = anitaOf(f);
+	await callingOn(request, f.rep_a.id);
+	await fakeSoftphone(page);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${anita.id}`);
+	await hydrated(page);
+	await expect(page.getByTestId('phone-dock')).toContainText('Ready');
+	await page.getByRole('button', { name: anita.phone }).click();
+	await page.getByRole('menuitem', { name: /^Call/ }).click();
+	const card = page.getByTestId('call-card');
+	await expect(card).toBeVisible();
+	// Account settings, outside /sales: the call and the dock stay.
+	await page.getByTestId('account').click();
+	await page.getByRole('menuitem', { name: 'Settings' }).click();
+	await expect(page).toHaveURL(/\/settings\//);
+	await expect(card).toBeVisible();
+	await expect(card).toContainText(anita.name);
+	await expect(page.getByTestId('phone-dock')).toBeVisible();
+});
+
 test('an incoming ring shows the caller name', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	const anita = anitaOf(f);

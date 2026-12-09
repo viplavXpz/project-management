@@ -35,7 +35,7 @@ export function callItem(person: PersonRef, phone: PhoneRef): MenuItem {
 			run: () => {
 				if (blocked) return;
 				window.location.href = `tel:${phone.e164}`;
-				wrapUp.open({ personId: person.id, source: 'phone' });
+				wrapUp.open({ personId: person.id, source: 'phone', name: person.name });
 			}
 		};
 	}

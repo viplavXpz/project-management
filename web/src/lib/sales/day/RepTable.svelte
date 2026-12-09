@@ -5,6 +5,7 @@
 	 * are away) and "Hand over…" (a leaver's whole book to one rep or split across several).
 	 */
 	import { postJson, sendJson } from '$lib/api/client';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Field from '$lib/ui/Field.svelte';
@@ -174,8 +175,10 @@
 				{/each}
 			</ul>
 			<div class="add">
-				<label>From <input class="input" type="date" bind:value={awayFrom} /></label>
-				<label>To <input class="input" type="date" bind:value={awayTo} /></label>
+				<span class="lbl" aria-hidden="true">From</span>
+				<DatePicker bind:value={awayFrom} label="Away from" placeholder="First day" />
+				<span class="lbl" aria-hidden="true">To</span>
+				<DatePicker bind:value={awayTo} label="Away to" placeholder="Last day" min={awayFrom || undefined} />
 				<button type="button" class="btn quiet small" onclick={addAway}>Add</button>
 			</div>
 		</fieldset>
@@ -244,12 +247,12 @@
 	.add {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: flex-end;
-		gap: var(--space-3);
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
 		margin-top: var(--space-2);
 	}
-	.add label {
-		display: grid;
-		gap: var(--space-1);
+	.lbl {
+		font: var(--t-label);
+		color: var(--text-2);
 	}
 </style>

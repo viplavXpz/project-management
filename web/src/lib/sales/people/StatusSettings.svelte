@@ -7,6 +7,7 @@
 	import { onMount } from 'svelte';
 	import { sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
 	import { PEOPLE_MESSAGES } from './messages';
 	import { forgetStatuses, loadStatuses } from './statuses';
@@ -106,11 +107,18 @@
 		</ol>
 		<div class="new">
 			<input class="input" placeholder="New status name" aria-label="New status name" bind:value={newName} maxlength="40" data-testid="new-status-name" />
-			<select class="input" aria-label="Lane of the new status" bind:value={newLane}>
-				<option value="working">Working</option>
-				<option value="meeting">Meeting</option>
-				<option value="closed">Closed</option>
-			</select>
+			<div class="lane">
+				<Select
+					label="Lane of the new status"
+					value={newLane}
+					options={[
+						{ value: 'working', label: 'Working' },
+						{ value: 'meeting', label: 'Meeting' },
+						{ value: 'closed', label: 'Closed' }
+					]}
+					onValueChange={(v) => (newLane = v as Lane)}
+				/>
+			</div>
 			<button type="button" class="btn quiet" onclick={addOne} data-testid="new-status-add">Add status</button>
 		</div>
 		{#if error}<FormMessage message={error} />{/if}
@@ -173,6 +181,9 @@
 	}
 	.new input {
 		flex: 1 1 14rem;
+	}
+	.lane {
+		min-width: 9rem;
 	}
 	.actions {
 		display: flex;

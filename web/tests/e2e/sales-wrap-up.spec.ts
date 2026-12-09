@@ -81,7 +81,7 @@ test('Escape shrinks the card to the pill, and the pill blocks a call to someone
 	await hydrated(page);
 	await callFromPhone(page);
 	await page.keyboard.press('Escape');
-	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+	await expect(page.getByTestId('wrapup-card')).toBeHidden();
 	await expect(page.getByTestId('wrapup-pill')).toHaveText('1 call to wrap up');
 	// Another person's call cannot start until this one is saved.
 	await page.goto(`/sales/people/${second.id}`);
@@ -92,6 +92,53 @@ test('Escape shrinks the card to the pill, and the pill blocks a call to someone
 	// The pill opens the card again.
 	await page.getByTestId('wrapup-pill').click();
 	await expect(page.getByTestId('wrapup-card')).toBeVisible();
+});
+
+test('Escape in the date picker closes the picker only; the card keeps what was chosen', async ({ page }) => {
+	const p = mineAt(4);
+	await noDialler(page);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await callFromPhone(page);
+	await page.getByTestId('toggle-connected').click();
+	const card = page.getByTestId('wrapup-card');
+	await card.getByTestId('status-CB').click();
+	await card.getByTestId('wrapup-remark').fill('Call after the trade fair.');
+	await card.getByRole('button', { name: /^Follow-up day/ }).click();
+	await expect(page.locator('.ui-cal')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(page.locator('.ui-cal')).toHaveCount(0);
+	await expect(card).toBeVisible();
+	await expect(card.getByTestId('wrapup-remark')).toHaveValue('Call after the trade fair.');
+	await expect(card.getByTestId('status-CB')).toHaveAttribute('aria-pressed', 'true');
+	// Shrinking and opening again keeps them too.
+	await card.getByTestId('wrapup-remark').focus();
+	await page.keyboard.press('Escape');
+	await expect(card).toBeHidden();
+	await page.getByTestId('wrapup-pill').click();
+	await expect(card.getByTestId('wrapup-remark')).toHaveValue('Call after the trade fair.');
+	await expect(card.getByTestId('status-CB')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a call from my phone survives a reload until it is saved', async ({ page }) => {
+	const p = mineAt(1);
+	await noDialler(page);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await callFromPhone(page);
+	await page.reload();
+	await hydrated(page);
+	await expect(page.getByTestId('wrapup-card')).toBeVisible();
+	await page.getByTestId('toggle-no-answer').click();
+	await page.getByTestId('wrapup-save').click();
+	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+	// Saved: a reload brings nothing back.
+	await page.reload();
+	await hydrated(page);
+	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+	await expect(page.getByTestId('wrapup-pill')).toHaveCount(0);
 });
 
 test('a call back from the no answer form sets CB', async ({ page }) => {

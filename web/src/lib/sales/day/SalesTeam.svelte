@@ -5,21 +5,20 @@
 	 */
 	import { browser } from '$app/env';
 	import { api, sendJson } from '$lib/api/client';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { ROLES, roleConfirm } from './team';
 	import type { TeamMember } from './types';
-
-	const ROLES = [
-		{ value: '', label: 'None' },
-		{ value: 'sales_rep', label: 'Sales rep' },
-		{ value: 'sales_lead', label: 'Sales lead' }
-	];
 
 	let people = $state<TeamMember[]>([]);
 	let loaded = $state(false);
 	let message = $state('');
 	let attempt = $state(0);
+	// Redraws the role selects after a cancelled or refused change, so they show the role held.
+	let shown = $state(0);
 	const mutator = createMutator();
 
 	async function load() {
@@ -35,6 +34,12 @@
 	async function setRole(p: TeamMember, value: string) {
 		const before = p.role ?? '';
 		const label = ROLES.find((r) => r.value === value)?.label ?? 'None';
+		// Asked first: a role is a deliberate grant, and a Sales lead sees every sales record.
+		const ask = roleConfirm(p.name, before, value);
+		if (!ask || !(await confirmAction(ask))) {
+			shown++;
+			return;
+		}
 		const result = await mutator.run(
 			() => sendJson(fetch, 'PUT', `/api/sales/reps/${p.user_id}/role`, { role: value || null }),
 			{
@@ -48,6 +53,7 @@
 			p.role = before || null;
 			people = [...people];
 			attempt++;
+			shown++;
 		}
 	}
 </script>
@@ -67,15 +73,9 @@
 					<tr data-testid="team-row">
 						<td>{p.name}{#if p.email}<span class="email"> · {p.email}</span>{/if}</td>
 						<td>
-							<select
-								class="input"
-								aria-label="Sales role of {p.name}"
-								value={p.role ?? ''}
-								onchange={(e) => setRole(p, e.currentTarget.value)}
-								data-testid="team-role"
-							>
-								{#each ROLES as r (r.value)}<option value={r.value}>{r.label}</option>{/each}
-							</select>
+							{#key shown}
+								<Select label="Sales role of {p.name}" value={p.role ?? ''} options={ROLES} onValueChange={(v) => setRole(p, v)} testid="team-role" />
+							{/key}
 						</td>
 					</tr>
 				{/each}

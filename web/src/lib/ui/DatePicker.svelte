@@ -40,6 +40,8 @@
 		describedBy,
 		look = 'field',
 		text: shown,
+		today: ownToday,
+		testid,
 		onValueChange
 	}: {
 		/** The chosen day, `YYYY-MM-DD`, or ''. Bind it. */
@@ -64,6 +66,10 @@
 		look?: 'field' | 'inline';
 		/** The words on the button instead of the full date. */
 		text?: string;
+		/** "Today" when it is not the studio's (a sales rep's own day in their zone), `YYYY-MM-DD`. */
+		today?: string;
+		/** `data-testid` of the button. */
+		testid?: string;
 		onValueChange?: (value: string) => void;
 	} = $props();
 
@@ -87,7 +93,7 @@
 			(day ?? content)?.focus();
 		});
 	}
-	const today = $derived(istToday());
+	const today = $derived(ownToday ?? istToday());
 	const selected = $derived(toDate(value));
 	const minDate = $derived(toDate(min));
 	const maxDate = $derived(toDate(max));
@@ -102,7 +108,7 @@
 </script>
 
 <Popover.Root bind:open>
-	<Popover.Trigger {id} {disabled} class={look === 'inline' ? 'ui-inline' : 'ui-field'} aria-label="{label}, {shown || (value ? formatDay(value) : placeholder || 'no date chosen')}" aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy} title={look === 'field' ? shown || (value ? formatDay(value) : undefined) : undefined}>
+	<Popover.Trigger {id} {disabled} class={look === 'inline' ? 'ui-inline' : 'ui-field'} aria-label="{label}, {shown || (value ? formatDay(value) : placeholder || 'no date chosen')}" aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy} title={look === 'field' ? shown || (value ? formatDay(value) : undefined) : undefined} data-testid={testid} data-value={value || undefined}>
 		<span class="ui-value" class:ui-placeholder={!value}>{shown || (value ? formatDay(value) : placeholder)}</span>
 		{#if look === 'field'}<span class="ui-chevron"><Icon path={CALENDAR} /></span>{/if}
 	</Popover.Trigger>

@@ -6,6 +6,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { pickDate, pickOption } from './controls';
 import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -77,6 +78,92 @@ test('a rep sets a call back for tomorrow', async ({ page }) => {
 	// Without a date nothing is saved: the person stays at CB.
 	await page.getByTestId('status-NI').click();
 	await expect(page.getByTestId('timeline').getByText('CB → NI')).toBeVisible();
+});
+
+test.describe('a rep in London', () => {
+	test.use({ timezoneId: 'Europe/London' });
+
+	test('a meeting typed at 15:00 is 15:00 on the rep’s clock, not India’s', async ({ page }) => {
+		const p = mine();
+		// The lead puts rep A's day in London.
+		await signInAs(page, f.lead.email);
+		const reps = (await (await page.request.get('/api/sales/reps')).json()) as { reps: { user_id: string; day: Record<string, unknown>; takes: unknown; away: unknown }[] };
+		const a = reps.reps.find((r) => r.user_id === f.rep_a.id)!;
+		const put = await page.request.put(`/api/sales/reps/${f.rep_a.id}/day`, {
+			data: { day: { ...a.day, time_zone: 'Europe/London' }, takes: a.takes, away: a.away }
+		});
+		expect(put.ok(), await put.text()).toBeTruthy();
+
+		await signInAs(page, f.rep_a.email);
+		await page.goto(`/sales/people/${p.id}`);
+		await hydrated(page);
+		await page.getByTestId('status-MS').click();
+		await pickDate(page.getByRole('button', { name: /^Meeting day/ }).first(), '2027-06-10');
+		await page.getByTestId('status-detail').getByTestId('meeting-time').fill('15:00');
+		await page.getByTestId('status-save').click();
+		await expect(page.getByTestId('timeline').getByText('UNKNOWN → MS')).toBeVisible();
+		const person = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { meeting_at: string };
+		expect(Date.parse(person.meeting_at)).toBe(Date.parse('2027-06-10T14:00:00Z'));
+	});
+});
+
+test('a rep adds a number, makes it main, removes the old one and corrects the time zone', async ({ page }) => {
+	const p = mine();
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	const numbers = page.getByRole('group', { name: 'Numbers' });
+	const before = await numbers.getByTestId('phone-menu').count();
+	await page.getByTestId('add-number').click();
+	await page.getByTestId('add-number-raw').fill('+91 98765 00999');
+	await page.getByTestId('add-number-save').click();
+	await expect(page.getByText('Number added')).toBeVisible();
+	const added = numbers.getByTestId('phone-menu').filter({ hasText: '+919876500999' });
+	await expect(added).toBeVisible();
+	await expect(numbers.getByTestId('phone-menu')).toHaveCount(before + 1);
+	await added.click();
+	await page.getByRole('menuitem', { name: 'Make main' }).click();
+	await expect(page.getByText('Main number changed')).toBeVisible();
+	const person = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { main_phone: string; phones: { e164: string; is_main: boolean }[] };
+	expect(person.phones.find((x) => x.is_main)?.e164).toBe('+919876500999');
+	// The old main number is removed after a confirm.
+	const old = numbers.getByTestId('phone-menu').filter({ hasNotText: '+919876500999' }).first();
+	if ((await old.count()) > 0) {
+		await old.click();
+		await page.getByRole('menuitem', { name: 'Remove the number…' }).click();
+		await page.getByRole('button', { name: 'Remove' }).click();
+		await expect(page.getByText('Number removed')).toBeVisible();
+	}
+	// The time zone is corrected in place.
+	await pickOption(page.getByTestId('edit-time-zone'), 'Europe/London');
+	await expect(page.getByText('Time zone set to Europe/London')).toBeVisible();
+	await expect(page.getByTestId('edit-time-zone')).toContainText('Europe/London');
+});
+
+test('the sales lead moves unassigned people to a rep, who then has them', async ({ page }) => {
+	const free = f.people.filter((p) => p.owner_id === null);
+	expect(free.length, 'the fixture has unassigned people').toBeGreaterThan(0);
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/people?unassigned=true');
+	await hydrated(page);
+	const rows = page.getByTestId('person-row');
+	await expect(rows.first()).toContainText('Unassigned');
+	const names: string[] = [];
+	for (const p of free.slice(0, 2)) {
+		const row = rows.filter({ hasText: p.name });
+		await row.getByTestId('person-pick').check();
+		names.push(p.name);
+	}
+	await page.getByTestId('people-move').click();
+	const dialog = page.getByRole('dialog', { name: /^Move \d+ (person|people)$/ });
+	await pickOption(dialog.getByTestId('move-to'), 'Ravi Rep');
+	await dialog.getByTestId('move-save').click();
+	await expect(page.getByText(/moved to Ravi Rep/)).toBeVisible();
+
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/people');
+	await hydrated(page);
+	for (const name of names) await expect(page.getByTestId('person-row').filter({ hasText: name })).toBeVisible();
 });
 
 test('the phone menu opens with the keyboard and Copy number copies the number', async ({ page, context }) => {

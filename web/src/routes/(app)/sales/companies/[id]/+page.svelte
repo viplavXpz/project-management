@@ -4,6 +4,8 @@
 	import { PEOPLE_MESSAGES } from '$lib/sales/people/messages';
 	import CompanyPeople from '$lib/sales/people/CompanyPeople.svelte';
 	import OnboardButton from '$lib/sales/lead/OnboardButton.svelte';
+	import MoveDialog from '$lib/sales/people/MoveDialog.svelte';
+	import { canAssign, ownerText } from '$lib/sales/people/assign';
 	import InlineEdit from '$lib/ui/InlineEdit.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
@@ -13,16 +15,27 @@
 	const company = $derived(data.company);
 	const patcher = $derived(companyPatcher(company.id, () => company.updated_at));
 	const field = (name: string) => (value: string) => patcher.patch({ [name]: value });
-	const meta = $derived([company.segment, company.location, company.owner_name ? `Owner: ${company.owner_name}` : ''].filter(Boolean).join(' · '));
+	// The lead sees who has the company and moves it by hand (design §9.2).
+	const canMove = $derived(canAssign(data.me));
+	let moving = $state(false);
+	const owner = $derived(canMove ? `Owner: ${ownerText(company)}` : company.owner_name ? `Owner: ${company.owner_name}` : '');
+	const meta = $derived([company.segment, company.location, owner].filter(Boolean).join(' · '));
 </script>
 
 <svelte:head><title>{company.name} · Sales</title></svelte:head>
 
 <PageHeader title={company.name} {meta} parent={{ label: 'Companies', href: '/sales/companies' }}>
 	{#snippet side()}
+		{#if canMove}
+			<button type="button" class="btn quiet" onclick={() => (moving = true)} data-testid="company-move">Move to…</button>
+		{/if}
 		<OnboardButton companyId={company.id} />
 	{/snippet}
 </PageHeader>
+
+{#if canMove}
+	<MoveDialog bind:open={moving} title="Move {company.name}" companyIds={[company.id]} />
+{/if}
 
 <dl class="fields">
 	<div><dt>Name</dt><dd><InlineEdit as="text" label="Company name" value={company.name} save={field('name')} messages={PEOPLE_MESSAGES} /></dd></div>

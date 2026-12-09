@@ -3,18 +3,27 @@
 	 * The person's meetings on the person page: when (the rep's time, and the person's beside it),
 	 * the Meet link, and Move or Cancel for the rep whose calendar holds it. The tool keeps its own
 	 * time: a change made in Google Calendar itself is not read back, and the line says so.
+	 * A meeting set with the status only (MS in the status picker) shows its time, with nothing to
+	 * move or cancel. `version` reloads the line (a meeting was just booked).
 	 */
 	import { onMount } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
 	import { onLive } from '$lib/live/connection.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import { clockIn, inputsFor, instantOf } from './book-meeting';
+	import { repZone } from '../rep-zone';
+	import { clockIn, inputsFor, instantOf, shownMeetings } from './book-meeting';
 	import { WHY_NOT } from './composer';
 	import type { MeetingList } from './types';
 
-	let { personId }: { personId: string } = $props();
+	let { personId, fromStatus = null, version = 0 }: {
+		personId: string;
+		/** The meeting time and remarks set with the status (the person's `meeting_at`). */
+		fromStatus?: { at: string; remarks?: string | null } | null;
+		version?: number;
+	} = $props();
 
 	let list = $state<MeetingList | null>(null);
 	let moving = $state<string | null>(null);
@@ -32,25 +41,31 @@
 		}
 	}
 
-	onMount(() => {
+	$effect(() => {
+		void version;
+		void personId;
 		load();
-		return onLive(['sales_person'], (changes, reset) => {
-			if (reset || changes.some((c) => c.s === personId)) load();
-		});
 	});
+	onMount(() =>
+		onLive(['sales_person'], (changes, reset) => {
+			if (reset || changes.some((c) => c.s === personId)) load();
+		})
+	);
 
-	const booked = $derived((list?.meetings ?? []).filter((m) => m.state === 'booked'));
-	const day = (at: Date) => at.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+	const booked = $derived(shownMeetings(list, fromStatus));
+	// Shown and moved in the rep's own zone (design §8.8; review P10).
+	const zone = $derived(repZone.zone);
+	const day = (at: Date) => at.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: zone });
 	const messages = { ...WHY_NOT, not_your_calendar: 'Only the rep whose calendar it is on can change it.', in_the_past: 'That time has already passed.' };
 
 	function startMove(id: string, at: string) {
 		moving = id;
-		({ date, time } = inputsFor(new Date(at)));
+		({ date, time } = inputsFor(new Date(at), zone));
 	}
 
 	async function move(event: SubmitEvent, id: string) {
 		event.preventDefault();
-		const at = instantOf(date, time);
+		const at = instantOf(date, time, zone);
 		if (!at) return;
 		const r = await mutator.run(() => sendJson(fetch, 'PATCH', `/api/sales/meetings/${id}`, { at: at.toISOString() }), {
 			done: 'Meeting moved. Google sent the new time to everyone invited',
@@ -79,30 +94,32 @@
 
 {#if booked.length > 0}
 	<section class="meetings" aria-label="Meetings" data-testid="meeting-line">
-		{#each booked as m (m.id)}
+		{#each booked as m (m.id ?? m.at)}
 			{@const at = new Date(m.at)}
 			<div class="meeting">
 				<p>
-					Meeting {day(at)}, {clockIn(at)}{#if list?.person_time_zone && clockIn(at, list.person_time_zone) !== clockIn(at)}
-						({clockIn(at, list.person_time_zone)} their time){/if} · {m.minutes} min
-					{#if m.meet_url}· <a href={m.meet_url} target="_blank" rel="noopener noreferrer">Meet link</a>{/if}
+					Meeting {day(at)}, {clockIn(at, zone)}{#if list?.person_time_zone && clockIn(at, list.person_time_zone) !== clockIn(at, zone)}
+						({clockIn(at, list.person_time_zone)} their time){/if}{#if m.minutes} · {m.minutes} min{/if}{#if m.remarks} · {m.remarks}{/if}
+					{#if m.meetUrl}· <a href={m.meetUrl} target="_blank" rel="noopener noreferrer">Meet link</a>{/if}
 				</p>
-				{#if m.mine}
-					{#if moving === m.id}
-						<form class="move" onsubmit={(e) => move(e, m.id)}>
-							<label>Date <input class="input" type="date" bind:value={date} required /></label>
-							<label>Time <input class="input" type="time" step="900" bind:value={time} required /></label>
+				{#if m.id && m.mine}
+					{@const id = m.id}
+					{#if moving === id}
+						<form class="move" onsubmit={(e) => move(e, id)}>
+							<span class="lbl" aria-hidden="true">Date</span>
+							<DatePicker bind:value={date} label="New meeting day" min={repZone.today()} today={repZone.today()} testid="meeting-move-date" />
+							<label>Time <input class="input" type="time" step="900" bind:value={time} required data-testid="meeting-move-time" /></label>
 							<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined}>Move</button>
 							<button type="button" class="btn quiet" onclick={() => (moving = null)}>Keep the time</button>
 						</form>
 					{:else}
-						<button type="button" class="btn quiet" onclick={() => startMove(m.id, m.at)} data-testid="meeting-move">Move</button>
-						<button type="button" class="btn quiet" onclick={() => cancel(m.id)} data-testid="meeting-cancel">Cancel meeting</button>
+						<button type="button" class="btn quiet" onclick={() => startMove(id, m.at)} data-testid="meeting-move">Move</button>
+						<button type="button" class="btn quiet" onclick={() => cancel(id)} data-testid="meeting-cancel">Cancel meeting</button>
 					{/if}
 				{/if}
 			</div>
 		{/each}
-		<p class="note">Check your calendar if this was changed there.</p>
+		{#if booked.some((m) => m.id)}<p class="note">Check your calendar if this was changed there.</p>{/if}
 		<FormMessage {message} />
 	</section>
 {/if}
@@ -130,6 +147,10 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);
-		align-items: end;
+		align-items: center;
+	}
+	.lbl {
+		font: var(--t-label);
+		color: var(--text-2);
 	}
 </style>

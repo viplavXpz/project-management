@@ -5,6 +5,7 @@
 	 */
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Field from '$lib/ui/Field.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { api } from '$lib/api/client';
 	import { previewApollo, previewFile, result } from './api';
 	import type { ApolloListView, ImportPreview } from './types';
@@ -74,12 +75,7 @@
 	{:else}
 		<Field label="Apollo list" hint="Only people already on the list are read. Nothing is spent in Apollo.">
 			{#snippet children(a)}
-				<select class="input" bind:value={listId} {...a.input} data-testid="import-apollo-list">
-					<option value="">Choose a list…</option>
-					{#each apolloLists as l (l.id)}
-						<option value={l.id}>{l.name} ({l.count})</option>
-					{/each}
-				</select>
+				<Select bind:value={listId} placeholder="Choose a list…" options={(apolloLists ?? []).map((l) => ({ value: l.id, label: `${l.name} (${l.count})` }))} testid="import-apollo-list" {...a.kit} />
 			{/snippet}
 		</Field>
 	{/if}

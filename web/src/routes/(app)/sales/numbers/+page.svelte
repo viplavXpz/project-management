@@ -6,6 +6,7 @@
 	import NumbersFilters from '$lib/sales/lead/NumbersFilters.svelte';
 	import NumbersTable from '$lib/sales/lead/NumbersTable.svelte';
 	import { query, type By } from '$lib/sales/lead/numbers';
+	import { seesTeamNumbers } from '$lib/sales/nav';
 
 	let { data } = $props();
 
@@ -19,7 +20,7 @@
 	});
 
 	// A rep sees their own numbers by week: there is nothing to cut.
-	const canCut = $derived(!!data.me.sales_caps?.includes('sales.numbers'));
+	const canCut = $derived(seesTeamNumbers(data.me));
 
 	function apply() {
 		void goto(`?${query({ from, to, by, repId: data.repId })}`);

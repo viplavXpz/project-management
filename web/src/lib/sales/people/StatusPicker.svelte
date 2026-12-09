@@ -9,11 +9,14 @@
 	 */
 	import { onMount } from 'svelte';
 	import { sendJson } from '$lib/api/client';
-	import { istToday } from '$lib/format';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
 	import BookMeeting from '../google/BookMeeting.svelte';
+	import OnboardFor from '../lead/OnboardFor.svelte';
+	import { ONBOARD_TEXT, statusChoice } from '../lead/onboard';
+	import { repZone, zonedToday } from '../rep-zone';
 	import { PEOPLE_MESSAGES } from './messages';
 	import { loadStatuses } from './statuses';
 	import {
@@ -28,14 +31,20 @@
 	} from './status-picker';
 	import type { SetStatusBody, StatusDef, StatusesResponse } from './types';
 
-	let { personId, current, onsaved, draft, zone = 'Asia/Kolkata' }: {
+	let { personId, current, companyId = null, onsaved, onboarded, draft, zone: ownZone }: {
 		personId: string;
 		/** The person's status code now. */
 		current: string;
+		/** The person's company: "Company onboarded" onboards it instead of setting the status. */
+		companyId?: string | null;
 		onsaved?: () => void;
+		/** The company was onboarded from here (the person is now at Company onboarded). */
+		onboarded?: () => void;
 		draft?: (body: SetStatusBody | null) => void;
+		/** The zone a typed time is read in: the rep's own (`repZone`) unless given. */
 		zone?: string;
 	} = $props();
+	const zone = $derived(ownZone ?? repZone.zone);
 
 	const mutator = useMutator();
 	let loaded = $state<StatusesResponse | null>(null);
@@ -43,7 +52,8 @@
 	let chosen = $state<StatusDef | null>(null);
 	let input = $state<StatusInput>({ ...EMPTY_INPUT });
 	let error = $state('');
-	const today = istToday();
+	// The rep's own today: the shortcuts and the earliest day count from it (review P10).
+	const today = $derived(zonedToday(zone));
 
 	onMount(async () => {
 		try {
@@ -66,7 +76,17 @@
 		return chosen ? buildStatusBody(chosen, input, current, zone) : null;
 	}
 
+	// "Company onboarded" makes the client and the project: it opens onboarding (review P4).
+	let onboarding = $state<string | null>(null);
+
 	function pick(def: StatusDef) {
+		const choice = statusChoice(def.code, companyId);
+		if (choice !== 'status') {
+			chosen = null;
+			error = choice === 'no_company' ? ONBOARD_TEXT.no_company : '';
+			if (choice === 'onboard') onboarding = companyId;
+			return;
+		}
 		chosen = def;
 		input = { ...EMPTY_INPUT };
 		error = '';
@@ -106,13 +126,22 @@
 		if (r.status === 'error') error = r.message;
 	}
 
-	function pickMore(e: Event) {
-		const code = (e.currentTarget as HTMLSelectElement).value;
+	// "More…" acts only on a choice (a click, or Enter on an option), never on an arrow key.
+	let moreValue = $state('');
+	function pickMore(code: string) {
 		const def = defs.find((d) => d.code === code);
-		(e.currentTarget as HTMLSelectElement).value = '';
+		moreValue = '';
 		if (def) pick(def);
 	}
 </script>
+
+<OnboardFor
+	bind:companyId={onboarding}
+	ondone={() => {
+		onboarded?.();
+		if (!draft) onsaved?.();
+	}}
+/>
 
 <div class="picker" data-testid="status-picker">
 	{#if failed}
@@ -131,13 +160,16 @@
 				>
 			{/each}
 			{#if more.length}
-				<label class="more">
-					<span class="sr-only">More statuses</span>
-					<select class="input" onchange={pickMore} data-testid="status-more">
-						<option value="">More…</option>
-						{#each more as d (d.code)}<option value={d.code}>{d.code} · {d.label}</option>{/each}
-					</select>
-				</label>
+				<div class="more">
+					<Select
+						bind:value={moreValue}
+						label="More statuses"
+						placeholder="More…"
+						options={more.map((d) => ({ value: d.code, label: `${d.code} · ${d.label}` }))}
+						onValueChange={pickMore}
+						testid="status-more"
+					/>
+				</div>
 			{/if}
 		</div>
 
@@ -156,7 +188,7 @@
 								onclick={() => (input.followUpOn = c.date)}>{c.label}</button
 							>
 						{/each}
-						<DatePicker bind:value={input.followUpOn} label="Follow-up day" min={today} placeholder="Pick date" />
+						<DatePicker bind:value={input.followUpOn} label="Follow-up day" min={today} {today} placeholder="Pick date" />
 						<label class="time"
 							><span class="sr-only">Time (optional)</span><input class="input" type="time" bind:value={input.followUpTime} data-testid="follow-up-time" /></label
 						>
@@ -165,7 +197,7 @@
 				{#if chosen.lane === 'meeting'}
 					<div class="row">
 						<span class="label">Meeting</span>
-						<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} placeholder="Pick day" />
+						<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} {today} placeholder="Pick day" />
 						<label class="time"
 							><span class="sr-only">Meeting time</span><input class="input" type="time" bind:value={input.meetingTime} data-testid="meeting-time" /></label
 						>
@@ -178,10 +210,7 @@
 				{#if chosen.lane === 'closed' && reasonNeeded(current, chosen)}
 					<div class="row">
 						<label class="label" for="why-{personId}">Why not going ahead</label>
-						<select id="why-{personId}" class="input" bind:value={input.reason} data-testid="lost-reason">
-							<option value="">Choose a reason</option>
-							{#each reasons as r (r)}<option value={r}>{r}</option>{/each}
-						</select>
+						<Select id="why-{personId}" bind:value={input.reason} placeholder="Choose a reason" options={reasons.map((r) => ({ value: r, label: r }))} testid="lost-reason" />
 					</div>
 				{/if}
 				{#if error}<FormMessage message={error} />{/if}
@@ -213,8 +242,8 @@
 		border-color: var(--text-strong);
 		background: var(--surface-3);
 	}
-	.more select {
-		min-width: 9rem;
+	.more {
+		min-width: 11rem;
 	}
 	.detail {
 		display: grid;

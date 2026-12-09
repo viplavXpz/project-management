@@ -6,6 +6,7 @@
 	 */
 	import { postJson } from '$lib/api/client';
 	import Field from '$lib/ui/Field.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { applyTemplate, sendBlock, WHY_NOT } from './composer';
@@ -92,12 +93,7 @@
 	{#if emailTemplates.length > 0}
 		<Field label="Start from a template" optional>
 			{#snippet children(a)}
-				<select class="input" value={templateId} onchange={(e) => choose(e.currentTarget.value)} {...a.input} data-testid="email-template">
-					<option value="">No template</option>
-					{#each emailTemplates as t (t.id)}
-						<option value={t.id}>{t.name}</option>
-					{/each}
-				</select>
+				<Select value={templateId} options={[{ value: '', label: 'No template' }, ...emailTemplates.map((t) => ({ value: t.id, label: t.name }))]} onValueChange={choose} testid="email-template" {...a.kit} />
 			{/snippet}
 		</Field>
 	{/if}

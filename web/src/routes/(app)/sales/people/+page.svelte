@@ -5,11 +5,13 @@
 	import { provideMutator } from '$lib/ui/mutate.svelte';
 	import PeopleList from '$lib/sales/people/PeopleList.svelte';
 	import PersonForm from '$lib/sales/people/PersonForm.svelte';
+	import { canAssign } from '$lib/sales/people/assign';
 
 	let { data } = $props();
 	provideMutator();
 	let adding = $state(false);
 	const canSeeAll = $derived((data.me.sales_caps ?? []).includes('sales.see_all'));
+	const canMove = $derived(canAssign(data.me));
 </script>
 
 <svelte:head><title>People · Sales</title></svelte:head>
@@ -20,6 +22,6 @@
 	{/snippet}
 </PageHeader>
 
-<PeopleList page={data.page} filters={data.filters} statuses={data.statuses} {canSeeAll} />
+<PeopleList page={data.page} filters={data.filters} statuses={data.statuses} {canSeeAll} {canMove} />
 
 <PersonForm bind:open={adding} onsaved={(id) => goto(`/sales/people/${id}`)} />
