@@ -1,0 +1,180 @@
+/**
+ * Sales CRM lane E (design §8.5, §8.8): Connect Google, email from the rep's own address,
+ * templates, the brochure, replies in the Inbox, and meetings with a Meet link.
+ *
+ * Runs against an API started with `SALES_GOOGLE_FAKE=1` (a debug or test-endpoints build): every
+ * Google service is the fake. The consent page is never Google's: the browser's trip to
+ * accounts.google.com is answered here with the redirect Google would send back (code = the
+ * consenting account's address). `POST /api/dev/sales/google` sets a person's address and puts a
+ * reply in a rep's fake mailbox (then checks it at once).
+ *
+ * Tests that need another lane's screen (the person page of lane A, the Inbox of lane D, the
+ * wrap-up card of lane A) are tagged @integration.
+ */
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
+import { API, WEB } from './stack';
+
+test.use({ baseURL: WEB });
+
+let f: SalesFixture;
+
+test.beforeEach(async ({ request }) => {
+	const res = await request.post(`${API}/api/test/seed`);
+	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
+	f = await salesFixture(request);
+});
+
+async function hydrated(page: Page) {
+	await page.locator('html[data-hydrated]').waitFor();
+}
+
+/** Answer the browser's trip to Google's consent page as Google would: back with a code. */
+async function fakeConsent(page: Page, account: string) {
+	await page.route('https://accounts.google.com/**', async (route) => {
+		const url = new URL(route.request().url());
+		const state = url.searchParams.get('state') ?? '';
+		await route.fulfill({
+			status: 302,
+			headers: {
+				location: `${WEB}/api/sales/google/callback?code=${encodeURIComponent(account)}&state=${encodeURIComponent(state)}`
+			}
+		});
+	});
+}
+
+async function dev(request: APIRequestContext, body: Record<string, unknown>) {
+	const res = await request.post(`${API}/api/dev/sales/google`, { data: body });
+	expect(res.status(), await res.text()).toBe(200);
+}
+
+/** The rep's first person, with an address. */
+async function lead(request: APIRequestContext, email = 'anita@brightleaf.example') {
+	const p = f.people.find((x) => x.owner_id === f.rep_a.id)!;
+	await dev(request, { set_email: { person_id: p.id, email } });
+	return p;
+}
+
+async function connect(page: Page, email: string, from = '/sales/settings#email') {
+	await fakeConsent(page, email);
+	await page.goto(from);
+	await hydrated(page);
+	await page.getByTestId('connect-google-button').first().click();
+	await expect(page.getByText(`Connected to Google as ${email}`)).toBeVisible();
+}
+
+test('the sales lead connects Google from the settings page', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/settings#email');
+	await hydrated(page);
+	const section = page.getByTestId('email-settings');
+	await expect(section.getByRole('heading', { name: 'Email and meetings' })).toBeVisible();
+	await expect(section.getByTestId('connect-google')).toHaveAttribute('data-state', 'not_connected');
+	await fakeConsent(page, f.lead.email);
+	await section.getByTestId('connect-google-button').click();
+	await expect(page).toHaveURL(/\/sales\/settings\?google=connected#email$/);
+	await expect(page.getByTestId('google-outcome')).toHaveText('Google is connected. Email and meetings now use your own account.');
+	await expect(section.getByText(`Connected to Google as ${f.lead.email}`)).toBeVisible();
+	// The launch brochure template is there for the lead to fill in.
+	await expect(section.getByTestId('email-template-row').first()).toContainText('Xperienz brochure');
+});
+
+test('connecting a different Google account is refused', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await fakeConsent(page, 'someone.personal@gmail.com');
+	await page.goto('/sales/settings#email');
+	await hydrated(page);
+	await page.getByTestId('connect-google-button').click();
+	await expect(page.getByTestId('google-outcome')).toContainText('not the one you sign in with here');
+	await expect(page.getByTestId('connect-google')).toHaveAttribute('data-state', 'not_connected');
+});
+
+test('send an email from a template @integration', async ({ page, request }) => {
+	const p = await lead(request);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, `/sales/people/${p.id}`);
+	await page.getByRole('tab', { name: 'Email' }).click();
+	const tab = page.getByTestId('email-tab');
+	await expect(tab.getByTestId('email-empty')).toBeVisible();
+	await expect(tab.getByTestId('email-send')).toBeDisabled();
+	await expect(tab.getByTestId('email-send-why')).toHaveText('Add a subject.');
+	await tab.getByTestId('email-subject').fill('Films for Brightleaf');
+	await tab.getByTestId('email-body').fill('Hi Anita,\nHere is our reel.');
+	await tab.getByTestId('email-send').click();
+	await expect(page.getByText('Email sent to anita@brightleaf.example')).toBeVisible();
+	await expect(tab.getByTestId('email-thread')).toHaveCount(1);
+	await expect(tab.getByTestId('email-message')).toContainText('Here is our reel.');
+});
+
+test('a reply appears in the Inbox @integration', async ({ page, request }) => {
+	const p = await lead(request);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email);
+	await dev(request, {
+		deliver: { mailbox: f.rep_a.email, from: 'anita@brightleaf.example', subject: 'Re: Films', body: 'Sounds good, call me Thursday.' }
+	});
+	await page.goto('/sales/inbox');
+	await hydrated(page);
+	await expect(page.getByText(p.name)).toBeVisible();
+	await page.goto(`/sales/people/${p.id}`);
+	await page.getByRole('tab', { name: 'Email' }).click();
+	await expect(page.getByTestId('email-message').filter({ hasText: 'call me Thursday' })).toBeVisible();
+});
+
+test('send the brochure from the wrap-up card @integration', async ({ page, request }) => {
+	const p = await lead(request);
+	// The lead adds the brochure file once.
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/settings#email');
+	await hydrated(page);
+	await page
+		.getByTestId('brochure-file')
+		.first()
+		.setInputFiles({ name: 'Xperienz brochure.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 brochure') });
+	await expect(page.getByText('File: Xperienz brochure.pdf')).toBeVisible();
+	// The rep sends it after a call.
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, `/sales/people/${p.id}`);
+	await page.getByRole('button', { name: 'Call from my phone' }).first().click();
+	await page.getByRole('button', { name: 'Connected' }).click();
+	await page.getByTestId('send-brochure').click();
+	await expect(page.getByText(/Brochure sent to .*\(anita@brightleaf\.example\)/)).toBeVisible();
+});
+
+test('book a meeting and copy the text @integration', async ({ page, request, context }) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	const p = await lead(request);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, `/sales/people/${p.id}`);
+	await page.getByTestId('book-meeting').first().click();
+	const dialog = page.getByRole('dialog', { name: 'Book a meeting' });
+	await expect(dialog.getByTestId('meeting-date')).not.toHaveValue('');
+	await dialog.getByLabel('45 min').check();
+	await dialog.getByTestId('meeting-book').click();
+	const done = page.getByRole('dialog', { name: 'Meeting booked' });
+	await expect(done.getByTestId('meet-link')).toHaveAttribute('href', /^https:\/\/meet\.google\.com\//);
+	await expect(done.getByTestId('meeting-copy-text')).toHaveValue(/^Hi .*, confirming our call on .* Join here: https:\/\/meet\.google\.com\/.*Xperienz$/);
+	await done.getByTestId('meeting-copy').click();
+	await expect(page.getByText('Copied')).toBeVisible();
+	await done.getByRole('button', { name: 'Close' }).click();
+	await expect(page.getByTestId('meeting-line')).toContainText('Check your calendar if this was changed there.');
+});
+
+for (const [name, width] of [
+	['desktop', 1280],
+	['phone', 390]
+] as const) {
+	test(`the email settings have no accessibility violations at ${name} width`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 900 });
+		await signInAs(page, f.lead.email);
+		await page.goto('/sales/settings#email');
+		await hydrated(page);
+		await expect(page.getByTestId('email-settings')).toBeVisible();
+		const axe = await new AxeBuilder({ page })
+			.include('[data-testid="email-settings"]')
+			.withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
+			.analyze();
+		expect(axe.violations.map((v) => v.id)).toEqual([]);
+	});
+}

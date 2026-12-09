@@ -1,0 +1,135 @@
+<script lang="ts">
+	/**
+	 * The person's meetings on the person page: when (the rep's time, and the person's beside it),
+	 * the Meet link, and Move or Cancel for the rep whose calendar holds it. The tool keeps its own
+	 * time: a change made in Google Calendar itself is not read back, and the line says so.
+	 */
+	import { onMount } from 'svelte';
+	import { api, sendJson } from '$lib/api/client';
+	import { onLive } from '$lib/live/connection.svelte';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { clockIn, inputsFor, instantOf } from './book-meeting';
+	import { WHY_NOT } from './composer';
+	import type { MeetingList } from './types';
+
+	let { personId }: { personId: string } = $props();
+
+	let list = $state<MeetingList | null>(null);
+	let moving = $state<string | null>(null);
+	let date = $state('');
+	let time = $state('');
+	let message = $state('');
+	const mutator = createMutator();
+
+	async function load() {
+		try {
+			const res = await api(fetch, `/api/sales/meetings?person_id=${personId}`);
+			if (res.ok) list = (await res.json()) as MeetingList;
+		} catch {
+			// The line is extra; the person page still works without it.
+		}
+	}
+
+	onMount(() => {
+		load();
+		return onLive(['sales_person'], (changes, reset) => {
+			if (reset || changes.some((c) => c.s === personId)) load();
+		});
+	});
+
+	const booked = $derived((list?.meetings ?? []).filter((m) => m.state === 'booked'));
+	const day = (at: Date) => at.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+	const messages = { ...WHY_NOT, not_your_calendar: 'Only the rep whose calendar it is on can change it.', in_the_past: 'That time has already passed.' };
+
+	function startMove(id: string, at: string) {
+		moving = id;
+		({ date, time } = inputsFor(new Date(at)));
+	}
+
+	async function move(event: SubmitEvent, id: string) {
+		event.preventDefault();
+		const at = instantOf(date, time);
+		if (!at) return;
+		const r = await mutator.run(() => sendJson(fetch, 'PATCH', `/api/sales/meetings/${id}`, { at: at.toISOString() }), {
+			done: 'Meeting moved. Google sent the new time to everyone invited',
+			invalidate: false,
+			messages,
+			onOk: () => {
+				moving = null;
+				load();
+			}
+		});
+		message = messageOf(r);
+	}
+
+	async function cancel(id: string) {
+		if (!(await confirmAction({ title: 'Cancel this meeting?', body: 'Google tells everyone invited. The status stays as it is.', confirmLabel: 'Cancel meeting', cancelLabel: 'Keep it', danger: true })))
+			return;
+		const r = await mutator.run(() => sendJson(fetch, 'DELETE', `/api/sales/meetings/${id}`), {
+			done: 'Meeting cancelled',
+			invalidate: false,
+			messages,
+			onOk: load
+		});
+		message = messageOf(r);
+	}
+</script>
+
+{#if booked.length > 0}
+	<section class="meetings" aria-label="Meetings" data-testid="meeting-line">
+		{#each booked as m (m.id)}
+			{@const at = new Date(m.at)}
+			<div class="meeting">
+				<p>
+					Meeting {day(at)}, {clockIn(at)}{#if list?.person_time_zone && clockIn(at, list.person_time_zone) !== clockIn(at)}
+						({clockIn(at, list.person_time_zone)} their time){/if} · {m.minutes} min
+					{#if m.meet_url}· <a href={m.meet_url} target="_blank" rel="noopener noreferrer">Meet link</a>{/if}
+				</p>
+				{#if m.mine}
+					{#if moving === m.id}
+						<form class="move" onsubmit={(e) => move(e, m.id)}>
+							<label>Date <input class="input" type="date" bind:value={date} required /></label>
+							<label>Time <input class="input" type="time" step="900" bind:value={time} required /></label>
+							<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined}>Move</button>
+							<button type="button" class="btn quiet" onclick={() => (moving = null)}>Keep the time</button>
+						</form>
+					{:else}
+						<button type="button" class="btn quiet" onclick={() => startMove(m.id, m.at)} data-testid="meeting-move">Move</button>
+						<button type="button" class="btn quiet" onclick={() => cancel(m.id)} data-testid="meeting-cancel">Cancel meeting</button>
+					{/if}
+				{/if}
+			</div>
+		{/each}
+		<p class="note">Check your calendar if this was changed there.</p>
+		<FormMessage {message} />
+	</section>
+{/if}
+
+<style>
+	.meetings {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.meeting {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+	}
+	.meeting p,
+	.note {
+		margin: 0;
+	}
+	.note {
+		color: var(--text-2);
+		font-size: 0.875rem;
+	}
+	.move {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		align-items: end;
+	}
+</style>

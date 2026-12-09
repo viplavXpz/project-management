@@ -1,0 +1,52 @@
+/**
+ * The email composer's rules (the Email tab). Kept free of Svelte so the unit tests run them.
+ */
+
+/** A template as `GET /api/sales/email/{person_id}` gives it: already filled for the person. */
+export type TemplateChoice = {
+	id: string;
+	kind: string;
+	name: string;
+	subject: string;
+	body: string;
+	unknown_tokens: string[];
+	has_attachment: boolean;
+	link?: string | null;
+};
+
+export type Draft = { subject: string; body: string; templateId: string | null; warning: string | null };
+
+/** Why email cannot go, in the portal's words. */
+export const WHY_NOT: Record<string, string> = {
+	not_set_up: 'Email is not set up yet.',
+	not_connected: 'Connect Google to send email from your own address.',
+	needs_reconnect: 'Google stopped accepting the connection. Reconnect Google.',
+	no_email: 'This person has no email address.',
+	opted_out: 'This person asked not to be emailed.',
+	bounced: 'Email to this address bounced.'
+};
+
+/** The warning line for tokens the tool could not fill, or null. */
+export function unknownWarning(tokens: string[]): string | null {
+	if (tokens.length === 0) return null;
+	const list = tokens.map((t) => `{{${t}}}`).join(', ');
+	return tokens.length === 1
+		? `This template has a part the tool cannot fill: ${list}. Change it before sending.`
+		: `This template has parts the tool cannot fill: ${list}. Change them before sending.`;
+}
+
+/** Choosing a template fills the subject and the body. */
+export function applyTemplate(t: TemplateChoice): Draft {
+	return { subject: t.subject, body: t.body, templateId: t.id, warning: unknownWarning(t.unknown_tokens) };
+}
+
+/** Why Send is disabled, or null when it can go. */
+export function sendBlock(
+	view: { can_send: boolean; why_not?: string | null },
+	draft: { subject: string; body: string }
+): string | null {
+	if (!view.can_send) return WHY_NOT[view.why_not ?? ''] ?? 'Email cannot be sent to this person.';
+	if (draft.subject.trim() === '') return 'Add a subject.';
+	if (draft.body.trim() === '') return 'Write a message.';
+	return null;
+}
