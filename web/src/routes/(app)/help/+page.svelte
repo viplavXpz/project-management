@@ -27,11 +27,16 @@
 		</section>
 	{/if}
 
-	<section aria-labelledby="help-guides">
-		<h2 id="help-guides">Walk-throughs</h2>
-		<p class="muted">Each one shows you the real buttons on your own screen, step by step.</p>
-		<GuideList me={data.me} projects={data.projects} chosen={page.url.searchParams.get('project')} />
-	</section>
+	<!-- Walk-throughs are for the studio's people only; a client sees the articles alone. -->
+	{#if studio}
+		<section aria-labelledby="help-guides">
+			<h2 id="help-guides">Walk-throughs</h2>
+			<p class="muted">Each one shows you the real buttons on your own screen, step by step.</p>
+			<GuideList me={data.me} projects={data.projects} chosen={page.url.searchParams.get('project')} />
+		</section>
+	{:else if articles.length === 0}
+		<p class="muted">There's nothing here for you yet.</p>
+	{/if}
 </div>
 
 <style>

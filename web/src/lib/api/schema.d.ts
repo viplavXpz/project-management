@@ -3294,6 +3294,8 @@ export interface components {
             /** Format: uuid */
             target_id?: string | null;
             target_type: string;
+            /** @description Done by confirming a change card of the AI helper, not by a click in the page. */
+            via_assistant: boolean;
         };
         BackupView: {
             /** @description `dump`, `base` or `drill`. */
@@ -9138,7 +9140,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description card_used: no line is waiting for an answer */
+            /** @description card_used: no line is waiting for an answer; assistant_off: the helper is switched off (with a plain `message`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9269,7 +9271,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description card_used: already confirmed, cancelled or replaced */
+            /** @description card_used: already confirmed, cancelled or replaced; assistant_off: the helper is switched off (with a plain `message`) */
             409: {
                 headers: {
                     [name: string]: unknown;

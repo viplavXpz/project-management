@@ -3,7 +3,7 @@
  * sent, and what became of each line, in words. Kept in the store with the conversation, so
  * closing the panel or going to another page does not lose the results. No `$app/*` here.
  */
-import { errorText, failedLineText } from '$lib/admin/errors';
+import { MESSAGES, errorText, failedLineText } from '$lib/admin/errors';
 import type { components } from '$lib/api/schema';
 
 type S = components['schemas'];
@@ -30,6 +30,23 @@ export interface Words {
 const UNKNOWN = 'Unknown — check the page.';
 const COULD_NOT_REACH = 'We could not reach the server. Check your connection and try again.';
 const NEEDS_REASON = 'Write the reason the client will read first.';
+/** Confirm (or an answer) got no clear answer, and reading the card back failed too. */
+const NOT_SURE = "We couldn't confirm what happened. Check the page.";
+/** Confirm got no clear answer, and the card is still running after a minute. */
+const STILL_RUNNING = 'The changes are still being made. Check the page in a moment.';
+/** Confirm got no clear answer; the card, read back, shows what happened. */
+const READ_BACK = 'We lost the answer from the server, so this shows what the card did.';
+/** How often, and for how long, a card still running is read again. */
+const POLL_MS = 2000;
+const POLL_FOR_MS = 60_000;
+
+/** Refusals that ran nothing and leave nothing to read back. */
+const REFUSED = new Set([400, 401, 403, 404, 410, 422]);
+
+export interface CardRunOptions {
+	/** Wait this long (tests replace it). */
+	wait?: (ms: number) => Promise<void>;
+}
 
 /** What became of one line, in words. */
 export function outcomeWords(o: Outcome): Words {
@@ -67,13 +84,15 @@ export class CardRun {
 	/** A newer card replaced this one (it was open). */
 	replaced = $state(false);
 	#call: Call;
+	#wait: (ms: number) => Promise<void>;
 
-	constructor(card: CardView, call: Call) {
+	constructor(card: CardView, call: Call, opts: CardRunOptions = {}) {
 		this.card = card;
 		this.state = card.state;
 		this.outcomes = card.outcomes ?? [];
 		this.ticked = card.lines.filter((l) => l.prepared).map((l) => l.n);
 		this.#call = call;
+		this.#wait = opts.wait ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
 	}
 
 	get lines(): CardLine[] {
@@ -160,30 +179,82 @@ export class CardRun {
 		}
 	}
 
+	/**
+	 * Send Confirm or an answer. Its lines may have run even when no clear answer comes back (a
+	 * proxy's 502-504, a lost connection, a 409 for a card already used): then the card is read
+	 * back and its real state and outcomes shown; never "nothing was changed".
+	 */
 	async #send(path: string, body: unknown): Promise<void> {
 		this.busy = true;
 		this.message = '';
 		try {
-			const res = await this.#call('POST', path, body);
+			let res: Response;
+			try {
+				res = await this.#call('POST', path, body);
+			} catch {
+				await this.#readBack(null);
+				return;
+			}
 			if (res.ok) {
 				const done = (await res.json()) as { outcomes: Outcome[]; state: CardState };
 				this.outcomes = done.outcomes;
 				this.state = done.state;
-			} else if (res.status === 500) {
-				const cut = await res.clone().json().catch(() => null);
-				if (cut?.error === 'apply_interrupted') {
-					if (Array.isArray(cut.outcomes)) this.outcomes = cut.outcomes;
-					this.state = 'interrupted';
-				}
-				this.message = await errorText(res);
-			} else {
+				return;
+			}
+			if (REFUSED.has(res.status)) {
 				if (res.status === 410) this.state = 'expired';
 				this.message = await errorText(res);
+				return;
 			}
-		} catch {
-			this.message = COULD_NOT_REACH;
+			const err = (await res
+				.clone()
+				.json()
+				.catch(() => null)) as { error?: string; message?: string; outcomes?: Outcome[] } | null;
+			if (res.status === 500 && err?.error === 'apply_interrupted') {
+				// What each line did came with the answer.
+				if (Array.isArray(err.outcomes)) this.outcomes = err.outcomes;
+				this.state = 'interrupted';
+				this.message = err.message || MESSAGES.apply_interrupted;
+				return;
+			}
+			// A refusal of its own (`card_used`, `assistant_off`) keeps its sentence; anything
+			// else is unclear, and the card says what happened.
+			const refusal = res.status === 409 && err?.error ? await errorText(res) : null;
+			await this.#readBack(refusal);
 		} finally {
 			this.busy = false;
 		}
+	}
+
+	/**
+	 * Read the card back and show where it stands, `refusal` as its message when there is one. A
+	 * card still `applying` is read again every 2 seconds for up to a minute.
+	 */
+	async #readBack(refusal: string | null): Promise<void> {
+		let waited = 0;
+		for (;;) {
+			let card: CardView;
+			try {
+				const res = await this.#call('GET', `/api/assistant/cards/${this.card.id}`);
+				if (!res.ok) throw new Error(String(res.status));
+				card = (await res.json()) as CardView;
+			} catch {
+				this.message = refusal ?? NOT_SURE;
+				return;
+			}
+			this.state = card.state;
+			this.outcomes = card.outcomes ?? [];
+			if (card.state !== 'applying') break;
+			if (waited >= POLL_FOR_MS) {
+				this.message = STILL_RUNNING;
+				return;
+			}
+			await this.#wait(POLL_MS);
+			waited += POLL_MS;
+		}
+		if (refusal) this.message = refusal;
+		// Still open: the request never reached the card, so nothing ran.
+		else if (this.state === 'open' || this.state === 'asked') this.message = COULD_NOT_REACH;
+		else if (this.state === 'done' || this.state === 'interrupted') this.message = READ_BACK;
 	}
 }

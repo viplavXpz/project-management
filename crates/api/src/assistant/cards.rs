@@ -8,11 +8,18 @@
 //!   expects, and an invitation's role.
 //! - **A call that can't be a line** (an argument the tool does not take, a body the route would
 //!   refuse to read, something the person cannot see or that is not there) becomes a line with
-//!   the tool's plain label, the warning [`NOT_PREPARED`] and `prepared: false` (never sent);
-//!   the chat goes on.
+//!   the tool's plain label, the warning [`NOT_PREPARED`] (with the reason in plain words where
+//!   there is one: "the project name is longer than 120 characters") and `prepared: false`
+//!   (never sent); the chat goes on.
 //! - **Text** is the server's: plain words from the arguments and the names the person can see
 //!   (read as them, under row-level security), dates as the portal's `rowDay` writes them. The
-//!   model's words never reach a card.
+//!   model's words never reach a card, except the names it gives (a new project's, a client
+//!   person's), tidied (trimmed, each run of spaces or control characters one space) and checked
+//!   against the route's own limits; the tidied name is what the line sends. **Every term a line
+//!   sends is in its words**, the usual ones left unsaid: a new project's code, job type, feedback
+//!   rounds, who sends feedback, the first client person's role, and "a new client company" when
+//!   no company of the studio has that name (any letter case, as the route matches);
+//!   disputed comments when a line gives them out too.
 //! - **References:** a path id may be `"$N.project_id"`, the project line `N` creates. It is
 //!   stored as given and resolved when the line runs.
 //! - **Warnings** come from [`super::warnings`], against the state each line will find: the
@@ -244,6 +251,61 @@ fn trimmed(s: &str) -> Option<String> {
     (!t.is_empty()).then(|| t.to_string())
 }
 
+/// Text from the model as a line shows it and sends it: trimmed, each run of whitespace or
+/// control characters (a newline, a tab) one space.
+fn tidy(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut gap = false;
+    for ch in raw.chars() {
+        if ch.is_whitespace() || ch.is_control() {
+            gap = true;
+            continue;
+        }
+        if gap && !out.is_empty() {
+            out.push(' ');
+        }
+        gap = false;
+        out.push(ch);
+    }
+    out
+}
+
+/// A name from the model, [`tidy`], checked as the route checks it (one line, no hidden
+/// characters, at most `max` characters). `Err`: why the line can't be prepared, in plain words
+/// about `what` ("the project name").
+fn name_arg(raw: &str, what: &str, max: usize) -> Result<String, String> {
+    let name = tidy(raw);
+    if name.is_empty() {
+        return Err(format!("{what} is empty"));
+    }
+    if domain::text::has_hidden_or_control(&name) {
+        return Err(format!("{what} has hidden characters"));
+    }
+    if name.chars().count() > max {
+        return Err(format!("{what} is longer than {max} characters"));
+    }
+    Ok(name)
+}
+
+/// The route's limits on what a new project's line sends (`routes::projects`,
+/// `routes::companies`).
+const PROJECT_NAME_MAX: usize = 120;
+const COMPANY_NAME_MAX: usize = 120;
+const CODE_MAX: usize = 40;
+const JOB_TYPE_MAX: usize = 60;
+const ROUND_LIMIT_MAX: i32 = 20;
+/// The feedback rounds a project gets when none are given.
+const USUAL_ROUNDS: i32 = 3;
+
+/// "1 feedback round (usual 3)".
+fn rounds_text(n: i32) -> String {
+    match n {
+        0 => format!("no feedback rounds (usual {USUAL_ROUNDS})"),
+        1 => format!("1 feedback round (usual {USUAL_ROUNDS})"),
+        n => format!("{n} feedback rounds (usual {USUAL_ROUNDS})"),
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Making a card
 // ---------------------------------------------------------------------------------------------
@@ -292,6 +354,8 @@ struct Builder<'a> {
     p: &'a Principal,
     today: NaiveDate,
     track: Track,
+    /// Why the line being prepared can't be, when there are plain words for it.
+    reason: Option<String>,
 }
 
 /// A project the person is about to create: `client.invite` on it is theirs if their role holds
@@ -317,6 +381,12 @@ fn body_of<T: DeserializeOwned>(args: &Value, path_ids: &[&str]) -> Option<T> {
 }
 
 impl Builder<'_> {
+    /// The line can't be prepared, for this reason.
+    fn refuse(&mut self, reason: String) -> Result<Option<Prepared>, ApiError> {
+        self.reason = Some(reason);
+        Ok(None)
+    }
+
     /// The project `id` names, as the person sees it; `None` when they cannot.
     async fn project(
         &mut self,
@@ -444,9 +514,12 @@ impl Builder<'_> {
                 let Some(body) = parsed::<CreateProject>(args) else {
                     return Ok(None);
                 };
-                let Some(name) = trimmed(&body.name) else {
-                    return Ok(None);
+                // Every term the line sends is in its words: the usual ones are left unsaid.
+                let name = match name_arg(&body.name, "the project name", PROJECT_NAME_MAX) {
+                    Ok(name) => name,
+                    Err(why) => return self.refuse(why),
                 };
+                args["name"] = json!(name);
                 let company = match (&body.company_id, &body.company_name) {
                     (Some(id), None) => {
                         sqlx::query_scalar::<_, String>(
@@ -456,13 +529,52 @@ impl Builder<'_> {
                         .fetch_optional(&mut *c)
                         .await?
                     }
-                    (None, Some(name)) => trimmed(name),
+                    (None, Some(raw)) => {
+                        let wanted =
+                            match name_arg(raw, "the client company's name", COMPANY_NAME_MAX) {
+                                Ok(name) => name,
+                                Err(why) => return self.refuse(why),
+                            };
+                        args["company_name"] = json!(wanted);
+                        // As the route matches it: any letter case, else a new company.
+                        Some(match db::companies::by_name(c, &wanted).await? {
+                            Some(known) => known.name,
+                            None => format!("a new client company: {wanted}"),
+                        })
+                    }
                     _ => None,
                 };
                 let Some(company) = company else {
                     return Ok(None);
                 };
                 let mut text = format!("Create the project {name} for {company}");
+                if let Some(raw) = &body.code {
+                    let code = raw.trim();
+                    let fits = !code.is_empty()
+                        && code.chars().count() <= CODE_MAX
+                        && code
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+                    if !fits {
+                        return self.refuse(format!(
+                            "a project code has only letters, digits, dashes, underscores and \
+                             dots, up to {CODE_MAX}"
+                        ));
+                    }
+                    args["code"] = json!(code);
+                    text.push_str(&format!(", code {code}"));
+                }
+                if let Some(raw) = &body.job_type {
+                    let job = tidy(raw);
+                    if !job.is_empty() {
+                        let job = match name_arg(&job, "the job type", JOB_TYPE_MAX) {
+                            Ok(job) => job,
+                            Err(why) => return self.refuse(why),
+                        };
+                        text.push_str(&format!(", job type {job}"));
+                    }
+                    args["job_type"] = json!(job);
+                }
                 if let Some(day) = body.delivery_date {
                     text.push_str(&format!(", delivering {}", row_day(day, today)));
                 }
@@ -472,15 +584,63 @@ impl Builder<'_> {
                     };
                     text.push_str(&format!(", from the template {}", template.name));
                 }
+                if let Some(n) = body.round_limit {
+                    if !(0..=ROUND_LIMIT_MAX).contains(&n) {
+                        return self.refuse(format!(
+                            "feedback rounds must be a number from 0 to {ROUND_LIMIT_MAX}"
+                        ));
+                    }
+                    if n != USUAL_ROUNDS {
+                        text.push_str(&format!(", {}", rounds_text(n)));
+                    }
+                }
+                match body.feedback_send_mode.as_deref() {
+                    None | Some("any_member") => {}
+                    Some("client_lead_only") => text.push_str(", only client leads send feedback"),
+                    Some(_) => {
+                        return self.refuse(
+                            "who sends feedback must be anyone at the client or only client leads"
+                                .to_string(),
+                        );
+                    }
+                }
                 if let Some(person) = &body.client_person {
-                    let (Some(who), Some(contact)) =
-                        (trimmed(&person.name), trimmed(&person.contact))
-                    else {
+                    let who = match name_arg(
+                        &person.name,
+                        "the client person's name",
+                        domain::text::DISPLAY_NAME_MAX_CHARS,
+                    ) {
+                        Ok(who) => who,
+                        Err(why) => return self.refuse(why),
+                    };
+                    let Some(who) = domain::text::clean_display_name(&who) else {
+                        return self.refuse("the client person's name isn't a name".to_string());
+                    };
+                    let Some(contact) = trimmed(&person.contact) else {
                         return Ok(None);
                     };
+                    if domain::text::has_hidden_or_control(&contact) {
+                        return self.refuse(
+                            "the client person's contact has hidden characters".to_string(),
+                        );
+                    }
+                    args["client_person"]["name"] = json!(who);
+                    args["client_person"]["contact"] = json!(contact);
                     text.push_str(&format!(
                         ", with {who} ({contact}) as the first client person"
                     ));
+                    if let Some(role) = person.role_id {
+                        let role: Option<String> = sqlx::query_scalar(
+                            "select name from app.roles where id = $1 and side = 'client'",
+                        )
+                        .bind(role)
+                        .fetch_optional(&mut *c)
+                        .await?;
+                        let Some(role) = role else {
+                            return self.refuse("that client role doesn't exist".to_string());
+                        };
+                        text.push_str(&format!(", role {role}"));
+                    }
                 }
                 self.track.projects.insert(
                     format!("${n}"),
@@ -588,9 +748,21 @@ impl Builder<'_> {
                     (None, Some(ph)) => trimmed(ph),
                     _ => None,
                 };
-                let (Some(name), Some(contact)) = (trimmed(&body.display_name), contact) else {
+                let Some(contact) = contact else {
                     return Ok(None);
                 };
+                let name = match name_arg(
+                    &body.display_name,
+                    "the person's name",
+                    domain::text::DISPLAY_NAME_MAX_CHARS,
+                ) {
+                    Ok(name) => name,
+                    Err(why) => return self.refuse(why),
+                };
+                let Some(name) = domain::text::clean_display_name(&name) else {
+                    return self.refuse("the person's name isn't a name".to_string());
+                };
+                args["display_name"] = json!(name);
                 let role: Option<String> = sqlx::query_scalar(
                     "select name from app.roles where id = $1 and side = 'client'",
                 )
@@ -642,8 +814,13 @@ impl Builder<'_> {
                     1 => "1 client comment".to_string(),
                     n => format!("{n} client comments"),
                 };
+                // Leaving out disputed comments is the usual; including them is said.
+                let mut text = format!("Give {count} on {project} to {}", names[0]);
+                if !body.skip_disputed {
+                    text.push_str(", including ones the client team disagrees on");
+                }
                 Ok(Some(Prepared {
-                    text: format!("Give {count} on {project} to {}", names[0]),
+                    text,
                     ctx: self.ctx(&key),
                     project: Some(key),
                 }))
@@ -799,22 +976,26 @@ impl Builder<'_> {
         tool: String,
         args: Value,
     ) -> Result<CardLine, ApiError> {
-        let unprepared = |tool: String, args: Value| CardLine {
+        self.reason = None;
+        let unprepared = |tool: String, args: Value, reason: Option<String>| CardLine {
             n,
             text: label(&tool).to_string(),
             tool,
             args,
-            warning: Some(NOT_PREPARED.to_string()),
+            warning: Some(match reason {
+                Some(why) => format!("{NOT_PREPARED}: {why}"),
+                None => NOT_PREPARED.to_string(),
+            }),
             prepared: false,
         };
         let offered_change = offered
             .iter()
             .find(|t| t.name == tool && t.kind == ToolKind::Change);
         let Some(spec) = offered_change else {
-            return Ok(unprepared(tool, args));
+            return Ok(unprepared(tool, args, None));
         };
         if !offered_keys(spec, &args) || !references_fit(&args, n, &self.track) {
-            return Ok(unprepared(tool, args));
+            return Ok(unprepared(tool, args, None));
         }
         // A line that turns out unprepared leaves nothing behind for the lines after it.
         let before = self.track.clone();
@@ -823,7 +1004,8 @@ impl Builder<'_> {
         // The route must take the body as the card will send it.
         let Some(ready) = ready.filter(|_| request_of(&tool, &filled).is_some()) else {
             self.track = before;
-            return Ok(unprepared(tool, args));
+            let reason = self.reason.take();
+            return Ok(unprepared(tool, args, reason));
         };
         let mut line = CardLine {
             n,
@@ -886,6 +1068,7 @@ pub async fn make(
             p,
             today,
             track: Track::default(),
+            reason: None,
         };
         let mut lines = Vec::new();
         for (i, (tool, args)) in calls.into_iter().take(MAX_LINES).enumerate() {

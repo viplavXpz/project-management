@@ -98,6 +98,8 @@ pub struct AuditRowView {
     pub on_behalf: Option<AuditOnBehalf>,
     #[schema(value_type = Object)]
     pub data: Value,
+    /// Done by confirming a change card of the AI helper, not by a click in the page.
+    pub via_assistant: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -132,6 +134,7 @@ fn view(r: AuditRow) -> AuditRowView {
             note: o.note,
         }),
         data: r.data,
+        via_assistant: r.via_assistant,
     }
 }
 

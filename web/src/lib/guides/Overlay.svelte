@@ -7,7 +7,7 @@
 	 * the dialog stops trapping focus while a walk-through is on screen, so the note stays reachable.
 	 */
 	import { goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { tick, untrack } from 'svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CLOSE } from '$lib/ui/icons';
@@ -88,6 +88,11 @@
 			const path = pathFor(s.page, page.params);
 			if (path && path !== page.url.pathname) void goto(path);
 		});
+	});
+
+	// A page loading (a slow server): the step's target is not "missing" until it has loaded.
+	$effect(() => {
+		guides.pageLoading(navigating.to !== null);
 	});
 
 	// Each step: focus goes to the note (it goes back where it was when the walk-through ends).

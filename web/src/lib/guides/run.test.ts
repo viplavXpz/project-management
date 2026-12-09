@@ -188,6 +188,51 @@ describe('guides', () => {
 		g.stop();
 	});
 
+	it('a_press_before_the_next_look_still_moves_on', () => {
+		// The page's own click goes through the document first (capture), as in a browser.
+		let docClick: ((e: { target: unknown }) => void) | null = null;
+		(document as unknown as Record<string, unknown>).addEventListener = (_t: string, fn: typeof docClick) => void (docClick = fn);
+		(document as unknown as Record<string, unknown>).removeEventListener = (_t: string, fn: typeof docClick) => {
+			if (docClick === fn) docClick = null;
+		};
+		const g = createGuides(TEST_GUIDES);
+		onScreen = { milestone: el() };
+		g.start('add-files');
+		g.next();
+		expect(g.step).toBe(1);
+		// Add files appears and is pressed at once, before the runner has looked again.
+		const button = { closest: (sel: string) => (sel === '[data-guide="add-files"]' ? button : null) };
+		docClick!({ target: button });
+		expect(g.step).toBe(2);
+		g.stop();
+		expect(docClick).toBeNull();
+	});
+
+	it('the_2s_start_only_once_a_slow_page_has_loaded', () => {
+		const g = createGuides(TEST_GUIDES);
+		// The overlay takes the person to the step's page; the server is slow, so the address
+		// (and the page) stay the old ones for a while.
+		g.pageLoading(true);
+		g.start('add-files');
+		vi.advanceTimersByTime(5000);
+		expect(g.missing).toBe(false);
+		// Loaded: the page and its address change together; the target gets its full 2 s now.
+		(location as { pathname: string }).pathname = '/projects/7/versions';
+		g.pageLoading(false);
+		vi.advanceTimersByTime(MISSING_AFTER_MS - 300);
+		expect(g.missing).toBe(false);
+		vi.advanceTimersByTime(600);
+		expect(g.missing).toBe(true);
+		// A load that starts while the note says "missing" hides it until the page is there.
+		g.pageLoading(true);
+		vi.advanceTimersByTime(300);
+		expect(g.missing).toBe(false);
+		g.pageLoading(false);
+		vi.advanceTimersByTime(MISSING_AFTER_MS + 300);
+		expect(g.missing).toBe(true);
+		g.stop();
+	});
+
 	it('escape_ends_and_returns_focus', () => {
 		const g = createGuides(TEST_GUIDES);
 		onScreen = { milestone: el() };

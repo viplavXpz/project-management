@@ -152,7 +152,10 @@ export const LABELS: Record<string, string> = {
 export const RAW_KEYS: readonly string[] = [
 	'preview_as.use',
 	// Plan 7: an outbox action (a forwarded WhatsApp reply), never written to the audit log.
-	'whatsapp.inbound'
+	'whatsapp.inbound',
+	// Transaction settings the audit code reads (who acts, and "via the AI helper"), not actions.
+	'app.user_id',
+	'app.via_assistant'
 ];
 
 /** The sentence for an action; the raw key when no label exists. `data` refines a few actions. */

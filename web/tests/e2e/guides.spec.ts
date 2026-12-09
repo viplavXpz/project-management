@@ -230,3 +230,19 @@ test('help_lists_the_walk_throughs_the_rights_allow_and_the_menu_leads_there', a
 	await expect(list.getByRole('button', { name: 'Show me: Send the plan', exact: true })).toHaveCount(0);
 	await expect(list.getByRole('button', { name: 'Show me: Share a version with the client', exact: true })).toHaveCount(0);
 });
+
+test('a_client_is_offered_no_help_item_and_no_walk_throughs', async ({ page }) => {
+	await signInAs(page, seed.client_email);
+	await page.goto('/');
+	await page.locator('html[data-hydrated]').waitFor();
+	await page.getByTestId('account').click();
+	await expect(page.getByRole('menuitem', { name: 'Help' })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	// The page itself, typed in: the articles only, never the walk-throughs.
+	await page.goto('/help');
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByTestId('help')).toBeVisible();
+	await expect(page.getByTestId('guide-list')).toHaveCount(0);
+	await expect(page.getByRole('heading', { name: 'Walk-throughs' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /^Show me: / })).toHaveCount(0);
+});

@@ -46,8 +46,8 @@ const ARTIST: &[&str] = &[
     "final.upload",
     "work.status_own",
     "people.view_artist_names",
-    // AI helper: on for Artist (and so for the Freelancer role, which shares the list; being a
-    // freelancer is refused by the helper whatever the role).
+    // AI helper: on for Artist, not for the Freelancer role (controller ruling); being a
+    // freelancer is refused by the helper whatever the role.
     "assistant.use",
 ];
 const CLIENT_LEAD: &[&str] = &[
@@ -94,6 +94,12 @@ async fn builtin_role_capabilities_match_brief(pool: PgPool) {
         .filter(|k| !LEAD_EXCLUDED.contains(k))
         .collect();
     let artist: BTreeSet<&str> = ARTIST.iter().copied().collect();
+    // The Freelancer role: Artist's list less the AI helper.
+    let freelancer: BTreeSet<&str> = artist
+        .iter()
+        .copied()
+        .filter(|k| *k != "assistant.use")
+        .collect();
     let expect = [
         (
             "admin",
@@ -118,7 +124,7 @@ async fn builtin_role_capabilities_match_brief(pool: PgPool) {
             "studio",
             Some("assigned"),
             "Freelancer",
-            artist,
+            freelancer,
         ),
         (
             "client_lead",
@@ -208,9 +214,9 @@ async fn seed_builtin_roles_is_idempotent(pool: PgPool) {
 /// AI helper (0080): `assistant.use` is on for the built-in Lead and Artist, in a new studio
 /// (the seed) and in an existing one (the migration's top-up, re-run here on roles made after
 /// the migration, as on a database that had them before it). The top-up mirrors the seed: Admin
-/// (whose set is every capability) and Freelancer (which shares Artist's list) get it too; the
-/// helper refuses anyone marked as a freelancer whatever their role. Client and custom roles are
-/// never touched.
+/// (whose set is every capability) gets it too; the built-in Freelancer role does not (controller
+/// ruling), and the helper refuses anyone marked as a freelancer whatever their role. Client and
+/// custom roles are never touched.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn built_in_lead_and_artist_hold_assistant_use(pool: PgPool) {
     let db = TestDb::new(pool).await.unwrap();
@@ -224,7 +230,7 @@ async fn built_in_lead_and_artist_hold_assistant_use(pool: PgPool) {
         ("admin", roles.admin, true),
         ("lead", roles.lead, true),
         ("artist", roles.artist, true),
-        ("freelancer", roles.freelancer, true),
+        ("freelancer", roles.freelancer, false),
         ("client_lead", roles.client_lead, false),
         ("client_reviewer", roles.client_reviewer, false),
     ] {
@@ -270,12 +276,17 @@ async fn built_in_lead_and_artist_hold_assistant_use(pool: PgPool) {
         .split("\n----")
         .next()
         .unwrap();
-    sqlx::raw_sql(grant).execute(&db.admin).await.unwrap();
-    sqlx::raw_sql(grant).execute(&db.admin).await.unwrap(); // idempotent
+    // 0084 takes it back from the built-in Freelancer role, which 0080 gave it.
+    let correction = include_str!("../../migrations/0084_freelancer_no_assistant.sql");
+    for _ in 0..2 {
+        // Idempotent.
+        sqlx::raw_sql(grant).execute(&db.admin).await.unwrap();
+        sqlx::raw_sql(correction).execute(&db.admin).await.unwrap();
+    }
     for (key, role) in builtin {
         assert_eq!(
             stored_caps(&db.admin, role).await.contains("assistant.use"),
-            ["admin", "lead", "artist", "freelancer"].contains(&key),
+            ["admin", "lead", "artist"].contains(&key),
             "existing {key}"
         );
     }

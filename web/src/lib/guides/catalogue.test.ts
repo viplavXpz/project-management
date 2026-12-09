@@ -29,13 +29,21 @@ describe('the catalogue', () => {
 
 describe('guideAllowed', () => {
 	const send = { needs: 'plan.send' };
-	it('lets anyone see a walk-through that needs nothing', () => {
-		expect(guideAllowed({}, null)).toBe(true);
+	it('lets anyone at the studio see a walk-through that needs nothing', () => {
+		expect(guideAllowed({}, { side: 'studio' })).toBe(true);
 	});
 	it('needs the right studio-wide or on a project', () => {
-		expect(guideAllowed(send, { studio_caps: ['plan.send'] })).toBe(true);
-		expect(guideAllowed(send, { studio_caps: [], project_caps: { p1: ['plan.send'] } })).toBe(true);
-		expect(guideAllowed(send, { studio_caps: ['version.upload'], project_caps: { p1: [] } })).toBe(false);
+		expect(guideAllowed(send, { side: 'studio', studio_caps: ['plan.send'] })).toBe(true);
+		expect(guideAllowed(send, { side: 'studio', studio_caps: [], project_caps: { p1: ['plan.send'] } })).toBe(true);
+		expect(guideAllowed(send, { side: 'studio', studio_caps: ['version.upload'], project_caps: { p1: [] } })).toBe(false);
 		expect(guideAllowed(send, null)).toBe(false);
+	});
+	it('offers a client none, whatever their rights', () => {
+		// A client lead holds client.invite and final.download on their project.
+		const lead = { side: 'client', studio_caps: [], project_caps: { p1: ['client.invite', 'final.download', 'project.view'] } };
+		expect(GUIDES.filter((g) => guideAllowed(g, lead))).toEqual([]);
+		expect(guideAllowed({}, lead)).toBe(false);
+		expect(guideAllowed({}, null)).toBe(false);
+		expect(guideAllowed({}, {})).toBe(false);
 	});
 });

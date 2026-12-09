@@ -1420,7 +1420,7 @@
             "description": "not_found: not the caller's card, or none"
           },
           "409": {
-            "description": "card_used: no line is waiting for an answer"
+            "description": "card_used: no line is waiting for an answer; assistant_off: the helper is switched off (with a plain `message`)"
           },
           "410": {
             "description": "card_expired"
@@ -1533,7 +1533,7 @@
             "description": "not_found: not the caller's card, or none"
           },
           "409": {
-            "description": "card_used: already confirmed, cancelled or replaced"
+            "description": "card_used: already confirmed, cancelled or replaced; assistant_off: the helper is switched off (with a plain `message`)"
           },
           "410": {
             "description": "card_expired"
@@ -11395,7 +11395,8 @@
           "action",
           "group",
           "target_type",
-          "data"
+          "data",
+          "via_assistant"
         ],
         "properties": {
           "action": {
@@ -11465,6 +11466,10 @@
           },
           "target_type": {
             "type": "string"
+          },
+          "via_assistant": {
+            "type": "boolean",
+            "description": "Done by confirming a change card of the AI helper, not by a click in the page."
           }
         }
       },

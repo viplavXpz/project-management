@@ -6,7 +6,9 @@
 //! - [`settings`]: the studio's switch and limits on Admin > System (lane 2).
 //! - [`cards`]: change cards and Confirm (lane 3).
 //!
-//! Every route asks [`may_use`] (or [`refusal`]) first.
+//! Every route asks [`may_use`] (or [`refusal`]) first. Who may use the helper is not whether it
+//! is switched on: the chat answers a switched-off helper in words, Confirm and answering a card
+//! are `409 assistant_off` (`cards`), and the status route says so.
 
 pub mod cards;
 pub mod chat;

@@ -897,3 +897,166 @@ async fn an_unanswered_question_expires_with_the_card(pool: PgPool) {
     assert_eq!(status, StatusCode::GONE, "{body}");
     assert!(assignees(&w, w.modelling).await.is_empty());
 }
+
+/// The studio's switch, set straight in the table.
+async fn switch(w: &World, on: bool) {
+    sqlx::query("update app.assistant_settings set enabled = $2 where studio_id = $1")
+        .bind(w.h.studio.id.as_uuid())
+        .bind(on)
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+}
+
+const OFF: &str = "The helper is switched off. An admin can turn it on in Admin, System.";
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn confirm_after_switch_off_is_refused(pool: PgPool) {
+    let w = world(pool).await;
+    with_delivery(&w).await;
+    let card = card_of(
+        &w,
+        &w.lead,
+        vec![("send_plan", json!({ "project_id": w.p1 }))],
+    )
+    .await;
+    let id = id_of(&card);
+    switch(&w, false).await;
+    let (status, body) = confirm(&w, &w.lead, &id, &[1]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "assistant_off");
+    assert_eq!(body["message"], OFF);
+    assert_eq!(plan_status(&w).await, "draft");
+    assert_eq!(card_state(&w, &id).await, "open");
+    // Reading and cancelling still work.
+    let (status, read) = get_card(&w, &w.lead, &id).await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(read["state"], "open");
+    let res =
+        w.h.call(
+            Method::POST,
+            &format!("{CARDS}/{id}/cancel"),
+            Some(&w.lead),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn answer_after_switch_off_is_refused(pool: PgPool) {
+    let w = world(pool).await;
+    let id = crossing_card(&w).await;
+    let (status, body) = confirm(&w, &w.lead, &id, &[1, 2]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(kinds(&body), ["asked", "waiting"], "{body}");
+    switch(&w, false).await;
+    let (status, body) = answer(
+        &w,
+        &w.lead,
+        &id,
+        json!({ "line": 1, "choice": "ask_client", "reason": "Two more days" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "assistant_off");
+    assert_eq!(body["message"], OFF);
+    assert_eq!(card_state(&w, &id).await, "asked");
+    assert!(assignees(&w, w.modelling).await.is_empty());
+    // Switched back on, the answer goes through.
+    switch(&w, true).await;
+    let (status, body) = answer(
+        &w,
+        &w.lead,
+        &id,
+        json!({ "line": 1, "choice": "ask_client", "reason": "Two more days" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_double_confirm_at_once_runs_the_lines_once(pool: PgPool) {
+    let w = world(pool).await;
+    with_delivery(&w).await;
+    let card = card_of(
+        &w,
+        &w.lead,
+        vec![("send_plan", json!({ "project_id": w.p1 }))],
+    )
+    .await;
+    let id = id_of(&card);
+    let before = last_audit(&w).await;
+    let (a, b) = tokio::join!(
+        confirm(&w, &w.lead, &id, &[1]),
+        confirm(&w, &w.lead, &id, &[1])
+    );
+    let mut statuses = [a.0, b.0];
+    statuses.sort();
+    assert_eq!(
+        statuses,
+        [StatusCode::OK, StatusCode::CONFLICT],
+        "{} / {}",
+        a.1,
+        b.1
+    );
+    let used = if a.0 == StatusCode::CONFLICT {
+        &a.1
+    } else {
+        &b.1
+    };
+    assert_eq!(used["error"], "card_used");
+    let sent: Vec<String> = audited_since(&w, before)
+        .await
+        .into_iter()
+        .map(|(a, _)| a)
+        .filter(|a| a == "plan.sent")
+        .collect();
+    assert_eq!(sent.len(), 1, "the line ran once");
+    assert_eq!(plan_status(&w).await, "sent");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_audit_page_says_which_rows_came_via_the_helper(pool: PgPool) {
+    let w = world(pool).await;
+    with_delivery(&w).await;
+    let card = card_of(
+        &w,
+        &w.lead,
+        vec![("send_plan", json!({ "project_id": w.p1 }))],
+    )
+    .await;
+    let (status, body) = confirm(&w, &w.lead, &id_of(&card), &[1]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // A click in the page.
+    let res =
+        w.h.call(
+            Method::PUT,
+            &format!(
+                "/api/projects/{}/milestones/{}/assignees",
+                w.p1, w.modelling
+            ),
+            Some(&w.lead),
+            Some(json!({ "user_ids": [w.artist_id] })),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let admin = w.h.admin_user().await;
+    let admin_s = w.h.session_for(admin).await;
+    let res =
+        w.h.call(Method::GET, "/api/admin/audit", Some(&admin_s), None)
+            .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let page = body_json(res).await;
+    let via = |action: &str| -> Value {
+        page["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["action"] == action)
+            .unwrap_or_else(|| panic!("no {action}: {page}"))["via_assistant"]
+            .clone()
+    };
+    assert_eq!(via("plan.sent"), json!(true));
+    assert_eq!(via("milestone.assigned"), json!(false));
+}

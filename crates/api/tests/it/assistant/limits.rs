@@ -238,3 +238,28 @@ async fn the_monthly_cap_stops_a_message_midway(pool: PgPool) {
     assert_eq!(h.gemini.requests().len(), 1);
     assert_eq!(usage(&h, lena, d(2026, 12, 1)).await, (1, 600));
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn two_messages_at_once_at_the_limit_take_one_place(pool: PgPool) {
+    let h = harness(pool).await;
+    switch_on(&h, 2, 20_000_000).await;
+    let (lena, s) = lead(&h).await;
+    let today = d(2026, 12, 1);
+    h.gemini.push(say("First."));
+    let (_, body) = chat(&h, &s, ask("One")).await;
+    assert_eq!(body["reply"], "First.");
+    assert_eq!(usage(&h, lena, today).await.0, 1);
+
+    // One place left, two messages at once: one is answered, one refused.
+    h.gemini.push(say("Answered."));
+    h.gemini.push(say("Answered."));
+    let (a, b) = tokio::join!(chat(&h, &s, ask("Two")), chat(&h, &s, ask("Three")));
+    assert_eq!((a.0, b.0), (StatusCode::OK, StatusCode::OK));
+    let mut replies = [
+        a.1["reply"].as_str().unwrap().to_string(),
+        b.1["reply"].as_str().unwrap().to_string(),
+    ];
+    replies.sort();
+    assert_eq!(replies, ["Answered.".to_string(), DAILY.to_string()]);
+    assert_eq!(usage(&h, lena, today).await.0, 2, "counted exactly");
+}

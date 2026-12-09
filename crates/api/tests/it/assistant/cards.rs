@@ -500,3 +500,170 @@ async fn a_line_says_if_it_was_prepared_and_where_to_edit_it(pool: PgPool) {
     // The raw arguments stay on the server.
     assert!(lines[0].get("args").is_none() && lines[0].get("tool").is_none());
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn create_project_card_shows_every_term(pool: PgPool) {
+    let w = world(pool).await;
+    let card = card_of(
+        &w,
+        &w.lead,
+        vec![
+            // Every term the model may send, none of them the usual.
+            (
+                "create_project",
+                json!({
+                    "company_name": "  kestrel ",
+                    "name": "  Gamma \n  launch\tfilm ",
+                    "code": "KES-2",
+                    "job_type": "3D product video",
+                    "round_limit": 1,
+                    "feedback_send_mode": "client_lead_only",
+                    "delivery_date": "2026-12-15",
+                    "client_person": {
+                        "name": "Dev Das", "contact": "dev@kestrel.com",
+                        "role_id": w.h.roles.client_reviewer
+                    }
+                }),
+            ),
+            // No company by that name: a new one is made.
+            (
+                "create_project",
+                json!({ "company_name": "Nimbus", "name": "Delta", "round_limit": 0 }),
+            ),
+            // The usual terms are not spelled out.
+            (
+                "create_project",
+                json!({ "company_name": "Kestrel", "name": "Epsilon", "round_limit": 3,
+                        "feedback_send_mode": "any_member" }),
+            ),
+            (
+                "assign_comments",
+                json!({ "project_id": w.p1, "comment_ids": [Uuid::now_v7(), Uuid::now_v7()],
+                        "user_id": w.artist_id, "skip_disputed": false }),
+            ),
+            (
+                "assign_comments",
+                json!({ "project_id": w.p1, "comment_ids": [Uuid::now_v7()],
+                        "user_id": w.artist_id }),
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(
+        lines(&card),
+        vec![
+            line(
+                1,
+                "Create the project Gamma launch film for Kestrel, code KES-2, job type 3D \
+                 product video, delivering Tue 15 Dec, 1 feedback round (usual 3), only client \
+                 leads send feedback, with Dev Das (dev@kestrel.com) as the first client person, \
+                 role Client reviewer",
+                None
+            ),
+            line(
+                2,
+                "Create the project Delta for a new client company: Nimbus, no feedback rounds \
+                 (usual 3)",
+                None
+            ),
+            line(3, "Create the project Epsilon for Kestrel", None),
+            line(
+                4,
+                "Give 2 client comments on Alpha to Ari Artist, including ones the client team \
+                 disagrees on",
+                None
+            ),
+            line(5, "Give 1 client comment on Alpha to Ari Artist", None),
+        ]
+    );
+    // What is sent is what the line says.
+    let id: Uuid = card["id"].as_str().unwrap().parse().unwrap();
+    let stored: Value = sqlx::query_scalar("select lines from app.assistant_cards where id = $1")
+        .bind(id)
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(stored[0]["args"]["name"], "Gamma launch film");
+    assert_eq!(stored[0]["args"]["company_name"], "kestrel");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_name_the_route_would_refuse_is_not_prepared_and_says_why(pool: PgPool) {
+    let w = world(pool).await;
+    let long = "a".repeat(121);
+    let card = card_of(
+        &w,
+        &w.lead,
+        vec![
+            (
+                "create_project",
+                json!({ "company_name": "Kestrel", "name": long }),
+            ),
+            (
+                "create_project",
+                json!({ "company_name": "x".repeat(121), "name": "Gamma" }),
+            ),
+            (
+                "create_project",
+                json!({ "company_name": "Kestrel", "name": "Gamma", "round_limit": 25 }),
+            ),
+            (
+                "create_project",
+                json!({ "company_name": "Kestrel", "name": "Gamma", "code": "KES 2" }),
+            ),
+            (
+                "create_project",
+                json!({ "company_name": "Kestrel", "name": "Gam\u{202E}ma" }),
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(
+        lines(&card),
+        vec![
+            line(
+                1,
+                "Create a project",
+                Some(&format!(
+                    "{NOT_PREPARED}: the project name is longer than 120 characters"
+                ))
+            ),
+            line(
+                2,
+                "Create a project",
+                Some(&format!(
+                    "{NOT_PREPARED}: the client company's name is longer than 120 characters"
+                ))
+            ),
+            line(
+                3,
+                "Create a project",
+                Some(&format!(
+                    "{NOT_PREPARED}: feedback rounds must be a number from 0 to 20"
+                ))
+            ),
+            line(
+                4,
+                "Create a project",
+                Some(&format!(
+                    "{NOT_PREPARED}: a project code has only letters, digits, dashes, \
+                     underscores and dots, up to 40"
+                ))
+            ),
+            line(
+                5,
+                "Create a project",
+                Some(&format!(
+                    "{NOT_PREPARED}: the project name has hidden characters"
+                ))
+            ),
+        ]
+    );
+    assert!(
+        card["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| l["prepared"] == false)
+    );
+}

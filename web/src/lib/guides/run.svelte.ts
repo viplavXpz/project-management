@@ -36,6 +36,8 @@ export class GuideRun {
 	#path = '';
 	#clicked: Element | null = null;
 	#returnFocus: HTMLElement | null = null;
+	/** A page is loading (a navigation has not finished): no target is missing meanwhile. */
+	#loading = false;
 
 	constructor(catalogue: GuideDef[]) {
 		this.#catalogue = catalogue;
@@ -110,6 +112,20 @@ export class GuideRun {
 	}
 
 	/**
+	 * Whether a page is loading (the overlay tells it from SvelteKit's `navigating`). On a slow
+	 * server the address and the page change only when the load ends, so while one is loading the
+	 * step's target is never "not on your screen", and once it has loaded the target gets its full
+	 * 2 s from then.
+	 */
+	pageLoading(on: boolean): void {
+		if (this.#loading === on) return;
+		this.#loading = on;
+		this.#since = Date.now();
+		this.#seen = here();
+		if (on) this.missing = false;
+	}
+
+	/**
 	 * Listen for Escape on `target` (the window) in the capture phase, before anything on the page.
 	 * While a walk-through is on screen Escape ends only the walk-through: an open dialog, menu or
 	 * combobox never sees it. Returns the function that stops listening.
@@ -134,12 +150,32 @@ export class GuideRun {
 		this.#path = '';
 		this.#look();
 		this.#timer = setInterval(() => this.#look(), POLL_MS);
+		if (this.current?.waitFor === 'click') this.#watchPress(this.current.target);
 	}
 
 	#halt(): void {
 		if (this.#timer) clearInterval(this.#timer);
 		this.#timer = null;
 		this.#unwatchClick();
+		this.#unwatchPress?.();
+		this.#unwatchPress = null;
+	}
+
+	#unwatchPress: (() => void) | null = null;
+
+	/**
+	 * A press of the step's target anywhere in it, seen on the document before the page handles
+	 * it, so a press that comes before the runner has looked again (the target only just drawn)
+	 * still moves the walk-through on.
+	 */
+	#watchPress(target: string): void {
+		if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+		const onpress = (e: Event) => {
+			const at = e.target as Element | null;
+			if (typeof at?.closest === 'function' && at.closest(`[data-guide="${target}"]`)) this.next();
+		};
+		document.addEventListener('click', onpress, { capture: true });
+		this.#unwatchPress = () => document.removeEventListener('click', onpress, { capture: true });
 	}
 
 	/** Find the target; move on by itself when the step waits for a page change that happened. */
@@ -152,7 +188,8 @@ export class GuideRun {
 			this.next();
 			return;
 		}
-		// A new address (a page still loading) gives the target its full 2 s again.
+		// A page still loading, or a new address, gives the target its full 2 s again.
+		if (this.#loading) this.#since = Date.now();
 		if (here() !== this.#seen) {
 			this.#seen = here();
 			this.#since = Date.now();

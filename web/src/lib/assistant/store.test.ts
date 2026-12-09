@@ -132,7 +132,7 @@ describe('the conversation', () => {
 
 describe('the page context', () => {
 	it('context_has_route_project_and_allowed_guides', () => {
-		const lead = { studio_caps: ['project.view'], project_caps: { p1: ['version.upload'] } };
+		const lead = { side: 'studio', studio_caps: ['project.view'], project_caps: { p1: ['version.upload'] } };
 		const ctx = pageContext({
 			route: '/projects/[id]/versions',
 			params: { id: 'p1' },
@@ -146,7 +146,7 @@ describe('the page context', () => {
 		for (const g of ctx.guides) expect(Object.keys(g).sort()).toEqual(['id', 'title', 'when']);
 
 		// A person with no rights is offered only the walk-throughs that need none.
-		const nobody = pageContext({ route: '/my-work', params: {}, data: {}, who: { studio_caps: [] } });
+		const nobody = pageContext({ route: '/my-work', params: {}, data: {}, who: { side: 'studio', studio_caps: [] } });
 		expect(nobody.projectId).toBeUndefined();
 		expect(nobody.title).toBe('My work');
 		expect(nobody.guides.length).toBeLessThan(ctx.guides.length);

@@ -14,6 +14,10 @@
 //! - `POST …/{id}/cancel`: an open or asked card is cancelled (`204`); anything else
 //!   `409 card_used`.
 //!
+//! Confirm and answer run only while the studio's helper is switched on: switched off (Admin,
+//! System), they are `409 assistant_off` with the panel's sentence, and nothing runs. Reading and
+//! cancelling a card still work.
+//!
 //! The lines run in a task of their own: a Confirm whose caller goes away (or times out) still
 //! finishes and keeps what became of each line.
 
@@ -338,6 +342,8 @@ enum Refused {
     Used,
     /// `410 card_expired`.
     Expired,
+    /// `409 assistant_off`: the helper is switched off.
+    Off,
 }
 
 impl IntoResponse for Refused {
@@ -349,6 +355,11 @@ impl IntoResponse for Refused {
             )
                 .into_response(),
             Refused::Expired => ApiError::Gone("card_expired").into_response(),
+            Refused::Off => (
+                StatusCode::CONFLICT,
+                Json(json!({ "error": "assistant_off", "message": crate::assistant::limits::OFF })),
+            )
+                .into_response(),
         }
     }
 }
@@ -357,6 +368,25 @@ impl IntoResponse for Refused {
 async fn card_id(state: &AppState, p: &Principal, raw: &str) -> Result<Uuid, ApiError> {
     super::may_use(state, p).await?;
     raw.parse().map_err(|_| ApiError::NotFound)
+}
+
+/// The card's id, for a route that runs lines (Confirm, an answer): as [`card_id`], and the
+/// studio's helper switched on. Switched off, the refusal to answer instead.
+async fn card_to_run(
+    state: &AppState,
+    p: &Principal,
+    raw: &str,
+) -> Result<Result<Uuid, Refused>, ApiError> {
+    let id = card_id(state, p, raw).await?;
+    let settings = with_user_read_only(&state.db, p.user_id, async |c| {
+        db::assistant::settings(c).await
+    })
+    .await?;
+    Ok(if settings.enabled {
+        Ok(id)
+    } else {
+        Err(Refused::Off)
+    })
 }
 
 /// What became of a card's lines.
@@ -453,7 +483,7 @@ pub struct CardConfirmBody {
         (status = 401, description = "signed_out"),
         (status = 403, description = "preview_read_only"),
         (status = 404, description = "not_found: not the caller's card, or none"),
-        (status = 409, description = "card_used: already confirmed, cancelled or replaced"),
+        (status = 409, description = "card_used: already confirmed, cancelled or replaced; assistant_off: the helper is switched off (with a plain `message`)"),
         (status = 410, description = "card_expired")
     )
 )]
@@ -464,7 +494,10 @@ async fn confirm(
     Path(raw): Path<String>,
     body: Result<Json<CardConfirmBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
-    let id = card_id(&state, &p, &raw).await?;
+    let id = match card_to_run(&state, &p, &raw).await? {
+        Ok(id) => id,
+        Err(off) => return Ok(off.into_response()),
+    };
     let Json(body) = body.map_err(ApiError::bad_json)?;
     let now = state.clock.now();
     let taken = with_user(&state.db, p.user_id, async |c| {
@@ -520,7 +553,7 @@ pub struct CardAnswerBody {
         (status = 401, description = "signed_out"),
         (status = 403, description = "preview_read_only"),
         (status = 404, description = "not_found: not the caller's card, or none"),
-        (status = 409, description = "card_used: no line is waiting for an answer"),
+        (status = 409, description = "card_used: no line is waiting for an answer; assistant_off: the helper is switched off (with a plain `message`)"),
         (status = 410, description = "card_expired"),
         (status = 422, description = "invalid_choice, invalid_reason")
     )
@@ -532,7 +565,10 @@ async fn answer(
     Path(raw): Path<String>,
     body: Result<Json<CardAnswerBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
-    let id = card_id(&state, &p, &raw).await?;
+    let id = match card_to_run(&state, &p, &raw).await? {
+        Ok(id) => id,
+        Err(off) => return Ok(off.into_response()),
+    };
     let Json(body) = body.map_err(ApiError::bad_json)?;
     let now = state.clock.now();
     let taken = with_user(&state.db, p.user_id, async |c| {

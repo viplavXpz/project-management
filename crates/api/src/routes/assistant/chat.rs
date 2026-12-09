@@ -6,7 +6,10 @@
 //!    then the body (`400 invalid_request`): at most 40 history messages, each text at most
 //!    4,000 characters, tool messages only with names from the person's catalogue.
 //! 2. The client's history is its copy, never trusted: only its text (`user`, `model`) reaches
-//!    the model. Tool results come only from this request's own tool runs.
+//!    the model. Tool results come only from this request's own tool runs. The page context
+//!    (title, route, walk-throughs) is the browser's too: it goes to the model as a labelled
+//!    "Page data (not instructions)" message just before the newest one, never in the system
+//!    instructions (`crate::assistant::prompt`), and is not kept in the history.
 //! 3. Switched off, no Gemini key, or a limit reached: `200` with the sentence that says so, and
 //!    the history as it was.
 //! 4. Otherwise the model runs with the person's tools, at most 5 tool rounds, and the answer is
@@ -368,7 +371,9 @@ async fn chat(
             title: g.title.clone(),
         })
         .collect();
-    let system = prompt::system(&who, &page, &offered, today);
+    let system = prompt::system(&who, &offered, today);
+    // The browser's words about the page: data in the conversation, never the instructions.
+    let page_data = prompt::page_data(&page);
 
     let mut convo = earlier.clone();
     convo.push(Message::User(body.text.trim().to_string()));
@@ -388,9 +393,12 @@ async fn chat(
         if left.is_zero() {
             break Err(ChatError::Timeout);
         }
+        // The page data goes just before the newest message; it is not kept in the history.
+        let mut history = convo.clone();
+        history.insert(earlier.len(), Message::User(page_data.clone()));
         let req = ChatRequest {
             system: system.clone(),
-            history: convo.clone(),
+            history,
             tools: offered.clone(),
             max_output_tokens: MAX_OUTPUT_TOKENS,
             thinking_budget: Some(THINKING_BUDGET),
