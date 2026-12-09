@@ -139,6 +139,24 @@ test('at phone width the tabs that do not fit are hinted, and the open one shows
 	await expect(nav).not.toHaveAttribute('data-more', /./);
 });
 
+test('at phone width the total carries its labels', async ({ page }) => {
+	// QA I6: the Total card showed bare numbers (4, 1, 0, 0%…).
+	const person = f.people.find((p) => p.owner_id === f.rep_a.id)!;
+	await signInAs(page, f.rep_a.email);
+	const set = await page.request.post(`/api/sales/people/${person.id}/status`, { data: { code: 'DC' } });
+	expect(set.ok(), await set.text()).toBeTruthy();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/sales/numbers');
+	await hydrated(page);
+	const total = page.getByTestId('numbers-total');
+	await expect(total).toBeVisible();
+	const cells = total.locator('td.n');
+	await expect(cells).toHaveCount(9);
+	const labels = await cells.evaluateAll((tds) => tds.map((td) => getComputedStyle(td, '::before').content));
+	expect(labels).toEqual(['Dials', 'People called', 'Pick-ups', 'Pick-up rate', 'Talk time', 'Meetings', 'Discovery calls', 'Onboarded', 'Not going ahead'].map((l) => `"${l}"`));
+	await expect(cells.nth(6)).toHaveText('1'); // Discovery calls
+});
+
 test('onboarding a company makes the project and an Admin sees the notice @integration', async ({ page, browser }) => {
 	const company = f.companies.find((c) => c.owner_id === f.rep_a.id)!;
 	const person = f.people.find((p) => p.company_id === company.id)!;
