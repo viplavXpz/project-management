@@ -525,3 +525,56 @@ async fn a_year_of_calls_answers_fast(pool: PgPool) {
         assert!(took.as_millis() < 3000, "by {by} took {took:?}");
     }
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_close_saved_on_the_wrap_up_card_counts_with_its_reason(pool: PgPool) {
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let p = fx::person(&mut c, co, "Anu", "UNKNOWN", Some("+919800000001"))
+        .await
+        .unwrap();
+    drop(c);
+    let s = h.session_for(w.rep_a).await;
+    let wrap = |body: Value| {
+        let h = &h;
+        let s = s.clone();
+        async move {
+            let res = h
+                .call(
+                    Method::POST,
+                    &format!("/api/sales/people/{p}/wrap-up"),
+                    Some(&s),
+                    Some(body),
+                )
+                .await;
+            (res.status(), body_json(res).await)
+        }
+    };
+    // A meeting set on one call's card, then the lead says no on the next call's card.
+    h.clock.set(at(2, 6, 0));
+    let (st, b) = wrap(json!({
+        "source": "phone", "connected": true,
+        "status": { "code": "MS", "meeting_at": "2026-12-04T06:00:00Z" },
+    }))
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    h.clock.set(at(4, 7, 0));
+    let (st, b) = wrap(json!({
+        "source": "phone", "connected": true, "remark": "No budget this year",
+        "status": { "code": "NI", "lost_reason": "Budget" },
+    }))
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let (_, b) = get(&h, w.lead, &format!("/api/sales/numbers?by=rep&{RANGE}")).await;
+    assert_eq!(b["totals"]["meetings"], 1, "{b}");
+    assert_eq!(b["totals"]["not_going_ahead"], 1, "{b}");
+    assert_eq!(b["reasons"], json!([{ "reason": "Budget", "count": 1 }]));
+    // The rep's own numbers say the same.
+    let (_, mine) = get(&h, w.rep_a, &format!("/api/sales/numbers?{RANGE}")).await;
+    assert_eq!(mine["totals"]["not_going_ahead"], 1, "{mine}");
+    assert_eq!(mine["reasons"], json!([{ "reason": "Budget", "count": 1 }]));
+}
