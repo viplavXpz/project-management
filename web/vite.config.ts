@@ -32,7 +32,8 @@ export default defineConfig(({ mode }) => ({
 								'script-src': ['self', 'wasm-unsafe-eval'],
 								'worker-src': ['self', 'blob:'],
 								'media-src': ['self', 'blob:'],
-								'connect-src': ['self'],
+								// The sales phone dock's softphone talks to Exotel over this websocket.
+								'connect-src': ['self', 'wss://voip.in1.exotel.com'],
 								'img-src': ['self', 'data:', 'blob:'],
 								'style-src': ['self', 'unsafe-inline'],
 								'base-uri': ['self'],

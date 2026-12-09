@@ -272,7 +272,7 @@ pub async fn populate_all(
         .bind(l.as_uuid())
         .execute(&mut *conn)
         .await?;
-    call(conn, p, user, "answered", Utc::now()).await?;
+    let c = call(conn, p, user, "answered", Utc::now()).await?;
     sqlx::query(
         "insert into app.sales_timeline (studio_id, person_id, at, kind, summary) values ($1, $2, now(), 'note', 'x')",
     )
@@ -320,5 +320,88 @@ pub async fn populate_all(
         .execute(&mut *conn)
         .await?;
     }
+    populate_lanes(conn, studio, user, p, co, c).await
+}
+
+/// One row in each lane table (migrations 0057 on), for the same check. Lanes whose migration is
+/// not present (older schemas in migration tests) are skipped table by table.
+async fn populate_lanes(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    user: UserId,
+    p: SalesPersonId,
+    co: SalesCompanyId,
+    c: SalesCallId,
+) -> sqlx::Result<()> {
+    // (table that must exist, statement); $1 studio, $2 user, $3 person, $4 company, $5 call.
+    const ROWS: &[(&str, &str)] = &[
+        ("sales_topups",
+         "insert into app.sales_topups (studio_id, rep_id, day) values ($1, $2, '2026-12-01')"),
+        ("sales_cover",
+         "insert into app.sales_cover (studio_id, covered_rep, covering_rep, from_on, to_on, until_at, created_at)           values ($1, $2, (select id from app.users where studio_id = $1 and id <> $2 order by id limit 1),                   '2026-12-01', '2026-12-02', now(), now())"),
+        ("sales_softphones",
+         "insert into app.sales_softphones (user_id, studio_id, updated_at) values ($2, $1, now())"),
+        ("sales_call_events",
+         "insert into app.sales_call_events (studio_id, provider, received_at, body) values ($1, 'fake', now(), '{}')"),
+        ("sales_call_state",
+         "insert into app.sales_call_state (call_id, studio_id, updated_at) values ($5, $1, now())"),
+        ("sales_wa_messages",
+         "insert into app.sales_wa_messages (studio_id, person_id, direction, body, at) values ($1, $3, 'in', 'x', now())"),
+        ("sales_wa_pending_status",
+         "insert into app.sales_wa_pending_status (studio_id, wa_message_id, status, at) values ($1, 'wamid.populate', 'read', now())"),
+        ("sales_inbox_undo",
+         "insert into app.sales_inbox_undo (studio_id, person_id, user_id, snapshot, expires_at) values ($1, $3, $2, '{}', now())"),
+        ("sales_google_connections",
+         "insert into app.sales_google_connections (user_id, studio_id, email, scopes, refresh_token_enc, connected_at)           values ($2, $1, 'populate@example.test', '{}', '\x00', now())"),
+        ("sales_email_threads",
+         "insert into app.sales_email_threads (studio_id, person_id, rep_id, gmail_thread_id, last_at) values ($1, $3, $2, 't1', now())"),
+        ("sales_email_messages",
+         "insert into app.sales_email_messages (studio_id, thread_id, direction, gmail_message_id, from_addr, at)           select $1, id, 'out', 'm1', 'populate@example.test', now() from app.sales_email_threads           where studio_id = $1 and person_id = $3 limit 1"),
+        ("sales_email_sends",
+         "insert into app.sales_email_sends (studio_id, rep_id, idempotency_key, person_id, state, created_at) values ($1, $2, 'k', $3, 'sent', now())"),
+        ("sales_meetings",
+         "insert into app.sales_meetings (studio_id, person_id, rep_id, at, minutes, created_at) values ($1, $3, $2, now(), 30, now())"),
+        ("sales_import_jobs",
+         "insert into app.sales_import_jobs (studio_id, source, created_at) values ($1, 'sheet', now())"),
+        ("sales_import_rows",
+         "insert into app.sales_import_rows (studio_id, job_id, n, data)           select $1, id, 1, '{}' from app.sales_import_jobs where studio_id = $1 limit 1"),
+        ("sales_people_imports",
+         "insert into app.sales_people_imports (studio_id, person_id, job_id, created)           select $1, $3, id, true from app.sales_import_jobs where studio_id = $1 limit 1"),
+        ("sales_import_companies",
+         "insert into app.sales_import_companies (studio_id, company_id, job_id)           select $1, $4, id from app.sales_import_jobs where studio_id = $1 limit 1"),
+    ];
+    // The ids sit in a temporary table: a statement may use any of them, and Postgres refuses
+    // bound parameters a statement does not use.
+    sqlx::query(
+        "create temporary table populate_ids (s uuid, u uuid, p uuid, co uuid, c uuid)",
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("insert into pg_temp.populate_ids values ($1, $2, $3, $4, $5)")
+        .bind(studio.as_uuid())
+        .bind(user.as_uuid())
+        .bind(p.as_uuid())
+        .bind(co.as_uuid())
+        .bind(c.as_uuid())
+        .execute(&mut *conn)
+        .await?;
+    for (table, sql) in ROWS {
+        let present: bool = sqlx::query_scalar("select to_regclass('app.' || $1) is not null")
+            .bind(table)
+            .fetch_one(&mut *conn)
+            .await?;
+        if !present {
+            continue;
+        }
+        let sql = [("$1", "s"), ("$2", "u"), ("$3", "p"), ("$4", "co"), ("$5", "c")]
+            .iter()
+            .fold(sql.to_string(), |q, (param, col)| {
+                q.replace(param, &format!("(select {col} from pg_temp.populate_ids)"))
+            });
+        sqlx::query(&sql).execute(&mut *conn).await?;
+    }
+    sqlx::query("drop table pg_temp.populate_ids")
+        .execute(&mut *conn)
+        .await?;
     Ok(())
 }

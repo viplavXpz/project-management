@@ -2,6 +2,7 @@
 	// Owner: lane A. The person page (design §7.2): header, status, tabs that load when opened.
 	import { onMount } from 'svelte';
 	import { invalidate } from '$app/navigation';
+	import { page } from '$app/state';
 	import { api } from '$lib/api/client';
 	import { formatInstant, rowDay } from '$lib/format';
 	import { onLive } from '$lib/live/connection.svelte';
@@ -26,7 +27,10 @@
 	provideMutator();
 
 	const person = $derived(data.person);
-	let tab = $state('notes');
+	// ?tab= opens a section straight away (the phone menu's WhatsApp item sends ?tab=whatsapp).
+	const OPENABLE = ['notes', 'calls', 'whatsapp', 'email', 'company'];
+	const asked = page.url.searchParams.get('tab');
+	let tab = $state(asked && OPENABLE.includes(asked) ? asked : 'notes');
 
 	// Older timeline entries, fetched on request; a reload starts again from the newest.
 	let older = $state<TimelinePage['items']>([]);
