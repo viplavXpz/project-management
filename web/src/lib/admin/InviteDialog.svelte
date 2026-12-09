@@ -2,7 +2,8 @@
 	/**
 	 * Invite someone to the studio: a dialog over the People list (no page change). The role starts
 	 * as the last one used, or Artist (never Lead); choosing Freelancer asks for the end date.
-	 * Client people are invited from their project.
+	 * The sales roles the inviter may give follow the studio roles, marked "Sales only": that
+	 * person gets Sales and nothing of the studio. Client people are invited from their project.
 	 */
 	import { untrack } from 'svelte';
 	import { postJson } from '$lib/api/client';
@@ -14,11 +15,16 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import { inviteRoles } from './invite-roles';
+	import { inviteRequest, inviteRoles, roleOptions } from './invite-roles';
 
 	type Role = components['schemas']['RoleView'];
+	type SalesRole = components['schemas']['SalesInviteRole'];
 
-	let { open = $bindable(false), roles }: { open?: boolean; roles: Role[] } = $props();
+	let {
+		open = $bindable(false),
+		roles,
+		salesRoles = []
+	}: { open?: boolean; roles: Role[]; salesRoles?: SalesRole[] } = $props();
 
 	const KEY = 'xp.invite.role';
 	let name = $state('');
@@ -39,6 +45,9 @@
 	const roleChoice = $derived(inviteRoles(studioRoles, picked, phoneOnly || mustFreelance));
 	const freelancer = $derived(roleChoice.freelancer);
 	const offered = $derived(roleChoice.offered);
+	const options = $derived(roleOptions(offered, salesRoles, phoneOnly || mustFreelance));
+	/** A sales role: Sales only, signed in with Google, never a freelancer. */
+	const sales = $derived(salesRoles.some((r) => r.id === roleId));
 
 	function remembered(): string {
 		try {
@@ -49,7 +58,7 @@
 	}
 
 	function pick(list: Role[]): string {
-		const last = list.find((r) => r.id === remembered());
+		const last = [...list, ...salesRoles].find((r) => r.id === remembered());
 		return (last ?? list.find((r) => r.builtin_key === 'artist') ?? list.find((r) => !r.caps_fixed && r.builtin_key !== 'lead') ?? list[0])?.id ?? '';
 	}
 
@@ -68,7 +77,7 @@
 
 	// A phone number (or an email off the company domain) narrows the roles: keep the choice valid.
 	$effect(() => {
-		if (offered.length > 0 && !offered.some((r) => r.id === roleId)) {
+		if (offered.length > 0 && !options.some((o) => o.value === roleId)) {
 			const free = offered.find((r) => r.builtin_key === 'freelancer');
 			roleId = (phoneOnly || mustFreelance ? (free ?? offered[0]) : (offered.find((r) => r.builtin_key === 'artist') ?? offered[0])).id;
 		}
@@ -77,41 +86,44 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		message = '';
-		const value = identifier.trim();
-		const contact = value.includes('@') ? { email: value } : { phone: value };
 		const who = name.trim();
-		const result = await mutator.run(
-			() =>
-				postJson(fetch, '/api/admin/invitations/studio', {
-					display_name: who,
-					...contact,
-					role_id: roleId,
-					is_freelancer: freelancer,
-					...(freelancer && endsOn ? { access_ends_on: endsOn } : {})
-				}),
-			{
-				done: `Invited ${who}. The invitation lasts 7 days`,
-				messages: {
-					workspace_email_required:
-						'That email is not on the company domain, so this person can only join as a freelancer. The role is now Freelancer: choose when their access ends.'
-				},
-				onSettled: (r) => {
-					if (r.status === 'error' && r.code === 'workspace_email_required') {
-						mustFreelance = true;
-						const free = studioRoles.find((x) => x.builtin_key === 'freelancer');
-						if (free) roleId = free.id;
+		const asSales = sales;
+		const { path, body } = inviteRequest({
+			name: who,
+			identifier: identifier.trim(),
+			roleId,
+			sales: asSales,
+			freelancer: freelancer && !asSales,
+			endsOn
+		});
+		const result = await mutator.run(() => postJson(fetch, path, body), {
+			done: `Invited ${who}. The invitation lasts 7 days`,
+			messages: asSales
+				? {
+						workspace_email_required: 'Sales people sign in with Google: use their email on the company domain.',
+						already_exists:
+							'This person already has an account. Give them a sales role on the Sales team page.'
 					}
-				},
-				onOk: () => {
-					try {
-						localStorage.setItem(KEY, roleId);
-					} catch {
-						// Remembering is a convenience.
-					}
-					open = false;
+				: {
+						workspace_email_required:
+							'That email is not on the company domain, so this person can only join as a freelancer. The role is now Freelancer: choose when their access ends.'
+					},
+			onSettled: (r) => {
+				if (!asSales && r.status === 'error' && r.code === 'workspace_email_required') {
+					mustFreelance = true;
+					const free = studioRoles.find((x) => x.builtin_key === 'freelancer');
+					if (free) roleId = free.id;
 				}
+			},
+			onOk: () => {
+				try {
+					localStorage.setItem(KEY, roleId);
+				} catch {
+					// Remembering is a convenience.
+				}
+				open = false;
 			}
-		);
+		});
 		message = messageOf(result);
 	}
 </script>
@@ -139,12 +151,14 @@
 			{#snippet children(a)}
 				<Select
 					bind:value={roleId}
-					options={offered.map((r) => ({ value: r.id, label: r.name }))}
+					{options}
 					{...a.kit}
 				/>
 			{/snippet}
 		</Field>
-		{#if freelancer}
+		{#if sales}
+			<p class="note" data-testid="sales-only-note">They will see Sales only, not studio projects. They sign in with Google.</p>
+		{:else if freelancer}
 			<Field label="Access ends on" hint="Access stops at the end of that day, India time.">
 				{#snippet children(a)}<DatePicker bind:value={endsOn} label="Access ends on" min={today} {...a.kit} />{/snippet}
 			</Field>

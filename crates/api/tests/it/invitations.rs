@@ -2109,3 +2109,623 @@ async fn invitation_to_an_archived_project_is_no_longer_valid(pool: PgPool) {
         ("invited", "invited", false)
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// Sales-only invitations (sales CRM Wave 2, lane N): a new person who only uses sales gets a
+// sales grant and no studio membership.
+// ---------------------------------------------------------------------------------------------
+
+const SALES_URI: &str = "/api/admin/invitations/sales";
+
+/// GET as a signed-in person (`session` is the cookie value).
+async fn get_as(h: &Harness, uri: &str, session: &str) -> Response<Body> {
+    h.get(uri, Some(&format!("xp_session={session}"))).await
+}
+
+fn sales_invite(name: &str, email: &str, role: RoleId) -> Value {
+    json!({"display_name": name, "email": email, "role_id": role})
+}
+
+/// The Google sign-in flow with the fake verifier: the session, or `None` when refused.
+async fn google_sign_in(h: &Harness, sub: &str, email: &str) -> Option<String> {
+    let res = h.get("/api/auth/google/start", None).await;
+    assert_eq!(res.status(), StatusCode::FOUND);
+    let loc = url::Url::parse(&location(&res)).unwrap();
+    let pairs: std::collections::HashMap<String, String> = loc
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    let cookie = format!(
+        "xp_google_oauth={}",
+        cookie_value(&set_cookies(&res), "xp_google_oauth").unwrap()
+    );
+    h.google
+        .queue(Ok(valid_claims(&pairs["nonce"], sub, email, h.clock.now())));
+    let res = h
+        .get(
+            &format!(
+                "/api/auth/google/callback?code=c&state={}",
+                enc(&pairs["state"])
+            ),
+            Some(&cookie),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::FOUND);
+    if location(&res) == "/sign-in?error=not_invited" {
+        return None;
+    }
+    assert_eq!(location(&res), "/");
+    cookie_value(&set_cookies(&res), "xp_session")
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s.as_str().unwrap().to_string())
+        .collect()
+}
+
+/// A custom studio role that manages people and holds no sales capability ("HR").
+async fn hr_person(h: &Harness) -> (UserId, String) {
+    let role = h
+        .studio
+        .role(
+            Side::Studio,
+            "HR",
+            Some(ProjectScope::All),
+            &[Cap::ProjectView, Cap::UsersManage],
+        )
+        .await
+        .unwrap();
+    let hr = h
+        .studio
+        .staff("Hana", "hana@xperie.nz", role)
+        .await
+        .unwrap();
+    let s = h.session_for(hr).await;
+    (hr, s)
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn admin_invites_a_sales_rep_who_signs_in_as_sales_only(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let res = post(
+        h,
+        SALES_URI,
+        Some(&w.asha_s),
+        sales_invite("Rhea", "rhea@xperie.nz", h.roles.sales_rep),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let body = body_json(res).await;
+    let inv: uuid::Uuid = id_of(&body).parse().unwrap();
+    assert!(body["expires_at"].as_str().is_some());
+
+    // An invited user with a sales grant and no studio membership.
+    let (status, grant, memberships): (String, uuid::Uuid, i64) = sqlx::query_as(
+        "select u.status, g.role_id, \
+                (select count(*) from app.studio_memberships m where m.user_id = u.id) \
+         from app.users u join app.sales_grants g on g.user_id = u.id \
+         where u.email = 'rhea@xperie.nz' and u.side = 'studio'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(status, "invited");
+    assert_eq!(grant, h.roles.sales_rep.as_uuid());
+    assert_eq!(memberships, 0);
+
+    // Staff sign in with Google: the message says so, and carries no token.
+    let sent = emails(h, 1).await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].to, "rhea@xperie.nz");
+    assert!(
+        sent[0].text.contains("Google Workspace"),
+        "{}",
+        sent[0].text
+    );
+
+    // The People list shows the sales role, and no studio role.
+    let users = body_json(get_as(h, "/api/admin/users", &w.asha_s).await).await;
+    let rhea = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["display_name"] == "Rhea")
+        .expect("Rhea is listed");
+    assert_eq!(rhea["sales_role_name"], "Sales rep");
+    assert!(rhea.get("role_id").is_none(), "{rhea}");
+    assert_eq!(rhea["pending_invitation_id"], inv.to_string());
+
+    let rhea_id: uuid::Uuid =
+        sqlx::query_scalar("select id from app.users where email = 'rhea@xperie.nz'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+
+    // Google sign-in accepts the invitation: a sales-only person.
+    let session = google_sign_in(h, "sub-rhea", "rhea@xperie.nz")
+        .await
+        .expect("the invitee signs in");
+    let me = body_json(h.me(&session).await).await;
+    assert_eq!(me["user_id"], rhea_id.to_string());
+    assert_eq!(strings(&me["studio_caps"]), Vec::<String>::new());
+    assert_eq!(strings(&me["sales_caps"]), ["sales.use"]);
+    assert_eq!(
+        get_as(h, "/api/sales/today", &session).await.status(),
+        StatusCode::OK
+    );
+    // Nothing of the studio side.
+    for uri in [
+        "/api/schedule?from=2026-12-01&to=2026-12-14",
+        "/api/admin/users",
+        "/api/admin/roles",
+    ] {
+        assert_eq!(
+            get_as(h, uri, &session).await.status(),
+            StatusCode::NOT_FOUND,
+            "{uri}"
+        );
+    }
+    let projects = get_as(h, "/api/projects", &session).await;
+    assert_eq!(projects.status(), StatusCode::OK);
+    assert_eq!(body_json(projects).await, json!([]));
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.studio_memberships m join app.users u on u.id = m.user_id \
+             where u.email = 'rhea@xperie.nz'"
+        )
+        .await,
+        0
+    );
+
+    // The same invitation audit as a studio invitation.
+    let rows = audit_actions(h).await;
+    let actions: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(actions, ["invitation.created", "invitation.accepted"]);
+    assert_eq!(rows[0].1, Some(w.asha.as_uuid()));
+    assert_eq!(rows[1].1, Some(rhea_id));
+    assert_eq!(rows[1].3, Some(inv));
+    let data: Value =
+        sqlx::query_scalar("select data from app.audit_events where action = 'invitation.created'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(data["side"], "studio");
+    assert_eq!(data["area"], "sales");
+    assert_eq!(data["role_id"], h.roles.sales_rep.to_string());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_sales_lead_invitation_gives_every_sales_capability(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let res = post(
+        h,
+        SALES_URI,
+        Some(&w.asha_s),
+        sales_invite("Sana", "sana@xperie.nz", h.roles.sales_lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let session = google_sign_in(h, "sub-sana", "sana@xperie.nz")
+        .await
+        .expect("signed in");
+    let me = body_json(h.me(&session).await).await;
+    assert_eq!(strings(&me["studio_caps"]), Vec::<String>::new());
+    assert_eq!(strings(&me["sales_caps"]).len(), 8);
+    // A sales lead sees the team's Today.
+    assert_eq!(
+        get_as(h, "/api/sales/today", &session).await.status(),
+        StatusCode::OK
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_someone_holding_the_roles_capabilities_may_invite_into_it(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let (hr, hr_s) = hr_person(h).await;
+    let lena = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let lena_s = h.session_for(lena).await;
+
+    // Without users.manage: the uniform 404, before the body is read.
+    for body in [
+        sales_invite("N", "n@xperie.nz", h.roles.sales_rep),
+        json!({"nonsense": true}),
+    ] {
+        let res = post(h, SALES_URI, Some(&lena_s), body).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        assert_eq!(body_json(res).await, not_found_body());
+    }
+    let res = post(
+        h,
+        SALES_URI,
+        Some(&w.riya_s),
+        sales_invite("N", "n@xperie.nz", h.roles.sales_rep),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let res = post(
+        h,
+        SALES_URI,
+        None,
+        sales_invite("N", "n@xperie.nz", h.roles.sales_rep),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // users.manage but no sales capability: neither sales role.
+    for role in [h.roles.sales_rep, h.roles.sales_lead] {
+        let res = post(
+            h,
+            SALES_URI,
+            Some(&hr_s),
+            sales_invite("N", "n@xperie.nz", role),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body_json(res).await, json!({"error": "role_exceeds_actor"}));
+    }
+    // With a Sales rep grant: a Sales rep, never a Sales lead.
+    h.studio.sales_grant(hr, h.roles.sales_rep).await.unwrap();
+    let res = post(
+        h,
+        SALES_URI,
+        Some(&hr_s),
+        sales_invite("N", "n@xperie.nz", h.roles.sales_lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body_json(res).await, json!({"error": "role_exceeds_actor"}));
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.users where email = 'n@xperie.nz'"
+        )
+        .await,
+        0
+    );
+    let res = post(
+        h,
+        SALES_URI,
+        Some(&hr_s),
+        sales_invite("N", "n@xperie.nz", h.roles.sales_rep),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+
+    // An invitation into a Sales lead (sent by the Admin) is not HR's to resend or withdraw.
+    let res = post(
+        h,
+        SALES_URI,
+        Some(&w.asha_s),
+        sales_invite("Sana", "sana@xperie.nz", h.roles.sales_lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let inv = id_of(&body_json(res).await);
+    let res = post_empty(
+        h,
+        &format!("/api/admin/invitations/{inv}/resend"),
+        Some(&hr_s),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body_json(res).await, json!({"error": "role_exceeds_actor"}));
+    let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&hr_s)).await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    // The Admin may.
+    let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&w.asha_s)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn studio_and_sales_roles_never_cross(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    // A sales-area role is never put on a studio membership: the studio route refuses it.
+    for freelancer in [false, true] {
+        let mut body = staff_invite("N", "n@xperie.nz", h.roles.sales_rep);
+        body["is_freelancer"] = json!(freelancer);
+        if freelancer {
+            body["access_ends_on"] = json!("2027-01-31");
+        }
+        let res = post(h, "/api/admin/invitations/studio", Some(&w.asha_s), body).await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body_json(res).await, json!({"error": "role_area_mismatch"}));
+    }
+    // And a studio role (or a client role) is never a sales grant.
+    for role in [h.roles.lead, h.roles.admin, h.roles.client_lead] {
+        let res = post(
+            h,
+            SALES_URI,
+            Some(&w.asha_s),
+            sales_invite("N", "n@xperie.nz", role),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body_json(res).await, json!({"error": "role_area_mismatch"}));
+    }
+    let res = post(
+        h,
+        SALES_URI,
+        Some(&w.asha_s),
+        sales_invite("N", "n@xperie.nz", RoleId(uuid::Uuid::now_v7())),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body_json(res).await, json!({"error": "unknown_role"}));
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.users where email = 'n@xperie.nz'"
+        )
+        .await,
+        0
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn sales_invitation_input_is_checked(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let role = h.roles.sales_rep;
+    for (body, want) in [
+        // Staff sign in with Google: a Workspace address is required.
+        (
+            sales_invite("N", "n@gmail.com", role),
+            "workspace_email_required",
+        ),
+        (
+            sales_invite("", "n@xperie.nz", role),
+            "invalid_display_name",
+        ),
+        (
+            sales_invite("N", "not-an-email", role),
+            "invalid_identifier",
+        ),
+    ] {
+        let res = post(h, SALES_URI, Some(&w.asha_s), body.clone()).await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body_json(res).await, json!({"error": want}), "{body}");
+    }
+    // No phone and no freelancer fields: the body is exactly name, email and role.
+    let res = post(
+        h,
+        SALES_URI,
+        Some(&w.asha_s),
+        json!({"display_name":"N","email":"n@xperie.nz","role_id":role,"is_freelancer":false}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(count(h, "select count(*) from app.invitations").await, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn sales_invitation_resend_revoke_and_expiry(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let body = sales_invite("Rhea", "rhea@xperie.nz", h.roles.sales_rep);
+    let res = post(h, SALES_URI, Some(&w.asha_s), body.clone()).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let inv = id_of(&body_json(res).await);
+    assert_eq!(emails(h, 1).await.len(), 1);
+
+    // A second invitation while this one lives: already invited.
+    let res = post(h, SALES_URI, Some(&w.asha_s), body.clone()).await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(body_json(res).await, json!({"error": "already_invited"}));
+
+    // Resend: a fresh 7 days and the same message again.
+    h.clock.set(t0() + chrono::Duration::days(3));
+    let res = post_empty(
+        h,
+        &format!("/api/admin/invitations/{inv}/resend"),
+        Some(&w.asha_s),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let sent = emails(h, 2).await;
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].text, sent[1].text);
+    let expires: DateTime<Utc> =
+        sqlx::query_scalar("select expires_at from app.invitations where id = $1::uuid")
+            .bind(&inv)
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(expires, t0() + chrono::Duration::days(10));
+
+    // Revoke: the invitation no longer signs anyone in.
+    let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&w.asha_s)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(
+        google_sign_in(h, "sub-rhea", "rhea@xperie.nz")
+            .await
+            .is_none()
+    );
+
+    // Invited again: the same user row and grant, now as a Sales lead.
+    let res = post(
+        h,
+        SALES_URI,
+        Some(&w.asha_s),
+        sales_invite("Rhea", "rhea@xperie.nz", h.roles.sales_lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    assert_ne!(id_of(&body_json(res).await), inv);
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.users where email = 'rhea@xperie.nz'"
+        )
+        .await,
+        1
+    );
+    let role: uuid::Uuid = sqlx::query_scalar(
+        "select g.role_id from app.sales_grants g join app.users u on u.id = g.user_id \
+         where u.email = 'rhea@xperie.nz'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(role, h.roles.sales_lead.as_uuid());
+
+    // Expired: no sign-in, and it can be sent again.
+    h.clock.set(t0() + chrono::Duration::days(11));
+    assert!(
+        google_sign_in(h, "sub-rhea", "rhea@xperie.nz")
+            .await
+            .is_none()
+    );
+    let res = post(
+        h,
+        SALES_URI,
+        Some(&w.asha_s),
+        sales_invite("Rhea", "rhea@xperie.nz", h.roles.sales_rep),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let session = google_sign_in(h, "sub-rhea", "rhea@xperie.nz")
+        .await
+        .expect("the new invitation signs her in");
+    let me = body_json(h.me(&session).await).await;
+    assert_eq!(strings(&me["sales_caps"]), ["sales.use"]);
+
+    let actions: Vec<String> = audit_actions(h).await.into_iter().map(|r| r.0).collect();
+    assert_eq!(
+        actions,
+        [
+            "invitation.created",
+            "invitation.resent",
+            "invitation.revoked",
+            "invitation.created",
+            "invitation.created",
+            "invitation.accepted"
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn someone_who_already_has_an_account_is_told_so(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    // An active member of the studio: given a sales role on the Sales team screen instead.
+    h.studio
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let res = post(
+        h,
+        SALES_URI,
+        Some(&w.asha_s),
+        sales_invite("Lena", "lena@xperie.nz", h.roles.sales_rep),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(body_json(res).await, json!({"error": "already_exists"}));
+
+    // Someone with a live studio invitation: already invited, either way round.
+    let res = post(
+        h,
+        "/api/admin/invitations/studio",
+        Some(&w.asha_s),
+        staff_invite("Meera", "meera@xperie.nz", h.roles.artist),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let res = post(
+        h,
+        SALES_URI,
+        Some(&w.asha_s),
+        sales_invite("Meera", "meera@xperie.nz", h.roles.sales_rep),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(body_json(res).await, json!({"error": "already_invited"}));
+    let res = post(
+        h,
+        SALES_URI,
+        Some(&w.asha_s),
+        sales_invite("Rhea", "rhea@xperie.nz", h.roles.sales_rep),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let res = post(
+        h,
+        "/api/admin/invitations/studio",
+        Some(&w.asha_s),
+        staff_invite("Rhea", "rhea@xperie.nz", h.roles.artist),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(body_json(res).await, json!({"error": "already_invited"}));
+    // A client user.
+    let res = post(
+        h,
+        SALES_URI,
+        Some(&w.asha_s),
+        sales_invite("Riya", "riya@kestrel.com", h.roles.sales_rep),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body_json(res).await,
+        json!({"error": "workspace_email_required"})
+    );
+    assert_eq!(count(h, "select count(*) from app.sales_grants").await, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_sales_roles_offered_are_the_ones_the_inviter_may_give(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let uri = "/api/admin/invitations/sales-roles";
+    let names = |v: &Value| -> Vec<String> {
+        v["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let res = get_as(h, uri, &w.asha_s).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let all = body_json(res).await;
+    assert_eq!(names(&all), ["Sales rep", "Sales lead"]);
+    assert_eq!(all["roles"][0]["id"], h.roles.sales_rep.to_string());
+    assert_eq!(all["roles"][0]["builtin_key"], "sales_rep");
+
+    let (hr, hr_s) = hr_person(h).await;
+    let res = get_as(h, uri, &hr_s).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(names(&body_json(res).await), Vec::<String>::new());
+    h.studio.sales_grant(hr, h.roles.sales_rep).await.unwrap();
+    let res = get_as(h, uri, &hr_s).await;
+    assert_eq!(names(&body_json(res).await), ["Sales rep"]);
+
+    // Without users.manage: 404.
+    let lena = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let lena_s = h.session_for(lena).await;
+    assert_eq!(
+        get_as(h, uri, &lena_s).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        get_as(h, uri, &w.riya_s).await.status(),
+        StatusCode::NOT_FOUND
+    );
+}

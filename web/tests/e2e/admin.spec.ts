@@ -87,6 +87,30 @@ test('a company address that is not on the domain can only join as a freelancer'
 	await expect(dialog.getByLabel('Access ends on')).toBeVisible();
 });
 
+test('admin invites a sales-only person from the same dialog', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/people');
+	await page.getByRole('button', { name: 'Invite', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Invite someone' });
+	await dialog.getByLabel('Name').fill('Rhea Rep');
+	await dialog.getByLabel('Email or WhatsApp number').fill('rhea@xperie.nz');
+	await dialog.getByRole('combobox', { name: 'Role' }).click();
+	// The sales roles follow the studio roles, marked as sales only.
+	const rep = page.getByRole('option', { name: /^Sales rep/ });
+	await expect(rep).toContainText('Sales only');
+	await rep.click();
+	await expect(dialog.getByTestId('sales-only-note')).toContainText('Sales only');
+	await expect(dialog.getByLabel('Access ends on')).toHaveCount(0);
+	await dialog.getByRole('button', { name: 'Send invitation' }).click();
+
+	await expect(toast(page, 'Invited Rhea Rep. The invitation lasts 7 days')).toBeVisible();
+	const rhea = row(page, 'Rhea Rep');
+	await expect(rhea).toContainText('invited');
+	// Their only role is the sales role, changed on the Sales team page (no studio role here).
+	await expect(rhea).toContainText('Sales rep');
+	await expect(rhea.getByRole('combobox')).toHaveCount(0);
+});
+
 test('the old invite address opens the dialog over People', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/people/invite');
