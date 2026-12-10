@@ -34,7 +34,7 @@ export const sidebar = (page: Page): Locator =>
 		.last();
 
 /** The visible Find button (the sidebar's item; the magnifier of the phone's top strip). */
-export const findButton = (page: Page): Locator => page.getByRole('button', { name: /^Find\b/ }).first();
+export const findButton = (page: Page): Locator => page.getByRole('button', { name: /^Find\b/ }).filter({ visible: true }).first();
 
 /** Find's box: the dialog with a text field. */
 export const findDialog = (page: Page): Locator =>

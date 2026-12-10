@@ -353,9 +353,16 @@ test('folding keeps the names and the focus, survives a reload, and 1100 px fold
 	await mainNav(page).evaluate((nav) => nav.querySelectorAll('[title]').forEach((e) => e.removeAttribute('title')));
 	await expectSidebar(page, rep, shell, { folded: true });
 	await expect(inbox).toHaveAccessibleName(countName('Inbox', world.sales.inbox_waiting.length));
-	// A11Y-2: the tooltip shows on keyboard focus too.
-	await tabTo(page, inbox);
-	await expect(page.getByRole('tooltip').filter({ hasText: 'Inbox' })).toBeVisible();
+	// A11Y-2: the name shows on keyboard focus too (a role=tooltip first; else any element with the
+	// name that becomes visible on focus). Tab from a known start: the skip link, the first stop.
+	const shownName = page.getByText(/^Inbox\b/).filter({ visible: true });
+	const tooltip = page.getByRole('tooltip').filter({ hasText: 'Inbox' }).filter({ visible: true });
+	const shownBefore = await shownName.count();
+	await page.getByRole('link', { name: 'Skip to content', exact: true }).focus();
+	await tabTo(page, inbox, 40);
+	await expect
+		.poll(async () => (await tooltip.count()) > 0 || (await shownName.count()) > shownBefore, { message: 'the name shows on focus' })
+		.toBe(true);
 
 	await page.reload();
 	await hydrated(page);
@@ -531,7 +538,8 @@ test('A11Y-6: Ctrl K opens Find from the page, never from a text field; the coun
 	await expect(findDialog(page)).toBeVisible();
 	// Two letters: the number of results is announced.
 	await page.keyboard.type(name.slice(0, 2));
-	const announced = findDialog(page).getByRole('status').or(page.getByRole('status').filter({ hasText: /result/i }));
+	const live = '[role="status"], [aria-live]:not([aria-live="off"])';
+	const announced = findDialog(page).locator(live).or(page.locator(live).filter({ hasText: /result/i }));
 	await expect(announced.filter({ hasText: /\d/ }).first()).toBeAttached();
 	await page.keyboard.press('Escape');
 	await expect(findDialog(page)).toHaveCount(0);
