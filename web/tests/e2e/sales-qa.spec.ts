@@ -252,18 +252,13 @@ function dayIn(zone: string, days = 0): string {
 
 const personIdOf = (page: Page) => page.url().split('?')[0].split('/').pop()!;
 
-/** Open the phone menu of the main number and pick the call item there is. */
+/** Press the page's main Call button: "Call +91…" (browser calling) or "Call from my phone". */
 async function startCall(page: Page): Promise<'browser' | 'phone'> {
-	await page.getByTestId('phone-menu').first().click();
-	// "Call" (browser calling; its hint may follow) or "Call from my phone".
-	const browserCall = page.getByRole('menuitem', { name: /^Call(?! from my phone)/ });
-	await expect(page.getByRole('menuitem', { name: /^Call/ }).first()).toBeVisible();
-	if ((await browserCall.count()) > 0 && (await browserCall.first().isVisible())) {
-		await browserCall.first().click();
-		return 'browser';
-	}
-	await page.getByRole('menuitem', { name: /Call from my phone/ }).click();
-	return 'phone';
+	const main = page.getByTestId('call-main');
+	await expect(main).toBeVisible();
+	const phone = /^Call from my phone/.test((await main.innerText()).trim());
+	await main.click();
+	return phone ? 'phone' : 'browser';
 }
 
 /** A browser call through the fakes that ends as `status`. */
@@ -335,7 +330,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		await expect(page).toHaveURL(/\/sales\/today$/);
 		await hydrated(page);
 		await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
-		await expect.soft(page.getByTestId('today-progress')).toHaveText('0 of 50 called today');
+		await expect.soft(page.getByTestId('today-progress')).toHaveText('0 of 50 called');
 		if (size === 'desktop') await expect.soft(page.getByTestId('phone-dock')).toContainText('Ready');
 		await rec.shot(page, 'today');
 		await rec.check(page, 'Today (rep)');
@@ -361,12 +356,12 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 			await rec.shot(page, 'on-call');
 			await page.getByTestId('call-hang-up').click();
 			const t0 = Date.now();
-			await expect(page.getByTestId('wrapup-card')).toBeVisible({ timeout: 30_000 });
+			await expect(page.getByTestId('outcome-form')).toBeVisible({ timeout: 30_000 });
 			rec.note(`wrap-up card after hang-up (no answer) in ${Date.now() - t0} ms`);
 			await expect.soft(page.getByText(/^No answer · /)).toBeVisible({ timeout: 15_000 });
 			void card;
 		} else {
-			await expect(page.getByTestId('wrapup-card')).toBeVisible();
+			await expect(page.getByTestId('outcome-form')).toBeVisible();
 			await page.getByTestId('toggle-no-answer').click();
 		}
 		await rec.shot(page, 'wrapup-no-answer');
@@ -375,7 +370,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 
 	await test.step('one click: Save and next goes to the next person', async () => {
 		await page.getByTestId('wrapup-save').click();
-		await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+		await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 		await expect(page).not.toHaveURL(new RegExp(first + '$'));
 		await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+$/);
 		await hydrated(page);
@@ -392,7 +387,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 			await browserCall(page, request, 'completed');
 			await page.getByTestId('call-hang-up').click();
 			const t0 = Date.now();
-			await expect(page.getByTestId('wrapup-card')).toBeVisible({ timeout: 30_000 });
+			await expect(page.getByTestId('outcome-form')).toBeVisible({ timeout: 30_000 });
 			rec.note(`wrap-up card after hang-up (answered) in ${Date.now() - t0} ms`);
 			await expect.soft(page.getByText(/^Call ended · /)).toBeVisible({ timeout: 15_000 });
 			if (await page.getByTestId('toggle-connected').isVisible().catch(() => false)) {
@@ -400,14 +395,14 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 				await page.getByTestId('toggle-connected').click();
 			}
 		} else {
-			await expect(page.getByTestId('wrapup-card')).toBeVisible();
+			await expect(page.getByTestId('outcome-form')).toBeVisible();
 			await page.getByTestId('toggle-connected').click();
 		}
 		await rec.shot(page, 'wrapup-connected');
 		await rec.check(page, 'Wrap-up card, connected');
 	});
 
-	const card = page.getByTestId('wrapup-card');
+	const card = page.getByTestId('outcome-form');
 	await test.step('CB tomorrow with a remark', async () => {
 		await card.getByTestId('status-CB').click();
 		await card.getByTestId('chip-Tomorrow').click();
@@ -447,7 +442,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		rec.note(`status pressed on the card after booking: ${pressed.join(',')}`);
 		await rec.shot(page, 'card-after-booking');
 		await card.getByTestId('wrapup-save').click();
-		await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+		await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 		await hydrated(page);
 		await rec.shot(page, 'after-save', 'after Save and next on the connected call');
 	});
@@ -511,7 +506,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 	await test.step('the target counter moved', async () => {
 		await page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Today' }).click();
 		await hydrated(page);
-		await expect(page.getByTestId('today-progress')).toHaveText('2 of 50 called today');
+		await expect(page.getByTestId('today-progress')).toHaveText('2 of 50 called');
 		await rec.shot(page, 'today-after');
 	});
 });
@@ -609,14 +604,14 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		await page.goto('/sales/imports');
 		await hydrated(page);
 		const rows = page.getByTestId('list-row');
-		const names = await rows.locator('strong').allInnerTexts();
+		const names = await rows.locator('.name').allInnerTexts();
 		rec.note(`lists before: ${names.join(' > ')}`);
 		const autumn = rows.filter({ hasText: 'Autumn sheet' });
 		await expect(autumn).toHaveCount(1);
-		await autumn.getByTestId('list-up').focus();
-		await page.keyboard.press('Enter');
-		await expect(page.getByRole('status').filter({ hasText: 'moved up' })).toBeVisible();
-		rec.note(`lists after: ${(await rows.locator('strong').allInnerTexts()).join(' > ')}`);
+		await autumn.getByRole('button', { name: /^More for/ }).click();
+		await page.getByRole('menuitem', { name: 'Move up' }).click();
+		await expect(page.getByRole('status').filter({ hasText: 'moved up' })).toBeAttached();
+		rec.note(`lists after: ${(await rows.locator('.name').allInnerTexts()).join(' > ')}`);
 		await rec.shot(page, 'list-priority');
 	});
 
@@ -749,25 +744,36 @@ journey('J4', 'won: MS, DC, onboard, the Admin sees it', async ({ page, rec, bro
 		await signInAs(page, f.rep_a.email);
 		await page.goto(`/sales/people/${person.id}`);
 		await hydrated(page);
-		await page.getByTestId('status-MS').click();
-		await expect(page.getByTestId('status-detail')).toBeVisible();
-		await pickDate(page.getByTestId('status-detail').getByRole('button', { name: /^Meeting day/ }).first(), dayIn('Asia/Kolkata', 3));
-		await page.getByTestId('status-detail').getByTestId('meeting-time').fill('15:00');
+		// There is one place to set a status: the outcome form, opened by hand.
+		await page.getByTestId('log-outcome').click();
+		const form = page.getByTestId('outcome-form');
+		await form.getByTestId('status-MS').click();
+		await expect(form.getByTestId('status-detail')).toBeVisible();
+		await pickDate(form.getByTestId('status-detail').getByRole('button', { name: /^Meeting day/ }).first(), dayIn('Asia/Kolkata', 3));
+		await pickOption(form.getByTestId('meeting-time'), '3:00 pm');
 		await rec.shot(page, 'ms-detail');
 		await rec.check(page, 'Person page, MS detail open');
-		await page.getByTestId('status-save').click();
-		await expect(page.getByTestId('timeline').getByText(/→ MS/)).toBeVisible();
+		await form.getByTestId('wrapup-save').click();
+		await expect(form).toHaveCount(0);
+		await page.goto(`/sales/people/${person.id}`);
+		await hydrated(page);
+		await expect(page.getByTestId('timeline').getByText(/→ Meeting scheduled/)).toBeVisible();
 		await rec.shot(page, 'ms-saved');
 	});
 
 	await test.step('DC', async () => {
-		await page.getByTestId('status-DC').click();
-		if (await page.getByTestId('status-save').isVisible().catch(() => false)) {
+		await page.getByTestId('log-outcome').click();
+		const form = page.getByTestId('outcome-form');
+		await form.getByTestId('status-DC').click();
+		if (await form.getByTestId('status-detail').isVisible().catch(() => false)) {
 			rec.note('DC asked for details before saving');
 			await rec.shot(page, 'dc-detail');
-			await page.getByTestId('status-save').click();
 		}
-		await expect(page.getByTestId('timeline').getByText(/MS → DC/)).toBeVisible();
+		await form.getByTestId('wrapup-save').click();
+		await expect(form).toHaveCount(0);
+		await page.goto(`/sales/people/${person.id}`);
+		await hydrated(page);
+		await expect(page.getByTestId('timeline').getByText(/Meeting scheduled → /)).toBeVisible();
 		await rec.shot(page, 'dc-saved');
 	});
 
@@ -927,12 +933,12 @@ test('J1x probe: own leg rings before the start answer arrives (desktop)', async
 		rec.note(`calls on the server: ${calls.calls.length}`);
 		if (calls.calls[0]) await fakeCalls(request, { action: 'details', call_id: calls.calls[0].id, status: 'no-answer', talk_s: 0, duration_s: 20 });
 		await page.getByTestId('call-hang-up').click();
-		const shown = await page.getByTestId('wrapup-card').waitFor({ state: 'visible', timeout: 20_000 }).then(() => true, () => false);
+		const shown = await page.getByTestId('outcome-form').waitFor({ state: 'visible', timeout: 20_000 }).then(() => true, () => false);
 		rec.note(`wrap-up card after hang-up: ${shown ? 'shown' : 'NOT shown within 20 s'}`);
 		await rec.shot(page, 'after-hang-up');
 		await page.reload();
 		await hydrated(page);
-		const back = await page.getByTestId('wrapup-card').waitFor({ state: 'visible', timeout: 10_000 }).then(() => true, () => false);
+		const back = await page.getByTestId('outcome-form').waitFor({ state: 'visible', timeout: 10_000 }).then(() => true, () => false);
 		rec.note(`after a reload: wrap-up ${back ? 'shown' : 'not shown'}`);
 		await rec.shot(page, 'after-reload');
 		rec.write('probe');

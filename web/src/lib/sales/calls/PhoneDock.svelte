@@ -227,6 +227,8 @@
 		let lead: { release(): void } | null = null;
 		let offLive: (() => void) | null = null;
 		let stopped = false;
+		const waiter: { stop: (() => void) | null } = { stop: null };
+		let wake: (() => void) | null = null;
 
 		void (async () => {
 			// A call that ended while no tab was open still waits for its wrap-up.
@@ -242,9 +244,21 @@
 			}
 			// The server says whether calling is on for this rep (`/api/me` `calling_on`): ask for
 			// the config only then, never to be told 404.
-			if (!(page.data.me as { calling_on?: boolean } | undefined)?.calling_on) {
+			// It follows the page data: calling switched on mid-session starts without a reload.
+			const on = () => !!(page.data.me as { calling_on?: boolean } | undefined)?.calling_on;
+			if (!on()) {
 				phone.set({ configKnown: true });
-				return;
+				await new Promise<void>((resolve) => {
+					waiter.stop = $effect.root(() => {
+						$effect(() => {
+							if (on()) resolve();
+						});
+					});
+					wake = resolve;
+				});
+				waiter.stop?.();
+				waiter.stop = null;
+				if (stopped) return;
 			}
 			const cfg = await calls.getConfig();
 			if (!cfg || stopped) {
@@ -290,6 +304,8 @@
 		window.addEventListener('pagehide', giveUpPhone);
 		return () => {
 			stopped = true;
+			waiter.stop?.();
+			wake?.();
 			window.removeEventListener('pagehide', giveUpPhone);
 			narrow?.removeEventListener?.('change', setNarrow);
 			offLive?.();

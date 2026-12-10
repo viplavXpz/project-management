@@ -9,6 +9,16 @@
 
 	const label = $derived(pillLabel(phone.state.dock, phone.state.onCall));
 	let showProblem = $state(false);
+	let detailTop = $state(0);
+	// A problem that clears closes the detail, so it cannot reopen by itself with the next one.
+	$effect(() => {
+		if (!phone.state.problem) showProblem = false;
+	});
+	function toggle() {
+		showProblem = !showProblem;
+		// Under the top bar wherever it is (it is static while previewing as someone).
+		detailTop = document.querySelector('[data-testid="top-bar"]')?.getBoundingClientRect().bottom ?? 0;
+	}
 	const lit = $derived(phone.state.onCall || phone.state.dock === 'ready');
 </script>
 
@@ -18,11 +28,11 @@
 		<span class="text">{label}</span>
 		{#if phone.state.problem}
 			<!-- The detail is real text, reachable by touch and keyboard: a button opens it. -->
-			<button type="button" class="problem" aria-expanded={showProblem} onclick={() => (showProblem = !showProblem)} data-testid="phone-problem">Problem</button>
+			<button type="button" class="problem" aria-expanded={showProblem} onclick={toggle} data-testid="phone-problem">Problem</button>
 		{/if}
 	</div>
 	{#if phone.state.problem && showProblem}
-		<p class="detail" role="alert" data-testid="phone-problem-text">{phone.state.problem}</p>
+		<p class="detail" role="alert" style:top="{detailTop}px" data-testid="phone-problem-text">{phone.state.problem}</p>
 	{/if}
 {/if}
 
@@ -59,8 +69,7 @@
 		cursor: pointer;
 	}
 	.detail {
-		position: absolute;
-		top: calc(var(--top) - var(--space-1));
+		position: fixed;
 		right: var(--space-2);
 		z-index: var(--z-toast, 50);
 		max-width: min(24rem, calc(100vw - 2 * var(--space-2)));
