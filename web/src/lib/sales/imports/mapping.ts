@@ -1,6 +1,6 @@
 /** Choosing what each column of a file holds. Pure functions, so they run in Node tests. */
 
-import type { Mapping, Target } from './types';
+import type { ImportColumn, Mapping, Target } from './types';
 
 /** What a column can be, in the order the picker lists them (plain words). */
 export const TARGETS: { value: Target; label: string }[] = [
@@ -79,4 +79,26 @@ export function mappingErrors(mapping: Mapping): string[] {
 /** Start is allowed once Name and one of Phone or Email are mapped, and no two columns clash. */
 export function canStart(mapping: Mapping): boolean {
 	return mappingErrors(mapping).length === 0;
+}
+
+/** The columns (by position) the server could not give a meaning to. */
+export function unrecognisedColumns(columns: ImportColumn[]): number[] {
+	return columns.flatMap((c, i) => (c.target ? [] : [i]));
+}
+
+/** The folded line: "All 23 columns recognised" or "2 of 23 columns not recognised". */
+export function mappingSummary(columns: ImportColumn[]): string {
+	const missing = unrecognisedColumns(columns).length;
+	if (missing > 0) return `${missing} of ${columns.length} ${columns.length === 1 ? 'column' : 'columns'} not recognised`;
+	return columns.length === 1 ? 'The column is recognised' : `All ${columns.length} columns recognised`;
+}
+
+/** The mapping opens by itself only when a column was not recognised, or the file cannot start as read. */
+export function mappingStartsOpen(columns: ImportColumn[]): boolean {
+	return unrecognisedColumns(columns).length > 0 || !canStart(columns.map((c) => c.target));
+}
+
+/** A dropped file is a spreadsheet by its name (a drop skips the `accept` of a file picker). */
+export function isSheetName(name: string): boolean {
+	return /\.(csv|tsv|txt|xlsx|xlsm)$/i.test(name);
 }

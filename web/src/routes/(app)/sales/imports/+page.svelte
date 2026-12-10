@@ -7,7 +7,7 @@
 	import ImportStart from '$lib/sales/imports/ImportStart.svelte';
 	import ImportsList from '$lib/sales/imports/ImportsList.svelte';
 	import ListOrder from '$lib/sales/imports/ListOrder.svelte';
-	import MappingTable from '$lib/sales/imports/MappingTable.svelte';
+	import MappingFold from '$lib/sales/imports/MappingFold.svelte';
 	import PreviewCounts from '$lib/sales/imports/PreviewCounts.svelte';
 	import { canStart, mappingErrors } from '$lib/sales/imports/mapping';
 	import type { Counts, ImportPreview, ImportRecount, Mapping } from '$lib/sales/imports/types';
@@ -89,10 +89,6 @@
 {:else}
 	<section class="step" aria-labelledby="check-h" data-testid="import-check-step">
 		<h2 id="check-h">{preview.file_name ?? 'Apollo list'}: {preview.rows.toLocaleString('en-US')} rows</h2>
-		{#if isFile}
-			<MappingTable columns={preview.columns} bind:mapping />
-			{#each mappingProblems as p (p)}<p class="err" role="alert">{p}</p>{/each}
-		{/if}
 		{#if counts}
 			<PreviewCounts {counts} problems={isFile ? problems.filter((p) => !mappingProblems.includes(p)) : problems} bind:keepWithoutNumber={keep} />
 		{/if}
@@ -101,6 +97,7 @@
 				<input class="input" type="text" maxlength="120" bind:value={listName} {...a.input} data-testid="import-list-name" />
 			{/snippet}
 		</Field>
+		{#each mappingProblems as p (p)}<p class="err" role="alert">{p}</p>{/each}
 		<FormMessage {message} />
 		<div class="actions">
 			<button type="button" class="btn" aria-disabled={ready ? undefined : 'true'} onclick={start} data-testid="import-start">
@@ -108,6 +105,9 @@
 			</button>
 			<button type="button" class="btn quiet" onclick={cancel}>Choose another</button>
 		</div>
+		{#if isFile}
+			<MappingFold columns={preview.columns} bind:mapping />
+		{/if}
 	</section>
 {/if}
 
