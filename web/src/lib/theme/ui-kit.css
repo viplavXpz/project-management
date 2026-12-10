@@ -129,6 +129,10 @@
 	padding: var(--space-4);
 	width: max-content;
 	max-width: min(24rem, calc(100vw - 2 * var(--space-3)));
+	/* Never taller than the room beside its field: a panel that fits neither above nor below
+	   (a calendar in a dialog on a 720px screen) scrolls inside instead of leaving the screen. */
+	max-height: var(--bits-floating-available-height, none);
+	overflow-y: auto;
 }
 .ui-popover.flush {
 	padding: var(--space-2);
@@ -412,6 +416,16 @@ input.ui-field {
 	cursor: pointer;
 	user-select: none;
 	border: 1px solid transparent;
+}
+/* Short screens with a mouse (small laptops, 720-768px tall): smaller cells, so the calendar
+   fits beside a field in the middle of the screen. Touch screens and taller screens keep the
+   44px targets. */
+@media (max-height: 760px) and (pointer: fine) {
+	.ui-cal__nav,
+	.ui-cal__day {
+		width: 38px;
+		height: 36px;
+	}
 }
 .ui-cal__day[data-ist-today] {
 	border-color: var(--text-2);
