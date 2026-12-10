@@ -66,6 +66,23 @@ async function hydrated(page: Page) {
 	await page.locator('html[data-hydrated]').waitFor();
 }
 
+/** The id of the newest call on the open person's page. The card shows before the server has
+ *  recorded the call, so this waits for it (a slow machine otherwise reads an empty list). */
+async function firstCallId(page: Page): Promise<string> {
+	let id: string | undefined;
+	await expect
+		.poll(async () => {
+			id = await page.evaluate(async () => {
+				const r = await fetch('/api/sales/people/' + location.pathname.split('/').pop() + '/calls');
+				if (!r.ok) return undefined;
+				return ((await r.json()) as { calls: { id: string }[] }).calls[0]?.id;
+			});
+			return id;
+		})
+		.toBeTruthy();
+	return id as string;
+}
+
 function anitaOf(f: SalesFixture) {
 	const p = f.people.find((x) => x.owner_id === f.rep_a.id);
 	if (!p) throw new Error('rep A has people');
@@ -125,10 +142,7 @@ test('Call from the menu, hang up, and the wrap-up opens with No answer @integra
 	// Exotel rings our own leg: the phone answers it by itself.
 	await page.evaluate(() => (window as unknown as { __ring: (s: string, n: string) => void }).__ring('', ''));
 	await expect(card).toContainText('On call');
-	const callId = await page.evaluate(async () => {
-		const r = await fetch('/api/sales/people/' + location.pathname.split('/').pop() + '/calls');
-		return ((await r.json()) as { calls: { id: string }[] }).calls[0].id;
-	});
+	const callId = await firstCallId(page);
 	await fake(request, { action: 'details', call_id: callId, status: 'no-answer', talk_s: 0, duration_s: 20 });
 	await page.getByTestId('call-hang-up').click();
 	await expect(card).toContainText(/Checking result|Call ended/);
@@ -194,10 +208,7 @@ test('the Calls tab plays a recording @integration', async ({ page, request }) =
 	await page.getByRole('menuitem', { name: /^Call/ }).click();
 	await page.evaluate(() => (window as unknown as { __ring: (s: string, n: string) => void }).__ring('', ''));
 	await expect(page.getByTestId('call-card')).toContainText('On call');
-	const callId = await page.evaluate(async () => {
-		const r = await fetch('/api/sales/people/' + location.pathname.split('/').pop() + '/calls');
-		return ((await r.json()) as { calls: { id: string }[] }).calls[0].id;
-	});
+	const callId = await firstCallId(page);
 	await fake(request, {
 		action: 'details',
 		call_id: callId,
