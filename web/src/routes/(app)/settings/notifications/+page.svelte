@@ -14,7 +14,7 @@
 <svelte:head><title>Settings · Xperienz</title></svelte:head>
 
 <div class="page">
-	<PageHeader title="Settings" />
+	<PageHeader title="Settings" parent={{ label: 'Home', href: '/' }} />
 	{#if ends}
 		<p class="ends" data-testid="access-ends">Your access runs until {rowDay(ends)}.</p>
 	{/if}

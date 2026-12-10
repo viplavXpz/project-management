@@ -5,7 +5,7 @@
 <svelte:head><title>Sharing and QC · Xperienz</title></svelte:head>
 
 <article class="doc" data-testid="help-sharing">
-	<PageHeader title="Sharing and QC" />
+	<PageHeader title="Sharing and QC" parent={{ label: 'Help', href: '/help' }} />
 	<p>Two choices per project, set by the Lead or an Admin under "Sharing and QC" in the project's menu.</p>
 
 	<h2>Who shares with the client</h2>

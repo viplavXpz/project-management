@@ -31,6 +31,7 @@
 	import { page } from '$app/state';
 	import Loading from '$lib/client/Loading.svelte';
 	import NavProgress from '$lib/ui/NavProgress.svelte';
+	import { trackBack } from '$lib/ui/back-history.svelte';
 	// AI helper: the Ask button (lane 2) and the walk-through overlay (lane 1).
 	import AskButton from '$lib/assistant/AskButton.svelte';
 	import AskPanel from '$lib/assistant/Panel.svelte';
@@ -38,6 +39,9 @@
 	import GuideOverlay from '$lib/guides/Overlay.svelte';
 
 	let { data, children } = $props();
+
+	// The page before this one, for the "← Back" link of detail pages.
+	trackBack();
 
 	const access = $derived(adminAccess(data.me.studio_caps));
 	const adminHref = $derived(firstAdminPage(access));

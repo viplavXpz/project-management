@@ -61,7 +61,7 @@ test('a_client_with_one_running_project_is_not_led_in_a_circle', async ({ page, 
 	const mine: { id: string; name: string }[] = await (await page.request.get('/api/projects')).json();
 	expect(mine.length).toBeGreaterThan(1);
 	await page.goto(`/projects/${fx.projects.alpha}`);
-	await expect(page.getByRole('link', { name: 'Projects', exact: true })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Back to Projects', exact: true })).toBeVisible();
 	await signInAs(page, fx.lead_email);
 	for (const p of mine.filter((x) => x.id !== fx.projects.alpha)) {
 		expect((await page.request.post(`/api/projects/${p.id}/archive`)).ok()).toBeTruthy();
@@ -69,10 +69,10 @@ test('a_client_with_one_running_project_is_not_led_in_a_circle', async ({ page, 
 	await signInAs(page, fx.client_lead_email);
 	await page.goto(`/projects/${fx.projects.alpha}`);
 	await ready(page);
-	await expect(page.getByRole('link', { name: 'Projects', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Back to Projects', exact: true })).toHaveCount(0);
 	// From an archived one the way back is the running one, by its name.
 	await page.goto(`/projects/${fx.projects.beta}`);
-	await page.getByRole('link', { name: 'Alpha', exact: true }).click();
+	await page.getByRole('link', { name: 'Back to Alpha', exact: true }).click();
 	await expect(page).toHaveURL(new RegExp(`/projects/${fx.projects.alpha}$`));
 });
 

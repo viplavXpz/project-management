@@ -5,6 +5,7 @@
 	 */
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api/client';
+	import BackLink from '$lib/ui/BackLink.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import InboxList from '$lib/sales/whatsapp/InboxList.svelte';
 	import InboxPane from '$lib/sales/whatsapp/InboxPane.svelte';
@@ -83,7 +84,7 @@
 	</div>
 	<div class="right">
 		{#if selected}
-			<a class="back" href={href({ person: null })}>Back to the list</a>
+			<div class="back"><BackLink exact parent={{ label: 'the list', href: href({ person: null }) }} /></div>
 			{#key selected.person_id}
 				<InboxPane item={selected} onresolved={resolved} />
 			{/key}
@@ -116,9 +117,7 @@
 			display: none;
 		}
 		.back {
-			display: inline-flex;
-			align-items: center;
-			min-height: 44px;
+			display: block;
 			margin-bottom: var(--space-2);
 		}
 	}
