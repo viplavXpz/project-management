@@ -60,6 +60,12 @@ describe('no native controls', () => {
 		expect(own(/^\s*\.checks\s*[,{]/m)).toEqual([]);
 	});
 
+	it('reordering_is_move_up_and_move_down_in_the_row_menu_not_up_and_down_buttons', () => {
+		// `moveEntries` in menu-order.ts. The ones left are sales screens for their lanes to change.
+		const pair = (t: string) => />\s*(Up|Down)\s*<\/button>/.test(t);
+		expect(names(pair)).toEqual(['lib/sales/imports/ListOrder.svelte', 'lib/sales/people/StatusSettings.svelte']);
+	});
+
 	it('the_guard_sees_what_it_should', () => {
 		expect(nativeSelect('<select class="input"></select>')).toBe(true);
 		expect(nativeDateOrTime('<input class="input" type="time" onchange={(e) => go(e)} />')).toBe(true);
