@@ -10,27 +10,27 @@
 {#if numbers.rows.length === 0}
 	<EmptyState line="No calls or meetings in these days." testid="numbers-empty" />
 {:else}
-	<table class="numbers" aria-label="Numbers by {cutLabel(numbers.by).toLowerCase()}">
+	<table class="data numbers" aria-label="Numbers by {cutLabel(numbers.by).toLowerCase()}">
 		<thead>
 			<tr>
 				<th scope="col">{cutLabel(numbers.by)}</th>
-				{#each COLUMNS as c (c.label)}<th scope="col" class="n">{c.label}</th>{/each}
-				{#if withList}<th scope="col">Per 100 people</th>{/if}
+				{#each COLUMNS as c (c.label)}<th scope="col" class="num">{c.label}</th>{/each}
+				{#if withList}<th scope="col" class="num">Per 100 people</th>{/if}
 			</tr>
 		</thead>
 		<tbody>
 			{#each numbers.rows as r (r.key)}
 				<tr data-testid="numbers-row">
 					<th scope="row" data-label={cutLabel(numbers.by)}>{r.label}</th>
-					{#each cells(r) as c (c.label)}<td class="n" data-label={c.label}>{c.value}</td>{/each}
-					{#if withList}<td data-label="Per 100 people">{per100(r)}</td>{/if}
+					{#each cells(r) as c (c.label)}<td class="num" data-label={c.label}>{c.value}</td>{/each}
+					{#if withList}<td class="num" data-label="Per 100 people">{per100(r)}</td>{/if}
 				</tr>
 			{/each}
 		</tbody>
 		<tfoot>
 			<tr data-testid="numbers-total">
 				<th scope="row">Total</th>
-				{#each cells(numbers.totals) as c (c.label)}<td class="n" data-label={c.label}>{c.value}</td>{/each}
+				{#each cells(numbers.totals) as c (c.label)}<td class="num" data-label={c.label}>{c.value}</td>{/each}
 				{#if withList}<td></td>{/if}
 			</tr>
 		</tfoot>
@@ -50,35 +50,18 @@
 
 <style>
 	.numbers {
-		width: 100%;
-		border-collapse: collapse;
 		margin-bottom: var(--space-5);
-	}
-	th,
-	td {
-		padding: var(--space-2) var(--space-3);
-		text-align: left;
-		color: var(--text);
-	}
-	thead th {
-		color: var(--text-2);
-		font: var(--t-label);
 	}
 	tbody th,
 	tfoot th {
 		color: var(--text-strong);
 		font-weight: 600;
 	}
-	tbody tr,
-	tfoot tr {
-		border-top: 1px solid var(--border);
-	}
 	tfoot td,
 	tfoot th {
 		font-weight: 600;
 	}
-	.n {
-		text-align: right;
+	.num {
 		font-variant-numeric: tabular-nums;
 	}
 	.reasons ul {
@@ -124,6 +107,14 @@
 		}
 		.numbers th {
 			padding: 0;
+			border-top: 0;
+		}
+		.numbers td {
+			border-top: 0;
+		}
+		.numbers :global(tbody tr),
+		.numbers :global(tfoot tr) {
+			border-top: 1px solid var(--border);
 		}
 	}
 </style>

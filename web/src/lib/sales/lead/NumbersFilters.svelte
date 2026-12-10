@@ -40,26 +40,30 @@
 </script>
 
 <div class="filters">
-	<Field label="Days" error={valid ? null : 'Choose up to 400 days.'} width="date">
-		{#snippet children(a)}
-			<DateRangePicker bind:value={range} label="Days" {...a.kit} onValueChange={picked} />
-		{/snippet}
-	</Field>
-	{#if canCut}
-		<Field label="Cut by" width="date">
+	<!-- Each field in its own cell: wide enough for "Wed, 11 Nov 2026 to Thu, 10 Dec 2026", so Days
+	     never runs under Cut by, and all three stay on one row from tablet up. -->
+	<div class="cell days">
+		<Field label="Days" error={valid ? null : 'Choose up to 400 days.'} width="full">
 			{#snippet children(a)}
-				<Select
-					bind:value={by}
-					options={CUTS}
-					{...a.kit}
-					onValueChange={() => {
-						if (valid) onchange();
-					}}
-				/>
+				<DateRangePicker bind:value={range} label="Days" {...a.kit} onValueChange={picked} />
 			{/snippet}
 		</Field>
-	{/if}
+	</div>
 	{#if canCut}
+		<div class="cell cut">
+			<Field label="Cut by" width="full">
+				{#snippet children(a)}
+					<Select
+						bind:value={by}
+						options={CUTS}
+						{...a.kit}
+						onValueChange={() => {
+							if (valid) onchange();
+						}}
+					/>
+				{/snippet}
+			</Field>
+		</div>
 		<a class="btn quiet" href={csv} download data-testid="numbers-csv">Download CSV</a>
 	{/if}
 </div>
@@ -71,5 +75,20 @@
 		align-items: flex-end;
 		gap: var(--space-3) var(--space-5);
 		margin-bottom: var(--space-5);
+	}
+	.days {
+		flex: 0 1 22rem;
+	}
+	.cut {
+		flex: 0 1 10rem;
+	}
+	.cell {
+		min-width: 0;
+	}
+	@media (max-width: 767px) {
+		.days,
+		.cut {
+			flex: 1 1 100%;
+		}
 	}
 </style>
