@@ -1,7 +1,7 @@
 /**
  * Sales redesign, Part 3: the outcome form on the lead page (it replaced the floating wrap-up card).
  * "Call from my phone" (the page's Call button) opens the form with focus in it; No answer saves
- * NR and attempt 1; a connected call saves CB tomorrow with a remark; Later today is a chip; keys
+ * No response and attempt 1; a connected call saves CB tomorrow with a remark; Later today is a chip; keys
  * 1 to 6, T, L and Ctrl+Enter work while the form has focus; Escape is ignored while the outcome
  * is unsaved; a call from the rep's phone survives a reload; an outcome can also be logged by hand.
  */
@@ -53,7 +53,7 @@ async function saveAndBack(page: Page, personId: string) {
 	await hydrated(page);
 }
 
-test('no answer: the person shows NR and attempt 1', async ({ page }) => {
+test('no answer: the person shows No response and attempt 1', async ({ page }) => {
 	const p = mineAt(0);
 	await noDialler(page);
 	await signInAs(page, f.rep_a.email);
@@ -62,7 +62,7 @@ test('no answer: the person shows NR and attempt 1', async ({ page }) => {
 	await callFromPhone(page);
 	await page.getByTestId('toggle-no-answer').click();
 	await saveAndBack(page, p.id);
-	await expect(page.getByTestId('timeline').getByText('NR. No answer, attempt 1.')).toBeVisible();
+	await expect(page.getByTestId('timeline').getByText('No response. No answer, attempt 1.')).toBeVisible();
 	await expect(page.getByTestId('next-step')).toBeVisible();
 });
 
@@ -79,7 +79,7 @@ test('connected: CB tomorrow with a remark lands on the timeline', async ({ page
 	await form.getByTestId('chip-Tomorrow').click();
 	await form.getByTestId('wrapup-remark').fill('Liked the mixer film.');
 	await saveAndBack(page, p.id);
-	await expect(page.getByTestId('timeline').getByText('CB. Liked the mixer film.')).toBeVisible();
+	await expect(page.getByTestId('timeline').getByText('Call back. Liked the mixer film.')).toBeVisible();
 	await expect(page.getByTestId('next-step')).toContainText('Call back');
 });
 
@@ -101,7 +101,7 @@ test('connected: the Later today chip saves a call-back with a time and moves on
 	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	await expect(page.getByTestId('timeline').getByText('CB. In a meeting, call later.')).toBeVisible();
+	await expect(page.getByTestId('timeline').getByText('Call back. In a meeting, call later.')).toBeVisible();
 	await expect(page.getByTestId('next-step')).toContainText('Call back');
 });
 
@@ -143,7 +143,9 @@ test('Escape is ignored while the outcome is unsaved, and a call to someone else
 	await page.getByRole('link', { name: second.name, exact: true }).click();
 	await expect(page.getByRole('heading', { name: second.name, level: 1 })).toBeVisible();
 	await expect(page.getByTestId('call-main')).toHaveAttribute('aria-disabled', 'true');
-	await page.goto('/sales/today');
+	// In the app, not a reload: a reload takes the rep back to the lead (the next test).
+	await page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Today' }).click();
+	await expect(page).toHaveURL(/\/sales\/today$/);
 	await expect(page.getByTestId('outcome-waiting')).toBeVisible();
 	await page.getByTestId('open-outcome').click();
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
@@ -192,7 +194,7 @@ test('a call from my phone survives a reload until it is saved', async ({ page }
 	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 });
 
-test('a call back from the no answer form sets CB', async ({ page }) => {
+test('a call back from the no answer form sets Call back', async ({ page }) => {
 	const p = mineAt(3);
 	await noDialler(page);
 	await signInAs(page, f.rep_a.email);
@@ -203,7 +205,7 @@ test('a call back from the no answer form sets CB', async ({ page }) => {
 	await page.getByTestId('call-back-on').click();
 	await page.getByTestId('callback').getByRole('button', { name: 'Tomorrow' }).click();
 	await saveAndBack(page, p.id);
-	await expect(page.getByTestId('timeline').getByText(/^CB\. No answer, attempt 1\./)).toBeVisible();
+	await expect(page.getByTestId('timeline').getByText(/^Call back\. No answer, attempt 1\./)).toBeVisible();
 });
 
 test('an outcome can be logged by hand, without a call', async ({ page }) => {
@@ -234,7 +236,9 @@ test('the form has no accessibility violations at desktop and phone width', asyn
 		await page.goto(`/sales/people/${p.id}`);
 		await hydrated(page);
 		await callFromPhone(page);
-		const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+		// At phone width the form is a sheet that fades in: check it once it is drawn, not half-faded.
+		await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)));
+		const axe =await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
 		expect(axe.violations.map((v) => v.id), `${width}px`).toEqual([]);
 		// Save it, so the next width starts clean.
 		await page.getByTestId('toggle-no-answer').click();

@@ -119,7 +119,7 @@ test('a rep without calling sees "Call from my phone" and no dock @integration',
 	await page.goto(`/sales/people/${anita.id}`);
 	await hydrated(page);
 	await expect(page.getByTestId('phone-dock')).toHaveCount(0);
-	await page.getByRole('button', { name: anita.phone }).click();
+	await page.getByRole('button', { name: `Options for ${anita.phone}` }).click();
 	await expect(page.getByRole('menuitem', { name: /Call from my phone/ })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: /^Call$/ })).toHaveCount(0);
 });
@@ -134,7 +134,7 @@ test('Call from the menu, hang up, and the wrap-up opens with No answer @integra
 	await hydrated(page);
 	await expect(page.getByTestId('phone-dock')).toContainText('Ready');
 	// A row click never rings anyone: only the menu item does.
-	await page.getByRole('button', { name: anita.phone }).click();
+	await page.getByRole('button', { name: `Options for ${anita.phone}` }).click();
 	await page.getByRole('menuitem', { name: /^Call/ }).click();
 	const card = page.getByTestId('call-card');
 	await expect(card).toBeVisible();
@@ -158,7 +158,7 @@ test('leaving the sales area mid-call keeps the call card @integration', async (
 	await page.goto(`/sales/people/${anita.id}`);
 	await hydrated(page);
 	await expect(page.getByTestId('phone-dock')).toContainText('Ready');
-	await page.getByRole('button', { name: anita.phone }).click();
+	await page.getByRole('button', { name: `Options for ${anita.phone}` }).click();
 	await page.getByRole('menuitem', { name: /^Call/ }).click();
 	const card = page.getByTestId('call-card');
 	await expect(card).toBeVisible();
@@ -204,7 +204,7 @@ test('the Calls tab plays a recording @integration', async ({ page, request }) =
 	await expect(page.getByTestId('phone-dock')).toContainText('Ready');
 	const url = 'https://recordings.exotel.example/e2e.mp3';
 	await fake(request, { action: 'recording', url });
-	await page.getByRole('button', { name: anita.phone }).click();
+	await page.getByRole('button', { name: `Options for ${anita.phone}` }).click();
 	await page.getByRole('menuitem', { name: /^Call/ }).click();
 	await page.evaluate(() => (window as unknown as { __ring: (s: string, n: string) => void }).__ring('', ''));
 	await expect(page.getByTestId('call-card')).toContainText('On call');

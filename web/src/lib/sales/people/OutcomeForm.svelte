@@ -99,10 +99,14 @@
 			.catch(() => {});
 	});
 
-	// A different person or call starts a fresh form; the focus goes into it.
+	// A different person or call starts a fresh form; the focus goes into it. Keyed on the ids, not
+	// the objects: the page reloads the same person after a meeting is booked from this form, and
+	// that must not wipe what the rep chose (the booked meeting, the remark).
+	const personId = $derived(person.id);
+	const callId = $derived(pending?.callId);
 	$effect(() => {
-		void person.id;
-		void pending?.callId;
+		void personId;
+		void callId;
 		chosen = null;
 		input = { ...EMPTY_INPUT };
 		later = false;

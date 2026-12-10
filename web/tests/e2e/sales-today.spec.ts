@@ -130,8 +130,9 @@ test('day settings: the lead changes a rep target and the Admin sees the Team se
 	await page.goto('/sales/settings/day');
 	await hydrated(page);
 	await expect(page.getByTestId('day-settings')).toBeVisible();
-	// The lead has no Team section: that is the Admin's.
-	await expect(page.getByTestId('settings-menu').getByRole('link')).toHaveText(['Statuses', 'The day', 'WhatsApp', 'Email and meetings', 'Team board', 'Reasons']);
+	// One section per page. Team is for everyone with sales settings, the lead too; Calling for
+	// whoever runs calling (the lead does).
+	await expect(page.getByTestId('settings-menu').getByRole('link')).toHaveText(['Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email and meetings', 'Team board', 'Reasons']);
 	const row = page.getByTestId('rep-row').filter({ hasText: 'Ravi' });
 	await row.getByRole('button', { name: /more for/i }).click();
 	await page.getByRole('menuitem', { name: 'Change day…' }).click();

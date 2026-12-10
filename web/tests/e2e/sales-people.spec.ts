@@ -91,13 +91,16 @@ test('a rep sets a call back for tomorrow', async ({ page }) => {
 	await expect(form).toHaveCount(0);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	await expect(page.getByTestId('timeline').getByText('UNKNOWN → CB')).toBeVisible();
+	await expect(page.getByTestId('timeline').getByText('Unknown → Call back')).toBeVisible();
 	await expect(page.getByTestId('person-header')).toBeVisible();
 	await expect(page.getByTestId('next-step')).toContainText('Call back');
-	// Without a date nothing is saved: Save and next asks for it.
+	// Without a date nothing is saved: Save and next is dimmed (aria-disabled, still pressable) and,
+	// pressed, asks for it.
 	await page.getByTestId('log-outcome').click();
 	await page.getByTestId('outcome-form').getByTestId('status-CB').click();
-	await page.getByTestId('outcome-form').getByTestId('wrapup-save').click();
+	const save = page.getByTestId('outcome-form').getByTestId('wrapup-save');
+	await expect(save).toHaveAttribute('aria-disabled', 'true');
+	await save.click({ force: true });
 	await expect(page.getByText('Pick the day to follow up.')).toBeVisible();
 });
 
@@ -127,7 +130,7 @@ test.describe('a rep in London', () => {
 		await expect(form).toHaveCount(0);
 		await page.goto(`/sales/people/${p.id}`);
 		await hydrated(page);
-		await expect(page.getByTestId('timeline').getByText('UNKNOWN → MS')).toBeVisible();
+		await expect(page.getByTestId('timeline').getByText('Unknown → Meeting scheduled')).toBeVisible();
 		const person = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { meeting_at: string };
 		expect(Date.parse(person.meeting_at)).toBe(Date.parse('2027-06-10T14:00:00Z'));
 	});

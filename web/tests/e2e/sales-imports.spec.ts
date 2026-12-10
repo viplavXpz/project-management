@@ -73,6 +73,8 @@ test('mapping: a clash or a missing name stops Start, and says why', async ({ pa
 	await check(page);
 	const start = page.getByTestId('import-start');
 	await expect(start).not.toHaveAttribute('aria-disabled', 'true');
+	// Every column was recognised, so the mapping starts folded: open it to change one.
+	await page.getByTestId('mapping-toggle').click();
 
 	// Two columns holding the phone: an error under both, Start waits.
 	await pickOption(page.getByLabel('What column Call Date holds'), 'Phone');

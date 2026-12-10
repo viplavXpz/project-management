@@ -208,7 +208,9 @@ test('choosing Company onboarded on the person page opens onboarding, not a plai
 	expect(set.ok(), await set.text()).toBeTruthy();
 	await page.goto(`/sales/people/${person.id}`);
 	await hydrated(page);
-	await pickOption(page.getByTestId('status-more'), 'CO · Company onboarded');
+	// The status is set through the outcome form (Log an outcome); statuses are shown by name.
+	await page.getByTestId('log-outcome').click();
+	await pickOption(page.getByTestId('outcome-form').getByTestId('status-more'), 'Company onboarded');
 	const dialog = page.getByRole('dialog', { name: `Mark ${company.name} onboarded` });
 	await expect(dialog).toBeVisible();
 	await dialog.getByLabel('Project name').fill('Launch film');
