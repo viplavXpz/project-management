@@ -62,9 +62,14 @@
 	}
 
 	const changed = async () => {
+		problem = '';
 		await invalidate('app:sales_team');
 	};
 </script>
+
+<!-- Any other click on the page (before its own action runs) clears the message; an action that
+     finds the rep missing sets it again afterwards. -->
+<svelte:window onclickcapture={() => (problem = '')} />
 
 <svelte:head><title>Team · Sales</title></svelte:head>
 
