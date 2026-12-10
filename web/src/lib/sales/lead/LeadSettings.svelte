@@ -53,19 +53,19 @@
 	{:else if form}
 		<form onsubmit={save} novalidate>
 			{#if part === 'board'}
-			<Field label="Pick-up flag: under this share of the team's, in percent" hint="A rep whose pick-up rate is under this is flagged.">
+			<Field label="Pick-up flag: under this share of the team's, in percent" hint="A rep whose pick-up rate is under this is flagged." width="date">
 				{#snippet children(a)}<input class="input" type="number" min="1" max="100" bind:value={form!.pickupPercent} {...a.input} />{/snippet}
 			</Field>
-			<Field label="Pick-up flag: working days to look at">
+			<Field label="Pick-up flag: working days to look at" width="date">
 				{#snippet children(a)}<input class="input" type="number" min="1" max="14" bind:value={form!.pickupDays} {...a.input} />{/snippet}
 			</Field>
-			<Field label="Pick-up flag: fewest dials" hint="Fewer dials than this are never flagged.">
+			<Field label="Pick-up flag: fewest dials" hint="Fewer dials than this are never flagged." width="date">
 				{#snippet children(a)}<input class="input" type="number" min="0" bind:value={form!.pickupMinDials} {...a.input} />{/snippet}
 			</Field>
-			<Field label="Late follow-ups before a rep is flagged" hint="More than this number is flagged.">
+			<Field label="Late follow-ups before a rep is flagged" hint="More than this number is flagged." width="date">
 				{#snippet children(a)}<input class="input" type="number" min="0" bind:value={form!.lateFollowUps} {...a.input} />{/snippet}
 			</Field>
-			<Field label="Fresh leads: warn when they cover fewer working days than this">
+			<Field label="Fresh leads: warn when they cover fewer working days than this" width="date">
 				{#snippet children(a)}<input class="input" type="number" min="1" max="60" bind:value={form!.freshDays} {...a.input} />{/snippet}
 			</Field>
 			{:else}

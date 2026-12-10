@@ -59,6 +59,9 @@
 <style>
 	.fld {
 		display: grid;
+		/* One column as wide as the field itself: the sentence under a short field may run past it
+		   (below), but it never stretches the control. */
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-1);
 		max-width: 360px;
 		min-width: 0;

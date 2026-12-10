@@ -105,12 +105,14 @@
 				<input type="checkbox" class="switch" role="switch" bind:checked={alternate} />
 				Alternate morning and afternoon
 			</label>
-			<Field label="Working hours start (each person's own time)" width="date">
-				{#snippet children(a)}<Select bind:value={start} options={timeOptions([start])} {...a.kit} testid="day-start" />{/snippet}
-			</Field>
-			<Field label="Working hours end" width="date">
-				{#snippet children(a)}<Select bind:value={end} options={timeOptions([end])} {...a.kit} testid="day-end" />{/snippet}
-			</Field>
+			<div class="hours">
+				<Field label="Working hours start (each person's own time)" width="date">
+					{#snippet children(a)}<Select bind:value={start} options={timeOptions([start])} {...a.kit} testid="day-start" />{/snippet}
+				</Field>
+				<Field label="Working hours end" width="date">
+					{#snippet children(a)}<Select bind:value={end} options={timeOptions([end])} {...a.kit} testid="day-end" />{/snippet}
+				</Field>
+			</div>
 		</form>
 
 		{#if loaded}
@@ -124,14 +126,25 @@
 		margin: 0 0 var(--space-4);
 		font: var(--t-head);
 	}
+	/* One field under the other (the form's own column); a field beside another only where the two
+	   are a pair. */
 	.rule {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-end;
-		gap: var(--space-3) var(--space-4);
 		margin-bottom: var(--space-6);
 	}
 	.rule :global(.fld + .fld) {
 		margin-top: 0;
+	}
+	/* The switch's label is as wide as its words, not the form (a click beside it does nothing). */
+	.rule :global(.check) {
+		justify-self: start;
+	}
+	.hours {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: var(--space-3) var(--space-4);
+	}
+	.hours :global(.fld) {
+		flex: 0 0 200px;
 	}
 </style>
