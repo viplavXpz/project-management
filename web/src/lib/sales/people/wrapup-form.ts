@@ -1,4 +1,4 @@
-/** What the wrap-up card shows and sends (design §8.2). Pure, so it runs in the unit tests;
+/** What the outcome form shows and sends (design §8.2). Pure, so it runs in the unit tests;
  *  `OutcomeForm.svelte` draws it. */
 import type { PendingWrapUp } from '../wrapup.svelte';
 import type { SetStatusBody, WrapUpResult } from './types';
@@ -11,42 +11,6 @@ export function formFor(connected: boolean | undefined | null): Form {
 	if (connected === true) return 'connected';
 	if (connected === false) return 'no_answer';
 	return 'either';
-}
-
-/** The words on the card's buttons, in order. */
-export function buttonsFor(form: 'no_answer' | 'connected'): string[] {
-	return form === 'no_answer'
-		? ['Save and next', 'Call again', 'WhatsApp instead', 'Call back on…']
-		: ['Book meeting', 'Send brochure', 'Later today', 'Save and next'];
-}
-
-/** The card's own state: open or shrunk to the pill, and whether a save is under way. */
-export interface Card {
-	expanded: boolean;
-	saving: boolean;
-}
-
-export const OPEN_CARD: Card = { expanded: true, saving: false };
-
-/** Escape shrinks the card to the pill; it never closes it (a call must be wrapped up). */
-export function onEscape(card: Card): Card {
-	return { ...card, expanded: false };
-}
-
-/** Whether a key shrinks the card: Escape pressed in the card itself. An Escape a date picker,
- *  menu or dialog has already used (`defaultPrevented`), or one pressed elsewhere on the page,
- *  leaves the card as it is. Shrinking keeps what the rep chose and typed. */
-export function shrinksOn(e: { key: string; defaultPrevented: boolean }, inCard: boolean): boolean {
-	return e.key === 'Escape' && !e.defaultPrevented && inCard;
-}
-
-/** Save is off while a save runs, and for a connected call until a status is chosen. */
-export function saveDisabled(form: 'no_answer' | 'connected', card: Card, status: SetStatusBody | null): boolean {
-	return card.saving || (form === 'connected' && !status);
-}
-
-export function pillText(count = 1): string {
-	return count === 1 ? '1 call to wrap up' : `${count} calls to wrap up`;
 }
 
 export interface Draft {
@@ -73,22 +37,9 @@ export function bodyFor(
 	return body;
 }
 
-/** Where to go after a save: the next person when there is one, else nowhere (the card closes). */
-export function destination(res: Pick<WrapUpResult, 'next_person_id'>): string | null {
-	return res.next_person_id ? `/sales/people/${res.next_person_id}` : null;
-}
-
 /** "No answer · Sana Iqbal · attempt 3". */
 export function noAnswerHeading(name: string, tries: number | null): string {
 	return tries && tries > 0 ? `No answer · ${name} · attempt ${tries}` : `No answer · ${name}`;
-}
-
-/** "Call ended · 2 min 14 s · Anita Rao" (the length only when known). */
-export function connectedHeading(name: string, seconds: number | null): string {
-	if (!seconds || seconds <= 0) return `Call ended · ${name}`;
-	const m = Math.floor(seconds / 60);
-	const s = seconds % 60;
-	return `Call ended · ${m > 0 ? `${m} min ` : ''}${s} s · ${name}`;
 }
 
 /** The line after a no-answer save: when the person comes back to the list. */

@@ -54,13 +54,13 @@ describe('toast_places', () => {
 
 describe('toasts_never_cover_a_form', () => {
 	it('sit_at_the_bottom_centre_when_no_form_is_on_the_page', () => {
-		expect(toastCorner({ form: false, narrow: false })).toBe('centre');
-		expect(toastCorner({ form: false, narrow: true })).toBe('centre');
+		expect(toastCorner({ form: false, stacked: false })).toBe('centre');
+		expect(toastCorner({ form: false, stacked: true })).toBe('centre');
 	});
 	it('move_to_the_bottom_left_beside_a_form_on_a_wide_screen', () => {
-		expect(toastCorner({ form: true, narrow: false })).toBe('left');
+		expect(toastCorner({ form: true, stacked: false })).toBe('left');
 	});
-	it('go_to_the_top_over_a_form_sheet_on_a_phone', () => {
-		expect(toastCorner({ form: true, narrow: true })).toBe('top');
+	it('go_to_the_top_where_the_page_stacks_phone_and_tablet', () => {
+		expect(toastCorner({ form: true, stacked: true })).toBe('top');
 	});
 });

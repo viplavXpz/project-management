@@ -1,6 +1,6 @@
 /**
  * Questions the sales pages ask the server that it may answer "not now" or "off" (a top-up
- * asked less than ten minutes ago: 429; calling not set up for this rep: 404). Every page change
+ * asked less than ten minutes ago: 429). Every page change
  * would ask again and get the same answer, so a tab remembers when it last asked
  * (`sessionStorage`, per tab) and does not ask again for a while.
  */

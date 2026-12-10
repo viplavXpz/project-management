@@ -8,15 +8,22 @@
 	import { pillLabel } from './pill';
 
 	const label = $derived(pillLabel(phone.state.dock, phone.state.onCall));
+	let showProblem = $state(false);
 	const lit = $derived(phone.state.onCall || phone.state.dock === 'ready');
 </script>
 
 {#if phone.state.calling && label}
-	<div class="pill" data-testid="phone-dock" data-state={phone.state.dock} role="status" aria-live="polite" title={phone.state.problem ?? undefined}>
+	<div class="pill" data-testid="phone-dock" data-state={phone.state.dock} role="status" aria-live="polite">
 		<span class="dot" data-on={lit}></span>
 		<span class="text">{label}</span>
-		{#if phone.state.problem}<span class="problem">Problem</span>{/if}
+		{#if phone.state.problem}
+			<!-- The detail is real text, reachable by touch and keyboard: a button opens it. -->
+			<button type="button" class="problem" aria-expanded={showProblem} onclick={() => (showProblem = !showProblem)} data-testid="phone-problem">Problem</button>
+		{/if}
 	</div>
+	{#if phone.state.problem && showProblem}
+		<p class="detail" role="alert" data-testid="phone-problem-text">{phone.state.problem}</p>
+	{/if}
 {/if}
 
 <style>
@@ -43,7 +50,26 @@
 		background: var(--success);
 	}
 	.problem {
+		padding: 0;
+		border: 0;
+		background: none;
 		color: var(--danger);
+		font: inherit;
+		text-decoration: underline;
+		cursor: pointer;
+	}
+	.detail {
+		position: absolute;
+		top: calc(var(--top) - var(--space-1));
+		right: var(--space-2);
+		z-index: var(--z-toast, 50);
+		max-width: min(24rem, calc(100vw - 2 * var(--space-2)));
+		margin: 0;
+		padding: var(--space-2) var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		background: var(--surface-2);
+		color: var(--text-strong);
 	}
 	/* A phone's top bar has no room for words: the dot and the state only. */
 	@media (max-width: 480px) {

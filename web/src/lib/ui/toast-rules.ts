@@ -62,9 +62,10 @@ export function toastLift(bars: { top: number; bottom: number }[], viewportHeigh
 /**
  * Where the stack sits so it never covers a form the rep is filling in (a part of the page marked
  * `data-toast-clear`: the outcome form). Beside it on a wide screen (the form is the right-hand
- * column, so the stack goes bottom left); over its sheet on a phone, at the top.
+ * column, so the stack goes bottom left); where the page stacks (1023 px and below: the form is
+ * a block under the history, or a sheet on a phone), at the top.
  */
-export function toastCorner(s: { form: boolean; narrow: boolean }): 'centre' | 'left' | 'top' {
+export function toastCorner(s: { form: boolean; stacked: boolean }): 'centre' | 'left' | 'top' {
 	if (!s.form) return 'centre';
-	return s.narrow ? 'top' : 'left';
+	return s.stacked ? 'top' : 'left';
 }

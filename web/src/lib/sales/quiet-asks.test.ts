@@ -23,7 +23,7 @@ describe('asking a question the server answers "not now" to', () => {
 	it('keeps_each_question_apart', () => {
 		const s = store();
 		markAsked(s, 'top-up:u1', 5_000);
-		expect(askedRecently(s, 'calling-off:u1', 5_001, MIN)).toBe(false);
+		expect(askedRecently(s, 'top-up:u1b', 5_001, MIN)).toBe(false);
 		expect(askedRecently(s, 'top-up:u2', 5_001, MIN)).toBe(false);
 	});
 

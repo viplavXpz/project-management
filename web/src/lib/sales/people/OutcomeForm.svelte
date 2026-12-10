@@ -56,7 +56,9 @@
 	import type { PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
 	import { comesBackText, formFor, noAnswerHeading } from './wrapup-form';
 
-	let { person, pending = null, onclose }: {
+	let { person, pending = null, onclose, dirty: isDirty = $bindable(false) }: {
+		/** Something is typed or chosen (the phone sheet then ignores Escape). */
+		dirty?: boolean;
 		person: PersonDetail;
 		/** The call waiting for its outcome, when there is one for this person. */
 		pending?: PendingWrapUp | null;
@@ -136,6 +138,9 @@
 	const laterNow = $derived(later && isCallBack);
 	const ready = $derived(saveReady({ form, hasStatus: statusBody !== null, later: laterNow, saving }));
 	const dirty = $derived(chosen !== null || remark.trim() !== '' || later);
+	$effect(() => {
+		isDirty = dirty;
+	});
 
 	const mainPhone = $derived(person.phones.find((p) => p.is_main) ?? person.phones[0]);
 	const personRef = $derived({
@@ -207,7 +212,6 @@
 			remark,
 			today
 		});
-		let doneText = 'Outcome saved';
 		let to: string | null | undefined;
 		let ok = false;
 		if (plan.kind === 'wrapup' && pending) {
@@ -241,8 +245,8 @@
 				if (r.status === 'error') failed(r.code ?? '', r.message);
 			}
 			if (ok && plan.note) {
+				// One "Outcome saved" is enough: the note has no toast of its own.
 				const r = await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/people/${person.id}/notes`, { text: plan.note }), {
-					done: doneText,
 					messages: PEOPLE_MESSAGES
 				});
 				if (r.status === 'error') {
@@ -254,7 +258,6 @@
 		}
 		saving = false;
 		if (!ok) return;
-		doneText = '';
 		wrapUp.close();
 		if (after) return after();
 		if (to) void goto(to);

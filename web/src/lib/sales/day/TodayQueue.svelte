@@ -2,7 +2,7 @@
 	/**
 	 * Today as one queue in call order (sales redesign, Part 3): Late and due, Call back at a set
 	 * time, Try again, Fresh. A heading shows only where there is somebody. Each row: the person,
-	 * their company, the status by name, the last note on one line, the tries, their own time when
+	 * their company, the status by name, the last note on one line, their own time when
 	 * it differs from the rep's; a Call button per row (it opens the lead and dials). Pressing the
 	 * row opens the lead. "Done today" (folded) lists who was called and what was set.
 	 */

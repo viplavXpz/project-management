@@ -14,7 +14,7 @@
 	function measure() {
 		corner = toastCorner({
 			form: document.querySelector('[data-toast-clear]') !== null,
-			narrow: window.matchMedia?.('(max-width: 767px)').matches ?? false
+			stacked: window.matchMedia?.('(max-width: 1023px)').matches ?? false
 		});
 		const bars = [...document.querySelectorAll<HTMLElement>('[data-bottom-bar]')]
 			.map((el) => el.getBoundingClientRect())

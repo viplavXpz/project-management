@@ -138,6 +138,7 @@
 	const pending = $derived(wrapUp.pending);
 	const pendingHere = $derived(pending && pending.personId === person.id ? pending : null);
 	let manual = $state(false);
+	let formDirty = $state(false);
 	const formOpen = $derived(pendingHere !== null || manual);
 	$effect(() => {
 		void person.id;
@@ -298,12 +299,12 @@
 	<Dialog
 		open={formOpen}
 		title="Outcome for {person.name}"
-		dismissible={pendingHere === null}
+		dismissible={pendingHere === null && !formDirty}
 		onOpenChange={(o) => {
 			if (!o && !pendingHere) manual = false;
 		}}
 	>
-		<OutcomeForm {person} pending={pendingHere} onclose={() => (manual = false)} />
+		<OutcomeForm {person} pending={pendingHere} bind:dirty={formDirty} onclose={() => (manual = false)} />
 	</Dialog>
 {/if}
 

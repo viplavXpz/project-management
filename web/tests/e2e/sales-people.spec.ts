@@ -66,6 +66,17 @@ test('a rep edits the job title in place and adds a note', async ({ page }) => {
 	await expect(page.getByTestId('timeline').getByText('Liked the mixer film.')).toBeVisible();
 });
 
+test('opened directly in a new page, Back goes to People', async ({ page }) => {
+	const p = mine();
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	const back = page.getByTestId('back-link');
+	await expect(back).toHaveText(/Back to People/);
+	await back.click();
+	await expect(page).toHaveURL(/\/sales\/people$/);
+});
+
 test('a rep sets a call back for tomorrow', async ({ page }) => {
 	const p = mine();
 	await signInAs(page, f.rep_a.email);

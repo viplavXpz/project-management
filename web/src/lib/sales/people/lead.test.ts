@@ -45,3 +45,21 @@ describe('the last note', () => {
 		expect(lastNote({ text: 'a\nb' })).toBe('a b');
 	});
 });
+
+describe('review focus 5: Back on the lead page from a new tab or a notification', () => {
+	it('the page names People as its parent, so a direct open goes to /sales/people', async () => {
+		const { readFileSync } = await import('node:fs');
+		const { fileURLToPath } = await import('node:url');
+		const { backLink } = await import('$lib/ui/back');
+		const page = readFileSync(fileURLToPath(new URL('../../../routes/(app)/sales/people/[id]/+page.svelte', import.meta.url)), 'utf8');
+		expect(page).toContain("parent={{ label: 'People', href: '/sales/people' }}");
+		const origin = 'https://portal.example';
+		const parent = { label: 'People', href: '/sales/people' };
+		const here = `${origin}/sales/people/p1`;
+		// A new tab or an email link: nothing before it.
+		expect(backLink({ parent, previous: null, current: here, origin })).toEqual({ href: '/sales/people', label: 'Back to People', viaHistory: false });
+		// A notification link (/n/<id>) or an outside page is not a place to go back to.
+		expect(backLink({ parent, previous: `${origin}/n/abc`, current: here, origin }).href).toBe('/sales/people');
+		expect(backLink({ parent, previous: 'https://elsewhere.example/x', current: here, origin }).href).toBe('/sales/people');
+	});
+});

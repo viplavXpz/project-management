@@ -110,11 +110,13 @@ async function json<T>(res: Response): Promise<T> {
 	return (await res.json()) as T;
 }
 
-/** The config (null when there is none), and `off` when the server said calling is not on for
- *  the signed-in rep (404): then the caller need not ask again for a while. */
-export async function getConfig(): Promise<{ config: CallingConfig | null; off: boolean }> {
+/** The config when calling is on (`enabled`), else null. The server answers 200 with
+ *  `enabled: false` when it is off, never 404: ask only when `me.calling_on` is true. */
+export async function getConfig(): Promise<CallingConfig | null> {
 	const res = await api(fetch, '/api/sales/calling/config');
-	return { config: res.ok ? await json<CallingConfig>(res) : null, off: res.status === 404 };
+	if (!res.ok) return null;
+	const cfg = await json<CallingConfig>(res);
+	return cfg.enabled ? cfg : null;
 }
 
 export async function setReady(ready: boolean): Promise<boolean> {
