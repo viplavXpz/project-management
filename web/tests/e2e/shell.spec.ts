@@ -20,6 +20,7 @@ import {
 	moreSheet,
 	openMore,
 	openSettings,
+	settingsItem,
 	settingsNav
 } from './nav';
 import { reachable } from './reach';
@@ -135,8 +136,26 @@ async function expectHeadings(scope: Locator, shown: string[], all: string[]) {
 	}
 }
 
-/** The sidebar from 768 px up: the shell, its items in order with their addresses, one open item. */
-async function expectSidebar(page: Page, who: UxPerson, shell: Shell, current = shell.current) {
+/** `a` comes before `b` in the page (document order). */
+async function expectBefore(a: Locator, b: Locator, what: string) {
+	const [ha, hb] = [await a.elementHandle(), await b.elementHandle()];
+	expect(ha && hb, what).toBeTruthy();
+	const before = await a.page().evaluate(([x, y]) => !!(x && y && x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING), [ha, hb]);
+	expect(before, what).toBe(true);
+}
+
+/** The foot's Notifications (its name carries the unread count when there is one). */
+const notificationsItem = (page: Page) => control(page, itemName('Notifications')).first();
+/** The account button: "{name}, {role}", its accessible name folded or open. */
+const accountButton = (page: Page, who: UxPerson) => page.getByRole('button', { name: `${who.name}, ${who.role}`, exact: true });
+
+/**
+ * The sidebar from 768 px up: the shell, its items in order with their addresses, one open item,
+ * the foot's order. `folded` (64 px, icons with the name as tooltip): the brand and the group
+ * headings are not shown, every item keeps its accessible name, address and count.
+ */
+async function expectSidebar(page: Page, who: UxPerson, shell: Shell, opts: { current?: string; folded?: boolean } = {}) {
+	const current = opts.current ?? shell.current;
 	await expect(page.locator('html'), 'the studio side has the sidebar shell').toHaveAttribute('data-shell', 'sidebar');
 	const nav = mainNav(page);
 	await expect(nav).toHaveCount(1);
@@ -148,11 +167,15 @@ async function expectSidebar(page: Page, who: UxPerson, shell: Shell, current = 
 		await expect(items.nth(i)).toHaveAccessibleName(itemName(label));
 		await expect(items.nth(i)).toHaveAttribute('href', HREF[label]);
 	}
-	await expectHeadings(nav, shell.groups.length > 1 ? shell.groups.map(([h]) => h) : [], MAIN_HEADINGS);
+	if (!opts.folded) await expectHeadings(nav, shell.groups.length > 1 ? shell.groups.map(([h]) => h) : [], MAIN_HEADINGS);
 	const open = nav.locator('[aria-current="page"]');
 	await expect(open).toHaveCount(1);
 	await expect(open).toHaveAccessibleName(itemName(current));
-	await expect(page.getByRole('button', { name: `${who.name}, ${who.role}`, exact: true })).toBeVisible();
+	await expect(accountButton(page, who)).toBeVisible();
+	// The foot, in its order: … Notifications, Settings, the account button.
+	await expectBefore(notificationsItem(page), settingsItem(page), 'Notifications before Settings');
+	await expectBefore(settingsItem(page), accountButton(page, who), 'Settings before the account button');
+	if (opts.folded) return;
 	await expect(page.getByText(shell.brand, { exact: true }).first()).toBeVisible();
 	if (shell.brand === 'Xperienz') await expect(page.getByText('Xperienz Sales', { exact: true })).toHaveCount(0);
 }
@@ -187,9 +210,11 @@ async function expectPhoneShell(page: Page, shell: Shell) {
 	const bar = bottomBar(page);
 	await expect(bar).toBeVisible();
 	const labels = labelsOf(shell.groups);
+	// The person's first three items (fewer when they have fewer), then More.
+	const shown = labels.slice(0, Math.min(3, labels.length));
 	const inBar = itemLinks(bar);
-	await expect(inBar).toHaveCount(3);
-	for (const [i, label] of labels.slice(0, 3).entries()) await expect(inBar.nth(i)).toHaveAccessibleName(itemName(label));
+	await expect(inBar).toHaveCount(shown.length);
+	for (const [i, label] of shown.entries()) await expect(inBar.nth(i)).toHaveAccessibleName(itemName(label));
 	await expect(moreButton(page)).toBeVisible();
 	await openMore(page);
 	const sheet = moreSheet(page);
@@ -239,7 +264,7 @@ test('folding keeps the names and the focus, survives a reload, and 1100 px fold
 	const reopen = page.getByRole('button', { name: 'Open the sidebar', exact: true });
 	await expect(reopen).toBeFocused();
 	// Folded: icons only, every item keeps its name (a count stays in it: "Inbox, 2").
-	await expectSidebar(page, rep, shell);
+	await expectSidebar(page, rep, shell, { folded: true });
 	await expect(mainNav(page).getByRole('link', { name: `Inbox, ${world.sales.inbox_waiting.length}`, exact: true })).toBeVisible();
 	await expect.poll(() => page.evaluate(() => localStorage.getItem('xp.sidebar.folded'))).toBe('true');
 
@@ -253,7 +278,7 @@ test('folding keeps the names and the focus, survives a reload, and 1100 px fold
 	// Under 1,200 px it folds by itself, without changing the person's choice; wider, it opens.
 	await page.setViewportSize(NARROW);
 	await expect(page.getByRole('button', { name: 'Open the sidebar', exact: true })).toBeVisible();
-	await expectSidebar(page, rep, shell);
+	await expectSidebar(page, rep, shell, { folded: true });
 	await expect.poll(() => page.evaluate(() => localStorage.getItem('xp.sidebar.folded'))).not.toBe('true');
 	await page.setViewportSize(DESKTOP);
 	await expect(page.getByRole('button', { name: 'Fold the sidebar', exact: true })).toBeVisible();
@@ -303,6 +328,8 @@ test('a call survives People, Settings, Back to app, Find and a lead, and on a p
 	const card = page.getByTestId('call-card');
 	await expect(card).toBeVisible();
 	await expect(card).toContainText(lead.name);
+	// Calling is on: the foot's phone state comes before Notifications.
+	await expectBefore(control(page, /^(Phone ready|On a call|Phone offline)\b/).first(), notificationsItem(page), 'the phone before Notifications');
 	const stillOn = async (where: string) => {
 		await expect(card, where).toBeVisible();
 		await expect(card, where).toContainText(lead.name);
@@ -390,6 +417,25 @@ test("Home's count is the number of things that need you", async ({ page }) => {
 	expect(n, title).toBeGreaterThan(0);
 	await expect(mainNav(page).getByRole('link', { name: itemName('Home') })).toHaveAccessibleName(`Home, ${n}`);
 });
+
+for (const key of ['freelancer', 'artist'] as const) {
+	test(`My work's count is the page's number of open items (${key})`, async ({ page }) => {
+		const who = world.people[key];
+		const shell = SHELLS[key] as Shell;
+		await page.setViewportSize(DESKTOP);
+		await signInAs(page, who.email);
+		await open(page, shell.start);
+		await expect(page.locator('html')).toHaveAttribute('data-shell', 'sidebar');
+		if (shell.current !== 'My work') await goTo(page, 'My work');
+		await expect(page.getByRole('heading', { level: 1, name: 'My work' })).toBeVisible();
+		// WorkList's own total: work items in every group, client fixes, drafts to check, own drafts.
+		const n = await page
+			.locator('[data-work-group] li.row, [data-work-fix], [data-testid="work-check"], [data-testid="work-draft"]')
+			.count();
+		expect(n).toBeGreaterThan(0);
+		await expect(mainNav(page).getByRole('link', { name: itemName('My work') })).toHaveAccessibleName(`My work, ${n}`);
+	});
+}
 
 test("Today's count is the page's called of target", async ({ page }) => {
 	await page.setViewportSize(DESKTOP);
