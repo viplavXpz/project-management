@@ -1,5 +1,7 @@
 # The sidebar: design for the new shell
 
+> **Superseded on 11 Dec 2026** by `2026-12-11-ui-redesign-design.md`: the owner chose one complete release with no switch back to the old layout. Kept for its reasoning.
+
 11 Dec 2026. Status: written for the owner's approval. Nothing is built.
 Owner: "This is good, lets implement this with extreme caution" (about the clickable mock,
 https://claude.ai/artifact/BodDuL17JvPjNP7jjqAnbP, source `ux-review/sidebar-mock/index.html`).

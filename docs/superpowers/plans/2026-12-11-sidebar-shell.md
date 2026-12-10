@@ -1,5 +1,7 @@
 # The Sidebar Shell: Implementation Plan
 
+> **Superseded on 11 Dec 2026**: the owner chose one complete release (see `docs/superpowers/specs/2026-12-11-ui-redesign-design.md`). Do not build from this plan; its Tasks 2, 3 and 6 carry over into the new one.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Every signed-in studio and sales person gets a left sidebar holding only their own places, one Settings menu, and a bottom bar on a phone, switched on in stages by an Admin and switched off again without a release.
