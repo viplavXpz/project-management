@@ -128,7 +128,7 @@
 		<Select
 			label="Status"
 			value={filters.status}
-			options={[{ value: '', label: 'Any status' }, ...statuses.filter((s) => !s.hidden || s.code === filters.status).map((s) => ({ value: s.code, label: `${s.code} · ${s.label}` }))]}
+			options={[{ value: '', label: 'Any status' }, ...statuses.filter((s) => !s.hidden || s.code === filters.status).map((s) => ({ value: s.code, label: `${(s as { short_code?: string }).short_code ?? s.code} · ${s.label}` }))]}
 			onValueChange={(v) => apply({ status: v })}
 			testid="filter-status"
 		/>
