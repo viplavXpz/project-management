@@ -82,6 +82,8 @@ export interface CallingSettings {
 	countries: string[];
 	retention_months: number;
 	ring: RingSettings;
+	/** Names (never values) of the server settings calling needs and does not have. */
+	missing_on_server?: string[];
 }
 
 /** A refusal: `{ code, message }` (409 or 502). */

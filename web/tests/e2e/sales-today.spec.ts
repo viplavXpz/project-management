@@ -157,11 +157,11 @@ test('follow-up settings: the lead sets Later today and a closer after the meeti
 	await expect(box.getByTestId('follow-up-template')).toContainText('CGI call follow-up');
 	await expect(box.getByTestId('follow-up-closer')).toContainText('Nobody');
 	await box.getByTestId('later-today-hours').fill('9');
-	await box.getByTestId('follow-up-save').click();
+	await page.getByTestId('settings-save').click();
 	await expect(box.getByText('Use 1 to 8 hours.')).toBeVisible();
 	await box.getByTestId('later-today-hours').fill('2');
 	await pickOption(box.getByTestId('follow-up-closer'), 'Rina Rep');
-	await box.getByTestId('follow-up-save').click();
+	await page.getByTestId('settings-save').click();
 	await expect(page.getByText('Follow-up settings saved')).toBeVisible();
 	await page.reload();
 	await hydrated(page);

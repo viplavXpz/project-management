@@ -28,7 +28,7 @@
 	let countries = $state('');
 	let error = $state<string | null>(null);
 	let busy = $state<string | null>(null);
-	const missing = $derived(missingLine((settings as { missing_on_server?: string[] } | null)?.missing_on_server));
+	const missing = $derived(missingLine(settings?.missing_on_server));
 	let mobiles = $state<Record<string, string>>({});
 
 	onMount(async () => {

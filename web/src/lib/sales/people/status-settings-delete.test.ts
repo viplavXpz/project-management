@@ -16,7 +16,7 @@ describe('deletePlan reads what the server says', () => {
 		expect(deletePlan(list, 'WARM')).toEqual({ kind: 'delete' });
 	});
 	it('asks_where_to_move_the_people_by_name', () => {
-		const plan = deletePlan(list, 'Hp'.toUpperCase());
+		const plan = deletePlan(list, 'HP');
 		expect(plan.kind).toBe('move');
 		if (plan.kind !== 'move') return;
 		expect(plan.title).toBe('Move its 3 people to…');

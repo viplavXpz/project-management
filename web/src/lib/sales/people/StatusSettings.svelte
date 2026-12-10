@@ -16,7 +16,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
 	import { forgetStatuses } from './statuses';
-	import { suggestCode } from './status-settings-code';
+	import { codeProblem, suggestCode } from './status-settings-code';
 	import {
 		MAX_QUICK,
 		STATUS_MESSAGES,
@@ -119,6 +119,11 @@
 
 	async function done() {
 		panelError = '';
+		const bad = codeProblem(draft.short_code, others);
+		if (bad) {
+			panelError = bad;
+			return;
+		}
 		const r = editing
 			? await write(() => sendJson(fetch, 'PATCH', `/api/sales/settings/statuses/${editing!.code}`, patchBody(editing!, draft)), 'Status saved', () => (panel = false))
 			: await write(() => sendJson(fetch, 'POST', '/api/sales/settings/statuses', createBody(draft)), 'Status added', () => (panel = false));
