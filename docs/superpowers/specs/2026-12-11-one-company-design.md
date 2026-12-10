@@ -70,8 +70,10 @@ call history are for **Admins and sales only**.
 
 ### Data
 
-`app.companies` is the one record. It is today's `app.client_companies`, extended and renamed,
-so every project and client sign-in keeps pointing at the same id.
+`app.companies` is the one record. It is a new table that takes the ids of today's
+`app.client_companies` and `app.sales_companies`, so every project, client sign-in and sales
+person keeps pointing at the same id. (Planning ruling, 11 Dec: a new table rather than a
+rename, because a rename would break the previous release's code during a deploy.)
 
 | Column | Notes |
 |---|---|
@@ -112,17 +114,18 @@ The one-rep-per-company trigger on `app.sales_people` reads the owner from `app.
 
 ### Moving the data (one migration, expand-only)
 
-1. Add the columns to `app.client_companies`; create `app.company_sales` with its rules.
-2. Every existing client: `client_since = created_at`.
+1. Create `app.companies` and `app.company_sales` with their rules.
+2. Copy every existing client with its id: `client_since = created_at`.
 3. Every sales company with no link: insert a company with the sales company's own id,
    `client_since` null, and its sales part. (Live: 11 rows.)
 4. Every linked sales company: write its details and sales part onto the client's row, and move
    its people and import rows to the client's id. (Live: none. Tests cover it.)
 5. Replace the unique name index with the clients-only one.
-6. Keep `app.sales_companies` in place and empty of readers for one release, with a trigger that
-   refuses writes with a plain error, so code from before the release cannot write to it during
-   the minutes of a deploy. Drop it, and rename `app.client_companies` to `app.companies`, in the
-   following release.
+6. Move the foreign keys of projects, sign-in people, sales people and import rows to
+   `app.companies`. Keep both old tables for one release, unread: `app.client_companies` mirrors a
+   new row into `app.companies` (a New project pressed during the minutes of a deploy), and
+   `app.sales_companies` refuses writes with a plain error. Drop both in the following release.
+   `app.projects.client_company_id` keeps its name.
 
 If two different clients are linked to one sales company, or one client to two, the migration
 stops with an error naming the ids. Live has neither.
