@@ -7,6 +7,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -22,6 +23,7 @@
 		STATUS_MESSAGES,
 		createBody,
 		deletePlan,
+		laneChangeAsk,
 		patchBody,
 		statusDetail,
 		type StatusDraft,
@@ -124,10 +126,25 @@
 			panelError = bad;
 			return;
 		}
+		if (editing) {
+			const ask = laneChangeAsk(editing, draft.lane);
+			if (ask && !(await confirmAction(ask))) return;
+		}
 		const r = editing
 			? await write(() => sendJson(fetch, 'PATCH', `/api/sales/settings/statuses/${editing!.code}`, patchBody(editing!, draft)), 'Status saved', () => (panel = false))
 			: await write(() => sendJson(fetch, 'POST', '/api/sales/settings/statuses', createBody(draft)), 'Status added', () => (panel = false));
-		if (r.status === 'error') panelError = r.message;
+		if (r.status === 'error') panelError = await serverMessage(r);
+	}
+
+	/** The server's own sentence when it sent one (a lane change it refuses), else ours. */
+	async function serverMessage(r: { message: string; res: Response | null }): Promise<string> {
+		try {
+			const body = await r.res?.clone().json();
+			if (r.res?.status === 422 && typeof body?.message === 'string' && body.message) return body.message;
+		} catch {
+			/* not JSON: ours */
+		}
+		return r.message;
 	}
 
 	async function shift(s: StatusRow, by: -1 | 1) {

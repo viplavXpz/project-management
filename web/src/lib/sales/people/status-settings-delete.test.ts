@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STATUS_MESSAGES, createBody, deletePlan, patchBody, statusDetail, type StatusRow } from './status-settings-delete';
+import { STATUS_MESSAGES, createBody, laneChangeAsk, deletePlan, patchBody, statusDetail, type StatusRow } from './status-settings-delete';
 
 const s = (code: string, o: Partial<StatusRow> = {}): StatusRow => ({
 	code, short_code: code, label: code.toLowerCase(), lane: 'working', colour: 'grey', needs_follow_up: false, quick_button: false,
@@ -59,5 +59,25 @@ describe('words', () => {
 	it('has_the_servers_sentences_for_refusals', () => {
 		expect(STATUS_MESSAGES.code_taken).toBe('Another status already has that code.');
 		expect(STATUS_MESSAGES.system_status).toBe('The tool sets this status itself. Hide it instead.');
+	});
+});
+
+describe('laneChangeAsk', () => {
+	it('asks_nothing_when_the_lane_is_the_same_or_nobody_is_on_it', () => {
+		expect(laneChangeAsk({ lane: 'working', people: 4 }, 'working')).toBeNull();
+		expect(laneChangeAsk({ lane: 'working', people: 0 }, 'closed')).toBeNull();
+	});
+	it('says_how_many_move_with_the_status', () => {
+		const ask = laneChangeAsk({ lane: 'working', people: 12 }, 'meeting')!;
+		expect(ask.body).toBe('12 people are on this status. They move to Meeting with it.');
+		expect(ask.confirmLabel).toBe('Move 12 people');
+		expect(ask.cancelLabel).toBe('Cancel');
+	});
+	it('says_person_for_one', () => {
+		expect(laneChangeAsk({ lane: 'working', people: 1 }, 'meeting')!.body).toBe('1 person is on this status. They move to Meeting with it.');
+		expect(laneChangeAsk({ lane: 'working', people: 1 }, 'meeting')!.confirmLabel).toBe('Move 1 person');
+	});
+	it('closed_also_clears_the_follow_up_dates', () => {
+		expect(laneChangeAsk({ lane: 'working', people: 3 }, 'closed')!.body).toBe('3 people are on this status. They move to Closed with it. Their follow-up dates are cleared.');
 	});
 });

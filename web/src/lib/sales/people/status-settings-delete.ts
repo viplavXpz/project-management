@@ -71,3 +71,22 @@ export const STATUS_MESSAGES: Record<string, string> = {
 	invalid_move_to: 'Pick another status that is not hidden.',
 	status_gone: 'That status was removed. Pick another.'
 };
+
+const LANE_NAME: Record<string, string> = { working: 'Working', meeting: 'Meeting', closed: 'Closed' };
+
+/** What to ask before a lane change moves people with it; null when nothing moves. */
+export function laneChangeAsk(
+	before: Pick<StatusRow, 'lane' | 'people'>,
+	lane: Lane
+): { title: string; body: string; confirmLabel: string; cancelLabel: string } | null {
+	if (lane === before.lane || before.people <= 0) return null;
+	const n = before.people;
+	const who = n === 1 ? '1 person is' : `${n} people are`;
+	const moved = n === 1 ? 'Move 1 person' : `Move ${n} people`;
+	return {
+		title: `${moved} to ${LANE_NAME[lane] ?? lane}?`,
+		body: `${who} on this status. They move to ${LANE_NAME[lane] ?? lane} with it.${lane === 'closed' ? ' Their follow-up dates are cleared.' : ''}`,
+		confirmLabel: moved,
+		cancelLabel: 'Cancel'
+	};
+}
