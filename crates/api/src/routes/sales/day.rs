@@ -245,7 +245,12 @@ pub struct ParkedItem {
     pub person_id: Uuid,
     pub name: String,
     pub company_name: Option<String>,
+    /// The status's key.
     pub status: String,
+    /// The status's shown code.
+    pub status_code: String,
+    /// The status's name.
+    pub status_label: String,
     pub owner_id: Option<Uuid>,
     pub owner_name: Option<String>,
     pub tries: i32,
@@ -293,8 +298,11 @@ async fn list_parked(
         None | Some("") => None,
         Some(raw) => Some(parse_cursor(raw).ok_or(ApiError::InvalidRequest)?),
     };
-    let mut rows = with_user_read_only(&state.db, p.user_id, async |c| {
-        dbretry::parked(c, after, limit + 1).await
+    let (mut rows, names) = with_user_read_only(&state.db, p.user_id, async |c| {
+        Ok::<_, sqlx::Error>((
+            dbretry::parked(c, after, limit + 1).await?,
+            people::status_names(c).await?,
+        ))
     })
     .await?;
     let keep = usize::try_from(limit).unwrap_or(0);
@@ -312,6 +320,8 @@ async fn list_parked(
                 person_id: r.person_id,
                 name: r.name,
                 company_name: r.company_name,
+                status_code: names.code(&r.status),
+                status_label: names.label(&r.status),
                 status: r.status,
                 owner_id: r.owner_id,
                 owner_name: r.owner_name,

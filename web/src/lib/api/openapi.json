@@ -14181,6 +14181,148 @@
             "session": []
           }
         ]
+      },
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "create_status_route",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusesChanged"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "invalid_code, code_taken, invalid_status or too_many_quick_buttons; each with `message`, a plain sentence"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/settings/statuses/{key}": {
+      "delete": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "remove_status_route",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The status's key (`code`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Optional: needed when people are on the status",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusesChanged"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "system_status, move_to_required (with `people`, the count) or invalid_move_to; each with `message`"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "update_status_route",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The status's key (`code`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusPatchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusesChanged"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "invalid_code, code_taken, invalid_status, lane_fixed or too_many_quick_buttons; each with `message`"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/sales/statuses": {
@@ -17039,7 +17181,22 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The status's name."
           }
         }
       },
@@ -18515,7 +18672,9 @@
         "required": [
           "id",
           "name",
-          "status"
+          "status",
+          "status_code",
+          "status_label"
         ],
         "properties": {
           "id": {
@@ -18538,7 +18697,16 @@
             "type": "string"
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           }
         }
       },
@@ -22614,6 +22782,8 @@
           "id",
           "name",
           "status",
+          "status_code",
+          "status_label",
           "assigned"
         ],
         "properties": {
@@ -22640,7 +22810,16 @@
             ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           }
         }
       },
@@ -23674,7 +23853,14 @@
               "string",
               "null"
             ],
-            "description": "One of the studio's status codes, when the cell said one."
+            "description": "One of the studio's status keys, when the cell named one (see\n[`MappedRow::resolve_status`])."
+          },
+          "status_text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The status cell as written, read against the studio's statuses at write time."
           },
           "sub_segment": {
             "type": [
@@ -25228,6 +25414,49 @@
           }
         }
       },
+      "NewStatusBody": {
+        "type": "object",
+        "description": "A new status.",
+        "required": [
+          "label",
+          "lane",
+          "needs_follow_up",
+          "quick_button",
+          "hidden"
+        ],
+        "properties": {
+          "colour": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string",
+            "description": "The name, 1 to 40 characters."
+          },
+          "lane": {
+            "$ref": "#/components/schemas/Lane"
+          },
+          "needs_follow_up": {
+            "type": "boolean"
+          },
+          "quick_button": {
+            "type": "boolean"
+          },
+          "short_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "1 to 12 of A-Z, 0-9 and _ (sent in small letters it is taken in capitals), unique in the\nstudio. Left out: suggested from the name (initials, `HP` for \"Hot prospect\")."
+          }
+        },
+        "additionalProperties": false
+      },
       "NextDate": {
         "type": "object",
         "description": "A project's next date.",
@@ -26195,6 +26424,8 @@
           "person_id",
           "name",
           "status",
+          "status_code",
+          "status_label",
           "tries",
           "parked_at"
         ],
@@ -26237,7 +26468,16 @@
             "format": "uuid"
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           },
           "tries": {
             "type": "integer",
@@ -26862,6 +27102,8 @@
           "id",
           "name",
           "status",
+          "status_code",
+          "status_label",
           "lane",
           "tries",
           "parked"
@@ -26962,7 +27204,16 @@
             "description": "Only for callers who hold `sales.see_all`."
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           },
           "time_zone": {
             "type": [
@@ -29193,6 +29444,20 @@
           }
         }
       },
+      "RemoveStatusBody": {
+        "type": "object",
+        "description": "Removing a status: where its people go (required when people are on it).",
+        "properties": {
+          "move_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Another status's key, not hidden."
+          }
+        },
+        "additionalProperties": false
+      },
       "RenameBody": {
         "type": "object",
         "required": [
@@ -29731,7 +29996,9 @@
         "required": [
           "id",
           "name",
-          "status"
+          "status",
+          "status_code",
+          "status_label"
         ],
         "properties": {
           "company_name": {
@@ -29760,7 +30027,16 @@
             ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           }
         }
       },
@@ -30664,7 +30940,9 @@
         "required": [
           "id",
           "name",
-          "status"
+          "status",
+          "status_code",
+          "status_label"
         ],
         "properties": {
           "email": {
@@ -30688,7 +30966,15 @@
           },
           "status": {
             "type": "string",
-            "description": "Status code, for example `DC`."
+            "description": "The status's key, for example `DC`."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           }
         }
       },
@@ -32291,27 +32577,120 @@
         },
         "additionalProperties": false
       },
-      "StatusDef": {
+      "StatusIn": {
+        "type": "string",
+        "enum": [
+          "active",
+          "deactivated"
+        ]
+      },
+      "StatusMove": {
+        "type": "string",
+        "description": "Move one place up or down the list.",
+        "enum": [
+          "up",
+          "down"
+        ]
+      },
+      "StatusPatchBody": {
         "type": "object",
-        "description": "One row of `app.sales_statuses`.",
+        "description": "Changes to a status; a field left out stays as it is.",
+        "properties": {
+          "colour": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hidden": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lane": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Lane",
+                "description": "Fixed for the six the tool sets itself (`lane_fixed`)."
+              }
+            ]
+          },
+          "move": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StatusMove"
+              }
+            ]
+          },
+          "needs_follow_up": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "quick_button": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "short_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "StatusView": {
+        "type": "object",
+        "description": "One status of the studio's list.",
         "required": [
           "code",
+          "short_code",
           "label",
           "lane",
+          "colour",
           "needs_follow_up",
           "quick_button",
           "hidden",
-          "position"
+          "position",
+          "system",
+          "deletable",
+          "people"
         ],
         "properties": {
           "code": {
+            "type": "string",
+            "description": "The key: never changes; what people, the timeline and every write name."
+          },
+          "colour": {
             "type": "string"
+          },
+          "deletable": {
+            "type": "boolean",
+            "description": "May be removed (every status but the six)."
           },
           "hidden": {
             "type": "boolean"
           },
           "label": {
-            "type": "string"
+            "type": "string",
+            "description": "The name, shown wherever the status is."
           },
           "lane": {
             "$ref": "#/components/schemas/Lane"
@@ -32319,21 +32698,53 @@
           "needs_follow_up": {
             "type": "boolean"
           },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People on it: everyone's for holders of `sales.settings`, else those the caller sees."
+          },
           "position": {
             "type": "integer",
             "format": "int32"
           },
           "quick_button": {
             "type": "boolean"
+          },
+          "short_code": {
+            "type": "string",
+            "description": "The shown code (1 to 12 of A-Z, 0-9 and _; unique in the studio; editable)."
+          },
+          "system": {
+            "type": "boolean",
+            "description": "One of the six the tool sets itself (UNKNOWN, NR, RE, NNF, MS, CO): renamed, re-coded\nand hidden, never removed; their lane stays."
           }
         }
       },
-      "StatusIn": {
-        "type": "string",
-        "enum": [
-          "active",
-          "deactivated"
-        ]
+      "StatusesChanged": {
+        "type": "object",
+        "description": "What a status write answers: the key written and the whole list, in order.",
+        "required": [
+          "key",
+          "moved",
+          "statuses"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The status created, changed or removed."
+          },
+          "moved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People moved by a removal (0 otherwise)."
+          },
+          "statuses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatusView"
+            }
+          }
+        }
       },
       "StatusesResponse": {
         "type": "object",
@@ -32351,7 +32762,7 @@
           "statuses": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/StatusDef"
+              "$ref": "#/components/schemas/StatusView"
             }
           }
         }

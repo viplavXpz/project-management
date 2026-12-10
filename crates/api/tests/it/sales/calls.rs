@@ -352,7 +352,8 @@ async fn only_a_calling_admin_can_provision_or_switch_a_rep_on(pool: PgPool) {
     assert_eq!(
         b,
         json!({ "countries": ["+91"], "retention_months": 12,
-                "ring": { "owner_seconds": 20, "other_seconds": 15, "others": 3 } })
+                "ring": { "owner_seconds": 20, "other_seconds": 15, "others": 3 },
+                "missing_on_server": [] })
     );
     let next = json!({ "countries": ["+91", "+971"], "retention_months": 6,
                        "ring": { "owner_seconds": 25, "other_seconds": 10, "others": 2 } });
@@ -365,7 +366,9 @@ async fn only_a_calling_admin_can_provision_or_switch_a_rep_on(pool: PgPool) {
         )
         .await;
     assert_eq!(s, StatusCode::OK, "{b}");
-    assert_eq!(b, next);
+    let mut answer = next.clone();
+    answer["missing_on_server"] = json!([]);
+    assert_eq!(b, answer);
     assert!(
         t.count("select count(*) from app.audit_events where action = 'sales.settings_changed'")
             .await

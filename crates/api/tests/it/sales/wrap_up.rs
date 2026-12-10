@@ -236,7 +236,7 @@ async fn connected_without_a_status_or_ms_without_a_time_is_422_and_nothing_is_s
         ),
         (
             json!({ "source": "phone", "connected": true, "status": { "code": "WAT" } }),
-            "unknown_status",
+            "status_gone",
         ),
     ] {
         let (st, r) = wrap(&h, w.rep_a, p, body).await;

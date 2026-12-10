@@ -208,7 +208,8 @@ pub async fn statuses(conn: &mut PgConnection) -> Result<Vec<StatusDef>, sqlx::E
 /// The context studio's statuses by key: shown code and name (`StatusNames`).
 pub async fn status_names(conn: &mut PgConnection) -> Result<StatusNames, sqlx::Error> {
     let rows: Vec<(String, String, String)> = sqlx::query_as(
-        "select code, code, label from app.sales_statuses where studio_id = app.sales_studio_id()",
+        "select code, short_code, label from app.sales_statuses \
+         where studio_id = app.sales_studio_id()",
     )
     .fetch_all(conn)
     .await?;

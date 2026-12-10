@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::dates::{parse_date, parse_time};
 use super::headers::{Mapping, Target};
 use crate::sales::phone::parse_phone;
+use crate::sales::status::StatusNames;
 
 /// A row after mapping. Stored as JSON in the staged rows, so every field is plain.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, utoipa::ToSchema)]
@@ -34,8 +35,12 @@ pub struct MappedRow {
     pub call_date: Option<NaiveDate>,
     pub latest_call_date: Option<NaiveDate>,
     pub follow_up_date: Option<NaiveDate>,
-    /// One of the studio's status codes, when the cell said one.
+    /// One of the studio's status keys, when the cell named one (see
+    /// [`MappedRow::resolve_status`]).
     pub status: Option<String>,
+    /// The status cell as written, read against the studio's statuses at write time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_text: Option<String>,
     pub remarks: Option<String>,
     pub meeting_date: Option<NaiveDate>,
     pub meeting_time: Option<NaiveTime>,
@@ -96,6 +101,37 @@ impl MappedRow {
         tz.from_local_datetime(&local)
             .earliest()
             .map(|d| d.with_timezone(&Utc))
+    }
+}
+
+/// The issue of a status cell that names none of the studio's statuses.
+pub const UNKNOWN_STATUS: &str = "Unknown status";
+
+impl MappedRow {
+    /// Read the status cell against the studio's statuses: its shown code first, then its key,
+    /// then its name (any letter case), then the old sheets' words ("Call back", `cb`). A cell
+    /// that names none of them leaves no status and the issue "Unknown status". A status from
+    /// elsewhere (an Apollo row) is kept while the studio still has it.
+    pub fn resolve_status(&mut self, names: &StatusNames) {
+        let Some(text) = self.status_text.clone() else {
+            if self.status.as_deref().is_some_and(|k| !names.has(k)) {
+                self.status = None;
+            }
+            return;
+        };
+        let key = names.key_of(&text).or_else(|| {
+            normalize_status(&text)
+                .filter(|k| names.has(k))
+                .map(str::to_string)
+        });
+        self.issues.retain(|i| i != UNKNOWN_STATUS);
+        match key {
+            Some(k) => self.status = Some(k),
+            None => {
+                self.status = None;
+                self.issues.push(UNKNOWN_STATUS.into());
+            }
+        }
     }
 }
 
@@ -203,9 +239,10 @@ pub fn map_row(cells: &[String], m: &Mapping, default_country: &str) -> MappedRo
         }
     }
     if let Some(raw) = m.cell(cells, Target::Status) {
+        row.status_text = Some(raw.trim().to_string());
         match normalize_status(raw) {
             Some(code) => row.status = Some(code.to_string()),
-            None => row.issues.push("Unknown status".into()),
+            None => row.issues.push(UNKNOWN_STATUS.into()),
         }
     }
     row
@@ -595,5 +632,54 @@ mod tests {
             import_list_name(false, None, None, Some("")),
             "Sheet import"
         );
+    }
+
+    #[test]
+    fn a_status_cell_is_read_against_the_studios_statuses() {
+        let names = StatusNames::new([
+            ("CB".to_string(), "RB".to_string(), "Ring back".to_string()),
+            ("CB2".to_string(), "CB".to_string(), "Cold back".to_string()),
+            (
+                "UNKNOWN".to_string(),
+                "UNKNOWN".to_string(),
+                "Unknown".to_string(),
+            ),
+        ]);
+        let read = |cell: &str| {
+            let mut r = MappedRow {
+                status_text: Some(cell.into()),
+                status: normalize_status(cell).map(str::to_string),
+                issues: if normalize_status(cell).is_none() {
+                    vec![UNKNOWN_STATUS.into()]
+                } else {
+                    vec![]
+                },
+                ..MappedRow::default()
+            };
+            r.resolve_status(&names);
+            (r.status, r.issues)
+        };
+        assert_eq!(read("rb"), (Some("CB".into()), vec![]));
+        assert_eq!(read("CB"), (Some("CB2".into()), vec![]));
+        assert_eq!(read("Call back"), (Some("CB".into()), vec![]));
+        assert_eq!(read("Ring back"), (Some("CB".into()), vec![]));
+        assert_eq!(
+            read("Not interested"),
+            (None, vec![UNKNOWN_STATUS.to_string()])
+        );
+        assert_eq!(read("Whatever"), (None, vec![UNKNOWN_STATUS.to_string()]));
+        // An Apollo row's status stays while the studio has it.
+        let mut r = MappedRow {
+            status: Some("CB".into()),
+            ..MappedRow::default()
+        };
+        r.resolve_status(&names);
+        assert_eq!(r.status.as_deref(), Some("CB"));
+        let mut r = MappedRow {
+            status: Some("GONE".into()),
+            ..MappedRow::default()
+        };
+        r.resolve_status(&names);
+        assert_eq!(r.status, None);
     }
 }

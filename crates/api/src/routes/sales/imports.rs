@@ -185,7 +185,12 @@ pub struct ImportPersonLine {
     pub id: Uuid,
     pub name: String,
     pub company_name: Option<String>,
+    /// The status's key.
     pub status: String,
+    /// The status's shown code.
+    pub status_code: String,
+    /// The status's name.
+    pub status_label: String,
     pub phone: Option<String>,
     pub assigned: bool,
 }
@@ -215,7 +220,12 @@ pub struct ReviewPerson {
     pub id: Uuid,
     pub name: String,
     pub email: Option<String>,
+    /// The status's key.
     pub status: String,
+    /// The status's shown code.
+    pub status_code: String,
+    /// The status's name.
+    pub status_label: String,
     pub company_name: Option<String>,
     pub phone: Option<String>,
 }
@@ -1143,12 +1153,14 @@ async fn import_people(
         if jobs::get(c, id).await?.is_none() {
             return Ok::<_, sqlx::Error>(None);
         }
-        Ok(Some(
+        Ok(Some((
             db_undo::people(c, id, created, q.cursor, LIMIT).await?,
-        ))
+            db::sales::people::status_names(c).await?,
+        )))
     })
     .await?
     .ok_or(ApiError::NotFound)?;
+    let (lines, names) = lines;
     let next_cursor = (lines.len() as i64 == LIMIT)
         .then(|| lines.last().map(|l| l.id))
         .flatten();
@@ -1159,6 +1171,8 @@ async fn import_people(
                 id: l.id,
                 name: l.name,
                 company_name: l.company_name,
+                status_code: names.code(&l.status),
+                status_label: names.label(&l.status),
                 status: l.status,
                 phone: l.phone,
                 assigned: l.owner_id.is_some(),
@@ -1258,12 +1272,14 @@ async fn review_page(
         let Some(job) = jobs::get(c, id).await? else {
             return Ok::<_, sqlx::Error>(None);
         };
-        Ok(Some(
+        Ok(Some((
             db_review::page(c, &job, q.cursor.unwrap_or(0), LIMIT).await?,
-        ))
+            db::sales::people::status_names(c).await?,
+        )))
     })
     .await?
     .ok_or(ApiError::NotFound)?;
+    let (items, names) = items;
     let next_cursor = (items.len() as i64 == LIMIT)
         .then(|| items.last().map(|i| i.n))
         .flatten();
@@ -1283,6 +1299,8 @@ async fn review_page(
                         id: m.id,
                         name: m.name,
                         email: m.email,
+                        status_code: names.code(&m.status),
+                        status_label: names.label(&m.status),
                         status: m.status,
                         company_name: m.company_name,
                         phone: m.phone,

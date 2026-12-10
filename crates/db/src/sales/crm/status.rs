@@ -4,9 +4,13 @@ use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::crm::reason_needed;
 use domain::sales::ids::SalesPersonId;
-use domain::sales::status::{Lane, SetStatus, StatusDef, StatusError, StatusWrite, plain_change};
+use domain::sales::status::{
+    Lane, SetStatus, StatusDef, StatusError, StatusWrite, is_system, key_for, plain_change,
+    valid_short_code,
+};
 use serde_json::json;
 use sqlx::PgConnection;
+use uuid::Uuid;
 
 use crate::audit::{self, AuditEntry};
 use crate::sales::people::{self, SetStatusError, StatusChange};
@@ -247,7 +251,15 @@ pub async fn put_statuses(
             .bind(s.quick_button)
             .bind(s.hidden)
             .execute(&mut *conn)
-            .await?;
+            .await
+            .map_err(|e| {
+                // A new key whose code another status already shows.
+                if unique_taken(&e) {
+                    StatusesFail::Invalid
+                } else {
+                    StatusesFail::Db(e)
+                }
+            })?;
         }
     }
     audit::record(
@@ -264,4 +276,356 @@ pub async fn put_statuses(
     )
     .await?;
     Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// The status list, one status at a time (sales redesign Part 2, 0090)
+// ---------------------------------------------------------------------------------------------
+
+/// One status as the settings screen and the outcome form read it.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct StatusRow {
+    /// The key: never changes; what people, rules and the timeline store.
+    pub code: String,
+    /// The shown code (editable).
+    pub short_code: String,
+    pub label: String,
+    pub lane: String,
+    pub colour: String,
+    pub needs_follow_up: bool,
+    pub quick_button: bool,
+    pub hidden: bool,
+    pub position: i32,
+    /// People on it: everyone's for holders of `sales.settings`, else those the caller sees.
+    pub people: i64,
+}
+
+impl StatusRow {
+    /// One of the six the tool sets itself.
+    pub fn system(&self) -> bool {
+        is_system(&self.code)
+    }
+}
+
+/// The context studio's statuses, by position.
+pub async fn status_rows(conn: &mut PgConnection) -> Result<Vec<StatusRow>, sqlx::Error> {
+    sqlx::query_as(
+        "select s.code, s.short_code, s.label, s.lane, s.colour, s.needs_follow_up, \
+                s.quick_button, s.hidden, s.position, \
+                coalesce(app.sales_status_people(s.code), \
+                         (select count(*) from app.sales_people p \
+                          where p.studio_id = s.studio_id and p.status = s.code)) as people \
+         from app.sales_statuses s where s.studio_id = app.sales_studio_id() \
+         order by s.position, s.code",
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Why a status write was refused (the API's 404 and 422 codes).
+#[derive(Debug, thiserror::Error)]
+pub enum StatusWriteFail {
+    /// No such status (404).
+    #[error("not found")]
+    NotFound,
+    #[error("invalid_code")]
+    InvalidCode,
+    #[error("code_taken")]
+    CodeTaken,
+    /// A name that is empty or too long, or an unknown colour.
+    #[error("invalid_status")]
+    Invalid,
+    #[error("too_many_quick_buttons")]
+    TooManyQuickButtons,
+    /// The lane of one of the six the tool sets itself.
+    #[error("lane_fixed")]
+    LaneFixed,
+    /// Removing one of the six.
+    #[error("system_status")]
+    SystemStatus,
+    /// People are on it and no status to move them to was named (the count).
+    #[error("move_to_required")]
+    MoveToRequired(i64),
+    /// The status to move to is this one, hidden, or not there.
+    #[error("invalid_move_to")]
+    InvalidMoveTo,
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
+}
+
+/// A new status as sent (the shown code already cleaned; checked here).
+#[derive(Debug, Clone)]
+pub struct NewStatus {
+    pub short_code: String,
+    pub label: String,
+    pub lane: Lane,
+    pub colour: Option<String>,
+    pub needs_follow_up: bool,
+    pub quick_button: bool,
+    pub hidden: bool,
+}
+
+/// Changes to a status; `None` leaves a field alone.
+#[derive(Debug, Clone, Default)]
+pub struct StatusPatch {
+    pub short_code: Option<String>,
+    pub label: Option<String>,
+    pub lane: Option<Lane>,
+    pub colour: Option<String>,
+    pub needs_follow_up: Option<bool>,
+    pub quick_button: Option<bool>,
+    pub hidden: Option<bool>,
+    /// Move up (`-1`) or down (`1`) one place.
+    pub move_by: Option<i8>,
+}
+
+fn unique_taken(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .is_some_and(|d| d.constraint() == Some("sales_statuses_short_code_idx"))
+}
+
+/// Lock the studio's statuses for one change (writers queue behind each other).
+async fn lock_rows(conn: &mut PgConnection) -> Result<Vec<StatusRow>, sqlx::Error> {
+    sqlx::query(
+        "select 1 from app.sales_statuses where studio_id = app.sales_studio_id() for update",
+    )
+    .execute(&mut *conn)
+    .await?;
+    status_rows(conn).await
+}
+
+async fn audit_change(
+    conn: &mut PgConnection,
+    actor: UserId,
+    data: serde_json::Value,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    audit::record(
+        conn,
+        AuditEntry {
+            actor: Some(actor),
+            preview_of: None,
+            action: "sales.settings_changed",
+            target_type: "sales_setting",
+            target_id: None,
+            data,
+            at: now,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// Add a status at the end of the list (needs `sales.settings`). Its key is its shown code when
+/// that key was never used, else the code and a digit. Answers the key.
+pub async fn create_status(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    actor: UserId,
+    s: &NewStatus,
+    now: DateTime<Utc>,
+) -> Result<String, StatusWriteFail> {
+    if !valid_short_code(&s.short_code) {
+        return Err(StatusWriteFail::InvalidCode);
+    }
+    let rows = lock_rows(conn).await?;
+    if rows.iter().any(|r| r.short_code == s.short_code) {
+        return Err(StatusWriteFail::CodeTaken);
+    }
+    if s.quick_button && rows.iter().filter(|r| r.quick_button).count() >= MAX_QUICK_BUTTONS {
+        return Err(StatusWriteFail::TooManyQuickButtons);
+    }
+    // A key is free when no status has it and the timeline never named it.
+    let mut used = std::collections::HashSet::new();
+    let mut key = String::new();
+    for _ in 0..100 {
+        let candidate = key_for(&s.short_code, |k| used.contains(k));
+        let taken: bool = sqlx::query_scalar("select app.sales_status_key_used($1)")
+            .bind(&candidate)
+            .fetch_one(&mut *conn)
+            .await?;
+        if !taken {
+            key = candidate;
+            break;
+        }
+        used.insert(candidate);
+    }
+    if key.is_empty() {
+        return Err(StatusWriteFail::CodeTaken);
+    }
+    let position = rows.iter().map(|r| r.position).max().map_or(0, |p| p + 1);
+    sqlx::query(
+        "insert into app.sales_statuses (studio_id, code, short_code, label, lane, colour, \
+           needs_follow_up, position, quick_button, hidden, builtin) \
+         values ($1, $2, $3, $4, $5, coalesce($6, 'gray'), $7, $8, $9, $10, false)",
+    )
+    .bind(studio.as_uuid())
+    .bind(&key)
+    .bind(&s.short_code)
+    .bind(&s.label)
+    .bind(s.lane.as_str())
+    .bind(&s.colour)
+    .bind(s.needs_follow_up)
+    .bind(position)
+    .bind(s.quick_button)
+    .bind(s.hidden)
+    .execute(&mut *conn)
+    .await
+    .map_err(|e| {
+        if unique_taken(&e) {
+            StatusWriteFail::CodeTaken
+        } else {
+            StatusWriteFail::Db(e)
+        }
+    })?;
+    audit_change(
+        conn,
+        actor,
+        json!({ "key": "statuses", "change": "created", "status": key,
+                "short_code": s.short_code, "label": s.label }),
+        now,
+    )
+    .await?;
+    Ok(key)
+}
+
+/// Change one status (needs `sales.settings`). A new shown code or name is one row's update:
+/// everything stored names the key. Moving reorders the whole list `0..n`.
+pub async fn update_status(
+    conn: &mut PgConnection,
+    actor: UserId,
+    key: &str,
+    p: &StatusPatch,
+    now: DateTime<Utc>,
+) -> Result<(), StatusWriteFail> {
+    let mut rows = lock_rows(conn).await?;
+    let Some(at) = rows.iter().position(|r| r.code == key) else {
+        return Err(StatusWriteFail::NotFound);
+    };
+    let before = rows[at].clone();
+    if let Some(c) = &p.short_code {
+        if !valid_short_code(c) {
+            return Err(StatusWriteFail::InvalidCode);
+        }
+        if rows.iter().any(|r| r.code != key && &r.short_code == c) {
+            return Err(StatusWriteFail::CodeTaken);
+        }
+    }
+    if let Some(lane) = p.lane
+        && before.system()
+        && lane.as_str() != before.lane
+    {
+        return Err(StatusWriteFail::LaneFixed);
+    }
+    if p.quick_button == Some(true)
+        && !before.quick_button
+        && rows.iter().filter(|r| r.quick_button).count() >= MAX_QUICK_BUTTONS
+    {
+        return Err(StatusWriteFail::TooManyQuickButtons);
+    }
+    sqlx::query(
+        "update app.sales_statuses set short_code = coalesce($2, short_code), \
+           label = coalesce($3, label), lane = coalesce($4, lane), colour = coalesce($5, colour), \
+           needs_follow_up = coalesce($6, needs_follow_up), \
+           quick_button = coalesce($7, quick_button), hidden = coalesce($8, hidden) \
+         where studio_id = app.sales_studio_id() and code = $1",
+    )
+    .bind(key)
+    .bind(&p.short_code)
+    .bind(&p.label)
+    .bind(p.lane.map(|l| l.as_str()))
+    .bind(&p.colour)
+    .bind(p.needs_follow_up)
+    .bind(p.quick_button)
+    .bind(p.hidden)
+    .execute(&mut *conn)
+    .await
+    .map_err(|e| {
+        if unique_taken(&e) {
+            StatusWriteFail::CodeTaken
+        } else {
+            StatusWriteFail::Db(e)
+        }
+    })?;
+    if let Some(by) = p.move_by {
+        let to = at as i64 + i64::from(by);
+        if (0..rows.len() as i64).contains(&to) {
+            rows.swap(at, to as usize);
+        }
+        let keys: Vec<String> = rows.iter().map(|r| r.code.clone()).collect();
+        sqlx::query(
+            "update app.sales_statuses s set position = o.n - 1 \
+             from unnest($1::text[]) with ordinality as o (code, n) \
+             where s.studio_id = app.sales_studio_id() and s.code = o.code",
+        )
+        .bind(&keys)
+        .execute(&mut *conn)
+        .await?;
+    }
+    audit_change(
+        conn,
+        actor,
+        json!({
+            "key": "statuses", "change": "changed", "status": key,
+            "from": { "short_code": before.short_code, "label": before.label },
+            "to": { "short_code": p.short_code.as_ref().unwrap_or(&before.short_code),
+                    "label": p.label.as_ref().unwrap_or(&before.label) },
+            "moved": p.move_by,
+        }),
+        now,
+    )
+    .await?;
+    Ok(())
+}
+
+/// Remove a status (needs `sales.settings`), moving its people to `move_to` in the same
+/// transaction, one timeline entry each (`app.sales_status_remove`). Not one of the six.
+/// Answers the people moved and their owners, for the live hints.
+pub async fn remove_status(
+    conn: &mut PgConnection,
+    actor: UserId,
+    key: &str,
+    move_to: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<Vec<(Uuid, Option<Uuid>)>, StatusWriteFail> {
+    let rows = lock_rows(conn).await?;
+    let Some(this) = rows.iter().find(|r| r.code == key) else {
+        return Err(StatusWriteFail::NotFound);
+    };
+    if this.system() {
+        return Err(StatusWriteFail::SystemStatus);
+    }
+    let people: Option<i64> = sqlx::query_scalar("select app.sales_status_people($1)")
+        .bind(key)
+        .fetch_one(&mut *conn)
+        .await?;
+    let people = people.ok_or(StatusWriteFail::NotFound)?;
+    let target = match move_to {
+        Some(to) => Some(
+            rows.iter()
+                .find(|r| r.code == to && r.code != key && !r.hidden)
+                .ok_or(StatusWriteFail::InvalidMoveTo)?,
+        ),
+        None if people > 0 => return Err(StatusWriteFail::MoveToRequired(people)),
+        None => None,
+    };
+    let moved: Vec<(Uuid, Option<Uuid>)> =
+        sqlx::query_as("select * from app.sales_status_remove($1, $2, $3)")
+            .bind(key)
+            .bind(target.map(|t| t.code.as_str()))
+            .bind(now)
+            .fetch_all(&mut *conn)
+            .await?;
+    audit_change(
+        conn,
+        actor,
+        json!({
+            "key": "statuses", "change": "removed", "status": key,
+            "short_code": this.short_code, "label": this.label,
+            "move_to": target.map(|t| t.code.clone()), "people": moved.len(),
+        }),
+        now,
+    )
+    .await?;
+    Ok(moved)
 }

@@ -480,7 +480,12 @@ pub struct CallerView {
     /// The person's name, or "Unknown caller".
     pub name: String,
     pub company_name: Option<String>,
+    /// The status's key.
     pub status: Option<String>,
+    /// The status's shown code.
+    pub status_code: Option<String>,
+    /// The status's name.
+    pub status_label: Option<String>,
     pub last_note: Option<String>,
     pub number_e164: String,
     pub known: bool,
@@ -502,13 +507,20 @@ async fn caller(
         None => None,
         Some(person) => {
             with_system(&state.db, p.studio_id, async |c| {
-                calling_db::inbound::caller(c, person).await
+                let names = db::sales::people::status_names(c).await?;
+                Ok::<_, sqlx::Error>(
+                    calling_db::inbound::caller(c, person)
+                        .await?
+                        .map(|i| (names.code(&i.status), names.label(&i.status), i)),
+                )
             })
             .await?
         }
     };
     Ok(Json(match info {
-        Some(i) => CallerView {
+        Some((status_code, status_label, i)) => CallerView {
+            status_code: Some(status_code),
+            status_label: Some(status_label),
             person_id: Some(i.person_id),
             known: !i.name.starts_with(calling_db::inbound::UNKNOWN_CALLER),
             name: i.name,
@@ -522,6 +534,8 @@ async fn caller(
             name: calling_db::inbound::UNKNOWN_CALLER.into(),
             company_name: None,
             status: None,
+            status_code: None,
+            status_label: None,
             last_note: None,
             number_e164: call.number_e164,
             known: false,

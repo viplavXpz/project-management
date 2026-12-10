@@ -721,7 +721,7 @@ async fn status_cb_without_a_date_is_422_and_changes_nothing(pool: PgPool) {
     for (code, expect) in [
         ("CB", "follow_up_date_required"),
         ("MS", "meeting_time_required"),
-        ("WAT", "unknown_status"),
+        ("WAT", "status_gone"),
     ] {
         let (st, b) = send(
             &h,

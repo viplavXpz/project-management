@@ -11,27 +11,45 @@
 
 use axum::{
     Json, Router,
+    body::Bytes,
+    extract::Path,
     extract::{State, rejection::JsonRejection},
-    routing::{get, put},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, patch, put},
 };
-use db::sales::crm::status::{StatusInput, StatusesFail, put_statuses};
+use db::sales::crm::status::{
+    NewStatus, StatusInput, StatusPatch, StatusWriteFail, StatusesFail, create_status,
+    put_statuses, remove_status, update_status,
+};
 use db::tx::{with_user, with_user_read_only};
 use domain::capability::Cap;
 use domain::sales::followups::{
     Closer, CloserKey, FollowUpSettingError, LaterToday, LaterTodayKey, WhatsAppFollowUp,
     WhatsAppFollowUpKey, check_later_today,
 };
-use domain::sales::status::Lane;
+use domain::sales::live::SalesTopic;
+use domain::sales::status::{Lane, clean_short_code, messages, suggest_code};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 
 use super::SalesUser;
-use super::people::{Fail, StatusesResponse, json_body, statuses_of, unprocessable};
+use super::people::{
+    Fail, StatusView, StatusesResponse, json_body, status_views, statuses_of, unprocessable,
+};
 use crate::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/sales/settings/statuses", put(put_statuses_route))
+        .route(
+            "/api/sales/settings/statuses",
+            put(put_statuses_route).post(create_status_route),
+        )
+        .route(
+            "/api/sales/settings/statuses/{key}",
+            patch(update_status_route).delete(remove_status_route),
+        )
         .route(
             "/api/sales/settings/follow-ups",
             get(get_follow_ups).put(put_follow_ups),
@@ -128,6 +146,294 @@ async fn put_statuses_route(
     })
     .await?;
     Ok(Json(r))
+}
+
+// ---------------------------------------------------------------------------------------------
+// One status at a time (sales redesign Part 2): rows saved in place. The key (`code`) never
+// changes; the shown code (`short_code`) and the name are edited.
+// ---------------------------------------------------------------------------------------------
+
+/// A new status.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewStatusBody {
+    /// The name, 1 to 40 characters.
+    pub label: String,
+    /// 1 to 12 of A-Z, 0-9 and _ (sent in small letters it is taken in capitals), unique in the
+    /// studio. Left out: suggested from the name (initials, `HP` for "Hot prospect").
+    pub short_code: Option<String>,
+    pub lane: Lane,
+    pub colour: Option<String>,
+    pub needs_follow_up: bool,
+    pub quick_button: bool,
+    pub hidden: bool,
+}
+
+/// Move one place up or down the list.
+#[derive(Debug, Clone, Copy, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusMove {
+    Up,
+    Down,
+}
+
+/// Changes to a status; a field left out stays as it is.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StatusPatchBody {
+    pub label: Option<String>,
+    pub short_code: Option<String>,
+    /// Fixed for the six the tool sets itself (`lane_fixed`).
+    pub lane: Option<Lane>,
+    pub colour: Option<String>,
+    pub needs_follow_up: Option<bool>,
+    pub quick_button: Option<bool>,
+    pub hidden: Option<bool>,
+    #[serde(rename = "move")]
+    pub move_to: Option<StatusMove>,
+}
+
+/// Removing a status: where its people go (required when people are on it).
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveStatusBody {
+    /// Another status's key, not hidden.
+    pub move_to: Option<String>,
+}
+
+/// What a status write answers: the key written and the whole list, in order.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StatusesChanged {
+    /// The status created, changed or removed.
+    pub key: String,
+    /// People moved by a removal (0 otherwise).
+    pub moved: i64,
+    pub statuses: Vec<StatusView>,
+}
+
+/// A refusal of a status write: its code and its plain sentence.
+fn status_refusal(e: StatusWriteFail) -> Fail {
+    let (code, message): (&'static str, String) = match e {
+        StatusWriteFail::NotFound => return Fail::Api(crate::error::ApiError::NotFound),
+        StatusWriteFail::Db(d) => return Fail::from(d),
+        StatusWriteFail::InvalidCode => ("invalid_code", messages::INVALID_CODE.into()),
+        StatusWriteFail::CodeTaken => ("code_taken", messages::CODE_TAKEN.into()),
+        StatusWriteFail::Invalid => ("invalid_status", messages::INVALID_STATUS.into()),
+        StatusWriteFail::TooManyQuickButtons => {
+            ("too_many_quick_buttons", messages::TOO_MANY_QUICK.into())
+        }
+        StatusWriteFail::LaneFixed => ("lane_fixed", messages::LANE_FIXED.into()),
+        StatusWriteFail::SystemStatus => ("system_status", messages::SYSTEM_STATUS.into()),
+        StatusWriteFail::InvalidMoveTo => ("invalid_move_to", messages::INVALID_MOVE_TO.into()),
+        StatusWriteFail::MoveToRequired(n) => {
+            return Fail::Coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({
+                    "error": "move_to_required", "code": "move_to_required", "people": n,
+                    "message": messages::move_to_required(n),
+                }),
+            );
+        }
+    };
+    Fail::Coded(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({ "error": code, "code": code, "message": message }),
+    )
+}
+
+/// A name with its spaces tidied, 1 to 40 characters.
+fn clean_label(raw: &str) -> Result<String, StatusWriteFail> {
+    let label = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if label.is_empty() || label.chars().count() > 40 {
+        Err(StatusWriteFail::Invalid)
+    } else {
+        Ok(label)
+    }
+}
+
+fn check_colour(c: &Option<String>) -> Result<(), StatusWriteFail> {
+    if c.as_deref().is_some_and(|c| !COLOURS.contains(&c)) {
+        Err(StatusWriteFail::Invalid)
+    } else {
+        Ok(())
+    }
+}
+
+#[utoipa::path(
+    post, path = "/api/sales/settings/statuses", tag = "sales",
+    security(("session" = [])),
+    request_body = NewStatusBody,
+    responses(
+        (status = 201, body = StatusesChanged),
+        (status = 404),
+        (status = 422, description = "invalid_code, code_taken, invalid_status or too_many_quick_buttons; each with `message`, a plain sentence")
+    )
+)]
+async fn create_status_route(
+    State(state): State<AppState>,
+    user: SalesUser,
+    body: Result<Json<NewStatusBody>, JsonRejection>,
+) -> Result<Response, Fail> {
+    user.require(Cap::SalesSettings)?;
+    let SalesUser(p) = user;
+    let b = json_body(body)?;
+    let now = state.clock.now();
+    let out = with_user(&state.db, p.user_id, async |c| {
+        let label = clean_label(&b.label).map_err(status_refusal)?;
+        check_colour(&b.colour).map_err(status_refusal)?;
+        let short_code = match b.short_code.as_deref().map(clean_short_code) {
+            Some(code) => code,
+            None => {
+                let rows = status_views(c).await?;
+                let taken: Vec<&str> = rows.iter().map(|r| r.short_code.as_str()).collect();
+                suggest_code(&label, &taken)
+            }
+        };
+        let key = create_status(
+            c,
+            p.studio_id,
+            p.user_id,
+            &NewStatus {
+                short_code,
+                label,
+                lane: b.lane,
+                colour: b.colour.clone(),
+                needs_follow_up: b.needs_follow_up,
+                quick_button: b.quick_button,
+                hidden: b.hidden,
+            },
+            now,
+        )
+        .await
+        .map_err(status_refusal)?;
+        Ok::<_, Fail>(StatusesChanged {
+            key,
+            moved: 0,
+            statuses: status_views(c).await?,
+        })
+    })
+    .await?;
+    Ok((StatusCode::CREATED, Json(out)).into_response())
+}
+
+#[utoipa::path(
+    patch, path = "/api/sales/settings/statuses/{key}", tag = "sales",
+    security(("session" = [])),
+    params(("key" = String, Path, description = "The status's key (`code`)")),
+    request_body = StatusPatchBody,
+    responses(
+        (status = 200, body = StatusesChanged),
+        (status = 404),
+        (status = 422, description = "invalid_code, code_taken, invalid_status, lane_fixed or too_many_quick_buttons; each with `message`")
+    )
+)]
+async fn update_status_route(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(key): Path<String>,
+    body: Result<Json<StatusPatchBody>, JsonRejection>,
+) -> Result<Json<StatusesChanged>, Fail> {
+    user.require(Cap::SalesSettings)?;
+    let SalesUser(p) = user;
+    let b = json_body(body)?;
+    let now = state.clock.now();
+    let out = with_user(&state.db, p.user_id, async |c| {
+        let label = b
+            .label
+            .as_deref()
+            .map(clean_label)
+            .transpose()
+            .map_err(status_refusal)?;
+        check_colour(&b.colour).map_err(status_refusal)?;
+        let patch = StatusPatch {
+            short_code: b.short_code.as_deref().map(clean_short_code),
+            label,
+            lane: b.lane,
+            colour: b.colour.clone(),
+            needs_follow_up: b.needs_follow_up,
+            quick_button: b.quick_button,
+            hidden: b.hidden,
+            move_by: b.move_to.map(|m| match m {
+                StatusMove::Up => -1,
+                StatusMove::Down => 1,
+            }),
+        };
+        update_status(c, p.user_id, &key, &patch, now)
+            .await
+            .map_err(status_refusal)?;
+        Ok::<_, Fail>(StatusesChanged {
+            key: key.clone(),
+            moved: 0,
+            statuses: status_views(c).await?,
+        })
+    })
+    .await?;
+    Ok(Json(out))
+}
+
+#[utoipa::path(
+    delete, path = "/api/sales/settings/statuses/{key}", tag = "sales",
+    security(("session" = [])),
+    params(("key" = String, Path, description = "The status's key (`code`)")),
+    request_body(content = RemoveStatusBody, description = "Optional: needed when people are on the status"),
+    responses(
+        (status = 200, body = StatusesChanged),
+        (status = 404),
+        (status = 422, description = "system_status, move_to_required (with `people`, the count) or invalid_move_to; each with `message`")
+    )
+)]
+async fn remove_status_route(
+    State(state): State<AppState>,
+    user: SalesUser,
+    Path(key): Path<String>,
+    body: Bytes,
+) -> Result<Json<StatusesChanged>, Fail> {
+    user.require(Cap::SalesSettings)?;
+    let SalesUser(p) = user;
+    let b: RemoveStatusBody = if body.iter().all(u8::is_ascii_whitespace) {
+        RemoveStatusBody::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|e| Fail::Api(crate::error::ApiError::from_serde_message(&e.to_string())))?
+    };
+    let now = state.clock.now();
+    let out = with_user(&state.db, p.user_id, async |c| {
+        let moved = remove_status(c, p.user_id, &key, b.move_to.as_deref(), now)
+            .await
+            .map_err(status_refusal)?;
+        // The moved people's owners see them change at once; the sales lead too.
+        let mut owners: Vec<Uuid> = moved.iter().filter_map(|(_, o)| *o).collect();
+        owners.sort();
+        owners.dedup();
+        for o in owners {
+            db::sales::live::hint_user(
+                c,
+                p.studio_id,
+                domain::ids::UserId(o),
+                SalesTopic::Today,
+                None,
+            )
+            .await?;
+            db::sales::live::hint_user(
+                c,
+                p.studio_id,
+                domain::ids::UserId(o),
+                SalesTopic::Person,
+                None,
+            )
+            .await?;
+        }
+        if !moved.is_empty() {
+            db::sales::live::hint_all(c, p.studio_id, SalesTopic::Person, None).await?;
+        }
+        Ok::<_, Fail>(StatusesChanged {
+            key: key.clone(),
+            moved: moved.len() as i64,
+            statuses: status_views(c).await?,
+        })
+    })
+    .await?;
+    Ok(Json(out))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -244,7 +550,23 @@ async fn put_follow_ups(
 /// This module's slice of the OpenAPI contract.
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(put_statuses_route, get_follow_ups, put_follow_ups),
-    components(schemas(SalesStatusBody, PutStatuses, FollowUpSettings))
+    paths(
+        put_statuses_route,
+        create_status_route,
+        update_status_route,
+        remove_status_route,
+        get_follow_ups,
+        put_follow_ups
+    ),
+    components(schemas(
+        SalesStatusBody,
+        PutStatuses,
+        FollowUpSettings,
+        NewStatusBody,
+        StatusMove,
+        StatusPatchBody,
+        RemoveStatusBody,
+        StatusesChanged
+    ))
 )]
 pub struct Doc;

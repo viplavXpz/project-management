@@ -43,6 +43,7 @@ mod one_role;
 // The sales redesign, Parts 2-5 (statuses; the rep's screens; settings, People, Team).
 mod rep_screens;
 mod settings_needs;
+mod statuses;
 
 pub mod routes_a;
 pub mod routes_b;

@@ -4096,11 +4096,27 @@ export interface paths {
         };
         get?: never;
         put: operations["put_statuses_route"];
-        post?: never;
+        post: operations["create_status_route"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/sales/settings/statuses/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_status_route"];
+        options?: never;
+        head?: never;
+        patch: operations["update_status_route"];
         trace?: never;
     };
     "/api/sales/statuses": {
@@ -5026,7 +5042,12 @@ export interface components {
             number_e164: string;
             /** Format: uuid */
             person_id?: string | null;
+            /** @description The status's key. */
             status?: string | null;
+            /** @description The status's shown code. */
+            status_code?: string | null;
+            /** @description The status's name. */
+            status_label?: string | null;
         };
         CallingConfig: {
             /** @description Country codes browser calling is on for (`+91`). */
@@ -5490,7 +5511,12 @@ export interface components {
             job_title?: string | null;
             main_phone?: string | null;
             name: string;
+            /** @description The status's key. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
         };
         /** @description Who has a comment, as studio users read it (the name as in `ActorRef`). */
         CommentAssignee: {
@@ -6799,7 +6825,12 @@ export interface components {
             id: string;
             name: string;
             phone?: string | null;
+            /** @description The status's key. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
         };
         ImportPreview: {
             columns: components["schemas"]["ImportColumn"][];
@@ -7132,8 +7163,13 @@ export interface components {
             raw_phone?: string | null;
             remarks?: string | null;
             segment?: string | null;
-            /** @description One of the studio's status codes, when the cell said one. */
+            /**
+             * @description One of the studio's status keys, when the cell named one (see
+             *     [`MappedRow::resolve_status`]).
+             */
             status?: string | null;
+            /** @description The status cell as written, read against the studio's statuses at write time. */
+            status_text?: string | null;
             sub_segment?: string | null;
             website?: string | null;
         };
@@ -7665,6 +7701,21 @@ export interface components {
             /** Format: date */
             to_on: string;
         };
+        /** @description A new status. */
+        NewStatusBody: {
+            colour?: string | null;
+            hidden: boolean;
+            /** @description The name, 1 to 40 characters. */
+            label: string;
+            lane: components["schemas"]["Lane"];
+            needs_follow_up: boolean;
+            quick_button: boolean;
+            /**
+             * @description 1 to 12 of A-Z, 0-9 and _ (sent in small letters it is taken in capitals), unique in the
+             *     studio. Left out: suggested from the name (initials, `HP` for "Hot prospect").
+             */
+            short_code?: string | null;
+        };
         /** @description A project's next date. */
         NextDate: {
             agreed: boolean;
@@ -8011,7 +8062,12 @@ export interface components {
             parked_at: string;
             /** Format: uuid */
             person_id: string;
+            /** @description The status's key. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
             /** Format: int32 */
             tries: number;
         };
@@ -8217,7 +8273,12 @@ export interface components {
             sdr_id?: string | null;
             /** @description Only for callers who hold `sales.see_all`. */
             sdr_name?: string | null;
+            /** @description The status's key. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
             time_zone?: string | null;
             /** Format: int32 */
             tries: number;
@@ -8927,6 +8988,11 @@ export interface components {
             /** @description `null` without `people.view_artist_names`. */
             name?: string | null;
         };
+        /** @description Removing a status: where its people go (required when people are on it). */
+        RemoveStatusBody: {
+            /** @description Another status's key, not hidden. */
+            move_to?: string | null;
+        };
         RenameBody: {
             name: string;
         };
@@ -9137,7 +9203,12 @@ export interface components {
             id: string;
             name: string;
             phone?: string | null;
+            /** @description The status's key. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
         };
         /** @enum {string} */
         ReviewState: "not_shared" | "with_client" | "with_studio" | "extra_pending" | "approved";
@@ -9429,8 +9500,12 @@ export interface components {
             id: string;
             name: string;
             phone?: string | null;
-            /** @description Status code, for example `DC`. */
+            /** @description The status's key, for example `DC`. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
         };
         /** @description A rep covering an away colleague's due people for some dates. */
         SalesCoverView: {
@@ -9965,22 +10040,66 @@ export interface components {
         StatusBody: {
             status: components["schemas"]["WorkStatus"];
         };
-        /** @description One row of `app.sales_statuses`. */
-        StatusDef: {
+        /** @enum {string} */
+        StatusIn: "active" | "deactivated";
+        /**
+         * @description Move one place up or down the list.
+         * @enum {string}
+         */
+        StatusMove: "up" | "down";
+        /** @description Changes to a status; a field left out stays as it is. */
+        StatusPatchBody: {
+            colour?: string | null;
+            hidden?: boolean | null;
+            label?: string | null;
+            lane?: null | components["schemas"]["Lane"];
+            move?: null | components["schemas"]["StatusMove"];
+            needs_follow_up?: boolean | null;
+            quick_button?: boolean | null;
+            short_code?: string | null;
+        };
+        /** @description One status of the studio's list. */
+        StatusView: {
+            /** @description The key: never changes; what people, the timeline and every write name. */
             code: string;
+            colour: string;
+            /** @description May be removed (every status but the six). */
+            deletable: boolean;
             hidden: boolean;
+            /** @description The name, shown wherever the status is. */
             label: string;
             lane: components["schemas"]["Lane"];
             needs_follow_up: boolean;
+            /**
+             * Format: int64
+             * @description People on it: everyone's for holders of `sales.settings`, else those the caller sees.
+             */
+            people: number;
             /** Format: int32 */
             position: number;
             quick_button: boolean;
+            /** @description The shown code (1 to 12 of A-Z, 0-9 and _; unique in the studio; editable). */
+            short_code: string;
+            /**
+             * @description One of the six the tool sets itself (UNKNOWN, NR, RE, NNF, MS, CO): renamed, re-coded
+             *     and hidden, never removed; their lane stays.
+             */
+            system: boolean;
         };
-        /** @enum {string} */
-        StatusIn: "active" | "deactivated";
+        /** @description What a status write answers: the key written and the whole list, in order. */
+        StatusesChanged: {
+            /** @description The status created, changed or removed. */
+            key: string;
+            /**
+             * Format: int64
+             * @description People moved by a removal (0 otherwise).
+             */
+            moved: number;
+            statuses: components["schemas"]["StatusView"][];
+        };
         StatusesResponse: {
             lost_reasons: string[];
-            statuses: components["schemas"]["StatusDef"][];
+            statuses: components["schemas"]["StatusView"][];
         };
         /**
          * @description A studio status action. `Reopen` undoes `not_changing` or `in_progress` (client comments)
@@ -21881,6 +22000,121 @@ export interface operations {
                 content?: never;
             };
             /** @description too_many_quick_buttons, builtin_cannot_be_deleted, status_in_use or invalid_status */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_status_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewStatusBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusesChanged"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_code, code_taken, invalid_status or too_many_quick_buttons; each with `message`, a plain sentence */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_status_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The status's key (`code`) */
+                key: string;
+            };
+            cookie?: never;
+        };
+        /** @description Optional: needed when people are on the status */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveStatusBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusesChanged"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description system_status, move_to_required (with `people`, the count) or invalid_move_to; each with `message` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_status_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The status's key (`code`) */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPatchBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusesChanged"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_code, code_taken, invalid_status, lane_fixed or too_many_quick_buttons; each with `message` */
             422: {
                 headers: {
                     [name: string]: unknown;

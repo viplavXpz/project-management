@@ -42,7 +42,7 @@ use domain::sales::crm::record::{
 use domain::sales::crm::search;
 use domain::sales::ids::{SalesCompanyId, SalesPersonId};
 use domain::sales::settings::{LostReasonsKey, RepDayKey};
-use domain::sales::status::{SetStatus, StatusDef};
+use domain::sales::status::{Lane, SetStatus, StatusError, StatusNames, messages};
 use domain::sales::timeline::{EntryKind, named_summary};
 use domain::sales::wrapup::WrapUp;
 use serde::{Deserialize, Serialize};
@@ -160,6 +160,7 @@ fn phone_fail(e: PhoneError) -> Fail {
 fn status_fail(e: StatusFail) -> Fail {
     match e {
         StatusFail::NotFound => not_found(),
+        StatusFail::Status(StatusError::UnknownStatus) => status_gone(),
         StatusFail::Status(s) => unprocessable(s.code()),
         StatusFail::ReasonRequired => unprocessable("reason_required"),
         StatusFail::Db(d) => d.into(),
@@ -176,6 +177,14 @@ fn wrap_up_fail(e: WrapUpFail) -> Fail {
         WrapUpFail::NumberRequired => unprocessable("number_required"),
         WrapUpFail::Db(d) => d.into(),
     }
+}
+
+/// A save naming a status that was removed since the form was opened.
+pub(super) fn status_gone() -> Fail {
+    Fail::Coded(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({ "error": "status_gone", "code": "status_gone", "message": messages::STATUS_GONE }),
+    )
 }
 
 pub(super) fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, Fail> {
@@ -208,7 +217,12 @@ pub struct PersonListItem {
     pub job_title: Option<String>,
     pub company_id: Option<Uuid>,
     pub company_name: Option<String>,
+    /// The status's key.
     pub status: String,
+    /// The status's shown code.
+    pub status_code: String,
+    /// The status's name.
+    pub status_label: String,
     pub lane: String,
     pub follow_up_on: Option<NaiveDate>,
     pub follow_up_time: Option<NaiveTime>,
@@ -261,19 +275,24 @@ pub struct ColleagueView {
     pub id: Uuid,
     pub name: String,
     pub job_title: Option<String>,
+    /// The status's key.
     pub status: String,
+    /// The status's shown code.
+    pub status_code: String,
+    /// The status's name.
+    pub status_label: String,
     pub main_phone: Option<String>,
 }
 
-impl From<list::Colleague> for ColleagueView {
-    fn from(c: list::Colleague) -> Self {
-        ColleagueView {
-            id: c.id,
-            name: c.name,
-            job_title: c.job_title,
-            status: c.status,
-            main_phone: c.main_phone,
-        }
+fn colleague_of(c: list::Colleague, names: &StatusNames) -> ColleagueView {
+    ColleagueView {
+        id: c.id,
+        name: c.name,
+        job_title: c.job_title,
+        status_code: names.code(&c.status),
+        status_label: names.label(&c.status),
+        status: c.status,
+        main_phone: c.main_phone,
     }
 }
 
@@ -387,18 +406,15 @@ async fn person_detail(
         Some(s) => actor_names(c, &[s]).await?.remove(&s),
         None => None,
     };
-    let mut detail = detail_of(
-        &row,
-        phones,
-        extras,
-        colleagues,
-        &names,
-        can(p, Cap::SalesSeeAll, None),
-    );
+    let mut detail = detail_of(&row, phones, extras, &names, can(p, Cap::SalesSeeAll, None));
     detail.sdr_name = sdr_name;
     let names = people::status_names(c).await?;
     detail.status_code = names.code(&row.status);
     detail.status_label = names.label(&row.status);
+    detail.colleagues = colleagues
+        .into_iter()
+        .map(|x| colleague_of(x, &names))
+        .collect();
     detail.last_note = list::last_notes(c, &[row.id])
         .await?
         .remove(&row.id)
@@ -417,7 +433,6 @@ fn detail_of(
     row: &PersonRow,
     phones: Vec<PhoneRow>,
     extras: Option<list::PersonExtras>,
-    colleagues: Vec<list::Colleague>,
     names: &HashMap<Uuid, String>,
     see_all: bool,
 ) -> PersonDetail {
@@ -466,7 +481,7 @@ fn detail_of(
         list_name,
         updated_at: row.updated_at,
         phones: phones.into_iter().map(Into::into).collect(),
-        colleagues: colleagues.into_iter().map(Into::into).collect(),
+        colleagues: Vec::new(),
         counts: PersonCounts { calls },
     }
 }
@@ -563,9 +578,17 @@ async fn list_people(
         } else {
             q.owner_id.map_or(OwnerFilter::Any, OwnerFilter::Is)
         };
+        let statuses = people::status_names(c).await?;
+        // A typed status: its shown code first, then its key (any case); one that names no
+        // status matches nobody.
+        let status = q
+            .status
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| statuses.key_of(s).unwrap_or_else(|| s.to_string()));
         let filter = PersonFilter {
             terms: search::terms(q.q.as_deref().unwrap_or("")),
-            status: q.status.clone().filter(|s| !s.is_empty()),
+            status,
             lane: q.lane.clone().filter(|s| !s.is_empty()),
             list_id: q.list_id,
             country: q
@@ -593,6 +616,8 @@ async fn list_people(
                 job_title: r.job_title,
                 company_id: r.company_id,
                 company_name: r.company_name,
+                status_code: statuses.code(&r.status),
+                status_label: statuses.label(&r.status),
                 status: r.status,
                 lane: r.lane,
                 follow_up_on: r.follow_up_on,
@@ -1411,6 +1436,7 @@ async fn company_detail(
     row: CompanyRow,
 ) -> Result<CompanyDetail, sqlx::Error> {
     let people = list::company_people(c, SalesCompanyId(row.id), None).await?;
+    let statuses = people::status_names(c).await?;
     let names = owner_names(c, p).await?;
     let see_all = can(p, Cap::SalesSeeAll, None);
     Ok(CompanyDetail {
@@ -1426,7 +1452,10 @@ async fn company_detail(
         owner_id: see_all.then_some(row.owner_id).flatten(),
         owner_name: row.owner_id.and_then(|o| names.get(&o).cloned()),
         updated_at: row.updated_at,
-        people: people.into_iter().map(Into::into).collect(),
+        people: people
+            .into_iter()
+            .map(|x| colleague_of(x, &statuses))
+            .collect(),
     })
 }
 
@@ -1604,10 +1633,61 @@ async fn assign(
 // Statuses
 // ---------------------------------------------------------------------------------------------
 
+/// One status of the studio's list.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StatusView {
+    /// The key: never changes; what people, the timeline and every write name.
+    pub code: String,
+    /// The shown code (1 to 12 of A-Z, 0-9 and _; unique in the studio; editable).
+    pub short_code: String,
+    /// The name, shown wherever the status is.
+    pub label: String,
+    pub lane: Lane,
+    pub colour: String,
+    pub needs_follow_up: bool,
+    pub quick_button: bool,
+    pub hidden: bool,
+    pub position: i32,
+    /// One of the six the tool sets itself (UNKNOWN, NR, RE, NNF, MS, CO): renamed, re-coded
+    /// and hidden, never removed; their lane stays.
+    pub system: bool,
+    /// May be removed (every status but the six).
+    pub deletable: bool,
+    /// People on it: everyone's for holders of `sales.settings`, else those the caller sees.
+    pub people: i64,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct StatusesResponse {
-    pub statuses: Vec<StatusDef>,
+    pub statuses: Vec<StatusView>,
     pub lost_reasons: Vec<String>,
+}
+
+/// The studio's statuses as views, by position.
+pub(super) async fn status_views(
+    c: &mut sqlx::PgConnection,
+) -> Result<Vec<StatusView>, sqlx::Error> {
+    Ok(db::sales::crm::status::status_rows(c)
+        .await?
+        .into_iter()
+        .filter_map(|r| {
+            let system = r.system();
+            Some(StatusView {
+                lane: Lane::parse(&r.lane)?,
+                code: r.code,
+                short_code: r.short_code,
+                label: r.label,
+                colour: r.colour,
+                needs_follow_up: r.needs_follow_up,
+                quick_button: r.quick_button,
+                hidden: r.hidden,
+                position: r.position,
+                system,
+                deletable: !system,
+                people: r.people,
+            })
+        })
+        .collect())
 }
 
 /// The studio's statuses (hidden ones included, flagged) and the reasons for "not going ahead".
@@ -1615,7 +1695,7 @@ pub(super) async fn statuses_of(
     c: &mut sqlx::PgConnection,
     studio: domain::ids::StudioId,
 ) -> Result<StatusesResponse, sqlx::Error> {
-    let statuses = people::statuses(c).await?;
+    let statuses = status_views(c).await?;
     let reasons = db::sales::settings::get::<LostReasonsKey>(c, studio).await?;
     Ok(StatusesResponse {
         statuses,
@@ -1690,7 +1770,7 @@ async fn statuses(
         AssignBody,
         AssignResult,
         StatusesResponse,
-        StatusDef
+        StatusView
     ))
 )]
 pub struct Doc;

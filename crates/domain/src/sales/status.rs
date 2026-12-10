@@ -61,7 +61,9 @@ pub struct SetStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum StatusError {
-    #[error("unknown_status")]
+    /// No such status: removed since the form was opened (the plain sentence is
+    /// [`messages::STATUS_GONE`]).
+    #[error("status_gone")]
     UnknownStatus,
     #[error("follow_up_date_required")]
     FollowUpDateRequired,
@@ -76,7 +78,7 @@ impl StatusError {
     /// The API error code.
     pub fn code(self) -> &'static str {
         match self {
-            StatusError::UnknownStatus => "unknown_status",
+            StatusError::UnknownStatus => "status_gone",
             StatusError::FollowUpDateRequired => "follow_up_date_required",
             StatusError::MeetingTimeRequired => "meeting_time_required",
             StatusError::OnboardInstead => "onboard_instead",
@@ -168,6 +170,97 @@ pub fn may_auto_no_response(current: &str) -> bool {
     matches!(current, "UNKNOWN" | "NR" | "NC" | "FU")
 }
 
+/// The six statuses the tool sets itself: renamed, re-coded and hidden, never removed.
+pub const SYSTEM_STATUSES: [&str; 6] = ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO"];
+
+/// Is `key` one of the six the tool sets itself?
+pub fn is_system(key: &str) -> bool {
+    SYSTEM_STATUSES.contains(&key)
+}
+
+/// The longest shown code.
+pub const SHORT_CODE_MAX: usize = 12;
+
+/// A shown code: 1 to 12 of A to Z, 0 to 9 and `_`.
+pub fn valid_short_code(code: &str) -> bool {
+    (1..=SHORT_CODE_MAX).contains(&code.len())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// A shown code as typed: trimmed and in capitals (the rule is then [`valid_short_code`]).
+pub fn clean_short_code(raw: &str) -> String {
+    raw.trim().to_ascii_uppercase()
+}
+
+/// The code suggested for a new status named `name` (the web's `suggestCode`): the initials of
+/// its words, at most four ("Hot prospect" -> `HP`); one word gives its first four letters. If
+/// taken (any case), a digit is added: `HP2`, `HP3`… Empty for a name with nothing to use.
+pub fn suggest_code(name: &str, taken: &[&str]) -> String {
+    let upper = name.to_ascii_uppercase();
+    let words: Vec<&str> = upper
+        .split(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let base: String = match words.as_slice() {
+        [] => return String::new(),
+        [one] => one.chars().take(4).collect(),
+        many => many
+            .iter()
+            .filter_map(|w| w.chars().next())
+            .take(4)
+            .collect(),
+    };
+    let used = |c: &str| taken.iter().any(|t| t.eq_ignore_ascii_case(c));
+    if !used(&base) {
+        return base;
+    }
+    (2..)
+        .map(|n| format!("{base}{n}"))
+        .find(|c| !used(c))
+        .unwrap_or(base)
+}
+
+/// The key of a new status whose shown code is `short_code`: the code itself when free, else
+/// the code and a digit (`HP2`, `HP3`…) until free. Keys start with a letter, so a code that
+/// does not gets an `S` in front. `taken` says whether a key is in use (or was).
+pub fn key_for(short_code: &str, taken: impl Fn(&str) -> bool) -> String {
+    let base = if short_code.starts_with(|c: char| c.is_ascii_uppercase()) {
+        short_code.to_string()
+    } else {
+        format!("S{short_code}")
+    };
+    if !taken(&base) {
+        return base;
+    }
+    (2..)
+        .map(|n| format!("{base}{n}"))
+        .find(|c| !taken(c))
+        .unwrap_or(base)
+}
+
+/// The plain sentences of the status settings and of a save on a removed status.
+pub mod messages {
+    pub const INVALID_CODE: &str = "Use 1 to 12 of A to Z, 0 to 9 and _.";
+    pub const CODE_TAKEN: &str = "Another status already has that code.";
+    pub const INVALID_STATUS: &str = "Give the status a name of up to 40 characters.";
+    pub const TOO_MANY_QUICK: &str = "Six quick buttons at most. Turn one off first.";
+    pub const LANE_FIXED: &str = "The tool sets this status itself. Its lane stays.";
+    pub const SYSTEM_STATUS: &str = "The tool sets this status itself. Hide it instead.";
+    pub const INVALID_MOVE_TO: &str = "Pick another status that is not hidden.";
+    pub const STATUS_GONE: &str = "That status was removed. Pick another.";
+
+    /// Removing a status people are on.
+    pub fn move_to_required(people: i64) -> String {
+        if people == 1 {
+            "Pick a status to move its 1 person to.".to_string()
+        } else {
+            format!("Pick a status to move its {people} people to.")
+        }
+    }
+}
+
 /// What a status key that no longer exists reads as (never the raw key).
 pub const REMOVED_LABEL: &str = "a removed status";
 
@@ -205,6 +298,28 @@ impl StatusNames {
     /// Is `key` a status of the studio?
     pub fn has(&self, key: &str) -> bool {
         self.names.contains_key(key)
+    }
+
+    /// The key a person typed or a file wrote means: a shown code first, then a key, then a
+    /// name, any letter case. `None` when it names no status.
+    pub fn key_of(&self, typed: &str) -> Option<String> {
+        let t = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+        if t.is_empty() {
+            return None;
+        }
+        let pick = |f: &dyn Fn(&str, &(String, String)) -> bool| {
+            let mut hits: Vec<&String> = self
+                .names
+                .iter()
+                .filter(|(k, v)| f(k, v))
+                .map(|(k, _)| k)
+                .collect();
+            hits.sort();
+            hits.first().map(|k| (*k).clone())
+        };
+        pick(&|_, (code, _)| code.eq_ignore_ascii_case(&t))
+            .or_else(|| pick(&|k, _| k.eq_ignore_ascii_case(&t)))
+            .or_else(|| pick(&|_, (_, label)| label.eq_ignore_ascii_case(&t)))
     }
 }
 
@@ -366,5 +481,76 @@ mod tests {
         assert!(n.has("UNKNOWN") && !n.has("GONE"));
         assert_eq!(n.label("GONE"), REMOVED_LABEL);
         assert_eq!(n.code("GONE"), "GONE");
+    }
+    #[test]
+    fn the_six_are_the_system_statuses() {
+        for k in ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO"] {
+            assert!(is_system(k), "{k}");
+        }
+        for k in ["CB", "DC", "FU", "NI", "co"] {
+            assert!(!is_system(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn a_shown_code_is_one_to_twelve_of_a_z_0_9_and_underscore() {
+        for c in ["A", "HP", "A_1", "ABCDEFGHIJKL", "1A", "_"] {
+            assert!(valid_short_code(c), "{c}");
+        }
+        for c in ["", "hp", "ABCDEFGHIJKLM", "A B", "É", "A-B"] {
+            assert!(!valid_short_code(c), "{c}");
+        }
+        assert_eq!(clean_short_code("  hp2 "), "HP2");
+    }
+
+    #[test]
+    fn the_suggestion_matches_the_web() {
+        assert_eq!(suggest_code("Hot prospect", &[]), "HP");
+        assert_eq!(suggest_code("Asked for a brochure", &[]), "AFAB");
+        assert_eq!(suggest_code("One two three four five six", &[]), "OTTF");
+        assert_eq!(suggest_code("Interested", &[]), "INTE");
+        assert_eq!(suggest_code("No", &[]), "NO");
+        assert_eq!(suggest_code("Hot prospect", &["hp"]), "HP2");
+        assert_eq!(suggest_code("Hot prospect", &["HP", "HP2"]), "HP3");
+        assert_eq!(suggest_code("  Q3 -- re-engage! ", &[]), "QRE");
+        assert_eq!(suggest_code("   ", &[]), "");
+        assert_eq!(suggest_code("---", &[]), "");
+        for n in ["x", "Hot prospect", "a b c d e f", "9 lives"] {
+            assert!(valid_short_code(&suggest_code(n, &[])), "{n}");
+        }
+    }
+
+    #[test]
+    fn a_new_key_is_the_code_or_the_code_and_a_digit() {
+        let taken = |used: &'static [&'static str]| move |k: &str| used.contains(&k);
+        assert_eq!(key_for("HP", taken(&[])), "HP");
+        assert_eq!(key_for("HP", taken(&["HP"])), "HP2");
+        assert_eq!(key_for("HP", taken(&["HP", "HP2"])), "HP3");
+        assert_eq!(key_for("9L", taken(&[])), "S9L");
+        assert_eq!(key_for("_X", taken(&[])), "S_X");
+    }
+
+    #[test]
+    fn what_a_person_typed_means_shown_code_first_then_key_then_name() {
+        let n = StatusNames::new([
+            ("CB".into(), "RB".into(), "Ring back".into()),
+            ("CB2".into(), "CB".into(), "Cold back".into()),
+            ("NR".into(), "NR".into(), "No response".into()),
+        ]);
+        assert_eq!(n.key_of("rb").as_deref(), Some("CB"));
+        assert_eq!(n.key_of(" CB ").as_deref(), Some("CB2"));
+        assert_eq!(n.key_of("cb2").as_deref(), Some("CB2"));
+        assert_eq!(n.key_of("no  RESPONSE").as_deref(), Some("NR"));
+        assert_eq!(n.key_of("ring back").as_deref(), Some("CB"));
+        assert_eq!(n.key_of("whatever"), None);
+        assert_eq!(n.key_of("  "), None);
+        assert_eq!(
+            messages::move_to_required(1),
+            "Pick a status to move its 1 person to."
+        );
+        assert_eq!(
+            messages::move_to_required(3),
+            "Pick a status to move its 3 people to."
+        );
     }
 }

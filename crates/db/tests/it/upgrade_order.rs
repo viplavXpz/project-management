@@ -52,6 +52,8 @@ const MAIN_RELEASES: &[&[i64]] = &[
     &[88],
     // One role per person, Takes leads, Lead Artist (sales redesign, 10 Dec 2026).
     &[89],
+    // Statuses: an editable shown code beside the key, removing a status (sales redesign Part 2).
+    &[90],
 ];
 
 fn url_with_db(base: &str, db: &str) -> String {
