@@ -46,6 +46,19 @@ export function repHref(rep: Pick<BoardRep, 'rep_id'>): string {
 	return `/sales/today?rep=${rep.rep_id}`;
 }
 
+/** "Called 41 of 50 · Picked up 12%, team 10% · 2 meetings this week": a rep's day in a line. */
+export function repDetail(
+	rep: Pick<BoardRep, 'called_today' | 'target' | 'pickup_rate_3d' | 'team_pickup_rate_3d' | 'meetings_week'>
+): string {
+	const meetings = `${rep.meetings_week} ${rep.meetings_week === 1 ? 'meeting' : 'meetings'} this week`;
+	return [`Called ${calledText(rep)}`, `Picked up ${percent(rep.pickup_rate_3d)}, team ${percent(rep.team_pickup_rate_3d)}`, meetings].join(' · ');
+}
+
+/** "Behind on follow-ups" leads here: that rep's people whose follow-up is late. */
+export function lateListHref(rep: Pick<BoardRep, 'rep_id'>): string {
+	return `/sales/people?owner_id=${rep.rep_id}&follow_up=late`;
+}
+
 /** The board refetches on a live hint, but at most once in this long. */
 export const REFETCH_EVERY_MS = 10_000;
 
