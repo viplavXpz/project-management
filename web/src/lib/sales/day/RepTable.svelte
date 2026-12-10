@@ -86,7 +86,7 @@
 	{#snippet empty()}<EmptyState line="Nobody has the Sales rep role yet." />{/snippet}
 	{#each reps as r (r.user_id)}
 		<ListRow
-			name={r.is_lead ? `${r.name} (sales lead)` : r.name}
+			name={r.name}
 			detail={repLine(r)}
 			date={r.away.length ? `Away ${r.away.length === 1 ? 'once' : `${r.away.length} times`}` : ''}
 			menu={[
