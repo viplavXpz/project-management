@@ -24,7 +24,7 @@ test('prod_build_ui_kit_widgets_have_no_csp_violations', async ({ page }) => {
 	await page.getByTestId('open-dialog').click();
 	const dialog = page.getByRole('dialog', { name: 'Assign the review' });
 	await dialog.getByRole('combobox', { name: 'Role' }).click();
-	await page.getByRole('option', { name: 'Artist' }).click();
+	await page.getByRole('option', { name: 'Artist', exact: true }).click();
 	await page.keyboard.press('Escape');
 	await expect(dialog).toBeHidden();
 	// Menu, popover off a point, tooltip, date picker.
