@@ -399,7 +399,8 @@ async fn a_rep_cannot_create_a_cover(pool: PgPool) {
 }
 
 // ---------------------------------------------------------------------------------------
-// The sales team: giving and taking sales roles (task B9, foundation review I6)
+// The sales team (task B9, foundation review I6). One role per person since 10 Dec 2026: the
+// sales roles are given in Admin > People (`sales/one_role.rs`); the rule of giving one stays.
 // ---------------------------------------------------------------------------------------
 
 async fn role_of(h: &Harness, user: UserId) -> Option<String> {
@@ -413,133 +414,94 @@ async fn role_of(h: &Harness, user: UserId) -> Option<String> {
     .flatten()
 }
 
-async fn put_role(h: &Harness, who: UserId, user: UserId, role: Value) -> (StatusCode, Value) {
+async fn put_role(
+    h: &Harness,
+    who: UserId,
+    user: UserId,
+    role: impl std::fmt::Display,
+) -> (StatusCode, Value) {
     send(
         h,
-        Method::PUT,
-        &format!("/api/sales/reps/{user}/role"),
+        Method::PATCH,
+        &format!("/api/admin/users/{user}"),
         who,
-        Some(json!({ "role": role })),
+        Some(json!({ "role_id": role.to_string() })),
     )
     .await
 }
 
-#[sqlx::test(migrator = "db::MIGRATOR")]
-async fn admin_gives_and_takes_sales_roles(pool: PgPool) {
-    let h = harness(pool).await;
-    let w = world(&h).await;
-    let (status, body) = send(&h, Method::GET, "/api/sales/reps/team", w.admin, None).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let people: Vec<(String, Value)> = body["people"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| (p["name"].as_str().unwrap().to_string(), p["role"].clone()))
-        .collect();
-    assert_eq!(
-        people,
-        [
-            ("Arun Artist".to_string(), Value::Null),
-            ("Asha Admin".to_string(), Value::Null),
-            ("Lata Lead".to_string(), json!("sales_lead")),
-            ("Ravi Rep".to_string(), json!("sales_rep")),
-            ("Rina Rep".to_string(), json!("sales_rep")),
-        ]
-    );
-
-    let (status, body) = put_role(&h, w.admin, w.artist, json!("sales_rep")).await;
-    assert_eq!(
-        (status, body),
-        (StatusCode::OK, json!({ "role": "sales_rep" }))
-    );
-    assert_eq!(role_of(&h, w.artist).await.as_deref(), Some("sales_rep"));
-    let (status, _) = put_role(&h, w.admin, w.artist, json!("sales_lead")).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(role_of(&h, w.artist).await.as_deref(), Some("sales_lead"));
-    let (status, body) = put_role(&h, w.admin, w.artist, Value::Null).await;
-    assert_eq!((status, body), (StatusCode::OK, json!({ "role": null })));
-    assert_eq!(role_of(&h, w.artist).await, None);
-
-    let audits: Vec<Value> = sqlx::query_scalar(
-        "select data from app.audit_events where action = 'sales.role_changed' and target_id = $1 order by at, id",
+async fn custom_role(
+    h: &Harness,
+    studio: domain::ids::StudioId,
+    name: &str,
+    scope: &str,
+    caps: &[&str],
+) -> Uuid {
+    let role: Uuid = sqlx::query_scalar(
+        "insert into app.roles (studio_id, side, name, project_scope) values ($1, 'studio', $2, $3) returning id",
     )
-    .bind(w.artist.as_uuid())
-    .fetch_all(&h.db.admin)
+    .bind(studio.as_uuid())
+    .bind(name)
+    .bind(scope)
+    .fetch_one(&h.db.admin)
     .await
     .unwrap();
-    assert_eq!(
-        audits,
-        [
-            json!({ "from": null, "to": "sales_rep" }),
-            json!({ "from": "sales_rep", "to": "sales_lead" }),
-            json!({ "from": "sales_lead", "to": null }),
-        ]
-    );
-
-    let (status, body) = put_role(&h, w.admin, w.artist, json!("admin")).await;
-    assert_eq!(
-        (status, body),
-        (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            json!({ "error": "unknown_role" })
+    for cap in caps {
+        sqlx::query(
+            "insert into app.role_capabilities (role_id, studio_id, cap_key) values ($1, $2, $3)",
         )
-    );
-    let (status, _) = put_role(&h, w.admin, UserId(Uuid::now_v7()), json!("sales_rep")).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "an unknown user");
-}
-
-#[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_sales_lead_without_users_manage_gets_404(pool: PgPool) {
-    let h = harness(pool).await;
-    let w = world(&h).await;
-    let (status, _) = send(&h, Method::GET, "/api/sales/reps/team", w.lead, None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = put_role(&h, w.lead, w.artist, json!("sales_rep")).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(role_of(&h, w.artist).await, None);
+        .bind(role)
+        .bind(studio.as_uuid())
+        .bind(cap)
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    }
+    role
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn users_manage_alone_cannot_give_sales_lead(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
-    // A studio role with users.manage, held by someone who is also a sales rep.
-    let role: Uuid = sqlx::query_scalar(
-        "insert into app.roles (studio_id, side, name, project_scope) values ($1, 'studio', 'People admin', 'all') returning id",
+    // A studio role with users.manage and sales.use (never a sales grant beside it).
+    let role = custom_role(
+        &h,
+        w.studio,
+        "People admin",
+        "all",
+        &["users.manage", "sales.use", "project.view"],
     )
-    .bind(w.studio.as_uuid())
-    .fetch_one(&h.db.admin)
-    .await
-    .unwrap();
-    sqlx::query("insert into app.role_capabilities (role_id, studio_id, cap_key) values ($1, $2, 'users.manage')")
-        .bind(role)
-        .bind(w.studio.as_uuid())
-        .execute(&h.db.admin)
-        .await
-        .unwrap();
+    .await;
     let manager = h
         .studio
         .staff("Mona Manager", "mona@xperie.nz", domain::ids::RoleId(role))
         .await
         .unwrap();
-    h.studio
-        .sales_grant(manager, w.roles.sales_rep)
+    let viewer = custom_role(&h, w.studio, "Viewer", "assigned", &["project.view"]).await;
+    let tara = h
+        .studio
+        .staff("Tara Viewer", "tara@xperie.nz", domain::ids::RoleId(viewer))
         .await
         .unwrap();
 
-    // They hold sales.use, so they may give Sales rep; not Sales lead, nor take it away.
-    let (status, _) = put_role(&h, manager, w.artist, json!("sales_rep")).await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = put_role(&h, manager, w.artist, json!("sales_lead")).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(role_of(&h, w.artist).await.as_deref(), Some("sales_rep"));
-    let (status, _) = put_role(&h, manager, w.lead, Value::Null).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(role_of(&h, w.lead).await.as_deref(), Some("sales_lead"));
-    let (status, _) = put_role(&h, manager, w.lead, json!("sales_rep")).await;
+    // They hold sales.use, so they may give Sales rep; not Sales lead, nor touch a Sales lead.
+    let (status, body) = put_role(&h, manager, tara, w.roles.sales_rep).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(role_of(&h, tara).await.as_deref(), Some("sales_rep"));
+    let (status, body) = put_role(&h, manager, tara, w.roles.sales_lead).await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({ "error": "role_exceeds_actor" })
+        )
+    );
+    assert_eq!(role_of(&h, tara).await.as_deref(), Some("sales_rep"));
+    let (status, _) = put_role(&h, manager, w.lead, w.roles.sales_rep).await;
     assert_eq!(
         status,
-        StatusCode::NOT_FOUND,
+        StatusCode::UNPROCESSABLE_ENTITY,
         "nor turn a Sales lead into a rep"
     );
     assert_eq!(role_of(&h, w.lead).await.as_deref(), Some("sales_lead"));
@@ -552,7 +514,7 @@ async fn an_artist_gets_404_on_the_sales_team(pool: PgPool) {
     for who in [w.artist, w.rep_a] {
         let (status, _) = send(&h, Method::GET, "/api/sales/reps/team", who, None).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-        let (status, _) = put_role(&h, who, w.artist, json!("sales_rep")).await;
+        let (status, _) = put_role(&h, who, w.artist, w.roles.sales_rep).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
     let res = h

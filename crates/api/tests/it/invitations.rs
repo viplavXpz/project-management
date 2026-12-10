@@ -2166,6 +2166,19 @@ fn strings(v: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Add `cap` to the studio role of `user`.
+async fn give_cap(h: &Harness, user: UserId, cap: &str) {
+    sqlx::query(
+        "insert into app.role_capabilities (role_id, studio_id, cap_key) \
+         select role_id, studio_id, $2 from app.studio_memberships where user_id = $1",
+    )
+    .bind(user.as_uuid())
+    .bind(cap)
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+}
+
 /// A custom studio role that manages people and holds no sales capability ("HR").
 async fn hr_person(h: &Harness) -> (UserId, String) {
     let role = h
@@ -2227,7 +2240,7 @@ async fn admin_invites_a_sales_rep_who_signs_in_as_sales_only(pool: PgPool) {
         sent[0].text
     );
 
-    // The People list shows the sales role, and no studio role.
+    // The People list shows her one role: the sales role.
     let users = body_json(get_as(h, "/api/admin/users", &w.asha_s).await).await;
     let rhea = users
         .as_array()
@@ -2235,8 +2248,10 @@ async fn admin_invites_a_sales_rep_who_signs_in_as_sales_only(pool: PgPool) {
         .iter()
         .find(|u| u["display_name"] == "Rhea")
         .expect("Rhea is listed");
-    assert_eq!(rhea["sales_role_name"], "Sales rep");
-    assert!(rhea.get("role_id").is_none(), "{rhea}");
+    assert_eq!(rhea["role_name"], "Sales rep");
+    assert_eq!(rhea["role_id"], h.roles.sales_rep.to_string());
+    assert_eq!(rhea["role_area"], "sales");
+    assert!(rhea.get("sales_role_name").is_none(), "{rhea}");
     assert_eq!(rhea["pending_invitation_id"], inv.to_string());
 
     let rhea_id: uuid::Uuid =
@@ -2374,8 +2389,9 @@ async fn only_someone_holding_the_roles_capabilities_may_invite_into_it(pool: Pg
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(body_json(res).await, json!({"error": "role_exceeds_actor"}));
     }
-    // With a Sales rep grant: a Sales rep, never a Sales lead.
-    h.studio.sales_grant(hr, h.roles.sales_rep).await.unwrap();
+    // With sales.use on their studio role (one role per person: never a grant beside it): a
+    // Sales rep, never a Sales lead.
+    give_cap(h, hr, "sales.use").await;
     let res = post(
         h,
         SALES_URI,
@@ -2619,7 +2635,7 @@ async fn sales_invitation_resend_revoke_and_expiry(pool: PgPool) {
 async fn someone_who_already_has_an_account_is_told_so(pool: PgPool) {
     let w = world(pool).await;
     let h = &w.h;
-    // An active member of the studio: given a sales role on the Sales team screen instead.
+    // An active member of the studio: their role is changed in Admin > People instead.
     h.studio
         .staff("Lena", "lena@xperie.nz", h.roles.lead)
         .await
@@ -2709,7 +2725,7 @@ async fn the_sales_roles_offered_are_the_ones_the_inviter_may_give(pool: PgPool)
     let res = get_as(h, uri, &hr_s).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(names(&body_json(res).await), Vec::<String>::new());
-    h.studio.sales_grant(hr, h.roles.sales_rep).await.unwrap();
+    give_cap(h, hr, "sales.use").await;
     let res = get_as(h, uri, &hr_s).await;
     assert_eq!(names(&body_json(res).await), ["Sales rep"]);
 

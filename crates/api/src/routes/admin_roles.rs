@@ -11,8 +11,13 @@
 //!   `role_in_use`, `last_admin`, `admin_role_fixed`, `builtin_scope_fixed`,
 //!   `freelancer_requires_assigned_scope`, `role_not_allowed_for_freelancer` (a freelancer holds
 //!   it and the change goes beyond the Freelancer role's list), `side_mismatch`, `invalid_project_scope`,
-//!   `invalid_name`; a duplicate name is `409 name_taken`. They are answered before the
-//!   database guards (migration 0003) are reached, which stay as the second lock.
+//!   `invalid_name`, `sales_role_fixed`, `role_area_mismatch`; a duplicate name is
+//!   `409 name_taken`. They are answered before the database guards (migration 0003) are
+//!   reached, which stay as the second lock.
+//! - One role per person (migration 0089): the list also has the two sales roles (`area` =
+//!   `sales`; Sales rep, Sales lead), given in Admin > People like any other role. Their
+//!   capability sets are read-only here (`caps_fixed`; a change is `422 sales_role_fixed`) and
+//!   no studio role is copied from one (`422 role_area_mismatch`).
 //! - Every change and its audit entry (`role.created|updated|deleted`, with the before/after
 //!   capability lists) commit in one transaction. Changes that can alter who the active Admins
 //!   are first take a per-studio advisory lock, then re-check the last-admin rule after
@@ -30,7 +35,7 @@ use axum::{
     routing::get,
 };
 use db::audit::{AuditEntry, record};
-use db::roles::{self, RoleRecord};
+use db::roles::{self, RoleArea, RoleRecord};
 use db::tx::with_user;
 use domain::can::can;
 use domain::capability::{Cap, Sides, client_offerable_caps, studio_offerable_caps};
@@ -152,6 +157,9 @@ fn scope_name(scope: ProjectScope) -> &'static str {
 struct RoleView {
     id: Uuid,
     side: &'static str,
+    /// `studio` (held as a studio role) or `sales` (a sales role: the person uses Sales and
+    /// nothing of the studio).
+    area: &'static str,
     name: String,
     /// Studio roles only: client roles always act per project.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,7 +167,7 @@ struct RoleView {
     is_builtin: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     builtin_key: Option<String>,
-    /// The Admin role's capability set is fixed.
+    /// The Admin role's and the sales roles' capability sets are fixed here.
     caps_fixed: bool,
     /// A built-in role's project scope is fixed.
     scope_fixed: bool,
@@ -174,11 +182,12 @@ impl From<&RoleRecord> for RoleView {
         Self {
             id: r.id.as_uuid(),
             side: side_name(r.side),
+            area: r.area.as_str(),
             name: r.name.clone(),
             project_scope: r.scope.map(scope_name),
             is_builtin: r.is_builtin,
             builtin_key: r.builtin_key.clone(),
-            caps_fixed: r.builtin_key.as_deref() == Some("admin"),
+            caps_fixed: r.builtin_key.as_deref() == Some("admin") || r.area == RoleArea::Sales,
             scope_fixed: r.is_builtin,
             caps: r.caps.clone(),
             member_count: r.member_count,
@@ -350,6 +359,9 @@ async fn create(
         if source.as_ref().is_some_and(|s| s.side != side) {
             return Err(unprocessable("side_mismatch"));
         }
+        if source.as_ref().is_some_and(|s| s.area == RoleArea::Sales) {
+            return Err(unprocessable("role_area_mismatch"));
+        }
         let caps = match (requested_caps, &source) {
             (Some(caps), _) => caps,
             (None, Some(src)) => validate_caps(side, &src.caps)?,
@@ -447,6 +459,9 @@ async fn update(
         let admins_before = roles::count_effective_admins(conn, None).await?;
         let before = roles::get_role(conn, id).await?.ok_or(ApiError::NotFound)?;
         let is_admin_role = before.builtin_key.as_deref() == Some("admin");
+        if before.area == RoleArea::Sales {
+            return Err(unprocessable("sales_role_fixed"));
+        }
 
         let caps = body
             .caps

@@ -28,7 +28,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::SalesUser;
-use crate::{AppState, error::ApiError, extract::Authed};
+use crate::{AppState, error::ApiError};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -47,7 +47,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/sales/cover/{id}", axum::routing::delete(end_cover))
         .route("/api/sales/reps/{id}/hand-over", post(hand_over))
         .route("/api/sales/reps/team", get(team))
-        .route("/api/sales/reps/{id}/role", put(set_role))
+        .route(
+            "/api/sales/team/{user_id}/takes-leads",
+            put(put_takes_leads),
+        )
 }
 
 fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
@@ -871,26 +874,27 @@ async fn hand_over(
 }
 
 // ---------------------------------------------------------------------------------------
-// Sales team: who holds a sales role (users.manage, so Admin in practice)
+// Sales team (Sales settings > Team): everyone's one role, and "Takes leads" for Admins
+// (migration 0089). Roles are changed in Admin > People.
 // ---------------------------------------------------------------------------------------
 
-/// `404` unless the caller manages users (checked on the studio role).
-fn require_users_manage(p: &domain::principal::Principal) -> Result<(), ApiError> {
-    if domain::can::can(p, Cap::UsersManage, None) {
-        Ok(())
-    } else {
-        Err(ApiError::NotFound)
-    }
-}
-
-/// An active studio-side person and their sales role.
+/// An active studio-side person (not a freelancer) and their one role.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct SalesTeamMember {
     pub user_id: Uuid,
     pub name: String,
     pub email: Option<String>,
-    /// `sales_rep`, `sales_lead`, or null for none.
-    pub role: Option<String>,
+    pub role_id: Option<Uuid>,
+    pub role_name: Option<String>,
+    /// The built-in key (`admin`, `lead`, `artist`, `sales_rep`, `sales_lead`, ...); null for a
+    /// custom role.
+    pub role_key: Option<String>,
+    /// `studio` or `sales`.
+    pub role_area: Option<String>,
+    /// Admins only (absent for anyone else): whether they take leads, that is appear among the
+    /// reps, get a Today list and can be given leads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub takes_leads: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -898,10 +902,11 @@ pub struct SalesTeamResponse {
     pub people: Vec<SalesTeamMember>,
 }
 
-/// The sales role to give (`sales_rep` or `sales_lead`), or null to take it away.
+/// "Takes leads", on or off.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct SalesRoleBody {
-    pub role: Option<String>,
+#[serde(deny_unknown_fields)]
+pub struct TakesLeadsBody {
+    pub on: bool,
 }
 
 #[utoipa::path(
@@ -911,9 +916,10 @@ pub struct SalesRoleBody {
 )]
 async fn team(
     State(state): State<AppState>,
-    Authed(p): Authed,
+    user: SalesUser,
 ) -> Result<Json<SalesTeamResponse>, ApiError> {
-    require_users_manage(&p)?;
+    user.require(Cap::SalesSettings)?;
+    let p = user.0;
     let rows = with_user_read_only(&state.db, p.user_id, async |c| {
         db::sales::day::team::team(c).await
     })
@@ -925,47 +931,51 @@ async fn team(
                 user_id: r.user_id,
                 name: r.name,
                 email: r.email,
-                role: r.role,
+                role_id: r.role_id,
+                role_name: r.role_name,
+                role_key: r.role_key,
+                role_area: r.role_area,
+                takes_leads: r.takes_leads,
             })
             .collect(),
     }))
 }
 
 #[utoipa::path(
-    put, path = "/api/sales/reps/{id}/role", tag = "sales",
+    put, path = "/api/sales/team/{user_id}/takes-leads", tag = "sales",
     security(("session" = [])),
-    params(("id" = Uuid, Path)),
-    request_body = SalesRoleBody,
+    params(("user_id" = Uuid, Path)),
+    request_body = TakesLeadsBody,
     responses(
-        (status = 200, body = SalesRoleBody),
-        (status = 404, description = "not_found"),
-        (status = 422, description = "unknown_role")
+        (status = 200, body = TakesLeadsBody),
+        (status = 404, description = "not_found: no sales.settings, or not an active Admin"),
+        (status = 422, description = "move_leads_first: turning it off would leave them owning open leads")
     )
 )]
-async fn set_role(
+async fn put_takes_leads(
     State(state): State<AppState>,
-    Authed(p): Authed,
+    user: SalesUser,
     Path(id): Path<Uuid>,
-    body: Result<Json<SalesRoleBody>, JsonRejection>,
-) -> Result<Json<SalesRoleBody>, ApiError> {
-    require_users_manage(&p)?;
+    body: Result<Json<TakesLeadsBody>, JsonRejection>,
+) -> Result<Json<TakesLeadsBody>, ApiError> {
+    user.require(Cap::SalesSettings)?;
+    let p = user.0;
     let body = json_body(body)?;
-    if let Some(r) = body.role.as_deref()
-        && !db::sales::day::team::ROLES.contains(&r)
-    {
-        return Err(ApiError::Unprocessable("unknown_role"));
-    }
     let now = state.clock.now();
-    let change = with_user(&state.db, p.user_id, async |c| {
-        db::sales::day::team::set_role(c, p.user_id, id, body.role.as_deref(), now).await
-    })
-    .await?;
-    match change {
-        db::sales::day::team::RoleChange::NotFound => Err(ApiError::NotFound),
-        db::sales::day::team::RoleChange::Changed { to, .. } => {
-            Ok(Json(SalesRoleBody { role: to }))
-        }
-    }
+    with_user(
+        &state.db,
+        p.user_id,
+        async |c| match db::sales::day::team::set_takes_leads(c, p.user_id, id, body.on, now)
+            .await?
+        {
+            db::sales::day::team::TakesLeads::NotFound => Err(ApiError::NotFound),
+            db::sales::day::team::TakesLeads::MoveLeadsFirst => {
+                Err(ApiError::Unprocessable("move_leads_first"))
+            }
+            db::sales::day::team::TakesLeads::Set { on } => Ok(Json(TakesLeadsBody { on })),
+        },
+    )
+    .await
 }
 
 /// This module's slice of the OpenAPI contract.
@@ -986,7 +996,7 @@ async fn set_role(
         end_cover,
         hand_over,
         team,
-        set_role
+        put_takes_leads
     ),
     components(schemas(
         DaySettingsBody,
@@ -1015,7 +1025,7 @@ async fn set_role(
         BookHandOverResponse,
         SalesTeamMember,
         SalesTeamResponse,
-        SalesRoleBody
+        TakesLeadsBody
     ))
 )]
 pub struct Doc;

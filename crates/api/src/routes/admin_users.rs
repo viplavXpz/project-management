@@ -7,9 +7,20 @@
 //! Rules:
 //! - Anything the caller may not do is the uniform `404`; the capability is checked in code
 //!   first, forced RLS is the second lock (another studio's user is simply not found).
-//! - `role_id` is for studio users only (a client user's roles live on project memberships):
-//!   a client user is `422 side_mismatch`, as is a role of the wrong side. A freelancer cannot
-//!   hold a role that reaches every project (`freelancer_requires_assigned_scope`).
+//! - `role_id` is for studio-side users only (a client user's roles live on project
+//!   memberships): a client user is `422 side_mismatch`, as is a role of the wrong side. A
+//!   freelancer cannot hold a role that reaches every project
+//!   (`freelancer_requires_assigned_scope`), nor a sales role (`role_not_allowed_for_freelancer`).
+//! - One role per person (migration 0089): `role_id` may be a studio role or a sales role (Sales
+//!   rep, Sales lead). Studio -> sales takes the studio role away with what hung off it (as a
+//!   deactivation does: assignments, places on assigned projects) and writes the sales grant;
+//!   sales -> studio takes the grant away (and queues the Google "forget" job) and writes the
+//!   membership. Giving a sales role also needs every capability of it (`role_exceeds_actor`).
+//!   Nobody changes their own studio role for a sales role (`own_role_to_sales`: the change
+//!   takes the rights that write it; another Admin makes it).
+//! - A role change that would leave the person owning open sales leads they can no longer hold
+//!   is `422 move_leads_first` (move them on Sales > Team first). Someone who owns open leads
+//!   and becomes Admin takes leads (Sales settings > Team) with it.
 //! - `status` is `deactivated` (through `db::users::deactivate`, which also ends the user's
 //!   sessions) or `active` (reactivation, only for users who were active before:
 //!   `never_accepted` otherwise).
@@ -43,6 +54,7 @@ use axum::{
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use db::audit::{AuditEntry, record};
 use db::roles;
+use db::roles::RoleArea;
 use db::tx::with_user;
 use db::users::{self, AccountStatus, AdminUserRow};
 use domain::can::can;
@@ -156,12 +168,16 @@ struct AdminUserView {
     id: Uuid,
     display_name: String,
     side: &'static str,
-    /// Studio users only.
+    /// Studio-side users only: their one role, a studio role or a sales role.
     #[serde(skip_serializing_if = "Option::is_none")]
     role_id: Option<Uuid>,
-    /// Studio users only: a client user's roles are per project.
+    /// Studio-side users only: a client user's roles are per project.
     #[serde(skip_serializing_if = "Option::is_none")]
     role_name: Option<String>,
+    /// Where the role is held: `studio` (a studio role) or `sales` (a sales role: the person uses
+    /// Sales and nothing of the studio).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role_area: Option<&'static str>,
     status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_active_at: Option<String>,
@@ -178,10 +194,6 @@ struct AdminUserView {
     email: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     phone: Option<String>,
-    /// Studio users only: their sales role (sales CRM), if any. A sales-only person has this and
-    /// no `role_id`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    sales_role_name: Option<String>,
     /// A freelancer whose access end date has passed (studio-local date): they cannot sign
     /// in, be assigned work or be previewed.
     access_ended: bool,
@@ -259,6 +271,7 @@ impl From<&AdminUserRow> for AdminUserView {
             },
             role_id: u.role_id.map(|r| r.as_uuid()),
             role_name: u.role_name.clone(),
+            role_area: u.role_area.map(roles::RoleArea::as_str),
             status: status_name(u.status),
             last_active_at: u.last_active_at.map(instant),
             is_freelancer: u.is_freelancer,
@@ -267,7 +280,6 @@ impl From<&AdminUserRow> for AdminUserView {
             invitation_delivery_failed: false,
             email: u.email.clone(),
             phone: u.phone.clone(),
-            sales_role_name: u.sales_role_name.clone(),
         }
     }
 }
@@ -334,7 +346,7 @@ struct UpdateBody {
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Resource id")),
     request_body = UpdateBody,
-    responses((status = 200, body = AdminUserView), (status = 404), (status = 409), (status = 422))
+    responses((status = 200, body = AdminUserView), (status = 404), (status = 409), (status = 422, description = "side_mismatch, unknown_role, role_exceeds_actor, freelancer_requires_assigned_scope, role_not_allowed_for_freelancer, move_leads_first, own_role_to_sales, last_admin, access_end_invalid, never_accepted, person_erased, end_date_required"))
 )]
 async fn update(
     State(state): State<AppState>,
@@ -397,11 +409,34 @@ async fn update(
                 if !crate::scope::role_within_actor(&p, &role) {
                     return Err(unprocessable("role_exceeds_actor"));
                 }
+                // Freelancers are never in sales (they sign in with a code, not Google).
+                if before.is_freelancer && role.area == RoleArea::Sales {
+                    return Err(unprocessable("role_not_allowed_for_freelancer"));
+                }
                 if before.is_freelancer && role.scope != Some(ProjectScope::Assigned) {
                     return Err(unprocessable("freelancer_requires_assigned_scope"));
                 }
                 if before.is_freelancer && !crate::scope::role_fits_freelancer(&role) {
                     return Err(unprocessable("role_not_allowed_for_freelancer"));
+                }
+                // The rule of giving a sales role (the sales grants' policies): every capability
+                // of it held by the giver.
+                if role.area == RoleArea::Sales
+                    && !db::invitations::may_give_sales_role(conn, role.id).await?
+                {
+                    return Err(unprocessable("role_exceeds_actor"));
+                }
+                if role.area == RoleArea::Sales && before.role_area == Some(RoleArea::Studio) {
+                    // Leaving the studio side: they stop counting as an Admin at once.
+                    if admins_before > 0
+                        && roles::count_effective_admins(conn, Some(target)).await? == 0
+                    {
+                        return Err(unprocessable("last_admin"));
+                    }
+                    // The change takes the very rights that write it: another Admin makes it.
+                    if target == p.user_id {
+                        return Err(unprocessable("own_role_to_sales"));
+                    }
                 }
                 Some(role)
             }
@@ -438,8 +473,19 @@ async fn update(
                 Some(id) => roles::get_role(conn, id).await?,
                 None => None,
             };
-            if !users::set_studio_role(conn, target, role.id, now).await? {
+            if !users::set_role(conn, target, role.id, role.area, now).await? {
                 return Err(ApiError::NotFound);
+            }
+            // Someone with open leads who becomes Admin takes leads with them (as the 0089
+            // migration did for the Admins who sold).
+            if role.builtin_key.as_deref() == Some("admin")
+                && db::sales::access::strands_leads(conn, target).await?
+            {
+                db::sales::day::team::set_takes_leads(conn, p.user_id, target.as_uuid(), true, now)
+                    .await?;
+            }
+            if db::sales::access::strands_leads(conn, target).await? {
+                return Err(unprocessable("move_leads_first"));
             }
             record(
                 conn,

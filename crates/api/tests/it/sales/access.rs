@@ -1,4 +1,5 @@
-//! Sales CRM Wave 0 Task 1 (contract C1): the sales grant beside the studio role.
+//! Sales CRM Wave 0 Task 1 (contract C1): sales access, now one role per person (a studio role
+//! or a sales role, migration 0089).
 
 use crate::common::*;
 use axum::http::{Method, StatusCode};
@@ -145,29 +146,23 @@ async fn a_sales_only_user_signs_in_and_sees_no_studio(pool: PgPool) {
     assert_eq!(r.status(), StatusCode::NOT_FOUND);
 }
 
+/// One role per person (migration 0089): a sales grant never sits beside a studio role.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn both_roles_work_side_by_side(pool: PgPool) {
+async fn a_studio_role_and_a_sales_role_never_sit_together(pool: PgPool) {
     let h = harness(pool).await;
     let lead = h
         .studio
         .staff("Lena", "lena@xperie.nz", h.roles.lead)
         .await
         .unwrap();
-    let before = me_json(&h, lead).await;
-    let session = h.session_for(lead).await;
-    let schedule = "/api/schedule?from=2026-12-01&to=2026-12-14";
-    let before_schedule = h.call(Method::GET, schedule, Some(&session), None).await;
-    assert_eq!(before_schedule.status(), StatusCode::OK);
-
-    h.studio
+    let err = h
+        .studio
         .sales_grant(lead, h.roles.sales_lead)
         .await
-        .unwrap();
-    let after = me_json(&h, lead).await;
-    assert_eq!(after["studio_caps"], before["studio_caps"]);
-    assert_eq!(strings(&after["sales_caps"]), ALL_SALES);
-    let after_schedule = h.call(Method::GET, schedule, Some(&session), None).await;
-    assert_eq!(after_schedule.status(), StatusCode::OK);
+        .expect_err("one role per person");
+    assert!(err.to_string().contains("one role"), "{err}");
+    let me = me_json(&h, lead).await;
+    assert_eq!(strings(&me["sales_caps"]), Vec::<String>::new());
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -201,7 +196,7 @@ async fn a_sales_role_cannot_be_a_studio_membership(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn the_roles_admin_lists_studio_roles_only(pool: PgPool) {
+async fn the_roles_admin_lists_the_sales_roles_read_only(pool: PgPool) {
     let h = harness(pool).await;
     let admin = h.admin_user().await;
     let s = h.session_for(admin).await;
@@ -210,11 +205,28 @@ async fn the_roles_admin_lists_studio_roles_only(pool: PgPool) {
         .await;
     assert_eq!(res.status(), StatusCode::OK);
     let body = body_json(res).await;
-    let text = body.to_string();
-    assert!(
-        !text.contains("sales_rep") && !text.contains("Sales rep"),
-        "{text}"
+    let rows: Vec<(String, String, bool)> = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["side"] == "studio")
+        .map(|r| {
+            (
+                r["name"].as_str().unwrap().to_string(),
+                r["area"].as_str().unwrap().to_string(),
+                r["caps_fixed"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    let tail: Vec<_> = rows.iter().rev().take(2).rev().cloned().collect();
+    assert_eq!(
+        tail,
+        [
+            ("Sales rep".to_string(), "sales".to_string(), true),
+            ("Sales lead".to_string(), "sales".to_string(), true),
+        ]
     );
+    assert!(rows.contains(&("Lead Artist".to_string(), "studio".to_string(), false)));
     let res = h
         .call(
             Method::PATCH,
@@ -223,5 +235,9 @@ async fn the_roles_admin_lists_studio_roles_only(pool: PgPool) {
             Some(serde_json::json!({ "name": "Renamed" })),
         )
         .await;
-    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body_json(res).await,
+        serde_json::json!({ "error": "sales_role_fixed" })
+    );
 }

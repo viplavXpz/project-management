@@ -1205,7 +1205,13 @@ async fn role_name_unique_per_side_409(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::CREATED);
     // Same name (any case, padded), same side: 409.
-    for dup in ["Colorist", "colorist", "  COLORIST ", "Lead", "admin"] {
+    for dup in [
+        "Colorist",
+        "colorist",
+        "  COLORIST ",
+        "Lead Artist",
+        "admin",
+    ] {
         let res = post(
             h,
             "/api/admin/roles",
@@ -1229,7 +1235,7 @@ async fn role_name_unique_per_side_409(pool: PgPool) {
     let uri = format!("/api/admin/roles/{}", h.roles.lead);
     let res = patch(h, &uri, &w.asha_s, json!({"name": "Artist"})).await;
     expect(res, StatusCode::CONFLICT, err("name_taken")).await;
-    let res = patch(h, &uri, &w.asha_s, json!({"name": "Lead"})).await;
+    let res = patch(h, &uri, &w.asha_s, json!({"name": "Lead Artist"})).await;
     assert_eq!(res.status(), StatusCode::OK);
     let _ = colorist;
     // Invalid names.
@@ -1377,7 +1383,7 @@ async fn users_list_includes_pending_invitation_id_and_last_active(pool: PgPool)
     assert_eq!(ivy_row["pending_invitation_id"], json!(inv));
     assert_eq!(ivy_row["status"], json!("invited"));
     assert_eq!(ivy_row["side"], json!("studio"));
-    assert_eq!(ivy_row["role_name"], json!("Lead"));
+    assert_eq!(ivy_row["role_name"], json!("Lead Artist"));
     assert!(
         ivy_row.get("last_active_at").is_none(),
         "never signed in: absent, not null"
@@ -1699,7 +1705,7 @@ async fn user_role_change_audited_side_checked_and_applies_next_request(pool: Pg
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].0, Some(w.asha.as_uuid()));
     assert_eq!(rows[0].1, Some(w.lena.as_uuid()));
-    assert_eq!(rows[0].2["before"]["role_name"], json!("Lead"));
+    assert_eq!(rows[0].2["before"]["role_name"], json!("Lead Artist"));
     assert_eq!(rows[0].2["after"]["role_name"], json!("Artist"));
     assert_eq!(
         keys(&rows[0].2["before"]["caps"]),

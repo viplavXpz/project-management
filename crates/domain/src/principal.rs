@@ -30,7 +30,7 @@ pub struct Principal {
     pub memberships: HashMap<ProjectId, RoleGrant>,
     /// The real Admin behind a preview session, if any.
     pub preview_of: Option<UserId>,
-    /// The sales grant (sales CRM), a second grant beside the studio role. Only sales
-    /// capabilities are ever read from it.
+    /// The sales grant (sales CRM): set only for a person whose one role is a sales role (no
+    /// studio role; migration 0089). Only sales capabilities are ever read from it.
     pub sales_role: Option<RoleGrant>,
 }

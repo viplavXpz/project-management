@@ -4007,22 +4007,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sales/reps/{id}/role": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["set_role"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/sales/settings/calling": {
         parameters: {
             query?: never;
@@ -4112,6 +4096,22 @@ export interface paths {
         };
         get: operations["statuses"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/team/{user_id}/takes-leads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_takes_leads"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4429,17 +4429,17 @@ export interface components {
              */
             projects_left_without_decider?: string[];
             /**
+             * @description Where the role is held: `studio` (a studio role) or `sales` (a sales role: the person uses
+             *     Sales and nothing of the studio).
+             */
+            role_area?: string | null;
+            /**
              * Format: uuid
-             * @description Studio users only.
+             * @description Studio-side users only: their one role, a studio role or a sales role.
              */
             role_id?: string | null;
-            /** @description Studio users only: a client user's roles are per project. */
+            /** @description Studio-side users only: a client user's roles are per project. */
             role_name?: string | null;
-            /**
-             * @description Studio users only: their sales role (sales CRM), if any. A sales-only person has this and
-             *     no `role_id`.
-             */
-            sales_role_name?: string | null;
             side: string;
             status: string;
         };
@@ -9128,9 +9128,14 @@ export interface components {
             project_scope?: null | components["schemas"]["ScopeIn"];
         };
         RoleView: {
+            /**
+             * @description `studio` (held as a studio role) or `sales` (a sales role: the person uses Sales and
+             *     nothing of the studio).
+             */
+            area: string;
             builtin_key?: string | null;
             caps: string[];
-            /** @description The Admin role's capability set is fixed. */
+            /** @description The Admin role's and the sales roles' capability sets are fixed here. */
             caps_fixed: boolean;
             /** @description A custom role nobody references can be deleted. */
             deletable: boolean;
@@ -9431,10 +9436,6 @@ export interface components {
         SalesRepsResponse: {
             reps: components["schemas"]["SalesRepView"][];
         };
-        /** @description The sales role to give (`sales_rep` or `sales_lead`), or null to take it away. */
-        SalesRoleBody: {
-            role?: string | null;
-        };
         /** @description One status of the list. */
         SalesStatusBody: {
             /** @description Capital letters, digits and `_`, starting with a letter, up to 20. */
@@ -9446,12 +9447,25 @@ export interface components {
             needs_follow_up: boolean;
             quick_button: boolean;
         };
-        /** @description An active studio-side person and their sales role. */
+        /** @description An active studio-side person (not a freelancer) and their one role. */
         SalesTeamMember: {
             email?: string | null;
             name: string;
-            /** @description `sales_rep`, `sales_lead`, or null for none. */
-            role?: string | null;
+            /** @description `studio` or `sales`. */
+            role_area?: string | null;
+            /** Format: uuid */
+            role_id?: string | null;
+            /**
+             * @description The built-in key (`admin`, `lead`, `artist`, `sales_rep`, `sales_lead`, ...); null for a
+             *     custom role.
+             */
+            role_key?: string | null;
+            role_name?: string | null;
+            /**
+             * @description Admins only (absent for anyone else): whether they take leads, that is appear among the
+             *     reps, get a Today list and can be given leads.
+             */
+            takes_leads?: boolean | null;
             /** Format: uuid */
             user_id: string;
         };
@@ -10109,6 +10123,10 @@ export interface components {
              * @default []
              */
             segments: string[];
+        };
+        /** @description "Takes leads", on or off. */
+        TakesLeadsBody: {
+            on: boolean;
         };
         /**
          * @description What a column can hold. The first 23 are the old sheet's columns; `FirstName`, `LastName` and
@@ -11192,7 +11210,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description already_exists (an account: give a sales role on the Sales team screen), already_invited */
+            /** @description already_exists (an account: change their role in Admin > People), already_invited */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12187,6 +12205,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description side_mismatch, unknown_role, role_exceeds_actor, freelancer_requires_assigned_scope, role_not_allowed_for_freelancer, move_leads_first, own_role_to_sales, last_admin, access_end_invalid, never_accepted, person_erased, end_date_required */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21458,45 +21477,6 @@ export interface operations {
             };
         };
     };
-    set_role: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SalesRoleBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SalesRoleBody"];
-                };
-            };
-            /** @description not_found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description unknown_role */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     get_settings: {
         parameters: {
             query?: never;
@@ -21805,6 +21785,45 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_takes_leads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakesLeadsBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TakesLeadsBody"];
+                };
+            };
+            /** @description not_found: no sales.settings, or not an active Admin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description move_leads_first: turning it off would leave them owning open leads */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -218,8 +218,10 @@ async fn start_role(
         let Some(role) = db::roles::get_role(&mut *c, role_id).await? else {
             return Ok::<Started, sqlx::Error>(Started::No);
         };
-        // Client roles act per project, so they have nothing to show without a person.
-        if role.side != domain::principal::Side::Studio {
+        // Client roles act per project, so they have nothing to show without a person; a sales
+        // role is not a studio role either.
+        if role.side != domain::principal::Side::Studio || role.area != db::roles::RoleArea::Studio
+        {
             return Ok(Started::ClientRole);
         }
         if !crate::scope::role_within_actor(&p, &role) {

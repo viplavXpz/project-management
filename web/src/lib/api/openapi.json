@@ -264,7 +264,7 @@
             "description": ""
           },
           "409": {
-            "description": "already_exists (an account: give a sales role on the Sales team screen), already_invited"
+            "description": "already_exists (an account: change their role in Admin > People), already_invited"
           },
           "422": {
             "description": "invalid_display_name, invalid_identifier, workspace_email_required, unknown_role, role_area_mismatch, role_exceeds_actor"
@@ -1387,7 +1387,7 @@
             "description": ""
           },
           "422": {
-            "description": ""
+            "description": "side_mismatch, unknown_role, role_exceeds_actor, freelancer_requires_assigned_scope, role_not_allowed_for_freelancer, move_leads_first, own_role_to_sales, last_admin, access_end_invalid, never_accepted, person_erased, end_date_required"
           }
         },
         "security": [
@@ -13843,58 +13843,6 @@
         ]
       }
     },
-    "/api/sales/reps/{id}/role": {
-      "put": {
-        "tags": [
-          "sales"
-        ],
-        "operationId": "set_role",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SalesRoleBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SalesRoleBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found"
-          },
-          "422": {
-            "description": "unknown_role"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ]
-      }
-    },
     "/api/sales/settings/calling": {
       "get": {
         "tags": [
@@ -14226,6 +14174,58 @@
           },
           "404": {
             "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/team/{user_id}/takes-leads": {
+      "put": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "put_takes_leads",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakesLeadsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakesLeadsBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no sales.settings, or not an active Admin"
+          },
+          "422": {
+            "description": "move_leads_first: turning it off would leave them owning open leads"
           }
         },
         "security": [
@@ -15216,27 +15216,27 @@
             },
             "description": "Client users only: the projects (by name) where they are the last one at the client\nable to act on what waits (a sent plan, a pending date change). Deactivating them,\nwithdrawing their invitation or deleting them leaves those projects to the studio's\nrecording (Plan 3B D8): the screen warns first (gate C-1). Absent when none."
           },
+          "role_area": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the role is held: `studio` (a studio role) or `sales` (a sales role: the person uses\nSales and nothing of the studio)."
+          },
           "role_id": {
             "type": [
               "string",
               "null"
             ],
             "format": "uuid",
-            "description": "Studio users only."
+            "description": "Studio-side users only: their one role, a studio role or a sales role."
           },
           "role_name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Studio users only: a client user's roles are per project."
-          },
-          "sales_role_name": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Studio users only: their sales role (sales CRM), if any. A sales-only person has this and\nno `role_id`."
+            "description": "Studio-side users only: a client user's roles are per project."
           },
           "side": {
             "type": "string"
@@ -29811,6 +29811,7 @@
         "required": [
           "id",
           "side",
+          "area",
           "name",
           "is_builtin",
           "caps_fixed",
@@ -29820,6 +29821,10 @@
           "deletable"
         ],
         "properties": {
+          "area": {
+            "type": "string",
+            "description": "`studio` (held as a studio role) or `sales` (a sales role: the person uses Sales and\nnothing of the studio)."
+          },
           "builtin_key": {
             "type": [
               "string",
@@ -29834,7 +29839,7 @@
           },
           "caps_fixed": {
             "type": "boolean",
-            "description": "The Admin role's capability set is fixed."
+            "description": "The Admin role's and the sales roles' capability sets are fixed here."
           },
           "deletable": {
             "type": "boolean",
@@ -30764,18 +30769,6 @@
           }
         }
       },
-      "SalesRoleBody": {
-        "type": "object",
-        "description": "The sales role to give (`sales_rep` or `sales_lead`), or null to take it away.",
-        "properties": {
-          "role": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
       "SalesStatusBody": {
         "type": "object",
         "description": "One status of the list.",
@@ -30825,7 +30818,7 @@
       },
       "SalesTeamMember": {
         "type": "object",
-        "description": "An active studio-side person and their sales role.",
+        "description": "An active studio-side person (not a freelancer) and their one role.",
         "required": [
           "user_id",
           "name"
@@ -30840,12 +30833,39 @@
           "name": {
             "type": "string"
           },
-          "role": {
+          "role_area": {
             "type": [
               "string",
               "null"
             ],
-            "description": "`sales_rep`, `sales_lead`, or null for none."
+            "description": "`studio` or `sales`."
+          },
+          "role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "role_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The built-in key (`admin`, `lead`, `artist`, `sales_rep`, `sales_lead`, ...); null for a\ncustom role."
+          },
+          "role_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "takes_leads": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Admins only (absent for anyone else): whether they take leads, that is appear among the\nreps, get a Today list and can be given leads."
           },
           "user_id": {
             "type": "string",
@@ -32764,6 +32784,19 @@
             "default": []
           }
         }
+      },
+      "TakesLeadsBody": {
+        "type": "object",
+        "description": "\"Takes leads\", on or off.",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "Target": {
         "type": "string",
