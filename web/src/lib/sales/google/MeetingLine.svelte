@@ -7,11 +7,13 @@
 	 * move or cancel. `version` reloads the line (a meeting was just booked).
 	 */
 	import { onMount } from 'svelte';
+	import { timeOptions } from '$lib/admin/hours';
 	import { api, sendJson } from '$lib/api/client';
 	import { onLive } from '$lib/live/connection.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { repZone } from '../rep-zone';
 	import { clockIn, inputsFor, instantOf, shownMeetings } from './book-meeting';
@@ -108,7 +110,8 @@
 						<form class="move" onsubmit={(e) => move(e, id)}>
 							<span class="lbl" aria-hidden="true">Date</span>
 							<DatePicker bind:value={date} label="New meeting day" min={repZone.today()} today={repZone.today()} testid="meeting-move-date" />
-							<label>Time <input class="input" type="time" step="900" bind:value={time} required data-testid="meeting-move-time" /></label>
+							<span class="lbl" aria-hidden="true">Time</span>
+							<Select bind:value={time} options={timeOptions([time])} label="New meeting time" placeholder="Pick a time" testid="meeting-move-time" />
 							<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined}>Move</button>
 							<button type="button" class="btn quiet" onclick={() => (moving = null)}>Keep the time</button>
 						</form>

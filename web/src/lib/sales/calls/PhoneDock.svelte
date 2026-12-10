@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
-	 * The phone dock (design §8.1), mounted once in the signed-in layout for people in sales. For a rep with calling set
-	 * up it shows Offline · Ready · On call, or "This tab is not your phone"; for anyone else it
-	 * renders nothing and loads no calling code.
+	 * The phone (design §8.1), mounted once in the signed-in layout for people in sales. For a rep with calling set
+	 * up it keeps the softphone and the call cards; its state (Offline · Ready · On call) is shown by
+	 * `PhonePill` in the top bar, never over the page. For anyone else it renders nothing and loads no calling code.
 	 *
 	 * - One tab is the phone (Web Locks): it loads Exotel's SDK and registers. Other tabs can still
 	 *   press Call; the server starts the call and the phone tab answers its own leg.
@@ -58,7 +58,7 @@
 		phase = machine.phase;
 		call = machine.call ? { ...machine.call } : null;
 		const busy = machine.phase !== 'idle' && machine.phase !== 'wrap_up';
-		phone.set({ busy });
+		phone.set({ busy, onCall: machine.phase === 'on_call' });
 		if (leader) channel?.postMessage({ type: 'busy', busy });
 	}
 
@@ -245,12 +245,18 @@
 			// Calling off for this rep is the usual answer (404) and does not change from one page
 			// to the next: a tab asks again only after ten minutes.
 			const offKey = `calling-off:${page.data.me?.user_id ?? ''}`;
-			if (askedRecently(tabStore(), offKey, Date.now(), CALLING_OFF_MS)) return;
+			if (askedRecently(tabStore(), offKey, Date.now(), CALLING_OFF_MS)) {
+				phone.set({ configKnown: true });
+				return;
+			}
 			const { config: cfg, off } = await calls.getConfig();
 			if (off) markAsked(tabStore(), offKey, Date.now());
-			if (!cfg || stopped) return;
+			if (!cfg || stopped) {
+				if (!stopped) phone.set({ configKnown: true });
+				return;
+			}
 			enabled = true;
-			phone.set({ calling: true, countries: cfg.countries, dock: 'offline', dial: (p, ph) => void dial(p, ph) });
+			phone.set({ configKnown: true, calling: true, countries: cfg.countries, dock: 'offline', dial: (p, ph) => void dial(p, ph) });
 			channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(CHANNEL);
 			channel?.addEventListener('message', (e: MessageEvent) => {
 				const m = e.data as {
@@ -298,34 +304,9 @@
 			resetPhone();
 		};
 	});
-
-	// While the dock shows, the page keeps room for it (QA I3): a row scrolled into view, by the
-	// keyboard or a link, stops above it, and the end of the page clears it.
-	$effect(() => {
-		if (!enabled) return;
-		const root = document.documentElement;
-		root.setAttribute('data-phone-dock', '');
-		return () => root.removeAttribute('data-phone-dock');
-	});
-
-	const label = $derived(
-		phone.state.dock === 'other_tab'
-			? 'This tab is not your phone'
-			: phase === 'on_call'
-				? 'On call'
-				: phone.state.dock === 'ready'
-					? 'Ready'
-					: 'Offline'
-	);
 </script>
 
 {#if enabled}
-	<div class="dock" data-testid="phone-dock" data-state={phone.state.dock} role="status" aria-live="polite">
-		<span class="dot" data-on={phone.state.dock === 'ready' || phase === 'on_call'}></span>
-		<span>{label}</span>
-		{#if phone.state.problem}<span class="problem">{phone.state.problem}</span>{/if}
-	</div>
-
 	{#if phase === 'incoming' && call}
 		<IncomingCard
 			name={caller?.name ?? call.name}
@@ -360,51 +341,3 @@
 		/>
 	{/if}
 {/if}
-
-<style>
-	.dock {
-		position: fixed;
-		left: var(--space-4);
-		bottom: var(--space-4);
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
-		padding: var(--space-1) var(--space-3);
-		border: 1px solid var(--border);
-		border-radius: 999px;
-		background: var(--surface-1);
-		font: var(--t-label);
-		/* Above the page, under the wrap-up card (40) and every dialog, menu and toast. */
-		z-index: 30;
-	}
-	/* A phone: a strip across the bottom, never a pill over a line of text. */
-	@media (max-width: 640px) {
-		.dock {
-			left: 0;
-			right: 0;
-			bottom: 0;
-			padding: var(--space-2) var(--space-4);
-			border-width: 1px 0 0;
-			border-radius: 0;
-			background: var(--bg);
-		}
-	}
-	:global(html[data-phone-dock]) {
-		scroll-padding-bottom: var(--space-8);
-	}
-	:global(html[data-phone-dock] main#main) {
-		padding-bottom: calc(var(--space-8) + var(--space-7));
-	}
-	.dot {
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: var(--text-2);
-	}
-	.dot[data-on='true'] {
-		background: var(--success);
-	}
-	.problem {
-		color: var(--danger);
-	}
-</style>

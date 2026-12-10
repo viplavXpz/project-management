@@ -30,12 +30,7 @@ const visibleFile = (t: string) =>
 	inputs(t).some((i) => /type=["']file["']/.test(i) && !/\bhidden\b|visually-hidden|sr-only/.test(i));
 
 // Sales screens still to be changed by the sales lanes; each lane removes its own lines.
-const SALES_TIME_FIELDS = [
-	'lib/sales/day/DaySettings.svelte',
-	'lib/sales/google/BookMeeting.svelte',
-	'lib/sales/google/MeetingLine.svelte',
-	'lib/sales/people/StatusPicker.svelte'
-];
+const SALES_TIME_FIELDS = ['lib/sales/day/DaySettings.svelte'];
 const SALES_VISIBLE_FILES: string[] = [];
 
 describe('no native controls', () => {

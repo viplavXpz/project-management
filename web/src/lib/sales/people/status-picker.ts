@@ -1,5 +1,5 @@
 /** The rules behind the status picker (design §6.2, §7.3, §9.4): which buttons, which dates, what
- *  is missing. Pure, so it runs in the unit tests; `StatusPicker.svelte` draws it. */
+ *  is missing. Pure, so it runs in the unit tests; `OutcomeForm.svelte` draws it. */
 import type { SetStatusBody, StatusDef } from './types';
 
 /** `day` (YYYY-MM-DD) plus `n` calendar days. */

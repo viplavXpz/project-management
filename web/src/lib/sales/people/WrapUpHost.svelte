@@ -1,22 +1,18 @@
 <script lang="ts">
 	/**
-	 * Mounted once in the signed-in layout for people in sales (contract C6): draws the wrap-up
-	 * card for the pending call, or the pill when it has been shrunk. Owner: lane A. State lives in `wrapUp` (frozen).
+	 * Mounted once in the signed-in layout for people in sales (contract C6). The outcome form is
+	 * part of the lead page now, so this host draws nothing: it keeps a "Call from my phone"
+	 * outcome across a reload, tells the rep when one was never saved, and takes the rep to the
+	 * lead whose outcome is still waiting (a reload, or signing in on another device), once.
+	 * State lives in `wrapUp`.
 	 */
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { api } from '$lib/api/client';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { wrapUp } from '../wrapup.svelte';
-	import WrapUpCard from './WrapUpCard.svelte';
-	import WrapUpPill from './WrapUpPill.svelte';
-	import type { PersonDetail } from './types';
+	import { restoreTarget } from './outcome';
 
-	const pending = $derived(wrapUp.pending);
-
-	// A "Call from my phone" wrap-up is kept in this browser, so a reload or a phone discarding
-	// the tab during the call does not lose it (review P8). One kept too long is not brought
-	// back, but the rep is told, never left to find out.
 	onMount(() => {
 		const userId = (page.data.me as { user_id?: string } | undefined)?.user_id ?? '';
 		let storage: Storage | null = null;
@@ -31,34 +27,20 @@
 		}
 		return () => wrapUp.remember(null, '');
 	});
-	let expanded = $state(true);
-	let person = $state<PersonDetail | null>(null);
-	let loadedFor = '';
 
-	// A new pending call opens its card at full size and fetches the person for its heading.
+	// Each waiting outcome takes the rep to its lead once; after that the rep may look around
+	// (Today shows the waiting outcome with a link back).
+	let taken = '';
 	$effect(() => {
-		const p = pending;
+		const p = wrapUp.pending;
 		if (!p) {
-			loadedFor = '';
-			person = null;
+			taken = '';
 			return;
 		}
-		expanded = true;
-		if (loadedFor === p.personId) return;
-		loadedFor = p.personId;
-		person = null;
-		void api(fetch, `/api/sales/people/${p.personId}`)
-			.then(async (res) => {
-				if (res.ok && loadedFor === p.personId) person = (await res.json()) as PersonDetail;
-			})
-			.catch(() => {});
+		const id = `${p.personId}:${p.callId ?? ''}`;
+		if (taken === id) return;
+		const to = restoreTarget(p, page.url.pathname);
+		taken = id;
+		if (to) void goto(to);
 	});
 </script>
-
-{#if pending}
-	<!-- Shrunk, the card stays mounted (hidden): the status, remark and day chosen are kept. -->
-	<WrapUpCard {pending} {person} {expanded} onshrink={() => (expanded = false)} />
-	{#if !expanded}
-		<WrapUpPill onopen={() => (expanded = true)} />
-	{/if}
-{/if}

@@ -22,6 +22,7 @@
 	// Sales CRM: the phone, the call card, call-back reminders and the wrap-up stay on every page
 	// for people in sales (design §8.1, §7.3); they render nothing for anyone else.
 	import PhoneDock from '$lib/sales/calls/PhoneDock.svelte';
+	import PhonePill from '$lib/sales/calls/PhonePill.svelte';
 	import Reminders from '$lib/sales/day/Reminders.svelte';
 	import WrapUpHost from '$lib/sales/people/WrapUpHost.svelte';
 	import type { WorkView } from '$lib/work/types';
@@ -146,6 +147,7 @@
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="app" class:previewing={!!data.me.preview_of}>
 	<TopBar {links} person={data.me.display_name} {account} focused={page.data.topBar} mark={problems > 0 ? adminMenuLabel(problems) : ''}>
+		{#snippet phone()}<PhonePill />{/snippet}
 		{#snippet ask()}<AskButton />{/snippet}
 		{#snippet bell()}<NoticeBell readOnly={!!data.me.preview_of} />{/snippet}
 	</TopBar>

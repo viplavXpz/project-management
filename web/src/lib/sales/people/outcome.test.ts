@@ -1,0 +1,182 @@
+import { describe, expect, it } from 'vitest';
+import {
+	afterRefusal,
+	escapeAction,
+	followChips,
+	outcomeKey,
+	refusalText,
+	restoreTarget,
+	saveReady,
+	savePlan,
+	statusKeys
+} from './outcome';
+
+const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => ({
+	key: k,
+	ctrlKey: false,
+	metaKey: false,
+	altKey: false,
+	shiftKey: false,
+	...mods
+});
+
+describe('the keys of the outcome form', () => {
+	it('1 to 6 pick a quick status, by place', () => {
+		expect(outcomeKey(key('1'), false)).toEqual({ type: 'status', index: 0 });
+		expect(outcomeKey(key('6'), false)).toEqual({ type: 'status', index: 5 });
+		expect(outcomeKey(key('7'), false)).toBeNull();
+		expect(outcomeKey(key('0'), false)).toBeNull();
+	});
+	it('T is tomorrow and L is later today, either case', () => {
+		expect(outcomeKey(key('t'), false)).toEqual({ type: 'tomorrow' });
+		expect(outcomeKey(key('T'), false)).toEqual({ type: 'tomorrow' });
+		expect(outcomeKey(key('l'), false)).toEqual({ type: 'later' });
+	});
+	it('Ctrl+Enter (or Cmd+Enter) saves and goes to the next lead, even while typing', () => {
+		expect(outcomeKey(key('Enter', { ctrlKey: true }), true)).toEqual({ type: 'save' });
+		expect(outcomeKey(key('Enter', { metaKey: true }), false)).toEqual({ type: 'save' });
+		expect(outcomeKey(key('Enter'), false)).toBeNull();
+	});
+	it('letters and digits typed into a text field are the field\'s own', () => {
+		expect(outcomeKey(key('1'), true)).toBeNull();
+		expect(outcomeKey(key('t'), true)).toBeNull();
+		expect(outcomeKey(key('l'), true)).toBeNull();
+	});
+	it('a key with Ctrl, Alt or Cmd is left to the browser', () => {
+		expect(outcomeKey(key('t', { ctrlKey: true }), false)).toBeNull();
+		expect(outcomeKey(key('1', { altKey: true }), false)).toBeNull();
+		expect(outcomeKey(key('l', { metaKey: true }), false)).toBeNull();
+	});
+	it('Escape is ignored while the outcome is unsaved, and closes a form opened by hand with nothing typed', () => {
+		expect(escapeAction({ pending: true, dirty: false })).toBe('ignore');
+		expect(escapeAction({ pending: false, dirty: true })).toBe('ignore');
+		expect(escapeAction({ pending: false, dirty: false })).toBe('close');
+	});
+	it('names the key beside each quick status, up to six', () => {
+		expect(statusKeys(3)).toEqual(['1', '2', '3']);
+		expect(statusKeys(9)).toEqual(['1', '2', '3', '4', '5', '6']);
+	});
+});
+
+describe('the follow-up chips', () => {
+	const chips = followChips('2026-12-10');
+	it('are Later today, Tomorrow, 3 days and Next week, with their days', () => {
+		expect(chips.map((c) => c.label)).toEqual(['Later today', 'Tomorrow', '3 days', 'Next week']);
+		expect(chips.map((c) => c.date)).toEqual(['2026-12-10', '2026-12-11', '2026-12-13', '2026-12-17']);
+	});
+	it('Later today is the one that lets the server choose the time', () => {
+		expect(chips.map((c) => c.later)).toEqual([true, false, false, false]);
+	});
+	it('count across a month end', () => {
+		expect(followChips('2026-12-30').map((c) => c.date)).toEqual(['2026-12-30', '2026-12-31', '2027-01-02', '2027-01-06']);
+	});
+});
+
+describe('what is sent on Save and next', () => {
+	const phoneCall = { callId: undefined, source: 'phone' as const };
+	it('an unanswered call saves the call as not connected, with the retry the server works out', () => {
+		const p = savePlan({ pending: { callId: 'c1', source: 'browser' }, form: 'no_answer', status: null, later: false, remark: '', today: '2026-12-10' });
+		expect(p).toEqual({ kind: 'wrapup', body: { source: 'browser', connected: false, call_id: 'c1' } });
+	});
+	it('a connected call carries the status and the remark', () => {
+		const p = savePlan({ pending: phoneCall, form: 'connected', status: { code: 'DC' }, later: false, remark: ' sent deck ', today: '2026-12-10' });
+		expect(p).toEqual({ kind: 'wrapup', body: { source: 'phone', connected: true, status: { code: 'DC' }, remark: 'sent deck' } });
+	});
+	it('Later today after a call lets the server set the call-back', () => {
+		const p = savePlan({ pending: { callId: 'c1', source: 'browser' }, form: 'connected', status: null, later: true, remark: 'busy now', today: '2026-12-10' });
+		expect(p).toEqual({ kind: 'wrapup', body: { source: 'browser', connected: true, call_id: 'c1', later_today: true, remark: 'busy now' } });
+	});
+	it('with no call (logged by hand) it sets the status and adds the remark as a note', () => {
+		const p = savePlan({ pending: null, form: 'connected', status: { code: 'RE' }, later: false, remark: 'wrote back', today: '2026-12-10' });
+		expect(p).toEqual({ kind: 'manual', status: { code: 'RE' }, note: 'wrote back' });
+	});
+	it('Later today with no call is a call-back today', () => {
+		const p = savePlan({ pending: null, form: 'connected', status: null, later: true, remark: '', today: '2026-12-10' });
+		expect(p).toEqual({ kind: 'manual', status: { code: 'CB', follow_up_on: '2026-12-10' }, note: '' });
+	});
+});
+
+describe('when Save and next can be pressed', () => {
+	it('not while a save runs', () => {
+		expect(saveReady({ form: 'no_answer', hasStatus: false, later: false, saving: true })).toBe(false);
+	});
+	it('an unanswered call needs nothing more', () => {
+		expect(saveReady({ form: 'no_answer', hasStatus: false, later: false, saving: false })).toBe(true);
+	});
+	it('a connected call or a logged outcome needs a status or Later today', () => {
+		expect(saveReady({ form: 'connected', hasStatus: false, later: false, saving: false })).toBe(false);
+		expect(saveReady({ form: 'connected', hasStatus: true, later: false, saving: false })).toBe(true);
+		expect(saveReady({ form: 'connected', hasStatus: false, later: true, saving: false })).toBe(true);
+	});
+});
+
+describe('a refused save (the status was removed)', () => {
+	it('says so in plain words', () => {
+		expect(refusalText('status_gone')).toBe('That status was removed. Pick another.');
+	});
+	it('keeps the remark, the day and the time, and drops only the status', () => {
+		const draft = { code: 'HP', remark: 'asked for a call on Monday', followOn: '2026-12-14', followTime: '10:30', later: false };
+		expect(afterRefusal(draft, 'status_gone')).toEqual({ ...draft, code: null });
+	});
+	it('leaves the draft alone for any other refusal', () => {
+		const draft = { code: 'HP', remark: 'x', followOn: '', followTime: '', later: false };
+		expect(afterRefusal(draft, 'stale')).toEqual(draft);
+	});
+});
+
+describe('an outcome left unsaved is asked for again', () => {
+	const pending = { personId: 'p7', source: 'phone' as const };
+	it('takes the rep to that lead from anywhere else', () => {
+		expect(restoreTarget(pending, '/sales/today')).toBe('/sales/people/p7');
+		expect(restoreTarget(pending, '/sales/people/other')).toBe('/sales/people/p7');
+	});
+	it('stays when the rep is already on that lead', () => {
+		expect(restoreTarget(pending, '/sales/people/p7')).toBeNull();
+	});
+	it('does nothing when no outcome waits', () => {
+		expect(restoreTarget(null, '/sales/today')).toBeNull();
+	});
+	it('does not drag the rep away from sign-in or the sales settings', () => {
+		expect(restoreTarget(pending, '/sign-in')).toBeNull();
+		expect(restoreTarget(pending, '/sales/settings/statuses')).toBeNull();
+	});
+});
+
+describe('review focus 4: a reload or a sign-in elsewhere still asks for the outcome', () => {
+	const memory = () => {
+		const m = new Map<string, string>();
+		return {
+			getItem: (k: string) => m.get(k) ?? null,
+			setItem: (k: string, v: string) => void m.set(k, v),
+			removeItem: (k: string) => void m.delete(k)
+		} as unknown as Storage;
+	};
+
+	it('a phone call kept in the browser comes back after a reload, and the rep is taken to that lead', async () => {
+		const { wrapUp } = await import('../wrapup.svelte');
+		const storage = memory();
+		wrapUp.close();
+		wrapUp.remember(storage, 'u1');
+		wrapUp.open({ personId: 'p9', source: 'phone', name: 'Sana' });
+		// The page is reloaded: the state is gone, the browser kept it.
+		wrapUp.remember(null, '');
+		expect(wrapUp.pending).not.toBeNull();
+		wrapUp.close();
+		const back = wrapUp.remember(storage, 'u1');
+		expect(back.restored).toBe(true);
+		expect(wrapUp.pending?.personId).toBe('p9');
+		expect(restoreTarget(wrapUp.pending, '/sales/today')).toBe('/sales/people/p9');
+		wrapUp.close();
+		wrapUp.remember(null, '');
+	});
+
+	it('a browser call the server still holds opens its outcome on this device too', async () => {
+		const { wrapUp } = await import('../wrapup.svelte');
+		wrapUp.close();
+		// The phone dock asks `pending-wrap-up` on load and opens what it finds.
+		wrapUp.open({ personId: 'p4', callId: 'c4', connected: true, source: 'browser' });
+		expect(restoreTarget(wrapUp.pending, '/sales/people/p1')).toBe('/sales/people/p4');
+		wrapUp.close();
+		expect(restoreTarget(wrapUp.pending, '/sales/people/p1')).toBeNull();
+	});
+});

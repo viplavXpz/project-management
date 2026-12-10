@@ -159,6 +159,9 @@ export type Dock = 'off' | 'offline' | 'ready' | 'other_tab';
 export interface PhoneState {
 	/** Calling is set up and switched on for this rep. */
 	calling: boolean;
+	/** The dock has found out whether calling is on (so a Call pressed on page load knows how to
+	 *  dial: in the browser or from the rep's own phone). */
+	configKnown: boolean;
 	/** Country codes browser calling is on for (`+91`). */
 	countries: string[];
 	dock: Dock;
@@ -166,6 +169,8 @@ export interface PhoneState {
 	narrow: boolean;
 	/** A call is in hand (in this tab or the phone tab). */
 	busy: boolean;
+	/** The call in hand is connected (the pill says On call). */
+	onCall: boolean;
 	/** Plain words for the last problem (microphone, connection, a refused call). */
 	problem: string | null;
 	/** Start a call (set by the dock once the phone is loaded). */
@@ -174,10 +179,12 @@ export interface PhoneState {
 
 const initial = (): PhoneState => ({
 	calling: false,
+	configKnown: false,
 	countries: ['+91'],
 	dock: 'off',
 	narrow: false,
 	busy: false,
+	onCall: false,
 	problem: null,
 	dial: () => {}
 });

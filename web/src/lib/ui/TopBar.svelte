@@ -16,13 +16,15 @@
 	import { BACK, CHEVRON_DOWN } from './icons';
 	import type { MenuEntry } from './types';
 
-	let { links = [], person, account, ask, bell, focused, mark = '' }: {
+	let { links = [], person, account, phone, ask, bell, focused, mark = '' }: {
 		/** At most 4; the current one is light with a white line. */
 		links?: { label: string; href: string; current: boolean; wide?: boolean }[];
 		/** The signed-in person's name. */
 		person: string;
 		/** The account menu's items. */
 		account: MenuEntry[];
+		/** The phone's state (Ready, On call) for a rep, beside the bell, never over the page. */
+		phone?: Snippet;
 		/** The AI helper's Ask button, just before the bell. */
 		ask?: Snippet;
 		bell?: Snippet;
@@ -73,6 +75,7 @@
 		{/if}
 	{/if}
 	<div class="end">
+		{@render phone?.()}
 		{@render ask?.()}
 		{@render bell?.()}
 		<Menu label="{initials}, account of {person}{mark ? `, ${mark}` : ''}" items={account} align="end">

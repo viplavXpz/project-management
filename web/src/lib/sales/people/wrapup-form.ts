@@ -1,5 +1,5 @@
 /** What the wrap-up card shows and sends (design §8.2). Pure, so it runs in the unit tests;
- *  `WrapUpCard.svelte` draws it. */
+ *  `OutcomeForm.svelte` draws it. */
 import type { PendingWrapUp } from '../wrapup.svelte';
 import type { SetStatusBody, WrapUpResult } from './types';
 
