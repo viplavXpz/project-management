@@ -75,7 +75,7 @@ test('a_freelancer_is_offered_only_roles_limited_to_assigned_projects', async ({
 	await expect(dialog.getByLabel('Access ends on')).toBeVisible();
 	const after = await options();
 	expect(after).not.toContain('Admin');
-	expect(after).not.toContain('Lead');
+	expect(after).not.toContain('Lead Artist');
 	// The role the person had stays when it is still allowed.
 	await expect(dialog.getByRole('combobox', { name: 'Role' })).toContainText('Artist');
 });

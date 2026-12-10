@@ -66,7 +66,7 @@
 	/** A wrong tap is noticed at once or not at all: the line goes after a week. */
 	const confirmedOn = $derived(confirmed?.confirmed_at ? istToday(new Date(confirmed.confirmed_at)) : '');
 	const fresh = $derived(!!confirmedOn && Date.parse(today) - Date.parse(confirmedOn) <= 7 * 86_400_000);
-	/** The Lead's sentence is said once: as the reason of "Late", or as the note. */
+	/** The Lead Artist's sentence is said once: as the reason of "Late", or as the note. */
 	const note = $derived(project.studio_note && project.studio_note.body !== project.late?.reason ? project.studio_note : null);
 </script>
 

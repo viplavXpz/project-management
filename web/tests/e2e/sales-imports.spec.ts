@@ -43,7 +43,10 @@ test('the lead uploads the sheet, checks the columns, starts, and watches it fin
 	await signInAs(page, f.lead.email);
 	await check(page);
 
-	// The old sheet's 23 columns are recognised by themselves.
+	// The old sheet's 23 columns are recognised by themselves, so the mapping is folded.
+	await expect(page.getByTestId('mapping-summary')).toHaveText('All 23 columns recognised');
+	await expect(page.getByTestId('mapping-table')).toBeHidden();
+	await page.getByTestId('mapping-toggle').click();
 	const selects = page.getByTestId('mapping-select');
 	await expect(selects).toHaveCount(23);
 	await expect(page.getByLabel('What column KDM Name holds')).toHaveText('Name');
@@ -70,6 +73,8 @@ test('mapping: a clash or a missing name stops Start, and says why', async ({ pa
 	await check(page);
 	const start = page.getByTestId('import-start');
 	await expect(start).not.toHaveAttribute('aria-disabled', 'true');
+	// Every column was recognised, so the mapping starts folded: open it to change one.
+	await page.getByTestId('mapping-toggle').click();
 
 	// Two columns holding the phone: an error under both, Start waits.
 	await pickOption(page.getByLabel('What column Call Date holds'), 'Phone');
@@ -118,13 +123,13 @@ test('the lists are ordered with the keyboard', async ({ page }) => {
 	await open(page);
 	const rows = page.getByTestId('list-row');
 	await expect(rows).toHaveCount(2);
-	const first = await rows.nth(0).locator('strong').innerText();
-	const second = await rows.nth(1).locator('strong').innerText();
-	// Down on the first list: it goes below the second, said aloud and shown.
-	await rows.nth(0).getByTestId('list-down').focus();
-	await page.keyboard.press('Enter');
-	await expect(rows.nth(0).locator('strong')).toHaveText(second);
-	await expect(rows.nth(1).locator('strong')).toHaveText(first);
+	const first = await rows.nth(0).locator('.name').innerText();
+	const second = await rows.nth(1).locator('.name').innerText();
+	// Move down on the first list's menu: it goes below the second, said aloud and shown.
+	await rows.nth(0).getByRole('button', { name: /^More for/ }).click();
+	await page.getByRole('menuitem', { name: 'Move down' }).click();
+	await expect(rows.nth(0).locator('.name')).toHaveText(second);
+	await expect(rows.nth(1).locator('.name')).toHaveText(first);
 	await expect(page.getByRole('status').filter({ hasText: 'moved down' })).toBeVisible();
 });
 

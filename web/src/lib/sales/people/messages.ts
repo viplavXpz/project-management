@@ -18,7 +18,7 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
 	follow_up_date_required: 'Pick the day to follow up.',
 	meeting_time_required: 'Pick the day and time of the meeting.',
 	reason_required: 'Say why it is not going ahead.',
-	unknown_status: 'That status is not in the list any more. Reload the page.',
+	status_gone: 'That status was removed. Pick another.',
 	onboard_instead: 'Use Mark onboarded on the company: it makes the client and the project.',
 	status_required: 'Choose a status first.',
 	remark_too_long: 'That remark is too long.',

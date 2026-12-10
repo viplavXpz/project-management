@@ -11,7 +11,7 @@
 	}
 </script>
 
-<table class="map" data-testid="mapping-table">
+<table class="data map" data-testid="mapping-table">
 	<caption class="sr-only">What each column of the file holds</caption>
 	<thead>
 		<tr><th scope="col">Column</th><th scope="col">Examples</th><th scope="col">Holds</th></tr>
@@ -42,26 +42,18 @@
 
 <style>
 	.map {
-		width: 100%;
-		border-collapse: collapse;
+		table-layout: fixed;
 	}
-	th,
-	td {
-		text-align: left;
-		padding: var(--space-2) var(--space-3);
-		border-bottom: 1px solid var(--border);
+	.map :global(th),
+	.map :global(td) {
 		vertical-align: top;
-	}
-	thead th {
-		font: var(--t-label);
-		color: var(--text-2);
+		overflow-wrap: anywhere;
 	}
 	tbody th {
 		font-weight: 600;
 	}
 	.sample {
 		color: var(--text-2);
-		max-width: 22rem;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -74,9 +66,33 @@
 	.pick {
 		max-width: 16rem;
 	}
+	/* A phone: each column is a small card, the examples under the name, the picker the full width. */
 	@media (max-width: 767px) {
-		.sample {
+		.map,
+		.map :global(tbody),
+		.map :global(tr),
+		.map :global(th),
+		.map :global(td) {
+			display: block;
+			width: auto;
+		}
+		.map :global(thead) {
 			display: none;
+		}
+		.map :global(tbody tr) {
+			padding: var(--space-2) 0;
+			border-top: 1px solid var(--border);
+		}
+		.map :global(tbody th),
+		.map :global(tbody td) {
+			padding: var(--space-1) 0;
+			border-top: 0;
+		}
+		.sample {
+			white-space: normal;
+		}
+		.pick {
+			max-width: none;
 		}
 	}
 </style>

@@ -68,10 +68,10 @@ async fn load_studio(
     .bind(studio_id.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    // The sales grant (contract C1): a second grant beside the studio role. A user with a
-    // sales grant and no studio membership loads with `studio_role: None`.
-    let sales_role = load_sales_grant(conn, user_id, studio_id).await?;
+    // One role per person (migration 0089): a user with a sales grant has no studio membership
+    // and loads with `studio_role: None` and their `sales_role`.
     let Some((role_id, is_freelancer, access_ends_on, scope)) = membership else {
+        let sales_role = load_sales_grant(conn, user_id, studio_id).await?;
         return Ok(sales_role.map(|grant| Principal {
             user_id,
             studio_id,
@@ -120,7 +120,7 @@ async fn load_studio(
         studio_role: Some(role),
         memberships,
         preview_of: None,
-        sales_role,
+        sales_role: None,
     }))
 }
 

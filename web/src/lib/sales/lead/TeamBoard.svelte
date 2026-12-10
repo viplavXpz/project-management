@@ -1,114 +1,55 @@
 <script lang="ts">
 	/**
-	 * The team board (design §9.4): a row per rep, the Check column in words. Clicking a rep opens
-	 * their day. A table from 900 px; below that every row is a card.
+	 * The team (design §9.4): a boxed list, a row per rep, the Check in words. The name opens the
+	 * rep's day; "Behind on follow-ups" opens their late list; the "…" menu has cover for leave,
+	 * move their leads and open their day.
 	 */
-	import Status from '$lib/ui/Status.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
-	import { calledText, checkKind, checkText, percent, repHref, type BoardRep } from './board';
+	import List from '$lib/ui/List.svelte';
+	import ListRow from '$lib/ui/ListRow.svelte';
+	import Status from '$lib/ui/Status.svelte';
+	import { teamMenu } from '../day/team';
+	import { checkKind, checkText, lateListHref, repDetail, repHref, type BoardRep } from './board';
 
-	let { reps }: { reps: BoardRep[] } = $props();
+	let { reps, oncover, onmove }: {
+		reps: BoardRep[];
+		oncover: (repId: string) => void;
+		onmove: (repId: string) => void;
+	} = $props();
 </script>
 
-{#if reps.length === 0}
-	<EmptyState line="No reps yet. Give someone the Sales rep role to start." testid="board-empty" />
-{:else}
-	<table class="board" aria-label="Team today">
-		<thead>
-			<tr>
-				<th scope="col">Rep</th>
-				<th scope="col">Called today</th>
-				<th scope="col">Picked up</th>
-				<th scope="col">Meetings (week)</th>
-				<th scope="col">Late follow-ups</th>
-				<th scope="col">Check</th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each reps as rep (rep.rep_id)}
-				<tr data-testid="board-row" data-rep={rep.rep_id}>
-					<td data-label="Rep" class="name"><a href={repHref(rep)}>{rep.name}</a></td>
-					<td data-label="Called today">{calledText(rep)}</td>
-					<td data-label="Picked up">
-						{percent(rep.pickup_rate_3d)}
-						<span class="muted">team {percent(rep.team_pickup_rate_3d)}</span>
-					</td>
-					<td data-label="Meetings (week)">{rep.meetings_week}</td>
-					<td data-label="Late follow-ups">{rep.late_follow_ups}</td>
-					<td data-label="Check">
+<List label="Team today" count={reps.length} testid="team-board">
+	{#snippet empty()}
+		<EmptyState line="No reps yet. Give someone the Sales rep role to start." testid="board-empty" />
+	{/snippet}
+	{#each reps as rep (rep.rep_id)}
+		<ListRow
+			name={rep.name}
+			href={repHref(rep)}
+			detail={repDetail(rep)}
+			menu={teamMenu(rep, { cover: oncover, move: onmove })}
+			statusWidth="13rem"
+			testid="board-row"
+		>
+			{#snippet status()}
+				{#if !rep.away_today && rep.flags.includes('behind_on_follow_ups')}
+					<a class="late" href={lateListHref(rep)} title="See {rep.name}'s late follow-ups">
 						<Status kind={checkKind(rep)} text={checkText(rep)} testid="board-check" />
-					</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
-{/if}
+					</a>
+				{:else}
+					<Status kind={checkKind(rep)} text={checkText(rep)} testid="board-check" />
+				{/if}
+			{/snippet}
+		</ListRow>
+	{/each}
+</List>
 
 <style>
-	.board {
-		width: 100%;
-		border-collapse: collapse;
-		margin-bottom: var(--space-5);
-	}
-	th {
-		text-align: left;
-		padding: var(--space-2) var(--space-3);
-		color: var(--text-2);
-		font: var(--t-label);
-	}
-	td {
-		padding: var(--space-3);
-		border-top: 1px solid var(--border);
-		color: var(--text);
-		vertical-align: middle;
-	}
-	.name a {
-		color: var(--text-strong);
-		font-weight: 600;
+	.late {
+		color: inherit;
 		text-decoration: none;
 	}
-	.name a:hover {
+	.late:hover :global(.ui-pill) {
 		text-decoration: underline;
-	}
-	.muted {
-		margin-left: var(--space-2);
-		color: var(--text-2);
-		font-size: 0.875em;
-	}
-	@media (max-width: 899px) {
-		.board,
-		.board tbody {
-			display: block;
-		}
-		.board thead {
-			position: absolute;
-			width: 1px;
-			height: 1px;
-			overflow: hidden;
-			clip-path: inset(50%);
-		}
-		.board tr {
-			display: grid;
-			gap: var(--space-1);
-			padding: var(--space-3) var(--space-4);
-			border-top: 1px solid var(--border);
-		}
-		.board td {
-			display: flex;
-			justify-content: space-between;
-			gap: var(--space-3);
-			padding: 0;
-			border: 0;
-		}
-		.board td::before {
-			content: attr(data-label);
-			color: var(--text-2);
-		}
-		.board td.name {
-			font-size: 1.05em;
-		}
-		.board td.name::before {
-			content: none;
-		}
 	}
 </style>

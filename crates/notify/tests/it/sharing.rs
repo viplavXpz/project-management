@@ -92,7 +92,7 @@ async fn who_pressed_hears_why_it_was_not_shared(pool: PgPool) {
     assert!(mine[0].3.contains("was not shared with"), "{mine:?}");
     assert_eq!(
         mine[0].4,
-        "The client is still writing on the version they have. Try again later, or ask the Lead. \
+        "The client is still writing on the version they have. Try again later, or ask the Lead Artist. \
          The client saw nothing of it."
     );
     let s = sends(&w).await;

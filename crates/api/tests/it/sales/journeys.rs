@@ -310,7 +310,7 @@ async fn a_missed_call_wrap_up_uses_the_real_retry_rule(pool: PgPool) {
     assert_eq!(
         summaries,
         (1..=5)
-            .map(|n| format!("NR. No answer, attempt {n}."))
+            .map(|n| format!("No response. No answer, attempt {n}."))
             .collect::<Vec<_>>()
     );
 }
@@ -446,7 +446,7 @@ async fn a_browser_call_ends_in_one_wrap_up_and_one_timeline_entry(pool: PgPool)
         tl,
         [(
             "call".to_string(),
-            "CB. Liked the reel".to_string(),
+            "Call back. Liked the reel".to_string(),
             Some(id)
         )]
     );
@@ -667,12 +667,18 @@ async fn booking_a_meeting_from_the_wrap_up_sets_ms_once(pool: PgPool) {
         1,
         "{kinds:?}"
     );
-    assert!(kinds.contains(&("status", "UNKNOWN → MS")), "{kinds:?}");
+    assert!(
+        kinds.contains(&("status", "Unknown → Meeting scheduled")),
+        "{kinds:?}"
+    );
     assert!(
         kinds.contains(&("meeting", "Meeting booked: Fri 11 Dec, 3:30 pm IST")),
         "{kinds:?}"
     );
-    assert!(kinds.contains(&("call", "MS. Demo booked")), "{kinds:?}");
+    assert!(
+        kinds.contains(&("call", "Meeting scheduled. Demo booked")),
+        "{kinds:?}"
+    );
     // The lead's board and numbers count one meeting.
     let (_, b) = send(&g.h, g.w.lead, Method::GET, "/api/sales/board", None).await;
     assert_eq!(board_rep(&b, g.w.rep_a)["meetings_week"], 1, "{b}");

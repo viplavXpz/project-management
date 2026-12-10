@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import { bodyFor, comesBackText, formFor, noAnswerHeading } from './wrapup-form';
+
+describe('which form', () => {
+	it('is the no-answer form when the call did not connect, the status form when it did, both while unknown', () => {
+		expect(formFor(false)).toBe('no_answer');
+		expect(formFor(true)).toBe('connected');
+		expect(formFor(undefined)).toBe('either');
+		expect(formFor(null)).toBe('either');
+	});
+});
+
+describe('the words', () => {
+	it('headings', () => {
+		expect(noAnswerHeading('Sana Iqbal', 3)).toBe('No answer · Sana Iqbal · attempt 3');
+		expect(noAnswerHeading('Sana Iqbal', null)).toBe('No answer · Sana Iqbal');
+	});
+	it('says when the person comes back', () => {
+		// 2026-12-07 is a Monday.
+		expect(comesBackText({ next_try_at: '2026-12-07T03:30:00Z', parked: false })).toBe(
+			'Comes back to your list on Monday morning.'
+		);
+		expect(comesBackText({ next_try_at: null, parked: false })).toBe('');
+		expect(comesBackText({ next_try_at: null, parked: true })).toContain('Parked');
+	});
+});
+
+describe('the request', () => {
+	it('sends a browser call by its id, with the status and the trimmed remark', () => {
+		const body = bodyFor({ callId: 'c1', source: 'browser' }, 'connected', {
+			status: { code: 'CB', follow_up_on: '2026-12-04' },
+			remark: '  Liked the film '
+		});
+		expect(body).toEqual({
+			source: 'browser',
+			connected: true,
+			call_id: 'c1',
+			status: { code: 'CB', follow_up_on: '2026-12-04' },
+			remark: 'Liked the film'
+		});
+	});
+	it('sends a phone call with no id, and nothing but the call-back for a no answer', () => {
+		const body = bodyFor({ source: 'phone' }, 'no_answer', { status: null, remark: 'ignored' });
+		expect(body).toEqual({ source: 'phone', connected: false });
+		const cb = bodyFor({ source: 'phone' }, 'no_answer', {
+			status: { code: 'CB', follow_up_on: '2026-12-03' },
+			remark: ''
+		}, '+919876501234');
+		expect(cb).toMatchObject({ connected: false, number_e164: '+919876501234', status: { code: 'CB' } });
+	});
+});

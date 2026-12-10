@@ -611,15 +611,27 @@ async fn mailbox_check_skips_a_rep_whose_role_was_taken(pool: PgPool) {
     let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
     g.connected(g.w.rep_a, "ravi@xperie.nz").await;
     check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
-    // Ravi moves to a studio job: Admin takes his sales role.
+    // Ravi moves to a studio job: his leads go to Rina, and Admin gives him a studio role (one
+    // role per person: the sales role goes).
+    for table in ["sales_companies", "sales_people"] {
+        sqlx::query(&format!(
+            "update app.{table} set owner_id = $2 where owner_id = $1"
+        ))
+        .bind(g.w.rep_a.as_uuid())
+        .bind(g.w.rep_b.as_uuid())
+        .execute(&g.h.db.admin)
+        .await
+        .unwrap();
+    }
     let admin = g.h.session_for(g.w.admin).await;
+    let artist = crate::common::builtin_artist(&g.h).await;
     let res = g
         .req(
-            Method::PUT,
-            &format!("/api/sales/reps/{}/role", g.w.rep_a),
+            Method::PATCH,
+            &format!("/api/admin/users/{}", g.w.rep_a),
             &admin,
             None,
-            Some(json!({ "role": null })),
+            Some(json!({ "role_id": artist })),
         )
         .await;
     assert_eq!(res.status(), StatusCode::OK);

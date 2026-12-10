@@ -8,6 +8,8 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import Field from '$lib/ui/Field.svelte';
+	import { missingLine } from '../settings/calling-missing';
+	import SettingsFoot from '../settings/SettingsFoot.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import {
 		callingUsers,
@@ -26,6 +28,7 @@
 	let countries = $state('');
 	let error = $state<string | null>(null);
 	let busy = $state<string | null>(null);
+	const missing = $derived(missingLine(settings?.missing_on_server));
 	let mobiles = $state<Record<string, string>>({});
 
 	onMount(async () => {
@@ -85,6 +88,7 @@
 {#if allowed && reps && settings}
 	<section class="section" aria-labelledby="calling-title" data-testid="calling-settings">
 		<h2 id="calling-title">Calling</h2>
+		{#if missing}<p class="missing" role="status" data-testid="calling-missing">{missing}</p>{/if}
 		<ul class="reps">
 			{#each reps as r (r.user_id)}
 				<li class="rep">
@@ -93,6 +97,8 @@
 						<label class="switch">
 							<input
 								type="checkbox"
+								class="switch"
+								role="switch"
 								checked={r.enabled}
 								disabled={busy === r.user_id}
 								onchange={(e) => save(r, e.currentTarget.checked)}
@@ -135,18 +141,19 @@
 			<Field label="Other ready reps to ring" width="date">
 				{#snippet children(a)}<input class="input" type="number" min="0" max="10" bind:value={settings!.ring.others} {...a.input} />{/snippet}
 			</Field>
-			<button type="submit" class="btn">Save</button>
+			<SettingsFoot><button type="submit" class="btn">Save</button></SettingsFoot>
 		</form>
 	</section>
 {/if}
 
 <style>
-	.section {
-		margin-top: var(--space-7);
-	}
 	h2 {
 		font: var(--t-head);
 		margin: 0 0 var(--space-4);
+	}
+	.missing {
+		margin: 0 0 var(--space-4);
+		color: var(--warning);
 	}
 	.reps {
 		list-style: none;

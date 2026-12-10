@@ -25,25 +25,29 @@ function section(page: Page, key: 'due' | 'timed' | 'retry' | 'fresh') {
 	return page.getByTestId(`today-${key}`);
 }
 
-test('Today shows the four sections and the fixture rep A owns', async ({ page, request }) => {
+test('Today is one queue: only the sections with people, a Call button on each row', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	const mine = f.people.filter((p) => p.owner_id === f.rep_a.id);
 	await signInAs(page, f.rep_a.email);
+	await page.route('tel:*', (r) => r.abort());
 	await page.goto('/sales/today');
 	await hydrated(page);
 	await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
-	await expect(page.getByTestId('today-progress')).toHaveText('0 of 50 called today');
-	for (const label of ['Follow-ups due', 'Call back at a set time', 'Try again', 'Fresh leads']) {
-		await expect(page.getByRole('heading', { name: new RegExp(`^${label}`) })).toBeVisible();
-	}
-	await expect(section(page, 'due')).toContainText('No follow-ups due.');
-	// Every person rep A owns is a fresh lead (the top-up may add the unassigned ones).
+	await expect(page.getByTestId('today-progress')).toHaveText('0 of 50 called');
+	await expect(page.getByTestId('today-bar')).toHaveAttribute('aria-valuenow', '0');
+	// Every person rep A owns is a fresh lead (the top-up may add the unassigned ones). A section
+	// with nobody has no heading and no box.
+	await expect(page.getByRole('heading', { name: /^Fresh/ })).toBeVisible();
+	for (const empty of ['due', 'timed', 'retry'] as const) await expect(section(page, empty)).toHaveCount(0);
 	for (const p of mine) await expect(section(page, 'fresh')).toContainText(p.name);
 	const others = f.people.filter((p) => p.owner_id === f.rep_b.id);
 	for (const p of others) await expect(page.getByTestId('today-list')).not.toContainText(p.name);
 	await expect(section(page, 'fresh').getByTestId(/today-row/).first()).toContainText('new');
+	// A Call button per row opens the lead and dials it; pressing the name only opens the lead.
+	await expect(section(page, 'fresh').getByTestId('row-call').first()).toBeVisible();
 	await page.getByTestId('start-calling').click();
-	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+$/);
+	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+(\?call=1)?$/);
+	await expect(page.getByTestId('call-main')).toBeVisible();
 });
 
 test('a wrap-up elsewhere updates the header without a reload @integration', async ({ page, request, browser }) => {
@@ -52,19 +56,19 @@ test('a wrap-up elsewhere updates the header without a reload @integration', asy
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	await expect(page.getByTestId('today-progress')).toHaveText('0 of 50 called today');
-	// The same rep in another tab logs a call from their phone (lane A's wrap-up card): the phone
-	// number's menu, then "Save and next" on the card.
+	await expect(page.getByTestId('today-progress')).toHaveText('0 of 50 called');
+	// The same rep in another tab logs a call from their phone: the page's Call button, then
+	// "Save and next" on the outcome form.
 	const ctx = await localContext(browser);
 	const other = await ctx.newPage();
+	await other.route('tel:*', (r) => r.abort());
 	await signInAs(other, f.rep_a.email);
 	await other.goto(`/sales/people/${p.id}`);
 	await hydrated(other);
-	await other.getByTestId('phone-menu').first().click();
-	await other.getByRole('menuitem', { name: 'Call from my phone' }).click();
-	await other.getByTestId('wrapup-card').getByRole('button', { name: /save and next/i }).first().click();
-	await expect(other.getByTestId('wrapup-card')).toHaveCount(0);
-	await expect(page.getByTestId('today-progress')).toHaveText('1 of 50 called today');
+	await other.getByTestId('call-main').click();
+	await other.getByTestId('outcome-form').getByRole('button', { name: /save and next/i }).first().click();
+	await expect(other.getByTestId('outcome-form')).toHaveCount(0);
+	await expect(page.getByTestId('today-progress')).toHaveText('1 of 50 called');
 	await ctx.close();
 });
 
@@ -120,13 +124,15 @@ test('a rep gets the not-found page for Parked', async ({ page, request }) => {
 	expect(res?.status()).toBe(404);
 });
 
-test('day settings: the lead changes a rep target and the Admin gives a sales role', async ({ page, request }) => {
+test('day settings: the lead changes a rep target and the Admin sees the Team section', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await signInAs(page, f.lead.email);
-	await page.goto('/sales/settings');
+	await page.goto('/sales/settings/day');
 	await hydrated(page);
 	await expect(page.getByTestId('day-settings')).toBeVisible();
-	await expect(page.getByTestId('sales-team')).toHaveCount(0);
+	// One section per page. Team is for everyone with sales settings, the lead too; Calling for
+	// whoever runs calling (the lead does).
+	await expect(page.getByTestId('settings-menu').getByRole('link')).toHaveText(['Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email and meetings', 'Team board', 'Reasons']);
 	const row = page.getByTestId('rep-row').filter({ hasText: 'Ravi' });
 	await row.getByRole('button', { name: /more for/i }).click();
 	await page.getByRole('menuitem', { name: 'Change day…' }).click();
@@ -135,25 +141,16 @@ test('day settings: the lead changes a rep target and the Admin gives a sales ro
 	await expect(row).toContainText('40 a day');
 
 	await signInAs(page, 'asha@xperie.nz');
-	await page.goto('/sales/settings');
+	await page.goto('/sales/settings/team');
 	await hydrated(page);
-	const team = page.getByTestId('sales-team');
-	await expect(team).toBeVisible();
-	const artist = team.getByTestId('team-row').filter({ hasText: 'Arjun' });
-	// Arrow keys only move through the list: nothing is given until a choice is confirmed.
-	await artist.getByTestId('team-role').focus();
-	await page.keyboard.press('ArrowDown');
-	await page.keyboard.press('Escape');
-	await expect(page.getByText('is now Sales')).toHaveCount(0);
-	await pickOption(artist.getByTestId('team-role'), 'Sales rep');
-	await page.getByRole('button', { name: 'Make Sales rep' }).click();
-	await expect(page.getByText('is now Sales rep')).toBeVisible();
+	await expect(page.getByTestId('team-settings')).toBeVisible();
+	// Roles are changed in Admin > People, not here.
 });
 
 test('follow-up settings: the lead sets Later today and a closer after the meeting', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await signInAs(page, f.lead.email);
-	await page.goto('/sales/settings');
+	await page.goto('/sales/settings/day');
 	await hydrated(page);
 	const box = page.getByTestId('follow-up-settings');
 	await expect(box).toBeVisible();
@@ -161,11 +158,11 @@ test('follow-up settings: the lead sets Later today and a closer after the meeti
 	await expect(box.getByTestId('follow-up-template')).toContainText('CGI call follow-up');
 	await expect(box.getByTestId('follow-up-closer')).toContainText('Nobody');
 	await box.getByTestId('later-today-hours').fill('9');
-	await box.getByTestId('follow-up-save').click();
+	await page.getByTestId('settings-save').click();
 	await expect(box.getByText('Use 1 to 8 hours.')).toBeVisible();
 	await box.getByTestId('later-today-hours').fill('2');
 	await pickOption(box.getByTestId('follow-up-closer'), 'Rina Rep');
-	await box.getByTestId('follow-up-save').click();
+	await page.getByTestId('settings-save').click();
 	await expect(page.getByText('Follow-up settings saved')).toBeVisible();
 	await page.reload();
 	await hydrated(page);

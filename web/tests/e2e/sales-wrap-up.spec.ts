@@ -1,7 +1,9 @@
 /**
- * Sales CRM lane A: the wrap-up card. Written by lane A; run in Wave 2.
- * "Call from my phone" opens the card; No answer saves NR and attempt 1; a connected call saves
- * CB tomorrow with a remark; the pill blocks a second call until the first is saved.
+ * Sales redesign, Part 3: the outcome form on the lead page (it replaced the floating wrap-up card).
+ * "Call from my phone" (the page's Call button) opens the form with focus in it; No answer saves
+ * No response and attempt 1; a connected call saves CB tomorrow with a remark; Later today is a chip; keys
+ * 1 to 6, T, L and Ctrl+Enter work while the form has focus; Escape is ignored while the outcome
+ * is unsaved; a call from the rep's phone survives a reload; an outcome can also be logged by hand.
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
@@ -37,21 +39,21 @@ async function noDialler(page: Page) {
 }
 
 async function callFromPhone(page: Page) {
-	await page.getByTestId('phone-menu').first().click();
-	await page.getByRole('menuitem', { name: 'Call from my phone' }).click();
-	await expect(page.getByTestId('wrapup-card')).toBeVisible();
+	// The page's main button: "Call from my phone" where browser calling is not available.
+	await page.getByTestId('call-main').click();
+	await expect(page.getByTestId('outcome-form')).toBeVisible();
 }
 
 /** "Save and next" moves on to the next person on the rep's list (design §7.1): come back to
  *  the person the call was with. */
 async function saveAndBack(page: Page, personId: string) {
-	await page.getByTestId('wrapup-card').getByTestId('wrapup-save').click();
-	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+	await page.getByTestId('outcome-form').getByTestId('wrapup-save').click();
+	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 	await page.goto(`/sales/people/${personId}`);
 	await hydrated(page);
 }
 
-test('no answer: the person shows NR and attempt 1', async ({ page }) => {
+test('no answer: the person shows No response and attempt 1', async ({ page }) => {
 	const p = mineAt(0);
 	await noDialler(page);
 	await signInAs(page, f.rep_a.email);
@@ -60,8 +62,8 @@ test('no answer: the person shows NR and attempt 1', async ({ page }) => {
 	await callFromPhone(page);
 	await page.getByTestId('toggle-no-answer').click();
 	await saveAndBack(page, p.id);
-	await expect(page.getByTestId('timeline').getByText('NR. No answer, attempt 1.')).toBeVisible();
-	await expect(page.getByText('NR', { exact: false }).first()).toBeVisible();
+	await expect(page.getByTestId('timeline').getByText('No response. No answer, attempt 1.')).toBeVisible();
+	await expect(page.getByTestId('next-step')).toBeVisible();
 });
 
 test('connected: CB tomorrow with a remark lands on the timeline', async ({ page }) => {
@@ -72,15 +74,16 @@ test('connected: CB tomorrow with a remark lands on the timeline', async ({ page
 	await hydrated(page);
 	await callFromPhone(page);
 	await page.getByTestId('toggle-connected').click();
-	const card = page.getByTestId('wrapup-card');
-	await card.getByTestId('status-CB').click();
-	await card.getByTestId('chip-Tomorrow').click();
-	await card.getByTestId('wrapup-remark').fill('Liked the mixer film.');
+	const form = page.getByTestId('outcome-form');
+	await form.getByTestId('status-CB').click();
+	await form.getByTestId('chip-Tomorrow').click();
+	await form.getByTestId('wrapup-remark').fill('Liked the mixer film.');
 	await saveAndBack(page, p.id);
-	await expect(page.getByTestId('timeline').getByText('CB. Liked the mixer film.')).toBeVisible();
+	await expect(page.getByTestId('timeline').getByText('Call back. Liked the mixer film.')).toBeVisible();
+	await expect(page.getByTestId('next-step')).toContainText('Call back');
 });
 
-test('connected: Later today saves a call-back with a time and moves on', async ({ page }) => {
+test('connected: the Later today chip saves a call-back with a time and moves on', async ({ page }) => {
 	const p = mineAt(2);
 	await noDialler(page);
 	await signInAs(page, f.rep_a.email);
@@ -88,19 +91,43 @@ test('connected: Later today saves a call-back with a time and moves on', async 
 	await hydrated(page);
 	await callFromPhone(page);
 	await page.getByTestId('toggle-connected').click();
-	const card = page.getByTestId('wrapup-card');
-	await card.getByTestId('wrapup-remark').fill('In a meeting, call later.');
-	// One click: no status to pick, the server sets CB a few hours on.
-	await card.getByTestId('later-today').click();
-	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
-	await expect(page.getByText(/^Back on your list /).first()).toBeVisible();
+	const form = page.getByTestId('outcome-form');
+	await form.getByTestId('wrapup-remark').fill('In a meeting, call later.');
+	// The chip: the server sets CB a few hours on.
+	await form.getByTestId('status-CB').click();
+	await form.getByTestId('chip-Later today').click();
+	await expect(form.getByTestId('chip-Later today')).toHaveAttribute('aria-pressed', 'true');
+	await form.getByTestId('wrapup-save').click();
+	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	await expect(page.getByTestId('timeline').getByText('CB. In a meeting, call later.')).toBeVisible();
-	await expect(page.getByText(/CB · follow up /)).toBeVisible();
+	await expect(page.getByTestId('timeline').getByText('Call back. In a meeting, call later.')).toBeVisible();
+	await expect(page.getByTestId('next-step')).toContainText('Call back');
 });
 
-test('Escape shrinks the card to the pill, and the pill blocks a call to someone else', async ({ page }) => {
+test('keys: 1 picks a quick status, T is tomorrow, L is later today', async ({ page }) => {
+	const p = mineAt(3);
+	await noDialler(page);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await callFromPhone(page);
+	await page.getByTestId('toggle-connected').click();
+	const form = page.getByTestId('outcome-form');
+	// Focus is in the form after a call: the keys work without a click.
+	await page.keyboard.press('1');
+	await expect(form.locator('.status[aria-pressed="true"]')).toHaveCount(1);
+	await page.keyboard.press('t');
+	await expect(form.getByTestId('chip-Tomorrow')).toHaveAttribute('aria-pressed', 'true');
+	await page.keyboard.press('l');
+	await expect(form.getByTestId('chip-Later today')).toHaveAttribute('aria-pressed', 'true');
+	// Typed into the remark, they are only letters.
+	await form.getByTestId('wrapup-remark').fill('');
+	await form.getByTestId('wrapup-remark').press('t');
+	await expect(form.getByTestId('wrapup-remark')).toHaveValue('t');
+});
+
+test('Escape is ignored while the outcome is unsaved, and a call to someone else waits', async ({ page }) => {
 	const first = mineAt(0);
 	const second = mineAt(2);
 	await noDialler(page);
@@ -109,23 +136,22 @@ test('Escape shrinks the card to the pill, and the pill blocks a call to someone
 	await hydrated(page);
 	await callFromPhone(page);
 	await page.keyboard.press('Escape');
-	await expect(page.getByTestId('wrapup-card')).toBeHidden();
-	await expect(page.getByTestId('wrapup-pill')).toHaveText('1 call to wrap up');
+	await expect(page.getByTestId('outcome-form')).toBeVisible();
 	// Another person's call cannot start until this one is saved. The rep moves on in the app (a
-	// colleague at the same company); the card stays a pill.
+	// colleague at the same company); Today says the outcome is waiting.
 	await page.getByRole('tab', { name: /^Company/ }).click();
 	await page.getByRole('link', { name: second.name, exact: true }).click();
 	await expect(page.getByRole('heading', { name: second.name, level: 1 })).toBeVisible();
-	await expect(page.getByTestId('wrapup-pill')).toBeVisible();
-	await page.getByTestId('phone-menu').first().click();
-	await expect(page.getByRole('menuitem', { name: /Wrap up the last call first/ })).toBeVisible();
-	await page.keyboard.press('Escape');
-	// The pill opens the card again.
-	await page.getByTestId('wrapup-pill').click();
-	await expect(page.getByTestId('wrapup-card')).toBeVisible();
+	await expect(page.getByTestId('call-main')).toHaveAttribute('aria-disabled', 'true');
+	// In the app, not a reload: a reload takes the rep back to the lead (the next test).
+	await page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Today' }).click();
+	await expect(page).toHaveURL(/\/sales\/today$/);
+	await expect(page.getByTestId('outcome-waiting')).toBeVisible();
+	await page.getByTestId('open-outcome').click();
+	await expect(page.getByTestId('outcome-form')).toBeVisible();
 });
 
-test('Escape in the date picker closes the picker only; the card keeps what was chosen', async ({ page }) => {
+test('Escape in the date picker closes the picker only; the form keeps what was chosen', async ({ page }) => {
 	const p = mineAt(4);
 	await noDialler(page);
 	await signInAs(page, f.rep_a.email);
@@ -133,23 +159,16 @@ test('Escape in the date picker closes the picker only; the card keeps what was 
 	await hydrated(page);
 	await callFromPhone(page);
 	await page.getByTestId('toggle-connected').click();
-	const card = page.getByTestId('wrapup-card');
-	await card.getByTestId('status-CB').click();
-	await card.getByTestId('wrapup-remark').fill('Call after the trade fair.');
-	await card.getByRole('button', { name: /^Follow-up day/ }).click();
+	const form = page.getByTestId('outcome-form');
+	await form.getByTestId('status-CB').click();
+	await form.getByTestId('wrapup-remark').fill('Call after the trade fair.');
+	await form.getByRole('button', { name: /^Follow-up day/ }).click();
 	await expect(page.locator('.ui-cal')).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(page.locator('.ui-cal')).toHaveCount(0);
-	await expect(card).toBeVisible();
-	await expect(card.getByTestId('wrapup-remark')).toHaveValue('Call after the trade fair.');
-	await expect(card.getByTestId('status-CB')).toHaveAttribute('aria-pressed', 'true');
-	// Shrinking and opening again keeps them too.
-	await card.getByTestId('wrapup-remark').focus();
-	await page.keyboard.press('Escape');
-	await expect(card).toBeHidden();
-	await page.getByTestId('wrapup-pill').click();
-	await expect(card.getByTestId('wrapup-remark')).toHaveValue('Call after the trade fair.');
-	await expect(card.getByTestId('status-CB')).toHaveAttribute('aria-pressed', 'true');
+	await expect(form).toBeVisible();
+	await expect(form.getByTestId('wrapup-remark')).toHaveValue('Call after the trade fair.');
+	await expect(form.getByTestId('status-CB')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('a call from my phone survives a reload until it is saved', async ({ page }) => {
@@ -161,18 +180,21 @@ test('a call from my phone survives a reload until it is saved', async ({ page }
 	await callFromPhone(page);
 	await page.reload();
 	await hydrated(page);
-	await expect(page.getByTestId('wrapup-card')).toBeVisible();
+	await expect(page.getByTestId('outcome-form')).toBeVisible();
+	// Signed in again anywhere else on the site, the rep is taken to that lead.
+	await page.goto('/sales/today');
+	await hydrated(page);
+	await expect(page.getByTestId('outcome-form')).toBeVisible();
 	await page.getByTestId('toggle-no-answer').click();
 	await page.getByTestId('wrapup-save').click();
-	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
+	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 	// Saved: a reload brings nothing back.
 	await page.reload();
 	await hydrated(page);
-	await expect(page.getByTestId('wrapup-card')).toHaveCount(0);
-	await expect(page.getByTestId('wrapup-pill')).toHaveCount(0);
+	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 });
 
-test('a call back from the no answer form sets CB', async ({ page }) => {
+test('a call back from the no answer form sets Call back', async ({ page }) => {
 	const p = mineAt(3);
 	await noDialler(page);
 	await signInAs(page, f.rep_a.email);
@@ -183,10 +205,29 @@ test('a call back from the no answer form sets CB', async ({ page }) => {
 	await page.getByTestId('call-back-on').click();
 	await page.getByTestId('callback').getByRole('button', { name: 'Tomorrow' }).click();
 	await saveAndBack(page, p.id);
-	await expect(page.getByTestId('timeline').getByText(/^CB\. No answer, attempt 1\./)).toBeVisible();
+	await expect(page.getByTestId('timeline').getByText(/^Call back\. No answer, attempt 1\./)).toBeVisible();
 });
 
-test('the card has no accessibility violations at desktop and phone width', async ({ page }) => {
+test('an outcome can be logged by hand, without a call', async ({ page }) => {
+	const p = mineAt(2);
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
+	await page.getByTestId('log-outcome').click();
+	const form = page.getByTestId('outcome-form');
+	await expect(form).toBeVisible();
+	await form.getByTestId('status-CB').click();
+	await form.getByTestId('chip-3 days').click();
+	await form.getByTestId('wrapup-remark').fill('Wrote back by email.');
+	await page.keyboard.press('Control+Enter');
+	await expect(form).toHaveCount(0);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await expect(page.getByTestId('timeline').getByText('Wrote back by email.')).toBeVisible();
+});
+
+test('the form has no accessibility violations at desktop and phone width', async ({ page }) => {
 	const p = mineAt(0);
 	await noDialler(page);
 	await signInAs(page, f.rep_a.email);
@@ -195,9 +236,13 @@ test('the card has no accessibility violations at desktop and phone width', asyn
 		await page.goto(`/sales/people/${p.id}`);
 		await hydrated(page);
 		await callFromPhone(page);
-		const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+		// At phone width the form is a sheet that fades in: check it once it is drawn, not half-faded.
+		await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)));
+		const axe =await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
 		expect(axe.violations.map((v) => v.id), `${width}px`).toEqual([]);
-		await page.keyboard.press('Escape');
-		await page.reload();
+		// Save it, so the next width starts clean.
+		await page.getByTestId('toggle-no-answer').click();
+		await page.getByTestId('wrapup-save').click();
+		await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 	}
 });

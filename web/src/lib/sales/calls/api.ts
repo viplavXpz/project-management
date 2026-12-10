@@ -82,6 +82,8 @@ export interface CallingSettings {
 	countries: string[];
 	retention_months: number;
 	ring: RingSettings;
+	/** Names (never values) of the server settings calling needs and does not have. */
+	missing_on_server?: string[];
 }
 
 /** A refusal: `{ code, message }` (409 or 502). */
@@ -110,10 +112,13 @@ async function json<T>(res: Response): Promise<T> {
 	return (await res.json()) as T;
 }
 
-/** The config, or null when calling is off for the signed-in rep. */
+/** The config when calling is on (`enabled`), else null. The server answers 200 with
+ *  `enabled: false` when it is off, never 404: ask only when `me.calling_on` is true. */
 export async function getConfig(): Promise<CallingConfig | null> {
 	const res = await api(fetch, '/api/sales/calling/config');
-	return res.ok ? json<CallingConfig>(res) : null;
+	if (!res.ok) return null;
+	const cfg = await json<CallingConfig>(res);
+	return cfg.enabled ? cfg : null;
 }
 
 export async function setReady(ready: boolean): Promise<boolean> {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { calledText, checkKind, checkText, makeThrottle, percent, repHref } from './board';
+import { calledText, checkKind, checkText, lateListHref, makeThrottle, percent, repDetail, repHref } from './board';
 
 const rep = (over: Partial<Parameters<typeof checkText>[0]> = {}) => ({ flags: [], away_today: false, ...over });
 
@@ -59,5 +59,18 @@ describe('refetching on live hints', () => {
 		now = 25_000;
 		hint();
 		expect(fn).toHaveBeenCalledTimes(3);
+	});
+});
+
+describe('a row of the team list', () => {
+	const r = { called_today: 41, target: 50, pickup_rate_3d: 0.1166, team_pickup_rate_3d: 0.1, meetings_week: 2 };
+
+	it('reads_called_picked_up_and_meetings_in_one_sentence', () => {
+		expect(repDetail(r)).toBe('Called 41 of 50 · Picked up 12%, team 10% · 2 meetings this week');
+		expect(repDetail({ ...r, meetings_week: 1 })).toContain('1 meeting this week');
+	});
+
+	it('behind_on_follow_ups_leads_to_that_reps_late_list', () => {
+		expect(lateListHref({ rep_id: 'abc' })).toBe('/sales/people?owner_id=abc&follow_up=late');
 	});
 });

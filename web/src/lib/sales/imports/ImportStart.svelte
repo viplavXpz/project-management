@@ -7,6 +7,7 @@
 	import Field from '$lib/ui/Field.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { api } from '$lib/api/client';
+	import { isSheetName } from './mapping';
 	import { previewApollo, previewFile, result } from './api';
 	import type { ApolloListView, ImportPreview } from './types';
 
@@ -15,6 +16,8 @@
 	let source = $state<'file' | 'apollo'>('file');
 	let listId = $state('');
 	let file = $state<File | null>(null);
+	let picker: HTMLInputElement | undefined = $state();
+	let over = $state(false);
 	let busy = $state(false);
 	let message = $state('');
 
@@ -34,6 +37,18 @@
 		});
 	});
 
+	function take(files: FileList | null | undefined) {
+		const f = files?.[0];
+		if (!f) return;
+		if (!isSheetName(f.name)) {
+			message = 'That is not a spreadsheet. Choose a .csv or .xlsx file.';
+			return;
+		}
+		message = '';
+		file = f;
+		if (picker) picker.value = '';
+	}
+
 	async function check() {
 		if (busy || !ready) return;
 		busy = true;
@@ -49,25 +64,43 @@
 
 <section class="start" aria-labelledby="start-h">
 	<h2 id="start-h">Bring in a list</h2>
-	<fieldset>
+	<fieldset class="checks">
 		<legend class="sr-only">Where the list comes from</legend>
-		<label class="choice"><input type="radio" bind:group={source} value="file" /> A spreadsheet (.csv or .xlsx)</label>
-		<label class="choice"><input type="radio" bind:group={source} value="apollo" /> An Apollo list</label>
+		<label class="check"><input type="radio" bind:group={source} value="file" /> A spreadsheet (.csv or .xlsx)</label>
+		<label class="check"><input type="radio" bind:group={source} value="apollo" /> An Apollo list</label>
 	</fieldset>
 
 	{#if source === 'file'}
-		<Field label="File" hint="Columns from the old sheet are recognised by themselves.">
-			{#snippet children(a)}
-				<input
-					class="input"
-					type="file"
-					accept=".csv,.tsv,.txt,.xlsx,.xlsm"
-					{...a.input}
-					data-testid="import-file"
-					onchange={(e) => (file = e.currentTarget.files?.[0] ?? null)}
-				/>
-			{/snippet}
-		</Field>
+		<div
+			class="drop"
+			class:over
+			role="group"
+			aria-label="Spreadsheet"
+			ondragover={(e) => {
+				e.preventDefault();
+				over = true;
+			}}
+			ondragleave={() => (over = false)}
+			ondrop={(e) => {
+				e.preventDefault();
+				over = false;
+				take(e.dataTransfer?.files);
+			}}
+		>
+			<span class="what">
+				{#if file}<strong>{file.name}</strong>{:else}Drop the spreadsheet here{/if}
+				<span class="small">Columns from the old sheet are recognised by themselves.</span>
+			</span>
+			<button type="button" class="btn quiet small" onclick={() => picker?.click()} data-testid="import-choose">{file ? 'Choose another' : 'Choose a file'}</button>
+			<input
+				bind:this={picker}
+				type="file"
+				hidden
+				accept=".csv,.tsv,.txt,.xlsx,.xlsm"
+				data-testid="import-file"
+				onchange={(e) => take(e.currentTarget.files)}
+			/>
+		</div>
 	{:else if apolloLists === null}
 		<p class="note" data-testid="apollo-unavailable" aria-live="polite">{apolloMessage || 'Asking Apollo for your lists…'}</p>
 	{:else if apolloLists.length === 0}
@@ -101,15 +134,30 @@
 		border: 0;
 		margin: 0;
 		padding: 0;
+	}
+	.drop {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-2) var(--space-5);
-	}
-	.choice {
-		display: inline-flex;
 		align-items: center;
-		gap: var(--space-2);
-		min-height: var(--hit);
+		justify-content: space-between;
+		gap: var(--space-2) var(--space-4);
+		padding: var(--space-4);
+		border: 1px dashed var(--control-line);
+		border-radius: var(--radius-input);
+		color: var(--text-strong);
+	}
+	.over {
+		background: var(--surface-2);
+	}
+	.what {
+		display: grid;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.small {
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
 	}
 	.note {
 		margin: 0;

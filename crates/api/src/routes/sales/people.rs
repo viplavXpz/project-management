@@ -34,6 +34,7 @@ use db::sales::timeline;
 use db::tx::with_user;
 use domain::can::can;
 use domain::capability::Cap;
+use domain::ids::StudioId;
 use domain::principal::Principal;
 use domain::sales::crm::record::{
     self, Invalid, MAX_PHONES, NOTE_MAX_CHARS, PhoneInput, TEXT_MAX_CHARS,
@@ -41,7 +42,8 @@ use domain::sales::crm::record::{
 use domain::sales::crm::search;
 use domain::sales::ids::{SalesCompanyId, SalesPersonId};
 use domain::sales::settings::{LostReasonsKey, RepDayKey};
-use domain::sales::status::{SetStatus, StatusDef};
+use domain::sales::status::{Lane, SetStatus, StatusError, StatusNames, messages};
+use domain::sales::timeline::{EntryKind, named_summary};
 use domain::sales::wrapup::WrapUp;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -53,6 +55,7 @@ use crate::{AppState, error::ApiError};
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/sales/people", get(list_people).post(create_person))
+        .route("/api/sales/people/countries", get(countries))
         .route(
             "/api/sales/people/{id}",
             get(get_person).patch(patch_person),
@@ -157,6 +160,7 @@ fn phone_fail(e: PhoneError) -> Fail {
 fn status_fail(e: StatusFail) -> Fail {
     match e {
         StatusFail::NotFound => not_found(),
+        StatusFail::Status(StatusError::UnknownStatus) => status_gone(),
         StatusFail::Status(s) => unprocessable(s.code()),
         StatusFail::ReasonRequired => unprocessable("reason_required"),
         StatusFail::Db(d) => d.into(),
@@ -173,6 +177,14 @@ fn wrap_up_fail(e: WrapUpFail) -> Fail {
         WrapUpFail::NumberRequired => unprocessable("number_required"),
         WrapUpFail::Db(d) => d.into(),
     }
+}
+
+/// A save naming a status that was removed since the form was opened.
+pub(super) fn status_gone() -> Fail {
+    Fail::Coded(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({ "error": "status_gone", "code": "status_gone", "message": messages::STATUS_GONE }),
+    )
 }
 
 pub(super) fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, Fail> {
@@ -205,7 +217,12 @@ pub struct PersonListItem {
     pub job_title: Option<String>,
     pub company_id: Option<Uuid>,
     pub company_name: Option<String>,
+    /// The status's key.
     pub status: String,
+    /// The status's shown code.
+    pub status_code: String,
+    /// The status's name.
+    pub status_label: String,
     pub lane: String,
     pub follow_up_on: Option<NaiveDate>,
     pub follow_up_time: Option<NaiveTime>,
@@ -258,25 +275,39 @@ pub struct ColleagueView {
     pub id: Uuid,
     pub name: String,
     pub job_title: Option<String>,
+    /// The status's key.
     pub status: String,
+    /// The status's shown code.
+    pub status_code: String,
+    /// The status's name.
+    pub status_label: String,
     pub main_phone: Option<String>,
 }
 
-impl From<list::Colleague> for ColleagueView {
-    fn from(c: list::Colleague) -> Self {
-        ColleagueView {
-            id: c.id,
-            name: c.name,
-            job_title: c.job_title,
-            status: c.status,
-            main_phone: c.main_phone,
-        }
+fn colleague_of(c: list::Colleague, names: &StatusNames) -> ColleagueView {
+    ColleagueView {
+        id: c.id,
+        name: c.name,
+        job_title: c.job_title,
+        status_code: names.code(&c.status),
+        status_label: names.label(&c.status),
+        status: c.status,
+        main_phone: c.main_phone,
     }
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct PersonCounts {
     pub calls: i64,
+}
+
+/// The newest note or wrap-up remark of a person.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct LastNoteView {
+    pub text: String,
+    pub at: DateTime<Utc>,
+    /// Who wrote it; null for the tool's own (an import).
+    pub by: Option<String>,
 }
 
 /// The person page.
@@ -287,7 +318,18 @@ pub struct PersonDetail {
     pub job_title: Option<String>,
     pub company_id: Option<Uuid>,
     pub company_name: Option<String>,
+    /// The status's key.
     pub status: String,
+    /// The status's shown code.
+    pub status_code: String,
+    /// The status's name.
+    pub status_label: String,
+    /// The newest note or wrap-up remark.
+    pub last_note: Option<LastNoteView>,
+    /// The studio's try limit (the retry rule), for "2 of 5".
+    pub tries_max: u8,
+    /// The booked meeting (`/api/sales/meetings/{id}` moves or cancels it).
+    pub meeting_id: Option<Uuid>,
     pub lane: String,
     pub follow_up_on: Option<NaiveDate>,
     pub follow_up_time: Option<NaiveTime>,
@@ -348,6 +390,7 @@ async fn person_detail(
     c: &mut sqlx::PgConnection,
     p: &Principal,
     id: SalesPersonId,
+    now: DateTime<Utc>,
 ) -> Result<Option<PersonDetail>, sqlx::Error> {
     let Some(row) = people::person(c, id).await? else {
         return Ok(None);
@@ -363,15 +406,26 @@ async fn person_detail(
         Some(s) => actor_names(c, &[s]).await?.remove(&s),
         None => None,
     };
-    let mut detail = detail_of(
-        &row,
-        phones,
-        extras,
-        colleagues,
-        &names,
-        can(p, Cap::SalesSeeAll, None),
-    );
+    let mut detail = detail_of(&row, phones, extras, &names, can(p, Cap::SalesSeeAll, None));
     detail.sdr_name = sdr_name;
+    let names = people::status_names(c).await?;
+    detail.status_code = names.code(&row.status);
+    detail.status_label = names.label(&row.status);
+    detail.colleagues = colleagues
+        .into_iter()
+        .map(|x| colleague_of(x, &names))
+        .collect();
+    detail.last_note = list::last_notes(c, &[row.id])
+        .await?
+        .remove(&row.id)
+        .map(|n| LastNoteView {
+            text: n.text,
+            at: n.at,
+            by: n.by,
+        });
+    let (rule, _) = db::sales::day::retry::rule_and_hours(c, StudioId(row.studio_id)).await?;
+    detail.tries_max = rule.max_tries;
+    detail.meeting_id = list::booked_meeting(c, id, now).await?;
     Ok(Some(detail))
 }
 
@@ -379,7 +433,6 @@ fn detail_of(
     row: &PersonRow,
     phones: Vec<PhoneRow>,
     extras: Option<list::PersonExtras>,
-    colleagues: Vec<list::Colleague>,
     names: &HashMap<Uuid, String>,
     see_all: bool,
 ) -> PersonDetail {
@@ -394,6 +447,11 @@ fn detail_of(
         company_id: row.company_id,
         company_name,
         status: row.status.clone(),
+        status_code: row.status.clone(),
+        status_label: String::new(),
+        last_note: None,
+        tries_max: 0,
+        meeting_id: None,
         lane: row.lane.clone(),
         follow_up_on: row.follow_up_on,
         follow_up_time: row.follow_up_time,
@@ -423,7 +481,7 @@ fn detail_of(
         list_name,
         updated_at: row.updated_at,
         phones: phones.into_iter().map(Into::into).collect(),
-        colleagues: colleagues.into_iter().map(Into::into).collect(),
+        colleagues: Vec::new(),
         counts: PersonCounts { calls },
     }
 }
@@ -520,9 +578,17 @@ async fn list_people(
         } else {
             q.owner_id.map_or(OwnerFilter::Any, OwnerFilter::Is)
         };
+        let statuses = people::status_names(c).await?;
+        // A typed status: its shown code first, then its key (any case); one that names no
+        // status matches nobody.
+        let status = q
+            .status
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| statuses.key_of(s).unwrap_or_else(|| s.to_string()));
         let filter = PersonFilter {
             terms: search::terms(q.q.as_deref().unwrap_or("")),
-            status: q.status.clone().filter(|s| !s.is_empty()),
+            status,
             lane: q.lane.clone().filter(|s| !s.is_empty()),
             list_id: q.list_id,
             country: q
@@ -550,6 +616,8 @@ async fn list_people(
                 job_title: r.job_title,
                 company_id: r.company_id,
                 company_name: r.company_name,
+                status_code: statuses.code(&r.status),
+                status_label: statuses.label(&r.status),
                 status: r.status,
                 lane: r.lane,
                 follow_up_on: r.follow_up_on,
@@ -698,11 +766,35 @@ async fn get_person(
     SalesUser(p): SalesUser,
     Path(id): Path<Uuid>,
 ) -> Result<Json<PersonDetail>, Fail> {
+    let now = state.clock.now();
     let detail = with_user(&state.db, p.user_id, async |c| {
-        person_detail(c, &p, SalesPersonId(id)).await
+        person_detail(c, &p, SalesPersonId(id), now).await
     })
     .await?;
     detail.map(Json).ok_or_else(not_found)
+}
+
+/// The countries of the people the caller sees (the People filter's choices).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct CountriesInUse {
+    /// ISO codes (`IN`), in order, each once.
+    pub countries: Vec<String>,
+}
+
+#[utoipa::path(
+    get, path = "/api/sales/people/countries", tag = "sales",
+    security(("session" = [])),
+    responses((status = 200, body = CountriesInUse), (status = 404))
+)]
+async fn countries(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+) -> Result<Json<CountriesInUse>, Fail> {
+    let countries = with_user(&state.db, p.user_id, async |c| {
+        list::countries_in_use(c).await
+    })
+    .await?;
+    Ok(Json(CountriesInUse { countries }))
 }
 
 /// Fields of a person a rep may edit. A missing field is left alone; an empty text clears it.
@@ -793,7 +885,9 @@ async fn patch_person(
         write::patch_person(c, person, b.updated_at, &patch, now)
             .await
             .map_err(patch_fail)?;
-        person_detail(c, &p, person).await?.ok_or_else(not_found)
+        person_detail(c, &p, person, now)
+            .await?
+            .ok_or_else(not_found)
     })
     .await?;
     Ok(Json(detail))
@@ -915,7 +1009,7 @@ async fn delete_phone(
     params(("id" = Uuid, Path)),
     request_body = SetStatus,
     responses((status = 200, body = PersonDetail), (status = 404),
-              (status = 422, description = "follow_up_date_required, meeting_time_required, unknown_status, reason_required or onboard_instead (CO is set by onboarding)"))
+              (status = 422, description = "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required or onboard_instead (CO is set by onboarding)"))
 )]
 async fn set_status(
     State(state): State<AppState>,
@@ -931,7 +1025,9 @@ async fn set_status(
         change_status(c, p.user_id, person, &req, now)
             .await
             .map_err(status_fail)?;
-        person_detail(c, &p, person).await?.ok_or_else(not_found)
+        person_detail(c, &p, person, now)
+            .await?
+            .ok_or_else(not_found)
     })
     .await?;
     Ok(Json(detail))
@@ -946,9 +1042,16 @@ pub struct TimelineItem {
     pub actor_name: Option<String>,
     /// `note`, `status`, `owner`, `import`, `meeting`, `whatsapp`, `email`, `call` or `onboarded`.
     pub kind: String,
+    /// In words: a status change or a wrap-up names the statuses (never their keys).
     pub summary: String,
+    /// The keys stay in `data` (`from`, `to`).
     pub data: serde_json::Value,
     pub ref_id: Option<Uuid>,
+    /// A status change or wrap-up: the name of the status before ("a removed status" for one
+    /// that no longer exists). The names the entry was written with, when it stored them.
+    pub from_label: Option<String>,
+    /// A status change or wrap-up: the name of the status after.
+    pub to_label: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -980,16 +1083,51 @@ async fn actor_names(
     Ok(rows.into_iter().collect())
 }
 
-fn item_of(e: timeline::EntryRow, names: &HashMap<Uuid, String>) -> TimelineItem {
+fn item_of(
+    e: timeline::EntryRow,
+    names: &HashMap<Uuid, String>,
+    statuses: &domain::sales::status::StatusNames,
+) -> TimelineItem {
+    let kind = EntryKind::parse(&e.kind);
+    let keys = match (kind, e.data["from"].as_str(), e.data["to"].as_str()) {
+        (Some(k @ (EntryKind::Status | EntryKind::Call)), Some(from), Some(to)) => {
+            Some((k, from.to_string(), to.to_string()))
+        }
+        _ => None,
+    };
+    let (summary, from_label, to_label) = match keys {
+        Some((k, from, to)) => {
+            let stored = |field: &str, key: &str| {
+                e.data[field]
+                    .as_str()
+                    .map_or_else(|| statuses.label(key), str::to_string)
+            };
+            let from_label = stored("from_label", &from);
+            let to_label = stored("to_label", &to);
+            let summary = named_summary(
+                k,
+                &e.summary,
+                &from,
+                &to,
+                &from_label,
+                &to_label,
+                e.data["to_label"].is_string(),
+            );
+            (summary, Some(from_label), Some(to_label))
+        }
+        None => (e.summary, None, None),
+    };
     TimelineItem {
         id: e.id,
         at: e.at,
         actor_name: e.actor_id.and_then(|a| names.get(&a).cloned()),
         actor_id: e.actor_id,
         kind: e.kind,
-        summary: e.summary,
+        summary,
         data: e.data,
         ref_id: e.ref_id,
+        from_label,
+        to_label,
     }
 }
 
@@ -1020,8 +1158,12 @@ async fn timeline_page(
             .flatten();
         let actors: Vec<Uuid> = rows.iter().filter_map(|r| r.actor_id).collect();
         let names = actor_names(c, &actors).await?;
+        let statuses = people::status_names(c).await?;
         Ok::<_, Fail>(TimelinePage {
-            items: rows.into_iter().map(|r| item_of(r, &names)).collect(),
+            items: rows
+                .into_iter()
+                .map(|r| item_of(r, &names, &statuses))
+                .collect(),
             next_before,
         })
     })
@@ -1069,6 +1211,8 @@ async fn add_note(
             summary: text,
             data: json!({}),
             ref_id: None,
+            from_label: None,
+            to_label: None,
         })
     })
     .await?;
@@ -1105,7 +1249,7 @@ pub struct WrapUpResponse {
         (status = 200, body = WrapUpResponse),
         (status = 404, description = "not_found"),
         (status = 409, description = "already_wrapped_up"),
-        (status = 422, description = "invalid, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back")
+        (status = 422, description = "invalid, status_gone (the status was removed; with `message`), follow_up_date_required, meeting_time_required, reason_required, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back")
     )
 )]
 async fn wrap_up(
@@ -1292,6 +1436,7 @@ async fn company_detail(
     row: CompanyRow,
 ) -> Result<CompanyDetail, sqlx::Error> {
     let people = list::company_people(c, SalesCompanyId(row.id), None).await?;
+    let statuses = people::status_names(c).await?;
     let names = owner_names(c, p).await?;
     let see_all = can(p, Cap::SalesSeeAll, None);
     Ok(CompanyDetail {
@@ -1307,7 +1452,10 @@ async fn company_detail(
         owner_id: see_all.then_some(row.owner_id).flatten(),
         owner_name: row.owner_id.and_then(|o| names.get(&o).cloned()),
         updated_at: row.updated_at,
-        people: people.into_iter().map(Into::into).collect(),
+        people: people
+            .into_iter()
+            .map(|x| colleague_of(x, &statuses))
+            .collect(),
     })
 }
 
@@ -1485,10 +1633,61 @@ async fn assign(
 // Statuses
 // ---------------------------------------------------------------------------------------------
 
+/// One status of the studio's list.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StatusView {
+    /// The key: never changes; what people, the timeline and every write name.
+    pub code: String,
+    /// The shown code (1 to 12 of A-Z, 0-9 and _; unique in the studio; editable).
+    pub short_code: String,
+    /// The name, shown wherever the status is.
+    pub label: String,
+    pub lane: Lane,
+    pub colour: String,
+    pub needs_follow_up: bool,
+    pub quick_button: bool,
+    pub hidden: bool,
+    pub position: i32,
+    /// One of the nine the tool relies on (UNKNOWN, NR, RE, NNF, MS, CO, DC, FU, CB): renamed,
+    /// re-coded and hidden, never removed; their lane stays.
+    pub system: bool,
+    /// May be removed (every status but the nine).
+    pub deletable: bool,
+    /// People on it: everyone's for holders of `sales.settings`, else those the caller sees.
+    pub people: i64,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct StatusesResponse {
-    pub statuses: Vec<StatusDef>,
+    pub statuses: Vec<StatusView>,
     pub lost_reasons: Vec<String>,
+}
+
+/// The studio's statuses as views, by position.
+pub(super) async fn status_views(
+    c: &mut sqlx::PgConnection,
+) -> Result<Vec<StatusView>, sqlx::Error> {
+    Ok(db::sales::crm::status::status_rows(c)
+        .await?
+        .into_iter()
+        .filter_map(|r| {
+            let system = r.system();
+            Some(StatusView {
+                lane: Lane::parse(&r.lane)?,
+                code: r.code,
+                short_code: r.short_code,
+                label: r.label,
+                colour: r.colour,
+                needs_follow_up: r.needs_follow_up,
+                quick_button: r.quick_button,
+                hidden: r.hidden,
+                position: r.position,
+                system,
+                deletable: !system,
+                people: r.people,
+            })
+        })
+        .collect())
 }
 
 /// The studio's statuses (hidden ones included, flagged) and the reasons for "not going ahead".
@@ -1496,7 +1695,7 @@ pub(super) async fn statuses_of(
     c: &mut sqlx::PgConnection,
     studio: domain::ids::StudioId,
 ) -> Result<StatusesResponse, sqlx::Error> {
-    let statuses = people::statuses(c).await?;
+    let statuses = status_views(c).await?;
     let reasons = db::sales::settings::get::<LostReasonsKey>(c, studio).await?;
     Ok(StatusesResponse {
         statuses,
@@ -1525,6 +1724,7 @@ async fn statuses(
 #[openapi(
     paths(
         list_people,
+        countries,
         create_person,
         get_person,
         patch_person,
@@ -1550,6 +1750,8 @@ async fn statuses(
         ColleagueView,
         PersonCounts,
         PersonDetail,
+        LastNoteView,
+        CountriesInUse,
         IdResponse,
         CreatePerson,
         PatchPerson,
@@ -1568,7 +1770,7 @@ async fn statuses(
         AssignBody,
         AssignResult,
         StatusesResponse,
-        StatusDef
+        StatusView
     ))
 )]
 pub struct Doc;

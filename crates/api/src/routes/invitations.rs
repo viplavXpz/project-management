@@ -5,6 +5,10 @@
 //!   role, `app.sales_may_grant`): a person who will only use sales gets a sales grant and no
 //!   studio membership; `GET /api/admin/invitations/sales-roles` lists the roles the caller may
 //!   give. A sales-area role is never put on a studio invitation (`422 role_area_mismatch`).
+//!   One role per person (migration 0089): the invite dialog offers one list, the studio roles
+//!   (`GET /api/admin/roles`, `area` = `studio`) then these sales roles, and sends a sales role
+//!   to the sales route; accepting it writes nothing more (the grant is written with the
+//!   invitation, and no studio membership ever is).
 //! - `POST /api/projects/{id}/invitations` (needs `client.invite` on that project)
 //! - `DELETE /api/admin/invitations/{id}` (revoke) and `POST .../{id}/resend`
 //!
@@ -592,7 +596,7 @@ enum SalesResult {
     responses(
         (status = 201, body = InvitationResponse),
         (status = 404),
-        (status = 409, description = "already_exists (an account: give a sales role on the Sales team screen), already_invited"),
+        (status = 409, description = "already_exists (an account: change their role in Admin > People), already_invited"),
         (status = 422, description = "invalid_display_name, invalid_identifier, workspace_email_required, unknown_role, role_area_mismatch, role_exceeds_actor"),
         (status = 429)
     )
@@ -902,14 +906,11 @@ async fn within_actor(
         return Ok(());
     }
     let within = match db::roles::get_role(conn, inv.role_id).await? {
-        Some(role) => crate::scope::role_within_actor(principal, &role),
-        // Not a studio-area role: a sales role.
-        None => {
-            !invitations::role_info(conn, inv.role_id)
-                .await?
-                .is_some_and(|r| r.sales)
-                || invitations::may_give_sales_role(conn, inv.role_id).await?
+        Some(role) if role.area == db::roles::RoleArea::Sales => {
+            invitations::may_give_sales_role(conn, inv.role_id).await?
         }
+        Some(role) => crate::scope::role_within_actor(principal, &role),
+        None => true,
     };
     if !within {
         return Err(unprocessable("role_exceeds_actor"));

@@ -15,10 +15,17 @@ pub async fn run(ctx: &mut Ctx) -> Result<()> {
     let (reps, users, statuses) = ctx
         .sink
         .run(async |c| {
+            // One role per person (migration 0089): who can own people is whoever holds a
+            // sales role, or an Admin who takes leads. A studio role and a sales grant are never
+            // held together, so nobody is both.
             let reps: Vec<(String, Uuid)> = sqlx::query_as(
                 "select lower(u.email::text), u.id from app.users u \
-                 join app.sales_grants g on g.user_id = u.id \
-                 where u.studio_id = $1 and u.email is not null and u.status <> 'deactivated'",
+                 where u.studio_id = $1 and u.email is not null and u.status <> 'deactivated' \
+                   and (exists (select 1 from app.sales_grants g where g.user_id = u.id) \
+                        or exists (select 1 from app.sales_takes_leads t \
+                                   join app.studio_memberships m on m.user_id = t.user_id \
+                                   join app.roles r on r.id = m.role_id \
+                                   where t.user_id = u.id and r.builtin_key = 'admin'))",
             )
             .bind(studio)
             .fetch_all(&mut *c)

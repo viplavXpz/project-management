@@ -13,6 +13,7 @@
 	import type { Person, StudioMilestone } from '$lib/project/types';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { moveEntries } from '$lib/ui/menu-order';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
@@ -207,8 +208,7 @@
 				<OverflowMenu
 					label="More for {name}"
 					items={[
-						{ label: 'Move up', disabled: i === 0, onselect: () => move(i, -1) },
-						{ label: 'Move down', disabled: i === rows.length - 1, onselect: () => move(i, 1) },
+						...moveEntries(i, rows.length, (by) => move(i, by)),
 						...(r.kind === 'delivery' && r.id
 							? []
 							: [{ label: day ? 'Agreed: ask the client to remove it' : 'Remove', danger: true, disabled: !!day, onselect: () => drop(i) }])

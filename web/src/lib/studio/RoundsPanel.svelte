@@ -1,6 +1,6 @@
 <!--
 	How the reviews went: one line per reviewed milestone (with who approved, how and the note for the
-	record) and every feedback round, with "not counted" for a Lead.
+	record) and every feedback round, with "not counted" for a Lead Artist.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';

@@ -28,7 +28,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::SalesUser;
-use crate::{AppState, error::ApiError, extract::Authed};
+use crate::{AppState, error::ApiError};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -47,7 +47,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/sales/cover/{id}", axum::routing::delete(end_cover))
         .route("/api/sales/reps/{id}/hand-over", post(hand_over))
         .route("/api/sales/reps/team", get(team))
-        .route("/api/sales/reps/{id}/role", put(set_role))
+        .route(
+            "/api/sales/team/{user_id}/takes-leads",
+            put(put_takes_leads),
+        )
 }
 
 fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
@@ -242,7 +245,12 @@ pub struct ParkedItem {
     pub person_id: Uuid,
     pub name: String,
     pub company_name: Option<String>,
+    /// The status's key.
     pub status: String,
+    /// The status's shown code.
+    pub status_code: String,
+    /// The status's name.
+    pub status_label: String,
     pub owner_id: Option<Uuid>,
     pub owner_name: Option<String>,
     pub tries: i32,
@@ -290,8 +298,11 @@ async fn list_parked(
         None | Some("") => None,
         Some(raw) => Some(parse_cursor(raw).ok_or(ApiError::InvalidRequest)?),
     };
-    let mut rows = with_user_read_only(&state.db, p.user_id, async |c| {
-        dbretry::parked(c, after, limit + 1).await
+    let (mut rows, names) = with_user_read_only(&state.db, p.user_id, async |c| {
+        Ok::<_, sqlx::Error>((
+            dbretry::parked(c, after, limit + 1).await?,
+            people::status_names(c).await?,
+        ))
     })
     .await?;
     let keep = usize::try_from(limit).unwrap_or(0);
@@ -309,6 +320,8 @@ async fn list_parked(
                 person_id: r.person_id,
                 name: r.name,
                 company_name: r.company_name,
+                status_code: names.code(&r.status),
+                status_label: names.label(&r.status),
                 status: r.status,
                 owner_id: r.owner_id,
                 owner_name: r.owner_name,
@@ -386,25 +399,27 @@ async fn bring_back(
     responses(
         (status = 200, body = ParkedCount),
         (status = 404, description = "not_found"),
-        (status = 422, description = "not_a_closed_status | onboard_instead | too_many")
+        (status = 422, description = "status_gone (with `message`: the status was removed) | not_a_closed_status | onboard_instead | too_many")
     )
 )]
 async fn close_parked(
     State(state): State<AppState>,
     user: SalesUser,
     body: Result<Json<ParkedCloseBody>, JsonRejection>,
-) -> Result<Json<ParkedCount>, ApiError> {
+) -> Result<Json<ParkedCount>, super::people::Fail> {
     user.require(Cap::SalesAssign)?;
     let p = user.0;
     let body = json_body(body)?;
     if body.person_ids.len() > MAX_BULK {
-        return Err(ApiError::Unprocessable("too_many"));
+        return Err(ApiError::Unprocessable("too_many").into());
     }
     let now = state.clock.now();
     let count = with_user(&state.db, p.user_id, async |c| {
-        let def = people::status_def(c, &body.status).await?;
-        if def.is_none_or(|d| d.lane != Lane::Closed) {
-            return Err(ApiError::Unprocessable("not_a_closed_status"));
+        let Some(def) = people::status_def(c, &body.status).await? else {
+            return Err(super::people::status_gone());
+        };
+        if def.lane != Lane::Closed {
+            return Err(ApiError::Unprocessable("not_a_closed_status").into());
         }
         let ids = dbretry::parked_ids(c, &body.person_ids).await?;
         let req = SetStatus {
@@ -421,14 +436,17 @@ async fn close_parked(
             people::set_status(c, p.user_id, SalesPersonId(*id), &req, now)
                 .await
                 .map_err(|e| match e {
-                    people::SetStatusError::NotFound => ApiError::NotFound,
+                    people::SetStatusError::NotFound => ApiError::NotFound.into(),
+                    people::SetStatusError::Status(
+                        domain::sales::status::StatusError::UnknownStatus,
+                    ) => super::people::status_gone(),
                     people::SetStatusError::Status(_) => {
-                        ApiError::Unprocessable("not_a_closed_status")
+                        ApiError::Unprocessable("not_a_closed_status").into()
                     }
-                    people::SetStatusError::Db(e) => ApiError::from(e),
+                    people::SetStatusError::Db(e) => ApiError::from(e).into(),
                 })?;
         }
-        Ok::<_, ApiError>(ids.len())
+        Ok::<_, super::people::Fail>(ids.len())
     })
     .await?;
     Ok(Json(ParkedCount { count }))
@@ -450,7 +468,14 @@ pub struct TodayItem {
     pub person_id: Uuid,
     pub name: String,
     pub company_name: Option<String>,
+    /// The status's key.
     pub status: String,
+    /// The status's shown code.
+    pub status_code: String,
+    /// The status's name.
+    pub status_label: String,
+    /// The first line of the newest note or wrap-up remark.
+    pub last_note: Option<String>,
     /// "2 days late", "today", "3:30 pm", "attempt 3 of 4", "new"; " · covering for <name>"
     /// when the person belongs to a colleague the rep covers for.
     pub reason: String,
@@ -477,17 +502,59 @@ pub struct TodaySection {
 pub struct TodayResponse {
     pub rep_id: Uuid,
     pub rep_name: String,
-    /// Different people called today (the rep's day).
+    /// Different people the rep had a call with today (the rep's day; outgoing or incoming,
+    /// the same calls `done_today` lists), for the "18 of 50 called" header.
     pub called_today: i64,
     pub target: u32,
     /// The rep's own day zone (IANA; their `day.rep` setting, the studio's by default): the
     /// zone their day, follow-up dates and call-back times are read in.
     pub time_zone: String,
     pub sections: Vec<TodaySection>,
+    /// The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped
+    /// up or not: the calls `called_today` counts), newest first, at most 100, as they are now.
+    /// People moved to another rep since are left out, so the list can be shorter than the count.
+    pub done_today: Vec<DoneTodayItem>,
+}
+
+/// A person the rep called today, to go back to.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct DoneTodayItem {
+    pub person_id: Uuid,
+    pub name: String,
+    pub company_name: Option<String>,
+    /// The status's key.
+    pub status: String,
+    /// The status's shown code.
+    pub status_code: String,
+    /// The status's name.
+    pub status_label: String,
+    pub follow_up_on: Option<chrono::NaiveDate>,
+    pub follow_up_time: Option<chrono::NaiveTime>,
+    /// The last call (or its wrap-up).
+    pub at: DateTime<Utc>,
+}
+
+/// The first line of a note, for a one-line row.
+fn one_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect()
+}
+
+/// What the rows of Today show beside the day itself.
+struct TodayExtras {
+    names: domain::sales::status::StatusNames,
+    notes: std::collections::HashMap<Uuid, db::sales::crm::list::LastNote>,
+    done: Vec<db::sales::day::today::DoneRow>,
 }
 
 fn shape_today(
     data: &db::sales::day::today::TodayData,
+    extras: &TodayExtras,
     rep_name: String,
     now: DateTime<Utc>,
 ) -> TodayResponse {
@@ -525,6 +592,13 @@ fn shape_today(
                         name: r.name.clone(),
                         company_name: r.company_name.clone(),
                         status: r.status.clone(),
+                        status_code: extras.names.code(&r.status),
+                        status_label: extras.names.label(&r.status),
+                        last_note: extras
+                            .notes
+                            .get(&r.person_id)
+                            .map(|n| one_line(&n.text))
+                            .filter(|t| !t.is_empty()),
                         reason,
                         local_time: time_text(now.with_timezone(&zone).time()),
                         inside_hours: db::sales::day::today::row_inside_hours(r, now, &data.hours),
@@ -547,6 +621,21 @@ fn shape_today(
         target: data.rep_day.target,
         time_zone: rep_zone.name().to_string(),
         sections,
+        done_today: extras
+            .done
+            .iter()
+            .map(|d| DoneTodayItem {
+                person_id: d.person_id,
+                name: d.name.clone(),
+                company_name: d.company_name.clone(),
+                status: d.status.clone(),
+                status_code: extras.names.code(&d.status),
+                status_label: extras.names.label(&d.status),
+                follow_up_on: d.follow_up_on,
+                follow_up_time: d.follow_up_time,
+                at: d.at,
+            })
+            .collect(),
     }
 }
 
@@ -592,7 +681,27 @@ async fn today(
             db::sales::day::today::SECTION_CAP,
         )
         .await?;
-        Ok::<_, ApiError>(shape_today(&data, name, now))
+        let zone = domain::sales::day::zone_or_default(Some(&data.rep_day.time_zone), None);
+        let (_, day_end) = domain::sales::day::day_bounds(data.today, zone);
+        let listed: Vec<Uuid> = data
+            .sections
+            .iter()
+            .flat_map(|s| s.rows.iter().map(|r| r.person_id))
+            .collect();
+        let extras = TodayExtras {
+            names: people::status_names(c).await?,
+            notes: db::sales::crm::list::last_notes(c, &listed).await?,
+            done: db::sales::day::today::done_today(
+                c,
+                p.studio_id,
+                rep,
+                data.day_start,
+                day_end,
+                db::sales::day::today::DONE_CAP,
+            )
+            .await?,
+        };
+        Ok::<_, ApiError>(shape_today(&data, &extras, name, now))
     })
     .await?;
     Ok(Json(body))
@@ -871,26 +980,27 @@ async fn hand_over(
 }
 
 // ---------------------------------------------------------------------------------------
-// Sales team: who holds a sales role (users.manage, so Admin in practice)
+// Sales team (Sales settings > Team): everyone's one role, and "Takes leads" for Admins
+// (migration 0089). Roles are changed in Admin > People.
 // ---------------------------------------------------------------------------------------
 
-/// `404` unless the caller manages users (checked on the studio role).
-fn require_users_manage(p: &domain::principal::Principal) -> Result<(), ApiError> {
-    if domain::can::can(p, Cap::UsersManage, None) {
-        Ok(())
-    } else {
-        Err(ApiError::NotFound)
-    }
-}
-
-/// An active studio-side person and their sales role.
+/// An active studio-side person (not a freelancer) and their one role.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct SalesTeamMember {
     pub user_id: Uuid,
     pub name: String,
     pub email: Option<String>,
-    /// `sales_rep`, `sales_lead`, or null for none.
-    pub role: Option<String>,
+    pub role_id: Option<Uuid>,
+    pub role_name: Option<String>,
+    /// The built-in key (`admin`, `lead`, `artist`, `sales_rep`, `sales_lead`, ...); null for a
+    /// custom role.
+    pub role_key: Option<String>,
+    /// `studio` or `sales`.
+    pub role_area: Option<String>,
+    /// Admins only (absent for anyone else): whether they take leads, that is appear among the
+    /// reps, get a Today list and can be given leads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub takes_leads: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -898,10 +1008,11 @@ pub struct SalesTeamResponse {
     pub people: Vec<SalesTeamMember>,
 }
 
-/// The sales role to give (`sales_rep` or `sales_lead`), or null to take it away.
+/// "Takes leads", on or off.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct SalesRoleBody {
-    pub role: Option<String>,
+#[serde(deny_unknown_fields)]
+pub struct TakesLeadsBody {
+    pub on: bool,
 }
 
 #[utoipa::path(
@@ -911,9 +1022,10 @@ pub struct SalesRoleBody {
 )]
 async fn team(
     State(state): State<AppState>,
-    Authed(p): Authed,
+    user: SalesUser,
 ) -> Result<Json<SalesTeamResponse>, ApiError> {
-    require_users_manage(&p)?;
+    user.require(Cap::SalesSettings)?;
+    let p = user.0;
     let rows = with_user_read_only(&state.db, p.user_id, async |c| {
         db::sales::day::team::team(c).await
     })
@@ -925,47 +1037,51 @@ async fn team(
                 user_id: r.user_id,
                 name: r.name,
                 email: r.email,
-                role: r.role,
+                role_id: r.role_id,
+                role_name: r.role_name,
+                role_key: r.role_key,
+                role_area: r.role_area,
+                takes_leads: r.takes_leads,
             })
             .collect(),
     }))
 }
 
 #[utoipa::path(
-    put, path = "/api/sales/reps/{id}/role", tag = "sales",
+    put, path = "/api/sales/team/{user_id}/takes-leads", tag = "sales",
     security(("session" = [])),
-    params(("id" = Uuid, Path)),
-    request_body = SalesRoleBody,
+    params(("user_id" = Uuid, Path)),
+    request_body = TakesLeadsBody,
     responses(
-        (status = 200, body = SalesRoleBody),
-        (status = 404, description = "not_found"),
-        (status = 422, description = "unknown_role")
+        (status = 200, body = TakesLeadsBody),
+        (status = 404, description = "not_found: no sales.settings, or not an active Admin"),
+        (status = 422, description = "move_leads_first: turning it off would leave them owning open leads")
     )
 )]
-async fn set_role(
+async fn put_takes_leads(
     State(state): State<AppState>,
-    Authed(p): Authed,
+    user: SalesUser,
     Path(id): Path<Uuid>,
-    body: Result<Json<SalesRoleBody>, JsonRejection>,
-) -> Result<Json<SalesRoleBody>, ApiError> {
-    require_users_manage(&p)?;
+    body: Result<Json<TakesLeadsBody>, JsonRejection>,
+) -> Result<Json<TakesLeadsBody>, ApiError> {
+    user.require(Cap::SalesSettings)?;
+    let p = user.0;
     let body = json_body(body)?;
-    if let Some(r) = body.role.as_deref()
-        && !db::sales::day::team::ROLES.contains(&r)
-    {
-        return Err(ApiError::Unprocessable("unknown_role"));
-    }
     let now = state.clock.now();
-    let change = with_user(&state.db, p.user_id, async |c| {
-        db::sales::day::team::set_role(c, p.user_id, id, body.role.as_deref(), now).await
-    })
-    .await?;
-    match change {
-        db::sales::day::team::RoleChange::NotFound => Err(ApiError::NotFound),
-        db::sales::day::team::RoleChange::Changed { to, .. } => {
-            Ok(Json(SalesRoleBody { role: to }))
-        }
-    }
+    with_user(
+        &state.db,
+        p.user_id,
+        async |c| match db::sales::day::team::set_takes_leads(c, p.user_id, id, body.on, now)
+            .await?
+        {
+            db::sales::day::team::TakesLeads::NotFound => Err(ApiError::NotFound),
+            db::sales::day::team::TakesLeads::MoveLeadsFirst => {
+                Err(ApiError::Unprocessable("move_leads_first"))
+            }
+            db::sales::day::team::TakesLeads::Set { on } => Ok(Json(TakesLeadsBody { on })),
+        },
+    )
+    .await
 }
 
 /// This module's slice of the OpenAPI contract.
@@ -986,7 +1102,7 @@ async fn set_role(
         end_cover,
         hand_over,
         team,
-        set_role
+        put_takes_leads
     ),
     components(schemas(
         DaySettingsBody,
@@ -1006,6 +1122,7 @@ async fn set_role(
         TodayItem,
         TodaySection,
         TodayResponse,
+        DoneTodayItem,
         TopUpQueued,
         SalesCoverView,
         SalesCoversResponse,
@@ -1015,7 +1132,7 @@ async fn set_role(
         BookHandOverResponse,
         SalesTeamMember,
         SalesTeamResponse,
-        SalesRoleBody
+        TakesLeadsBody
     ))
 )]
 pub struct Doc;

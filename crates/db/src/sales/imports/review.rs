@@ -69,10 +69,11 @@ pub async fn page(
     .fetch_all(&mut *conn)
     .await?;
     let mapping = job.mapping();
+    let names = people::status_names(conn).await?;
     let mut out = Vec::with_capacity(rows.len());
     for (n, data, reason, matches) in rows {
         let incoming = Staged::from_json(&data)
-            .map(|s| map_staged(&s, &mapping))
+            .map(|s| map_staged(&s, &mapping, &names))
             .unwrap_or_default();
         let matches = briefs(conn, &matches).await?;
         out.push(ReviewItem {
@@ -154,8 +155,8 @@ pub async fn decide(
         return Err(ReviewError::NotAllowed);
     }
     let staged = Staged::from_json(&data).ok_or(ReviewError::NotFound)?;
-    let row = map_staged(&staged, &job.mapping());
     let mut ctx = Ctx::load(conn, job, now).await?;
+    let row = map_staged(&staged, &job.mapping(), &ctx.names);
     ctx.actor = Some(actor);
     let mut index = LookupIndex::new();
     let mut companies = CompanyCache::new();

@@ -25,7 +25,8 @@
 		count?: number;
 		/** A few words at the right of the heading ("oldest first"). */
 		note?: string;
-		/** Keep the heading for screen readers only (the page's title already says it). */
+		/** Keep the heading for screen readers only (the page's title already says it). A `side`
+		 *  button stays in sight: the row then holds only that button. */
 		hideLabel?: boolean;
 		level?: 2 | 3;
 		foldable?: boolean;
@@ -42,8 +43,8 @@
 </script>
 
 <div class="group" data-testid={testid}>
-	<div class="head" class:sr-only={hideLabel}>
-		<svelte:element this={`h${level}`} id="{id}-h" class="label">
+	<div class="head" class:sr-only={hideLabel && !side}>
+		<svelte:element this={`h${level}`} id="{id}-h" class="label" class:sr-only={hideLabel && !!side}>
 			{#if foldable}
 				<button type="button" aria-expanded={!folded} onclick={() => (folded = !folded)}>
 					<Icon path={folded ? CHEVRON_RIGHT : CHEVRON_DOWN} size={16} />{label}{#if count !== undefined}{' '}<span class="num">{count}</span>{/if}
@@ -52,7 +53,7 @@
 				{label}{#if count !== undefined}{' '}<span class="num">{count}</span>{/if}
 			{/if}
 		</svelte:element>
-		{#if note}<span class="note">{note}</span>{/if}
+		{#if note}<span class="note" class:sr-only={hideLabel && !!side}>{note}</span>{/if}
 		<span class="gap"></span>
 		{@render side?.()}
 	</div>

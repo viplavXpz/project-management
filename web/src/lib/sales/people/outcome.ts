@@ -1,0 +1,124 @@
+/** The outcome form on the lead page (sales redesign, Part 3): its keys, its follow-up chips,
+ *  what Save and next sends, and the sentence when a save is refused. Pure, so it runs in the unit
+ *  tests; `OutcomeForm.svelte` draws it. */
+import { laterTodayBody } from '../followups';
+import type { PendingWrapUp } from '../wrapup.svelte';
+import { addDays } from './status-picker';
+import type { SetStatusBody } from './types';
+import { bodyFor } from './wrapup-form';
+
+export type OutcomeAction =
+	| { type: 'status'; index: number }
+	| { type: 'tomorrow' }
+	| { type: 'later' }
+	| { type: 'save' };
+
+interface KeyLike {
+	key: string;
+	ctrlKey: boolean;
+	metaKey: boolean;
+	altKey: boolean;
+	shiftKey: boolean;
+}
+
+/** How many quick statuses have a number key. */
+export const NUMBERED = 6;
+
+/** The keys of the form: 1 to 6 pick a quick status, T is tomorrow, L is later today, Ctrl+Enter
+ *  saves. In a text field only Ctrl+Enter counts, so typing a remark is never read as a command. */
+export function outcomeKey(e: KeyLike, inText: boolean): OutcomeAction | null {
+	if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.altKey) return { type: 'save' };
+	if (inText || e.ctrlKey || e.metaKey || e.altKey) return null;
+	if (/^[1-6]$/.test(e.key)) return { type: 'status', index: Number(e.key) - 1 };
+	const k = e.key.toLowerCase();
+	if (k === 't') return { type: 'tomorrow' };
+	if (k === 'l') return { type: 'later' };
+	return null;
+}
+
+/** Escape never throws away an outcome: it is ignored while one waits or has been typed, and
+ *  closes a form opened by hand that is still empty. */
+export function escapeAction(s: { pending: boolean; dirty: boolean }): 'ignore' | 'close' {
+	return s.pending || s.dirty ? 'ignore' : 'close';
+}
+
+/** The key shown as a small hint beside each of `count` quick statuses. */
+export function statusKeys(count: number): string[] {
+	return Array.from({ length: Math.min(count, NUMBERED) }, (_, i) => String(i + 1));
+}
+
+export interface FollowChip {
+	id: 'later' | 'tomorrow' | 'three' | 'week';
+	label: string;
+	date: string;
+	/** Later today: the server picks the time (the sales lead's setting). */
+	later: boolean;
+}
+
+/** Later today, Tomorrow, 3 days, Next week. ("Pick" is the date picker beside them.) */
+export function followChips(today: string): FollowChip[] {
+	return [
+		{ id: 'later', label: 'Later today', date: today, later: true },
+		{ id: 'tomorrow', label: 'Tomorrow', date: addDays(today, 1), later: false },
+		{ id: 'three', label: '3 days', date: addDays(today, 3), later: false },
+		{ id: 'week', label: 'Next week', date: addDays(today, 7), later: false }
+	];
+}
+
+export type SavePlan =
+	| { kind: 'wrapup'; body: Record<string, unknown> }
+	| { kind: 'manual'; status: SetStatusBody | null; note: string };
+
+/** What Save and next sends. After a call it is the wrap-up of that call. Logged by hand (no call)
+ *  it sets the status and adds the remark as a note; "Later today" is then a call-back today. */
+export function savePlan(i: {
+	pending: Pick<PendingWrapUp, 'callId' | 'source'> | null;
+	form: 'no_answer' | 'connected';
+	status: SetStatusBody | null;
+	later: boolean;
+	remark: string;
+	today: string;
+}): SavePlan {
+	if (i.pending) {
+		if (i.later) return { kind: 'wrapup', body: laterTodayBody(i.pending, i.remark) };
+		return { kind: 'wrapup', body: bodyFor(i.pending, i.form, { status: i.status, remark: i.remark }, null) };
+	}
+	const status = i.later ? { code: 'CB', follow_up_on: i.today } : i.status;
+	return { kind: 'manual', status, note: i.remark.trim() };
+}
+
+/** Save and next is off while a save runs, and until something is chosen (except for an
+ *  unanswered call, which is one press). */
+export function saveReady(i: { form: 'no_answer' | 'connected'; hasStatus: boolean; later: boolean; saving: boolean }): boolean {
+	if (i.saving) return false;
+	return i.form === 'no_answer' || i.hasStatus || i.later;
+}
+
+/** The plain sentence for a save the server refused because of the status. */
+export function refusalText(code: string): string | null {
+	if (code === 'status_gone') return 'That status was removed. Pick another.';
+	return null;
+}
+
+export interface Draft {
+	code: string | null;
+	remark: string;
+	followOn: string;
+	followTime: string;
+	later: boolean;
+}
+
+/** After a refusal for a removed status only the status is dropped: the remark, the day and the
+ *  time the rep typed stay. */
+export function afterRefusal(draft: Draft, code: string): Draft {
+	return code === 'status_gone' ? { ...draft, code: null } : draft;
+}
+
+/** Where an outcome left unsaved is asked for again (a reload, signing in on another device): the
+ *  lead it belongs to, from anywhere except that lead, sign-in and the settings pages. */
+export function restoreTarget(pending: { personId: string } | null, path: string): string | null {
+	if (!pending) return null;
+	const to = `/sales/people/${pending.personId}`;
+	if (path === to || path.startsWith('/sign-in') || path.startsWith('/sales/settings')) return null;
+	return to;
+}

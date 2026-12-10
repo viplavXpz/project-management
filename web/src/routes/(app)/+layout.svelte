@@ -22,6 +22,7 @@
 	// Sales CRM: the phone, the call card, call-back reminders and the wrap-up stay on every page
 	// for people in sales (design §8.1, §7.3); they render nothing for anyone else.
 	import PhoneDock from '$lib/sales/calls/PhoneDock.svelte';
+	import PhonePill from '$lib/sales/calls/PhonePill.svelte';
 	import Reminders from '$lib/sales/day/Reminders.svelte';
 	import WrapUpHost from '$lib/sales/people/WrapUpHost.svelte';
 	import type { WorkView } from '$lib/work/types';
@@ -31,6 +32,7 @@
 	import { page } from '$app/state';
 	import Loading from '$lib/client/Loading.svelte';
 	import NavProgress from '$lib/ui/NavProgress.svelte';
+	import { trackBack } from '$lib/ui/back-history.svelte';
 	// AI helper: the Ask button (lane 2) and the walk-through overlay (lane 1).
 	import AskButton from '$lib/assistant/AskButton.svelte';
 	import AskPanel from '$lib/assistant/Panel.svelte';
@@ -38,6 +40,9 @@
 	import GuideOverlay from '$lib/guides/Overlay.svelte';
 
 	let { data, children } = $props();
+
+	// The page before this one, for the "← Back" link of detail pages.
+	trackBack();
 
 	const access = $derived(adminAccess(data.me.studio_caps));
 	const adminHref = $derived(firstAdminPage(access));
@@ -58,7 +63,7 @@
 		return () => assistant.clear();
 	});
 
-	// A Lead sees My work in the menu only with work of their own: asked once, and again on a hint.
+	// A Lead Artist sees My work in the menu only with work of their own: asked once, and again on a hint.
 	let hasWork = $state(false);
 	async function askForWork() {
 		if (landing(data.me) !== 'home') return;
@@ -142,6 +147,7 @@
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="app" class:previewing={!!data.me.preview_of}>
 	<TopBar {links} person={data.me.display_name} {account} focused={page.data.topBar} mark={problems > 0 ? adminMenuLabel(problems) : ''}>
+		{#snippet phone()}<PhonePill />{/snippet}
 		{#snippet ask()}<AskButton />{/snippet}
 		{#snippet bell()}<NoticeBell readOnly={!!data.me.preview_of} />{/snippet}
 	</TopBar>

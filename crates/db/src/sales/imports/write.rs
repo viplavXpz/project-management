@@ -15,7 +15,7 @@ use domain::sales::imports::{
 };
 use domain::sales::live::SalesTopic;
 use domain::sales::phone::zone_for_country;
-use domain::sales::status::{Lane, StatusDef};
+use domain::sales::status::{Lane, StatusDef, StatusNames};
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -79,6 +79,8 @@ pub struct Ctx<'a> {
     pub list_name: String,
     pub actor: Option<UserId>,
     pub statuses: Vec<StatusDef>,
+    /// The statuses by key, shown code and name (a status cell is read against them).
+    pub names: StatusNames,
 }
 
 impl<'a> Ctx<'a> {
@@ -97,6 +99,7 @@ impl<'a> Ctx<'a> {
             list_name: job.list_name.clone().unwrap_or_default(),
             actor: job.started_by_user(),
             statuses: people::statuses(conn).await?,
+            names: people::status_names(conn).await?,
         })
     }
 
@@ -108,12 +111,14 @@ impl<'a> Ctx<'a> {
 /// Companies found or made during a batch, by key.
 pub type CompanyCache = HashMap<String, Uuid>;
 
-/// Read a staged row through the job's mapping.
-pub fn map_staged(staged: &Staged, mapping: &Mapping) -> MappedRow {
-    match staged {
+/// Read a staged row through the job's mapping, its status against the studio's `names`.
+pub fn map_staged(staged: &Staged, mapping: &Mapping, names: &StatusNames) -> MappedRow {
+    let mut row = match staged {
         Staged::Cells(cells) => map_row(cells, mapping, DEFAULT_COUNTRY),
         Staged::Mapped(m) => (**m).clone(),
-    }
+    };
+    row.resolve_status(names);
+    row
 }
 
 #[derive(sqlx::FromRow)]
@@ -245,7 +250,7 @@ pub async fn run_batch(
         .iter()
         .map(|(n, v)| {
             let row = match Staged::from_json(v) {
-                Some(s) => map_staged(&s, &mapping),
+                Some(s) => map_staged(&s, &mapping, &ctx.names),
                 None => MappedRow::default(),
             };
             (*n, row)
@@ -895,7 +900,11 @@ pub async fn count_chunk(
     rows: &[(i32, Staged)],
     state: &mut PreviewState,
 ) -> Result<(), sqlx::Error> {
-    let mapped: Vec<MappedRow> = rows.iter().map(|(_, s)| map_staged(s, mapping)).collect();
+    let names = people::status_names(conn).await?;
+    let mapped: Vec<MappedRow> = rows
+        .iter()
+        .map(|(_, s)| map_staged(s, mapping, &names))
+        .collect();
     let index = load_index(conn, job.studio(), &mapped).await?;
     for row in &mapped {
         for i in &row.issues {

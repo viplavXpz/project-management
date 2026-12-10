@@ -24,7 +24,7 @@
 	import OverflowMenu from './OverflowMenu.svelte';
 	import type { Action, MenuEntry } from './types';
 
-	let { name, href, onopen, tone, detail, date, status, action, menu, lead, selected = false, dense = false, id, testid, guide }: {
+	let { name, href, onopen, tone, detail, date, status, action, menu, lead, statusWidth = '9rem', selected = false, dense = false, id, testid, guide }: {
 		name: string;
 		/** Where the name leads. */
 		href?: string;
@@ -36,6 +36,9 @@
 		detail?: string | Snippet;
 		date?: string | Snippet;
 		status?: Snippet;
+		/** The status column's width, the same on every row of a list: wider where a pill has more
+		 *  words ("Behind on follow-ups"); a pill is never cut. */
+		statusWidth?: string;
 		/** The row's own button. */
 		action?: Action | null;
 		/** The "..." items; the menu is named "More for {name}". */
@@ -59,7 +62,7 @@
 			'minmax(0, 1.3fr)',
 			detail !== undefined && 'minmax(0, 1.6fr)',
 			date !== undefined && 'minmax(0, 7.5rem)',
-			status && 'minmax(0, 9rem)',
+			status && `minmax(0, ${statusWidth})`,
 			action !== undefined && 'minmax(0, 11rem)',
 			menu && 'var(--hit)'
 		]

@@ -531,8 +531,12 @@ pub struct SalesContactView {
     pub name: String,
     pub email: Option<String>,
     pub phone: Option<String>,
-    /// Status code, for example `DC`.
+    /// The status's key, for example `DC`.
     pub status: String,
+    /// The status's shown code.
+    pub status_code: String,
+    /// The status's name.
+    pub status_label: String,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -557,11 +561,14 @@ async fn onboard_check(
     SalesUser(p): SalesUser,
     Path(company_id): Path<Uuid>,
 ) -> Result<Json<SalesOnboardCheck>, ApiError> {
-    let info = with_user(&state.db, p.user_id, async |c| {
-        db_onboard::check(c, company_id).await
+    let (info, names) = with_user(&state.db, p.user_id, async |c| {
+        Ok::<_, sqlx::Error>((
+            db_onboard::check(c, company_id).await?,
+            db::sales::people::status_names(c).await?,
+        ))
     })
-    .await?
-    .ok_or(ApiError::NotFound)?;
+    .await?;
+    let info = info.ok_or(ApiError::NotFound)?;
     Ok(Json(SalesOnboardCheck {
         company_name: info.company_name,
         already_onboarded: info.already_onboarded,
@@ -579,6 +586,8 @@ async fn onboard_check(
                 name: c.name,
                 email: c.email,
                 phone: c.phone,
+                status_code: names.code(&c.status),
+                status_label: names.label(&c.status),
                 status: c.status,
             })
             .collect(),

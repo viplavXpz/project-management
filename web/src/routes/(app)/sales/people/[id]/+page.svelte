@@ -1,41 +1,61 @@
 <script lang="ts">
-	// Owner: lane A. The person page (design §7.2): header, status, tabs that load when opened.
-	import { onMount } from 'svelte';
-	import { invalidate } from '$app/navigation';
+	// Owner: sales redesign, Part 3. The lead page: who and what is next at the top, the history on
+	// the left, the outcome form on the right (a sheet on a phone), the details, company, calls,
+	// WhatsApp and email as tabs under them. Call is the page's one main button.
+	import { onMount, tick, untrack } from 'svelte';
+	import { goto, invalidate, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api } from '$lib/api/client';
-	import { rowDay } from '$lib/format';
 	import { onLive } from '$lib/live/connection.svelte';
+	import Dialog from '$lib/ui/Dialog.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import Tabs from '$lib/ui/Tabs.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
+	import { clearToasts } from '$lib/ui/toast.svelte';
+	import type { MenuEntry } from '$lib/ui/types';
+	import { callItem } from '$lib/sales/calls/menu';
+	import { phone } from '$lib/sales/calls/phone.svelte';
 	import CallsTab from '$lib/sales/calls/CallsTab.svelte';
+	import { clockMinutes, shouldAutoCall, showTheirTime, triesLine } from '$lib/sales/day/today';
 	import BookMeeting from '$lib/sales/google/BookMeeting.svelte';
 	import EmailTab from '$lib/sales/google/EmailTab.svelte';
 	import MeetingLine from '$lib/sales/google/MeetingLine.svelte';
+	import SendBrochure from '$lib/sales/google/SendBrochure.svelte';
 	import MoveDialog from '$lib/sales/people/MoveDialog.svelte';
 	import { canAssign, ownerText } from '$lib/sales/people/assign';
-	import SendBrochure from '$lib/sales/google/SendBrochure.svelte';
 	import WhatsAppTab from '$lib/sales/whatsapp/WhatsAppTab.svelte';
 	import CompanyPeople from '$lib/sales/people/CompanyPeople.svelte';
 	import { sdrText } from '$lib/sales/followups';
+	import { callText, callTone, lastNote, nextStep } from '$lib/sales/people/lead';
 	import { localTime } from '$lib/sales/people/local-time';
 	import NoteBox from '$lib/sales/people/NoteBox.svelte';
+	import OutcomeForm from '$lib/sales/people/OutcomeForm.svelte';
 	import PersonHeader from '$lib/sales/people/PersonHeader.svelte';
-	import StatusPicker from '$lib/sales/people/StatusPicker.svelte';
 	import Timeline from '$lib/sales/people/Timeline.svelte';
-	import { loadStatuses } from '$lib/sales/people/statuses';
-	import type { TimelinePage, StatusDef } from '$lib/sales/people/types';
+	import type { TimelinePage } from '$lib/sales/people/types';
+	import { repZone } from '$lib/sales/rep-zone';
+	import { whatsappHref, whatsappItem } from '$lib/sales/whatsapp/menu';
+	import { wrapUp } from '$lib/sales/wrapup.svelte';
 
 	let { data } = $props();
 	provideMutator();
 
 	const person = $derived(data.person);
-	// ?tab= opens a section straight away (the phone menu's WhatsApp item sends ?tab=whatsapp).
-	const OPENABLE = ['notes', 'calls', 'whatsapp', 'email', 'company'];
+	// ?tab= opens a section straight away (the WhatsApp button sends ?tab=whatsapp&compose=1).
+	const OPENABLE = ['details', 'calls', 'whatsapp', 'email', 'company'];
 	const asked = page.url.searchParams.get('tab');
-	let tab = $state(asked && OPENABLE.includes(asked) ? asked : 'notes');
+	let tab = $state(asked && OPENABLE.includes(asked) ? asked : 'details');
+	$effect(() => {
+		const t = page.url.searchParams.get('tab');
+		if (t && OPENABLE.includes(t)) tab = t;
+	});
+	let tabsEl: HTMLElement | undefined = $state();
+	async function openTab(t: string, scroll = true) {
+		tab = t;
+		await tick();
+		if (scroll) tabsEl?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+	}
 
 	// Older timeline entries, fetched on request; a reload starts again from the newest.
 	let older = $state<TimelinePage['items']>([]);
@@ -53,77 +73,198 @@
 		try {
 			const res = await api(fetch, `/api/sales/people/${person.id}/timeline?limit=30&before=${encodeURIComponent(before)}`);
 			if (res.ok) {
-				const page = (await res.json()) as TimelinePage;
-				older = [...older, ...page.items];
-				before = page.next_before;
+				const next = (await res.json()) as TimelinePage;
+				older = [...older, ...next.items];
+				before = next.next_before;
 			}
 		} finally {
 			loadingOlder = false;
 		}
 	}
 
-	let defs = $state<StatusDef[]>([]);
-	onMount(() => {
-		void loadStatuses(fetch).then((s) => (defs = s.statuses)).catch(() => {});
-	});
-	const label = $derived(defs.find((d) => d.code === person.status)?.label ?? person.status);
+	// The status by its name, never its code alone.
+	const label = $derived(person.status_label ?? '');
 
 	// What a live hint about this person refetches is the page's own key (`depends` in the load).
 	$effect(() => onLive(['sales_person'], () => void invalidate(`app:sales_person:${person.id}`)));
+
+	// The next lead opens with a clean page: the last one's toasts are not about this one.
+	let shownId = untrack(() => person.id);
+	$effect(() => {
+		if (person.id !== shownId) {
+			shownId = person.id;
+			clearToasts();
+		}
+	});
 
 	// The lead sees who has the person and moves them by hand (design §9.2).
 	const canSeeAll = $derived((data.me.sales_caps ?? []).includes('sales.see_all'));
 	const canMove = $derived(canAssign(data.me));
 	let moving = $state(false);
-
-	// A meeting booked from the header redraws the meeting line straight away.
+	let bookOpen = $state(false);
 	let booked = $state(0);
+	let brochure: ReturnType<typeof SendBrochure> | undefined = $state();
+	let details: ReturnType<typeof PersonHeader> | undefined = $state();
 
-	const when = $derived(person.follow_up_on ? rowDay(person.follow_up_on) : '');
-	const meta = $derived(
-		[
-			person.job_title,
-			person.company_name,
-			person.location,
-			canSeeAll ? `Owner: ${ownerText(person)}` : '',
-			sdrText(person),
-			person.time_zone && localTime(person.time_zone) ? `local time ${localTime(person.time_zone)}` : ''
-		]
-			.filter(Boolean)
-			.join(' · ')
+	// ---- Call, WhatsApp, Email ----
+	const mainPhone = $derived(person.phones.find((p) => p.is_main) ?? person.phones[0]);
+	const personRef = $derived({
+		id: person.id,
+		name: person.name,
+		company_name: person.company_name,
+		do_not_contact: person.do_not_contact,
+		whatsapp_opt_out: person.whatsapp_opt_out
+	});
+	const phoneRef = $derived(mainPhone && { id: mainPhone.id, e164: mainPhone.e164, is_main: mainPhone.is_main, valid: mainPhone.valid });
+	const call = $derived(phoneRef ? callItem(personRef, phoneRef) : null);
+	const wa = $derived(phoneRef ? whatsappItem(personRef, phoneRef) : null);
+
+	// "Call" on a row of Today (or "Start calling") opens this page with ?call=1: dial once the
+	// phone knows how (in the browser, or from the rep's own phone).
+	let autoCalled = false;
+	$effect(() => {
+		if (autoCalled || !shouldAutoCall(page.url.searchParams)) return;
+		const s = phone.state;
+		const ready = s.configKnown && (!s.calling || s.narrow || s.dock !== 'offline');
+		if (!ready || !call) return;
+		autoCalled = true;
+		const url = new URL(page.url.href);
+		url.searchParams.delete('call');
+		replaceState(url.pathname + url.search, page.state);
+		if (!call.disabled) call.run();
+	});
+
+	// ---- The outcome form ----
+	const pending = $derived(wrapUp.pending);
+	const pendingHere = $derived(pending && pending.personId === person.id ? pending : null);
+	let manual = $state(false);
+	let formDirty = $state(false);
+	const formOpen = $derived(pendingHere !== null || manual);
+	$effect(() => {
+		void person.id;
+		manual = false;
+	});
+	let narrow = $state(false);
+	onMount(() => {
+		const q = window.matchMedia('(max-width: 767px)');
+		const set = () => (narrow = q.matches);
+		set();
+		q.addEventListener('change', set);
+		return () => q.removeEventListener('change', set);
+	});
+
+	// ---- The summary row ----
+	const tries = $derived(triesLine(person.tries, person.tries_max));
+	const note = $derived(lastNote(person.last_note));
+	const next = $derived(
+		nextStep({ statusName: label, follow_up_on: person.follow_up_on, follow_up_time: person.follow_up_time, meeting_at: person.meeting_at })
 	);
+	const theirTime = $derived(person.time_zone ? localTime(person.time_zone) : '');
+	const showTime = $derived(theirTime !== '' && clockMinutes(theirTime) !== null && showTheirTime(theirTime, localTime(repZone.zone)));
+	const metaParts = $derived(
+		[canSeeAll ? `Owner: ${ownerText(person)}` : '', sdrText(person), person.location ?? ''].filter(Boolean)
+	);
+
+	const menu = $derived<MenuEntry[]>([
+		{ label: 'Book meeting', onselect: () => (bookOpen = true) },
+		{ label: 'Send brochure', onselect: () => void brochure?.start() },
+		...(canMove ? [{ label: 'Move to…', onselect: () => (moving = true) }] : []),
+		{
+			label: 'Add a number',
+			onselect: async () => {
+				await openTab('details', false);
+				details?.startAdd();
+			}
+		},
+		{ type: 'separator' },
+		{
+			label: 'Do not contact settings',
+			onselect: async () => {
+				await openTab('details');
+				document.querySelector<HTMLElement>('[data-testid="opt-dnc"]')?.focus();
+			}
+		}
+	]);
+
 	const tabs = $derived([
-		{ value: 'notes', label: 'Notes' },
-		{ value: 'calls', label: person.counts.calls ? `Calls ${person.counts.calls}` : 'Calls' },
-		{ value: 'whatsapp', label: 'WhatsApp' },
-		{ value: 'email', label: 'Email' },
+		{ value: 'details', label: 'Details' },
 		...(person.company_id
 			? [{ value: 'company', label: `Company · ${person.colleagues.length + 1} ${person.colleagues.length === 0 ? 'person' : 'people'}` }]
-			: [])
+			: []),
+		{ value: 'calls', label: person.counts.calls ? `Calls ${person.counts.calls}` : 'Calls' },
+		{ value: 'whatsapp', label: 'WhatsApp' },
+		{ value: 'email', label: 'Email' }
 	]);
 </script>
 
 <svelte:head><title>{person.name} · Sales</title></svelte:head>
 
-<PageHeader title={person.name} {meta} parent={{ label: 'People', href: '/sales/people' }}>
+<PageHeader title={person.name} parent={{ label: 'People', href: '/sales/people' }} {menu}>
 	{#snippet status()}
-		<Status kind="neutral" text={when ? `${person.status} · follow up ${when}${person.follow_up_time ? ` ${person.follow_up_time.slice(0, 5)}` : ''}` : label} />
+		{#if label}<Status kind="neutral" text={label} />{/if}
+	{/snippet}
+	{#snippet meta()}
+		{#each [person.job_title].filter(Boolean) as job (job)}<span>{job}</span>{' · '}{/each}
+		{#if person.company_id && person.company_name}
+			<a href="/sales/companies/{person.company_id}" data-testid="person-company">{person.company_name}</a>
+		{:else if person.company_name}
+			<span>{person.company_name}</span>
+		{/if}
+		{#if showTime}<span data-testid="their-time"> · their time {theirTime}</span>{/if}
+		{#if metaParts.length}<span> · {metaParts.join(' · ')}</span>{/if}
 	{/snippet}
 	{#snippet side()}
-		<BookMeeting personId={person.id} onbooked={() => booked++} />
-		<SendBrochure personId={person.id} />
-		{#if canMove}
-			<button type="button" class="btn quiet" onclick={() => (moving = true)} data-testid="person-move">Move to…</button>
-		{/if}
+		<button
+			type="button"
+			class="btn"
+			class:quiet={callTone(formOpen) === 'quiet'}
+			aria-disabled={!call || call.disabled ? 'true' : undefined}
+			title={call?.reason}
+			onclick={() => call?.run()}
+			data-testid="call-main"
+		>
+			{callText(call, mainPhone?.e164)}
+		</button>
+		<button
+			type="button"
+			class="btn quiet"
+			aria-disabled={!wa || wa.disabled ? 'true' : undefined}
+			title={wa?.reason}
+			onclick={() => {
+				if (wa && !wa.disabled) void goto(whatsappHref(person.id), { shallow: true, replace: true }).then(() => openTab('whatsapp'));
+			}}
+			data-testid="person-whatsapp">WhatsApp</button
+		>
+		<button type="button" class="btn quiet" onclick={() => void openTab('email')} data-testid="person-email">Email</button>
 	{/snippet}
 </PageHeader>
 
 {#if canMove}
 	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} />
 {/if}
+<BookMeeting personId={person.id} bind:open={bookOpen} button={false} onbooked={() => booked++} />
+<SendBrochure bind:this={brochure} personId={person.id} button={false} />
 
-<PersonHeader {person} />
+{#if person.do_not_contact}<p class="flag" data-testid="dnc">Marked do not contact.</p>{/if}
 
+<dl class="summary" data-testid="lead-summary">
+	<div>
+		<dt>Next step</dt>
+		<dd data-testid="next-step">{next || 'None set'}</dd>
+	</div>
+	{#if tries}
+		<div>
+			<dt>Tries</dt>
+			<dd data-testid="tries">{tries}</dd>
+		</div>
+	{/if}
+	{#if note}
+		<div class="note">
+			<dt>Last note</dt>
+			<dd data-testid="last-note">{note}</dd>
+		</div>
+	{/if}
+</dl>
 <div class="meetings">
 	<MeetingLine
 		personId={person.id}
@@ -132,37 +273,118 @@
 	/>
 </div>
 
-<section class="status" aria-label="Status">
-	<h2>Status</h2>
-	<StatusPicker personId={person.id} current={person.status} companyId={person.company_id ?? null} />
-</section>
-
-<Tabs bind:value={tab} {tabs} label="Person sections">
-	{#snippet panel(value)}
-		{#if value === 'notes'}
-			<NoteBox personId={person.id} />
-			<Timeline items={entries} more={before !== null} onmore={showOlder} busy={loadingOlder} />
-		{:else if value === 'calls'}
-			<CallsTab personId={person.id} />
-		{:else if value === 'whatsapp'}
-			<WhatsAppTab personId={person.id} />
-		{:else if value === 'email'}
-			<EmailTab personId={person.id} />
-		{:else if value === 'company' && person.company_id}
-			<CompanyPeople people={person.colleagues} companyId={person.company_id} companyName={person.company_name ?? 'this company'} />
+<div class="body">
+	<section class="history" aria-labelledby="history-h">
+		<h2 id="history-h">History</h2>
+		{#if narrow && !formOpen}
+			<button type="button" class="btn quiet log" onclick={() => (manual = true)} data-testid="log-outcome">Log an outcome</button>
 		{/if}
-	{/snippet}
-</Tabs>
+		<NoteBox personId={person.id} />
+		<Timeline items={entries} more={before !== null} onmore={showOlder} busy={loadingOlder} />
+	</section>
+
+	{#if !narrow}
+		<aside class="outcome" aria-label="Outcome">
+			{#if formOpen}
+				<OutcomeForm {person} pending={pendingHere} onclose={() => (manual = false)} />
+			{:else}
+				<button type="button" class="btn quiet" onclick={() => (manual = true)} data-testid="log-outcome">Log an outcome</button>
+			{/if}
+		</aside>
+	{/if}
+</div>
+
+{#if narrow}
+	<!-- On a phone the form is a sheet over the page. It cannot be dismissed until saved. -->
+	<Dialog
+		open={formOpen}
+		title="Outcome for {person.name}"
+		dismissible={pendingHere === null && !formDirty}
+		onOpenChange={(o) => {
+			if (!o && !pendingHere) manual = false;
+		}}
+	>
+		<OutcomeForm {person} pending={pendingHere} bind:dirty={formDirty} onclose={() => (manual = false)} />
+	</Dialog>
+{/if}
+
+<div class="tabs" bind:this={tabsEl}>
+	<Tabs bind:value={tab} {tabs} label="Person sections">
+		{#snippet panel(value)}
+			{#if value === 'details'}
+				<PersonHeader bind:this={details} {person} />
+			{:else if value === 'calls'}
+				<CallsTab personId={person.id} />
+			{:else if value === 'whatsapp'}
+				<WhatsAppTab personId={person.id} />
+			{:else if value === 'email'}
+				<EmailTab personId={person.id} />
+			{:else if value === 'company' && person.company_id}
+				<CompanyPeople people={person.colleagues} companyId={person.company_id} companyName={person.company_name ?? 'this company'} />
+			{/if}
+		{/snippet}
+	</Tabs>
+</div>
 
 <style>
+	.flag {
+		margin: 0 0 var(--space-3);
+		color: var(--danger);
+		font: var(--t-strong);
+	}
+	.summary {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-3) var(--space-7);
+		margin: 0 0 var(--space-4);
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		background: var(--surface-1);
+	}
+	.summary > div {
+		min-width: 0;
+	}
+	.summary .note {
+		flex: 1 1 18rem;
+	}
+	dt {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	dd {
+		margin: 0;
+		color: var(--text-strong);
+		overflow-wrap: anywhere;
+	}
 	.meetings:not(:empty) {
 		margin: 0 0 var(--space-4);
 	}
-	.status {
+	.body {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(22rem, 26rem);
+		gap: var(--space-6);
+		align-items: start;
 		margin-bottom: var(--space-6);
 	}
-	h2 {
-		margin: 0 0 var(--space-2);
+	.history h2 {
+		margin: 0 0 var(--space-3);
 		font: var(--t-strong);
+	}
+	.outcome {
+		position: sticky;
+		top: calc(var(--top) + var(--space-4));
+		min-width: 0;
+	}
+	.log {
+		margin-bottom: var(--space-3);
+	}
+	@media (max-width: 1023px) {
+		.body {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.outcome {
+			position: static;
+		}
 	}
 </style>

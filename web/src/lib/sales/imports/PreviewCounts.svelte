@@ -13,7 +13,7 @@
 <div class="counts" data-testid="preview-counts">
 	<p class="sentence" aria-live="polite">{countsSentence(counts)}</p>
 	{#if counts.no_number > 0}
-		<label class="keep">
+		<label class="check">
 			<input type="checkbox" bind:checked={keepWithoutNumber} data-testid="keep-without-number" />
 			Bring in the {counts.no_number === 1 ? 'person' : 'people'} without a number as “No number found”
 		</label>
@@ -34,12 +34,6 @@
 		margin: 0;
 		font: var(--t-head);
 		font-weight: 600;
-	}
-	.keep {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
-		min-height: var(--hit);
 	}
 	.problems {
 		margin: 0;

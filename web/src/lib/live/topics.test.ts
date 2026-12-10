@@ -91,7 +91,9 @@ describe('the pages declare the keys the hints refresh (Plan 6 x 7, ruling 3)', 
 		return keys;
 	})();
 	// Keys no live hint is meant to refresh (the person's own settings).
-	const NOT_LIVE = new Set(['app:notify-settings']);
+	// `app:sales_team`: the team page reloads its reps and covers itself after a change; a role or
+	// Takes leads change reaches the person through the `access` hint, which refreshes everything.
+	const NOT_LIVE = new Set(['app:notify-settings', 'app:sales_team']);
 
 	it("declares Plan 6's keys and the history page's key", () => {
 		for (const k of [...PLAN6_KEYS, `app:history:${P}`, `app:project:${P}`]) {

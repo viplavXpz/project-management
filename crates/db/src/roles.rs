@@ -128,7 +128,7 @@ pub const BUILTIN_ROLES: [BuiltinRole; 6] = [
     },
     BuiltinRole {
         key: "lead",
-        name: "Lead",
+        name: "Lead Artist",
         side: Side::Studio,
         scope: Some(ProjectScope::All),
         caps: BuiltinCaps::AllStudioExcept(&[
@@ -370,11 +370,38 @@ pub async fn seed_builtin_roles(
 // guardrails (which map to API error codes) are the caller's.
 // ---------------------------------------------------------------------------------------------
 
+/// Where a role is held: a studio membership, or a sales grant (contract C1). A person holds one
+/// role, of either area (migration 0089).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoleArea {
+    Studio,
+    Sales,
+}
+
+impl RoleArea {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RoleArea::Studio => "studio",
+            RoleArea::Sales => "sales",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "studio" => Some(RoleArea::Studio),
+            "sales" => Some(RoleArea::Sales),
+            _ => None,
+        }
+    }
+}
+
 /// One role with its capabilities and how much it is used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoleRecord {
     pub id: RoleId,
     pub side: Side,
+    /// `Sales` for the sales roles (held through `app.sales_grants`).
+    pub area: RoleArea,
     pub name: String,
     /// `Some` for studio roles, `None` for client roles.
     pub scope: Option<ProjectScope>,
@@ -397,13 +424,17 @@ const ROLE_SELECT: &str = "select r.id, r.side, r.name, r.project_scope, r.is_bu
        where u.status <> 'deactivated' \
          and (exists (select 1 from app.studio_memberships m \
                       where m.role_id = r.id and m.user_id = u.id) \
+              or exists (select 1 from app.sales_grants g \
+                         where g.role_id = r.id and g.user_id = u.id) \
               or exists (select 1 from app.project_members pm \
                          where pm.role_id = r.id and pm.user_id = u.id \
                            and pm.status <> 'removed'))) as member_count, \
      (select count(*) from app.studio_memberships m where m.role_id = r.id) \
+       + (select count(*) from app.sales_grants g where g.role_id = r.id) \
        + (select count(*) from app.project_members pm where pm.role_id = r.id) \
-       + (select count(*) from app.invitations i where i.role_id = r.id) as refs \
-     from app.roles r where r.studio_id = app.current_studio_id() and r.area = 'studio'";
+       + (select count(*) from app.invitations i where i.role_id = r.id) as refs, \
+     r.area \
+     from app.roles r where r.studio_id = app.current_studio_id()";
 
 type RoleRow = (
     Uuid,
@@ -415,12 +446,16 @@ type RoleRow = (
     Vec<String>,
     i64,
     i64,
+    String,
 );
 
 fn role_from_row(row: RoleRow) -> Result<RoleRecord, sqlx::Error> {
-    let (id, side, name, scope, is_builtin, builtin_key, caps, member_count, references) = row;
+    let (id, side, name, scope, is_builtin, builtin_key, caps, member_count, references, area) =
+        row;
     let side = crate::users::parse_side(&side)
         .ok_or_else(|| sqlx::Error::Protocol("unknown role side".into()))?;
+    let area =
+        RoleArea::parse(&area).ok_or_else(|| sqlx::Error::Protocol("unknown role area".into()))?;
     let scope = match scope.as_deref() {
         None => None,
         Some("all") => Some(ProjectScope::All),
@@ -430,6 +465,7 @@ fn role_from_row(row: RoleRow) -> Result<RoleRecord, sqlx::Error> {
     Ok(RoleRecord {
         id: RoleId(id),
         side,
+        area,
         name,
         scope,
         is_builtin,
@@ -440,14 +476,18 @@ fn role_from_row(row: RoleRow) -> Result<RoleRecord, sqlx::Error> {
     })
 }
 
-/// Every role of the studio: built-ins first (per side), then custom roles by creation.
+/// Every role of the studio: per side, the studio roles (built-ins first, then custom roles by
+/// creation), then the sales roles.
 pub async fn list_roles(conn: &mut PgConnection) -> Result<Vec<RoleRecord>, sqlx::Error> {
-    let sql = format!("{ROLE_SELECT} order by r.side, not r.is_builtin, r.created_at, r.id");
+    let sql = format!(
+        "{ROLE_SELECT} order by r.side, r.area = 'sales', not r.is_builtin, \
+         array_position(array['sales_rep', 'sales_lead'], r.builtin_key), r.created_at, r.id"
+    );
     let rows: Vec<RoleRow> = sqlx::query_as(&sql).fetch_all(conn).await?;
     rows.into_iter().map(role_from_row).collect()
 }
 
-/// One role of the studio (`None` when unknown or in another studio).
+/// One role of the studio, of either area (`None` when unknown or in another studio).
 pub async fn get_role(
     conn: &mut PgConnection,
     id: RoleId,

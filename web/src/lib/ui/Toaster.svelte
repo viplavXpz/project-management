@@ -3,12 +3,19 @@
 	import Icon from './Icon.svelte';
 	import { CHECK, CLOSE, INFO } from './icons';
 	import { dismiss, hold, release, toasts, undoToast } from './toast.svelte';
-	import { toastLift, toastText } from './toast-rules';
+	import { toastCorner, toastLift, toastText } from './toast-rules';
 
 	// QA-5: bars fixed to the bottom of the screen (`data-bottom-bar`) must stay usable, so the
 	// stack sits above them.
 	let lift = $state(0);
+	// A form the rep fills in (`data-toast-clear`, the outcome form) is never covered: the stack
+	// moves beside it, or to the top over a phone's sheet.
+	let corner = $state<'centre' | 'left' | 'top'>('centre');
 	function measure() {
+		corner = toastCorner({
+			form: document.querySelector('[data-toast-clear]') !== null,
+			stacked: window.matchMedia?.('(max-width: 1023px)').matches ?? false
+		});
 		const bars = [...document.querySelectorAll<HTMLElement>('[data-bottom-bar]')]
 			.map((el) => el.getBoundingClientRect())
 			.filter((r) => r.height > 0);
@@ -52,7 +59,7 @@
 
 <!-- Two fixed places. Each keeps its own live region from the start, so screen readers announce a
      change; the buttons are outside the live text. -->
-<div class="toaster" style:--toast-lift={lift > 0 ? `${lift}px` : undefined}>
+<div class="toaster" data-corner={corner} style:--toast-lift={lift > 0 ? `${lift}px` : undefined}>
 	{#each [0, 1] as slot (slot)}
 		{@const t = toasts.find((x) => x.slot === slot)}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -89,6 +96,15 @@
 		width: min(400px, calc(100vw - 2 * var(--space-4)));
 		/* The stack never blocks the page; only its buttons take the pointer. */
 		pointer-events: none;
+	}
+	/* Beside the outcome form (a wide screen): bottom left, clear of the right-hand column. */
+	.toaster[data-corner='left'] {
+		left: var(--space-5);
+		transform: none;
+	}
+	.toaster[data-corner='top'] {
+		bottom: auto;
+		top: var(--space-2);
 	}
 	/* A sheet has its buttons at the foot of the phone: the toasts go to the top. */
 	@media (max-width: 767px) {

@@ -10,7 +10,7 @@
 	 *
 	 * ```svelte
 	 * <label for="role">Role</label>
-	 * <Select id="role" bind:value={role} options={[{ value: 'lead', label: 'Lead' }]} />
+	 * <Select id="role" bind:value={role} options={[{ value: 'lead', label: 'Lead Artist' }]} />
 	 * ```
 	 *
 	 * Name it with a `<label for={id}>` or with `label` (an `aria-label`). With `name` it also

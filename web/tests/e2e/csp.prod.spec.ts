@@ -51,7 +51,7 @@ test('prod_build_csp_header_allows_storage_media', async ({ page }) => {
 	}
 	expect(d.get('media-src')).toEqual(["'self'", 'blob:', STORAGE]);
 	expect(d.get('img-src')).toEqual(["'self'", 'data:', 'blob:', STORAGE]);
-	expect(d.get('connect-src')).toEqual(["'self'", STORAGE]);
+	expect(d.get('connect-src')).toEqual(["'self'", 'wss://voip.in1.exotel.com', STORAGE]);
 	expect(d.get('script-src')).toContain("'wasm-unsafe-eval'");
 	expect(d.get('worker-src')).toEqual(["'self'", 'blob:']);
 	expect(d.get('default-src')).toEqual(["'self'"]);

@@ -1,18 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { raiseSentence, raisesAccess } from './roles';
 
-const role = (name: string, key: string | null, caps: string[], scope = 'assigned') => ({
+const role = (name: string, key: string | null, caps: string[], scope = 'assigned', area = 'studio') => ({
 	name,
 	builtin_key: key,
 	caps,
-	project_scope: scope
+	project_scope: scope,
+	area
 });
 const artist = role('Artist', 'artist', ['project.view', 'work.status_own']);
 const freelancer = role('Freelancer', 'freelancer', ['project.view']);
-const lead = role('Lead', 'lead', ['project.view', 'work.status_own', 'project.create', 'schedule.view_all'], 'all');
+const lead = role('Lead Artist', 'lead', ['project.view', 'work.status_own', 'project.create', 'schedule.view_all'], 'all');
 const admin = role('Admin', 'admin', ['project.view', 'project.create', 'users.manage', 'settings.manage', 'audit.view'], 'all');
 
 describe('role changes', () => {
+	it('a_sales_role_is_not_a_raise_into_the_studio_but_leaving_one_for_the_studio_is_judged_as_before', () => {
+		const rep = role('Sales rep', 'sales_rep', ['sales.use'], 'all', 'sales');
+		const salesLead = role('Sales lead', 'sales_lead', ['sales.use', 'sales.see_all'], 'all', 'sales');
+		expect(raisesAccess(artist, rep)).toBe(false);
+		expect(raisesAccess(lead, salesLead)).toBe(false);
+		expect(raisesAccess(rep, salesLead)).toBe(false);
+		expect(raisesAccess(rep, lead)).toBe(true);
+		expect(raisesAccess(rep, artist)).toBe(false);
+	});
+
 	it('raising_to_lead_or_admin_asks', () => {
 		expect(raisesAccess(artist, lead)).toBe(true);
 		expect(raisesAccess(artist, admin)).toBe(true);

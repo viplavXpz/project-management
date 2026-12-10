@@ -4,6 +4,8 @@
 /// (path template, methods) the lane documents.
 pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/people", &["get", "post"]),
+    // The sales redesign: the countries in use (People's Country filter).
+    ("/api/sales/people/countries", &["get"]),
     ("/api/sales/people/{id}", &["get", "patch"]),
     ("/api/sales/people/{id}/phones", &["post"]),
     (
@@ -19,7 +21,9 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/companies/{id}", &["get", "patch"]),
     ("/api/sales/assign", &["post"]),
     ("/api/sales/statuses", &["get"]),
-    ("/api/sales/settings/statuses", &["put"]),
+    // The sales redesign: one status at a time (the old list PUT is gone).
+    ("/api/sales/settings/statuses", &["post"]),
+    ("/api/sales/settings/statuses/{key}", &["patch", "delete"]),
     // The follow-ups of Dec 2026.
     ("/api/sales/settings/follow-ups", &["get", "put"]),
 ];

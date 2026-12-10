@@ -1,7 +1,7 @@
 <!--
 	The studio's controls on one comment: who has it (click the name to give it to someone else), and for
 	the person who makes it the strip **Not started / In progress / Done** ("Done" = made, waiting for the
-	next version; the client sees it as fixed only once that version is shared). A Lead finds the same in
+	next version; the client sees it as fixed only once that version is shared). A Lead Artist finds the same in
 	"..." on other people's comments, with Not changing (a reason the client reads), Reopen and Resolve.
 
 	It shows only what the API accepts: `allowedActions` follows the transition table, and comments of an

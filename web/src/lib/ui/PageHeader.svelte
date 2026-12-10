@@ -1,9 +1,9 @@
 <script lang="ts">
 	/**
-	 * PageHeader: the one head of every page. A breadcrumb line (`parent`, small, when the page is
-	 * inside something), one `h1` (the focus target after a navigation or a save) with its status
-	 * beside it, one meta line on its own row under the title, and the page's buttons and the rare
-	 * actions in "..." at the right. No back arrows.
+	 * PageHeader: the one head of every page. A "← Back to <parent>" link (`parent`, when the page
+	 * is inside something: see `BackLink`), one `h1` (the focus target after a navigation or a
+	 * save) with its status beside it, one meta line on its own row under the title, and the
+	 * page's buttons and the rare actions in "..." at the right.
 	 *
 	 * ```svelte
 	 * <PageHeader title="Alpha" meta="Kestrel, delivery Tue 22 Dec" menu={[{ label: 'Archive', onselect: archive }]}>
@@ -12,12 +12,13 @@
 	 * ```
 	 */
 	import type { Snippet } from 'svelte';
+	import BackLink from './BackLink.svelte';
 	import OverflowMenu from './OverflowMenu.svelte';
 	import type { MenuEntry } from './types';
 
 	let { title, parent, meta, menu, status, side }: {
 		title: string;
-		/** The page this one belongs to. */
+		/** The page this one belongs to; `label` is its name, as in "Back to People". */
 		parent?: { label: string; href: string };
 		/** One short line: text, or a snippet when it holds links. */
 		meta?: string | Snippet;
@@ -31,7 +32,7 @@
 </script>
 
 <header class="ph">
-	{#if parent}<a class="parent" href={parent.href}>{parent.label}</a>{/if}
+	{#if parent}<BackLink {parent} />{/if}
 	<div class="line">
 		<div class="text">
 			<div class="title">
@@ -52,18 +53,6 @@
 <style>
 	.ph {
 		margin: 0 0 var(--space-5);
-	}
-	.parent {
-		display: flex;
-		width: fit-content;
-		align-items: center;
-		min-height: var(--hit);
-		font: var(--t-label);
-		color: var(--text-2);
-		text-decoration: none;
-	}
-	.parent:hover {
-		color: var(--text-strong);
 	}
 	.line {
 		display: flex;

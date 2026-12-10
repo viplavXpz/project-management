@@ -6,7 +6,7 @@
 </script>
 
 <!-- A table from 900 px; below that every row is a card (AuditRow's own styles). -->
-<table class="audit" aria-label="Audit log">
+<table class="audit data" aria-label="Audit log">
 	<thead>
 		<tr>
 			<th scope="col">When</th>
@@ -23,17 +23,6 @@
 </table>
 
 <style>
-	.audit {
-		width: 100%;
-		border-collapse: collapse;
-		table-layout: auto;
-	}
-	th {
-		text-align: left;
-		padding: var(--space-2) var(--space-3);
-		color: var(--text-2);
-		font: var(--t-label);
-	}
 	@media (max-width: 899px) {
 		.audit,
 		.audit :global(tbody) {

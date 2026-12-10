@@ -17,7 +17,7 @@
 {/snippet}
 
 <article class="doc" data-testid="help-correcting">
-	<PageHeader {title} parent={data.canAudit ? { label: 'Back to the audit log', href: '/admin/audit?recorded=1' } : undefined} />
+	<PageHeader {title} parent={data.canAudit ? { label: 'the audit log', href: '/admin/audit?recorded=1' } : { label: 'Help', href: '/help' }} />
 	{#each data.blocks as b, i (i)}
 		{#if b.kind === 'heading'}
 			{#if b.level === 1}

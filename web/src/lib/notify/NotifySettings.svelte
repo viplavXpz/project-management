@@ -143,7 +143,7 @@
 		<section id="topics" aria-labelledby="what">
 			<h2 id="what" class="label">What you hear about</h2>
 			<p class="note first">Everything is on until you turn it off. Notifications in the portal are always kept.</p>
-			<table class="prefs">
+			<table class="prefs data">
 				<caption class="sr-only">Which notifications reach you by email and by WhatsApp</caption>
 				<thead>
 					<tr>
@@ -273,20 +273,10 @@
 	.topics {
 		margin: var(--space-3) 0 0;
 	}
-	.prefs {
-		width: 100%;
-		border-collapse: collapse;
-	}
 	.prefs th,
 	.prefs td {
-		text-align: left;
 		vertical-align: top;
 		padding: var(--space-3) var(--space-2);
-		border-bottom: 1px solid var(--border);
-	}
-	.prefs thead th {
-		color: var(--text-2);
-		font: var(--t-label);
 	}
 	.prefs tbody th {
 		font-weight: 400;
@@ -338,7 +328,7 @@
 		}
 		.prefs th,
 		.prefs td {
-			border-bottom: none;
+			border-top: 0;
 			padding: var(--space-1) 0;
 		}
 		.prefs td[data-channel] {

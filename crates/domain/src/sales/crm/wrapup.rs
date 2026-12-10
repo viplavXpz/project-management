@@ -97,8 +97,9 @@ pub fn plan(current_status: &str, w: &WrapUp) -> Result<Plan, WrapUpError> {
     })
 }
 
-/// The timeline line of a wrap-up: `"CB. Liked the mixer film."` when connected, and
-/// `"NR. No answer, attempt 2."` when not (`code` is the status the person has afterwards).
+/// The timeline line of a wrap-up: `"Call back. Liked the mixer film."` when connected, and
+/// `"No response. No answer, attempt 2."` when not (`code` is the name of the status the person
+/// has afterwards; entries written before 0090 have its key here).
 pub fn summary_text(code: &str, connected: bool, remark: Option<&str>, attempt: i32) -> String {
     let remark = remark.map(str::trim).filter(|r| !r.is_empty());
     if connected {

@@ -212,12 +212,29 @@ pub async fn wrap_up(
 
     // The status, the retry state, the one timeline entry.
     if let Some(sw) = &status_write {
-        write_status(conn, person, sw, &current, now).await?;
+        write_status(conn, person, sw, &current, now)
+            .await
+            .map_err(|e| {
+                // Removed while this wrap-up waited for it (the removal holds its row).
+                if super::status::is_status_gone(&e) {
+                    WrapUpFail::from(StatusError::UnknownStatus)
+                } else {
+                    WrapUpFail::Db(e)
+                }
+            })?;
     }
     let outcome = day::record_attempt(conn, studio, person, w.connected, now).await?;
     // A lead reaching DC goes to the closer, when one is set.
     crate::sales::followups::ask_closer(conn, studio, person, &current, &after, now).await?;
-    let summary = summary_text(&after, w.connected, plan.remark.as_deref(), outcome.tries);
+    // The names of the day go with the entry: a later rename leaves it as it was written.
+    let names = people::status_names(conn).await?;
+    let (from_label, to_label) = (names.label(&current), names.label(&after));
+    let summary = summary_text(
+        &to_label,
+        w.connected,
+        plan.remark.as_deref(),
+        outcome.tries,
+    );
     // A close carries its reason, so Numbers count it as "not going ahead" (review finding C3).
     let lost_reason = status_write
         .as_ref()
@@ -237,6 +254,8 @@ pub async fn wrap_up(
                 "source": w.source.as_str(),
                 "from": current,
                 "to": after,
+                "from_label": from_label,
+                "to_label": to_label,
                 "remark": plan.remark,
                 "follow_up_on": status_write.as_ref().and_then(|s| s.follow_up_on),
                 "lost_reason": lost_reason,

@@ -54,7 +54,8 @@
 	let correctRaw = $state('');
 	let message = $state('');
 
-	function startAdd() {
+	/** "Add a number" in the page's "…" menu opens the same window. */
+	export function startAdd() {
 		addRaw = '';
 		addMain = person.phones.length === 0;
 		message = '';
@@ -187,26 +188,32 @@
 		</div>
 	</dl>
 
-	<fieldset class="optouts">
+	<fieldset class="checks optouts" data-testid="optouts">
 		<legend>Contact</legend>
-		<label
+		<label class="check"
 			><input
 				type="checkbox"
+				role="switch"
+				class="switch"
 				checked={person.do_not_contact}
 				onchange={(e) => void patcher.patch({ do_not_contact: e.currentTarget.checked })}
 				data-testid="opt-dnc"
 			/> Do not contact</label
 		>
-		<label
+		<label class="check"
 			><input
 				type="checkbox"
+				role="switch"
+				class="switch"
 				checked={person.whatsapp_opt_out}
 				onchange={(e) => void patcher.patch({ whatsapp_opt_out: e.currentTarget.checked })}
 			/> No WhatsApp</label
 		>
-		<label
+		<label class="check"
 			><input
 				type="checkbox"
+				role="switch"
+				class="switch"
 				checked={person.email_opt_out}
 				onchange={(e) => void patcher.patch({ email_opt_out: e.currentTarget.checked })}
 			/> No email</label
@@ -282,19 +289,6 @@
 	dd {
 		margin: 0;
 		overflow-wrap: anywhere;
-	}
-	.optouts {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2) var(--space-5);
-		margin: 0;
-		padding: 0;
-		border: 0;
-	}
-	.check {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
 	}
 	.optouts legend {
 		padding: 0;

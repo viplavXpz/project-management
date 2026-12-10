@@ -5,6 +5,7 @@
 	import { api } from '$lib/api/client';
 	import { errorText } from '$lib/admin/errors';
 	import { afterSentence, beforeSentence, type PeopleNotice } from '$lib/admin/people-notices';
+	import { personRoleChoices, teamLinkFor } from '$lib/admin/person-roles';
 	import { raiseSentence, raisesAccess } from '$lib/admin/roles';
 	import { clearLockHref, isErased, lockClearedText } from '$lib/admin/person-data';
 	import InviteDialog from '$lib/admin/InviteDialog.svelte';
@@ -27,6 +28,8 @@
 	let { data } = $props();
 
 	let message = $state('');
+	/** Set with "Move their leads first": the Sales team page, when the viewer may open it. */
+	let teamLink = $state<string | null>(null);
 	/** Said after a change that left projects without anyone to decide (the studio then records for them). */
 	let notice = $state('');
 	const mutator = createMutator();
@@ -57,14 +60,15 @@
 	function within(roleId: string | null | undefined): boolean {
 		const role = roleId ? data.roles.find((r) => r.id === roleId) : undefined;
 		if (!role || role.side !== 'studio') return true;
+		// A sales role's rights are not in the studio list: the API judges who may give it.
+		if (role.area === 'sales') return true;
 		if (role.project_scope === 'all' && myRole && myRole.project_scope !== 'all') return false;
 		return role.caps.every((cap) => myCaps.has(cap));
 	}
 	/** Whether the viewer may manage this person at all (themself always: their own role is theirs). */
 	const manageable = (u: User) => u.id === data.me.user_id || u.side !== 'studio' || within(u.role_id);
 	/** The roles the viewer may give this person (their current role stays listed, to show it). */
-	const roleOptions = (u: User) =>
-		data.roles.filter((r) => r.id === u.role_id || within(r.id)).map((r) => ({ value: r.id, label: r.name }));
+	const roleOptions = (u: User) => personRoleChoices(data.roles, u, within);
 
 	function status(u: User): string {
 		if (isErased(u)) return 'Data erased';
@@ -96,6 +100,7 @@
 		{ confirmed = false, ...options }: { confirmed?: boolean } & MutateOptions<unknown> = {}
 	) {
 		message = '';
+		teamLink = null;
 		notice = '';
 		const result = await mutator.run<{ notices?: PeopleNotice[] }>(call, {
 			done,
@@ -105,6 +110,7 @@
 			}
 		});
 		message = messageOf(result, { confirmed });
+		teamLink = teamLinkFor(result.status === 'error' ? result.code : null, data.me.sales_caps);
 		return result;
 	}
 
@@ -126,6 +132,16 @@
 		const to = data.roles.find((r) => r.id === roleId);
 		const from = data.roles.find((r) => r.id === u.role_id);
 		if (!to) return;
+		// Studio to sales takes their studio access and project places away: that cannot be undone here.
+		const toSales = to.area === 'sales' && from?.area !== 'sales';
+		if (toSales) {
+			const ok = await confirmAction({
+				title: `Make ${u.display_name} ${/^[aeiou]/i.test(to.name) ? 'an' : 'a'} ${to.name}?`,
+				body: `${u.display_name} will see Sales only, not studio projects. Their project places and assigned work are removed, and they are signed out.`,
+				confirmLabel: `Make ${to.name}`
+			});
+			if (!ok) return again(u);
+		}
 		if (raisesAccess(from, to)) {
 			const ok = await confirmAction({
 				title: `Make ${u.display_name} ${/^[aeiou]/i.test(to.name) ? 'an' : 'a'} ${to.name}?`,
@@ -137,7 +153,7 @@
 		const result = await run(() => patch(u, { role_id: roleId }), `${u.display_name} is now ${to.name}`, {
 			confirmed: true,
 			// Lowering can be taken back with the same call; raising was already asked.
-			undo: raisesAccess(from, to) || !u.role_id ? undefined : () => patch(u, { role_id: u.role_id! }),
+			undo: to.area === 'sales' || from?.area === 'sales' || raisesAccess(from, to) || !u.role_id ? undefined : () => patch(u, { role_id: u.role_id! }),
 			onSettled: (r) => {
 				if (r.status !== 'ok') again(u);
 			}
@@ -273,11 +289,6 @@
 	const studio = $derived(data.users.filter((u) => u.side === 'studio'));
 	const clients = $derived(data.users.filter((u) => u.side !== 'studio'));
 
-	/** A sales-only person: a sales role and no studio role (it is changed on the Sales team page). */
-	function salesOnly(u: User): boolean {
-		return u.side === 'studio' && !u.role_id && !!u.sales_role_name;
-	}
-
 	function accessEnd(u: User): boolean {
 		return u.is_freelancer && !!u.access_ends_on && u.status !== 'deactivated' && manageable(u);
 	}
@@ -294,6 +305,9 @@
 </PageHeader>
 
 <FormMessage {message} />
+{#if message && teamLink}
+	<p class="notice-link"><a href={teamLink} data-testid="team-link">Open Sales > Team</a></p>
+{/if}
 {#if notice}
 	<p class="notice" role="status" data-testid="people-notice">{notice}</p>
 {/if}
@@ -325,9 +339,7 @@
 				{/if}
 			{/snippet}
 			{#snippet status()}
-				{#if salesOnly(u)}
-					<span title="Sales only: their sales role is changed on the Sales team page">{u.sales_role_name}</span>
-				{:else if manageable(u) && u.side === 'studio' && data.roles.length > 0 && u.status !== 'deactivated'}
+				{#if manageable(u) && u.side === 'studio' && data.roles.length > 0 && u.status !== 'deactivated'}
 					{#key redraw[u.id] ?? 0}
 						<Select
 							label={`Role for ${u.display_name}`}
@@ -362,6 +374,9 @@
 	.notice {
 		margin: 0 0 var(--space-4);
 		color: var(--warning);
+	}
+	.notice-link {
+		margin: 0 0 var(--space-4);
 	}
 	.contact {
 		display: block;

@@ -4,7 +4,7 @@ use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::ids::{SalesCompanyId, SalesListId, SalesPersonId};
 use domain::sales::live::SalesTopic;
-use domain::sales::status::{Lane, SetStatus, StatusDef, StatusError, apply_status};
+use domain::sales::status::{Lane, SetStatus, StatusDef, StatusError, StatusNames, apply_status};
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -203,6 +203,17 @@ pub async fn statuses(conn: &mut PgConnection) -> Result<Vec<StatusDef>, sqlx::E
             },
         )
         .collect())
+}
+
+/// The context studio's statuses by key: shown code and name (`StatusNames`).
+pub async fn status_names(conn: &mut PgConnection) -> Result<StatusNames, sqlx::Error> {
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "select code, short_code, label from app.sales_statuses \
+         where studio_id = app.sales_studio_id()",
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(StatusNames::new(rows))
 }
 
 /// One status definition of the context's studio.
@@ -426,12 +437,22 @@ pub async fn set_status_by(
     .bind(w.reset_retry && from != w.code)
     .bind(now)
     .execute(&mut *conn)
-    .await?;
+    .await
+    .map_err(|e| {
+        // Removed while this change waited for it (the removal holds its row).
+        if super::crm::status::is_status_gone(&e) {
+            SetStatusError::Status(StatusError::UnknownStatus)
+        } else {
+            SetStatusError::Db(e)
+        }
+    })?;
     let studio = StudioId(studio);
+    // The names of the day go with the entry: a later rename leaves it as it was written.
+    let from_label = status_names(conn).await?.label(&from);
     let summary = if from == w.code {
         def.label.clone()
     } else {
-        format!("{} → {}", from, w.code)
+        format!("{from_label} → {}", def.label)
     };
     let timeline_id = timeline::add(
         conn,
@@ -445,6 +466,8 @@ pub async fn set_status_by(
             data: json!({
                 "from": from,
                 "to": w.code,
+                "from_label": from_label,
+                "to_label": def.label,
                 "follow_up_on": w.follow_up_on,
                 "follow_up_time": w.follow_up_time,
                 "meeting_at": w.meeting_at,

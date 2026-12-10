@@ -254,7 +254,7 @@ pub async fn deactivate(
     if newly.is_some() {
         // Also on archived projects (XSEC-1): a person's access can always be ended.
         crate::review_core::allow_access_removal(conn).await?;
-        remove_assignments(conn, user, now).await?;
+        remove_assignments(conn, user, now, "deactivated").await?;
         end_studio_memberships(conn, user).await?;
     }
     if newly.is_some() {
@@ -277,6 +277,7 @@ async fn remove_assignments(
     conn: &mut sqlx::PgConnection,
     user: UserId,
     now: DateTime<Utc>,
+    reason: &str,
 ) -> Result<(), sqlx::Error> {
     let milestones: Vec<Uuid> = sqlx::query_scalar(
         "delete from app.milestone_assignees where user_id = $1 returning milestone_id",
@@ -314,7 +315,7 @@ async fn remove_assignments(
                     "user": user,
                     "before": { "assignee": user },
                     "after": { "assignee": null },
-                    "reason": "deactivated",
+                    "reason": reason,
                 }),
                 at: now,
             },
@@ -366,9 +367,12 @@ pub struct AdminUserRow {
     pub id: UserId,
     pub display_name: String,
     pub side: Side,
-    /// Studio users only (client roles live on project memberships).
+    /// Studio-side users only (client roles live on project memberships): their one role, a
+    /// studio membership or a sales grant (migration 0089).
     pub role_id: Option<RoleId>,
     pub role_name: Option<String>,
+    /// Where [`Self::role_id`] is held.
+    pub role_area: Option<crate::roles::RoleArea>,
     pub status: AccountStatus,
     pub last_active_at: Option<DateTime<Utc>>,
     pub is_freelancer: bool,
@@ -378,8 +382,6 @@ pub struct AdminUserRow {
     /// How to tell two people with the same name apart (Admin view only).
     pub email: Option<String>,
     pub phone: Option<String>,
-    /// The sales role (sales CRM), if they hold one: the only role of a sales-only person.
-    pub sales_role_name: Option<String>,
 }
 
 type AdminUserTuple = (
@@ -398,18 +400,19 @@ type AdminUserTuple = (
     Option<String>,
 );
 
-const ADMIN_USER_SELECT: &str = "select u.id, u.display_name, u.side, m.role_id, r.name, u.status, \
+const ADMIN_USER_SELECT: &str = "select u.id, u.display_name, u.side, \
+     coalesce(m.role_id, g.role_id), coalesce(r.name, gr.name), u.status, \
      u.last_active_at, coalesce(m.is_freelancer, false), m.access_ends_on, \
      (select i.id from app.invitations i where i.user_id = u.id \
         and i.accepted_at is null and i.revoked_at is null \
       order by i.created_at desc, i.id desc limit 1), \
      u.email::text, u.phone, \
-     (select sr.name from app.sales_grants g \
-        join app.roles sr on sr.id = g.role_id and sr.studio_id = g.studio_id \
-      where g.user_id = u.id) \
+     case when m.role_id is not null then 'studio' when g.role_id is not null then 'sales' end \
      from app.users u \
      left join app.studio_memberships m on m.user_id = u.id and m.studio_id = u.studio_id \
      left join app.roles r on r.id = m.role_id and r.studio_id = m.studio_id \
+     left join app.sales_grants g on g.user_id = u.id and g.studio_id = u.studio_id \
+     left join app.roles gr on gr.id = g.role_id and gr.studio_id = g.studio_id \
      where u.studio_id = app.current_studio_id()";
 
 fn admin_user_from_row(t: AdminUserTuple) -> Result<AdminUserRow, sqlx::Error> {
@@ -426,7 +429,7 @@ fn admin_user_from_row(t: AdminUserTuple) -> Result<AdminUserRow, sqlx::Error> {
         pending,
         email,
         phone,
-        sales_role_name,
+        role_area,
     ) = t;
     Ok(AdminUserRow {
         id: UserId(id),
@@ -434,6 +437,7 @@ fn admin_user_from_row(t: AdminUserTuple) -> Result<AdminUserRow, sqlx::Error> {
         side: parse_side(&side).ok_or_else(|| sqlx::Error::Protocol("unknown user side".into()))?,
         role_id: role_id.map(RoleId),
         role_name,
+        role_area: role_area.as_deref().and_then(crate::roles::RoleArea::parse),
         status: AccountStatus::parse(&status)
             .ok_or_else(|| sqlx::Error::Protocol("unknown user status".into()))?,
         last_active_at: last,
@@ -442,7 +446,6 @@ fn admin_user_from_row(t: AdminUserTuple) -> Result<AdminUserRow, sqlx::Error> {
         pending_invitation_id: pending.map(InvitationId),
         email,
         phone,
-        sales_role_name,
     })
 }
 
@@ -547,6 +550,129 @@ pub async fn set_studio_role(
     .execute(conn)
     .await?;
     Ok(res.rows_affected() > 0)
+}
+
+/// Give a studio-side person their one role (migration 0089): a studio role is a studio
+/// membership, a sales role a sales grant, never both. Moving from one area to the other
+/// takes the old one away:
+/// - leaving the studio side ends what hung off the studio role, as a deactivation does
+///   (milestone, task and comment assignments, places on assigned projects; QC requests they
+///   were checking go back by trigger), under their projects' locks;
+/// - leaving sales is told in the answer: the caller queues the Google "forget" job
+///   ([`forget_google`]) unless they still take leads (an Admin who takes leads).
+///
+/// The caller checks who may give the role (`users.manage`, the role within their own, and
+/// `app.sales_may_grant` for a sales role) and that a freelancer never gets a sales role.
+pub async fn set_role(
+    conn: &mut sqlx::PgConnection,
+    user: UserId,
+    role: RoleId,
+    area: crate::roles::RoleArea,
+    now: DateTime<Utc>,
+) -> Result<RoleSwap, sqlx::Error> {
+    use crate::roles::RoleArea;
+    let found: Option<(bool, bool)> = sqlx::query_as(
+        "select exists (select 1 from app.studio_memberships m where m.user_id = u.id), \
+                exists (select 1 from app.sales_grants g where g.user_id = u.id) \
+         from app.users u \
+         where u.id = $1 and u.studio_id = app.current_studio_id() and u.side = 'studio'",
+    )
+    .bind(user.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((member, granted)) = found else {
+        return Ok(RoleSwap::NotFound);
+    };
+    match area {
+        RoleArea::Studio if member => {
+            return Ok(if set_studio_role(conn, user, role, now).await? {
+                RoleSwap::Changed { left_sales: false }
+            } else {
+                RoleSwap::NotFound
+            });
+        }
+        RoleArea::Studio => {
+            if granted {
+                sqlx::query("delete from app.sales_grants where user_id = $1")
+                    .bind(user.as_uuid())
+                    .execute(&mut *conn)
+                    .await?;
+            }
+            sqlx::query(
+                "insert into app.studio_memberships (user_id, studio_id, role_id) \
+                 values ($1, app.current_studio_id(), $2)",
+            )
+            .bind(user.as_uuid())
+            .bind(role.as_uuid())
+            .execute(&mut *conn)
+            .await?;
+        }
+        RoleArea::Sales if granted => {
+            sqlx::query("update app.sales_grants set role_id = $2 where user_id = $1")
+                .bind(user.as_uuid())
+                .bind(role.as_uuid())
+                .execute(&mut *conn)
+                .await?;
+        }
+        RoleArea::Sales => {
+            if member {
+                lock_projects_of(conn, user).await?;
+                crate::history::set_write_time(conn, now).await?;
+                // Also on archived projects (XSEC-1), as for a deactivation.
+                crate::review_core::allow_access_removal(conn).await?;
+                remove_assignments(conn, user, now, "role_changed").await?;
+                end_studio_memberships(conn, user).await?;
+                sqlx::query("delete from app.studio_memberships where user_id = $1")
+                    .bind(user.as_uuid())
+                    .execute(&mut *conn)
+                    .await?;
+            }
+            sqlx::query(
+                "insert into app.sales_grants (user_id, studio_id, role_id, created_at) \
+                 values ($1, app.current_studio_id(), $2, $3)",
+            )
+            .bind(user.as_uuid())
+            .bind(role.as_uuid())
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    Ok(RoleSwap::Changed {
+        left_sales: granted && area == RoleArea::Studio,
+    })
+}
+
+/// What [`set_role`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoleSwap {
+    /// Not a studio-side person of the context's studio.
+    NotFound,
+    /// `left_sales`: a sales role was given up for a studio role.
+    Changed { left_sales: bool },
+}
+
+/// Queue the job that revokes `user`'s Google connection, if any, and forgets it: they no
+/// longer use sales.
+pub async fn forget_google(
+    conn: &mut sqlx::PgConnection,
+    user: UserId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let studio: Uuid = sqlx::query_scalar("select app.current_studio_id()")
+        .fetch_one(&mut *conn)
+        .await?;
+    let job = crate::sales::google::connections::FORGET_JOB;
+    crate::sales::jobs::enqueue(
+        conn,
+        domain::ids::StudioId(studio),
+        job,
+        &serde_json::json!({ "user_id": user }),
+        &format!("{job}:{user}:{}", now.timestamp_micros()),
+        now,
+    )
+    .await?;
+    Ok(())
 }
 
 /// Deactivated -> active (the caller has checked the user was active before).

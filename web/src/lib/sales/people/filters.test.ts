@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_FILTERS, activeCount, fromQuery, toApiQuery, toQuery } from './filters';
+import { EMPTY_FILTERS, activeCount, countryOptions, fromQuery, toApiQuery, toQuery } from './filters';
 
 describe('filters', () => {
 	it('round trips through the address', () => {
@@ -34,5 +34,26 @@ describe('filters', () => {
 	it('escapes what is typed', () => {
 		const q = toQuery({ ...EMPTY_FILTERS, q: 'a&b=c %' });
 		expect(fromQuery(new URLSearchParams(q)).q).toBe('a&b=c %');
+	});
+});
+
+describe('countryOptions', () => {
+	it('lists_the_countries_in_use_by_name_after_any_country', () => {
+		const o = countryOptions(['IN', 'AE', 'GB'], '');
+		expect(o[0]).toEqual({ value: '', label: 'Any country' });
+		expect(o.slice(1)).toEqual([
+			{ value: 'IN', label: 'India' },
+			{ value: 'GB', label: 'United Kingdom' },
+			{ value: 'AE', label: 'United Arab Emirates' }
+		].sort((a, b) => a.label.localeCompare(b.label)));
+	});
+	it('has_each_country_once_whatever_the_case', () => {
+		expect(countryOptions(['in', 'IN', ' in '], '').map((o) => o.value)).toEqual(['', 'IN']);
+	});
+	it('keeps_the_chosen_country_even_when_nobody_is_there_any_more', () => {
+		expect(countryOptions([], 'FR').map((o) => o.value)).toEqual(['', 'FR']);
+	});
+	it('shows_the_code_for_a_code_that_is_not_a_country', () => {
+		expect(countryOptions(['ZZ'], '')[1]).toEqual({ value: 'ZZ', label: 'ZZ' });
 	});
 });

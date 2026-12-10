@@ -1,10 +1,9 @@
 <script lang="ts">
 	/**
 	 * The reps and their day (design §9.2, §9.3): target, working days, time zone, which leads
-	 * they take, away dates; and, per rep, "Cover…" (another rep works their due people while they
-	 * are away) and "Hand over…" (a leaver's whole book to one rep or split across several).
+	 * they take, away dates. Cover for leave and moving a rep's leads are on the Team page.
 	 */
-	import { postJson, sendJson } from '$lib/api/client';
+	import { sendJson } from '$lib/api/client';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -13,7 +12,6 @@
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import CoverDialog from './CoverDialog.svelte';
 	import { WEEKDAYS, parseCountries, repLine } from './repday';
 	import type { RepView } from './types';
 
@@ -80,43 +78,6 @@
 		message = messageOf(result);
 		if (result.status === 'error') attempt++;
 	}
-
-	// Cover.
-	let covering = $state<RepView | null>(null);
-	let coverOpen = $state(false);
-
-	// Hand over.
-	let leaving = $state<RepView | null>(null);
-	let handOpen = $state(false);
-	let handTo = $state<string[]>([]);
-
-	function handOver(r: RepView) {
-		leaving = r;
-		handTo = [];
-		message = '';
-		handOpen = true;
-	}
-
-	async function confirmHandOver() {
-		if (!leaving || handTo.length === 0) return;
-		const r = leaving;
-		const result = await mutator.run<{ moved: { rep_id: string; people: number }[] }>(
-			() => postJson(fetch, `/api/sales/reps/${r.user_id}/hand-over`, { to: handTo }),
-			{
-				done: (d) => {
-					const n = (d?.moved ?? []).reduce((s, m) => s + m.people, 0);
-					return `${r.name}'s ${n === 1 ? '1 person' : `${n} people`} handed over`;
-				},
-				invalidate: false,
-				onOk: async () => {
-					handOpen = false;
-					await onchanged();
-				}
-			}
-		);
-		message = messageOf(result);
-		if (result.status === 'error') attempt++;
-	}
 </script>
 
 <FormMessage {message} {attempt} />
@@ -125,13 +86,11 @@
 	{#snippet empty()}<EmptyState line="Nobody has the Sales rep role yet." />{/snippet}
 	{#each reps as r (r.user_id)}
 		<ListRow
-			name={r.is_lead ? `${r.name} (sales lead)` : r.name}
+			name={r.name}
 			detail={repLine(r)}
 			date={r.away.length ? `Away ${r.away.length === 1 ? 'once' : `${r.away.length} times`}` : ''}
 			menu={[
-				{ label: 'Change day…', onselect: () => edit(r) },
-				{ label: 'Cover…', onselect: () => { covering = r; coverOpen = true; } },
-				{ label: 'Hand over…', onselect: () => handOver(r) }
+				{ label: 'Change day…', onselect: () => edit(r) }
 			]}
 			testid="rep-row"
 		/>
@@ -144,7 +103,7 @@
 		<Field label="People to call a day" width="date">
 			{#snippet children(a)}<input class="input" type="number" min="1" max="500" bind:value={target} {...a.input} data-testid="rep-target" />{/snippet}
 		</Field>
-		<fieldset class="days">
+		<fieldset class="days checks">
 			<legend>Working days</legend>
 			{#each WEEKDAYS as [n, , long] (n)}
 				<label class="check">
@@ -189,32 +148,6 @@
 	</form>
 </Dialog>
 
-{#if covering}
-	<CoverDialog bind:open={coverOpen} covered={covering} {reps} onsaved={onchanged} />
-{/if}
-
-<Dialog bind:open={handOpen} title={leaving ? `Hand over ${leaving.name}'s people` : 'Hand over'}
-	description="Every company and person they own moves now, whole companies only. With several reps the people are split evenly.">
-	<FormMessage {message} {attempt} />
-	<fieldset class="days">
-		<legend>To</legend>
-		{#each reps.filter((r) => r.user_id !== leaving?.user_id) as r (r.user_id)}
-			<label class="check">
-				<input
-					type="checkbox"
-					checked={handTo.includes(r.user_id)}
-					onchange={(e) => (handTo = e.currentTarget.checked ? [...handTo, r.user_id] : handTo.filter((x) => x !== r.user_id))}
-				/>
-				{r.name}
-			</label>
-		{/each}
-	</fieldset>
-	<div class="ui-dialog__actions">
-		<button type="button" class="btn quiet" onclick={() => (handOpen = false)}>Cancel</button>
-		<button type="button" class="btn danger" aria-disabled={handTo.length === 0 ? 'true' : undefined} onclick={confirmHandOver} data-testid="hand-over-confirm">Hand over</button>
-	</div>
-</Dialog>
-
 <style>
 	.days,
 	.away {
@@ -227,13 +160,6 @@
 		font: var(--t-label);
 		color: var(--text-2);
 		margin-bottom: var(--space-2);
-	}
-	.check {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
-		min-height: var(--hit);
-		margin-right: var(--space-4);
 	}
 	.ranges {
 		list-style: none;

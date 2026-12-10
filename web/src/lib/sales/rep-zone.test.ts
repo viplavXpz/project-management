@@ -48,7 +48,7 @@ describe('the rep’s zone', () => {
 
 	it('the_sales_date_and_time_pickers_use_it_not_india', () => {
 		const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
-		for (const f of ['people/StatusPicker.svelte', 'people/WrapUpCard.svelte', 'google/BookMeeting.svelte', 'google/MeetingLine.svelte']) {
+		for (const f of ['people/OutcomeForm.svelte', 'google/BookMeeting.svelte', 'google/MeetingLine.svelte']) {
 			const text = read(f);
 			expect(text, f).not.toMatch(/istToday|'Asia\/Kolkata'/);
 			expect(text, f).toContain('repZone');

@@ -486,3 +486,44 @@ async fn dry_run_writes_nothing(pool: PgPool) {
             .unwrap();
     assert!(state.is_none(), "a dry run leaves no copy state behind");
 }
+
+/// One role per person (migration 0089): an Admin owns people from Twenty only when they take
+/// leads; otherwise, like anyone without a sales role, they are not a sales account here.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_admin_owns_people_only_when_taking_leads(pool: PgPool) {
+    let w = setup(pool).await;
+    let asha = member(&w.pool, "Asha", "asha@xperie.nz").await;
+    let arun = member(&w.pool, "Arun", "arun@xperie.nz").await;
+    for (first, who) in [("A", asha), ("B", arun)] {
+        person(
+            &w.pool,
+            P {
+                first,
+                last: "X",
+                assignee: Some(who),
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+    sqlx::query("insert into app.sales_takes_leads (user_id, studio_id) values ($1, $2)")
+        .bind(w.sales.admin.as_uuid())
+        .bind(w.studio)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let report = copy(&w, |_| {}).await;
+    assert_eq!(
+        by_name(&w, "A X").await.owner_id,
+        Some(w.sales.admin.as_uuid())
+    );
+    assert_eq!(
+        by_name(&w, "B X").await.owner_id,
+        None,
+        "an artist owns no leads"
+    );
+    assert_eq!(
+        report.unmatched_reps,
+        vec![("arun@xperie.nz".to_owned(), 1)]
+    );
+}

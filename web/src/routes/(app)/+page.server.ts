@@ -8,7 +8,7 @@ import type { PageServerLoad } from './$types';
 type Client = components['schemas']['ProjectSummaryClient'];
 type ClientHome = components['schemas']['ClientHome'];
 
-/** Where each person lands: a Lead or Admin on the studio home, an artist on My work, a client on
+/** Where each person lands: a Lead Artist or Admin on the studio home, an artist on My work, a client on
  *  their project (or the list of them when there are two or more). */
 export const load: PageServerLoad = async ({ fetch, request, locals, url, depends }) => {
 	const me = locals.me!;

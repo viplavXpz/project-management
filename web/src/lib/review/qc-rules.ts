@@ -62,17 +62,17 @@ function shareButton(i: DraftInput): DraftButton | null {
 	if (!mine) return null;
 	if (i.qc === 'passed') return { key: 'share', label: 'Share with client' };
 	if (!i.qcRequired) return { key: 'share', label: i.qc === 'needs_work' ? 'Share anyway' : 'Share with client' };
-	// QC is required and nobody passed it: only the Lead can go on, with a reason.
+	// QC is required and nobody passed it: only the Lead Artist can go on, with a reason.
 	return i.role === 'lead' ? { key: 'share_without', label: 'Share without QC…' } : null;
 }
 
 /** Whose turn it is, for somebody who may not share. */
 function whoShares(i: DraftInput): string {
 	if (i.internal) return 'This step is internal: the client never gets it.';
-	if (i.everShared && i.shareBy === 'artist') return 'Only the Lead can share it again.';
+	if (i.everShared && i.shareBy === 'artist') return 'Only the Lead Artist can share it again.';
 	if (i.qcRequired && i.qc !== 'passed') return 'This project needs QC before sharing.';
-	if (i.shareBy === 'artist') return 'Someone else on this project shares it. If nobody can, ask the Lead.';
-	return i.qc === 'passed' ? "It is on the Lead's home to share. Nothing to do for you." : 'The Lead shares on this project.';
+	if (i.shareBy === 'artist') return 'Someone else on this project shares it. If nobody can, ask the Lead Artist.';
+	return i.qc === 'passed' ? "It is on the Lead Artist's home to share. Nothing to do for you." : 'The Lead Artist shares on this project.';
 }
 
 export function draftButtons(i: DraftInput): DraftButtons {
@@ -80,7 +80,7 @@ export function draftButtons(i: DraftInput): DraftButtons {
 		return { others: i.mayUndo === false ? [] : [{ key: 'undo', label: 'Undo sharing' }], note: 'The message to the client goes out in a few minutes.' };
 	}
 	if (i.shared === 'sent') {
-		return { others: [], note: 'From here only the Lead can take it back.' };
+		return { others: [], note: 'From here only the Lead Artist can take it back.' };
 	}
 	const share = shareButton(i);
 	const mayAsk = i.mayAsk !== false;
@@ -111,7 +111,7 @@ export function draftButtons(i: DraftInput): DraftButtons {
 			break;
 		default: {
 			const ask: DraftButton = { key: 'ask', label: 'Send for QC' };
-			// A Lead who shares, where QC is not required, shares first; everyone else asks first.
+			// A Lead Artist who shares, where QC is not required, shares first; everyone else asks first.
 			if (share && (!mayAsk || (i.role === 'lead' && i.shareBy === 'lead' && share.key === 'share'))) {
 				main = share;
 				if (mayAsk) others.push(ask);

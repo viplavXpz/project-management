@@ -10,8 +10,10 @@
 	import { api, postJson } from '$lib/api/client';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import { timeOptions } from '$lib/admin/hours';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { repZone } from '../rep-zone';
@@ -20,9 +22,15 @@
 	import { LENGTHS, clockIn, defaultStart, inputsFor, instantOf, onceOnly, resultOf } from './book-meeting';
 	import type { GoogleStatus, Meeting, MeetingList, TeamMember } from './types';
 
-	let { personId, onbooked }: { personId: string; onbooked?: (m: { at: string }) => void } = $props();
+	let { personId, onbooked, open = $bindable(false), button = true }: {
+		personId: string;
+		onbooked?: (m: { at: string }) => void;
+		/** Whether the window is open: the "…" menu of the lead page opens it. */
+		open?: boolean;
+		/** Draw the Book meeting button (false when a menu opens the window instead). */
+		button?: boolean;
+	} = $props();
 
-	let open = $state(false);
 	let date = $state('');
 	let time = $state('');
 	let minutes = $state<number>(30);
@@ -118,7 +126,9 @@
 	}
 </script>
 
-<button type="button" class="btn quiet" onclick={() => (open = true)} data-testid="book-meeting">Book meeting</button>
+{#if button}
+	<button type="button" class="btn quiet" onclick={() => (open = true)} data-testid="book-meeting">Book meeting</button>
+{/if}
 
 <Dialog bind:open title={result ? 'Meeting booked' : 'Book a meeting'} dismissible={!mutator.busy}>
 	{#if result}
@@ -142,7 +152,7 @@
 					{#snippet children(a)}<DatePicker bind:value={date} label="Meeting day" min={today} {today} testid="meeting-date" {...a.kit} />{/snippet}
 				</Field>
 				<Field label="Time" width="date" hint={theirTime && !sameTime ? `${theirTime} their time` : undefined}>
-					{#snippet children(a)}<input class="input" type="time" step="900" bind:value={time} required {...a.input} data-testid="meeting-time" />{/snippet}
+					{#snippet children(a)}<Select bind:value={time} options={timeOptions([time])} placeholder="Pick a time" testid="meeting-time" {...a.kit} />{/snippet}
 				</Field>
 			</div>
 			<fieldset class="lengths">

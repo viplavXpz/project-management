@@ -152,7 +152,7 @@ test('single_project_opens_directly_and_says_nothing_is_needed', async ({ page, 
 	await expect(page).toHaveURL(new RegExp(`/projects/${project_visible}$`));
 	await expect(needsBox(page)).toContainText('Nothing for you right now');
 	await expect(waitingBox(page)).toHaveCount(0);
-	await expect(page.getByRole('link', { name: 'Projects', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Back to Projects', exact: true })).toHaveCount(0);
 });
 
 test('recorded_item_leaves_the_home', async ({ page, browser }) => {

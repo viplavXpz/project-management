@@ -69,3 +69,19 @@ export function toApiQuery(f: PeopleFilters, cursor?: string | null, limit = 50)
 export function activeCount(f: PeopleFilters): number {
 	return toQuery(f) === '' ? 0 : new URLSearchParams(toQuery(f)).size;
 }
+
+/** The Country filter's choices: "Any country", then the countries in use by name (codes as sent). */
+export function countryOptions(codes: string[], current: string): { value: string; label: string }[] {
+	const names = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'code' });
+	const all = new Set([...codes, current].map((c) => c.trim().toUpperCase()).filter(Boolean));
+	const label = (code: string) => {
+		try {
+			const name = names.of(code);
+			return !name || /^unknown/i.test(name) ? code : name;
+		} catch {
+			return code;
+		}
+	};
+	const options = [...all].map((value) => ({ value, label: label(value) })).sort((a, b) => a.label.localeCompare(b.label));
+	return [{ value: '', label: 'Any country' }, ...options];
+}

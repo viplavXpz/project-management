@@ -14,7 +14,11 @@
 	import { WHY_NOT } from './composer';
 	import type { EmailView } from './types';
 
-	let { personId }: { personId: string } = $props();
+	let { personId, button = true }: {
+		personId: string;
+		/** Draw the Send brochure button (false when the page's "…" menu starts it). */
+		button?: boolean;
+	} = $props();
 
 	const mutator = createMutator();
 	let choices = $state<{ id: string; name: string }[]>([]);
@@ -56,7 +60,8 @@
 
 	let lastView: EmailView | null = null;
 
-	async function start() {
+	/** Start sending: one click with one brochure, a small menu with several. */
+	export async function start() {
 		if (loading || mutator.busy) return;
 		loading = true;
 		try {
@@ -89,7 +94,7 @@
 </script>
 
 <span class="brochure">
-	<button
+	{#if button}<button
 		type="button"
 		class="btn quiet"
 		onclick={start}
@@ -97,7 +102,7 @@
 		aria-expanded={choices.length > 1 ? menuOpen : undefined}
 		aria-disabled={loading || mutator.busy ? 'true' : undefined}
 		data-testid="send-brochure">Send brochure</button
-	>
+	>{/if}
 	{#if menuOpen}
 		<ul class="menu" role="menu" aria-label="Which brochure">
 			{#each choices as c (c.id)}

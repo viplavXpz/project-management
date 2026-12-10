@@ -99,7 +99,10 @@ async fn booking_sets_ms_and_the_meeting_time(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(g.person_row(anita).await, ("MS".to_string(), Some(at())));
     let lines = g.summaries(anita).await;
-    assert!(lines.contains(&"UNKNOWN → MS".to_string()), "{lines:?}");
+    assert!(
+        lines.contains(&"Unknown → Meeting scheduled".to_string()),
+        "{lines:?}"
+    );
     assert!(
         lines.contains(&"Meeting booked: Fri 11 Dec, 3:30 pm IST".to_string()),
         "{lines:?}"

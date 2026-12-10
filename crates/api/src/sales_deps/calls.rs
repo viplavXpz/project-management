@@ -47,6 +47,27 @@ pub struct CallsDeps {
     /// The secret in the address of Exotel's callbacks (they are not signed).
     pub webhook_key: String,
     pub dest_format: DestFormat,
+    /// The names of the required variables that are not set (never their values).
+    pub missing: Vec<&'static str>,
+}
+
+/// The variables calling needs; without any of them calling is off.
+pub const REQUIRED: [&str; 7] = [
+    "EXOTEL_VOIP_ACCOUNT_SID",
+    "EXOTEL_VOIP_CUSTOMER_ID",
+    "EXOTEL_VOIP_API_KEY",
+    "EXOTEL_VOIP_API_TOKEN",
+    "EXOTEL_VOIP_APP_ID",
+    "EXOTEL_VOIP_APP_SECRET",
+    "EXOTEL_VOIP_WEBHOOK_KEY",
+];
+
+/// The required variables `get` does not give (or gives blank), by name. Never their values.
+pub fn missing_settings(get: impl Fn(&str) -> Option<String>) -> Vec<&'static str> {
+    REQUIRED
+        .into_iter()
+        .filter(|k| get(k).is_none_or(|v| v.trim().is_empty()))
+        .collect()
 }
 
 /// The key a test (and the browser-test server) puts in the callback address.
@@ -78,23 +99,16 @@ impl CallsDeps {
             voice_base_url: var("VOICE_BASE_URL"),
         };
         let webhook_key = var("WEBHOOK_KEY");
-        let configured = [
-            &cfg.account_sid,
-            &cfg.customer_id,
-            &cfg.api_key,
-            &cfg.api_token,
-            &cfg.app_id,
-            &cfg.app_secret,
-            &webhook_key,
-        ]
-        .iter()
-        .all(|v| !v.is_empty());
-        if !configured {
+        let missing = missing_settings(&get);
+        if !missing.is_empty() {
             // The browser-test server has no Exotel: it calls through the scripted fake.
             #[cfg(feature = "test-endpoints")]
             return Self::fake();
             #[cfg(not(feature = "test-endpoints"))]
-            return Self::default();
+            return Self {
+                missing,
+                ..Self::default()
+            };
         }
         let decoder = sip_secret_decoder(&var("SIP_KEY"));
         CallsDeps {
@@ -102,6 +116,7 @@ impl CallsDeps {
             fake: None,
             webhook_key,
             dest_format: DestFormat::parse(&var("INBOUND_DEST_FORMAT")),
+            missing: Vec::new(),
         }
     }
 
@@ -112,6 +127,7 @@ impl CallsDeps {
             fake: Some(fake),
             webhook_key: FAKE_WEBHOOK_KEY.into(),
             dest_format: DestFormat::Sip,
+            missing: Vec::new(),
         }
     }
 
@@ -217,5 +233,32 @@ mod tests {
         assert!(on.on() && on.fake.is_none());
         assert_eq!(on.webhook_key, "x");
         assert_eq!(on.dest_format, DestFormat::AppUser);
+        assert!(on.missing.is_empty());
+    }
+
+    #[test]
+    fn the_missing_variables_are_named_never_valued() {
+        assert_eq!(missing_settings(|_| None), REQUIRED.to_vec());
+        let some = |k: &str| match k {
+            "EXOTEL_VOIP_ACCOUNT_SID" => Some("AC123".to_string()),
+            "EXOTEL_VOIP_API_KEY" => Some("   ".to_string()),
+            k if k.starts_with("EXOTEL_VOIP_APP") => Some("x".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            missing_settings(some),
+            [
+                "EXOTEL_VOIP_CUSTOMER_ID",
+                "EXOTEL_VOIP_API_KEY",
+                "EXOTEL_VOIP_API_TOKEN",
+                "EXOTEL_VOIP_WEBHOOK_KEY"
+            ]
+        );
+        #[cfg(not(feature = "test-endpoints"))]
+        {
+            let off = CallsDeps::from_lookup(some);
+            assert!(!off.on());
+            assert_eq!(off.missing.len(), 4);
+        }
     }
 }

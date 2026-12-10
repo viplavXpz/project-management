@@ -106,7 +106,7 @@ test('a rep with calling on sees the dock Ready, and a second tab says it is not
 	await fakeSoftphone(second);
 	await second.goto(`${WEB}/sales/today`);
 	await hydrated(second);
-	await expect(second.getByTestId('phone-dock')).toContainText('This tab is not your phone');
+	await expect(second.getByTestId('phone-dock')).toContainText('Phone in another tab');
 	// The first tab closes: the second becomes the phone.
 	await page.close();
 	await expect(second.getByTestId('phone-dock')).toContainText('Ready');
@@ -119,7 +119,7 @@ test('a rep without calling sees "Call from my phone" and no dock @integration',
 	await page.goto(`/sales/people/${anita.id}`);
 	await hydrated(page);
 	await expect(page.getByTestId('phone-dock')).toHaveCount(0);
-	await page.getByRole('button', { name: anita.phone }).click();
+	await page.getByRole('button', { name: `Options for ${anita.phone}` }).click();
 	await expect(page.getByRole('menuitem', { name: /Call from my phone/ })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: /^Call$/ })).toHaveCount(0);
 });
@@ -134,7 +134,7 @@ test('Call from the menu, hang up, and the wrap-up opens with No answer @integra
 	await hydrated(page);
 	await expect(page.getByTestId('phone-dock')).toContainText('Ready');
 	// A row click never rings anyone: only the menu item does.
-	await page.getByRole('button', { name: anita.phone }).click();
+	await page.getByRole('button', { name: `Options for ${anita.phone}` }).click();
 	await page.getByRole('menuitem', { name: /^Call/ }).click();
 	const card = page.getByTestId('call-card');
 	await expect(card).toBeVisible();
@@ -158,7 +158,7 @@ test('leaving the sales area mid-call keeps the call card @integration', async (
 	await page.goto(`/sales/people/${anita.id}`);
 	await hydrated(page);
 	await expect(page.getByTestId('phone-dock')).toContainText('Ready');
-	await page.getByRole('button', { name: anita.phone }).click();
+	await page.getByRole('button', { name: `Options for ${anita.phone}` }).click();
 	await page.getByRole('menuitem', { name: /^Call/ }).click();
 	const card = page.getByTestId('call-card');
 	await expect(card).toBeVisible();
@@ -204,7 +204,7 @@ test('the Calls tab plays a recording @integration', async ({ page, request }) =
 	await expect(page.getByTestId('phone-dock')).toContainText('Ready');
 	const url = 'https://recordings.exotel.example/e2e.mp3';
 	await fake(request, { action: 'recording', url });
-	await page.getByRole('button', { name: anita.phone }).click();
+	await page.getByRole('button', { name: `Options for ${anita.phone}` }).click();
 	await page.getByRole('menuitem', { name: /^Call/ }).click();
 	await page.evaluate(() => (window as unknown as { __ring: (s: string, n: string) => void }).__ring('', ''));
 	await expect(page.getByTestId('call-card')).toContainText('On call');
@@ -218,12 +218,9 @@ test('the Calls tab plays a recording @integration', async ({ page, request }) =
 		recording_url: url
 	});
 	await page.getByTestId('call-hang-up').click();
-	// The wrap-up card opens over the page: shrink it to its pill (Escape in the card) to reach
-	// the tabs behind it.
-	const wrap = page.getByTestId('wrapup-card');
+	// The outcome form opens in the page by itself, with focus in it; the tabs sit under it.
+	const wrap = page.getByTestId('outcome-form');
 	await expect(wrap).toBeVisible({ timeout: 15_000 });
-	await wrap.locator('h2').press('Escape');
-	await expect(wrap).toBeHidden();
 	await page.getByRole('tab', { name: 'Calls' }).click();
 	await expect(page.getByTestId('calls-tab')).toContainText('Answered');
 	await page.getByRole('button', { name: 'Play' }).click({ timeout: 30_000 });
@@ -242,9 +239,9 @@ async function reachable(l: Locator): Promise<boolean> {
 	});
 }
 
-test('at phone width the dock keeps clear of the page, the wrap-up card and dialogs @integration', async ({ page, request }) => {
+test('at phone width the phone pill is in the top bar, not over the page, and the outcome sheet is reachable @integration', async ({ page, request }) => {
 	// QA I3: the Ready pill sat over a name in Today, the card's "WhatsApp instead", and the
-	// Cancel of the meeting dialog.
+	// Cancel of the meeting dialog. It now lives in the top bar, beside the bell.
 	await page.setViewportSize({ width: 390, height: 844 });
 	const f = await salesFixture(request);
 	const anita = anitaOf(f);
@@ -254,33 +251,30 @@ test('at phone width the dock keeps clear of the page, the wrap-up card and dial
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	const dock = page.getByTestId('phone-dock');
+	const dock = page.getByTestId('top-bar').getByTestId('phone-dock');
 	await expect(dock).toContainText('Ready');
-	// Any row brought into view (as the keyboard or a link does) stands clear of the dock, and so
-	// does the end of the page.
+	// Any row brought into view stands clear of it, and so does the end of the page.
 	const rows = page.getByTestId(/today-row/);
 	await expect(rows.nth(3)).toBeVisible();
 	for (const row of [rows.nth(1), rows.nth(3), rows.last()]) {
 		await row.evaluate((el) => el.scrollIntoView({ block: 'end' }));
 		expect(await reachable(row)).toBe(true);
 	}
-	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-	expect(await reachable(rows.last())).toBe(true);
 
-	// A dialog is above the dock.
+	// A dialog is above the page: Book meeting from the "…" menu.
 	await page.goto(`/sales/people/${anita.id}`);
 	await hydrated(page);
-	await page.getByTestId('book-meeting').first().click();
+	await page.getByRole('button', { name: /^More for/ }).click();
+	await page.getByRole('menuitem', { name: 'Book meeting' }).click();
 	await expect(page.getByRole('dialog', { name: 'Book a meeting' })).toBeVisible();
-	expect(await reachable(dock)).toBe(false);
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('dialog', { name: 'Book a meeting' })).toHaveCount(0);
 
-	// The wrap-up card is above the dock: every one of its buttons can be pressed.
-	await page.getByTestId('phone-menu').first().click();
-	await page.getByRole('menuitem', { name: 'Call from my phone' }).click();
-	const card = page.getByTestId('wrapup-card');
+	// After a call the outcome opens as a sheet over the page: every one of its buttons can be pressed.
+	await page.getByTestId('call-main').click();
+	const card = page.getByTestId('outcome-form');
 	await expect(card).toBeVisible();
+	await card.getByTestId('toggle-no-answer').click();
 	for (const id of ['wrapup-save', 'call-again', 'whatsapp-instead', 'call-back-on']) {
 		const b = card.getByTestId(id);
 		await b.scrollIntoViewIfNeeded();

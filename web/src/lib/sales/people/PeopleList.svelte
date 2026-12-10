@@ -14,17 +14,20 @@
 	import { invalidate } from '$app/navigation';
 	import { sdrText } from '../followups';
 	import { ownerText } from './assign';
-	import { EMPTY_FILTERS, activeCount, toApiQuery, toQuery, type PeopleFilters } from './filters';
+	import { activeCount, countryOptions, toApiQuery, toQuery, type PeopleFilters } from './filters';
 	import MoveDialog from './MoveDialog.svelte';
 	import type { PersonItem, PersonPage, StatusDef } from './types';
 
-	let { page, filters, statuses, canSeeAll, canMove = false }: {
+	let { page, filters, statuses, canSeeAll, canMove = false, countries }: {
 		page: PersonPage;
 		filters: PeopleFilters;
 		statuses: StatusDef[];
 		canSeeAll: boolean;
 		/** The sales lead: select rows and move them to a rep or the pool (design §9.2). */
 		canMove?: boolean;
+		/** The countries people are in (ISO codes), for the Country filter. */
+		countries?: string[];
+		// Without the server's list, the countries of the people loaded so far.
 	} = $props();
 
 	let picked = $state<string[]>([]);
@@ -53,6 +56,7 @@
 	});
 
 	const items = $derived([...page.items, ...extra]);
+	const inUse = $derived(countries ?? [...new Set(items.flatMap((p) => (p.country ? [p.country] : [])))]);
 	const today = istToday();
 	const labels = $derived(new Map(statuses.map((s) => [s.code, s.label])));
 
@@ -124,7 +128,7 @@
 		<Select
 			label="Status"
 			value={filters.status}
-			options={[{ value: '', label: 'Any status' }, ...statuses.filter((s) => !s.hidden || s.code === filters.status).map((s) => ({ value: s.code, label: `${s.code} · ${s.label}` }))]}
+			options={[{ value: '', label: 'Any status' }, ...statuses.filter((s) => !s.hidden || s.code === filters.status).map((s) => ({ value: s.code, label: `${s.short_code ?? s.code} · ${s.label}` }))]}
 			onValueChange={(v) => apply({ status: v })}
 			testid="filter-status"
 		/>
@@ -141,17 +145,9 @@
 			testid="filter-follow-up"
 		/>
 	</div>
-	<label>
-		<span class="sr-only">Country</span>
-		<input
-			class="input country"
-			placeholder="Country"
-			maxlength="2"
-			value={filters.country}
-			onchange={(e) => apply({ country: e.currentTarget.value.toUpperCase() })}
-			data-testid="filter-country"
-		/>
-	</label>
+	<div class="filter">
+		<Select label="Country" value={filters.country} options={countryOptions(inUse, filters.country)} onValueChange={(v) => apply({ country: v })} testid="filter-country" />
+	</div>
 	{#if canSeeAll}
 		<label class="check"><input type="checkbox" checked={filters.unassigned} onchange={(e) => apply({ unassigned: e.currentTarget.checked })} /> Unassigned</label>
 	{/if}
@@ -205,7 +201,6 @@
 			tone={tone(p)}
 			detail={detail(p)}
 			date={p.follow_up_on ? rowDay(p.follow_up_on, today) : ''}
-			action={{ label: 'Open', href: `/sales/people/${p.id}` }}
 			menu={[
 				...(p.main_phone ? [{ label: 'Copy number', onselect: () => void navigator.clipboard?.writeText(p.main_phone ?? '') }] : []),
 				...(p.company_id ? [{ label: 'Open company', href: `/sales/companies/${p.company_id}` }] : [])
@@ -239,23 +234,31 @@
 		align-items: center;
 		margin-bottom: var(--space-4);
 	}
+	/* One row at desktop width: the search takes what the filters leave. */
 	.search {
-		flex: 1 1 18rem;
+		flex: 1 1 12rem;
 		min-width: 0;
 	}
 	.search input {
 		width: 100%;
 	}
-	.country {
-		width: 6rem;
-	}
 	.filter {
-		min-width: 10rem;
+		flex: 0 1 9.5rem;
+		min-width: 0;
 	}
-	.check {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
+	@media (min-width: 900px) {
+		.bar {
+			flex-wrap: nowrap;
+		}
+		.bar > :global(.btn),
+		.bar > :global(.check) {
+			flex: none;
+		}
+	}
+	@media (max-width: 767px) {
+		.filter {
+			flex: 1 1 9rem;
+		}
 	}
 	.movebar {
 		display: flex;
@@ -278,13 +281,5 @@
 	}
 	.note {
 		color: var(--text-2);
-	}
-	.sr-only {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-		white-space: nowrap;
 	}
 </style>

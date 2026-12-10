@@ -90,6 +90,12 @@ export function dismissUndo() {
 	for (const t of toasts.filter((x) => x.undo)) dismiss(t.id);
 }
 
+/** Take every toast down: the next lead opens with a clean page (the last one's "Saved" is not
+ *  about this one). */
+export function clearToasts() {
+	for (const t of [...toasts]) dismiss(t.id);
+}
+
 export function dismiss(id: number) {
 	start(id, 0);
 	const i = toasts.findIndex((t) => t.id === id);

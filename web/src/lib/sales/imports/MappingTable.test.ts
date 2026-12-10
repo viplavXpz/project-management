@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { canStart, columnError, duplicateTargets, mappingErrors, setColumn, targetLabel } from './mapping';
-import type { Mapping } from './types';
+import { canStart, columnError, duplicateTargets, isSheetName, mappingErrors, mappingStartsOpen, mappingSummary, setColumn, targetLabel, unrecognisedColumns } from './mapping';
+import type { Mapping, Target } from './types';
 
 describe('the mapping of columns', () => {
 	it('a_column_can_be_remapped', () => {
@@ -40,5 +40,43 @@ describe('the mapping of columns', () => {
 	it('names_the_targets_in_plain_words', () => {
 		expect(targetLabel('corporate_phone')).toBe('Company phone');
 		expect(targetLabel('follow_up_date')).toBe('Follow-up date');
+	});
+});
+
+describe('the folded mapping', () => {
+	const col = (header: string, target: Target | null) => ({ header, sample: [], target });
+
+	it('says_all_columns_recognised_and_stays_folded_when_each_one_has_a_meaning', () => {
+		const cols = [col('Name', 'name'), col('Phone', 'phone')];
+		expect(unrecognisedColumns(cols)).toEqual([]);
+		expect(mappingSummary(cols)).toBe('All 2 columns recognised');
+		expect(mappingStartsOpen(cols)).toBe(false);
+	});
+
+	it('opens_by_itself_and_names_the_count_when_a_column_was_not_recognised', () => {
+		const cols = [col('Name', 'name'), col('Phone', 'phone'), col('Zodiac', null)];
+		expect(unrecognisedColumns(cols)).toEqual([2]);
+		expect(mappingSummary(cols)).toBe('1 of 3 columns not recognised');
+		expect(mappingStartsOpen(cols)).toBe(true);
+	});
+
+	it('one_column_reads_in_the_singular', () => {
+		expect(mappingSummary([col('Name', 'name')])).toBe('The column is recognised');
+	});
+
+	it('opens_when_the_file_cannot_be_started_as_it_is_even_if_every_column_is_recognised', () => {
+		// Recognised, but nothing holds a phone or email: the person has to look.
+		const cols = [col('Name', 'name'), col('Title', 'job_title')];
+		expect(mappingStartsOpen(cols)).toBe(true);
+	});
+});
+
+describe('the sheet drop zone', () => {
+	it('takes_csv_and_excel_names_and_nothing_else', () => {
+		expect(isSheetName('Leads.CSV')).toBe(true);
+		expect(isSheetName('leads.xlsx')).toBe(true);
+		expect(isSheetName('leads.tsv')).toBe(true);
+		expect(isSheetName('photo.png')).toBe(false);
+		expect(isSheetName('leads')).toBe(false);
 	});
 });

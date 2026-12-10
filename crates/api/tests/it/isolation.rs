@@ -354,6 +354,7 @@ async fn me_lists_capability_keys_not_role_names(pool: PgPool) {
     assert_eq!(
         keys_of(&v),
         vec![
+            "calling_on",
             "display_name",
             "preview_of",
             "project_caps",

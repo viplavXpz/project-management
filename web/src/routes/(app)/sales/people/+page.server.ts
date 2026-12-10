@@ -10,9 +10,10 @@ export const load: PageServerLoad = async ({ fetch, request, url, depends }) => 
 	depends('app:sales_today');
 	const cookie = request.headers.get('cookie');
 	const filters = fromQuery(url.searchParams);
-	const [people, statuses] = await Promise.all([
+	const [people, statuses, countries] = await Promise.all([
 		api(fetch, `/api/sales/people?${toApiQuery(filters)}`, { cookie }),
-		api(fetch, '/api/sales/statuses', { cookie })
+		api(fetch, '/api/sales/statuses', { cookie }),
+		api(fetch, '/api/sales/people/countries', { cookie })
 	]);
 	for (const r of [people, statuses]) {
 		if (r.status === 401) redirect(303, `/sign-in?return_to=${encodeURIComponent(url.pathname + url.search)}`);
@@ -20,6 +21,9 @@ export const load: PageServerLoad = async ({ fetch, request, url, depends }) => 
 		if (!r.ok) error(500, await errorText(r));
 	}
 	return {
+		// The countries of the people this person sees; if the list could not be had, the Select
+		// shows the countries of the people loaded.
+		countries: countries.ok ? ((await countries.json()) as { countries: string[] }).countries : undefined,
 		filters,
 		page: (await people.json()) as PersonPage,
 		statuses: ((await statuses.json()) as StatusesResponse).statuses

@@ -3815,6 +3815,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/people/countries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["countries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/people/{id}": {
         parameters: {
             query?: never;
@@ -4007,22 +4023,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sales/reps/{id}/role": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["set_role"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/sales/settings/calling": {
         parameters: {
             query?: never;
@@ -4095,12 +4095,28 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put: operations["put_statuses_route"];
-        post?: never;
+        put?: never;
+        post: operations["create_status_route"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/sales/settings/statuses/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_status_route"];
+        options?: never;
+        head?: never;
+        patch: operations["update_status_route"];
         trace?: never;
     };
     "/api/sales/statuses": {
@@ -4112,6 +4128,22 @@ export interface paths {
         };
         get: operations["statuses"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/team/{user_id}/takes-leads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_takes_leads"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4429,17 +4461,17 @@ export interface components {
              */
             projects_left_without_decider?: string[];
             /**
+             * @description Where the role is held: `studio` (a studio role) or `sales` (a sales role: the person uses
+             *     Sales and nothing of the studio).
+             */
+            role_area?: string | null;
+            /**
              * Format: uuid
-             * @description Studio users only.
+             * @description Studio-side users only: their one role, a studio role or a sales role.
              */
             role_id?: string | null;
-            /** @description Studio users only: a client user's roles are per project. */
+            /** @description Studio-side users only: a client user's roles are per project. */
             role_name?: string | null;
-            /**
-             * @description Studio users only: their sales role (sales CRM), if any. A sales-only person has this and
-             *     no `role_id`.
-             */
-            sales_role_name?: string | null;
             side: string;
             status: string;
         };
@@ -5010,18 +5042,32 @@ export interface components {
             number_e164: string;
             /** Format: uuid */
             person_id?: string | null;
+            /** @description The status's key. */
             status?: string | null;
+            /** @description The status's shown code. */
+            status_code?: string | null;
+            /** @description The status's name. */
+            status_label?: string | null;
         };
         CallingConfig: {
             /** @description Country codes browser calling is on for (`+91`). */
             countries: string[];
+            /**
+             * @description Browser calling is on for the caller. `false` (with no `login`) when the server is not
+             *     set up for calling or the caller's calling is not switched on.
+             */
             enabled: boolean;
-            login: components["schemas"]["SoftphoneLoginView"];
+            login?: null | components["schemas"]["SoftphoneLoginView"];
         };
         /** @description The calling settings (studio). */
         CallingSettingsView: {
             /** @description Country codes browser calling is on for, each `+<digits>`. */
             countries: string[];
+            /**
+             * @description The server settings (environment variable names, never values) calling needs and does
+             *     not have; empty when calling is set up. Ignored when sent.
+             */
+            missing_on_server?: string[];
             /**
              * Format: int32
              * @description Recordings are deleted after this many months.
@@ -5469,7 +5515,12 @@ export interface components {
             job_title?: string | null;
             main_phone?: string | null;
             name: string;
+            /** @description The status's key. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
         };
         /** @description Who has a comment, as studio users read it (the name as in `ActorRef`). */
         CommentAssignee: {
@@ -5785,6 +5836,11 @@ export interface components {
             late: number;
             /** Format: int32 */
             waiting_on_client: number;
+        };
+        /** @description The countries of the people the caller sees (the People filter's choices). */
+        CountriesInUse: {
+            /** @description ISO codes (`IN`), in order, each once. */
+            countries: string[];
         };
         CreateCompany: {
             name: string;
@@ -6133,6 +6189,27 @@ export interface components {
             comment_id: string;
             /** @description The reader pressed "Disagree" on it. */
             mine: boolean;
+        };
+        /** @description A person the rep called today, to go back to. */
+        DoneTodayItem: {
+            /**
+             * Format: date-time
+             * @description The last call (or its wrap-up).
+             */
+            at: string;
+            company_name?: string | null;
+            /** Format: date */
+            follow_up_on?: string | null;
+            follow_up_time?: string | null;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** @description The status's key. */
+            status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
         };
         DownloadLink: {
             expires_at: string;
@@ -6752,7 +6829,12 @@ export interface components {
             id: string;
             name: string;
             phone?: string | null;
+            /** @description The status's key. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
         };
         ImportPreview: {
             columns: components["schemas"]["ImportColumn"][];
@@ -6990,6 +7072,14 @@ export interface components {
         };
         /** @enum {string} */
         Lane: "working" | "meeting" | "closed";
+        /** @description The newest note or wrap-up remark of a person. */
+        LastNoteView: {
+            /** Format: date-time */
+            at: string;
+            /** @description Who wrote it; null for the tool's own (an import). */
+            by?: string | null;
+            text: string;
+        };
         /** @description "Latest seen" (D12): the review version shared most recently. */
         LatestSeenView: {
             approved_how?: null | components["schemas"]["ApprovalHow"];
@@ -7077,8 +7167,13 @@ export interface components {
             raw_phone?: string | null;
             remarks?: string | null;
             segment?: string | null;
-            /** @description One of the studio's status codes, when the cell said one. */
+            /**
+             * @description One of the studio's status keys, when the cell named one (see
+             *     [`MappedRow::resolve_status`]).
+             */
             status?: string | null;
+            /** @description The status cell as written, read against the studio's statuses at write time. */
+            status_text?: string | null;
             sub_segment?: string | null;
             website?: string | null;
         };
@@ -7088,6 +7183,11 @@ export interface components {
              * @description Freelancers: the last day (IST) they can sign in and work. Absent for everyone else.
              */
             access_ends_on?: string | null;
+            /**
+             * @description Browser calling is on for the caller (the server is set up and their calling is switched
+             *     on): only then may the web ask `/api/sales/calling/config`.
+             */
+            calling_on: boolean;
             display_name: string;
             preview_of?: null | components["schemas"]["PreviewInfo"];
             /** @description Dotted capability keys held on each project the caller is an active member of. */
@@ -7605,6 +7705,21 @@ export interface components {
             /** Format: date */
             to_on: string;
         };
+        /** @description A new status. */
+        NewStatusBody: {
+            colour?: string | null;
+            hidden: boolean;
+            /** @description The name, 1 to 40 characters. */
+            label: string;
+            lane: components["schemas"]["Lane"];
+            needs_follow_up: boolean;
+            quick_button: boolean;
+            /**
+             * @description 1 to 12 of A-Z, 0-9 and _ (sent in small letters it is taken in capitals), unique in the
+             *     studio. Left out: suggested from the name (initials, `HP` for "Hot prospect").
+             */
+            short_code?: string | null;
+        };
         /** @description A project's next date. */
         NextDate: {
             agreed: boolean;
@@ -7951,7 +8066,12 @@ export interface components {
             parked_at: string;
             /** Format: uuid */
             person_id: string;
+            /** @description The status's key. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
             /** Format: int32 */
             tries: number;
         };
@@ -8073,6 +8193,7 @@ export interface components {
             lane: string;
             /** Format: date-time */
             last_activity_at?: string | null;
+            last_note?: null | components["schemas"]["LastNoteView"];
             lead_category?: string | null;
             /** Format: date */
             lead_date?: string | null;
@@ -8083,6 +8204,11 @@ export interface components {
             main_phone?: string | null;
             /** Format: date-time */
             meeting_at?: string | null;
+            /**
+             * Format: uuid
+             * @description The booked meeting (`/api/sales/meetings/{id}` moves or cancels it).
+             */
+            meeting_id?: string | null;
             meeting_remarks?: string | null;
             name: string;
             /** Format: uuid */
@@ -8097,10 +8223,20 @@ export interface components {
              */
             sdr_id?: string | null;
             sdr_name?: string | null;
+            /** @description The status's key. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
             time_zone?: string | null;
             /** Format: int32 */
             tries: number;
+            /**
+             * Format: int32
+             * @description The studio's try limit (the retry rule), for "2 of 5".
+             */
+            tries_max: number;
             /**
              * Format: date-time
              * @description Send back with an edit: a changed person answers `409 stale`.
@@ -8141,7 +8277,12 @@ export interface components {
             sdr_id?: string | null;
             /** @description Only for callers who hold `sales.see_all`. */
             sdr_name?: string | null;
+            /** @description The status's key. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
             time_zone?: string | null;
             /** Format: int32 */
             tries: number;
@@ -8571,9 +8712,6 @@ export interface components {
         ProjectWatermarkBody: {
             enabled: boolean;
         };
-        PutStatuses: {
-            statuses: components["schemas"]["SalesStatusBody"][];
-        };
         QcAnswerBody: {
             /** @description `false`: needs work. */
             passed: boolean;
@@ -8851,6 +8989,11 @@ export interface components {
             /** @description `null` without `people.view_artist_names`. */
             name?: string | null;
         };
+        /** @description Removing a status: where its people go (required when people are on it). */
+        RemoveStatusBody: {
+            /** @description Another status's key, not hidden. */
+            move_to?: string | null;
+        };
         RenameBody: {
             name: string;
         };
@@ -9061,7 +9204,12 @@ export interface components {
             id: string;
             name: string;
             phone?: string | null;
+            /** @description The status's key. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
         };
         /** @enum {string} */
         ReviewState: "not_shared" | "with_client" | "with_studio" | "extra_pending" | "approved";
@@ -9128,9 +9276,14 @@ export interface components {
             project_scope?: null | components["schemas"]["ScopeIn"];
         };
         RoleView: {
+            /**
+             * @description `studio` (held as a studio role) or `sales` (a sales role: the person uses Sales and
+             *     nothing of the studio).
+             */
+            area: string;
             builtin_key?: string | null;
             caps: string[];
-            /** @description The Admin role's capability set is fixed. */
+            /** @description The Admin role's and the sales roles' capability sets are fixed here. */
             caps_fixed: boolean;
             /** @description A custom role nobody references can be deleted. */
             deletable: boolean;
@@ -9348,8 +9501,12 @@ export interface components {
             id: string;
             name: string;
             phone?: string | null;
-            /** @description Status code, for example `DC`. */
+            /** @description The status's key, for example `DC`. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
         };
         /** @description A rep covering an away colleague's due people for some dates. */
         SalesCoverView: {
@@ -9431,27 +9588,25 @@ export interface components {
         SalesRepsResponse: {
             reps: components["schemas"]["SalesRepView"][];
         };
-        /** @description The sales role to give (`sales_rep` or `sales_lead`), or null to take it away. */
-        SalesRoleBody: {
-            role?: string | null;
-        };
-        /** @description One status of the list. */
-        SalesStatusBody: {
-            /** @description Capital letters, digits and `_`, starting with a letter, up to 20. */
-            code: string;
-            colour?: string | null;
-            hidden: boolean;
-            label: string;
-            lane?: null | components["schemas"]["Lane"];
-            needs_follow_up: boolean;
-            quick_button: boolean;
-        };
-        /** @description An active studio-side person and their sales role. */
+        /** @description An active studio-side person (not a freelancer) and their one role. */
         SalesTeamMember: {
             email?: string | null;
             name: string;
-            /** @description `sales_rep`, `sales_lead`, or null for none. */
-            role?: string | null;
+            /** @description `studio` or `sales`. */
+            role_area?: string | null;
+            /** Format: uuid */
+            role_id?: string | null;
+            /**
+             * @description The built-in key (`admin`, `lead`, `artist`, `sales_rep`, `sales_lead`, ...); null for a
+             *     custom role.
+             */
+            role_key?: string | null;
+            role_name?: string | null;
+            /**
+             * @description Admins only (absent for anyone else): whether they take leads, that is appear among the
+             *     reps, get a Today list and can be given leads.
+             */
+            takes_leads?: boolean | null;
             /** Format: uuid */
             user_id: string;
         };
@@ -9875,22 +10030,66 @@ export interface components {
         StatusBody: {
             status: components["schemas"]["WorkStatus"];
         };
-        /** @description One row of `app.sales_statuses`. */
-        StatusDef: {
+        /** @enum {string} */
+        StatusIn: "active" | "deactivated";
+        /**
+         * @description Move one place up or down the list.
+         * @enum {string}
+         */
+        StatusMove: "up" | "down";
+        /** @description Changes to a status; a field left out stays as it is. */
+        StatusPatchBody: {
+            colour?: string | null;
+            hidden?: boolean | null;
+            label?: string | null;
+            lane?: null | components["schemas"]["Lane"];
+            move?: null | components["schemas"]["StatusMove"];
+            needs_follow_up?: boolean | null;
+            quick_button?: boolean | null;
+            short_code?: string | null;
+        };
+        /** @description One status of the studio's list. */
+        StatusView: {
+            /** @description The key: never changes; what people, the timeline and every write name. */
             code: string;
+            colour: string;
+            /** @description May be removed (every status but the nine). */
+            deletable: boolean;
             hidden: boolean;
+            /** @description The name, shown wherever the status is. */
             label: string;
             lane: components["schemas"]["Lane"];
             needs_follow_up: boolean;
+            /**
+             * Format: int64
+             * @description People on it: everyone's for holders of `sales.settings`, else those the caller sees.
+             */
+            people: number;
             /** Format: int32 */
             position: number;
             quick_button: boolean;
+            /** @description The shown code (1 to 12 of A-Z, 0-9 and _; unique in the studio; editable). */
+            short_code: string;
+            /**
+             * @description One of the nine the tool relies on (UNKNOWN, NR, RE, NNF, MS, CO, DC, FU, CB): renamed,
+             *     re-coded and hidden, never removed; their lane stays.
+             */
+            system: boolean;
         };
-        /** @enum {string} */
-        StatusIn: "active" | "deactivated";
+        /** @description What a status write answers: the key written and the whole list, in order. */
+        StatusesChanged: {
+            /** @description The status created, changed or removed. */
+            key: string;
+            /**
+             * Format: int64
+             * @description People moved: by a removal, or by a lane change (0 otherwise).
+             */
+            moved: number;
+            statuses: components["schemas"]["StatusView"][];
+        };
         StatusesResponse: {
             lost_reasons: string[];
-            statuses: components["schemas"]["StatusDef"][];
+            statuses: components["schemas"]["StatusView"][];
         };
         /**
          * @description A studio status action. `Reopen` undoes `not_changing` or `in_progress` (client comments)
@@ -10110,6 +10309,10 @@ export interface components {
              */
             segments: string[];
         };
+        /** @description "Takes leads", on or off. */
+        TakesLeadsBody: {
+            on: boolean;
+        };
         /**
          * @description What a column can hold. The first 23 are the old sheet's columns; `FirstName`, `LastName` and
          *     `ApolloId` are for exports that split a name or carry Apollo's own id.
@@ -10170,14 +10373,23 @@ export interface components {
             actor_name?: string | null;
             /** Format: date-time */
             at: string;
+            /** @description The keys stay in `data` (`from`, `to`). */
             data: unknown;
+            /**
+             * @description A status change or wrap-up: the name of the status before ("a removed status" for one
+             *     that no longer exists). The names the entry was written with, when it stored them.
+             */
+            from_label?: string | null;
             /** Format: uuid */
             id: string;
             /** @description `note`, `status`, `owner`, `import`, `meeting`, `whatsapp`, `email`, `call` or `onboarded`. */
             kind: string;
             /** Format: uuid */
             ref_id?: string | null;
+            /** @description In words: a status change or a wrap-up names the statuses (never their keys). */
             summary: string;
+            /** @description A status change or wrap-up: the name of the status after. */
+            to_label?: string | null;
         };
         TimelinePage: {
             items: components["schemas"]["TimelineItem"][];
@@ -10232,6 +10444,8 @@ export interface components {
             due_at?: string | null;
             /** @description Inside working hours in the person's zone. */
             inside_hours: boolean;
+            /** @description The first line of the newest note or wrap-up remark. */
+            last_note?: string | null;
             /** @description The person's own clock now, "11:20 am". */
             local_time: string;
             main_phone?: string | null;
@@ -10243,14 +10457,26 @@ export interface components {
              *     when the person belongs to a colleague the rep covers for.
              */
             reason: string;
+            /** @description The status's key. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
         };
         TodayResponse: {
             /**
              * Format: int64
-             * @description Different people called today (the rep's day).
+             * @description Different people the rep had a call with today (the rep's day; outgoing or incoming,
+             *     the same calls `done_today` lists), for the "18 of 50 called" header.
              */
             called_today: number;
+            /**
+             * @description The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped
+             *     up or not: the calls `called_today` counts), newest first, at most 100, as they are now.
+             *     People moved to another rep since are left out, so the list can be shorter than the count.
+             */
+            done_today: components["schemas"]["DoneTodayItem"][];
             /** Format: uuid */
             rep_id: string;
             rep_name: string;
@@ -11192,7 +11418,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description already_exists (an account: give a sales role on the Sales team screen), already_invited */
+            /** @description already_exists (an account: change their role in Admin > People), already_invited */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12187,6 +12413,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description side_mismatch, unknown_role, role_exceeds_actor, freelancer_requires_assigned_scope, role_not_allowed_for_freelancer, move_leads_first, own_role_to_sales, last_admin, access_end_invalid, never_accepted, person_erased, end_date_required */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18899,6 +19126,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description `enabled: false` when calling is off for the caller */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18907,7 +19135,7 @@ export interface operations {
                     "application/json": components["schemas"]["CallingConfig"];
                 };
             };
-            /** @description calling is off for the caller */
+            /** @description not_found: the caller has no sales role */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -20863,7 +21091,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description not_a_closed_status | onboard_instead | too_many */
+            /** @description status_gone (with `message`: the status was removed) | not_a_closed_status | onboard_instead | too_many */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20955,6 +21183,31 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    countries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CountriesInUse"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21243,7 +21496,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description follow_up_date_required, meeting_time_required, unknown_status, reason_required or onboard_instead (CO is set by onboarding) */
+            /** @description follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required or onboard_instead (CO is set by onboarding) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21319,7 +21572,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back */
+            /** @description invalid, status_gone (the status was removed; with `message`), follow_up_date_required, meeting_time_required, reason_required, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21450,45 +21703,6 @@ export interface operations {
                 content?: never;
             };
             /** @description no_one_to_take_it | same_rep */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    set_role: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SalesRoleBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SalesRoleBody"];
-                };
-            };
-            /** @description not_found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description unknown_role */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21751,7 +21965,7 @@ export interface operations {
             };
         };
     };
-    put_statuses_route: {
+    create_status_route: {
         parameters: {
             query?: never;
             header?: never;
@@ -21760,16 +21974,16 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PutStatuses"];
+                "application/json": components["schemas"]["NewStatusBody"];
             };
         };
         responses: {
-            200: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusesResponse"];
+                    "application/json": components["schemas"]["StatusesChanged"];
                 };
             };
             404: {
@@ -21778,7 +21992,86 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description too_many_quick_buttons, builtin_cannot_be_deleted, status_in_use or invalid_status */
+            /** @description invalid_code, code_taken, invalid_status or too_many_quick_buttons; each with `message`, a plain sentence */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_status_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The status's key (`code`) */
+                key: string;
+            };
+            cookie?: never;
+        };
+        /** @description Optional: needed when people are on the status */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveStatusBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusesChanged"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description system_status, move_to_required (with `people`, the count) or invalid_move_to; each with `message` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_status_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The status's key (`code`) */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusPatchBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusesChanged"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_code, code_taken, invalid_status, lane_fixed, too_many_quick_buttons, or meeting_lane_has_people (a new meeting lane while people are on the status; with `people`, the count); each with `message`. A new lane moves the status's people (`moved`: how many), closed clearing their follow-up and next try, with a timeline entry each. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21805,6 +22098,45 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_takes_leads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakesLeadsBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TakesLeadsBody"];
+                };
+            };
+            /** @description not_found: no sales.settings, or not an active Admin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description move_leads_first: turning it off would leave them owning open leads */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

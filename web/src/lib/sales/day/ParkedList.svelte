@@ -7,6 +7,8 @@
 	import { api, postJson } from '$lib/api/client';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import List from '$lib/ui/List.svelte';
+	import ListRow from '$lib/ui/ListRow.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import OnboardFor from '../lead/OnboardFor.svelte';
@@ -102,6 +104,8 @@
 		if (result.status === 'error') attempt++;
 	}
 
+	const rowDetail = (i: ParkedItem) =>
+		[i.company_name, (i.owner_name ?? 'Nobody'), i.tries === 1 ? '1 try' : `${i.tries} tries`].filter(Boolean).join(' · ');
 	const when = (iso: string) =>
 		new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 </script>
@@ -120,86 +124,110 @@
 	<EmptyState line={paged ? 'No more parked leads.' : 'No parked leads. Leads land here when their tries run out.'} testid="parked-empty" />
 {:else}
 	<div class="bar" role="group" aria-label="With the selected leads">
-		<label class="check">
-			<input type="checkbox" checked={all} onchange={(e) => toggleAll(e.currentTarget.checked)} data-testid="parked-all" />
-			Select all
-		</label>
-		<span class="count">{none ? 'None selected' : `${plural(picked.length)} selected`}</span>
-		<span class="gap"></span>
-		<div class="pick">
-			<label for="parked-to">Bring back to</label>
-			<Select id="parked-to" bind:value={to} options={[{ value: '', label: 'Their own rep' }, ...reps.map((r) => ({ value: r.user_id, label: r.name }))]} testid="parked-to" />
+		<div class="who">
+			<label class="check">
+				<input type="checkbox" checked={all} onchange={(e) => toggleAll(e.currentTarget.checked)} data-testid="parked-all" />
+				Select all
+			</label>
+			<span class="count">{none ? 'None selected' : `${plural(picked.length)} selected`}</span>
 		</div>
-		<button type="button" class="btn quiet" aria-disabled={none ? 'true' : undefined} onclick={bringBack} data-testid="parked-bring-back">Bring back</button>
-		<div class="pick">
-			<label for="parked-close-as">Close as</label>
-			<Select id="parked-close-as" bind:value={closeAs} options={CLOSED_STATUSES} testid="parked-close-as" />
+		<div class="act">
+			<div class="pick">
+				<label for="parked-to">Bring back to</label>
+				<div class="with">
+					<Select id="parked-to" bind:value={to} options={[{ value: '', label: 'Their own rep' }, ...reps.map((r) => ({ value: r.user_id, label: r.name }))]} testid="parked-to" />
+					<button type="button" class="btn quiet" aria-disabled={none ? 'true' : undefined} onclick={bringBack} data-testid="parked-bring-back">Bring back</button>
+				</div>
+			</div>
+			<div class="pick">
+				<label for="parked-close-as">Close as</label>
+				<div class="with">
+					<Select id="parked-close-as" bind:value={closeAs} options={CLOSED_STATUSES} testid="parked-close-as" />
+					<button type="button" class="btn quiet" aria-disabled={none ? 'true' : undefined} onclick={close} data-testid="parked-close">Close</button>
+				</div>
+			</div>
 		</div>
-		<button type="button" class="btn quiet" aria-disabled={none ? 'true' : undefined} onclick={close} data-testid="parked-close">Close</button>
 	</div>
 
-	<table class="table" data-testid="parked-table">
-		<caption class="sr-only">Parked leads</caption>
-		<thead>
-			<tr><th scope="col"><span class="sr-only">Selected</span></th><th scope="col">Person</th><th scope="col">Rep</th><th scope="col">Tries</th><th scope="col">Parked</th></tr>
-		</thead>
-		<tbody>
-			{#each items as i (i.person_id)}
-				<tr data-testid="parked-row">
-					<td>
-						<input
-							type="checkbox"
-							aria-label="Select {i.name}"
-							checked={picked.includes(i.person_id)}
-							onchange={(e) => toggle(i.person_id, e.currentTarget.checked)}
-						/>
-					</td>
-					<td><a href="/sales/people/{i.person_id}">{i.name}</a>{#if i.company_name}<span class="co"> · {i.company_name}</span>{/if}</td>
-					<td>{i.owner_name ?? 'Nobody'}</td>
-					<td class="num">{i.tries}</td>
-					<td class="num">{when(i.parked_at)}</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
+	<List label="Parked leads" count={items.length} hideLabel testid="parked-table">
+		{#each items as i (i.person_id)}
+			<ListRow
+				name={i.name}
+				href="/sales/people/{i.person_id}"
+				detail={rowDetail(i)}
+				date={when(i.parked_at)}
+				testid="parked-row"
+			>
+				{#snippet lead()}
+					<input
+						type="checkbox"
+						aria-label="Select {i.name}"
+						checked={picked.includes(i.person_id)}
+						onchange={(e) => toggle(i.person_id, e.currentTarget.checked)}
+					/>
+				{/snippet}
+			</ListRow>
+		{/each}
+	</List>
 	{#if nextCursor}
 		<p class="more"><a href="?cursor={encodeURIComponent(nextCursor)}">Next page</a></p>
 	{/if}
 {/if}
 
 <style>
+	/* One line from tablet up: the selection at the left, the two actions at the right, each label
+	   above its control. Stacks on a phone. */
 	.bar {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-3);
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: var(--space-3) var(--space-5);
 		margin-bottom: var(--space-4);
 	}
-	.gap {
-		flex: 1;
+	.who {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		min-height: var(--hit);
 	}
-	.check,
+	.act {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: var(--space-3) var(--space-5);
+	}
 	.pick {
-		display: inline-flex;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+	.pick label {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.with {
+		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		min-height: var(--hit);
 	}
 	.count {
 		color: var(--text-2);
 	}
-	.table {
-		width: 100%;
-		border-collapse: collapse;
-	}
-	.table th,
-	.table td {
-		padding: var(--space-2) var(--space-3);
-		border-bottom: 1px solid var(--border);
-		text-align: left;
-	}
-	.co {
-		color: var(--text-2);
+	@media (max-width: 767px) {
+		.bar,
+		.act,
+		.who {
+			align-items: stretch;
+			flex-direction: column;
+		}
+		.who {
+			flex-direction: row;
+			align-items: center;
+		}
+		.with {
+			flex-wrap: wrap;
+		}
 	}
 	.more {
 		margin-top: var(--space-4);

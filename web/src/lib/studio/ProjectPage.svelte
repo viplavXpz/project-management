@@ -17,6 +17,7 @@
 	import type { Subject } from '$lib/said/said';
 	import type { StudioProjectData } from '$lib/server/studio-project';
 	import AddFiles from '$lib/upload/AddFiles.svelte';
+	import { moveEntries } from '$lib/ui/menu-order';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -289,8 +290,7 @@
 		return [
 			...(canEdit
 				? [
-						{ label: 'Move up', disabled: i === 0, onselect: () => void move(m, -1) },
-						{ label: 'Move down', disabled: i === milestones.length - 1, onselect: () => void move(m, 1) }
+						...moveEntries(i, milestones.length, (by) => void move(m, by))
 					]
 				: []),
 			...(m.agreed_date && canRequest && !pending && plan.plan_status !== 'sent' ? [{ label: 'Ask for a new date', onselect: () => request(m) }] : []),

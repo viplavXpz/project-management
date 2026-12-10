@@ -99,8 +99,8 @@ plan differs, this plan wins (owner, 10 Dec).
   always editable by hand. Rule: 1–12 of A–Z, 0–9, `_`; unique in the studio.
 - Changing a code renames it everywhere it is stored (people, quick buttons, rules), in one
   transaction. Old timeline entries keep the words they were written with.
-- Any status can be deleted except the six the tool sets by itself (UNKNOWN, NR, RE, NNF, MS,
-  CO): those can be renamed, re-coded and hidden. Deleting a status people are on asks "Move
+- Any status can be deleted except the eight the tool relies on (UNKNOWN, NR, RE, NNF, MS, CO,
+  DC, FU): those can be renamed, re-coded and hidden. Deleting a status people are on asks "Move
   its N people to…" and moves them in the same transaction; the timeline of each records it.
 - UI: `List` rows; name and code fields, lane, "Needs a date", "Quick button", "Hidden" in a
   row menu or a small edit panel (not three checkboxes per row); reorder in the "…" menu.

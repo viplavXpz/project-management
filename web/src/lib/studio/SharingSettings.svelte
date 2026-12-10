@@ -1,7 +1,7 @@
 <!--
-	Two choices per project, for the Lead and Admin: who shares review versions with the client (the artist
-	or the Lead) and whether sharing waits for QC by a colleague. Each is saved when it is chosen; if the
-	server refuses, the old choice comes back and the reason is said. Final files always stay with the Lead.
+	Two choices per project, for the Lead Artist and Admin: who shares review versions with the client (the artist
+	or the Lead Artist) and whether sharing waits for QC by a colleague. Each is saved when it is chosen; if the
+	server refuses, the old choice comes back and the reason is said. Final files always stay with the Lead Artist.
 -->
 <script lang="ts">
 	import { sendJson } from '$lib/api/client';
@@ -65,11 +65,11 @@
 		<legend>Who shares with the client</legend>
 		<label class="opt">
 			<input type="radio" name="share-by" checked={who === 'artist'} onchange={() => pickWho('artist')} data-testid="share-by-artist" />
-			<span>The artist<small>Artists on this project share their own versions. The Lead gets a quiet note. Default.</small></span>
+			<span>The artist<small>Artists on this project share their own versions. The Lead Artist gets a quiet note. Default.</small></span>
 		</label>
 		<label class="opt">
 			<input type="radio" name="share-by" checked={who === 'lead'} onchange={() => pickWho('lead')} data-testid="share-by-lead" />
-			<span>The Lead<small>The version waits on the Lead's home until it is shared.</small></span>
+			<span>The Lead Artist<small>The version waits on the Lead Artist's home until it is shared.</small></span>
 		</label>
 	</fieldset>
 	<fieldset disabled={archived || mutator.busy}>
@@ -80,10 +80,10 @@
 		</label>
 		<label class="opt">
 			<input type="radio" name="qc-required" checked={req} onchange={() => pickReq(true)} data-testid="qc-needed" />
-			<span>Required<small>Sharing waits for QC. The Lead can share without it, with a reason that stays in the history.</small></span>
+			<span>Required<small>Sharing waits for QC. The Lead Artist can share without it, with a reason that stays in the history.</small></span>
 		</label>
 	</fieldset>
-	<p class="foot">Final files always stay with the Lead. <a href="/help/sharing-and-qc">What this means</a></p>
+	<p class="foot">Final files always stay with the Lead Artist. <a href="/help/sharing-and-qc">What this means</a></p>
 	{#if changes}<p class="foot" role="status" data-testid="settings-note">{changes}</p>{/if}
 	<FormMessage {message} />
 </div>

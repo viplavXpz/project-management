@@ -446,10 +446,10 @@ pub fn range(a: NaiveDate, b: NaiveDate) -> String {
 fn share_refused(code: &str, to_lead: bool) -> &'static str {
     match code {
         "not_allowed" if to_lead => "They can no longer share on this project.",
-        "not_allowed" => "You can no longer share on this project. Ask the Lead.",
+        "not_allowed" => "You can no longer share on this project. Ask the Lead Artist.",
         "client_drafting" if to_lead => "The client is still writing on the version they have.",
         "client_drafting" => {
-            "The client is still writing on the version they have. Try again later, or ask the Lead."
+            "The client is still writing on the version they have. Try again later, or ask the Lead Artist."
         }
         // Also what rollback.sh and restore.sh end it with.
         "not_in_time" => "It was not sent in time. Share it again.",

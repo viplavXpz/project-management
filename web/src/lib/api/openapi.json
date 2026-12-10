@@ -264,7 +264,7 @@
             "description": ""
           },
           "409": {
-            "description": "already_exists (an account: give a sales role on the Sales team screen), already_invited"
+            "description": "already_exists (an account: change their role in Admin > People), already_invited"
           },
           "422": {
             "description": "invalid_display_name, invalid_identifier, workspace_email_required, unknown_role, role_area_mismatch, role_exceeds_actor"
@@ -1387,7 +1387,7 @@
             "description": ""
           },
           "422": {
-            "description": ""
+            "description": "side_mismatch, unknown_role, role_exceeds_actor, freelancer_requires_assigned_scope, role_not_allowed_for_freelancer, move_leads_first, own_role_to_sales, last_admin, access_end_invalid, never_accepted, person_erased, end_date_required"
           }
         },
         "security": [
@@ -10304,7 +10304,7 @@
         "operationId": "config",
         "responses": {
           "200": {
-            "description": "",
+            "description": "`enabled: false` when calling is off for the caller",
             "content": {
               "application/json": {
                 "schema": {
@@ -10314,7 +10314,7 @@
             }
           },
           "404": {
-            "description": "calling is off for the caller"
+            "description": "not_found: the caller has no sales role"
           },
           "502": {
             "description": "",
@@ -12945,7 +12945,7 @@
             "description": "not_found"
           },
           "422": {
-            "description": "not_a_closed_status | onboard_instead | too_many"
+            "description": "status_gone (with `message`: the status was removed) | not_a_closed_status | onboard_instead | too_many"
           }
         },
         "security": [
@@ -13149,6 +13149,34 @@
             "description": "duplicate (names the person) or with_sales_team"
           },
           "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/people/countries": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "countries",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountriesInUse"
+                }
+              }
+            }
+          },
+          "404": {
             "description": ""
           }
         },
@@ -13554,7 +13582,7 @@
             "description": ""
           },
           "422": {
-            "description": "follow_up_date_required, meeting_time_required, unknown_status, reason_required or onboard_instead (CO is set by onboarding)"
+            "description": "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required or onboard_instead (CO is set by onboarding)"
           }
         },
         "security": [
@@ -13673,7 +13701,7 @@
             "description": "already_wrapped_up"
           },
           "422": {
-            "description": "invalid, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back"
+            "description": "invalid, status_gone (the status was removed; with `message`), follow_up_date_required, meeting_time_required, reason_required, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back"
           }
         },
         "security": [
@@ -13834,58 +13862,6 @@
           },
           "422": {
             "description": "no_one_to_take_it | same_rep"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ]
-      }
-    },
-    "/api/sales/reps/{id}/role": {
-      "put": {
-        "tags": [
-          "sales"
-        ],
-        "operationId": "set_role",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SalesRoleBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SalesRoleBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "not_found"
-          },
-          "422": {
-            "description": "unknown_role"
           }
         },
         "security": [
@@ -14167,16 +14143,69 @@
       }
     },
     "/api/sales/settings/statuses": {
-      "put": {
+      "post": {
         "tags": [
           "sales"
         ],
-        "operationId": "put_statuses_route",
+        "operationId": "create_status_route",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PutStatuses"
+                "$ref": "#/components/schemas/NewStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusesChanged"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "invalid_code, code_taken, invalid_status or too_many_quick_buttons; each with `message`, a plain sentence"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/settings/statuses/{key}": {
+      "delete": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "remove_status_route",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The status's key (`code`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Optional: needed when people are on the status",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveStatusBody"
               }
             }
           },
@@ -14188,7 +14217,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StatusesResponse"
+                  "$ref": "#/components/schemas/StatusesChanged"
                 }
               }
             }
@@ -14197,7 +14226,57 @@
             "description": ""
           },
           "422": {
-            "description": "too_many_quick_buttons, builtin_cannot_be_deleted, status_in_use or invalid_status"
+            "description": "system_status, move_to_required (with `people`, the count) or invalid_move_to; each with `message`"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "update_status_route",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The status's key (`code`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusPatchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusesChanged"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "invalid_code, code_taken, invalid_status, lane_fixed, too_many_quick_buttons, or meeting_lane_has_people (a new meeting lane while people are on the status; with `people`, the count); each with `message`. A new lane moves the status's people (`moved`: how many), closed clearing their follow-up and next try, with a timeline entry each."
           }
         },
         "security": [
@@ -14226,6 +14305,58 @@
           },
           "404": {
             "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/team/{user_id}/takes-leads": {
+      "put": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "put_takes_leads",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakesLeadsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakesLeadsBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no sales.settings, or not an active Admin"
+          },
+          "422": {
+            "description": "move_leads_first: turning it off would leave them owning open leads"
           }
         },
         "security": [
@@ -15216,27 +15347,27 @@
             },
             "description": "Client users only: the projects (by name) where they are the last one at the client\nable to act on what waits (a sent plan, a pending date change). Deactivating them,\nwithdrawing their invitation or deleting them leaves those projects to the studio's\nrecording (Plan 3B D8): the screen warns first (gate C-1). Absent when none."
           },
+          "role_area": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the role is held: `studio` (a studio role) or `sales` (a sales role: the person uses\nSales and nothing of the studio)."
+          },
           "role_id": {
             "type": [
               "string",
               "null"
             ],
             "format": "uuid",
-            "description": "Studio users only."
+            "description": "Studio-side users only: their one role, a studio role or a sales role."
           },
           "role_name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Studio users only: a client user's roles are per project."
-          },
-          "sales_role_name": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Studio users only: their sales role (sales CRM), if any. A sales-only person has this and\nno `role_id`."
+            "description": "Studio-side users only: a client user's roles are per project."
           },
           "side": {
             "type": "string"
@@ -17011,7 +17142,22 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The status's name."
           }
         }
       },
@@ -17019,7 +17165,6 @@
         "type": "object",
         "required": [
           "enabled",
-          "login",
           "countries"
         ],
         "properties": {
@@ -17031,10 +17176,18 @@
             "description": "Country codes browser calling is on for (`+91`)."
           },
           "enabled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Browser calling is on for the caller. `false` (with no `login`) when the server is not\nset up for calling or the caller's calling is not switched on."
           },
           "login": {
-            "$ref": "#/components/schemas/SoftphoneLoginView"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SoftphoneLoginView"
+              }
+            ]
           }
         }
       },
@@ -17053,6 +17206,13 @@
               "type": "string"
             },
             "description": "Country codes browser calling is on for, each `+<digits>`."
+          },
+          "missing_on_server": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The server settings (environment variable names, never values) calling needs and does\nnot have; empty when calling is set up. Ignored when sent."
           },
           "retention_months": {
             "type": "integer",
@@ -18480,7 +18640,9 @@
         "required": [
           "id",
           "name",
-          "status"
+          "status",
+          "status_code",
+          "status_label"
         ],
         "properties": {
           "id": {
@@ -18503,7 +18665,16 @@
             "type": "string"
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           }
         }
       },
@@ -19535,6 +19706,22 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "CountriesInUse": {
+        "type": "object",
+        "description": "The countries of the people the caller sees (the People filter's choices).",
+        "required": [
+          "countries"
+        ],
+        "properties": {
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ISO codes (`IN`), in order, each once."
           }
         }
       },
@@ -20609,6 +20796,63 @@
           "mine": {
             "type": "boolean",
             "description": "The reader pressed \"Disagree\" on it."
+          }
+        }
+      },
+      "DoneTodayItem": {
+        "type": "object",
+        "description": "A person the rep called today, to go back to.",
+        "required": [
+          "person_id",
+          "name",
+          "status",
+          "status_code",
+          "status_label",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The last call (or its wrap-up)."
+          },
+          "company_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "follow_up_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "follow_up_time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           }
         }
       },
@@ -22506,6 +22750,8 @@
           "id",
           "name",
           "status",
+          "status_code",
+          "status_label",
           "assigned"
         ],
         "properties": {
@@ -22532,7 +22778,16 @@
             ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           }
         }
       },
@@ -23207,6 +23462,30 @@
           "closed"
         ]
       },
+      "LastNoteView": {
+        "type": "object",
+        "description": "The newest note or wrap-up remark of a person.",
+        "required": [
+          "text",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who wrote it; null for the tool's own (an import)."
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
       "LatestSeenView": {
         "type": "object",
         "description": "\"Latest seen\" (D12): the review version shared most recently.",
@@ -23542,7 +23821,14 @@
               "string",
               "null"
             ],
-            "description": "One of the studio's status codes, when the cell said one."
+            "description": "One of the studio's status keys, when the cell named one (see\n[`MappedRow::resolve_status`])."
+          },
+          "status_text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The status cell as written, read against the studio's statuses at write time."
           },
           "sub_segment": {
             "type": [
@@ -23566,7 +23852,8 @@
           "side",
           "studio_caps",
           "project_caps",
-          "sales_caps"
+          "sales_caps",
+          "calling_on"
         ],
         "properties": {
           "access_ends_on": {
@@ -23576,6 +23863,10 @@
             ],
             "format": "date",
             "description": "Freelancers: the last day (IST) they can sign in and work. Absent for everyone else."
+          },
+          "calling_on": {
+            "type": "boolean",
+            "description": "Browser calling is on for the caller (the server is set up and their calling is switched\non): only then may the web ask `/api/sales/calling/config`."
           },
           "display_name": {
             "type": "string"
@@ -25091,6 +25382,49 @@
           }
         }
       },
+      "NewStatusBody": {
+        "type": "object",
+        "description": "A new status.",
+        "required": [
+          "label",
+          "lane",
+          "needs_follow_up",
+          "quick_button",
+          "hidden"
+        ],
+        "properties": {
+          "colour": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string",
+            "description": "The name, 1 to 40 characters."
+          },
+          "lane": {
+            "$ref": "#/components/schemas/Lane"
+          },
+          "needs_follow_up": {
+            "type": "boolean"
+          },
+          "quick_button": {
+            "type": "boolean"
+          },
+          "short_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "1 to 12 of A-Z, 0-9 and _ (sent in small letters it is taken in capitals), unique in the\nstudio. Left out: suggested from the name (initials, `HP` for \"Hot prospect\")."
+          }
+        },
+        "additionalProperties": false
+      },
       "NextDate": {
         "type": "object",
         "description": "A project's next date.",
@@ -26058,6 +26392,8 @@
           "person_id",
           "name",
           "status",
+          "status_code",
+          "status_label",
           "tries",
           "parked_at"
         ],
@@ -26100,7 +26436,16 @@
             "format": "uuid"
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           },
           "tries": {
             "type": "integer",
@@ -26468,6 +26813,9 @@
           "id",
           "name",
           "status",
+          "status_code",
+          "status_label",
+          "tries_max",
           "lane",
           "tries",
           "parked",
@@ -26563,6 +26911,17 @@
             ],
             "format": "date-time"
           },
+          "last_note": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LastNoteView",
+                "description": "The newest note or wrap-up remark."
+              }
+            ]
+          },
           "lead_category": {
             "type": [
               "string",
@@ -26613,6 +26972,14 @@
             ],
             "format": "date-time"
           },
+          "meeting_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The booked meeting (`/api/sales/meetings/{id}` moves or cancels it)."
+          },
           "meeting_remarks": {
             "type": [
               "string",
@@ -26659,7 +27026,16 @@
             ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           },
           "time_zone": {
             "type": [
@@ -26670,6 +27046,12 @@
           "tries": {
             "type": "integer",
             "format": "int32"
+          },
+          "tries_max": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The studio's try limit (the retry rule), for \"2 of 5\".",
+            "minimum": 0
           },
           "updated_at": {
             "type": "string",
@@ -26688,6 +27070,8 @@
           "id",
           "name",
           "status",
+          "status_code",
+          "status_label",
           "lane",
           "tries",
           "parked"
@@ -26788,7 +27172,16 @@
             "description": "Only for callers who hold `sales.see_all`."
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           },
           "time_zone": {
             "type": [
@@ -28152,21 +28545,6 @@
           }
         }
       },
-      "PutStatuses": {
-        "type": "object",
-        "required": [
-          "statuses"
-        ],
-        "properties": {
-          "statuses": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SalesStatusBody"
-            }
-          }
-        },
-        "additionalProperties": false
-      },
       "QcAnswerBody": {
         "type": "object",
         "required": [
@@ -29019,6 +29397,20 @@
           }
         }
       },
+      "RemoveStatusBody": {
+        "type": "object",
+        "description": "Removing a status: where its people go (required when people are on it).",
+        "properties": {
+          "move_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Another status's key, not hidden."
+          }
+        },
+        "additionalProperties": false
+      },
       "RenameBody": {
         "type": "object",
         "required": [
@@ -29557,7 +29949,9 @@
         "required": [
           "id",
           "name",
-          "status"
+          "status",
+          "status_code",
+          "status_label"
         ],
         "properties": {
           "company_name": {
@@ -29586,7 +29980,16 @@
             ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           }
         }
       },
@@ -29811,6 +30214,7 @@
         "required": [
           "id",
           "side",
+          "area",
           "name",
           "is_builtin",
           "caps_fixed",
@@ -29820,6 +30224,10 @@
           "deletable"
         ],
         "properties": {
+          "area": {
+            "type": "string",
+            "description": "`studio` (held as a studio role) or `sales` (a sales role: the person uses Sales and\nnothing of the studio)."
+          },
           "builtin_key": {
             "type": [
               "string",
@@ -29834,7 +30242,7 @@
           },
           "caps_fixed": {
             "type": "boolean",
-            "description": "The Admin role's capability set is fixed."
+            "description": "The Admin role's and the sales roles' capability sets are fixed here."
           },
           "deletable": {
             "type": "boolean",
@@ -30485,7 +30893,9 @@
         "required": [
           "id",
           "name",
-          "status"
+          "status",
+          "status_code",
+          "status_label"
         ],
         "properties": {
           "email": {
@@ -30509,7 +30919,15 @@
           },
           "status": {
             "type": "string",
-            "description": "Status code, for example `DC`."
+            "description": "The status's key, for example `DC`."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           }
         }
       },
@@ -30764,68 +31182,9 @@
           }
         }
       },
-      "SalesRoleBody": {
-        "type": "object",
-        "description": "The sales role to give (`sales_rep` or `sales_lead`), or null to take it away.",
-        "properties": {
-          "role": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "SalesStatusBody": {
-        "type": "object",
-        "description": "One status of the list.",
-        "required": [
-          "code",
-          "label",
-          "needs_follow_up",
-          "quick_button",
-          "hidden"
-        ],
-        "properties": {
-          "code": {
-            "type": "string",
-            "description": "Capital letters, digits and `_`, starting with a letter, up to 20."
-          },
-          "colour": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "hidden": {
-            "type": "boolean"
-          },
-          "label": {
-            "type": "string"
-          },
-          "lane": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Lane",
-                "description": "Needed for a new status; ignored for a built-in one."
-              }
-            ]
-          },
-          "needs_follow_up": {
-            "type": "boolean"
-          },
-          "quick_button": {
-            "type": "boolean"
-          }
-        },
-        "additionalProperties": false
-      },
       "SalesTeamMember": {
         "type": "object",
-        "description": "An active studio-side person and their sales role.",
+        "description": "An active studio-side person (not a freelancer) and their one role.",
         "required": [
           "user_id",
           "name"
@@ -30840,12 +31199,39 @@
           "name": {
             "type": "string"
           },
-          "role": {
+          "role_area": {
             "type": [
               "string",
               "null"
             ],
-            "description": "`sales_rep`, `sales_lead`, or null for none."
+            "description": "`studio` or `sales`."
+          },
+          "role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "role_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The built-in key (`admin`, `lead`, `artist`, `sales_rep`, `sales_lead`, ...); null for a\ncustom role."
+          },
+          "role_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "takes_leads": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Admins only (absent for anyone else): whether they take leads, that is appear among the\nreps, get a Today list and can be given leads."
           },
           "user_id": {
             "type": "string",
@@ -32097,27 +32483,120 @@
         },
         "additionalProperties": false
       },
-      "StatusDef": {
+      "StatusIn": {
+        "type": "string",
+        "enum": [
+          "active",
+          "deactivated"
+        ]
+      },
+      "StatusMove": {
+        "type": "string",
+        "description": "Move one place up or down the list.",
+        "enum": [
+          "up",
+          "down"
+        ]
+      },
+      "StatusPatchBody": {
         "type": "object",
-        "description": "One row of `app.sales_statuses`.",
+        "description": "Changes to a status; a field left out stays as it is.",
+        "properties": {
+          "colour": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hidden": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lane": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Lane",
+                "description": "Fixed for the nine the tool relies on (`lane_fixed`)."
+              }
+            ]
+          },
+          "move": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StatusMove"
+              }
+            ]
+          },
+          "needs_follow_up": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "quick_button": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "short_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "StatusView": {
+        "type": "object",
+        "description": "One status of the studio's list.",
         "required": [
           "code",
+          "short_code",
           "label",
           "lane",
+          "colour",
           "needs_follow_up",
           "quick_button",
           "hidden",
-          "position"
+          "position",
+          "system",
+          "deletable",
+          "people"
         ],
         "properties": {
           "code": {
+            "type": "string",
+            "description": "The key: never changes; what people, the timeline and every write name."
+          },
+          "colour": {
             "type": "string"
+          },
+          "deletable": {
+            "type": "boolean",
+            "description": "May be removed (every status but the nine)."
           },
           "hidden": {
             "type": "boolean"
           },
           "label": {
-            "type": "string"
+            "type": "string",
+            "description": "The name, shown wherever the status is."
           },
           "lane": {
             "$ref": "#/components/schemas/Lane"
@@ -32125,21 +32604,53 @@
           "needs_follow_up": {
             "type": "boolean"
           },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People on it: everyone's for holders of `sales.settings`, else those the caller sees."
+          },
           "position": {
             "type": "integer",
             "format": "int32"
           },
           "quick_button": {
             "type": "boolean"
+          },
+          "short_code": {
+            "type": "string",
+            "description": "The shown code (1 to 12 of A-Z, 0-9 and _; unique in the studio; editable)."
+          },
+          "system": {
+            "type": "boolean",
+            "description": "One of the nine the tool relies on (UNKNOWN, NR, RE, NNF, MS, CO, DC, FU, CB): renamed,\nre-coded and hidden, never removed; their lane stays."
           }
         }
       },
-      "StatusIn": {
-        "type": "string",
-        "enum": [
-          "active",
-          "deactivated"
-        ]
+      "StatusesChanged": {
+        "type": "object",
+        "description": "What a status write answers: the key written and the whole list, in order.",
+        "required": [
+          "key",
+          "moved",
+          "statuses"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The status created, changed or removed."
+          },
+          "moved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People moved: by a removal, or by a lane change (0 otherwise)."
+          },
+          "statuses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatusView"
+            }
+          }
+        }
       },
       "StatusesResponse": {
         "type": "object",
@@ -32157,7 +32668,7 @@
           "statuses": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/StatusDef"
+              "$ref": "#/components/schemas/StatusView"
             }
           }
         }
@@ -32765,6 +33276,19 @@
           }
         }
       },
+      "TakesLeadsBody": {
+        "type": "object",
+        "description": "\"Takes leads\", on or off.",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "Target": {
         "type": "string",
         "description": "What a column can hold. The first 23 are the old sheet's columns; `FirstName`, `LastName` and\n`ApolloId` are for exports that split a name or carry Apollo's own id.",
@@ -32973,7 +33497,16 @@
             "type": "string",
             "format": "date-time"
           },
-          "data": {},
+          "data": {
+            "description": "The keys stay in `data` (`from`, `to`)."
+          },
+          "from_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A status change or wrap-up: the name of the status before (\"a removed status\" for one\nthat no longer exists). The names the entry was written with, when it stored them."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -32990,7 +33523,15 @@
             "format": "uuid"
           },
           "summary": {
-            "type": "string"
+            "type": "string",
+            "description": "In words: a status change or a wrap-up names the statuses (never their keys)."
+          },
+          "to_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A status change or wrap-up: the name of the status after."
           }
         }
       },
@@ -33130,6 +33671,8 @@
           "person_id",
           "name",
           "status",
+          "status_code",
+          "status_label",
           "reason",
           "local_time",
           "inside_hours"
@@ -33153,6 +33696,13 @@
             "type": "boolean",
             "description": "Inside working hours in the person's zone."
           },
+          "last_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first line of the newest note or wrap-up remark."
+          },
           "local_time": {
             "type": "string",
             "description": "The person's own clock now, \"11:20 am\"."
@@ -33175,7 +33725,16 @@
             "description": "\"2 days late\", \"today\", \"3:30 pm\", \"attempt 3 of 4\", \"new\"; \" · covering for <name>\"\nwhen the person belongs to a colleague the rep covers for."
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           }
         }
       },
@@ -33187,13 +33746,21 @@
           "called_today",
           "target",
           "time_zone",
-          "sections"
+          "sections",
+          "done_today"
         ],
         "properties": {
           "called_today": {
             "type": "integer",
             "format": "int64",
-            "description": "Different people called today (the rep's day)."
+            "description": "Different people the rep had a call with today (the rep's day; outgoing or incoming,\nthe same calls `done_today` lists), for the \"18 of 50 called\" header."
+          },
+          "done_today": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DoneTodayItem"
+            },
+            "description": "The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped\nup or not: the calls `called_today` counts), newest first, at most 100, as they are now.\nPeople moved to another rep since are left out, so the list can be shorter than the count."
           },
           "rep_id": {
             "type": "string",

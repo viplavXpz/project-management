@@ -126,7 +126,7 @@
 
 <section class="block" aria-labelledby="days">
 	<h2 id="days" class="label">Working days</h2>
-	<div class="days">
+	<div class="checks">
 		{#each DAYS as [n, label] (n)}
 			<label class="check">
 				<input type="checkbox" checked={weekdays.includes(n)} onchange={(e) => toggle(n, e.currentTarget.checked)} />
@@ -179,19 +179,6 @@
 		margin: 0 0 var(--space-2);
 		font: var(--t-label);
 		color: var(--text-2);
-	}
-	.days {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2) var(--space-5);
-	}
-	.check {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
-		min-height: var(--hit);
-		cursor: pointer;
-		color: var(--text-strong);
 	}
 	.hours {
 		display: flex;

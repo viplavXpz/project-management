@@ -480,7 +480,12 @@ pub struct CallerView {
     /// The person's name, or "Unknown caller".
     pub name: String,
     pub company_name: Option<String>,
+    /// The status's key.
     pub status: Option<String>,
+    /// The status's shown code.
+    pub status_code: Option<String>,
+    /// The status's name.
+    pub status_label: Option<String>,
     pub last_note: Option<String>,
     pub number_e164: String,
     pub known: bool,
@@ -502,13 +507,20 @@ async fn caller(
         None => None,
         Some(person) => {
             with_system(&state.db, p.studio_id, async |c| {
-                calling_db::inbound::caller(c, person).await
+                let names = db::sales::people::status_names(c).await?;
+                Ok::<_, sqlx::Error>(
+                    calling_db::inbound::caller(c, person)
+                        .await?
+                        .map(|i| (names.code(&i.status), names.label(&i.status), i)),
+                )
             })
             .await?
         }
     };
     Ok(Json(match info {
-        Some(i) => CallerView {
+        Some((status_code, status_label, i)) => CallerView {
+            status_code: Some(status_code),
+            status_label: Some(status_label),
             person_id: Some(i.person_id),
             known: !i.name.starts_with(calling_db::inbound::UNKNOWN_CALLER),
             name: i.name,
@@ -522,6 +534,8 @@ async fn caller(
             name: calling_db::inbound::UNKNOWN_CALLER.into(),
             company_name: None,
             status: None,
+            status_code: None,
+            status_label: None,
             last_note: None,
             number_e164: call.number_e164,
             known: false,
@@ -707,10 +721,26 @@ pub struct SoftphoneLoginView {
     pub sip_id: String,
 }
 
+/// Is browser calling on for `p`: the server is set up, and the calling admin switched it on
+/// (and set it up) for them. The `/api/me` flag that spares the web a `/calling/config` 404.
+pub async fn calling_on(
+    state: &AppState,
+    p: &domain::principal::Principal,
+) -> Result<bool, ApiError> {
+    if !state.sales.calls.on() || !domain::can::can(p, Cap::SalesUse, None) {
+        return Ok(false);
+    }
+    let me = p.user_id;
+    let row = with_user(&state.db, me, async |c| softphones::get(c, me).await).await?;
+    Ok(row.is_some_and(|r| r.enabled && r.user_id == me.as_uuid() && r.provider_user.is_some()))
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct CallingConfig {
+    /// Browser calling is on for the caller. `false` (with no `login`) when the server is not
+    /// set up for calling or the caller's calling is not switched on.
     pub enabled: bool,
-    pub login: SoftphoneLoginView,
+    pub login: Option<SoftphoneLoginView>,
     /// Country codes browser calling is on for (`+91`).
     pub countries: Vec<String>,
 }
@@ -719,8 +749,8 @@ pub struct CallingConfig {
     get, path = "/api/sales/calling/config", tag = "sales",
     security(("session" = [])),
     responses(
-        (status = 200, body = CallingConfig),
-        (status = 404, description = "calling is off for the caller"),
+        (status = 200, body = CallingConfig, description = "`enabled: false` when calling is off for the caller"),
+        (status = 404, description = "not_found: the caller has no sales role"),
         (status = 502, body = CallRefusal)
     )
 )]
@@ -728,9 +758,6 @@ async fn config(
     State(state): State<AppState>,
     SalesUser(p): SalesUser,
 ) -> Result<Response, ApiError> {
-    let Some(provider) = state.sales.calls.provider.clone() else {
-        return Err(ApiError::NotFound);
-    };
     let me = p.user_id;
     let studio = p.studio_id;
     let (row, countries) = with_user(&state.db, me, async |c| {
@@ -739,16 +766,27 @@ async fn config(
         Ok::<_, sqlx::Error>((row, countries))
     })
     .await?;
+    let off = |countries: Vec<String>| {
+        Json(CallingConfig {
+            enabled: false,
+            login: None,
+            countries,
+        })
+        .into_response()
+    };
+    let Some(provider) = state.sales.calls.provider.clone() else {
+        return Ok(off(countries.0));
+    };
     let Some(user) = row
         .filter(|r| r.enabled && r.user_id == me.as_uuid())
         .and_then(|r| r.provider_user)
     else {
-        return Err(ApiError::NotFound);
+        return Ok(off(countries.0));
     };
     match provider.softphone_login(&user).await {
         Ok(l) => Ok(Json(CallingConfig {
             enabled: true,
-            login: SoftphoneLoginView {
+            login: Some(SoftphoneLoginView {
                 user_name: l.user_name,
                 auth_user: l.auth_user,
                 sip_domain: l.sip_domain,
@@ -758,7 +796,7 @@ async fn config(
                 port: l.port,
                 security: l.security,
                 sip_id: l.sip_id,
-            },
+            }),
             countries: countries.0,
         })
         .into_response()),
@@ -1032,6 +1070,20 @@ pub struct CallingSettingsView {
     /// Recordings are deleted after this many months.
     pub retention_months: u32,
     pub ring: RingSettings,
+    /// The server settings (environment variable names, never values) calling needs and does
+    /// not have; empty when calling is set up. Ignored when sent.
+    #[serde(default)]
+    pub missing_on_server: Vec<String>,
+}
+
+fn missing_on_server(state: &AppState) -> Vec<String> {
+    state
+        .sales
+        .calls
+        .missing
+        .iter()
+        .map(|k| k.to_string())
+        .collect()
 }
 
 #[utoipa::path(
@@ -1050,6 +1102,7 @@ async fn get_settings(
             countries: settings_db::get::<CallingCountriesKey>(c, studio).await?.0,
             retention_months: settings_db::get::<RetentionMonthsKey>(c, studio).await?.0,
             ring: settings_db::get::<RingSettingsKey>(c, studio).await?,
+            missing_on_server: missing_on_server(&state),
         })
     })
     .await?;
@@ -1114,6 +1167,7 @@ async fn put_settings(
         settings_db::put::<RingSettingsKey>(c, studio, me, &b.ring).await
     })
     .await?;
+    b.missing_on_server = missing_on_server(&state);
     Ok(Json(b))
 }
 

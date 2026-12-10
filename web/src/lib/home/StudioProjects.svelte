@@ -1,4 +1,4 @@
-<!-- The artists' list of projects (a Lead has them on the home): a line each, and one box to find one. -->
+<!-- The artists' list of projects (a Lead Artist has them on the home): a line each, and one box to find one. -->
 <script lang="ts">
 	import { rowDay } from '$lib/format';
 	import type { StudioProjects } from '$lib/server/studio-projects';

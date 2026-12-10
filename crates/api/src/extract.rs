@@ -98,7 +98,9 @@ pub(crate) async fn principal_for_session(
             // The start's check again (XSEC-7): the role may have gained capabilities, or the
             // Admin lost some, since.
             let Some(role) = role.filter(|r| {
-                r.side == Side::Studio && crate::scope::role_within_actor(&previewer, r)
+                r.side == Side::Studio
+                    && r.area == db::roles::RoleArea::Studio
+                    && crate::scope::role_within_actor(&previewer, r)
             }) else {
                 return Ok(SessionPrincipal::Gone);
             };
@@ -110,7 +112,7 @@ pub(crate) async fn principal_for_session(
                 scope: domain::principal::ProjectScope::All,
             });
             principal.memberships.clear();
-            // A role preview shows that studio role alone, without the Admin's sales grant.
+            // A role preview shows that studio role alone.
             principal.sales_role = None;
         }
     }

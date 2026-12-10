@@ -3,7 +3,7 @@
 	is ("Draft 2" until it is shared, then the client's "Version 1"), where it stands, how many
 	items and who made it; its name opens the review and "..." leads to its files and sharing in a
 	side panel. Add files on a milestone uploads into its draft (AddFiles), which is made with the
-	first file. An artist sees the milestones they work on first and a lead sees them in plan
+	first file. An artist sees the milestones they work on first and a Lead Artist sees them in plan
 	order. Versions that were never shared can be filled and deleted; shared ones are frozen.
 -->
 <script lang="ts">

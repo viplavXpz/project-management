@@ -10,6 +10,7 @@
 	import { toast } from '$lib/ui/toast.svelte';
 	import { blankTemplate, FIELD_LABEL, FIELDS, healthLine, healthWarns, templateProblem } from './settings';
 	import type { NumberHealth, WaTemplate, WaTemplates } from './types';
+	import SettingsFoot from '../settings/SettingsFoot.svelte';
 
 	let templates = $state<WaTemplate[]>([]);
 	let health = $state<NumberHealth>({ rating: null, checked_at: null });
@@ -109,20 +110,20 @@
 					{/each}
 					<div class="field">
 						<button type="button" class="btn quiet small" onclick={() => addField(t)} disabled={t.params.length >= 8}>Add a field</button>
-						<label class="check"><input type="checkbox" checked={t.param_names.length > 0} onchange={(e) => named(t, e.currentTarget.checked)} /> The template names its fields</label>
+						<label class="check"><input type="checkbox" class="switch" role="switch" checked={t.param_names.length > 0} onchange={(e) => named(t, e.currentTarget.checked)} /> The template names its fields</label>
 					</div>
 				</div>
 				<div class="foot">
-					<label class="check"><input type="checkbox" bind:checked={t.active} /> The team can send it</label>
+					<label class="check"><input type="checkbox" class="switch" role="switch" bind:checked={t.active} /> The team can send it</label>
 					<button type="button" class="btn text small" onclick={() => (templates = templates.filter((_, j) => j !== i))}>Remove template</button>
 				</div>
 				{#if shown && problems[i]}<p class="problem" role="alert">{problems[i]}</p>{/if}
 			</fieldset>
 		{/each}
-		<div class="actions">
+		<SettingsFoot>
 			<button type="button" class="btn quiet" onclick={() => (templates = [...templates, blankTemplate()])}>Add a template</button>
 			<button type="button" class="btn" disabled={saving} onclick={save} data-testid="wa-settings-save">{saving ? 'Saving…' : 'Save'}</button>
-		</div>
+		</SettingsFoot>
 	{/if}
 </section>
 
@@ -159,17 +160,11 @@
 		gap: var(--space-1);
 		font: var(--t-label);
 	}
-	.check {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
 	.pick {
 		min-width: 10rem;
 	}
 	.field,
-	.foot,
-	.actions {
+	.foot {
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);

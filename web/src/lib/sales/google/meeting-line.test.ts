@@ -34,10 +34,11 @@ describe('the meeting line', () => {
 		expect(shownMeetings(null, null)).toEqual([]);
 	});
 
-	it('the_person_page_has_book_meeting_in_its_header_and_the_meeting_line', () => {
+	it('the_person_page_has_book_meeting_in_its_menu_and_the_meeting_line', () => {
 		const page = readFileSync(fileURLToPath(new URL('../../../routes/(app)/sales/people/[id]/+page.svelte', import.meta.url)), 'utf8');
-		const side = page.match(/\{#snippet side\(\)\}([\s\S]*?)\{\/snippet\}/);
-		expect(side?.[1]).toContain('<BookMeeting');
+		// "Book meeting" is an entry of the "…" menu, which opens the same window.
+		expect(page).toContain("label: 'Book meeting'");
+		expect(page).toContain('<BookMeeting');
 		expect(page).toContain('<MeetingLine');
 		expect(page).not.toContain('class="meeting"');
 	});

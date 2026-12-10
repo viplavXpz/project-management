@@ -272,7 +272,7 @@ describe('studio bar by state', () => {
 		// After sharing: until when the client answers, and who can take it back.
 		expect(s({ dueOn: '2026-12-14' }).note).toEqual([
 			'With Kestrel since Tue 1 Dec',
-			'Kestrel answers by Mon 14 Dec, 18:00 IST. From here only the Lead can take it back.'
+			'Kestrel answers by Mon 14 Dec, 18:00 IST. From here only the Lead Artist can take it back.'
 		]);
 		expect(s({ open: 8, unassigned: 8 }).main?.label).toBe('Give all to Meera');
 		expect(s({ open: 12, unassigned: 12 }).main?.key).toBe('choose');
@@ -280,7 +280,7 @@ describe('studio bar by state', () => {
 		expect(s({ open: 2, mine: 2, mayAssign: false }).main?.label).toBe('Upload');
 		expect(s({ panel: sp({ logged: ['a', 'b'] }) }).main?.label).toBe('Record 2 comments');
 		expect(s({ panel: sp({ nobody_can_send: true }) }).note[1]).toBe('No one at Kestrel can send feedback here');
-		expect(s({ panel: sp({ nobody_can_send: true }), dueOn: '2026-12-14' }).note[2]).toBe('From here only the Lead can take it back.');
+		expect(s({ panel: sp({ nobody_can_send: true }), dueOn: '2026-12-14' }).note[2]).toBe('From here only the Lead Artist can take it back.');
 	});
 	it('leaves disputed comments out and says so (M3)', () => {
 		const b = s({ open: 3, unassigned: 3, disputed: 1 });

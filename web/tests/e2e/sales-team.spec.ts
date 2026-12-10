@@ -74,6 +74,26 @@ test('clicking a rep opens their day, read-only @integration', async ({ page }) 
 	await expect(page.getByText("You are viewing Ravi's day")).toBeVisible();
 });
 
+test('a row menu has cover for leave, move their leads and open their day, and no role', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/team');
+	await hydrated(page);
+	await page.getByRole('button', { name: 'More for Ravi Rep' }).click();
+	await expect(page.getByRole('menuitem')).toHaveText(['Cover for leave', 'Move their leads to…', 'Open their day']);
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('combobox', { name: /Sales role/ })).toHaveCount(0);
+});
+
+test('cover for leave opens from the row menu and its list is on Team', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/team');
+	await hydrated(page);
+	await expect(page.getByTestId('day-covers')).toContainText('Nobody is covering for anyone');
+	await page.getByRole('button', { name: 'More for Ravi Rep' }).click();
+	await page.getByRole('menuitem', { name: 'Cover for leave' }).click();
+	await expect(page.getByRole('dialog', { name: 'Cover for Ravi Rep' })).toBeVisible();
+});
+
 test('the numbers table changes with Cut by', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/numbers');
@@ -151,7 +171,7 @@ test('at phone width the total carries its labels', async ({ page }) => {
 	await hydrated(page);
 	const total = page.getByTestId('numbers-total');
 	await expect(total).toBeVisible();
-	const cells = total.locator('td.n');
+	const cells = total.locator('td.num');
 	await expect(cells).toHaveCount(9);
 	const labels = await cells.evaluateAll((tds) => tds.map((td) => getComputedStyle(td, '::before').content));
 	expect(labels).toEqual(['Dials', 'People called', 'Pick-ups', 'Pick-up rate', 'Talk time', 'Meetings', 'Discovery calls', 'Onboarded', 'Not going ahead'].map((l) => `"${l}"`));
@@ -188,7 +208,9 @@ test('choosing Company onboarded on the person page opens onboarding, not a plai
 	expect(set.ok(), await set.text()).toBeTruthy();
 	await page.goto(`/sales/people/${person.id}`);
 	await hydrated(page);
-	await pickOption(page.getByTestId('status-more'), 'CO · Company onboarded');
+	// The status is set through the outcome form (Log an outcome); statuses are shown by name.
+	await page.getByTestId('log-outcome').click();
+	await pickOption(page.getByTestId('outcome-form').getByTestId('status-more'), 'Company onboarded');
 	const dialog = page.getByRole('dialog', { name: `Mark ${company.name} onboarded` });
 	await expect(dialog).toBeVisible();
 	await dialog.getByLabel('Project name').fill('Launch film');

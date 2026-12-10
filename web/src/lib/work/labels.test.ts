@@ -93,7 +93,7 @@ describe('fixes in My work', () => {
 		expect(fixesHeading(10)).toBe('10 comments from clients to fix');
 		expect(fixesHeading(0)).toBe('Comments from clients, nothing left to fix');
 		expect(inDraftLabel({ number: 2, with: 'Lena Fischer' })).toBe('In Draft 2, with Lena');
-		expect(inDraftLabel({ number: 3 })).toBe('In Draft 3, with the lead');
+		expect(inDraftLabel({ number: 3 })).toBe('In Draft 3, with the Lead Artist');
 		expect(versionOfLink('/projects/p1/versions/v9?item=i&comment=c')).toBe('v9');
 		expect(nextVersionLabel(null, true)).toBe('Dates not set yet');
 	});
