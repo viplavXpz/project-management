@@ -16,7 +16,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, url }) => {
 
 	if (params.id === 'new') {
 		const side = url.searchParams.get('side') === 'client' ? 'client' : 'studio';
-		const source = roles.find((r) => r.id === url.searchParams.get('copy_from') && r.side === side);
+		const source = roles.find((r) => r.id === url.searchParams.get('copy_from') && r.side === side && r.area !== 'sales');
 		return {
 			mode: 'new' as const,
 			side,

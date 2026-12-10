@@ -30,8 +30,10 @@
 	const isNew = $derived(data.mode === 'new');
 	const capsFixed = $derived(data.role?.caps_fixed ?? false);
 	const scopeFixed = $derived(data.role?.scope_fixed ?? false);
+	/** Sales rep and Sales lead: listed with the other roles, but fixed (the API refuses changes). */
+	const isSales = $derived(data.role?.area === 'sales');
 	const heading = $derived(
-		isNew ? `New ${data.side} role` : `Edit role: ${data.role?.name ?? ''}`
+		isNew ? `New ${data.side} role` : isSales ? (data.role?.name ?? '') : `Edit role: ${data.role?.name ?? ''}`
 	);
 
 	async function save(event: SubmitEvent) {
@@ -74,6 +76,16 @@
 
 <PageHeader title={heading} parent={{ label: 'Roles', href: `/admin/roles?side=${data.side}` }} />
 
+{#if isSales}
+	<p class="muted" data-testid="sales-role-note">
+		This is a sales role. Its permissions are fixed and cannot be changed or copied. People with it see Sales only, not studio
+		projects. Give it to someone in <a href="/admin/people">People</a>.
+	</p>
+	<p class="muted">{data.role?.member_count ?? 0} {data.role?.member_count === 1 ? 'person' : 'people'} hold it.</p>
+	<div class="buttons">
+		<a class="btn quiet" href={`/admin/roles?side=${data.side}`}>Back to roles</a>
+	</div>
+{:else}
 <form onsubmit={save} novalidate>
 	<div class="top ui-form">
 		<Field label="Name" width="full" hint="Up to 80 characters.">
@@ -126,6 +138,7 @@
 		<button class="btn" type="submit" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined}>Save role</button>
 	</div>
 </form>
+{/if}
 
 <style>
 	.top {

@@ -1,18 +1,20 @@
 /**
- * Role changes on the People list (critique S13): raising someone to Lead or Admin asks first,
+ * Role changes on the People list (critique S13): raising someone to Lead Artist or Admin asks first,
  * lowering a role or leaving it as it is acts at once with Undo. Pure, so it is unit-tested.
  */
 import type { components } from '$lib/api/schema';
 
 type Role = components['schemas']['RoleView'];
-type RoleLike = Pick<Role, 'name' | 'caps' | 'builtin_key' | 'project_scope'>;
+type RoleLike = Pick<Role, 'name' | 'caps' | 'builtin_key' | 'project_scope'> & { area?: string | null };
 
 /** Permissions that open the Admin area: any one a role gains is a widening of access. */
 const ADMIN_CAPS = ['users.manage', 'roles.manage', 'settings.manage', 'audit.view', 'preview_as.use'];
 
 /** Whether giving `to` to someone who holds `from` widens what they can see or do in a way that
- *  asks first: Lead or Admin, or any Admin-area permission they did not have. */
+ *  asks first: Lead Artist or Admin, or any Admin-area permission they did not have. */
 export function raisesAccess(from: RoleLike | null | undefined, to: RoleLike): boolean {
+	// A sales role opens Sales only: it takes studio access away, it never widens it.
+	if (to.area === 'sales') return false;
 	// The Admin role holds everything: nothing is above it.
 	if (from?.builtin_key === 'admin') return false;
 	const had = new Set(from?.caps ?? []);

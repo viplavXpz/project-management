@@ -40,7 +40,7 @@ describe('inviteRoles', () => {
 		expect(r.freelancer).toBe(true);
 	});
 
-	it('moving from Freelancer to Lead stops being a freelancer', () => {
+	it('moving from Freelancer to Lead Artist stops being a freelancer', () => {
 		expect(inviteRoles(all, lead, false).freelancer).toBe(false);
 	});
 

@@ -1,10 +1,10 @@
 /**
  * Which roles the invite dialog offers, and whether the invite is a freelancer's.
  *
- * Choosing the Freelancer role does NOT narrow the list: the inviter can still move to Lead or
+ * Choosing the Freelancer role does NOT narrow the list: the inviter can still move to Lead Artist or
  * Admin in one step. Only a person who must be a freelancer (a phone number, or an email outside
  * the company domain) gets the narrowed list, because the API only gives them a role limited to
- * their assigned projects (never Admin or Lead).
+ * their assigned projects (never Admin or Lead Artist).
  */
 type RoleLike = {
 	builtin_key?: string | null;

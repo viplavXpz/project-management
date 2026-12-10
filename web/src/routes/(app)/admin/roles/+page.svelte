@@ -39,6 +39,8 @@
 	const sideLabel = $derived(data.side === 'client' ? 'client' : 'studio');
 
 	function menu(r: Role): MenuEntry[] {
+		// A sales role is fixed: it is not copied, and it cannot be previewed.
+		if (r.area === 'sales') return [];
 		const items: MenuEntry[] = [{ label: 'Copy', href: `/admin/roles/new?side=${r.side}&copy_from=${r.id}` }];
 		if (canPreview && data.side === 'studio') items.push({ label: 'Preview as', onselect: () => void previewAs(r) });
 		if (!r.is_builtin && r.deletable) items.push({ label: 'Delete', danger: true, onselect: () => void askDelete(r) });
@@ -47,6 +49,7 @@
 
 	function detail(r: Role): string {
 		const people = `${r.member_count} ${r.member_count === 1 ? 'person' : 'people'}`;
+		if (r.area === 'sales') return `Sales only, ${people}`;
 		const scope = data.side === 'studio' ? `${r.project_scope === 'all' ? 'All projects' : 'Assigned projects only'}, ` : '';
 		return `${scope}${r.caps.length} ${r.caps.length === 1 ? 'permission' : 'permissions'}, ${people}`;
 	}

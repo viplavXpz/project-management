@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Invite someone to the studio: a dialog over the People list (no page change). The role starts
-	 * as the last one used, or Artist (never Lead); choosing Freelancer asks for the end date.
+	 * as the last one used, or Artist (never Lead Artist); choosing Freelancer asks for the end date.
 	 * The sales roles the inviter may give follow the studio roles, marked "Sales only": that
 	 * person gets Sales and nothing of the studio. Client people are invited from their project.
 	 */
@@ -16,6 +16,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { inviteRequest, inviteRoles, roleOptions } from './invite-roles';
+	import { studioAreaRoles } from './person-roles';
 
 	type Role = components['schemas']['RoleView'];
 	type SalesRole = components['schemas']['SalesInviteRole'];
@@ -37,7 +38,7 @@
 	const mutator = createMutator();
 	const today = istToday();
 
-	const studioRoles = $derived(roles.filter((r) => r.side === 'studio'));
+	const studioRoles = $derived(studioAreaRoles(roles));
 	const picked = $derived(studioRoles.find((r) => r.id === roleId));
 	const phoneOnly = $derived(identifier.trim() !== '' && !identifier.includes('@'));
 	/** A freelancer signs in with a code and has an end date. Only someone who must be one (a
@@ -102,7 +103,7 @@
 				? {
 						workspace_email_required: 'Sales people sign in with Google: use their email on the company domain.',
 						already_exists:
-							'This person already has an account. Give them a sales role on the Sales team page.'
+							'This person already has an account. Change their role in Admin > People.'
 					}
 				: {
 						workspace_email_required:
