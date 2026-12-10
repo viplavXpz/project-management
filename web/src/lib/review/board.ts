@@ -49,7 +49,7 @@ export function filterBoard<T extends BoardComment>(rows: T[], f: BoardFilters, 
 	});
 }
 
-/** The comment belongs to an extra round that a Lead has not accepted yet (D6: work waits). */
+/** The comment belongs to an extra round that a Lead Artist has not accepted yet (D6: work waits). */
 export function isWaiting(c: BoardComment, rounds: BoardRound[]): boolean {
 	if (!c.round_id) return false;
 	return rounds.find((r) => r.id === c.round_id)?.extra_status === 'pending';
@@ -61,7 +61,7 @@ export interface RowActions {
 	notChanging: boolean;
 	reopen: boolean;
 	resolve: boolean;
-	/** Shown as "Waiting for a Lead to accept the extra round". */
+	/** Shown as "Waiting for a Lead Artist to accept the extra round". */
 	waiting: boolean;
 }
 

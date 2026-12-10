@@ -231,7 +231,7 @@ export function recordedText(a: S['RecordedAnswer']): string {
 	if (a.feedback) {
 		parts.push(
 			a.feedback.extra
-				? 'Recorded as an extra round: a Lead accepts it before work starts.'
+				? 'Recorded as an extra round: a Lead Artist accepts it before work starts.'
 				: a.feedback.number
 					? `Recorded as round ${a.feedback.number}.`
 					: 'Their answer is recorded.'

@@ -412,7 +412,7 @@ Object.assign(MESSAGES, {
 	// The studio's board
 	not_on_project: 'Only people working on this project can be assigned.',
 	extra_round_pending:
-		'This is an extra round waiting for a Lead to accept it. Work starts once it is accepted.',
+		'This is an extra round waiting for a Lead Artist to accept it. Work starts once it is accepted.',
 	comment_closed: 'This comment is closed, so it takes no assignee.',
 	comment_not_sent: 'This feedback is not recorded yet. Record the round first, then assign it.',
 	reason_required: 'Say why this is not changing: the client reads it.',
@@ -569,9 +569,9 @@ Object.assign(MESSAGES, {
 		'The final delivery is done when the files are delivered, and reopens only when they are taken back.',
 	milestone_changed: 'Someone else just changed this milestone. The page is refreshed; check it and try again.',
 	client_drafting:
-		'The client is still writing on the version they have. Try again later, or ask the Lead.',
+		'The client is still writing on the version they have. Try again later, or ask the Lead Artist.',
 	share_pending: 'This milestone has a share that goes out in a few minutes. Undo that one first.',
-	version_share_pending: 'This version goes to the client in a few minutes, so it can’t be changed. Whoever shared it or the Lead can undo that.',
+	version_share_pending: 'This version goes to the client in a few minutes, so it can’t be changed. Whoever shared it or the Lead Artist can undo that.',
 	qc_required: 'This project needs QC before sharing.',
 	share_reason_too_long: 'Keep the reason to 300 characters.',
 	access_ends: 'Saving this ends someone’s access to the project. Confirm to go ahead.',

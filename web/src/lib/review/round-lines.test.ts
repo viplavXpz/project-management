@@ -57,9 +57,9 @@ describe('round_lines_table', () => {
 			'Round 2, sent by Asha Rao, Fri 4 Dec, 9 comments, 1 item approved, extra round not accepted: Out of scope'
 		);
 		expect(roundHistoryLine({ ...base, extra: true, extra_status: 'pending' }, 'studio')).toBe(
-			'Round 2, sent by Asha Rao, Fri 4 Dec (2 days late), 9 comments, 1 item approved, extra round, waiting for a Lead'
+			'Round 2, sent by Asha Rao, Fri 4 Dec (2 days late), 9 comments, 1 item approved, extra round, waiting for a Lead Artist'
 		);
-		// P-4: the client reads who they wait for as "the studio's OK", never "a Lead".
+		// P-4: the client reads who they wait for as "the studio's OK", never "a Lead Artist".
 		expect(roundHistoryLine({ ...base, extra: true, extra_status: 'pending' }, 'client')).toBe(
 			"Round 2, sent by Asha Rao, Fri 4 Dec, 9 comments, 1 item approved, extra round, waiting for the studio's OK"
 		);

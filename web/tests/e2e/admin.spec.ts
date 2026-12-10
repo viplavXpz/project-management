@@ -49,7 +49,7 @@ test('admin invites a freelancer with an end date in a dialog @ci', async ({ pag
 	await open(page, '/admin/people');
 	await page.getByRole('button', { name: 'Invite', exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: 'Invite someone' });
-	// The role starts as Artist, never Lead, and says where client people are invited.
+	// The role starts as Artist, never Lead Artist, and says where client people are invited.
 	await expect(dialog.getByRole('combobox', { name: 'Role' })).toContainText('Artist');
 	await expect(dialog).toContainText('Client people are invited from their project.');
 	await expect(dialog.getByLabel('Access ends on')).toHaveCount(0);
@@ -106,9 +106,45 @@ test('admin invites a sales-only person from the same dialog', async ({ page }) 
 	await expect(toast(page, 'Invited Rhea Rep. The invitation lasts 7 days')).toBeVisible();
 	const rhea = row(page, 'Rhea Rep');
 	await expect(rhea).toContainText('invited');
-	// Their only role is the sales role, changed on the Sales team page (no studio role here).
-	await expect(rhea).toContainText('Sales rep');
-	await expect(rhea.getByRole('combobox')).toHaveCount(0);
+	// One role per person: the sales role is in the same Role dropdown as the studio roles.
+	await expect(rhea.getByRole('combobox', { name: 'Role for Rhea Rep' })).toContainText('Sales rep');
+});
+
+test('a sales role is given and taken in the same Role dropdown', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/people');
+	const roleOf = async (email: string) => {
+		const users = (await (await page.request.get('/api/admin/users')).json()) as {
+			email: string;
+			role_name: string;
+			role_area: string;
+		}[];
+		return users.find((u) => u.email === email);
+	};
+	// Studio to sales takes their studio access away: asked first.
+	await pickRole(page, 'Arjun', 'Sales rep');
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Make Arjun a Sales rep?');
+	await expect(dialog).toContainText('Sales only');
+	await dialog.getByRole('button', { name: 'Make Sales rep' }).click();
+	await expect(toast(page, 'Arjun is now Sales rep')).toBeVisible();
+	expect(await roleOf(seed.artist_email)).toMatchObject({ role_name: 'Sales rep', role_area: 'sales' });
+	// No second "Sales access" anywhere: one role.
+	await expect(page.getByText('Sales access')).toHaveCount(0);
+	// Back to a studio role in the same list.
+	await pickRole(page, 'Arjun', 'Artist');
+	await expect(toast(page, 'Arjun is now Artist')).toBeVisible();
+	expect((await roleOf(seed.artist_email))?.role_area).toBe('studio');
+});
+
+test('Roles lists the sales roles as fixed', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/roles');
+	const salesRep = page.getByTestId('role-row').filter({ hasText: 'Sales rep' });
+	await expect(salesRep).toContainText('Sales only');
+	await expect(page.getByTestId('role-row').filter({ hasText: 'Sales lead' })).toHaveCount(1);
+	await salesRep.getByRole('link', { name: 'Sales rep' }).click();
+	await expect(page.getByTestId('sales-role-note')).toContainText('fixed');
 });
 
 test('the old invite address opens the dialog over People', async ({ page }) => {
@@ -201,10 +237,10 @@ test('raising a role asks, lowering acts at once with Undo', async ({ page }) =>
 		return users.find((u) => u.email === email)?.role_name;
 	};
 
-	// Arjun to Lead: asked, and "Cancel" changes nothing.
-	await pickRole(page, 'Arjun', 'Lead');
+	// Arjun to Lead Artist: asked, and "Cancel" changes nothing.
+	await pickRole(page, 'Arjun', 'Lead Artist');
 	const dialog = page.getByRole('dialog');
-	await expect(dialog).toContainText('Make Arjun a Lead?');
+	await expect(dialog).toContainText('Make Arjun a Lead Artist?');
 	await expect(dialog).toContainText('Arjun will see every project');
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	// The seed's artist holds "Artist (limited)" (the built-in Artist runs projects since 9 Dec).
@@ -212,10 +248,10 @@ test('raising a role asks, lowering acts at once with Undo', async ({ page }) =>
 	await expect(page.getByRole('combobox', { name: 'Role for Arjun' })).toContainText('Artist (limited)');
 
 	// Confirmed: done.
-	await pickRole(page, 'Arjun', 'Lead');
-	await page.getByRole('dialog').getByRole('button', { name: 'Make Lead' }).click();
-	await expect(toast(page, 'Arjun is now Lead')).toBeVisible();
-	expect(await roleOf(seed.artist_email)).toBe('Lead');
+	await pickRole(page, 'Arjun', 'Lead Artist');
+	await page.getByRole('dialog').getByRole('button', { name: 'Make Lead Artist' }).click();
+	await expect(toast(page, 'Arjun is now Lead Artist')).toBeVisible();
+	expect(await roleOf(seed.artist_email)).toBe('Lead Artist');
 
 	// Lena down to Artist: no question, a toast with Undo.
 	await pickRole(page, 'Lena', 'Artist');
@@ -223,7 +259,7 @@ test('raising a role asks, lowering acts at once with Undo', async ({ page }) =>
 	await expect(toast(page, 'Lena is now Artist')).toBeVisible();
 	expect(await roleOf(seed.lead_email)).toBe('Artist');
 	await toast(page, 'is now Artist').getByRole('button', { name: 'Undo' }).click();
-	await expect.poll(() => roleOf(seed.lead_email)).toBe('Lead');
+	await expect.poll(() => roleOf(seed.lead_email)).toBe('Lead Artist');
 });
 
 test('preview banner shows and exit restores the admin', async ({ page }) => {

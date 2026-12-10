@@ -98,7 +98,7 @@ export function roundHistoryLine(row: RoundLineRow, audience: 'client' | 'studio
 
 function countLine(row: RoundLineRow, audience: 'client' | 'studio'): string {
 	if (row.extra && row.extra_status === 'pending')
-		return audience === 'client' ? "extra round, waiting for the studio's OK" : 'extra round, waiting for a Lead';
+		return audience === 'client' ? "extra round, waiting for the studio's OK" : 'extra round, waiting for a Lead Artist';
 	if (row.extra && row.extra_status === 'declined') {
 		const reason = row.not_counted_reason ?? '';
 		const note = reason.startsWith(EXTRA_DECLINED) ? reason.slice(EXTRA_DECLINED.length) : reason;

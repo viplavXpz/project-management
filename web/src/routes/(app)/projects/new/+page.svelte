@@ -161,8 +161,8 @@
 				width="full"
 				error={errors.rounds}
 				hint={rounds === 0
-					? 'Every feedback round needs your OK: each send arrives as an extra round for a Lead to accept.'
-					: 'Past this, a send arrives as an extra round for a Lead to accept or decline.'}
+					? 'Every feedback round needs your OK: each send arrives as an extra round for a Lead Artist to accept.'
+					: 'Past this, a send arrives as an extra round for a Lead Artist to accept or decline.'}
 			>
 				{#snippet children(a)}<input class="input" type="number" min="0" max="20" step="1" inputmode="numeric" bind:value={rounds} {...a.input} />{/snippet}
 			</Field>

@@ -448,7 +448,7 @@
 								</button>
 								<p class="hint">If they approved outside the portal, record it with how and when; then the files are delivered.</p>
 							{:else}
-								<p class="hint">A Lead can record the client's approval if they gave it outside the portal.</p>
+								<p class="hint">A Lead Artist can record the client's approval if they gave it outside the portal.</p>
 							{/if}
 							<a href="/projects/{s.project}/versions/{gate[`release-${v.id}`]?.version_id}">Open the review</a>
 						</div>

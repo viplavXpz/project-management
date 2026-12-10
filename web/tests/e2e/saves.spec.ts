@@ -297,13 +297,13 @@ test('the admin role list saves only when an option is picked, never while arrow
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	expect(patches).toBe(0);
-	// Picking Lead (a raise) asks first; nothing is sent until it is confirmed.
+	// Picking Lead Artist (a raise) asks first; nothing is sent until it is confirmed.
 	await role.click();
-	await page.getByRole('option', { name: 'Lead', exact: true }).click();
-	await expect(page.getByRole('dialog')).toContainText('Make Arjun a Lead?');
+	await page.getByRole('option', { name: 'Lead Artist', exact: true }).click();
+	await expect(page.getByRole('dialog')).toContainText('Make Arjun a Lead Artist?');
 	expect(patches).toBe(0);
-	await page.getByRole('dialog').getByRole('button', { name: 'Make Lead' }).click();
-	await expect(page.getByTestId('toast').filter({ hasText: 'Arjun is now Lead' })).toBeVisible();
+	await page.getByRole('dialog').getByRole('button', { name: 'Make Lead Artist' }).click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Arjun is now Lead Artist' })).toBeVisible();
 	expect(patches).toBe(1);
 });
 

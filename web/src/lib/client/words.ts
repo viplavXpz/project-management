@@ -214,7 +214,7 @@ export function deliveryLine(p: ClientProject, releasedOn: string | null | undef
 
 // ---- Project ---------------------------------------------------------------------------------
 
-/** "Hero film was agreed for Mon 30 Nov." then the Lead's sentence, when there is one. */
+/** "Hero film was agreed for Mon 30 Nov." then the Lead Artist's sentence, when there is one. */
 export function lateLine(late: NonNullable<ClientProject['late']>, today: string): string {
 	const fact = `${late.milestone_name} was agreed for ${rowDay(late.agreed_date, today)}.`;
 	return late.reason ? `${fact} ${late.reason}` : fact;

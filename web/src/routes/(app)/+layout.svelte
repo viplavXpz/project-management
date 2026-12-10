@@ -63,7 +63,7 @@
 		return () => assistant.clear();
 	});
 
-	// A Lead sees My work in the menu only with work of their own: asked once, and again on a hint.
+	// A Lead Artist sees My work in the menu only with work of their own: asked once, and again on a hint.
 	let hasWork = $state(false);
 	async function askForWork() {
 		if (landing(data.me) !== 'home') return;

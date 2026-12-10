@@ -1,5 +1,5 @@
 <!--
-	An extra round waiting for a Lead (D6): **Accept extra round** counts it and frees its comments
+	An extra round waiting for a Lead Artist (D6): **Accept extra round** counts it and frees its comments
 	for work; **Decline** needs a reason, which the client reads ("Extra round not accepted: …").
 	Mounted on the review page (studio), and by Slices D and E on the project and the board.
 -->

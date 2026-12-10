@@ -18,7 +18,7 @@ export interface StudioContext {
 	readonly mayResolveOwn: boolean;
 	/** `people.view_artist_names`: the assignee list can be shown. */
 	readonly canSeeNames: boolean;
-	/** Rounds whose extra-round request a Lead has not decided: their comments wait. */
+	/** Rounds whose extra-round request a Lead Artist has not decided: their comments wait. */
 	readonly waitingRounds: ReadonlySet<string>;
 	/** After a write: the page refreshes its comment store. */
 	readonly changed: () => void;

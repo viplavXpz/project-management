@@ -37,7 +37,7 @@ export function shareDialogLines(i: {
 /** After the client has it: until when they answer, and who can still take it back. */
 export function answersBy(company: string, dueOn: string | null | undefined): string {
 	const by = dueOn ? `${company} answers by ${rowDay(dueOn)}, ${IST_DEADLINE}. ` : '';
-	return `${by}From here only the Lead can take it back.`;
+	return `${by}From here only the Lead Artist can take it back.`;
 }
 
 /**
@@ -66,18 +66,18 @@ export function stillGoing(due: string, now: number): boolean {
 	return Date.parse(due) - now > CLOCK_SLACK_MS;
 }
 
-/** "Share without QC" is for the Lead; the Lead who gets this refusal is told what to do, not sent round. */
+/** "Share without QC" is for the Lead Artist; the Lead Artist who gets this refusal is told what to do, not sent round. */
 export function qcRequiredMessage(holdsShare: boolean): string {
 	return holdsShare
 		? 'Nobody has passed QC on this now. Press Share without QC and write a reason, or send it for QC.'
 		: 'This project needs QC before sharing. Ask a colleague to check it first.';
 }
 
-/** M-5: the client is writing on the version they have. The Lead is asked first; an artist is sent to the Lead. */
+/** M-5: the client is writing on the version they have. The Lead Artist is asked first; an artist is sent to the Lead Artist. */
 export function clientDraftingSentence(holdsShare: boolean): string {
 	return holdsShare
 		? 'The client is still writing feedback on the version they have now.'
-		: 'The client is still writing feedback on the version they have now. Ask the Lead, who can share it anyway.';
+		: 'The client is still writing feedback on the version they have now. Ask the Lead Artist, who can share it anyway.';
 }
 
 export const WENT = 'It went to the client.';
@@ -99,7 +99,7 @@ export function settingsNote(before: { who: 'artist' | 'lead'; req: boolean }, a
 	if (before.who !== after.who)
 		out.push(
 			after.who === 'lead'
-				? 'Artists can no longer share on this project. New versions wait for the Lead.'
+				? 'Artists can no longer share on this project. New versions wait for the Lead Artist.'
 				: 'Artists can share their own versions again.'
 		);
 	if (before.req !== after.req)
@@ -113,7 +113,7 @@ export function settingsNote(before: { who: 'artist' | 'lead'; req: boolean }, a
 
 /** The refusals of Undo sharing, in words. */
 export const UNDO_MESSAGES: Record<string, string> = {
-	already_shared: 'It reached the client already. From here only the Lead can take it back.',
+	already_shared: 'It reached the client already. From here only the Lead Artist can take it back.',
 	project_archived: 'This project is archived.'
 };
 
@@ -121,5 +121,5 @@ export const UNDO_MESSAGES: Record<string, string> = {
 export const SHARE_MESSAGES: Record<string, string> = {
 	share_pending: 'Another version of this milestone goes out in a few minutes. Undo that one first.',
 	already_shared: 'This version is already shared with the client.',
-	not_allowed: 'You cannot share this version. Ask the Lead.'
+	not_allowed: 'You cannot share this version. Ask the Lead Artist.'
 };

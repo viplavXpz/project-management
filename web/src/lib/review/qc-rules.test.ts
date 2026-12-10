@@ -55,9 +55,9 @@ describe('draftButtons: one main button at a time', () => {
 				expect(b.main?.key, JSON.stringify(i)).toMatch(/^share/);
 		}
 	});
-	it('C1: "The Lead shares" only where the Lead shares', () => {
+	it('C1: "The Lead Artist shares" only where the Lead Artist shares', () => {
 		for (const i of all().filter((x) => x.shared === 'no' && x.shareBy === 'artist')) {
-			expect(draftButtons(i).note, JSON.stringify(i)).not.toMatch(/Lead's home|The Lead shares on/);
+			expect(draftButtons(i).note, JSON.stringify(i)).not.toMatch(/Lead Artist's home|The Lead Artist shares on/);
 		}
 	});
 	it('never offers Share without QC to an artist, nor Share anyway where QC is required', () => {
@@ -80,7 +80,7 @@ describe('draftButtons: the table of states (the mockup)', () => {
 			others: [],
 			note: 'This project needs QC before sharing.'
 		});
-		expect(labels({ shareBy: 'lead' })).toMatchObject({ main: 'Send for QC', others: [], note: 'The Lead shares on this project.' });
+		expect(labels({ shareBy: 'lead' })).toMatchObject({ main: 'Send for QC', others: [], note: 'The Lead Artist shares on this project.' });
 	});
 	it('a withdrawn or reset check reads as not checked', () => {
 		expect(labels({ qc: 'withdrawn' })).toEqual(labels({}));
@@ -99,11 +99,11 @@ describe('draftButtons: the table of states (the mockup)', () => {
 	it('passed: Share is main for whoever shares, a note for the others', () => {
 		expect(labels({ qc: 'passed' }).main).toBe('Share with client');
 		expect(labels({ qc: 'passed', shareBy: 'lead' })).toMatchObject({ main: undefined, others: [] });
-		expect(labels({ qc: 'passed', shareBy: 'lead' }).note).toContain('Lead');
+		expect(labels({ qc: 'passed', shareBy: 'lead' }).note).toContain('Lead Artist');
 		expect(labels({ qc: 'passed', role: 'lead', shareBy: 'lead' }).main).toBe('Share with client');
 		expect(labels({ qc: 'passed', role: 'lead' })).toMatchObject({ main: 'Share with client', others: [] });
 	});
-	it('the Lead: shares first where the Lead shares and QC is optional, asks first otherwise', () => {
+	it('the Lead Artist: shares first where the Lead Artist shares and QC is optional, asks first otherwise', () => {
 		expect(labels({ role: 'lead', shareBy: 'lead' })).toMatchObject({ main: 'Share with client', others: ['Send for QC'] });
 		expect(labels({ role: 'lead', shareBy: 'lead', qcRequired: true })).toMatchObject({
 			main: 'Send for QC',
@@ -114,16 +114,16 @@ describe('draftButtons: the table of states (the mockup)', () => {
 });
 
 describe('draftButtons: who shares, in words (C1)', () => {
-	const ARTISTS = 'Someone else on this project shares it. If nobody can, ask the Lead.';
-	it('a freelancer where the artists share is not sent to the Lead', () => {
+	const ARTISTS = 'Someone else on this project shares it. If nobody can, ask the Lead Artist.';
+	it('a freelancer where the artists share is not sent to the Lead Artist', () => {
 		expect(labels({ mayShare: false }).note).toBe(ARTISTS);
 		expect(labels({ mayShare: false, qc: 'passed' }).note).toBe(ARTISTS);
-		// Taken back after the client had it: only the Lead shares it again, whatever QC says.
+		// Taken back after the client had it: only the Lead Artist shares it again, whatever QC says.
 		for (const qcRequired of [false, true])
-			expect(labels({ mayShare: false, mayAsk: false, everShared: true, qcRequired }).note).toBe('Only the Lead can share it again.');
-		expect(labels({ mayShare: false, shareBy: 'lead', everShared: true }).note).toBe('The Lead shares on this project.');
-		expect(labels({ mayShare: false, shareBy: 'lead' }).note).toBe('The Lead shares on this project.');
-		expect(labels({ mayShare: false, shareBy: 'lead', qc: 'passed' }).note).toBe("It is on the Lead's home to share. Nothing to do for you.");
+			expect(labels({ mayShare: false, mayAsk: false, everShared: true, qcRequired }).note).toBe('Only the Lead Artist can share it again.');
+		expect(labels({ mayShare: false, shareBy: 'lead', everShared: true }).note).toBe('The Lead Artist shares on this project.');
+		expect(labels({ mayShare: false, shareBy: 'lead' }).note).toBe('The Lead Artist shares on this project.');
+		expect(labels({ mayShare: false, shareBy: 'lead', qc: 'passed' }).note).toBe("It is on the Lead Artist's home to share. Nothing to do for you.");
 	});
 	it('an internal milestone: nothing is shared, and nobody is said to share it', () => {
 		const b = labels({ internal: true, mayShare: false });
@@ -152,7 +152,7 @@ describe('draftButtons: the version says the caller may not share', () => {
 });
 
 describe('draftButtons: when the version says may_share it alone decides', () => {
-	it('an artist the server allows gets Share even where the Lead shares; the role only words it', () => {
+	it('an artist the server allows gets Share even where the Lead Artist shares; the role only words it', () => {
 		expect(labels({ shareBy: 'lead', mayShare: true }).others).toEqual(['Share with client']);
 		expect(labels({ role: 'lead', shareBy: 'artist', mayShare: false }).others).toEqual([]);
 		expect(labels({ role: 'lead', qcRequired: true, mayShare: true }).others).toEqual(['Share without QC…']);

@@ -42,8 +42,8 @@ describe('shareDialogLines', () => {
 
 describe('answersBy: after sharing', () => {
 	it('when the client answers, and who can still take it back', () => {
-		expect(answersBy('Orrin', '2026-12-14')).toBe('Orrin answers by Mon 14 Dec, 18:00 IST. From here only the Lead can take it back.');
-		expect(answersBy('Orrin', '')).toBe('From here only the Lead can take it back.');
+		expect(answersBy('Orrin', '2026-12-14')).toBe('Orrin answers by Mon 14 Dec, 18:00 IST. From here only the Lead Artist can take it back.');
+		expect(answersBy('Orrin', '')).toBe('From here only the Lead Artist can take it back.');
 	});
 });
 
@@ -63,16 +63,16 @@ describe('goingText: nothing is called shared before it reached the client', () 
 });
 
 describe('qcRequiredMessage', () => {
-	it('does not send the Lead in a circle', () => {
+	it('does not send the Lead Artist in a circle', () => {
 		expect(qcRequiredMessage(true)).toContain('write a reason');
 		expect(qcRequiredMessage(false)).toContain('Ask a colleague');
 	});
 });
 
 describe('clientDraftingSentence (M-5): the sentence depends on the role', () => {
-	it('an artist is sent to the Lead, the Lead is not told to ask the Lead', () => {
-		expect(clientDraftingSentence(false)).toContain('Ask the Lead');
-		expect(clientDraftingSentence(true)).not.toContain('Ask the Lead');
+	it('an artist is sent to the Lead Artist, the Lead Artist is not told to ask the Lead Artist', () => {
+		expect(clientDraftingSentence(false)).toContain('Ask the Lead Artist');
+		expect(clientDraftingSentence(true)).not.toContain('Ask the Lead Artist');
 	});
 });
 
@@ -109,7 +109,7 @@ describe('endedWords: what happened when the wait was over', () => {
 describe('settingsNote: what a change does from now on', () => {
 	const was = { who: 'artist' as const, req: false };
 	it('says what changes now', () => {
-		expect(settingsNote(was, { who: 'lead', req: false })).toBe('Artists can no longer share on this project. New versions wait for the Lead.');
+		expect(settingsNote(was, { who: 'lead', req: false })).toBe('Artists can no longer share on this project. New versions wait for the Lead Artist.');
 		expect(settingsNote({ who: 'lead', req: false }, was)).toBe('Artists can share their own versions again.');
 		expect(settingsNote(was, { who: 'artist', req: true })).toBe(
 			'Drafts need QC before they can be shared. Shares that are waiting are checked again at the end.'
@@ -120,8 +120,8 @@ describe('settingsNote: what a change does from now on', () => {
 });
 
 describe('UNDO_MESSAGES', () => {
-	it('already_shared says only the Lead can take it back', () => {
-		expect(UNDO_MESSAGES.already_shared).toContain('Lead');
+	it('already_shared says only the Lead Artist can take it back', () => {
+		expect(UNDO_MESSAGES.already_shared).toContain('Lead Artist');
 	});
 });
 

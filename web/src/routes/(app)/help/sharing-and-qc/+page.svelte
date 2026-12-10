@@ -6,28 +6,28 @@
 
 <article class="doc" data-testid="help-sharing">
 	<PageHeader title="Sharing and QC" parent={{ label: 'Help', href: '/help' }} />
-	<p>Two choices per project, set by the Lead or an Admin under "Sharing and QC" in the project's menu.</p>
+	<p>Two choices per project, set by the Lead Artist or an Admin under "Sharing and QC" in the project's menu.</p>
 
 	<h2>Who shares with the client</h2>
 	<ul>
-		<li><strong>The artist.</strong> Artists on the project share their own versions. The Lead gets a quiet note in the notifications. This is the default.</li>
-		<li><strong>The Lead.</strong> A new version waits on the Lead's home until the Lead shares it. Artists cannot share.</li>
+		<li><strong>The artist.</strong> Artists on the project share their own versions. The Lead Artist gets a quiet note in the notifications. This is the default.</li>
+		<li><strong>The Lead Artist.</strong> A new version waits on the Lead Artist's home until the Lead Artist shares it. Artists cannot share.</li>
 	</ul>
-	<p>Final files always stay with the Lead, whatever this says.</p>
+	<p>Final files always stay with the Lead Artist, whatever this says.</p>
 
 	<h2>QC by a colleague</h2>
 	<ul>
 		<li><strong>Optional.</strong> Anyone who may share can share without QC. This is the default.</li>
-		<li><strong>Required.</strong> Sharing waits until a colleague has passed the draft. The Lead can still share without it, and writes a reason that stays in the history.</li>
+		<li><strong>Required.</strong> Sharing waits until a colleague has passed the draft. The Lead Artist can still share without it, and writes a reason that stays in the history.</li>
 	</ul>
 	<p>The colleague who checks sees the draft and writes comments that only the studio sees. "Needs work" wants at least one comment. A new draft always starts as not checked.</p>
 
 	<h2>What happens when you share</h2>
 	<ul>
 		<li>The client gets the message after a short wait, 5 minutes by default. Until then they see nothing, and "Undo sharing" takes it back.</li>
-		<li>After the wait, only the Lead can take a version back.</li>
-		<li>If the client is still writing feedback on the version they have, an artist is asked to wait or to ask the Lead. The Lead may share anyway, which discards their unsent comments.</li>
-		<li>If the share cannot go out, the client sees nothing and the person who pressed it gets a note with the reason. The Lead is told only when that person cannot be.</li>
+		<li>After the wait, only the Lead Artist can take a version back.</li>
+		<li>If the client is still writing feedback on the version they have, an artist is asked to wait or to ask the Lead Artist. The Lead Artist may share anyway, which discards their unsent comments.</li>
+		<li>If the share cannot go out, the client sees nothing and the person who pressed it gets a note with the reason. The Lead Artist is told only when that person cannot be.</li>
 	</ul>
 </article>
 

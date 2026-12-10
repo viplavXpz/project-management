@@ -499,7 +499,7 @@ export interface Taker {
 /**
  * Who a double-booked job can go to: free artists, then artists free on at least one of its days
  * (the fewest clashes first), then free people who run projects. Artists are often booked for a
- * day of a long job; without them only the Admin and the Lead were left to choose from.
+ * day of a long job; without them only the Admin and the Lead Artist were left to choose from.
  */
 export function takers(view: ScheduleView, span: { start: string; end: string }): Taker[] {
 	const holidays = new Set(view.holidays.map((h) => h.date));
