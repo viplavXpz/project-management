@@ -248,7 +248,8 @@ async fn build_base(
     let email = |who: &str| format!("{who}-{tag}@review.test");
 
     let lead_role = builtin_role(admin, studio, "lead").await?;
-    let artist_role = builtin_role(admin, studio, "artist").await?;
+    // "Artist (limited)": the fixture's artists have no Lead's rights (see `limited_artist`).
+    let artist_role = s.limited_artist().await?;
     let lead = Person {
         id: s
             .staff(&format!("Lena {tag}"), &email("lead"), lead_role)

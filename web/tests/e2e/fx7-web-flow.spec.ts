@@ -47,9 +47,10 @@ test.describe('in Los Angeles', () => {
 test('preview_as_a_role_shows_the_role_banner_and_exits', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/roles');
-	await page.getByRole('button', { name: 'More for Artist' }).click();
+	await page.getByRole('button', { name: 'More for Artist', exact: true }).click();
 	await page.getByRole('menuitem', { name: 'Preview as' }).click();
-	await page.waitForURL(/\/my-work$/);
+	// Since 9 Dec 2026 an artist runs their own projects, so they land on the home, not My work.
+	await page.waitForURL((u) => u.pathname === '/');
 	await expect(page.getByTestId('preview-banner')).toContainText('Viewing as the Artist role');
 	// The banner is there before its button works.
 	await page.locator('html[data-hydrated]').waitFor();

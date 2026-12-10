@@ -100,6 +100,18 @@ pub struct Harness {
     pub state: api::AppState,
 }
 
+/// The studio's built-in Artist role (the harness's `roles.artist` is "Artist (limited)").
+pub async fn builtin_artist(h: &Harness) -> domain::ids::RoleId {
+    let id: uuid::Uuid = sqlx::query_scalar(
+        "select id from app.roles where studio_id = $1 and builtin_key = 'artist'",
+    )
+    .bind(h.studio.id.as_uuid())
+    .fetch_one(&h.studio.admin)
+    .await
+    .unwrap();
+    domain::ids::RoleId(id)
+}
+
 pub async fn harness(pool: PgPool) -> Harness {
     harness_with(pool, |_| {}).await
 }
@@ -108,8 +120,11 @@ pub async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harn
     let db = TestDb::new(pool).await.unwrap();
     let studio = db.studio("Xperienz").await.unwrap();
     let mut conn = db.admin.acquire().await.unwrap();
-    let roles = seed_builtin_roles(&mut conn, studio.id).await.unwrap();
+    let mut roles = seed_builtin_roles(&mut conn, studio.id).await.unwrap();
     drop(conn);
+    // The worlds' artist is "Artist (limited)" (`StudioFixture::limited_artist`): what the
+    // built-in Artist may do since 9 Dec 2026 is tested in `artists_run_projects.rs`.
+    roles.artist = studio.limited_artist().await.unwrap();
 
     let mut config = Config::test_default();
     config.google_client_id = CLIENT_ID.into();

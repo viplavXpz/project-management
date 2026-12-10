@@ -652,10 +652,11 @@ async function activeFreelancer(playwright: Playwright): Promise<string> {
 	const admin = await playwright.request.newContext({ baseURL: WEB });
 	expect((await admin.post('/api/test/sign-in-as', { data: { email: seed.admin_email } })).status()).toBe(204);
 	const roles: { id: string; builtin_key?: string }[] = await (await admin.get('/api/admin/roles')).json();
-	const artist = roles.find((r) => r.builtin_key === 'artist');
-	expect(artist, 'the built-in Artist role').toBeTruthy();
+	// A freelancer holds the Freelancer role: the Artist role runs projects, which no freelancer may.
+	const freelancer = roles.find((r) => r.builtin_key === 'freelancer');
+	expect(freelancer, 'the built-in Freelancer role').toBeTruthy();
 	const invited = await admin.post('/api/admin/invitations/studio', {
-		data: { display_name: 'Farah', email, role_id: artist!.id, is_freelancer: true, access_ends_on: '2031-12-31' }
+		data: { display_name: 'Farah', email, role_id: freelancer!.id, is_freelancer: true, access_ends_on: '2031-12-31' }
 	});
 	expect(invited.status()).toBe(201);
 	await admin.dispose();

@@ -357,6 +357,25 @@ pub fn bookings(w: &Window) -> Vec<Booking> {
 }
 
 /// Read the window. The caller runs it read-only, in the caller's RLS context.
+/// When studio people are busy on projects the caller cannot see (`app.studio_busy`): person and
+/// days only. Empty for a role that reaches every project.
+pub async fn busy_elsewhere(
+    conn: &mut PgConnection,
+    span: Span,
+) -> Result<Vec<(UserId, NaiveDate, NaiveDate)>, sqlx::Error> {
+    let rows: Vec<(Uuid, NaiveDate, NaiveDate)> = sqlx::query_as(
+        "select user_id, from_day, to_day from app.studio_busy($1, $2)          order by user_id, from_day, to_day",
+    )
+    .bind(span.start)
+    .bind(span.end)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(u, f, t)| (UserId(u), f, t))
+        .collect())
+}
+
 pub async fn window(conn: &mut PgConnection, span: Span) -> Result<WindowOutcome, sqlx::Error> {
     sqlx::query("set local statement_timeout = '5s'")
         .execute(&mut *conn)

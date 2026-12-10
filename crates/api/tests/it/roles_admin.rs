@@ -38,7 +38,10 @@ struct World {
 
 /// Admin Asha (the only Admin), Lead Lena, Artist Arun (assigned to P1), Client lead Riya on P1.
 async fn world(pool: PgPool) -> World {
-    let h = harness(pool).await;
+    let mut h = harness(pool).await;
+    // These tests are about the built-in roles themselves: the real Artist, not the worlds'
+    // "Artist (limited)".
+    h.roles.artist = builtin_artist(&h).await;
     let asha = h.admin_user().await;
     let lena = h
         .studio
@@ -1156,9 +1159,9 @@ async fn freelancer_cannot_get_all_scope_role(pool: PgPool) {
         let res = patch(h, &uri, &w.asha_s, json!({"role_id": all_scope})).await;
         expect_422(res, "freelancer_requires_assigned_scope").await;
     }
+    // Since 9 Dec 2026 the built-in Artist runs projects, which no freelancer may (0085).
     let res = patch(h, &uri, &w.asha_s, json!({"role_id": h.roles.artist})).await;
-    assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(body_json(res).await["role_name"], json!("Artist"));
+    expect_422(res, "role_not_allowed_for_freelancer").await;
 
     // Widening a role a freelancer holds to every project is refused too.
     let contractor = h

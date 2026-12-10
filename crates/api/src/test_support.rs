@@ -573,7 +573,9 @@ async fn seed(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let asha = studio.staff("Asha", "asha@xperie.nz", roles.admin).await?;
     let lena = studio.staff("Lena", "lena@xperie.nz", roles.lead).await?;
     let arjun = studio
-        .staff("Arjun", "arjun@xperie.nz", roles.artist)
+        // "Artist (limited)": the browser specs' artist has no Lead's rights (the built-in
+        // Artist runs their own projects since 9 Dec 2026).
+        .staff("Arjun", "arjun@xperie.nz", studio.limited_artist().await?)
         .await?;
     let company = studio.client_company("Kestrel Films").await?;
     let riya = studio.client(company, "Riya", "riya@kestrel.com").await?;

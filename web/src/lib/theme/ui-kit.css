@@ -34,7 +34,10 @@
 	position: fixed;
 	/* Hung from the top, not centred: when an answer adds or removes lines the dialog grows
 	   downwards and its title, and what the person is pressing, stay where they are. */
-	--ui-dialog-top: clamp(var(--space-4), 12vh, 7.5rem);
+	/* On a short screen (a laptop at 720 px) it starts near the top and keeps nearly the whole
+	   height, so a long dialog never hides its fields behind its own buttons; on a tall one it
+	   hangs lower, at most 7.5rem down. */
+	--ui-dialog-top: clamp(var(--space-4), calc(50vh - 22rem), 7.5rem);
 	inset: var(--ui-dialog-top) 0 auto;
 	margin: 0 auto;
 	height: fit-content;

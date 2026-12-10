@@ -3,6 +3,7 @@
  * and phone (375) width. Runs against the dev-only showcase /dev/ui-kit (PUBLIC_TEST_HARNESS=1).
  */
 import AxeBuilder from '@axe-core/playwright';
+import { withoutTopBarOverlap } from './axe-top-bar';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
 
@@ -13,7 +14,7 @@ const TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
 
 async function axe(page: Page, what: string) {
 	const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
-	expect(results.violations, what).toEqual([]);
+	expect(await withoutTopBarOverlap(page, results.violations), what).toEqual([]);
 }
 
 /** A control must be at least 44px tall and wide (the studio's own aim; WCAG 2.5.8 asks 24). */

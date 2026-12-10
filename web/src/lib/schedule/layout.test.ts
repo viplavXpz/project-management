@@ -305,3 +305,34 @@ describe('mergePeriods', () => {
 		]);
 	});
 });
+
+describe('busy elsewhere (an artist reading the studio schedule)', () => {
+	it('draws a colleague busy on a project the viewer cannot see, and counts them as not free', async () => {
+		const { buildLayout, freePeople } = await import('./layout');
+		const view = {
+			from: '2026-12-07',
+			to: '2026-12-20',
+			today: '2026-12-09',
+			weekdays: [1, 2, 3, 4, 5, 6],
+			holidays: [],
+			can_edit: false,
+			names_visible: true,
+			people: [
+				{ id: 'a', name: 'Asha', is_freelancer: false, access_ends_on: null, manages: false },
+				{ id: 'b', name: 'Bela', is_freelancer: false, access_ends_on: null, manages: false }
+			],
+			projects: [],
+			milestones: [],
+			tasks: [],
+			overbooked: [],
+			busy: [
+				{ person: 'b', start: '2026-12-08', end: '2026-12-10' },
+				{ person: 'b', start: '2026-12-10', end: '2026-12-11' }
+			]
+		} as never;
+		const rows = buildLayout(view, 'person', { hideFinished: false }).rows;
+		expect(rows.find((r) => r.id === 'b')!.busy).toEqual([{ start: '2026-12-08', end: '2026-12-11' }]);
+		expect(rows.find((r) => r.id === 'a')!.busy).toEqual([]);
+		expect(freePeople(view, { start: '2026-12-09', end: '2026-12-09' })).toEqual(['a']);
+	});
+});

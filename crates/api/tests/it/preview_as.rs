@@ -720,7 +720,8 @@ async fn preview_as_a_role_reads_the_app_with_that_roles_caps_read_only(pool: Pg
 
     let me = body_json(w.send(Method::GET, "/api/me", Some(&cookie), None).await).await;
     assert_eq!(me["preview_of"]["admin_user_id"], json!(w.asha.to_string()));
-    assert_eq!(me["preview_of"]["role_name"], json!("Artist"));
+    // The world's artist role is "Artist (limited)" (`StudioFixture::limited_artist`).
+    assert_eq!(me["preview_of"]["role_name"], json!("Artist (limited)"));
     let caps = me["studio_caps"].as_array().unwrap();
     assert!(
         !caps.iter().any(|c| c == "users.manage"),

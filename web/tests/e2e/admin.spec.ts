@@ -207,8 +207,9 @@ test('raising a role asks, lowering acts at once with Undo', async ({ page }) =>
 	await expect(dialog).toContainText('Make Arjun a Lead?');
 	await expect(dialog).toContainText('Arjun will see every project');
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
-	expect(await roleOf(seed.artist_email)).toBe('Artist');
-	await expect(page.getByRole('combobox', { name: 'Role for Arjun' })).toContainText('Artist');
+	// The seed's artist holds "Artist (limited)" (the built-in Artist runs projects since 9 Dec).
+	expect(await roleOf(seed.artist_email)).toBe('Artist (limited)');
+	await expect(page.getByRole('combobox', { name: 'Role for Arjun' })).toContainText('Artist (limited)');
 
 	// Confirmed: done.
 	await pickRole(page, 'Arjun', 'Lead');

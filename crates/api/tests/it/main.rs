@@ -6,6 +6,7 @@ mod admin_jobs;
 mod admin_notify;
 mod admin_system;
 mod archived_read_only;
+mod artists_run_projects;
 // AI helper
 mod assistant;
 mod audit;

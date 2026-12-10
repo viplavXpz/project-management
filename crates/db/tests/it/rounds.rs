@@ -3092,6 +3092,20 @@ async fn auto_assign_is_no_way_around_the_rules(pool: PgPool) {
         w.s.staff("Omar", "omar@xperie.nz", w.roles.artist)
             .await
             .unwrap();
+    // An artist on the project whose role may neither record nor decide (the built-in Artist may
+    // both since 9 Dec 2026, migration 0085).
+    let plain =
+        w.s.staff("Pia", "pia@xperie.nz", w.s.limited_artist().await.unwrap())
+            .await
+            .unwrap();
+    let project: Uuid = sqlx::query_scalar("select project_id from app.rounds where id = $1")
+        .bind(round)
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    w.s.assign(domain::ids::ProjectId(project), plain)
+        .await
+        .unwrap();
     let call = async |who: UserId, round: Uuid, window: bool| {
         with_user(&w.db.app, who, async |conn| {
             let run = async |conn: &mut sqlx::PgConnection| {
@@ -3118,9 +3132,9 @@ async fn auto_assign_is_no_way_around_the_rules(pool: PgPool) {
         (w.cl, false, "their own round outside a send"),
         (out, true, "a studio person not on the project"),
         (
-            w.artist,
+            plain,
             false,
-            "an artist, who may neither record nor decide",
+            "an artist whose role may neither record nor decide",
         ),
     ] {
         assert_eq!(
