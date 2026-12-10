@@ -156,11 +156,10 @@ test('send the brochure from the wrap-up card @integration', async ({ page, requ
 	await connect(page, f.rep_a.email, p.id);
 	// No dialler in a test browser.
 	await page.route('tel:*', (r) => r.abort());
-	await page.getByTestId('phone-menu').first().click();
-	await page.getByRole('menuitem', { name: 'Call from my phone' }).click();
-	// The card's own Send brochure (the person page has one too).
-	const card = page.getByTestId('wrapup-card');
-	await card.getByRole('button', { name: 'Connected' }).click();
+	await page.getByTestId('call-main').click();
+	// The form's own Send brochure (the page's "…" menu has one too).
+	const card = page.getByTestId('outcome-form');
+	await card.getByRole('button', { name: 'Answered' }).click();
 	await card.getByTestId('send-brochure').click();
 	await expect(page.getByText(/Brochure sent to .*\(anita@brightleaf\.example\)/)).toBeVisible();
 	// One more click sends the WhatsApp follow-up template (the fake sender in this build).
@@ -175,10 +174,9 @@ test('a meeting booked on the wrap-up card shows as MS on the card and is what i
 	await signInAs(page, f.rep_a.email);
 	await connect(page, f.rep_a.email, p.id);
 	await page.route('tel:*', (r) => r.abort());
-	await page.getByTestId('phone-menu').first().click();
-	await page.getByRole('menuitem', { name: 'Call from my phone' }).click();
-	const card = page.getByTestId('wrapup-card');
-	await card.getByRole('button', { name: 'Connected' }).click();
+	await page.getByTestId('call-main').click();
+	const card = page.getByTestId('outcome-form');
+	await card.getByRole('button', { name: 'Answered' }).click();
 	await card.getByTestId('status-CB').click();
 	await card.getByTestId('chip-Tomorrow').click();
 	await card.getByTestId('wrapup-remark').fill('Wants to see the reel.');
@@ -191,7 +189,7 @@ test('a meeting booked on the wrap-up card shows as MS on the card and is what i
 	// The card now says what will be saved: MS with the meeting, not CB tomorrow.
 	await expect(card.getByTestId('status-MS')).toHaveAttribute('aria-pressed', 'true');
 	await expect(card.getByTestId('status-CB')).toHaveAttribute('aria-pressed', 'false');
-	await expect(card.getByTestId('status-detail')).toContainText('MS · Meeting scheduled');
+	await expect(card.getByTestId('status-detail')).toContainText('Meeting scheduled');
 	await card.getByTestId('wrapup-save').click();
 	await expect(card).toHaveCount(0);
 	const after = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as {
@@ -209,7 +207,8 @@ test('book a meeting and copy the text @integration', async ({ page, request, co
 	const p = await lead(request);
 	await signInAs(page, f.rep_a.email);
 	await connect(page, f.rep_a.email, p.id);
-	await page.getByTestId('book-meeting').first().click();
+	await page.getByRole('button', { name: /^More for/ }).click();
+	await page.getByRole('menuitem', { name: 'Book meeting' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Book a meeting' });
 	await expect(dialog.getByTestId('meeting-date')).toHaveAttribute('data-value', /^\d{4}-\d{2}-\d{2}$/);
 	await dialog.getByLabel('45 min').check();
