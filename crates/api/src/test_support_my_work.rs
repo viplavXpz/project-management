@@ -37,7 +37,7 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/api/test/my-work-fixture", post(my_work_fixture))
 }
 
-async fn my_work_fixture(
+pub(crate) async fn my_work_fixture(
     State(state): State<AppState>,
     body: Option<Json<Value>>,
 ) -> Result<Json<Value>, ApiError> {

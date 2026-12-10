@@ -74,6 +74,8 @@ mod share_queue;
 mod starting_work;
 mod studio_home;
 mod uploads;
+#[cfg(feature = "test-endpoints")]
+mod ux_world;
 mod versions;
 // Plan 8 H7
 mod watchdog;

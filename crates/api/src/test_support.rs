@@ -20,6 +20,8 @@
 //!   seed), whatever `SHARE_HOLD_SECONDS` says
 //! - `POST /api/test/review-fixture`   a review in a given state (Plan 4); see
 //!   `crate::review_fixture`
+//! - `POST /api/test/ux-world`         every fixture above that the UI redesign's walk needs,
+//!   stacked in one call; see `crate::test_support_ux_world`
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -72,9 +74,10 @@ static SEED_GATE: LazyLock<tokio::sync::RwLock<()>> =
 const SEED_QUIET_WAIT: Duration = Duration::from_secs(30);
 
 /// Middleware (outside the session context, which reads the database too): every request but
-/// the seed itself runs while holding [`SEED_GATE`] for reading.
+/// the seed itself runs while holding [`SEED_GATE`] for reading. The stacked world
+/// (`/api/test/ux-world`) runs the seed inside itself, so it may not hold the gate either.
 pub async fn seed_gate(request: Request, next: Next) -> Response {
-    if request.uri().path() == SEED_PATH {
+    if [SEED_PATH, crate::test_support_ux_world::UX_WORLD_PATH].contains(&request.uri().path()) {
         return next.run(request).await;
     }
     // A line the AI helper replays runs inside its Confirm, which already holds the gate (a
@@ -537,7 +540,7 @@ async fn last_email(Query(q): Query<ToQuery>) -> Result<Json<Value>, ApiError> {
 
 /// A fresh studio "Xperienz": Admin Asha (asha@xperie.nz), a client company with client lead
 /// Riya (riya@kestrel.com) who is on project KES-1 only, and project KES-2 she cannot see.
-async fn seed(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+pub(crate) async fn seed(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let admin = owner_pool(&state, 2).await?;
     // No request of the previous test may still be reading or writing (see SEED_GATE), and no
     // message delivery it started may still be recording its attempts.
