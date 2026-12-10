@@ -66,7 +66,7 @@ for (const [name, size] of [
 			// A select inside the dialog works by keyboard, and Escape closes only the select.
 			await dialog.getByRole('combobox', { name: 'Role' }).focus();
 			await page.keyboard.press('Enter');
-			await expect(page.getByRole('option', { name: 'Artist' })).toBeVisible();
+			await expect(page.getByRole('option', { name: 'Artist', exact: true })).toBeVisible();
 			await page.keyboard.press('ArrowDown');
 			await page.keyboard.press('Enter');
 			await expect(dialog.getByRole('combobox', { name: 'Role' })).toContainText(/Lead|Artist/);
