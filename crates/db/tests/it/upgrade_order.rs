@@ -50,6 +50,8 @@ const MAIN_RELEASES: &[&[i64]] = &[
     // The sales follow-ups (retry and reshuffle, a closer after the meeting): written as 0086 on
     // their branch, renumbered when main took 0086 and 0087 first.
     &[88],
+    // One role per person, Takes leads, Lead Artist (sales redesign, 10 Dec 2026).
+    &[89],
 ];
 
 fn url_with_db(base: &str, db: &str) -> String {

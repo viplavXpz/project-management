@@ -1,175 +1,126 @@
-//! Giving and taking sales roles (foundation review I6, lane B's task B9). Only someone who
-//! holds `users.manage` and every capability of the role may write a grant; the database
-//! refuses anyone else (`app.sales_may_grant`).
+//! The sales team (Sales settings > Team): every active studio-side person with their one role,
+//! and "Takes leads" for Admins (migration 0089). Roles themselves are changed in Admin > People
+//! (`db::users::set_role`); the old per-person sales role here (`sales.role_changed` in the
+//! history) is gone.
 
 use chrono::{DateTime, Utc};
-use domain::ids::{StudioId, UserId};
+use domain::ids::UserId;
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::audit::{self, AuditEntry};
 
-/// The two sales roles that can be given.
-pub const ROLES: [&str; 2] = ["sales_rep", "sales_lead"];
-
-/// An active studio-side person and their sales role (a built-in key), if any.
+/// An active studio-side person (not a freelancer) and their one role.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct TeamRow {
     pub user_id: Uuid,
     pub name: String,
     pub email: Option<String>,
-    pub role: Option<String>,
+    pub role_id: Option<Uuid>,
+    pub role_name: Option<String>,
+    /// The built-in key (`admin`, `lead`, `sales_rep`, ...), `None` for a custom role.
+    pub role_key: Option<String>,
+    /// `studio` or `sales`.
+    pub role_area: Option<String>,
+    /// Admins only: whether they take leads.
+    pub takes_leads: Option<bool>,
 }
 
-/// Every active studio-side person of the context's studio, by name.
+/// Every active studio-side person of the context's studio who is not a freelancer, by name.
 pub async fn team(conn: &mut PgConnection) -> Result<Vec<TeamRow>, sqlx::Error> {
     sqlx::query_as(
         "select u.id as user_id, u.display_name as name, u.email::text as email, \
-                r.builtin_key as role \
+                coalesce(m.role_id, g.role_id) as role_id, \
+                coalesce(r.name, gr.name) as role_name, \
+                coalesce(r.builtin_key, gr.builtin_key) as role_key, \
+                case when m.role_id is not null then 'studio' \
+                     when g.role_id is not null then 'sales' end as role_area, \
+                case when r.builtin_key = 'admin' then \
+                     exists (select 1 from app.sales_takes_leads t where t.user_id = u.id) \
+                end as takes_leads \
          from app.users u \
-         left join app.sales_grants g on g.user_id = u.id \
-         left join app.roles r on r.id = g.role_id \
-         where u.studio_id = app.current_studio_id() and u.side = 'studio' and u.status = 'active' \
+         left join app.studio_memberships m on m.user_id = u.id and m.studio_id = u.studio_id \
+         left join app.roles r on r.id = m.role_id and r.studio_id = m.studio_id \
+         left join app.sales_grants g on g.user_id = u.id and g.studio_id = u.studio_id \
+         left join app.roles gr on gr.id = g.role_id and gr.studio_id = g.studio_id \
+         where u.studio_id = app.current_studio_id() and u.side = 'studio' \
+           and u.status = 'active' and not coalesce(m.is_freelancer, false) \
          order by u.display_name, u.id",
     )
     .fetch_all(conn)
     .await
 }
 
-/// What [`set_role`] did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RoleChange {
-    /// No such active studio-side person, or the context may not give or take the role.
+/// What [`set_takes_leads`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TakesLeads {
+    /// Not an active Admin of the context's studio.
     NotFound,
-    Changed {
-        from: Option<String>,
-        to: Option<String>,
+    /// Turning it off would leave them owning open leads they can no longer hold. The caller
+    /// rolls the transaction back.
+    MoveLeadsFirst,
+    Set {
+        on: bool,
     },
 }
 
-fn refused(e: &sqlx::Error) -> bool {
-    e.as_database_error()
-        .and_then(|d| d.code())
-        .is_some_and(|c| c == "42501")
-}
-
-/// Give `user` the sales role `role` (a key of [`ROLES`]), or take it away (`None`). Audited
-/// as `sales.role_changed` with the old and new roles.
-pub async fn set_role(
+/// Turn "Takes leads" on or off for `user`, an active Admin. Needs `sales.settings` (the
+/// database refuses anyone else). Audited as `sales.takes_leads_changed` `{on}` when it changed.
+pub async fn set_takes_leads(
     conn: &mut PgConnection,
     actor: UserId,
     user: Uuid,
-    role: Option<&str>,
+    on: bool,
     now: DateTime<Utc>,
-) -> Result<RoleChange, sqlx::Error> {
-    let found: Option<Uuid> = sqlx::query_scalar(
-        "select id from app.users where id = $1 and studio_id = app.current_studio_id() \
-         and side = 'studio' and status = 'active'",
+) -> Result<TakesLeads, sqlx::Error> {
+    let admin: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.users u \
+         join app.studio_memberships m on m.user_id = u.id and m.studio_id = u.studio_id \
+         join app.roles r on r.id = m.role_id and r.studio_id = m.studio_id \
+         where u.id = $1 and u.studio_id = app.current_studio_id() and u.status = 'active' \
+           and r.builtin_key = 'admin' and not m.is_freelancer)",
     )
     .bind(user)
-    .fetch_optional(&mut *conn)
+    .fetch_one(&mut *conn)
     .await?;
-    if found.is_none() {
-        return Ok(RoleChange::NotFound);
+    if !admin {
+        return Ok(TakesLeads::NotFound);
     }
-    let from: Option<String> = sqlx::query_scalar(
-        "select r.builtin_key from app.sales_grants g join app.roles r on r.id = g.role_id \
-         where g.user_id = $1",
-    )
-    .bind(user)
-    .fetch_optional(&mut *conn)
-    .await?
-    .flatten();
-    let had_grant: bool =
-        sqlx::query_scalar("select exists (select 1 from app.sales_grants where user_id = $1)")
+    let changed = if on {
+        sqlx::query(
+            "insert into app.sales_takes_leads (user_id, studio_id, created_at) \
+             values ($1, app.current_studio_id(), $2) on conflict (user_id) do nothing",
+        )
+        .bind(user)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected()
+    } else {
+        sqlx::query("delete from app.sales_takes_leads where user_id = $1")
             .bind(user)
-            .fetch_one(&mut *conn)
-            .await?;
-    if from.as_deref() == role && (role.is_some() || !had_grant) {
-        return Ok(RoleChange::Changed {
-            from: from.clone(),
-            to: from,
-        });
-    }
-    match role {
-        None => {
-            let gone = sqlx::query("delete from app.sales_grants where user_id = $1")
-                .bind(user)
-                .execute(&mut *conn)
-                .await?;
-            if gone.rows_affected() == 0 {
-                return Ok(RoleChange::NotFound);
-            }
-            // No longer in sales: their Google grant, if any, is revoked and forgotten.
-            let studio: Uuid = sqlx::query_scalar("select app.current_studio_id()")
-                .fetch_one(&mut *conn)
-                .await?;
-            let job = crate::sales::google::connections::FORGET_JOB;
-            crate::sales::jobs::enqueue(
-                conn,
-                StudioId(studio),
-                job,
-                &json!({ "user_id": user }),
-                &format!("{job}:{user}:{}", now.timestamp_micros()),
-                now,
-            )
-            .await?;
-        }
-        Some(key) => {
-            let role_id: Option<Uuid> = sqlx::query_scalar(
-                "select id from app.roles where studio_id = app.current_studio_id() \
-                 and builtin_key = $1 and area = 'sales'",
-            )
-            .bind(key)
-            .fetch_optional(&mut *conn)
-            .await?;
-            let Some(role_id) = role_id else {
-                return Ok(RoleChange::NotFound);
-            };
-            // A refusal aborts the statement; a savepoint keeps the transaction usable.
-            sqlx::query("savepoint sales_role")
-                .execute(&mut *conn)
-                .await?;
-            let written = sqlx::query(
-                "insert into app.sales_grants (user_id, studio_id, role_id, created_at) \
-                 values ($1, app.current_studio_id(), $2, $3) \
-                 on conflict (user_id) do update set role_id = excluded.role_id",
-            )
-            .bind(user)
-            .bind(role_id)
-            .bind(now)
             .execute(&mut *conn)
-            .await;
-            match written {
-                Ok(_) => {
-                    sqlx::query("release savepoint sales_role")
-                        .execute(&mut *conn)
-                        .await?;
-                }
-                Err(e) if refused(&e) => {
-                    sqlx::query("rollback to savepoint sales_role")
-                        .execute(&mut *conn)
-                        .await?;
-                    return Ok(RoleChange::NotFound);
-                }
-                Err(e) => return Err(e),
-            }
-        }
+            .await?
+            .rows_affected()
+    };
+    if !on && crate::sales::access::strands_leads(conn, UserId(user)).await? {
+        return Ok(TakesLeads::MoveLeadsFirst);
     }
-    let to = role.map(str::to_string);
-    audit::record(
-        conn,
-        AuditEntry {
-            actor: Some(actor),
-            preview_of: None,
-            action: "sales.role_changed",
-            target_type: "user",
-            target_id: Some(user),
-            data: json!({ "from": from, "to": to }),
-            at: now,
-        },
-    )
-    .await?;
-    Ok(RoleChange::Changed { from, to })
+    if changed > 0 {
+        audit::record(
+            conn,
+            AuditEntry {
+                actor: Some(actor),
+                preview_of: None,
+                action: "sales.takes_leads_changed",
+                target_type: "user",
+                target_id: Some(user),
+                data: json!({ "on": on }),
+                at: now,
+            },
+        )
+        .await?;
+    }
+    Ok(TakesLeads::Set { on })
 }

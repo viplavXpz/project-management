@@ -234,7 +234,8 @@ pub async fn call(
 }
 
 /// One row in every Wave 0 sales table (for the "no context sees zero rows" check), owned by
-/// `user` (a studio-side user, who is given a sales grant).
+/// `user` (a studio-side user). One role per person (0089): the sales grant goes to a new
+/// sales-only person, and "Takes leads" to a new built-in Admin, where those tables exist.
 pub async fn populate_all(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -251,12 +252,53 @@ pub async fn populate_all(
     .bind(studio.as_uuid())
     .fetch_one(&mut *conn)
     .await?;
+    let seller: Uuid = sqlx::query_scalar(
+        "insert into app.users (studio_id, side, display_name, email, status) \
+         values ($1, 'studio', 'Populate seller', 'populate-seller@xperie.nz', 'active') returning id",
+    )
+    .bind(studio.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
     sqlx::query("insert into app.sales_grants (user_id, studio_id, role_id) values ($1, $2, $3)")
-        .bind(user.as_uuid())
+        .bind(seller)
         .bind(studio.as_uuid())
         .bind(role)
         .execute(&mut *conn)
         .await?;
+    if sqlx::query_scalar::<_, bool>("select to_regclass('app.sales_takes_leads') is not null")
+        .fetch_one(&mut *conn)
+        .await?
+    {
+        sqlx::query(
+            "insert into app.roles (studio_id, side, name, project_scope, is_builtin, builtin_key) \
+             values ($1, 'studio', 'Populate Admin', 'all', true, 'admin') \
+             on conflict (studio_id, builtin_key) do nothing",
+        )
+        .bind(studio.as_uuid())
+        .execute(&mut *conn)
+        .await?;
+        let admin: Uuid = sqlx::query_scalar(
+            "insert into app.users (studio_id, side, display_name, email, status) \
+             values ($1, 'studio', 'Populate admin', 'populate-admin@xperie.nz', 'active') \
+             returning id",
+        )
+        .bind(studio.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+        sqlx::query(
+            "insert into app.studio_memberships (user_id, studio_id, role_id) \
+             select $1, $2, id from app.roles where studio_id = $2 and builtin_key = 'admin'",
+        )
+        .bind(admin)
+        .bind(studio.as_uuid())
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query("insert into app.sales_takes_leads (user_id, studio_id) values ($1, $2)")
+            .bind(admin)
+            .bind(studio.as_uuid())
+            .execute(&mut *conn)
+            .await?;
+    }
     let l = list(conn, studio, "Populate list", 1).await?;
     let co = company(conn, studio, Some(user), "Populate Co").await?;
     let p = person(

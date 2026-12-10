@@ -142,7 +142,14 @@ async fn builtin_role_capabilities_match_brief(pool: PgPool) {
             "Admin",
             all_studio.clone(),
         ),
-        ("lead", roles.lead, "studio", Some("all"), "Lead", lead),
+        (
+            "lead",
+            roles.lead,
+            "studio",
+            Some("all"),
+            "Lead Artist",
+            lead,
+        ),
         (
             "artist",
             roles.artist,

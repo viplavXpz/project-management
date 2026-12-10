@@ -840,11 +840,23 @@ async fn a_sales_grant_needs_every_cap_of_the_role(pool: PgPool) {
         .staff("Hema HR", "hema@xperie.nz", hr_role)
         .await
         .unwrap();
+    // One role per person (0089): the grant goes to someone with no studio role.
+    let seller = fxs
+        .user(db::testing::NewUser {
+            side: Side::Studio,
+            display_name: "Sita Seller",
+            email: Some("sita@xperie.nz"),
+            phone: None,
+            google_sub: None,
+            status: db::testing::UserStatus::Active,
+        })
+        .await
+        .unwrap();
     let res = with_user(&db.app, hr, async |c| {
         sqlx::query(
             "insert into app.sales_grants (user_id, studio_id, role_id) values ($1, $2, $3)",
         )
-        .bind(hr.as_uuid())
+        .bind(seller.as_uuid())
         .bind(w.studio.as_uuid())
         .bind(w.roles.sales_lead.as_uuid())
         .execute(c)
@@ -859,7 +871,7 @@ async fn a_sales_grant_needs_every_cap_of_the_role(pool: PgPool) {
         sqlx::query(
             "insert into app.sales_grants (user_id, studio_id, role_id) values ($1, $2, $3)",
         )
-        .bind(hr.as_uuid())
+        .bind(seller.as_uuid())
         .bind(w.studio.as_uuid())
         .bind(w.roles.sales_rep.as_uuid())
         .execute(c)

@@ -1204,6 +1204,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         // Plan 8 H4: the record limit's own count (xp_app), the burst query (owner; H7 grants xp_ops).
         "on_behalf_recorded_since",
         "on_behalf_subject_open",
+        // 0089: a person holds a studio role or a sales role, never both (trigger).
+        "one_role_guard",
         // Plan 8 H7: the watchdog's (xp_ops) and the System page's (xp_app) functions; H8:
         // backup outcomes (owner and superuser only); H4: the burst query.
         "ops_archiver",
@@ -1247,6 +1249,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "qc_checker_left",
         "qc_file_view_changed",
         "qc_items_changed",
+        "qc_membership_gone",
         "qc_project_archived",
         "qc_version_gone",
         "recording_decision",
@@ -1367,8 +1370,12 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "qc_checker_left",
             "qc_file_view_changed",
             "qc_items_changed",
+            // 0089: the same when the studio role itself goes (a trigger).
+            "qc_membership_gone",
             "qc_project_archived",
             "qc_version_gone",
+            // 0089: read inside app.sales_strands_leads only.
+            "sales_holds_leads",
             // Sales lane H (0062): the numbers' body, asked only by app.sales_numbers and
             // app.sales_numbers_reasons, which check sales.numbers / sales.see_all first.
             "sales_numbers_core",

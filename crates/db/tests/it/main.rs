@@ -32,6 +32,7 @@ mod rls;
 mod rolling_release;
 mod rounds;
 // Sales CRM
+mod one_role;
 mod sales_core;
 mod schedule_change;
 mod schedule_crossing;
