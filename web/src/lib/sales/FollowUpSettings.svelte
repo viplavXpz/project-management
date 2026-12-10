@@ -98,6 +98,7 @@
 		});
 		message = messageOf(result);
 		if (result.status === 'error') attempt++;
+		else baseline = snapshot(values());
 		return result.status !== 'error';
 	}
 </script>

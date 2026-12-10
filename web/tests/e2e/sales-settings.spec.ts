@@ -20,7 +20,8 @@ async function hydrated(page: Page) {
 }
 
 test('Settings > Team: an Admin takes leads on and off; roles are not changed here', async ({ page, request }) => {
-	await salesFixture(request);
+	const f = await salesFixture(request);
+	expect(f.lead.email).toBeTruthy();
 	await signInAs(page, 'asha@xperie.nz');
 	await page.goto('/sales/settings/team');
 	await hydrated(page);

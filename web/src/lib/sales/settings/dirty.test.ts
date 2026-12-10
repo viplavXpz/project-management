@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isDirty, saveChanged, snapshot } from './dirty';
+import { isDirty, nothingToSave, saveChanged, snapshot } from './dirty';
 
 describe('isDirty', () => {
 	it('is_false_until_a_value_differs_from_what_was_loaded_or_saved', () => {
@@ -37,5 +37,12 @@ describe('saveChanged', () => {
 		const log: string[] = [];
 		expect(await saveChanged([part('day', false, true, log)])).toEqual({ saved: [], failed: [] });
 		expect(log).toEqual([]);
+	});
+});
+
+describe('nothingToSave', () => {
+	it('says_so_until_a_form_changes', () => {
+		expect(nothingToSave([{ dirty: () => false }, { dirty: () => false }])).toBe('Nothing has changed.');
+		expect(nothingToSave([{ dirty: () => false }, { dirty: () => true }])).toBe('');
 	});
 });

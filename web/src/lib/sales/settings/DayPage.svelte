@@ -3,20 +3,20 @@
 	 *  that saves whichever form changed (one request each; each form shows its own errors). */
 	import DaySettings from '../day/DaySettings.svelte';
 	import FollowUpSettings from '../FollowUpSettings.svelte';
-	import { saveChanged } from './dirty';
+	import { nothingToSave, saveChanged } from './dirty';
 	import SettingsFoot from './SettingsFoot.svelte';
 
 	let day = $state<{ changed: () => boolean; save: () => Promise<boolean> }>();
 	let followUps = $state<{ changed: () => boolean; save: () => Promise<boolean> }>();
 	let busy = $state(false);
 
+	const parts = $derived(day && followUps ? [{ name: 'day', dirty: day.changed, save: day.save }, { name: 'follow-ups', dirty: followUps.changed, save: followUps.save }] : []);
+	const idle = $derived(nothingToSave(parts));
+
 	async function save() {
-		if (busy || !day || !followUps) return;
+		if (busy || idle) return;
 		busy = true;
-		await saveChanged([
-			{ name: 'day', dirty: day.changed, save: day.save },
-			{ name: 'follow-ups', dirty: followUps.changed, save: followUps.save }
-		]);
+		await saveChanged(parts);
 		busy = false;
 	}
 </script>
@@ -24,5 +24,12 @@
 <DaySettings bind:this={day} />
 <FollowUpSettings bind:this={followUps} />
 <SettingsFoot>
-	<button type="button" class="btn" aria-disabled={busy ? 'true' : undefined} onclick={save} data-testid="settings-save">{busy ? 'Saving' : 'Save'}</button>
+	{#if idle}<span class="idle">{idle}</span>{/if}
+	<button type="button" class="btn" aria-disabled={busy || idle ? 'true' : undefined} onclick={save} data-testid="settings-save">{busy ? 'Saving' : 'Save'}</button>
 </SettingsFoot>
+
+<style>
+	.idle {
+		color: var(--text-2);
+	}
+</style>

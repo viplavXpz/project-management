@@ -53,6 +53,11 @@
 		loaded = true;
 	}
 
+	/** A change to a rep's row reloads the reps only: unsaved retry and hours edits stay. */
+	async function loadReps() {
+		reps = (await getJson<{ reps: RepView[] }>('/api/sales/reps'))?.reps ?? reps;
+	}
+
 	$effect(() => {
 		if (browser && canSettings) void load();
 	});
@@ -109,7 +114,7 @@
 		</form>
 
 		{#if loaded}
-			<RepTable {reps} onchanged={load} />
+			<RepTable {reps} onchanged={loadReps} />
 		{/if}
 	</section>
 {/if}

@@ -21,3 +21,8 @@ export async function saveChanged(parts: SavePart[]): Promise<{ saved: string[];
 	}
 	return { saved, failed };
 }
+
+/** The words under a Save that has nothing to do; empty when something changed. */
+export function nothingToSave(parts: Pick<SavePart, 'dirty'>[]): string {
+	return parts.some((p) => p.dirty()) ? '' : 'Nothing has changed.';
+}
