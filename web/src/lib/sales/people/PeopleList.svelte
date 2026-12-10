@@ -252,11 +252,6 @@
 	.filter {
 		min-width: 10rem;
 	}
-	.check {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
 	.movebar {
 		display: flex;
 		flex-wrap: wrap;

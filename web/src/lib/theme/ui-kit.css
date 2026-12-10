@@ -646,6 +646,74 @@ button.ui-pill:disabled {
 	gap: var(--space-3);
 }
 
+/* ---- Checkbox and radio rows ----------------------------------------------------------------
+   `<label class="check"><input type="checkbox"> Words</label>`: the box sits on the text line, one
+   row never wraps its label onto a second line from tablet up; in a `.checks` group the rows run
+   side by side and stack on a phone. One style for every page: no per-page `.check`. */
+.check {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: var(--hit);
+	color: var(--text-strong);
+	cursor: pointer;
+}
+.check > input[type='checkbox'],
+.check > input[type='radio'] {
+	flex: none;
+	margin: 0;
+}
+.check:has(> input:disabled) {
+	color: var(--text-2);
+	cursor: not-allowed;
+}
+.checks {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1) var(--space-5);
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+@media (min-width: 768px) {
+	.check {
+		white-space: nowrap;
+	}
+}
+@media (max-width: 767px) {
+	.checks {
+		flex-direction: column;
+		align-items: flex-start;
+	}
+}
+
+/* ---- Data tables -----------------------------------------------------------------------------
+   `<table class="data">`: a real grid of numbers or records (a list of things is `List`). One head
+   row in the label style, a line above each row, numbers in a column with `.num`. */
+table.data {
+	width: 100%;
+	border-collapse: collapse;
+}
+/* `:where` keeps these at the lowest weight, so a table that turns into cards on a phone can
+   override them from its own styles. */
+:where(table.data) :where(th, td) {
+	padding: var(--space-2) var(--space-3);
+	text-align: left;
+	vertical-align: middle;
+}
+:where(table.data) :where(tbody) :where(th, td) {
+	border-top: 1px solid var(--border);
+}
+:where(table.data) :where(thead) :where(th) {
+	color: var(--text-2);
+	font: var(--t-label);
+	white-space: nowrap;
+}
+:where(table.data) :where(.num) {
+	text-align: right;
+}
+
 /* ---- Switch --------------------------------------------------------------------------------
    `<input type="checkbox" role="switch" class="switch">` beside its label. */
 /* A switch: a checkbox drawn as a track with a knob; the position and a word, not colour

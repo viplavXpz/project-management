@@ -167,12 +167,6 @@
 		flex: 1 1 12rem;
 		min-width: 0;
 	}
-	.check {
-		display: inline-flex;
-		gap: var(--space-2);
-		align-items: center;
-		white-space: nowrap;
-	}
 	.new {
 		display: flex;
 		flex-wrap: wrap;

@@ -87,7 +87,7 @@
 {#if !preview}
 	<ImportStart onpreview={begin} />
 {:else}
-	<section class="check" aria-labelledby="check-h" data-testid="import-check-step">
+	<section class="step" aria-labelledby="check-h" data-testid="import-check-step">
 		<h2 id="check-h">{preview.file_name ?? 'Apollo list'}: {preview.rows.toLocaleString('en-US')} rows</h2>
 		{#if isFile}
 			<MappingTable columns={preview.columns} bind:mapping />
@@ -115,7 +115,7 @@
 <ListOrder lists={data.lists} />
 
 <style>
-	.check {
+	.step {
 		display: grid;
 		gap: var(--space-4);
 		margin-bottom: var(--space-6);

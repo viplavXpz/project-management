@@ -159,11 +159,6 @@
 		gap: var(--space-1);
 		font: var(--t-label);
 	}
-	.check {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
 	.pick {
 		min-width: 10rem;
 	}

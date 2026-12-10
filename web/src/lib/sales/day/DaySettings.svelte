@@ -160,10 +160,4 @@
 	.rule :global(.fld + .fld) {
 		margin-top: 0;
 	}
-	.check {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
-		min-height: var(--hit);
-	}
 </style>

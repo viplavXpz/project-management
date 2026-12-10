@@ -105,11 +105,6 @@
 	.search input {
 		width: 100%;
 	}
-	.check {
-		display: inline-flex;
-		gap: var(--space-2);
-		align-items: center;
-	}
 	.more {
 		display: flex;
 		justify-content: center;

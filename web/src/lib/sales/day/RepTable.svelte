@@ -144,7 +144,7 @@
 		<Field label="People to call a day" width="date">
 			{#snippet children(a)}<input class="input" type="number" min="1" max="500" bind:value={target} {...a.input} data-testid="rep-target" />{/snippet}
 		</Field>
-		<fieldset class="days">
+		<fieldset class="days checks">
 			<legend>Working days</legend>
 			{#each WEEKDAYS as [n, , long] (n)}
 				<label class="check">
@@ -196,7 +196,7 @@
 <Dialog bind:open={handOpen} title={leaving ? `Hand over ${leaving.name}'s people` : 'Hand over'}
 	description="Every company and person they own moves now, whole companies only. With several reps the people are split evenly.">
 	<FormMessage {message} {attempt} />
-	<fieldset class="days">
+	<fieldset class="days checks">
 		<legend>To</legend>
 		{#each reps.filter((r) => r.user_id !== leaving?.user_id) as r (r.user_id)}
 			<label class="check">
@@ -227,13 +227,6 @@
 		font: var(--t-label);
 		color: var(--text-2);
 		margin-bottom: var(--space-2);
-	}
-	.check {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
-		min-height: var(--hit);
-		margin-right: var(--space-4);
 	}
 	.ranges {
 		list-style: none;

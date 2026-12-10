@@ -392,8 +392,7 @@
 		gap: var(--space-2) var(--space-4);
 		margin-bottom: var(--space-3);
 	}
-	.controls .btn,
-	.check {
+	.controls .btn {
 		min-height: 44px;
 	}
 	.nav {
@@ -431,11 +430,6 @@
 	}
 	.zoom-select {
 		width: 9rem;
-	}
-	.check {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
 	}
 	p.small,
 	span.small {

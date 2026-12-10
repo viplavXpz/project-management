@@ -178,7 +178,6 @@
 	.gap {
 		flex: 1;
 	}
-	.check,
 	.pick {
 		display: inline-flex;
 		align-items: center;

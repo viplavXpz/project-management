@@ -291,11 +291,6 @@
 		padding: 0;
 		border: 0;
 	}
-	.check {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
 	.optouts legend {
 		padding: 0;
 		margin-bottom: var(--space-1);
