@@ -23,6 +23,23 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** An item's accessible name: its label, then perhaps its count ("Inbox, 2", "Today, 2 of 50"). */
 export const itemName = (label: string): RegExp => new RegExp(`^${escape(label)}(?:[,\\s].*)?$`);
 
+/** A count's accessible name (ruling R23): "{label}, {n}", perhaps a word after ("Inbox, 2 waiting"). */
+export const countName = (label: string, n: number | string): RegExp => new RegExp(`^${escape(label)}, ${n}\\b`);
+
+/** The sidebar: the innermost element holding both the "Main" (or "Settings") nav and the fold button. */
+export const sidebar = (page: Page): Locator =>
+	page
+		.locator('*', { has: page.getByRole('navigation', { name: /^(Main|Settings)$/ }) })
+		.filter({ has: page.getByRole('button', { name: /^(Fold|Open) the sidebar$/ }) })
+		.last();
+
+/** The visible Find button (the sidebar's item; the magnifier of the phone's top strip). */
+export const findButton = (page: Page): Locator => page.getByRole('button', { name: /^Find\b/ }).first();
+
+/** Find's box: the dialog with a text field. */
+export const findDialog = (page: Page): Locator =>
+	page.getByRole('dialog').filter({ has: page.getByRole('combobox').or(page.getByRole('searchbox')).or(page.getByRole('textbox')) });
+
 /** Any control (link, button or menu item) with this name. */
 export function control(scope: Page | Locator, name: string | RegExp): Locator {
 	return scope

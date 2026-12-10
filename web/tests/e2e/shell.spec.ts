@@ -12,6 +12,9 @@ import { callingOn, fakeSoftphone } from './calls';
 import {
 	bottomBar,
 	control,
+	countName,
+	findButton,
+	findDialog,
 	goTo,
 	hydrated,
 	itemName,
@@ -21,7 +24,8 @@ import {
 	openMore,
 	openSettings,
 	settingsItem,
-	settingsNav
+	settingsNav,
+	sidebar
 } from './nav';
 import { reachable } from './reach';
 import { localOnly, signInAs } from './sales-helpers';
@@ -66,10 +70,16 @@ interface Shell {
 	current: string;
 	groups: Groups;
 	brand: 'Xperienz' | 'Xperienz Sales';
-	/** Settings: the group headings shown, and the item labels when the plan pins them. */
+	/** Settings: every group and item where rights pin them, else the headings shown. */
+	settings?: Groups;
 	settingsHeadings?: string[];
-	settingsLabels?: string[];
 }
+
+/** You: Notifications; Studio: Clients (a person whose only settings right is project.create). */
+const STUDIO_SETTINGS: Groups = [
+	['You', ['Notifications']],
+	['Studio', ['Clients']]
+];
 
 const ADMIN: Shell = {
 	start: '/',
@@ -86,17 +96,18 @@ const ADMIN: Shell = {
 const SHELLS: Partial<Record<UxPersonKey, Shell>> = {
 	admin: ADMIN,
 	admin_takes_leads: ADMIN,
-	lead_artist: { start: '/', current: 'Home', groups: [['', STUDIO]], brand: 'Xperienz' },
+	// The Lead Artist's rights (adminAccess): project.create opens Clients; no users.manage,
+	// roles.manage, settings.manage, audit.view or sales caps, so nothing else.
+	lead_artist: { start: '/', current: 'Home', groups: [['', STUDIO]], brand: 'Xperienz', settings: STUDIO_SETTINGS },
 	// Ruling R11: project.create opens Clients today, so Settings has You and Studio (Clients).
-	artist: {
-		start: '/',
-		current: 'Home',
-		groups: [['', STUDIO]],
+	artist: { start: '/', current: 'Home', groups: [['', STUDIO]], brand: 'Xperienz', settings: STUDIO_SETTINGS },
+	freelancer: {
+		start: '/my-work',
+		current: 'My work',
+		groups: [['', ['My work', 'Projects']]],
 		brand: 'Xperienz',
-		settingsHeadings: ['You', 'Studio'],
-		settingsLabels: ['Notifications', 'Clients']
+		settings: [['', ['Notifications']]]
 	},
-	freelancer: { start: '/my-work', current: 'My work', groups: [['', ['My work', 'Projects']]], brand: 'Xperienz' },
 	sales_lead: {
 		start: '/sales/today',
 		current: 'Today',
@@ -112,8 +123,7 @@ const SHELLS: Partial<Record<UxPersonKey, Shell>> = {
 		current: 'Today',
 		groups: [['', [...SALES, 'My numbers']]],
 		brand: 'Xperienz Sales',
-		settingsHeadings: [],
-		settingsLabels: ['Notifications', 'Email and calendar']
+		settings: [['', ['Notifications', 'Email and calendar']]]
 	}
 };
 
@@ -144,6 +154,54 @@ async function expectBefore(a: Locator, b: Locator, what: string) {
 	expect(before, what).toBe(true);
 }
 
+/**
+ * The groups of a menu: the headings shown (only with more than one group), in order, each with
+ * its own items under it, before the next heading.
+ */
+async function expectGroups(scope: Locator, groups: Groups, all: string[], item: (label: string) => Locator) {
+	const multi = groups.length > 1;
+	await expectHeadings(scope, multi ? groups.map(([h]) => h) : [], all);
+	if (!multi) return;
+	for (const [g, [heading, labels]] of groups.entries()) {
+		const head = scope.getByText(heading, { exact: true }).first();
+		await expectBefore(head, item(labels[0]), `${labels[0]} under ${heading}`);
+		const next = groups[g + 1];
+		if (next) await expectBefore(item(labels[labels.length - 1]), scope.getByText(next[0], { exact: true }).first(), `${labels[labels.length - 1]} before ${next[0]}`);
+	}
+}
+
+/** The element itself or an ancestor that is position: fixed or sticky (null when none). */
+async function stuckBy(l: Locator): Promise<string | null> {
+	return l.evaluate((el) => {
+		for (let e: Element | null = el; e && e !== document.documentElement; e = e.parentElement) {
+			const p = getComputedStyle(e).position;
+			if (p === 'fixed' || p === 'sticky') return `${e.tagName.toLowerCase()} ${p}`;
+		}
+		return null;
+	});
+}
+
+/** The element itself or an ancestor that is a live region (aria-live, or a role that implies it). */
+async function liveAncestor(l: Locator): Promise<string | null> {
+	return l.evaluate((el) => {
+		for (let e: Element | null = el; e; e = e.parentElement) {
+			const live = e.getAttribute('aria-live');
+			const role = e.getAttribute('role') ?? '';
+			if ((live && live !== 'off') || ['status', 'alert', 'log', 'marquee'].includes(role)) return e.outerHTML.slice(0, 160);
+		}
+		return null;
+	});
+}
+
+/** Press Tab until `target` has the focus (at most `max` presses). */
+async function tabTo(page: Page, target: Locator, max = 20) {
+	for (let i = 0; i < max; i++) {
+		if (await target.evaluate((el) => el === document.activeElement)) return;
+		await page.keyboard.press('Tab');
+	}
+	await expect(target).toBeFocused();
+}
+
 /** The foot's Notifications (its name carries the unread count when there is one). */
 const notificationsItem = (page: Page) => control(page, itemName('Notifications')).first();
 /** The account button: "{name}, {role}", its accessible name folded or open. */
@@ -160,6 +218,9 @@ async function expectSidebar(page: Page, who: UxPerson, shell: Shell, opts: { cu
 	const nav = mainNav(page);
 	await expect(nav).toHaveCount(1);
 	await expect(nav).toBeVisible();
+	// A11Y-1: a real <nav>, its items real <a href> links; <main id="main"> kept.
+	expect(await nav.evaluate((el) => el.tagName)).toBe('NAV');
+	await expect(page.locator('main#main')).toHaveCount(1);
 	const labels = labelsOf(shell.groups);
 	const items = itemLinks(nav);
 	await expect(items).toHaveCount(labels.length);
@@ -167,7 +228,8 @@ async function expectSidebar(page: Page, who: UxPerson, shell: Shell, opts: { cu
 		await expect(items.nth(i)).toHaveAccessibleName(itemName(label));
 		await expect(items.nth(i)).toHaveAttribute('href', HREF[label]);
 	}
-	if (!opts.folded) await expectHeadings(nav, shell.groups.length > 1 ? shell.groups.map(([h]) => h) : [], MAIN_HEADINGS);
+	await expect(nav.getByRole('link')).toHaveCount(await nav.locator('a[href]').count());
+	if (!opts.folded) await expectGroups(nav, shell.groups, MAIN_HEADINGS, (l) => nav.getByRole('link', { name: itemName(l) }).first());
 	const open = nav.locator('[aria-current="page"]');
 	await expect(open).toHaveCount(1);
 	await expect(open).toHaveAccessibleName(itemName(current));
@@ -176,8 +238,9 @@ async function expectSidebar(page: Page, who: UxPerson, shell: Shell, opts: { cu
 	await expectBefore(notificationsItem(page), settingsItem(page), 'Notifications before Settings');
 	await expectBefore(settingsItem(page), accountButton(page, who), 'Settings before the account button');
 	if (opts.folded) return;
-	await expect(page.getByText(shell.brand, { exact: true }).first()).toBeVisible();
-	if (shell.brand === 'Xperienz') await expect(page.getByText('Xperienz Sales', { exact: true })).toHaveCount(0);
+	const side = sidebar(page);
+	await expect(side.getByText(shell.brand, { exact: true }).first()).toBeVisible();
+	if (shell.brand === 'Xperienz') await expect(side.getByText('Xperienz Sales', { exact: true })).toHaveCount(0);
 }
 
 /** Settings replaces the menu; "Back to app" comes first and returns to the page it left. */
@@ -191,10 +254,17 @@ async function expectSettingsRoundTrip(page: Page, shell: Shell) {
 	await expect(links.first()).toHaveAccessibleName('Back to app');
 	await expect(nav.getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
 	await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
-	if (shell.settingsHeadings) await expectHeadings(nav, shell.settingsHeadings, SETTINGS_HEADINGS);
-	if (shell.settingsLabels) {
-		await expect(links).toHaveCount(shell.settingsLabels.length + 1);
-		for (const [i, label] of shell.settingsLabels.entries()) await expect(links.nth(i + 1)).toHaveAccessibleName(label);
+	if (shell.settingsHeadings) {
+		await expectHeadings(nav, shell.settingsHeadings, SETTINGS_HEADINGS);
+		for (const [i, h] of shell.settingsHeadings.slice(1).entries()) {
+			await expectBefore(nav.getByText(shell.settingsHeadings[i], { exact: true }).first(), nav.getByText(h, { exact: true }).first(), `${shell.settingsHeadings[i]} before ${h}`);
+		}
+	}
+	if (shell.settings) {
+		const labels = labelsOf(shell.settings);
+		await expect(links).toHaveCount(labels.length + 1);
+		for (const [i, label] of labels.entries()) await expect(links.nth(i + 1)).toHaveAccessibleName(label);
+		await expectGroups(nav, shell.settings, SETTINGS_HEADINGS, (l) => nav.getByRole('link', { name: l, exact: true }));
 	}
 	await links.first().click();
 	await page.waitForURL((u) => u.pathname === before);
@@ -209,6 +279,8 @@ async function expectPhoneShell(page: Page, shell: Shell) {
 	await expect(page.locator('html')).toHaveAttribute('data-shell', 'sidebar');
 	const bar = bottomBar(page);
 	await expect(bar).toBeVisible();
+	// A11Y-3: the bottom bar is a <nav>.
+	expect(await bar.evaluate((el) => el.tagName)).toBe('NAV');
 	const labels = labelsOf(shell.groups);
 	// The person's first three items (fewer when they have fewer), then More.
 	const shown = labels.slice(0, Math.min(3, labels.length));
@@ -219,14 +291,23 @@ async function expectPhoneShell(page: Page, shell: Shell) {
 	await openMore(page);
 	const sheet = moreSheet(page);
 	for (const label of labels) await expect(sheet.getByRole('link', { name: itemName(label) }), label).toBeVisible();
-	await expectHeadings(sheet, shell.groups.length > 1 ? shell.groups.map(([h]) => h) : [], MAIN_HEADINGS);
+	await expectGroups(sheet, shell.groups, MAIN_HEADINGS, (l) => sheet.getByRole('link', { name: itemName(l) }).first());
 	await expect(sheet.getByRole('link', { name: /^Settings\b/ })).toBeVisible();
 	await expect(control(sheet, 'Help')).toBeVisible();
 	await expect(control(sheet, 'Sign out')).toBeVisible();
+	// Ruling R8: a sheet marks the page; nothing behind it can be pressed.
+	await expect(page.locator('html')).toHaveAttribute('data-dialog-open', /.*/);
 	expect(await reachable(moreButton(page)), 'the bar behind the sheet').toBe(false);
+	// A11Y-3: a real dialog: Tab stays inside it; Escape closes it and gives the focus back to More.
+	for (let i = 0; i < 25; i++) {
+		await page.keyboard.press('Tab');
+		expect(await sheet.evaluate((el) => el.contains(document.activeElement)), `Tab ${i + 1} stays in More`).toBe(true);
+	}
 	await page.keyboard.press('Escape');
 	await expect(sheet).toHaveCount(0);
 	await expect(moreButton(page)).toBeVisible();
+	await expect(moreButton(page)).toBeFocused();
+	await expect(page.locator('html')).not.toHaveAttribute('data-dialog-open', /.*/);
 }
 
 let world: UxWorld;
@@ -263,10 +344,18 @@ test('folding keeps the names and the focus, survives a reload, and 1100 px fold
 	await page.getByRole('button', { name: 'Fold the sidebar', exact: true }).click();
 	const reopen = page.getByRole('button', { name: 'Open the sidebar', exact: true });
 	await expect(reopen).toBeFocused();
-	// Folded: icons only, every item keeps its name (a count stays in it: "Inbox, 2").
+	// Folded: icons only, every item keeps its name (a count stays in it, with words: R23).
 	await expectSidebar(page, rep, shell, { folded: true });
-	await expect(mainNav(page).getByRole('link', { name: `Inbox, ${world.sales.inbox_waiting.length}`, exact: true })).toBeVisible();
+	const inbox = mainNav(page).getByRole('link', { name: itemName('Inbox') });
+	await expect(inbox).toHaveAccessibleName(countName('Inbox', world.sales.inbox_waiting.length));
 	await expect.poll(() => page.evaluate(() => localStorage.getItem('xp.sidebar.folded'))).toBe('true');
+	// A11Y-2: the names are not carried by a title alone: without any title they stay.
+	await mainNav(page).evaluate((nav) => nav.querySelectorAll('[title]').forEach((e) => e.removeAttribute('title')));
+	await expectSidebar(page, rep, shell, { folded: true });
+	await expect(inbox).toHaveAccessibleName(countName('Inbox', world.sales.inbox_waiting.length));
+	// A11Y-2: the tooltip shows on keyboard focus too.
+	await tabTo(page, inbox);
+	await expect(page.getByRole('tooltip').filter({ hasText: 'Inbox' })).toBeVisible();
 
 	await page.reload();
 	await hydrated(page);
@@ -343,10 +432,8 @@ test('a call survives People, Settings, Back to app, Find and a lead, and on a p
 	await page.waitForURL((u) => u.pathname === '/sales/people');
 	await stillOn('Back to app');
 
-	await page.getByRole('button', { name: /^Find\b/ }).first().click();
-	const find = page
-		.getByRole('dialog')
-		.filter({ has: page.getByRole('combobox').or(page.getByRole('searchbox')).or(page.getByRole('textbox')) });
+	await findButton(page).click();
+	const find = findDialog(page);
 	await expect(find).toBeVisible();
 	await page.keyboard.type(other.name);
 	await find
@@ -363,6 +450,104 @@ test('a call survives People, Settings, Back to app, Find and a lead, and on a p
 	await page.keyboard.press('Escape');
 	await expect(moreSheet(page)).toHaveCount(0);
 	await stillOn('More opened and closed');
+});
+
+test('A11Y-1: the skip link is the first tab stop, the menu is a nav of real links, main#main is kept', async ({ page }) => {
+	const admin = world.people.admin;
+	for (const size of [DESKTOP, PHONE]) {
+		await page.setViewportSize(size);
+		await signInAs(page, admin.email);
+		await open(page, '/');
+		await expect(page.locator('html')).toHaveAttribute('data-shell', 'sidebar');
+		await page.keyboard.press('Tab');
+		const skip = page.getByRole('link', { name: 'Skip to content', exact: true });
+		await expect(skip).toBeFocused();
+		await expect(skip).toHaveAttribute('href', '#main');
+		await expect(page.locator('main#main')).toHaveCount(1);
+		if (size === DESKTOP) await expectSidebar(page, admin, ADMIN);
+		else await expect(page.locator('nav[data-bottom-bar]')).toBeVisible();
+	}
+});
+
+test('A11Y-3: at a short window the top strip, the bottom bar and the Save bar do not stick', async ({ page }) => {
+	await signInAs(page, world.people.sales_lead.email);
+	// A phone held upright: the top strip (with the Find magnifier) and the bar stick.
+	await page.setViewportSize(PHONE);
+	await open(page, '/sales/today');
+	await expect(page.locator('html')).toHaveAttribute('data-shell', 'sidebar');
+	await expect(findButton(page)).toBeVisible();
+	expect(await stuckBy(findButton(page)), 'the top strip at 390x844').not.toBeNull();
+	expect(await stuckBy(bottomBar(page)), 'the bottom bar at 390x844').not.toBeNull();
+	// On its side (or at 400 % zoom), under 480 px high: nothing sticks, as the ActionBar rule.
+	await page.setViewportSize({ width: 390, height: 420 });
+	expect(await stuckBy(findButton(page)), 'the top strip at 390x420').toBeNull();
+	expect(await stuckBy(bottomBar(page)), 'the bottom bar at 390x420').toBeNull();
+	// A short laptop window: the settings Save bar does not stick either.
+	await page.setViewportSize({ width: 1366, height: 440 });
+	await goTo(page, 'The day', { area: 'Settings' });
+	const save = page.getByRole('button', { name: /^Save\b/ }).first();
+	await expect(save).toBeAttached();
+	expect(await stuckBy(save), 'the Save bar at 1366x440').toBeNull();
+});
+
+test('A11Y-4: the call state in the foot announces changes, never the ticking time', async ({ page, request }) => {
+	const rep = world.people.rep;
+	const lead = world.sales.called_today[0];
+	await callingOn(request, rep.id);
+	await fakeSoftphone(page);
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, rep.email);
+	await open(page, `/sales/people/${lead.id}`);
+	await expect(page.locator('html')).toHaveAttribute('data-shell', 'sidebar');
+	await page.getByRole('button', { name: `Options for ${lead.phone}` }).click();
+	await page.getByRole('menuitem', { name: /^Call/ }).click();
+	await expect(page.getByTestId('call-card')).toBeVisible();
+	// Exotel rings our own leg: the phone answers it by itself, and the call is on.
+	await page.evaluate(() => (window as unknown as { __ring: (s: string, n: string) => void }).__ring('', ''));
+	const side = sidebar(page);
+	const timer = side.getByText(/On a call \d{1,2}:\d{2}/).or(control(side, /^On a call \d{1,2}:\d{2}/)).first();
+	await expect(timer).toBeVisible();
+	expect(await liveAncestor(timer), 'the ticking timer sits outside any live region').toBeNull();
+	// The change itself is announced once, without the time.
+	const announced = page.locator('[aria-live]:not([aria-live="off"]), [role="status"], [role="alert"]').filter({ hasText: /On a call/ });
+	await expect(announced.first()).toBeAttached();
+	await expect(announced.first()).not.toHaveText(/\d{1,2}:\d{2}/);
+});
+
+test('A11Y-6: Ctrl K opens Find from the page, never from a text field; the count of results is announced', async ({ page }) => {
+	const rep = world.people.rep;
+	const name = world.sales.inbox_waiting[0].name;
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, rep.email);
+	await open(page, '/sales/today');
+	await expect(page.locator('html')).toHaveAttribute('data-shell', 'sidebar');
+	// The visible Find button stays in the sidebar.
+	await expect(sidebar(page).getByRole('button', { name: /^Find\b/ })).toBeVisible();
+	await goTo(page, 'People');
+
+	// From the page: Ctrl K opens Find; Escape closes it.
+	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+	await page.keyboard.press('Control+k');
+	await expect(findDialog(page)).toBeVisible();
+	// Two letters: the number of results is announced.
+	await page.keyboard.type(name.slice(0, 2));
+	const announced = findDialog(page).getByRole('status').or(page.getByRole('status').filter({ hasText: /result/i }));
+	await expect(announced.filter({ hasText: /\d/ }).first()).toBeAttached();
+	await page.keyboard.press('Escape');
+	await expect(findDialog(page)).toHaveCount(0);
+
+	// With the caret in People's search box, Ctrl K is the field's, not Find's.
+	const search = page.getByTestId('people-search');
+	await search.click();
+	await page.keyboard.press('Control+k');
+	await page.waitForTimeout(500);
+	await expect(findDialog(page)).toHaveCount(0);
+	await expect(search).toBeFocused();
+
+	// On a phone the magnifier stays in the top strip.
+	await page.setViewportSize(PHONE);
+	await expect(findButton(page)).toBeVisible();
+	expect(await bottomBar(page).evaluate((bar, find) => bar.contains(find), await findButton(page).elementHandle())).toBe(false);
 });
 
 for (const key of ['rep', 'artist'] as const) {
@@ -386,8 +571,12 @@ for (const key of ['rep', 'artist'] as const) {
 			} else {
 				await expectPhoneShell(page, shell);
 				await openMore(page);
+				// "Leave the preview" sits in More, or behind the account button there.
 				const leave = control(moreSheet(page), 'Leave the preview');
-				if (!(await leave.isVisible())) await moreSheet(page).getByRole('button', { name: `${who.name}, ${who.role}`, exact: true }).click();
+				const account = moreSheet(page).getByRole('button', { name: `${who.name}, ${who.role}`, exact: true });
+				await expect(leave.or(account).first()).toBeVisible();
+				if ((await leave.count()) === 0) await account.click();
+				await expect(leave).toBeVisible();
 				await leave.click();
 			}
 			// The Admin again, in her own shell (wherever leaving lands her).
@@ -415,7 +604,7 @@ test("Home's count is the number of things that need you", async ({ page }) => {
 	const title = (await page.getByRole('heading', { level: 1 }).innerText()).trim();
 	const n = /^Nothing/.test(title) ? 0 : Number(/^(\d+)/.exec(title)?.[1] ?? NaN);
 	expect(n, title).toBeGreaterThan(0);
-	await expect(mainNav(page).getByRole('link', { name: itemName('Home') })).toHaveAccessibleName(`Home, ${n}`);
+	await expect(mainNav(page).getByRole('link', { name: itemName('Home') })).toHaveAccessibleName(countName('Home', n));
 });
 
 for (const key of ['freelancer', 'artist'] as const) {
@@ -433,7 +622,7 @@ for (const key of ['freelancer', 'artist'] as const) {
 			.locator('[data-work-group] li.row, [data-work-fix], [data-testid="work-check"], [data-testid="work-draft"]')
 			.count();
 		expect(n).toBeGreaterThan(0);
-		await expect(mainNav(page).getByRole('link', { name: itemName('My work') })).toHaveAccessibleName(`My work, ${n}`);
+		await expect(mainNav(page).getByRole('link', { name: itemName('My work') })).toHaveAccessibleName(countName('My work', n));
 	});
 }
 
@@ -446,7 +635,7 @@ test("Today's count is the page's called of target", async ({ page }) => {
 	const [, called, target] = /(\d+) of (\d+) called/.exec(line) ?? [];
 	expect(Number(called), line).toBe(world.sales.called_today.length);
 	await expect(mainNav(page).getByRole('link', { name: itemName('Today') })).toHaveAccessibleName(
-		new RegExp(`^Today\\b.*\\b${called}\\s*(?:/|of)\\s*${target}\\b`)
+		new RegExp(`^Today, ${called}(?: of |/)${target}\\b`)
 	);
 });
 
@@ -460,14 +649,14 @@ test("the Inbox's count is its waiting threads, and a reply takes one off", asyn
 	const rows = page.getByTestId('inbox-row');
 	await expect(rows).toHaveCount(waiting.length);
 	const inbox = mainNav(page).getByRole('link', { name: itemName('Inbox') });
-	await expect(inbox).toHaveAccessibleName(`Inbox, ${waiting.length}`);
+	await expect(inbox).toHaveAccessibleName(countName('Inbox', waiting.length));
 
 	await rows.filter({ hasText: waiting[0].name }).click();
 	await page.getByTestId('wa-text').fill('Yes, sending it in a minute.');
 	await page.getByTestId('wa-text').press('Enter');
 	await expect(page.getByTestId('wa-thread')).toContainText('Yes, sending it in a minute.');
 	await expect(rows).toHaveCount(waiting.length - 1);
-	await expect(inbox).toHaveAccessibleName(`Inbox, ${waiting.length - 1}`);
+	await expect(inbox).toHaveAccessibleName(countName('Inbox', waiting.length - 1));
 });
 
 test("Parked's count is its list's length, and bringing a lead back takes one off", async ({ page }) => {
@@ -480,10 +669,10 @@ test("Parked's count is its list's length, and bringing a lead back takes one of
 	const rows = page.getByTestId('parked-row');
 	await expect(rows).toHaveCount(parked.length);
 	const item = mainNav(page).getByRole('link', { name: itemName('Parked') });
-	await expect(item).toHaveAccessibleName(`Parked, ${parked.length}`);
+	await expect(item).toHaveAccessibleName(countName('Parked', parked.length));
 
 	await page.getByRole('checkbox', { name: `Select ${parked[0].name}` }).check();
 	await page.getByTestId('parked-bring-back').click();
 	await expect(rows).toHaveCount(parked.length - 1);
-	await expect(item).toHaveAccessibleName(`Parked, ${parked.length - 1}`);
+	await expect(item).toHaveAccessibleName(countName('Parked', parked.length - 1));
 });
