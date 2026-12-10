@@ -261,6 +261,15 @@ async function startCall(page: Page): Promise<'browser' | 'phone'> {
 	return phone ? 'phone' : 'browser';
 }
 
+/** After "Start calling" (or a row's Call) the lead page dials by itself: the call card shows
+ *  (browser calling) or the outcome form opens ("Call from my phone"). Says which. */
+async function calledByItself(page: Page): Promise<'browser' | 'phone'> {
+	const card = page.getByTestId('call-card');
+	const form = page.getByTestId('outcome-form');
+	await expect(card.or(form).first()).toBeVisible();
+	return (await card.isVisible()) ? 'browser' : 'phone';
+}
+
 /** A browser call through the fakes that ends as `status`. */
 async function browserCall(page: Page, request: APIRequestContext, status: 'no-answer' | 'completed') {
 	const card = page.getByTestId('call-card');
@@ -348,8 +357,8 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 	});
 
 	await test.step('call: no answer', async () => {
-		if (size === 'desktop') await expect.soft(page.getByTestId('phone-dock')).toContainText('Ready');
-		mode = await startCall(page);
+		// Start calling dials by itself once the phone is ready (`?call=1`): Call is not pressed again.
+		mode = await calledByItself(page);
 		rec.note(`call mode at ${size}: ${mode}`);
 		if (mode === 'browser') {
 			const card = await browserCall(page, request, 'no-answer');
@@ -524,7 +533,10 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 			const res = await rep.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'CB', follow_up_on: dayIn('Asia/Kolkata', -5) } });
 			expect(res.ok(), await res.text()).toBeTruthy();
 		}
-		for (let i = 0; i < 4; i++) {
+		// As many unanswered calls as the retry rule allows (five by default) park the lead; her
+		// company has others with Ravi, so she is not moved to another rep.
+		const before = (await (await rep.request.get(`/api/sales/people/${parkedPerson.id}`)).json()) as { tries_max: number };
+		for (let i = 0; i < before.tries_max; i++) {
 			const res = await rep.request.post(`/api/sales/people/${parkedPerson.id}/wrap-up`, { data: { source: 'phone', connected: false, remark: `attempt ${i + 1}` } });
 			expect(res.status(), await res.text()).toBe(200);
 		}
@@ -700,7 +712,7 @@ journey('J3', 'leave and cover', async ({ page, rec, browser, f }) => {
 		await rec.shot(page, 'repB-today-covering');
 		await rec.check(page, 'Today (covering rep)');
 		// The covering rep can open a covered person.
-		await page.getByTestId('today-list').getByRole('link', { name: due[0].name }).click();
+		await page.getByTestId('today-list').getByRole('link', { name: due[0].name, exact: true }).click();
 		await expect(page.getByRole('heading', { name: due[0].name, level: 1 })).toBeVisible();
 		await hydrated(page);
 		await rec.shot(page, 'repB-covered-person');
