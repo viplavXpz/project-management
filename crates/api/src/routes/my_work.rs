@@ -32,7 +32,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, put},
 };
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use db::audit::{AuditEntry, record};
 use db::my_work::{StatusOutcome, WorkRow};
 use db::tx::{with_user, with_user_read_only};
@@ -41,11 +41,12 @@ use domain::capability::Cap;
 use domain::ids::{MilestoneId, ProjectId, TaskId};
 use domain::my_work::{WorkGroup, group_of, week_end};
 use domain::planning::{MilestoneKind, WorkStatus, today_ist};
-use domain::principal::Side;
+use domain::principal::{Principal, Side};
 use domain::review::ReviewState;
 use domain::schedule::{Calendar, ItemRef, Span};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
@@ -286,6 +287,30 @@ pub struct WorkView {
     pub drafts: Vec<WorkDraft>,
 }
 
+impl WorkView {
+    /// The number of things the page lists: every item and fix of every group, the checks and
+    /// the drafts (`total` in web/src/lib/work/WorkList.svelte, before the person hides what is
+    /// finished). The sidebar's My work count.
+    pub fn total(&self) -> i64 {
+        let n = self
+            .groups
+            .iter()
+            .map(|g| g.items.len() + g.fixes.len())
+            .sum::<usize>()
+            + self.checks.len()
+            + self.drafts.len();
+        i64::try_from(n).unwrap_or(i64::MAX)
+    }
+
+    /// Work assigned now: an item or a fix in any group (`hasWork` in
+    /// web/src/routes/(app)/+layout.svelte, which shows My work to a Lead Artist).
+    pub fn has_work(&self) -> bool {
+        self.groups
+            .iter()
+            .any(|g| !g.items.is_empty() || !g.fixes.is_empty())
+    }
+}
+
 fn item(
     p: &domain::principal::Principal,
     cal: &Calendar<'_>,
@@ -478,34 +503,37 @@ pub(crate) async fn read(
         return Err(ApiError::NotFound);
     }
     let now = state.clock.now();
+    let view = with_user_read_only(&state.db, p.user_id, async |c| load(c, &p, now).await).await?;
+    Ok(Json(view))
+}
+
+/// The caller's My work at `now`, read in the caller's transaction `c`: the page's answer, and
+/// what the sidebar counts (`GET /api/me/nav-counts`, [`WorkView::total`]).
+pub(crate) async fn load(
+    c: &mut PgConnection,
+    p: &Principal,
+    now: DateTime<Utc>,
+) -> Result<WorkView, ApiError> {
     let today = today_ist(now);
-    let (rows, truncated, calendar, fix_rows, held, checks, drafts, checkers) =
-        with_user_read_only(&state.db, p.user_id, async |c| {
-            let (rows, truncated) = db::my_work::mine(c, p.user_id, MAX_ITEMS, now).await?;
-            let calendar = db::calendar::get(c).await?;
-            let mut fix_rows = db::assignments::fixes_for(c, p.user_id).await?;
-            fix_rows.truncate(usize::try_from(MAX_ITEMS).unwrap_or(500));
-            let mut projects: Vec<ProjectId> = rows.iter().map(|r| r.project_id).collect();
-            projects.sort_unstable_by_key(|p| p.as_uuid());
-            projects.dedup();
-            // The milestones whose version the client has now, and since when.
-            let held: HashMap<Uuid, NaiveDate> =
-                db::review_state::for_projects(c, &projects, Side::Studio)
-                    .await?
-                    .into_values()
-                    .flatten()
-                    .filter(|r| r.state == ReviewState::WithClient)
-                    .filter_map(|r| Some((r.milestone_id.as_uuid(), r.with_client_since?)))
-                    .collect();
-            let checks = db::qc::mine(c, p.user_id).await?;
-            let drafts = db::qc::my_drafts(c, p.user_id).await?;
-            let checkers: Vec<Uuid> = drafts.iter().map(|d| d.qc.checker.as_uuid()).collect();
-            let checkers = db::tasks::display_names(c, &checkers).await?;
-            Ok::<_, ApiError>((
-                rows, truncated, calendar, fix_rows, held, checks, drafts, checkers,
-            ))
-        })
-        .await?;
+    let (rows, truncated) = db::my_work::mine(c, p.user_id, MAX_ITEMS, now).await?;
+    let calendar = db::calendar::get(c).await?;
+    let mut fix_rows = db::assignments::fixes_for(c, p.user_id).await?;
+    fix_rows.truncate(usize::try_from(MAX_ITEMS).unwrap_or(500));
+    let mut projects: Vec<ProjectId> = rows.iter().map(|r| r.project_id).collect();
+    projects.sort_unstable_by_key(|p| p.as_uuid());
+    projects.dedup();
+    // The milestones whose version the client has now, and since when.
+    let held: HashMap<Uuid, NaiveDate> = db::review_state::for_projects(c, &projects, Side::Studio)
+        .await?
+        .into_values()
+        .flatten()
+        .filter(|r| r.state == ReviewState::WithClient)
+        .filter_map(|r| Some((r.milestone_id.as_uuid(), r.with_client_since?)))
+        .collect();
+    let checks = db::qc::mine(c, p.user_id).await?;
+    let drafts = db::qc::my_drafts(c, p.user_id).await?;
+    let checkers: Vec<Uuid> = drafts.iter().map(|d| d.qc.checker.as_uuid()).collect();
+    let checkers = db::tasks::display_names(c, &checkers).await?;
     let holidays: Vec<NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
     let cal = Calendar {
         weekdays: &calendar.weekdays,
@@ -522,7 +550,7 @@ pub(crate) async fn read(
     // `mine` is sorted by end, start, project code: so each group already is.
     for row in rows {
         let (g, it) = item(
-            &p,
+            p,
             &cal,
             today,
             held.get(&row.milestone_id.as_uuid()).copied(),
@@ -535,7 +563,7 @@ pub(crate) async fn read(
         let due = row.due.unwrap_or(today);
         let g = group_of(due, today, row.due_is_placeholder);
         let at = WorkGroup::ALL.iter().position(|x| *x == g).unwrap_or(3);
-        groups[at].fixes.push(fix(&p, &cal, today, due, row));
+        groups[at].fixes.push(fix(p, &cal, today, due, row));
     }
     for g in &mut groups {
         g.fixes.sort_by_key(|f| (f.is_placeholder, f.due));
@@ -544,17 +572,17 @@ pub(crate) async fn read(
     if let Some(later) = groups.last_mut() {
         later.items.sort_by_key(|i| i.is_placeholder);
     }
-    Ok(Json(WorkView {
+    Ok(WorkView {
         today,
         week_end: week_end(today),
         truncated,
         groups,
-        checks: checks.into_iter().map(|r| check(&p, r)).collect(),
+        checks: checks.into_iter().map(|r| check(p, r)).collect(),
         drafts: drafts
             .into_iter()
-            .filter_map(|r| draft(&p, &checkers, r))
+            .filter_map(|r| draft(p, &checkers, r))
             .collect(),
-    }))
+    })
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

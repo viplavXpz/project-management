@@ -151,6 +151,40 @@ where s.section is not null
 "
 );
 
+/// Where `rep` is in their day at `now`: their day settings (the target), their calendar day and
+/// its bounds, and how many different people they called in it. Today's "N of M called" and the
+/// sidebar's count (`GET /api/me/nav-counts`) are both read from here.
+#[derive(Debug, Clone)]
+pub struct Progress {
+    pub rep_day: RepDay,
+    /// The rep's calendar day.
+    pub today: NaiveDate,
+    pub day_start: DateTime<Utc>,
+    pub day_end: DateTime<Utc>,
+    pub called_today: i64,
+}
+
+/// [`Progress`] of `rep` at `now`.
+pub async fn progress(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    now: DateTime<Utc>,
+) -> Result<Progress, sqlx::Error> {
+    let rep_day = settings::rep_get::<RepDayKey>(conn, rep).await?;
+    let zone = zone_or_default(Some(&rep_day.time_zone), None);
+    let today = local_day(now, zone);
+    let (day_start, day_end) = day_bounds(today, zone);
+    let called_today = called_since(conn, studio, rep, day_start, day_end).await?;
+    Ok(Progress {
+        rep_day,
+        today,
+        day_start,
+        day_end,
+        called_today,
+    })
+}
+
 /// Work out `rep`'s Today at `now`, at most `cap` rows per section.
 pub async fn build(
     conn: &mut PgConnection,
@@ -159,10 +193,13 @@ pub async fn build(
     now: DateTime<Utc>,
     cap: i64,
 ) -> Result<TodayData, sqlx::Error> {
-    let rep_day = settings::rep_get::<RepDayKey>(conn, rep).await?;
-    let zone = zone_or_default(Some(&rep_day.time_zone), None);
-    let today = local_day(now, zone);
-    let (day_start, day_end) = day_bounds(today, zone);
+    let Progress {
+        rep_day,
+        today,
+        day_start,
+        day_end,
+        called_today,
+    } = progress(conn, studio, rep, now).await?;
     let rows: Vec<TodayRow> = sqlx::query_as(TODAY_SQL)
         .bind(studio.as_uuid())
         .bind(rep.as_uuid())
@@ -171,7 +208,6 @@ pub async fn build(
         .bind(cap)
         .fetch_all(&mut *conn)
         .await?;
-    let called_today = called_since(conn, studio, rep, day_start, day_end).await?;
     let (rule, hours) = retry::rule_and_hours(conn, studio).await?;
     let mut sections: Vec<Section> = SectionKey::ALL
         .iter()

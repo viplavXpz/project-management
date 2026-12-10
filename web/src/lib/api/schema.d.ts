@@ -966,6 +966,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/nav-counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["nav_counts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/notices": {
         parameters: {
             query?: never;
@@ -7194,6 +7210,11 @@ export interface components {
             project_caps: {
                 [key: string]: string[];
             };
+            /**
+             * @description The name of the person's own role (one role each since migration 0089), for the account
+             *     button; in a role preview, the previewed role's. `null` for a client (a role per project).
+             */
+            role_name?: string | null;
             /** @description Sales capability keys the caller holds through either grant (sales CRM); empty when none. */
             sales_caps: string[];
             side: string;
@@ -7570,6 +7591,30 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        /** @description The sidebar's counts. A field is present only when the person has that sidebar item. */
+        NavCounts: {
+            /**
+             * Format: int64
+             * @description Home: the things that need the person (`GET /api/home/studio`'s `needs_you`).
+             */
+            home?: number | null;
+            /**
+             * Format: int64
+             * @description Inbox: rows waiting for a reply, the usual view (`GET /api/sales/inbox/count`).
+             */
+            inbox?: number | null;
+            /**
+             * Format: int64
+             * @description My work: everything the page lists (`GET /api/me/work`: items, fixes, checks, drafts).
+             */
+            my_work?: number | null;
+            /**
+             * Format: int64
+             * @description Parked: leads waiting (the length of `GET /api/sales/parked`).
+             */
+            parked?: number | null;
+            today?: null | components["schemas"]["TodayCount"];
         };
         /**
          * @description One thing waiting on the client (D2-D6). Kind-specific keys are present only for their
@@ -10433,6 +10478,19 @@ export interface components {
             state: components["schemas"]["ReviewState"];
             /** Format: uuid */
             version_id: string;
+        };
+        /** @description Today's progress in the sidebar: "18/50". */
+        TodayCount: {
+            /**
+             * Format: int64
+             * @description Different people the caller called in their day (Today's `called_today`).
+             */
+            called: number;
+            /**
+             * Format: int32
+             * @description The caller's day target (Today's `target`).
+             */
+            target: number;
         };
         /** @description One person on Today. */
         TodayItem: {
@@ -13566,6 +13624,32 @@ export interface operations {
             };
             /** @description studio callers */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    nav_counts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NavCounts"];
+                };
+            };
+            /** @description signed_out */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

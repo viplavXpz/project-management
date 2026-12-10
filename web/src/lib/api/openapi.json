@@ -2640,6 +2640,34 @@
         ]
       }
     },
+    "/api/me/nav-counts": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "operationId": "nav_counts",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NavCounts"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "signed_out"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/me/notices": {
       "get": {
         "tags": [
@@ -23895,6 +23923,13 @@
               "format": "uuid"
             }
           },
+          "role_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the person's own role (one role each since migration 0089), for the account\nbutton; in a role preview, the previewed role's. `null` for a client (a role per project)."
+          },
           "sales_caps": {
             "type": "array",
             "items": {
@@ -25082,6 +25117,55 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "NavCounts": {
+        "type": "object",
+        "description": "The sidebar's counts. A field is present only when the person has that sidebar item.",
+        "properties": {
+          "home": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Home: the things that need the person (`GET /api/home/studio`'s `needs_you`)."
+          },
+          "inbox": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Inbox: rows waiting for a reply, the usual view (`GET /api/sales/inbox/count`)."
+          },
+          "my_work": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "My work: everything the page lists (`GET /api/me/work`: items, fixes, checks, drafts)."
+          },
+          "parked": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Parked: leads waiting (the length of `GET /api/sales/parked`)."
+          },
+          "today": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TodayCount",
+                "description": "Today: called of target (`GET /api/sales/today`)."
+              }
+            ]
           }
         }
       },
@@ -33661,6 +33745,27 @@
           "version_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "TodayCount": {
+        "type": "object",
+        "description": "Today's progress in the sidebar: \"18/50\".",
+        "required": [
+          "called",
+          "target"
+        ],
+        "properties": {
+          "called": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Different people the caller called in their day (Today's `called_today`)."
+          },
+          "target": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The caller's day target (Today's `target`).",
+            "minimum": 0
           }
         }
       },

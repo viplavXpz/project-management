@@ -49,6 +49,8 @@ mod media_access;
 mod media_fixture;
 mod model_view;
 mod my_work;
+// UI redesign A1: the sidebar's counts
+mod nav_counts;
 mod notices;
 mod notify_drain;
 mod notify_prefs;

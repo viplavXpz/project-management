@@ -358,6 +358,7 @@ async fn me_lists_capability_keys_not_role_names(pool: PgPool) {
             "display_name",
             "preview_of",
             "project_caps",
+            "role_name",
             "sales_caps",
             "side",
             "studio_caps",
@@ -378,8 +379,12 @@ async fn me_lists_capability_keys_not_role_names(pool: PgPool) {
     assert!(caps.contains(&"project.view"));
     assert!(caps.iter().all(|c| c.contains('.')));
     assert!(v["project_caps"].is_object());
-    // No role name anywhere in the payload.
-    let text = String::from_utf8(r.bytes.clone()).unwrap();
+    // The person's own role is named for the account button (UI redesign R6), in `role_name`
+    // alone: no role name anywhere else in the payload.
+    assert_eq!(v["role_name"], "Admin");
+    let mut rest = v.clone();
+    rest.as_object_mut().unwrap().remove("role_name");
+    let text = rest.to_string();
     for name in ["Admin", "Lead", "Artist", "role_name", "\"role\""] {
         assert!(!text.contains(name), "{name} leaked into /api/me: {text}");
     }
@@ -400,6 +405,11 @@ async fn client_me_has_no_studio_caps(pool: PgPool) {
     let v = w.get("/api/me", Some(&s)).await.json();
     assert_eq!(v["side"], "client");
     assert_eq!(v["studio_caps"], json!([]));
+    assert_eq!(
+        v["role_name"],
+        Value::Null,
+        "a client holds a role per project"
+    );
     let caps = v["project_caps"][w.p1.to_string()].as_array().unwrap();
     assert!(caps.iter().any(|c| c == "project.view"));
     assert!(v["project_caps"].get(w.p2.to_string()).is_none());
