@@ -124,13 +124,14 @@ test('a rep gets the not-found page for Parked', async ({ page, request }) => {
 	expect(res?.status()).toBe(404);
 });
 
-test('day settings: the lead changes a rep target and the Admin gives a sales role', async ({ page, request }) => {
+test('day settings: the lead changes a rep target and the Admin sees the Team section', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await signInAs(page, f.lead.email);
-	await page.goto('/sales/settings');
+	await page.goto('/sales/settings/day');
 	await hydrated(page);
 	await expect(page.getByTestId('day-settings')).toBeVisible();
-	await expect(page.getByTestId('sales-team')).toHaveCount(0);
+	// The lead has no Team section: that is the Admin's.
+	await expect(page.getByTestId('settings-menu').getByRole('link')).toHaveText(['Statuses', 'The day', 'WhatsApp', 'Email and meetings', 'Team board', 'Reasons']);
 	const row = page.getByTestId('rep-row').filter({ hasText: 'Ravi' });
 	await row.getByRole('button', { name: /more for/i }).click();
 	await page.getByRole('menuitem', { name: 'Change day…' }).click();
@@ -139,25 +140,16 @@ test('day settings: the lead changes a rep target and the Admin gives a sales ro
 	await expect(row).toContainText('40 a day');
 
 	await signInAs(page, 'asha@xperie.nz');
-	await page.goto('/sales/settings');
+	await page.goto('/sales/settings/team');
 	await hydrated(page);
-	const team = page.getByTestId('sales-team');
-	await expect(team).toBeVisible();
-	const artist = team.getByTestId('team-row').filter({ hasText: 'Arjun' });
-	// Arrow keys only move through the list: nothing is given until a choice is confirmed.
-	await artist.getByTestId('team-role').focus();
-	await page.keyboard.press('ArrowDown');
-	await page.keyboard.press('Escape');
-	await expect(page.getByText('is now Sales')).toHaveCount(0);
-	await pickOption(artist.getByTestId('team-role'), 'Sales rep');
-	await page.getByRole('button', { name: 'Make Sales rep' }).click();
-	await expect(page.getByText('is now Sales rep')).toBeVisible();
+	await expect(page.getByTestId('team-settings')).toBeVisible();
+	// Roles are changed in Admin > People, not here.
 });
 
 test('follow-up settings: the lead sets Later today and a closer after the meeting', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await signInAs(page, f.lead.email);
-	await page.goto('/sales/settings');
+	await page.goto('/sales/settings/day');
 	await hydrated(page);
 	const box = page.getByTestId('follow-up-settings');
 	await expect(box).toBeVisible();

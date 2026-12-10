@@ -8,6 +8,7 @@
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
+	import SettingsFoot from './settings/SettingsFoot.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { NOBODY, closerBody, closerOptions, hoursProblem, templateOptions } from './followups';
 
@@ -113,7 +114,7 @@
 				<p class="muted">At “Discovery call done”, the lead and their company go to this person. Who booked the meeting stays on the lead and keeps the credit.</p>
 			</div>
 			<FormMessage {message} {attempt} />
-			<button type="submit" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="follow-up-save">Save follow-up settings</button>
+			<SettingsFoot><button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="follow-up-save">Save</button></SettingsFoot>
 		</form>
 	{/if}
 </section>
@@ -121,6 +122,8 @@
 <style>
 	.follow-ups {
 		margin-top: var(--space-8, 2.5rem);
+		padding-top: var(--space-6);
+		border-top: 1px solid var(--border);
 	}
 	.title {
 		margin: 0 0 var(--space-4);

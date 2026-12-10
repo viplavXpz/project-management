@@ -30,7 +30,7 @@ const visibleFile = (t: string) =>
 	inputs(t).some((i) => /type=["']file["']/.test(i) && !/\bhidden\b|visually-hidden|sr-only/.test(i));
 
 // Sales screens still to be changed by the sales lanes; each lane removes its own lines.
-const SALES_TIME_FIELDS = ['lib/sales/day/DaySettings.svelte'];
+const SALES_TIME_FIELDS: string[] = [];
 const SALES_VISIBLE_FILES: string[] = [];
 
 describe('no native controls', () => {
@@ -58,7 +58,7 @@ describe('no native controls', () => {
 	it('reordering_is_move_up_and_move_down_in_the_row_menu_not_up_and_down_buttons', () => {
 		// `moveEntries` in menu-order.ts. The ones left are sales screens for their lanes to change.
 		const pair = (t: string) => />\s*(Up|Down)\s*<\/button>/.test(t);
-		expect(names(pair)).toEqual(['lib/sales/people/StatusSettings.svelte']);
+		expect(names(pair)).toEqual([]);
 	});
 
 	it('the_guard_sees_what_it_should', () => {

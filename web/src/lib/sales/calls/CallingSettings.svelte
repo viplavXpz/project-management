@@ -8,6 +8,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import Field from '$lib/ui/Field.svelte';
+	import SettingsFoot from '../settings/SettingsFoot.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import {
 		callingUsers,
@@ -93,6 +94,8 @@
 						<label class="switch">
 							<input
 								type="checkbox"
+								class="switch"
+								role="switch"
 								checked={r.enabled}
 								disabled={busy === r.user_id}
 								onchange={(e) => save(r, e.currentTarget.checked)}
@@ -135,15 +138,12 @@
 			<Field label="Other ready reps to ring" width="date">
 				{#snippet children(a)}<input class="input" type="number" min="0" max="10" bind:value={settings!.ring.others} {...a.input} />{/snippet}
 			</Field>
-			<button type="submit" class="btn">Save</button>
+			<SettingsFoot><button type="submit" class="btn">Save</button></SettingsFoot>
 		</form>
 	</section>
 {/if}
 
 <style>
-	.section {
-		margin-top: var(--space-7);
-	}
 	h2 {
 		font: var(--t-head);
 		margin: 0 0 var(--space-4);

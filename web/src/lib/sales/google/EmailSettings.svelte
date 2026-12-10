@@ -14,6 +14,7 @@
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import ConnectGoogle from './ConnectGoogle.svelte';
 	import { OUTCOME, type GoogleStatus, type TemplateRow } from './types';
+	import SettingsFoot from '../settings/SettingsFoot.svelte';
 
 	const KINDS = [
 		{ value: 'email', label: 'Email' },
@@ -126,7 +127,7 @@
 		<p class="outcome" class:bad={!outcome.ok} role="status" data-testid="google-outcome">{outcome.text}</p>
 	{/if}
 	{#if status}
-		<ConnectGoogle {status} returnTo="/sales/settings#email" ondisconnect={disconnect} />
+		<ConnectGoogle {status} returnTo="/sales/settings/email" ondisconnect={disconnect} />
 	{/if}
 
 	{#if canEdit}
@@ -166,14 +167,14 @@
 							</div>
 						{/if}
 					{/if}
-					<label class="active"><input type="checkbox" bind:checked={t.active} /> In use</label>
+					<label class="check"><input type="checkbox" class="switch" role="switch" bind:checked={t.active} /> In use</label>
 				</fieldset>
 			{/each}
 			<FormMessage {message} />
-			<div class="actions">
+			<SettingsFoot>
 				<button type="button" class="btn quiet" onclick={addTemplate}>Add a template</button>
-				<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="templates-save">Save templates</button>
-			</div>
+				<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="templates-save">Save</button>
+			</SettingsFoot>
 		</form>
 	{:else if message}
 		<FormMessage {message} />
@@ -184,7 +185,7 @@
 	.settings {
 		display: grid;
 		gap: var(--space-4);
-		margin-top: var(--space-6);
+		margin-top: 0;
 	}
 	h2,
 	h3 {

@@ -302,7 +302,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 
 	await test.step('setup: the lead adds the brochure file', async () => {
 		await signInAs(page, f.lead.email);
-		await page.goto('/sales/settings#email');
+		await page.goto('/sales/settings/email');
 		await hydrated(page);
 		await page
 			.getByTestId('brochure-file')
@@ -672,11 +672,15 @@ journey('J3', 'leave and cover', async ({ page, rec, browser, f }) => {
 		await signInAs(page, f.lead.email);
 		await page.goto('/sales/settings');
 		await hydrated(page);
+		await expect(page).toHaveURL(/\/sales\/settings\/statuses$/);
 		await rec.shot(page, 'settings');
 		await rec.check(page, 'Sales settings (lead)');
-		const row = page.getByTestId('rep-row').filter({ hasText: 'Ravi' });
-		await row.getByRole('button', { name: /more for/i }).click();
-		await page.getByRole('menuitem', { name: 'Cover…' }).click();
+		// Cover for leave is on the Team page, in the row menu.
+		await page.goto('/sales/team');
+		await hydrated(page);
+		const row = page.getByRole('button', { name: 'More for Ravi Rep' });
+		await row.click();
+		await page.getByRole('menuitem', { name: 'Cover for leave' }).click();
 		const dialog = page.getByRole('dialog', { name: /Cover for Ravi/ });
 		await expect(dialog).toBeVisible();
 		await rec.shot(page, 'cover-dialog');
@@ -688,7 +692,6 @@ journey('J3', 'leave and cover', async ({ page, rec, browser, f }) => {
 		await dialog.getByTestId('cover-save').click();
 		await expect(page.getByTestId('toast').getByText('Rina Rep covers Ravi Rep')).toBeVisible();
 		await expect(page.getByTestId('cover-row')).toHaveCount(1);
-		rec.note(`Ravi's row after cover: ${(await row.innerText()).replace(/\s+/g, ' ')}`);
 		await rec.shot(page, 'cover-on');
 	});
 
@@ -719,7 +722,7 @@ journey('J3', 'leave and cover', async ({ page, rec, browser, f }) => {
 
 	await test.step('cover ends', async () => {
 		await signInAs(page, f.lead.email);
-		await page.goto('/sales/settings');
+		await page.goto('/sales/team');
 		await hydrated(page);
 		await page.getByTestId('cover-row').getByRole('button', { name: 'End cover' }).click();
 		await expect(page.getByTestId('toast').getByText('Cover for Ravi Rep ended')).toBeVisible();

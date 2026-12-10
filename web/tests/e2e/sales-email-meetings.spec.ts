@@ -83,14 +83,14 @@ async function connect(page: Page, email: string, personId: string) {
 
 test('the sales lead connects Google from the settings page', async ({ page }) => {
 	await signInAs(page, f.lead.email);
-	await page.goto('/sales/settings#email');
+	await page.goto('/sales/settings/email');
 	await hydrated(page);
 	const section = page.getByTestId('email-settings');
 	await expect(section.getByRole('heading', { name: 'Email and meetings' })).toBeVisible();
 	await expect(section.getByTestId('connect-google')).toHaveAttribute('data-state', 'not_connected');
 	await fakeConsent(page, f.lead.email);
 	await section.getByTestId('connect-google-button').click();
-	await expect(page).toHaveURL(/\/sales\/settings\?google=connected#email$/);
+	await expect(page).toHaveURL(/\/sales\/settings\/email\?google=connected$/);
 	await expect(page.getByTestId('google-outcome')).toHaveText('Google is connected. Email and meetings now use your own account.');
 	await expect(section.getByText(`Connected to Google as ${f.lead.email}`)).toBeVisible();
 	// The launch brochure template is there for the lead to fill in.
@@ -100,7 +100,7 @@ test('the sales lead connects Google from the settings page', async ({ page }) =
 test('connecting a different Google account is refused', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await fakeConsent(page, 'someone.personal@gmail.com');
-	await page.goto('/sales/settings#email');
+	await page.goto('/sales/settings/email');
 	await hydrated(page);
 	await page.getByTestId('connect-google-button').click();
 	await expect(page.getByTestId('google-outcome')).toContainText('not the one you sign in with here');
@@ -144,7 +144,7 @@ test('send the brochure from the wrap-up card @integration', async ({ page, requ
 	const p = await lead(request);
 	// The lead adds the brochure file once.
 	await signInAs(page, f.lead.email);
-	await page.goto('/sales/settings#email');
+	await page.goto('/sales/settings/email');
 	await hydrated(page);
 	await page
 		.getByTestId('brochure-file')
@@ -233,7 +233,7 @@ for (const [name, width] of [
 	test(`the email settings have no accessibility violations at ${name} width`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 900 });
 		await signInAs(page, f.lead.email);
-		await page.goto('/sales/settings#email');
+		await page.goto('/sales/settings/email');
 		await hydrated(page);
 		await expect(page.getByTestId('email-settings')).toBeVisible();
 		const axe = await new AxeBuilder({ page })
