@@ -516,27 +516,26 @@
 		gap: var(--space-2);
 		align-items: center;
 	}
+	/* A name is never cut. Two columns only where each has room for a long name ("Discovery call
+	   done") and its key; a narrower form (the 1280 px side column, a phone) takes one column. */
 	.statuses {
 		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
 		gap: var(--space-2);
 	}
-	/* One label never wraps onto a second line at 1280 px: two columns of short names. On a phone
-	   they stack. */
 	.status {
 		justify-content: space-between;
 		gap: var(--space-2);
 		min-width: 0;
-		white-space: nowrap;
+		text-align: start;
 	}
+	/* A studio's own status longer than the whole column wraps rather than being cut. */
 	.status .name {
-		overflow: hidden;
-		text-overflow: ellipsis;
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
-	@media (max-width: 767px) {
-		.statuses {
-			grid-template-columns: minmax(0, 1fr);
-		}
+	.status kbd {
+		flex: none;
 	}
 	[aria-pressed='true'] {
 		border-color: var(--text-strong);

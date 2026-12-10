@@ -106,7 +106,7 @@
 			<button type="button" class="btn quiet" onclick={cancel}>Choose another</button>
 		</div>
 		{#if isFile}
-			<MappingFold columns={preview.columns} bind:mapping />
+			<div class="fold"><MappingFold columns={preview.columns} bind:mapping /></div>
 		{/if}
 	</section>
 {/if}
@@ -131,5 +131,10 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);
+	}
+	/* The Columns box is its own block, not part of the buttons: a clear gap above it at every
+	   width. */
+	.fold {
+		margin-top: var(--space-2);
 	}
 </style>

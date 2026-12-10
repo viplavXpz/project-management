@@ -28,6 +28,7 @@
 			href={repHref(rep)}
 			detail={repDetail(rep)}
 			menu={teamMenu(rep, { cover: oncover, move: onmove })}
+			statusWidth="13rem"
 			testid="board-row"
 		>
 			{#snippet status()}
