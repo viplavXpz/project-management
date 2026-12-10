@@ -11,6 +11,8 @@ export interface StatusDef {
 	quick_button: boolean;
 	hidden: boolean;
 	position: number;
+	/** The shown code (editable); `code` is the stable key. */
+	short_code?: string;
 }
 
 export interface StatusesResponse {
@@ -84,8 +86,11 @@ export interface PersonDetail extends PersonItem {
 	counts: { calls: number };
 	/** From the server's lead-page fields (R2): the newest note, and the try limit for "2 of 5".
 	 *  Absent from an API that does not send them yet: the page then shows nothing for them. */
-	last_note?: import('./lead').LastNote | null;
-	tries_max?: number | null;
+	last_note?: { text: string; at: string; by: string | null } | null;
+	tries_max?: number;
+	status_code?: string;
+	status_label?: string;
+	meeting_id?: string | null;
 }
 
 export interface TimelineItem {

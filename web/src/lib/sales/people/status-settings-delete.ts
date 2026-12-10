@@ -1,46 +1,73 @@
-/** Deleting and adding a status (Part 2). Pure; `StatusSettings.svelte` draws it. */
-import { codeProblem } from './status-settings-code';
-import type { EditableStatus } from './status-settings';
+/** Creating, changing and deleting a status (Part 2). Pure; `StatusSettings.svelte` draws it. The
+ *  server decides what is a system status and what can be deleted: the web reads the flags. */
+import type { components } from '$lib/api/schema';
 import type { Lane } from './types';
 
-/** The six the tool sets by itself: they can be renamed, re-coded and hidden, never deleted. */
-export const SYSTEM_CODES = ['UNKNOWN', 'NR', 'RE', 'NNF', 'MS', 'CO'];
+export type StatusRow = components['schemas']['StatusView'];
 
-export const isSystem = (code: string): boolean => SYSTEM_CODES.includes(code);
+export const MAX_QUICK = 6;
 
 export type DeletePlan =
 	| { kind: 'refused' }
 	| { kind: 'delete' }
 	| { kind: 'move'; people: number; title: string; targets: { value: string; label: string }[] };
 
-/** What deleting `code` needs: nothing, or a place to move the `people` on it (by name). */
-export function deletePlan(list: EditableStatus[], code: string, people: number): DeletePlan {
-	if (isSystem(code)) return { kind: 'refused' };
-	if (people <= 0) return { kind: 'delete' };
+/** What deleting `key` needs: nothing, or a place to move the people on it (by name). */
+export function deletePlan(list: StatusRow[], key: string): DeletePlan {
+	const s = list.find((x) => x.code === key);
+	if (!s || !s.deletable) return { kind: 'refused' };
+	if (s.people <= 0) return { kind: 'delete' };
 	return {
 		kind: 'move',
-		people,
-		title: `Move its ${people} ${people === 1 ? 'person' : 'people'} to…`,
-		targets: list.filter((s) => s.code !== code).map((s) => ({ value: s.code, label: s.label }))
+		people: s.people,
+		title: `Move its ${s.people} ${s.people === 1 ? 'person' : 'people'} to…`,
+		targets: list.filter((x) => x.code !== key && !x.hidden).map((x) => ({ value: x.code, label: x.label }))
 	};
 }
 
-/** A new status at the end, with the code the person chose (suggested from the name). */
-export function addStatus(
-	list: EditableStatus[],
-	input: { name: string; code: string; lane: Lane }
-): { ok: true; list: EditableStatus[] } | { ok: false; error: string } {
-	const label = input.name.trim().replace(/\s+/g, ' ');
-	if (!label || label.length > 40) return { ok: false, error: 'Give the new status a name of up to 40 characters.' };
-	const problem = codeProblem(input.code, list.map((s) => s.code));
-	if (problem) return { ok: false, error: problem };
-	return {
-		ok: true,
-		list: [...list, { code: input.code, label, lane: input.lane, needs_follow_up: false, quick_button: false, hidden: false, builtin: false }]
-	};
+export interface StatusDraft {
+	label: string;
+	short_code: string;
+	lane: Lane;
+	needs_follow_up: boolean;
+	quick_button: boolean;
+	hidden: boolean;
+}
+
+const clean = (name: string) => name.trim().replace(/\s+/g, ' ');
+
+/** The body of `POST /api/sales/settings/statuses`. */
+export function createBody(d: StatusDraft) {
+	return { ...d, label: clean(d.label) };
+}
+
+/** The body of `PATCH /api/sales/settings/statuses/{key}`: only what changed. */
+export function patchBody(before: StatusRow, d: StatusDraft): Partial<StatusDraft> {
+	const out: Partial<StatusDraft> = {};
+	if (clean(d.label) !== before.label) out.label = clean(d.label);
+	if (d.short_code !== before.short_code) out.short_code = d.short_code;
+	if (!before.system && d.lane !== before.lane) out.lane = d.lane;
+	if (d.needs_follow_up !== before.needs_follow_up) out.needs_follow_up = d.needs_follow_up;
+	if (d.quick_button !== before.quick_button) out.quick_button = d.quick_button;
+	if (d.hidden !== before.hidden) out.hidden = d.hidden;
+	return out;
 }
 
 /** The small line under a status's name: its code, then what is switched on. */
-export function statusDetail(s: EditableStatus): string {
-	return [s.code, s.needs_follow_up && 'Needs a date', s.quick_button && 'Quick button', s.hidden && 'Hidden'].filter(Boolean).join(' · ');
+export function statusDetail(s: Pick<StatusRow, 'short_code' | 'needs_follow_up' | 'quick_button' | 'hidden'>): string {
+	return [s.short_code, s.needs_follow_up && 'Needs a date', s.quick_button && 'Quick button', s.hidden && 'Hidden'].filter(Boolean).join(' · ');
 }
+
+/** The server's sentences for a refused status write (kept here: the shared message lists are
+ *  another lane's). */
+export const STATUS_MESSAGES: Record<string, string> = {
+	invalid_code: 'Use 1 to 12 of A to Z, 0 to 9 and _.',
+	code_taken: 'Another status already has that code.',
+	invalid_status: 'Give the status a name of up to 40 characters.',
+	too_many_quick_buttons: 'Six quick buttons at most. Turn one off first.',
+	lane_fixed: 'The tool sets this status itself. Its lane stays.',
+	system_status: 'The tool sets this status itself. Hide it instead.',
+	move_to_required: 'Pick a status to move its people to.',
+	invalid_move_to: 'Pick another status that is not hidden.',
+	status_gone: 'That status was removed. Pick another.'
+};

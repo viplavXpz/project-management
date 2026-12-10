@@ -1,15 +1,11 @@
 <script lang="ts">
 	// Owner: sales redesign, Part 3. Today as one work queue (design §7.1).
-	import { onMount } from 'svelte';
 	import { postJson } from '$lib/api/client';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import TodayHeader from '$lib/sales/day/TodayHeader.svelte';
 	import TodayQueue from '$lib/sales/day/TodayQueue.svelte';
 	import { callHref, firstPerson, isShort } from '$lib/sales/day/today';
-	import type { DoneItem } from '$lib/sales/day/types';
 	import { localTime } from '$lib/sales/people/local-time';
-	import { loadStatuses } from '$lib/sales/people/statuses';
-	import type { StatusDef } from '$lib/sales/people/types';
 	import { askedRecently, markAsked, tabStore } from '$lib/sales/quiet-asks';
 	import { repZone } from '$lib/sales/rep-zone';
 	import { wrapUp } from '$lib/sales/wrapup.svelte';
@@ -19,13 +15,9 @@
 	const today = $derived(data.today);
 	const first = $derived(firstPerson(today));
 	// Who was called today and what was set (the server's `done_today`, when it sends it).
-	const done = $derived(((today as { done_today?: DoneItem[] }).done_today ?? []) as DoneItem[]);
+	const done = $derived(today.done_today ?? []);
 	const pending = $derived(wrapUp.pending);
 
-	let defs = $state<StatusDef[]>([]);
-	onMount(() => {
-		void loadStatuses(fetch).then((s) => (defs = s.statuses)).catch(() => {});
-	});
 	const mine = $derived(localTime(repZone.zone));
 
 	// A rep who opens Today with too few people asks for fresh leads once; the top-up runs in
@@ -65,7 +57,7 @@
 	</p>
 {/if}
 
-<TodayQueue sections={today.sections} {defs} {mine} {done} readonly={data.viewing} />
+<TodayQueue sections={today.sections} {mine} {done} readonly={data.viewing} />
 
 <style>
 	.waiting {

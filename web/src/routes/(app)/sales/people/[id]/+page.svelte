@@ -17,7 +17,7 @@
 	import { callItem } from '$lib/sales/calls/menu';
 	import { phone } from '$lib/sales/calls/phone.svelte';
 	import CallsTab from '$lib/sales/calls/CallsTab.svelte';
-	import { clockMinutes, shouldAutoCall, showTheirTime, statusName, triesLine } from '$lib/sales/day/today';
+	import { clockMinutes, shouldAutoCall, showTheirTime, triesLine } from '$lib/sales/day/today';
 	import BookMeeting from '$lib/sales/google/BookMeeting.svelte';
 	import EmailTab from '$lib/sales/google/EmailTab.svelte';
 	import MeetingLine from '$lib/sales/google/MeetingLine.svelte';
@@ -33,8 +33,7 @@
 	import OutcomeForm from '$lib/sales/people/OutcomeForm.svelte';
 	import PersonHeader from '$lib/sales/people/PersonHeader.svelte';
 	import Timeline from '$lib/sales/people/Timeline.svelte';
-	import { loadStatuses } from '$lib/sales/people/statuses';
-	import type { StatusDef, TimelinePage } from '$lib/sales/people/types';
+	import type { TimelinePage } from '$lib/sales/people/types';
 	import { repZone } from '$lib/sales/rep-zone';
 	import { whatsappHref, whatsappItem } from '$lib/sales/whatsapp/menu';
 	import { wrapUp } from '$lib/sales/wrapup.svelte';
@@ -83,12 +82,8 @@
 		}
 	}
 
-	let defs = $state<StatusDef[]>([]);
-	onMount(() => {
-		void loadStatuses(fetch).then((s) => (defs = s.statuses)).catch(() => {});
-	});
-	// The status by its name, never its code alone; nothing until the names are loaded.
-	const label = $derived(statusName(defs, person.status));
+	// The status by its name, never its code alone.
+	const label = $derived(person.status_label ?? '');
 
 	// What a live hint about this person refetches is the page's own key (`depends` in the load).
 	$effect(() => onLive(['sales_person'], () => void invalidate(`app:sales_person:${person.id}`)));

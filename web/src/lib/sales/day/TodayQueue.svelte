@@ -10,13 +10,11 @@
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import Status from '$lib/ui/Status.svelte';
-	import { callHref, doneLine, lastNoteLine, queueSections, showTheirTime, statusName, triesLine } from './today';
+	import { callHref, doneLine, lastNoteLine, queueSections, showTheirTime } from './today';
 	import type { DoneItem, TodayItem, TodaySection } from './types';
 
-	let { sections, defs, mine, done = [], readonly = false }: {
+	let { sections, mine, done = [], readonly = false }: {
 		sections: TodaySection[];
-		/** The studio's statuses, to show each by its name. */
-		defs: { code: string; label: string }[];
 		/** The rep's own clock now ("11:20 am"), to show another time only when it differs. */
 		mine: string;
 		done?: DoneItem[];
@@ -26,12 +24,11 @@
 	const queue = $derived(queueSections(sections));
 	let folded = $state(true);
 
-	const name = (i: TodayItem) => i.status_label ?? statusName(defs, i.status);
+	const name = (i: TodayItem) => i.status_label;
 	function detail(i: TodayItem): string {
 		const parts = [
 			i.company_name,
 			showTheirTime(i.local_time, mine) ? `their time ${i.local_time}${i.inside_hours ? '' : ', outside working hours'}` : '',
-			triesLine(i.tries ?? 0, i.tries_max),
 			lastNoteLine(i.last_note, 90)
 		];
 		return parts.filter(Boolean).join(' · ');

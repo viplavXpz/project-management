@@ -180,3 +180,26 @@ describe('review focus 4: a reload or a sign-in elsewhere still asks for the out
 		expect(restoreTarget(wrapUp.pending, '/sales/people/p1')).toBeNull();
 	});
 });
+
+describe('review focus 2: a status renamed or removed while the form is open', async () => {
+	const { buildStatusBody, EMPTY_INPUT } = await import('./status-picker');
+	const { PEOPLE_MESSAGES } = await import('./messages');
+	const def = (over: object) => ({ code: 'HP', label: 'Hot prospect', lane: 'working' as const, needs_follow_up: false, quick_button: true, hidden: false, position: 1, ...over });
+
+	it('a rename of the shown code or the name still saves onto the same status (the key is what is sent)', () => {
+		const before = buildStatusBody(def({ short_code: 'HP' }), { ...EMPTY_INPUT }, 'UNKNOWN');
+		const after = buildStatusBody(def({ short_code: 'HOT', label: 'Very hot' }), { ...EMPTY_INPUT }, 'UNKNOWN');
+		expect(before).toEqual({ ok: true, body: { code: 'HP' } });
+		expect(after).toEqual({ ok: true, body: { code: 'HP' } });
+	});
+
+	it('a removed status is refused with the plain sentence, and the server code has its own entry', () => {
+		expect(PEOPLE_MESSAGES.status_gone).toBe('That status was removed. Pick another.');
+		expect(PEOPLE_MESSAGES.unknown_status).toBeUndefined();
+	});
+
+	it('after the refusal the form stays open with what was typed, and only the status is dropped', () => {
+		const draft = { code: 'HP', remark: 'asked for the reel', followOn: '2026-12-14', followTime: '10:30', later: false };
+		expect(afterRefusal(draft, 'status_gone')).toEqual({ ...draft, code: null });
+	});
+});

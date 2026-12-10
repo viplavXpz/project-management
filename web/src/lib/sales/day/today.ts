@@ -106,7 +106,7 @@ export function triesLine(tries: number, max: number | null | undefined): string
 }
 
 /** What a person called today was set to: "Call back, follow up Mon 14 Dec 10:30". */
-export function doneLine(d: { status_label: string | null; follow_up_on: string | null; follow_up_time: string | null }): string {
+export function doneLine(d: { status_label?: string | null; follow_up_on?: string | null; follow_up_time?: string | null }): string {
 	if (!d.status_label) return '';
 	if (!d.follow_up_on) return d.status_label;
 	const [y, m, day] = d.follow_up_on.split('-').map(Number);

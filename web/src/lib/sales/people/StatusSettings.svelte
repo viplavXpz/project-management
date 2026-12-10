@@ -1,11 +1,12 @@
 <script lang="ts">
 	/**
-	 * Sales settings: the statuses and the six quick buttons (design §6.2, Part 2). One row per
-	 * status; name and code, lane, "Needs a date", "Quick button" and "Hidden" are in a small edit
-	 * panel, and the order is changed in the "…" menu. Owner: lane A.
+	 * Sales settings: the statuses and the six quick buttons (design §6.2, Part 2). A list saved in
+	 * place: each change is its own request. Name, code, lane, "Needs a date", "Quick button" and
+	 * "Hidden" are in a small edit panel, the order and Delete are in the "…" menu. The server says
+	 * which statuses are the tool's own (never deleted) and how many people are on each.
 	 */
 	import { onMount } from 'svelte';
-	import { sendJson } from '$lib/api/client';
+	import { api, sendJson } from '$lib/api/client';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -14,166 +15,180 @@
 	import { moveEntries } from '$lib/ui/menu-order';
 	import Select from '$lib/ui/Select.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
-	import SettingsFoot from '../settings/SettingsFoot.svelte';
-	import { PEOPLE_MESSAGES } from './messages';
-	import { forgetStatuses, loadStatuses } from './statuses';
-	import { MAX_QUICK, canMakeQuick, editable, move, problem, putBody, quickCount, type EditableStatus } from './status-settings';
-	import { suggestCode, codeProblem } from './status-settings-code';
-	import { addStatus, statusDetail } from './status-settings-delete';
-	import type { Lane, StatusesResponse } from './types';
+	import { forgetStatuses } from './statuses';
+	import { suggestCode } from './status-settings-code';
+	import {
+		MAX_QUICK,
+		STATUS_MESSAGES,
+		createBody,
+		deletePlan,
+		patchBody,
+		statusDetail,
+		type StatusDraft,
+		type StatusRow
+	} from './status-settings-delete';
+	import type { Lane } from './types';
 
 	const mutator = useMutator();
-	let list = $state<EditableStatus[]>([]);
+	let list = $state<StatusRow[]>([]);
 	let loaded = $state(false);
 	let failed = $state(false);
 	let error = $state('');
 
 	// The edit panel: a copy of one status (or a new one) until "Done".
 	let panel = $state(false);
-	let index = $state(-1); // -1 = a new status
-	let draft = $state<EditableStatus>(blank());
+	let editing = $state<StatusRow | null>(null); // null = a new status
+	let draft = $state<StatusDraft>(blank());
 	let codeTouched = $state(false);
 	let panelError = $state('');
 
-	function blank(): EditableStatus {
-		return { code: '', label: '', lane: 'working', needs_follow_up: false, quick_button: false, hidden: false, builtin: false };
+	// Delete: asks where the people go when some are on the status.
+	let removing = $state<StatusRow | null>(null);
+	let removeOpen = $state(false);
+	let moveTo = $state('');
+	let removeError = $state('');
+
+	function blank(): StatusDraft {
+		return { label: '', short_code: '', lane: 'working', needs_follow_up: false, quick_button: false, hidden: false };
 	}
 
-	onMount(async () => {
+	async function load() {
 		try {
-			list = editable((await loadStatuses(fetch, true)).statuses);
+			const res = await api(fetch, '/api/sales/statuses');
+			if (!res.ok) throw new Error(String(res.status));
+			list = ((await res.json()) as { statuses: StatusRow[] }).statuses;
 			loaded = true;
 		} catch {
 			failed = true;
 		}
-	});
+	}
+	onMount(load);
 
-	const quick = $derived(quickCount(list));
-	const issue = $derived(problem(list));
-	const isNew = $derived(index < 0);
-	const others = $derived(list.filter((_, i) => i !== index).map((s) => s.code));
+	const quick = $derived(list.filter((s) => s.quick_button).length);
+	const isNew = $derived(editing === null);
+	const others = $derived(list.filter((s) => s !== editing).map((s) => s.short_code));
+	const plan = $derived(removing ? deletePlan(list, removing.code) : null);
+
+	async function write<T extends { statuses: StatusRow[] }>(call: () => Promise<Response>, done: string, onOk: () => void) {
+		const r = await mutator.run<T>(call, {
+			done,
+			invalidate: false,
+			messages: STATUS_MESSAGES,
+			onOk: (data) => {
+				forgetStatuses();
+				if (data) list = data.statuses;
+				onOk();
+			}
+		});
+		return r;
+	}
 
 	function openNew() {
-		index = -1;
+		editing = null;
 		draft = blank();
 		codeTouched = false;
 		panelError = '';
 		panel = true;
 	}
 
-	function openEdit(i: number) {
-		index = i;
-		draft = { ...list[i] };
+	function openEdit(s: StatusRow) {
+		editing = s;
+		draft = { label: s.label, short_code: s.short_code, lane: s.lane, needs_follow_up: s.needs_follow_up, quick_button: s.quick_button, hidden: s.hidden };
 		panelError = '';
 		panel = true;
 	}
 
 	function typeName(value: string) {
 		draft.label = value;
-		if (isNew && !codeTouched) draft.code = suggestCode(value, others);
+		if (isNew && !codeTouched) draft.short_code = suggestCode(value, others);
 	}
 
 	function typeCode(value: string) {
 		codeTouched = true;
-		draft.code = value.toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 12);
+		draft.short_code = value.toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 12);
 	}
 
 	function switchQuick(on: boolean) {
-		if (on && !draft.quick_button && quickCount(list.filter((_, i) => i !== index)) >= MAX_QUICK) {
-			panelError = PEOPLE_MESSAGES.too_many_quick_buttons;
+		if (on && !draft.quick_button && list.filter((s) => s !== editing && s.quick_button).length >= MAX_QUICK) {
+			panelError = STATUS_MESSAGES.too_many_quick_buttons;
 			return;
 		}
 		panelError = '';
 		draft.quick_button = on;
 	}
 
-	function done() {
-		if (isNew) {
-			const r = addStatus(list, { name: draft.label, code: draft.code, lane: draft.lane });
-			if (!r.ok) {
-				panelError = r.error;
-				return;
-			}
-			const added = r.list.at(-1)!;
-			added.needs_follow_up = draft.needs_follow_up;
-			added.quick_button = draft.quick_button;
-			added.hidden = draft.hidden;
-			list = r.list;
-		} else {
-			if (!draft.label.trim()) {
-				panelError = 'Every status needs a name.';
-				return;
-			}
-			// The server keys a status by its code today, so an existing code is shown, not edited.
-			const problemWithCode = codeProblem(draft.code, others);
-			if (problemWithCode) {
-				panelError = problemWithCode;
-				return;
-			}
-			list[index] = { ...draft };
-		}
+	async function done() {
+		panelError = '';
+		const r = editing
+			? await write(() => sendJson(fetch, 'PATCH', `/api/sales/settings/statuses/${editing!.code}`, patchBody(editing!, draft)), 'Status saved', () => (panel = false))
+			: await write(() => sendJson(fetch, 'POST', '/api/sales/settings/statuses', createBody(draft)), 'Status added', () => (panel = false));
+		if (r.status === 'error') panelError = r.message;
+	}
+
+	async function shift(s: StatusRow, by: -1 | 1) {
 		error = '';
-		panel = false;
+		const r = await write(() => sendJson(fetch, 'PATCH', `/api/sales/settings/statuses/${s.code}`, { move: by < 0 ? 'up' : 'down' }), 'Order saved', () => {});
+		if (r.status === 'error') error = r.message;
 	}
 
-	function menu(i: number) {
-		return [
-			{ label: 'Edit…', onselect: () => openEdit(i) },
-			...moveEntries(i, list.length, (by) => (list = move(list, i, by)))
-		];
+	function askRemove(s: StatusRow) {
+		removing = s;
+		moveTo = '';
+		removeError = '';
+		removeOpen = true;
 	}
 
-	async function save() {
-		if (issue) {
-			error = issue;
+	async function remove() {
+		if (!removing || !plan || plan.kind === 'refused') return;
+		if (plan.kind === 'move' && !moveTo) {
+			removeError = STATUS_MESSAGES.move_to_required;
 			return;
 		}
-		error = '';
-		const r = await mutator.run(() => sendJson(fetch, 'PUT', '/api/sales/settings/statuses', putBody(list)), {
-			done: 'Statuses saved',
-			messages: PEOPLE_MESSAGES,
-			onOk: (data) => {
-				forgetStatuses();
-				if (data) list = editable((data as StatusesResponse).statuses);
-			}
-		});
-		if (r.status === 'error') error = r.message;
+		const body = plan.kind === 'move' ? { move_to: moveTo } : undefined;
+		const name = removing.label;
+		const r = await write(() => sendJson(fetch, 'DELETE', `/api/sales/settings/statuses/${removing!.code}`, body), `${name} deleted`, () => (removeOpen = false));
+		if (r.status === 'error') removeError = r.message;
+	}
+
+	function menu(s: StatusRow, i: number) {
+		return [
+			{ label: 'Edit…', onselect: () => openEdit(s) },
+			...moveEntries(i, list.length, (by) => void shift(s, by)),
+			...(s.deletable ? [{ type: 'separator' as const }, { label: 'Delete…', danger: true, onselect: () => askRemove(s) }] : [])
+		];
 	}
 </script>
 
 <section class="statuses" aria-labelledby="statuses-h" data-testid="status-settings">
 	<h2 id="statuses-h">Statuses</h2>
-	<p class="help">Up to six statuses are quick buttons ({quick} of {MAX_QUICK} chosen). The statuses that come with the tool can be renamed and hidden, not deleted.</p>
+	<p class="help">Up to six statuses are quick buttons ({quick} of {MAX_QUICK} chosen). Every change is saved at once. The statuses the tool sets itself can be renamed, re-coded and hidden, not deleted.</p>
 	{#if failed}
 		<p class="help">The statuses could not be loaded. Reload the page.</p>
 	{:else if loaded}
 		<List label="Statuses" count={list.length} hideLabel testid="status-list">
 			{#snippet side()}<button type="button" class="btn quiet small" onclick={openNew} data-testid="new-status-add">Add a status</button>{/snippet}
 			{#each list as s, i (s.code)}
-				<ListRow name={s.label} detail={statusDetail(s)} menu={menu(i)} onopen={() => openEdit(i)} dense testid="status-row-{s.code}" />
+				<ListRow name={s.label} detail={statusDetail(s)} menu={menu(s, i)} onopen={() => openEdit(s)} dense testid="status-row-{s.code}" />
 			{/each}
 		</List>
 		{#if error}<FormMessage message={error} />{/if}
-		<SettingsFoot>
-			<button type="button" class="btn" aria-disabled={mutator.busy || !!issue} onclick={save} data-testid="statuses-save">Save</button>
-		</SettingsFoot>
 	{/if}
 </section>
 
-<Dialog bind:open={panel} title={isNew ? 'Add a status' : `Edit ${list[index]?.label ?? 'status'}`}>
+<Dialog bind:open={panel} title={editing ? `Edit ${editing.label}` : 'Add a status'}>
 	<FormMessage message={panelError} />
-	<form class="ui-form panel" onsubmit={(e) => { e.preventDefault(); done(); }} novalidate>
+	<form class="ui-form panel" onsubmit={(e) => { e.preventDefault(); void done(); }} novalidate>
 		<Field label="Name">
 			{#snippet children(a)}<input class="input" value={draft.label} maxlength="40" oninput={(e) => typeName(e.currentTarget.value)} {...a.input} data-testid="new-status-name" />{/snippet}
 		</Field>
 		<Field
 			label="Code"
 			width="date"
-			hint={isNew ? 'Suggested from the name. 1 to 12 of A to Z, 0 to 9 and _.' : 'The code stays as it is for now.'}
+			hint="1 to 12 of A to Z, 0 to 9 and _, not used by another status.{isNew ? ' Suggested from the name.' : ' Changing it changes it everywhere it is shown.'}"
 		>
-			{#snippet children(a)}<input class="input" value={draft.code} readonly={!isNew} oninput={(e) => typeCode(e.currentTarget.value)} {...a.input} data-testid="status-code" />{/snippet}
+			{#snippet children(a)}<input class="input" value={draft.short_code} oninput={(e) => typeCode(e.currentTarget.value)} {...a.input} data-testid="status-code" />{/snippet}
 		</Field>
-		{#if isNew}
+		{#if isNew || (editing && !editing.system)}
 			<Field label="Lane" width="date">
 				{#snippet children(a)}
 					<Select
@@ -190,13 +205,26 @@
 			</Field>
 		{/if}
 		<label class="check"><input type="checkbox" class="switch" role="switch" bind:checked={draft.needs_follow_up} /> Needs a date</label>
-		<label class="check"><input type="checkbox" class="switch" role="switch" checked={draft.quick_button} onchange={(e) => switchQuick(e.currentTarget.checked)} data-testid="quick-{draft.code}" /> Quick button</label>
+		<label class="check"><input type="checkbox" class="switch" role="switch" checked={draft.quick_button} onchange={(e) => switchQuick(e.currentTarget.checked)} data-testid="status-quick" /> Quick button</label>
 		<label class="check"><input type="checkbox" class="switch" role="switch" bind:checked={draft.hidden} /> Hidden</label>
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn quiet" onclick={() => (panel = false)}>Cancel</button>
 			<button type="submit" class="btn" data-testid="status-panel-done">{isNew ? 'Add status' : 'Done'}</button>
 		</div>
 	</form>
+</Dialog>
+
+<Dialog bind:open={removeOpen} title={removing ? `Delete ${removing.label}?` : 'Delete status'} description={plan?.kind === 'move' ? undefined : 'It cannot be undone.'}>
+	<FormMessage message={removeError} />
+	{#if plan?.kind === 'move'}
+		<Field label={plan.title} width="full">
+			{#snippet children(a)}<Select bind:value={moveTo} options={plan.targets} placeholder="Choose a status" {...a.kit} testid="status-move-to" />{/snippet}
+		</Field>
+	{/if}
+	<div class="ui-dialog__actions">
+		<button type="button" class="btn quiet" onclick={() => (removeOpen = false)}>Cancel</button>
+		<button type="button" class="btn danger" onclick={remove} data-testid="status-delete-confirm">{plan?.kind === 'move' ? 'Move them and delete' : 'Delete'}</button>
+	</div>
 </Dialog>
 
 <style>

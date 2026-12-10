@@ -36,7 +36,7 @@ export function nextStep(p: {
 	return `${p.statusName}, ${day}${p.follow_up_time ? ` ${p.follow_up_time.slice(0, 5)}` : ''}`;
 }
 
-export type LastNote = string | { text: string; at?: string | null; by_name?: string | null };
+export type LastNote = string | { text: string; at?: string | null; by?: string | null };
 
 /** The last note as one line; empty when there is none. */
 export function lastNote(n: LastNote | null | undefined): string {

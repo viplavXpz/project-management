@@ -34,7 +34,7 @@ describe('the next step', () => {
 
 describe('the last note', () => {
 	it('reads the server\'s text, or a bare string', () => {
-		expect(lastNote({ text: 'Asked for the deck', by_name: 'Asha' })).toBe('Asked for the deck');
+		expect(lastNote({ text: 'Asked for the deck', by: 'Asha' })).toBe('Asked for the deck');
 		expect(lastNote('Sent the deck')).toBe('Sent the deck');
 	});
 	it('is empty when there is none', () => {
