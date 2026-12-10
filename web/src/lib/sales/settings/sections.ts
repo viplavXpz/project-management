@@ -12,8 +12,8 @@ type Me = { sales_caps?: string[]; studio_caps?: string[]; preview_of?: unknown 
 const ALL: (SettingsSection & { allowed: (me: Me) => boolean })[] = [
 	{ slug: 'statuses', label: 'Statuses', allowed: () => true },
 	{ slug: 'day', label: 'The day', allowed: () => true },
-	// Who takes leads: an Admin's choice (roles themselves are changed in Admin > People).
-	{ slug: 'team', label: 'Team', allowed: (me) => !!me.studio_caps?.includes('users.manage') && !me.preview_of },
+	// Who is in sales and which Admins take leads; roles are changed in Admin > People.
+	{ slug: 'team', label: 'Team', allowed: () => true },
 	{ slug: 'calling', label: 'Calling', allowed: (me) => !!me.sales_caps?.includes('sales.calling_admin') },
 	{ slug: 'whatsapp', label: 'WhatsApp', allowed: () => true },
 	{ slug: 'email', label: 'Email and meetings', allowed: () => true },

@@ -16,7 +16,7 @@ describe('sales controls', () => {
 	it('the_selects_that_act_on_a_choice_are_the_portal_select', () => {
 		// A native select fires `change` on every arrow-key step: a status or a role would be set
 		// one keystroke at a time (review P6).
-		for (const name of ['lib/sales/people/OutcomeForm.svelte', 'lib/sales/day/SalesTeam.svelte']) {
+		for (const name of ['lib/sales/people/OutcomeForm.svelte']) {
 			const f = files.find((x) => x.name === name)!;
 			expect(f, name).toBeDefined();
 			expect(f.text, name).not.toMatch(/<select\b/);

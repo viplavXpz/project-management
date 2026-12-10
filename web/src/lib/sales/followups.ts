@@ -62,7 +62,7 @@ export function closerBody(choice: string): string | null {
 export function closerOptions(people: { user_id: string; name: string; is_lead?: boolean }[]): Option[] {
 	return [
 		{ value: NOBODY, label: 'Nobody (leads stay with their rep)' },
-		...people.map((p) => ({ value: p.user_id, label: p.is_lead ? `${p.name} (sales lead)` : p.name }))
+		...people.map((p) => ({ value: p.user_id, label: p.name }))
 	];
 }
 

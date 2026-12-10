@@ -14,8 +14,8 @@ describe('settings sections', () => {
 		]);
 	});
 
-	it('hides_team_and_calling_from_the_sales_lead', () => {
-		expect(settingsSections(lead).map((s) => s.slug)).toEqual(['statuses', 'day', 'whatsapp', 'email', 'board', 'reasons']);
+	it('hides_calling_from_the_sales_lead', () => {
+		expect(settingsSections(lead).map((s) => s.slug)).toEqual(['statuses', 'day', 'team', 'whatsapp', 'email', 'board', 'reasons']);
 	});
 
 	it('shows_nothing_without_sales_settings', () => {
@@ -23,16 +23,12 @@ describe('settings sections', () => {
 		expect(defaultSection({ sales_caps: ['sales.use'] })).toBeNull();
 	});
 
-	it('hides_team_while_previewing_as_someone_else', () => {
-		expect(settingsSections({ ...admin, preview_of: 'x' }).map((s) => s.slug)).not.toContain('team');
-	});
-
 	it('opens_the_first_section_the_person_may_see', () => {
 		expect(defaultSection(lead)?.slug).toBe('statuses');
 	});
 
 	it('finds_a_section_only_when_it_may_be_seen', () => {
-		expect(findSection(lead, 'team')).toBeNull();
+		expect(findSection(lead, 'calling')).toBeNull();
 		expect(findSection(admin, 'team')?.label).toBe('Team');
 		expect(findSection(admin, 'nope')).toBeNull();
 	});

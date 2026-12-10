@@ -83,7 +83,7 @@ describe('follow-up settings', () => {
 		).toEqual([
 			{ value: NOBODY, label: 'Nobody (leads stay with their rep)' },
 			{ value: 'u1', label: 'Devyani' },
-			{ value: 'u2', label: 'Lata (sales lead)' }
+			{ value: 'u2', label: 'Lata' }
 		]);
 	});
 
