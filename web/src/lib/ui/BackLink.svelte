@@ -9,7 +9,8 @@
 	 * ```
 	 */
 	import { page } from '$app/state';
-	import { backLink, type BackParent } from './back';
+	import { goto } from '$app/navigation';
+	import { backAction, backLink, type BackParent } from './back';
 	import { trail } from './back-history.svelte';
 
 	let { parent, exact = false, testid = 'back-link' }: {
@@ -22,9 +23,11 @@
 	const back = $derived(backLink({ parent, previous: exact ? null : trail.previous, current: page.url.href, origin: page.url.origin }));
 
 	function click(e: MouseEvent) {
-		if (!back.viaHistory || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+		const how = backAction(back.viaHistory, exact ? 0 : trail.extra);
+		if (how === 'link' || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 		e.preventDefault();
-		history.back();
+		if (how === 'history') history.back();
+		else void goto(back.href);
 	}
 </script>
 

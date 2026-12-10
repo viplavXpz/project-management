@@ -24,7 +24,7 @@
 	$effect(() => {
 		if (asked || data.viewing || !takesLeads || !isShort(today)) return;
 		asked = true;
-		const key = `top-up:${data.me.user_id}`;
+		const key = `top-up:${data.me?.user_id}`;
 		if (askedRecently(tabStore(), key, Date.now(), TOP_UP_MS)) return;
 		markAsked(tabStore(), key, Date.now());
 		void postJson(fetch, '/api/sales/today/top-up', {}).catch(() => {});

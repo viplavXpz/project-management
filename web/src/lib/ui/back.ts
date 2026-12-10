@@ -22,7 +22,7 @@ export interface BackLink {
 }
 
 /** Paths that are not a place to go back to: the sign-in pages, the API, the public pages. */
-const NOT_A_PLACE = /^\/(sign-in|api|unsubscribe)(\/|$)/;
+const NOT_A_PLACE = /^\/(sign-in|api|unsubscribe|n)(\/|$)/;
 
 function inApp(url: string | null, origin: string): URL | null {
 	if (!url) return null;
@@ -54,4 +54,32 @@ export function backLink(input: {
 	const href = previous.pathname + previous.search + previous.hash;
 	// It is the parent itself (perhaps with a filter on it): say its name. Another page: just "Back".
 	return { href, label: previous.pathname === pathOf(parent.href) ? named : 'Back', viaHistory: true };
+}
+
+/** What the tab remembers: the page before this one, and how many entries pages of the same path
+ *  have pushed on top of it since (a filter or tab that changes the address). */
+export interface Trail {
+	previous: string | null;
+	extra: number;
+}
+
+export function nextTrail(
+	trail: Trail,
+	nav: { type: string; from: string | null | undefined; to: string | null | undefined }
+): Trail {
+	if (nav.type === 'popstate' || !nav.from || !nav.to) return { previous: null, extra: 0 };
+	const f = new URL(nav.from);
+	const t = new URL(nav.to);
+	// A filter or a tab changing the address of the same page is not a place left behind, but it
+	// is one more history entry: Back must not step into it.
+	if (f.origin === t.origin && f.pathname === t.pathname) return { previous: trail.previous, extra: trail.extra + 1 };
+	return { previous: nav.from, extra: 0 };
+}
+
+/** One click on the back link: step back in history (exactly the page named), follow the link as
+ *  a new entry (history holds extra entries of this page in between, so `history.back()` would
+ *  land on this page again), or the plain link to the parent. */
+export function backAction(viaHistory: boolean, extra: number): 'history' | 'goto' | 'link' {
+	if (!viaHistory) return 'link';
+	return extra > 0 ? 'goto' : 'history';
 }

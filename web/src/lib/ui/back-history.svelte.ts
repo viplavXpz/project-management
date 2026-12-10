@@ -4,17 +4,12 @@
  * Back or Forward, nothing is known, so the back link goes to the page's parent.
  */
 import { afterNavigate } from '$app/navigation';
+import { nextTrail, type Trail } from './back';
 
-export const trail = $state<{ previous: string | null }>({ previous: null });
+export const trail = $state<Trail>({ previous: null, extra: 0 });
 
 export function trackBack(): void {
 	afterNavigate((nav) => {
-		if (nav.type === 'popstate' || !nav.from || !nav.to) {
-			trail.previous = null;
-			return;
-		}
-		// A filter or a tab changing the address of the same page is not a place left behind.
-		if (nav.from.url.pathname === nav.to.url.pathname) return;
-		trail.previous = nav.from.url.href;
+		Object.assign(trail, nextTrail(trail, { type: nav.type, from: nav.from?.url.href, to: nav.to?.url.href }));
 	});
 }
