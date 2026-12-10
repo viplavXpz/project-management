@@ -8,6 +8,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import Field from '$lib/ui/Field.svelte';
+	import { missingLine } from '../settings/calling-missing';
 	import SettingsFoot from '../settings/SettingsFoot.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import {
@@ -27,6 +28,7 @@
 	let countries = $state('');
 	let error = $state<string | null>(null);
 	let busy = $state<string | null>(null);
+	const missing = $derived(missingLine((settings as { missing_on_server?: string[] } | null)?.missing_on_server));
 	let mobiles = $state<Record<string, string>>({});
 
 	onMount(async () => {
@@ -86,6 +88,7 @@
 {#if allowed && reps && settings}
 	<section class="section" aria-labelledby="calling-title" data-testid="calling-settings">
 		<h2 id="calling-title">Calling</h2>
+		{#if missing}<p class="missing" role="status" data-testid="calling-missing">{missing}</p>{/if}
 		<ul class="reps">
 			{#each reps as r (r.user_id)}
 				<li class="rep">
@@ -147,6 +150,10 @@
 	h2 {
 		font: var(--t-head);
 		margin: 0 0 var(--space-4);
+	}
+	.missing {
+		margin: 0 0 var(--space-4);
+		color: var(--warning);
 	}
 	.reps {
 		list-style: none;
