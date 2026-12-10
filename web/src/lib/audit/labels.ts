@@ -142,6 +142,7 @@ export const LABELS: Record<string, string> = {
 	'sales.owner_changed': 'Moved sales leads to another rep',
 	'sales.settings_changed': 'Changed a sales setting',
 	'sales.role_changed': "Changed someone's sales role",
+	'sales.takes_leads_changed': 'Changed whether an Admin takes sales leads',
 	'sales.cover_started': 'Set a rep to cover for another',
 	'sales.cover_ended': 'Ended a sales cover',
 	'sales.handed_over': "Handed a rep's leads to another rep",
