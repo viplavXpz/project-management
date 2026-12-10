@@ -168,6 +168,46 @@ pub fn may_auto_no_response(current: &str) -> bool {
     matches!(current, "UNKNOWN" | "NR" | "NC" | "FU")
 }
 
+/// What a status key that no longer exists reads as (never the raw key).
+pub const REMOVED_LABEL: &str = "a removed status";
+
+/// A status as people see it: its shown code and its name, by key (`app.sales_statuses.code`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatusNames {
+    names: std::collections::HashMap<String, (String, String)>,
+}
+
+impl StatusNames {
+    /// From (key, shown code, name) triples.
+    pub fn new(rows: impl IntoIterator<Item = (String, String, String)>) -> Self {
+        StatusNames {
+            names: rows
+                .into_iter()
+                .map(|(key, code, label)| (key, (code, label)))
+                .collect(),
+        }
+    }
+
+    /// The shown code of `key`; the key itself when the status is gone.
+    pub fn code(&self, key: &str) -> String {
+        self.names
+            .get(key)
+            .map_or_else(|| key.to_string(), |(c, _)| c.clone())
+    }
+
+    /// The name of `key`; [`REMOVED_LABEL`] when the status is gone.
+    pub fn label(&self, key: &str) -> String {
+        self.names
+            .get(key)
+            .map_or_else(|| REMOVED_LABEL.to_string(), |(_, l)| l.clone())
+    }
+
+    /// Is `key` a status of the studio?
+    pub fn has(&self, key: &str) -> bool {
+        self.names.contains_key(key)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,5 +356,15 @@ mod tests {
         assert_eq!(plain_change("CO", "NI"), Ok(()));
         assert_eq!(plain_change("DC", "MS"), Ok(()));
         assert_eq!(StatusError::OnboardInstead.code(), "onboard_instead");
+    }
+
+    #[test]
+    fn names_give_the_code_and_label_and_never_a_raw_key_for_a_removed_one() {
+        let n = StatusNames::new([("UNKNOWN".into(), "UNK".into(), "Unknown".into())]);
+        assert_eq!(n.code("UNKNOWN"), "UNK");
+        assert_eq!(n.label("UNKNOWN"), "Unknown");
+        assert!(n.has("UNKNOWN") && !n.has("GONE"));
+        assert_eq!(n.label("GONE"), REMOVED_LABEL);
+        assert_eq!(n.code("GONE"), "GONE");
     }
 }

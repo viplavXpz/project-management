@@ -13159,6 +13159,34 @@
         ]
       }
     },
+    "/api/sales/people/countries": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "countries",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountriesInUse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/people/{id}": {
       "get": {
         "tags": [
@@ -17054,6 +17082,13 @@
             },
             "description": "Country codes browser calling is on for, each `+<digits>`."
           },
+          "missing_on_server": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The server settings (environment variable names, never values) calling needs and does\nnot have; empty when calling is set up. Ignored when sent."
+          },
           "retention_months": {
             "type": "integer",
             "format": "int32",
@@ -19538,6 +19573,22 @@
           }
         }
       },
+      "CountriesInUse": {
+        "type": "object",
+        "description": "The countries of the people the caller sees (the People filter's choices).",
+        "required": [
+          "countries"
+        ],
+        "properties": {
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ISO codes (`IN`), in order, each once."
+          }
+        }
+      },
       "CreateCompany": {
         "type": "object",
         "required": [
@@ -20609,6 +20660,63 @@
           "mine": {
             "type": "boolean",
             "description": "The reader pressed \"Disagree\" on it."
+          }
+        }
+      },
+      "DoneTodayItem": {
+        "type": "object",
+        "description": "A person the rep called today, to go back to.",
+        "required": [
+          "person_id",
+          "name",
+          "status",
+          "status_code",
+          "status_label",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The last call (or its wrap-up)."
+          },
+          "company_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "follow_up_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "follow_up_time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           }
         }
       },
@@ -23207,6 +23315,30 @@
           "closed"
         ]
       },
+      "LastNoteView": {
+        "type": "object",
+        "description": "The newest note or wrap-up remark of a person.",
+        "required": [
+          "text",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who wrote it; null for the tool's own (an import)."
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
       "LatestSeenView": {
         "type": "object",
         "description": "\"Latest seen\" (D12): the review version shared most recently.",
@@ -23566,7 +23698,8 @@
           "side",
           "studio_caps",
           "project_caps",
-          "sales_caps"
+          "sales_caps",
+          "calling_on"
         ],
         "properties": {
           "access_ends_on": {
@@ -23576,6 +23709,10 @@
             ],
             "format": "date",
             "description": "Freelancers: the last day (IST) they can sign in and work. Absent for everyone else."
+          },
+          "calling_on": {
+            "type": "boolean",
+            "description": "Browser calling is on for the caller (the server is set up and their calling is switched\non): only then may the web ask `/api/sales/calling/config`."
           },
           "display_name": {
             "type": "string"
@@ -26468,6 +26605,9 @@
           "id",
           "name",
           "status",
+          "status_code",
+          "status_label",
+          "tries_max",
           "lane",
           "tries",
           "parked",
@@ -26563,6 +26703,17 @@
             ],
             "format": "date-time"
           },
+          "last_note": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LastNoteView",
+                "description": "The newest note or wrap-up remark."
+              }
+            ]
+          },
           "lead_category": {
             "type": [
               "string",
@@ -26613,6 +26764,14 @@
             ],
             "format": "date-time"
           },
+          "meeting_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The booked meeting (`/api/sales/meetings/{id}` moves or cancels it)."
+          },
           "meeting_remarks": {
             "type": [
               "string",
@@ -26659,7 +26818,16 @@
             ]
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           },
           "time_zone": {
             "type": [
@@ -26670,6 +26838,12 @@
           "tries": {
             "type": "integer",
             "format": "int32"
+          },
+          "tries_max": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The studio's try limit (the retry rule), for \"2 of 5\".",
+            "minimum": 0
           },
           "updated_at": {
             "type": "string",
@@ -33006,7 +33180,16 @@
             "type": "string",
             "format": "date-time"
           },
-          "data": {},
+          "data": {
+            "description": "The keys stay in `data` (`from`, `to`)."
+          },
+          "from_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A status change or wrap-up: the name of the status before (\"a removed status\" for one\nthat no longer exists). The names the entry was written with, when it stored them."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -33023,7 +33206,15 @@
             "format": "uuid"
           },
           "summary": {
-            "type": "string"
+            "type": "string",
+            "description": "In words: a status change or a wrap-up names the statuses (never their keys)."
+          },
+          "to_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A status change or wrap-up: the name of the status after."
           }
         }
       },
@@ -33163,6 +33354,8 @@
           "person_id",
           "name",
           "status",
+          "status_code",
+          "status_label",
           "reason",
           "local_time",
           "inside_hours"
@@ -33186,6 +33379,13 @@
             "type": "boolean",
             "description": "Inside working hours in the person's zone."
           },
+          "last_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first line of the newest note or wrap-up remark."
+          },
           "local_time": {
             "type": "string",
             "description": "The person's own clock now, \"11:20 am\"."
@@ -33208,7 +33408,16 @@
             "description": "\"2 days late\", \"today\", \"3:30 pm\", \"attempt 3 of 4\", \"new\"; \" · covering for <name>\"\nwhen the person belongs to a colleague the rep covers for."
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "The status's key."
+          },
+          "status_code": {
+            "type": "string",
+            "description": "The status's shown code."
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name."
           }
         }
       },
@@ -33220,13 +33429,21 @@
           "called_today",
           "target",
           "time_zone",
-          "sections"
+          "sections",
+          "done_today"
         ],
         "properties": {
           "called_today": {
             "type": "integer",
             "format": "int64",
             "description": "Different people called today (the rep's day)."
+          },
+          "done_today": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DoneTodayItem"
+            },
+            "description": "The people the rep called (or wrapped up) today in the rep's day, newest first, at most\n100, as they are now."
           },
           "rep_id": {
             "type": "string",

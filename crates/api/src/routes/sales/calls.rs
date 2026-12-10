@@ -707,6 +707,20 @@ pub struct SoftphoneLoginView {
     pub sip_id: String,
 }
 
+/// Is browser calling on for `p`: the server is set up, and the calling admin switched it on
+/// (and set it up) for them. The `/api/me` flag that spares the web a `/calling/config` 404.
+pub async fn calling_on(
+    state: &AppState,
+    p: &domain::principal::Principal,
+) -> Result<bool, ApiError> {
+    if !state.sales.calls.on() || !domain::can::can(p, Cap::SalesUse, None) {
+        return Ok(false);
+    }
+    let me = p.user_id;
+    let row = with_user(&state.db, me, async |c| softphones::get(c, me).await).await?;
+    Ok(row.is_some_and(|r| r.enabled && r.user_id == me.as_uuid() && r.provider_user.is_some()))
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct CallingConfig {
     pub enabled: bool,
@@ -1032,6 +1046,20 @@ pub struct CallingSettingsView {
     /// Recordings are deleted after this many months.
     pub retention_months: u32,
     pub ring: RingSettings,
+    /// The server settings (environment variable names, never values) calling needs and does
+    /// not have; empty when calling is set up. Ignored when sent.
+    #[serde(default)]
+    pub missing_on_server: Vec<String>,
+}
+
+fn missing_on_server(state: &AppState) -> Vec<String> {
+    state
+        .sales
+        .calls
+        .missing
+        .iter()
+        .map(|k| k.to_string())
+        .collect()
 }
 
 #[utoipa::path(
@@ -1050,6 +1078,7 @@ async fn get_settings(
             countries: settings_db::get::<CallingCountriesKey>(c, studio).await?.0,
             retention_months: settings_db::get::<RetentionMonthsKey>(c, studio).await?.0,
             ring: settings_db::get::<RingSettingsKey>(c, studio).await?,
+            missing_on_server: missing_on_server(&state),
         })
     })
     .await?;
@@ -1114,6 +1143,7 @@ async fn put_settings(
         settings_db::put::<RingSettingsKey>(c, studio, me, &b.ring).await
     })
     .await?;
+    b.missing_on_server = missing_on_server(&state);
     Ok(Json(b))
 }
 

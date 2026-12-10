@@ -461,7 +461,7 @@ async fn later_today_inside_working_hours_comes_back_three_hours_on(pool: PgPool
     // The remark is on the timeline with the call.
     assert_eq!(
         timeline(&h, anita).await.last().unwrap().1,
-        "CB. In a meeting, call later"
+        "Call back. In a meeting, call later"
     );
 }
 

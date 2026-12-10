@@ -453,7 +453,14 @@ pub struct TodayItem {
     pub person_id: Uuid,
     pub name: String,
     pub company_name: Option<String>,
+    /// The status's key.
     pub status: String,
+    /// The status's shown code.
+    pub status_code: String,
+    /// The status's name.
+    pub status_label: String,
+    /// The first line of the newest note or wrap-up remark.
+    pub last_note: Option<String>,
     /// "2 days late", "today", "3:30 pm", "attempt 3 of 4", "new"; " · covering for <name>"
     /// when the person belongs to a colleague the rep covers for.
     pub reason: String,
@@ -487,10 +494,50 @@ pub struct TodayResponse {
     /// zone their day, follow-up dates and call-back times are read in.
     pub time_zone: String,
     pub sections: Vec<TodaySection>,
+    /// The people the rep called (or wrapped up) today in the rep's day, newest first, at most
+    /// 100, as they are now.
+    pub done_today: Vec<DoneTodayItem>,
+}
+
+/// A person the rep called today, to go back to.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct DoneTodayItem {
+    pub person_id: Uuid,
+    pub name: String,
+    pub company_name: Option<String>,
+    /// The status's key.
+    pub status: String,
+    /// The status's shown code.
+    pub status_code: String,
+    /// The status's name.
+    pub status_label: String,
+    pub follow_up_on: Option<chrono::NaiveDate>,
+    pub follow_up_time: Option<chrono::NaiveTime>,
+    /// The last call (or its wrap-up).
+    pub at: DateTime<Utc>,
+}
+
+/// The first line of a note, for a one-line row.
+fn one_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect()
+}
+
+/// What the rows of Today show beside the day itself.
+struct TodayExtras {
+    names: domain::sales::status::StatusNames,
+    notes: std::collections::HashMap<Uuid, db::sales::crm::list::LastNote>,
+    done: Vec<db::sales::day::today::DoneRow>,
 }
 
 fn shape_today(
     data: &db::sales::day::today::TodayData,
+    extras: &TodayExtras,
     rep_name: String,
     now: DateTime<Utc>,
 ) -> TodayResponse {
@@ -528,6 +575,13 @@ fn shape_today(
                         name: r.name.clone(),
                         company_name: r.company_name.clone(),
                         status: r.status.clone(),
+                        status_code: extras.names.code(&r.status),
+                        status_label: extras.names.label(&r.status),
+                        last_note: extras
+                            .notes
+                            .get(&r.person_id)
+                            .map(|n| one_line(&n.text))
+                            .filter(|t| !t.is_empty()),
                         reason,
                         local_time: time_text(now.with_timezone(&zone).time()),
                         inside_hours: db::sales::day::today::row_inside_hours(r, now, &data.hours),
@@ -550,6 +604,21 @@ fn shape_today(
         target: data.rep_day.target,
         time_zone: rep_zone.name().to_string(),
         sections,
+        done_today: extras
+            .done
+            .iter()
+            .map(|d| DoneTodayItem {
+                person_id: d.person_id,
+                name: d.name.clone(),
+                company_name: d.company_name.clone(),
+                status: d.status.clone(),
+                status_code: extras.names.code(&d.status),
+                status_label: extras.names.label(&d.status),
+                follow_up_on: d.follow_up_on,
+                follow_up_time: d.follow_up_time,
+                at: d.at,
+            })
+            .collect(),
     }
 }
 
@@ -595,7 +664,27 @@ async fn today(
             db::sales::day::today::SECTION_CAP,
         )
         .await?;
-        Ok::<_, ApiError>(shape_today(&data, name, now))
+        let zone = domain::sales::day::zone_or_default(Some(&data.rep_day.time_zone), None);
+        let (_, day_end) = domain::sales::day::day_bounds(data.today, zone);
+        let listed: Vec<Uuid> = data
+            .sections
+            .iter()
+            .flat_map(|s| s.rows.iter().map(|r| r.person_id))
+            .collect();
+        let extras = TodayExtras {
+            names: people::status_names(c).await?,
+            notes: db::sales::crm::list::last_notes(c, &listed).await?,
+            done: db::sales::day::today::done_today(
+                c,
+                p.studio_id,
+                rep,
+                data.day_start,
+                day_end,
+                db::sales::day::today::DONE_CAP,
+            )
+            .await?,
+        };
+        Ok::<_, ApiError>(shape_today(&data, &extras, name, now))
     })
     .await?;
     Ok(Json(body))
@@ -1016,6 +1105,7 @@ async fn put_takes_leads(
         TodayItem,
         TodaySection,
         TodayResponse,
+        DoneTodayItem,
         TopUpQueued,
         SalesCoverView,
         SalesCoversResponse,

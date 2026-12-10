@@ -286,3 +286,52 @@ pub fn row_inside_hours(r: &TodayRow, now: DateTime<Utc>, hours: &Hours) -> bool
     let zone = zone_or_default(r.time_zone.as_deref(), r.country.as_deref());
     domain::sales::day::today::inside_hours(now, zone, hours)
 }
+
+/// Most people "Done today" lists.
+pub const DONE_CAP: i64 = 100;
+
+/// A person the rep called (or wrapped up) today, as they are now.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct DoneRow {
+    pub person_id: Uuid,
+    pub name: String,
+    pub company_name: Option<String>,
+    pub status: String,
+    pub follow_up_on: Option<NaiveDate>,
+    pub follow_up_time: Option<NaiveTime>,
+    /// The rep's last call to them (or its wrap-up) in the window.
+    pub at: DateTime<Utc>,
+}
+
+/// The people `rep` called or wrapped up between `from` and `to`, newest first, at most `cap`,
+/// with the status and follow-up they have now. People the context no longer sees (moved to
+/// another rep since) are left out.
+pub async fn done_today(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    cap: i64,
+) -> Result<Vec<DoneRow>, sqlx::Error> {
+    sqlx::query_as(
+        "select p.id as person_id, p.name, c.name as company_name, p.status, p.follow_up_on, \
+                p.follow_up_time, k.at \
+         from (select person_id, max(greatest(started_at, coalesce(wrapped_up_at, started_at))) as at \
+               from app.sales_calls \
+               where studio_id = $1 and rep_id = $2 and started_at >= $3 and started_at < $4 \
+                 and person_id is not null \
+               group by person_id) k \
+         join app.sales_people p on p.id = k.person_id \
+         left join app.sales_companies c on c.id = p.company_id \
+         order by k.at desc, p.id \
+         limit $5",
+    )
+    .bind(studio.as_uuid())
+    .bind(rep.as_uuid())
+    .bind(from)
+    .bind(to)
+    .bind(cap)
+    .fetch_all(conn)
+    .await
+}

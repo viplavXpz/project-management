@@ -77,7 +77,7 @@ async fn no_answer_sets_nr_counts_the_try_and_adds_one_timeline_entry(pool: PgPo
             .unwrap();
     assert_eq!(
         (kind.as_str(), summary.as_str()),
-        ("call", "NR. No answer, attempt 1.")
+        ("call", "No response. No answer, attempt 1.")
     );
     let (call, number, result, wrapped, tl): (uuid::Uuid, String, String, bool, Option<uuid::Uuid>) = sqlx::query_as(
         "select id, number_e164, result, wrapped_up_at is not null, timeline_id from app.sales_calls where person_id = $1",
@@ -143,7 +143,7 @@ async fn no_answer_on_a_person_at_cb_keeps_cb(pool: PgPool) {
             .fetch_one(&h.db.admin)
             .await
             .unwrap();
-    assert_eq!(summary, "CB. No answer, attempt 1.");
+    assert_eq!(summary, "Call back. No answer, attempt 1.");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -186,7 +186,7 @@ async fn connected_saves_status_remark_and_follow_up(pool: PgPool) {
             .fetch_one(&h.db.admin)
             .await
             .unwrap();
-    assert_eq!(summary, "CB. Liked the mixer film.");
+    assert_eq!(summary, "Call back. Liked the mixer film.");
     assert_eq!(data["connected"], true);
     let result: String =
         sqlx::query_scalar("select result from app.sales_calls where person_id = $1")
@@ -204,7 +204,7 @@ async fn connected_saves_status_remark_and_follow_up(pool: PgPool) {
         None,
     )
     .await;
-    assert_eq!(t["items"][0]["summary"], "CB. Liked the mixer film.");
+    assert_eq!(t["items"][0]["summary"], "Call back. Liked the mixer film.");
     assert_eq!(t["items"][0]["kind"], "call");
 }
 

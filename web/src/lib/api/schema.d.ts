@@ -3815,6 +3815,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/people/countries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["countries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/people/{id}": {
         parameters: {
             query?: never;
@@ -5023,6 +5039,11 @@ export interface components {
             /** @description Country codes browser calling is on for, each `+<digits>`. */
             countries: string[];
             /**
+             * @description The server settings (environment variable names, never values) calling needs and does
+             *     not have; empty when calling is set up. Ignored when sent.
+             */
+            missing_on_server?: string[];
+            /**
              * Format: int32
              * @description Recordings are deleted after this many months.
              */
@@ -5786,6 +5807,11 @@ export interface components {
             /** Format: int32 */
             waiting_on_client: number;
         };
+        /** @description The countries of the people the caller sees (the People filter's choices). */
+        CountriesInUse: {
+            /** @description ISO codes (`IN`), in order, each once. */
+            countries: string[];
+        };
         CreateCompany: {
             name: string;
         };
@@ -6133,6 +6159,27 @@ export interface components {
             comment_id: string;
             /** @description The reader pressed "Disagree" on it. */
             mine: boolean;
+        };
+        /** @description A person the rep called today, to go back to. */
+        DoneTodayItem: {
+            /**
+             * Format: date-time
+             * @description The last call (or its wrap-up).
+             */
+            at: string;
+            company_name?: string | null;
+            /** Format: date */
+            follow_up_on?: string | null;
+            follow_up_time?: string | null;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** @description The status's key. */
+            status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
         };
         DownloadLink: {
             expires_at: string;
@@ -6990,6 +7037,14 @@ export interface components {
         };
         /** @enum {string} */
         Lane: "working" | "meeting" | "closed";
+        /** @description The newest note or wrap-up remark of a person. */
+        LastNoteView: {
+            /** Format: date-time */
+            at: string;
+            /** @description Who wrote it; null for the tool's own (an import). */
+            by?: string | null;
+            text: string;
+        };
         /** @description "Latest seen" (D12): the review version shared most recently. */
         LatestSeenView: {
             approved_how?: null | components["schemas"]["ApprovalHow"];
@@ -7088,6 +7143,11 @@ export interface components {
              * @description Freelancers: the last day (IST) they can sign in and work. Absent for everyone else.
              */
             access_ends_on?: string | null;
+            /**
+             * @description Browser calling is on for the caller (the server is set up and their calling is switched
+             *     on): only then may the web ask `/api/sales/calling/config`.
+             */
+            calling_on: boolean;
             display_name: string;
             preview_of?: null | components["schemas"]["PreviewInfo"];
             /** @description Dotted capability keys held on each project the caller is an active member of. */
@@ -8073,6 +8133,7 @@ export interface components {
             lane: string;
             /** Format: date-time */
             last_activity_at?: string | null;
+            last_note?: null | components["schemas"]["LastNoteView"];
             lead_category?: string | null;
             /** Format: date */
             lead_date?: string | null;
@@ -8083,6 +8144,11 @@ export interface components {
             main_phone?: string | null;
             /** Format: date-time */
             meeting_at?: string | null;
+            /**
+             * Format: uuid
+             * @description The booked meeting (`/api/sales/meetings/{id}` moves or cancels it).
+             */
+            meeting_id?: string | null;
             meeting_remarks?: string | null;
             name: string;
             /** Format: uuid */
@@ -8097,10 +8163,20 @@ export interface components {
              */
             sdr_id?: string | null;
             sdr_name?: string | null;
+            /** @description The status's key. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
             time_zone?: string | null;
             /** Format: int32 */
             tries: number;
+            /**
+             * Format: int32
+             * @description The studio's try limit (the retry rule), for "2 of 5".
+             */
+            tries_max: number;
             /**
              * Format: date-time
              * @description Send back with an edit: a changed person answers `409 stale`.
@@ -10188,14 +10264,23 @@ export interface components {
             actor_name?: string | null;
             /** Format: date-time */
             at: string;
+            /** @description The keys stay in `data` (`from`, `to`). */
             data: unknown;
+            /**
+             * @description A status change or wrap-up: the name of the status before ("a removed status" for one
+             *     that no longer exists). The names the entry was written with, when it stored them.
+             */
+            from_label?: string | null;
             /** Format: uuid */
             id: string;
             /** @description `note`, `status`, `owner`, `import`, `meeting`, `whatsapp`, `email`, `call` or `onboarded`. */
             kind: string;
             /** Format: uuid */
             ref_id?: string | null;
+            /** @description In words: a status change or a wrap-up names the statuses (never their keys). */
             summary: string;
+            /** @description A status change or wrap-up: the name of the status after. */
+            to_label?: string | null;
         };
         TimelinePage: {
             items: components["schemas"]["TimelineItem"][];
@@ -10250,6 +10335,8 @@ export interface components {
             due_at?: string | null;
             /** @description Inside working hours in the person's zone. */
             inside_hours: boolean;
+            /** @description The first line of the newest note or wrap-up remark. */
+            last_note?: string | null;
             /** @description The person's own clock now, "11:20 am". */
             local_time: string;
             main_phone?: string | null;
@@ -10261,7 +10348,12 @@ export interface components {
              *     when the person belongs to a colleague the rep covers for.
              */
             reason: string;
+            /** @description The status's key. */
             status: string;
+            /** @description The status's shown code. */
+            status_code: string;
+            /** @description The status's name. */
+            status_label: string;
         };
         TodayResponse: {
             /**
@@ -10269,6 +10361,11 @@ export interface components {
              * @description Different people called today (the rep's day).
              */
             called_today: number;
+            /**
+             * @description The people the rep called (or wrapped up) today in the rep's day, newest first, at most
+             *     100, as they are now.
+             */
+            done_today: components["schemas"]["DoneTodayItem"][];
             /** Format: uuid */
             rep_id: string;
             rep_name: string;
@@ -20974,6 +21071,31 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    countries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CountriesInUse"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

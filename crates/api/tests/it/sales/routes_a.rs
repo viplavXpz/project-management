@@ -4,6 +4,8 @@
 /// (path template, methods) the lane documents.
 pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/people", &["get", "post"]),
+    // The sales redesign: the countries in use (People's Country filter).
+    ("/api/sales/people/countries", &["get"]),
     ("/api/sales/people/{id}", &["get", "patch"]),
     ("/api/sales/people/{id}/phones", &["post"]),
     (

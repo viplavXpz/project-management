@@ -41,6 +41,9 @@ pub struct MeResponse {
     /// Freelancers: the last day (IST) they can sign in and work. Absent for everyone else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub access_ends_on: Option<chrono::NaiveDate>,
+    /// Browser calling is on for the caller (the server is set up and their calling is switched
+    /// on): only then may the web ask `/api/sales/calling/config`.
+    pub calling_on: bool,
 }
 
 fn keys(caps: &CapSet) -> Vec<String> {
@@ -80,6 +83,7 @@ pub fn build_me(p: &Principal, display_name: String) -> MeResponse {
             role_name: None,
         }),
         access_ends_on: None,
+        calling_on: false,
     }
 }
 
@@ -104,6 +108,7 @@ async fn me(
     .await?;
     let mut me = build_me(&p, name.ok_or(ApiError::SignedOut)?);
     me.access_ends_on = access_ends_on;
+    me.calling_on = crate::routes::sales::calls::calling_on(&state, &p).await?;
     // A role preview names the role (the person shown is the Admin themself).
     if let (Some(info), Some(role)) = (
         me.preview_of.as_mut(),

@@ -285,3 +285,68 @@ pub async fn person_extras(
     .fetch_optional(conn)
     .await
 }
+
+/// The newest note or wrap-up remark of a person, with who wrote it.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct LastNote {
+    pub person_id: Uuid,
+    pub text: String,
+    pub at: DateTime<Utc>,
+    pub by: Option<String>,
+}
+
+/// The last note of each of `people` the context sees: the newest timeline note, or the remark
+/// of the newest wrap-up that had one. People with neither are absent.
+pub async fn last_notes(
+    conn: &mut PgConnection,
+    people: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, LastNote>, sqlx::Error> {
+    if people.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows: Vec<LastNote> = sqlx::query_as(
+        "select p.id as person_id, n.text, n.at, u.display_name as by \
+         from unnest($1::uuid[]) as p (id) \
+         cross join lateral ( \
+             select case when t.kind = 'note' then t.summary else btrim(t.data ->> 'remark') end as text, \
+                    t.at, t.actor_id \
+             from app.sales_timeline t \
+             where t.person_id = p.id \
+               and (t.kind = 'note' \
+                    or (t.kind = 'call' and coalesce(btrim(t.data ->> 'remark'), '') <> '')) \
+             order by t.at desc, t.id desc limit 1) n \
+         left join app.users u on u.id = n.actor_id",
+    )
+    .bind(people)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.person_id, r)).collect())
+}
+
+/// The distinct countries of the people the context sees, in order.
+pub async fn countries_in_use(conn: &mut PgConnection) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select distinct country::text from app.sales_people \
+         where country is not null and studio_id = app.sales_studio_id() order by 1",
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// The person's booked meeting: the one at their meeting time, else the next one ahead.
+pub async fn booked_meeting(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    now: DateTime<Utc>,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select m.id from app.sales_meetings m join app.sales_people p on p.id = m.person_id \
+         where m.person_id = $1 and m.state = 'booked' \
+           and (m.at = p.meeting_at or m.at >= $2) \
+         order by (m.at = p.meeting_at) desc nulls last, m.at limit 1",
+    )
+    .bind(person.as_uuid())
+    .bind(now)
+    .fetch_optional(conn)
+    .await
+}
