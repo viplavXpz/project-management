@@ -6,6 +6,7 @@
 	import TodayHeader from '$lib/sales/day/TodayHeader.svelte';
 	import TodayList from '$lib/sales/day/TodayList.svelte';
 	import { firstPerson, isShort } from '$lib/sales/day/today';
+	import { askedRecently, markAsked, tabStore } from '$lib/sales/quiet-asks';
 
 	let { data } = $props();
 
@@ -16,10 +17,16 @@
 	// the background and the page refreshes when its live hint lands. (Asked at most once in ten
 	// minutes; a refusal is quiet.) The sales lead and Admin take no fresh leads.
 	const takesLeads = $derived(!data.me?.sales_caps?.includes('sales.see_all'));
+	// Changing tabs opens this page again, so the tab remembers when it asked (the server answers
+	// 429 inside the ten minutes).
+	const TOP_UP_MS = 10 * 60_000;
 	let asked = false;
 	$effect(() => {
 		if (asked || data.viewing || !takesLeads || !isShort(today)) return;
 		asked = true;
+		const key = `top-up:${data.me.user_id}`;
+		if (askedRecently(tabStore(), key, Date.now(), TOP_UP_MS)) return;
+		markAsked(tabStore(), key, Date.now());
 		void postJson(fetch, '/api/sales/today/top-up', {}).catch(() => {});
 	});
 </script>

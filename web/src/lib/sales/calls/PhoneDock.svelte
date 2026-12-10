@@ -12,7 +12,9 @@
 	 * - On load, a finished call that was never wrapped up opens its wrap-up again.
 	 */
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 	import { onLive } from '$lib/live/connection.svelte';
+	import { askedRecently, markAsked, tabStore } from '../quiet-asks';
 	import { toast } from '$lib/ui/toast.svelte';
 	import type { PersonRef, PhoneRef } from '../types';
 	import { wrapUp } from '../wrapup.svelte';
@@ -31,6 +33,7 @@
 	import type { Softphone } from './sdk';
 
 	const KEEP_READY_MS = 5 * 60_000;
+	const CALLING_OFF_MS = 10 * 60_000;
 	const CHANNEL = 'xp-sales-phone';
 
 	let leader = $state(false);
@@ -239,7 +242,12 @@
 					source: 'browser'
 				});
 			}
-			const cfg = await calls.getConfig();
+			// Calling off for this rep is the usual answer (404) and does not change from one page
+			// to the next: a tab asks again only after ten minutes.
+			const offKey = `calling-off:${page.data.me?.user_id ?? ''}`;
+			if (askedRecently(tabStore(), offKey, Date.now(), CALLING_OFF_MS)) return;
+			const { config: cfg, off } = await calls.getConfig();
+			if (off) markAsked(tabStore(), offKey, Date.now());
 			if (!cfg || stopped) return;
 			enabled = true;
 			phone.set({ calling: true, countries: cfg.countries, dock: 'offline', dial: (p, ph) => void dial(p, ph) });

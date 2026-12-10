@@ -110,10 +110,11 @@ async function json<T>(res: Response): Promise<T> {
 	return (await res.json()) as T;
 }
 
-/** The config, or null when calling is off for the signed-in rep. */
-export async function getConfig(): Promise<CallingConfig | null> {
+/** The config (null when there is none), and `off` when the server said calling is not on for
+ *  the signed-in rep (404): then the caller need not ask again for a while. */
+export async function getConfig(): Promise<{ config: CallingConfig | null; off: boolean }> {
 	const res = await api(fetch, '/api/sales/calling/config');
-	return res.ok ? json<CallingConfig>(res) : null;
+	return { config: res.ok ? await json<CallingConfig>(res) : null, off: res.status === 404 };
 }
 
 export async function setReady(ready: boolean): Promise<boolean> {
