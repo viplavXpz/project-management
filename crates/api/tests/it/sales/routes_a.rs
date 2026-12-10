@@ -21,7 +21,9 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/companies/{id}", &["get", "patch"]),
     ("/api/sales/assign", &["post"]),
     ("/api/sales/statuses", &["get"]),
-    ("/api/sales/settings/statuses", &["put"]),
+    // The sales redesign: one status at a time (the old list PUT is gone).
+    ("/api/sales/settings/statuses", &["post"]),
+    ("/api/sales/settings/statuses/{key}", &["patch", "delete"]),
     // The follow-ups of Dec 2026.
     ("/api/sales/settings/follow-ups", &["get", "put"]),
 ];

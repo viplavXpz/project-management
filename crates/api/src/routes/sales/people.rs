@@ -1009,7 +1009,7 @@ async fn delete_phone(
     params(("id" = Uuid, Path)),
     request_body = SetStatus,
     responses((status = 200, body = PersonDetail), (status = 404),
-              (status = 422, description = "follow_up_date_required, meeting_time_required, unknown_status, reason_required or onboard_instead (CO is set by onboarding)"))
+              (status = 422, description = "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required or onboard_instead (CO is set by onboarding)"))
 )]
 async fn set_status(
     State(state): State<AppState>,
@@ -1249,7 +1249,7 @@ pub struct WrapUpResponse {
         (status = 200, body = WrapUpResponse),
         (status = 404, description = "not_found"),
         (status = 409, description = "already_wrapped_up"),
-        (status = 422, description = "invalid, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back")
+        (status = 422, description = "invalid, status_gone (the status was removed; with `message`), follow_up_date_required, meeting_time_required, reason_required, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back")
     )
 )]
 async fn wrap_up(

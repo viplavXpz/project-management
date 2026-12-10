@@ -737,8 +737,10 @@ pub async fn calling_on(
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct CallingConfig {
+    /// Browser calling is on for the caller. `false` (with no `login`) when the server is not
+    /// set up for calling or the caller's calling is not switched on.
     pub enabled: bool,
-    pub login: SoftphoneLoginView,
+    pub login: Option<SoftphoneLoginView>,
     /// Country codes browser calling is on for (`+91`).
     pub countries: Vec<String>,
 }
@@ -747,8 +749,8 @@ pub struct CallingConfig {
     get, path = "/api/sales/calling/config", tag = "sales",
     security(("session" = [])),
     responses(
-        (status = 200, body = CallingConfig),
-        (status = 404, description = "calling is off for the caller"),
+        (status = 200, body = CallingConfig, description = "`enabled: false` when calling is off for the caller"),
+        (status = 404, description = "not_found: the caller has no sales role"),
         (status = 502, body = CallRefusal)
     )
 )]
@@ -756,9 +758,6 @@ async fn config(
     State(state): State<AppState>,
     SalesUser(p): SalesUser,
 ) -> Result<Response, ApiError> {
-    let Some(provider) = state.sales.calls.provider.clone() else {
-        return Err(ApiError::NotFound);
-    };
     let me = p.user_id;
     let studio = p.studio_id;
     let (row, countries) = with_user(&state.db, me, async |c| {
@@ -767,16 +766,27 @@ async fn config(
         Ok::<_, sqlx::Error>((row, countries))
     })
     .await?;
+    let off = |countries: Vec<String>| {
+        Json(CallingConfig {
+            enabled: false,
+            login: None,
+            countries,
+        })
+        .into_response()
+    };
+    let Some(provider) = state.sales.calls.provider.clone() else {
+        return Ok(off(countries.0));
+    };
     let Some(user) = row
         .filter(|r| r.enabled && r.user_id == me.as_uuid())
         .and_then(|r| r.provider_user)
     else {
-        return Err(ApiError::NotFound);
+        return Ok(off(countries.0));
     };
     match provider.softphone_login(&user).await {
         Ok(l) => Ok(Json(CallingConfig {
             enabled: true,
-            login: SoftphoneLoginView {
+            login: Some(SoftphoneLoginView {
                 user_name: l.user_name,
                 auth_user: l.auth_user,
                 sip_domain: l.sip_domain,
@@ -786,7 +796,7 @@ async fn config(
                 port: l.port,
                 security: l.security,
                 sip_id: l.sip_id,
-            },
+            }),
             countries: countries.0,
         })
         .into_response()),

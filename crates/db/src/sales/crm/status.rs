@@ -6,7 +6,7 @@ use domain::sales::crm::reason_needed;
 use domain::sales::ids::SalesPersonId;
 use domain::sales::status::{
     Lane, SetStatus, StatusDef, StatusError, StatusWrite, is_system, key_for, plain_change,
-    valid_short_code,
+    set_one_by_one, valid_short_code,
 };
 use serde_json::json;
 use sqlx::PgConnection;
@@ -139,145 +139,6 @@ pub async fn write_status(
     Ok(())
 }
 
-/// One status as sent by the settings screen. The array order is the display order.
-#[derive(Debug, Clone)]
-pub struct StatusInput {
-    pub code: String,
-    pub label: String,
-    /// Required for a new status; ignored for a built-in one (its lane is fixed).
-    pub lane: Option<Lane>,
-    pub colour: Option<String>,
-    pub needs_follow_up: bool,
-    pub quick_button: bool,
-    pub hidden: bool,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum StatusesFail {
-    /// A built-in status left out of the list (they are hidden, never deleted).
-    #[error("builtin_cannot_be_deleted")]
-    BuiltinMissing,
-    /// A custom status with people on it left out of the list.
-    #[error("status_in_use")]
-    InUse,
-    #[error("too_many_quick_buttons")]
-    TooManyQuickButtons,
-    #[error("invalid_status")]
-    Invalid,
-    #[error(transparent)]
-    Db(#[from] sqlx::Error),
-}
-
-/// Replace the studio's status list (needs `sales.settings`; the policy refuses anyone else).
-pub async fn put_statuses(
-    conn: &mut PgConnection,
-    studio: StudioId,
-    actor: UserId,
-    input: &[StatusInput],
-    now: DateTime<Utc>,
-) -> Result<(), StatusesFail> {
-    if input.iter().filter(|s| s.quick_button).count() > MAX_QUICK_BUTTONS {
-        return Err(StatusesFail::TooManyQuickButtons);
-    }
-    let mut seen = std::collections::HashSet::new();
-    if !input.iter().all(|s| seen.insert(s.code.as_str())) {
-        return Err(StatusesFail::Invalid);
-    }
-    let existing: Vec<(String, bool)> = sqlx::query_as(
-        "select code, builtin from app.sales_statuses where studio_id = $1 for update",
-    )
-    .bind(studio.as_uuid())
-    .fetch_all(&mut *conn)
-    .await?;
-    for (code, builtin) in &existing {
-        if input.iter().any(|s| &s.code == code) {
-            continue;
-        }
-        if *builtin {
-            return Err(StatusesFail::BuiltinMissing);
-        }
-        let used: bool = sqlx::query_scalar(
-            "select exists (select 1 from app.sales_people where studio_id = $1 and status = $2)",
-        )
-        .bind(studio.as_uuid())
-        .bind(code)
-        .fetch_one(&mut *conn)
-        .await?;
-        if used {
-            return Err(StatusesFail::InUse);
-        }
-        sqlx::query("delete from app.sales_statuses where studio_id = $1 and code = $2")
-            .bind(studio.as_uuid())
-            .bind(code)
-            .execute(&mut *conn)
-            .await?;
-    }
-    for (position, s) in input.iter().enumerate() {
-        let position = position as i32;
-        if existing.iter().any(|(c, _)| c == &s.code) {
-            sqlx::query(
-                "update app.sales_statuses set label = $3, colour = coalesce($4, colour), \
-                   needs_follow_up = $5, quick_button = $6, hidden = $7, position = $8, \
-                   lane = case when builtin then lane else coalesce($9, lane) end \
-                 where studio_id = $1 and code = $2",
-            )
-            .bind(studio.as_uuid())
-            .bind(&s.code)
-            .bind(&s.label)
-            .bind(&s.colour)
-            .bind(s.needs_follow_up)
-            .bind(s.quick_button)
-            .bind(s.hidden)
-            .bind(position)
-            .bind(s.lane.map(|l| l.as_str()))
-            .execute(&mut *conn)
-            .await?;
-        } else {
-            let Some(lane) = s.lane else {
-                return Err(StatusesFail::Invalid);
-            };
-            sqlx::query(
-                "insert into app.sales_statuses (studio_id, code, label, lane, colour, \
-                   needs_follow_up, position, quick_button, hidden, builtin) \
-                 values ($1, $2, $3, $4, coalesce($5, 'gray'), $6, $7, $8, $9, false)",
-            )
-            .bind(studio.as_uuid())
-            .bind(&s.code)
-            .bind(&s.label)
-            .bind(lane.as_str())
-            .bind(&s.colour)
-            .bind(s.needs_follow_up)
-            .bind(position)
-            .bind(s.quick_button)
-            .bind(s.hidden)
-            .execute(&mut *conn)
-            .await
-            .map_err(|e| {
-                // A new key whose code another status already shows.
-                if unique_taken(&e) {
-                    StatusesFail::Invalid
-                } else {
-                    StatusesFail::Db(e)
-                }
-            })?;
-        }
-    }
-    audit::record(
-        conn,
-        AuditEntry {
-            actor: Some(actor),
-            preview_of: None,
-            action: "sales.settings_changed",
-            target_type: "sales_setting",
-            target_id: None,
-            data: json!({ "key": "statuses" }),
-            at: now,
-        },
-    )
-    .await?;
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------------------------
 // The status list, one status at a time (sales redesign Part 2, 0090)
 // ---------------------------------------------------------------------------------------------
@@ -384,14 +245,28 @@ fn unique_taken(e: &sqlx::Error) -> bool {
         .is_some_and(|d| d.constraint() == Some("sales_statuses_short_code_idx"))
 }
 
-/// Lock the studio's statuses for one change (writers queue behind each other).
-async fn lock_rows(conn: &mut PgConnection) -> Result<Vec<StatusRow>, sqlx::Error> {
-    sqlx::query(
-        "select 1 from app.sales_statuses where studio_id = app.sales_studio_id() for update",
-    )
+/// Lock the studio's statuses for one change (writers queue behind each other). `removing`
+/// takes the row locks a key change needs (`FOR UPDATE`): a person write onto a dying status
+/// waits, then finds it gone. Any other change takes `FOR NO KEY UPDATE`, which leaves people's
+/// status writes (their foreign key's key-share lock) free to go on.
+async fn lock_rows(conn: &mut PgConnection, removing: bool) -> Result<Vec<StatusRow>, sqlx::Error> {
+    let lock = if removing {
+        "for update"
+    } else {
+        "for no key update"
+    };
+    sqlx::query(&format!(
+        "select 1 from app.sales_statuses where studio_id = app.sales_studio_id() {lock}"
+    ))
     .execute(&mut *conn)
     .await?;
     status_rows(conn).await
+}
+
+/// Is `e` a person's status naming a status that is not there (removed meanwhile)?
+pub fn is_status_gone(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .is_some_and(|d| d.constraint() == Some("sales_people_studio_id_status_fkey"))
 }
 
 async fn audit_change(
@@ -428,7 +303,7 @@ pub async fn create_status(
     if !valid_short_code(&s.short_code) {
         return Err(StatusWriteFail::InvalidCode);
     }
-    let rows = lock_rows(conn).await?;
+    let rows = lock_rows(conn, false).await?;
     if rows.iter().any(|r| r.short_code == s.short_code) {
         return Err(StatusWriteFail::CodeTaken);
     }
@@ -498,7 +373,7 @@ pub async fn update_status(
     p: &StatusPatch,
     now: DateTime<Utc>,
 ) -> Result<(), StatusWriteFail> {
-    let mut rows = lock_rows(conn).await?;
+    let mut rows = lock_rows(conn, false).await?;
     let Some(at) = rows.iter().position(|r| r.code == key) else {
         return Err(StatusWriteFail::NotFound);
     };
@@ -547,6 +422,16 @@ pub async fn update_status(
             StatusWriteFail::Db(e)
         }
     })?;
+    // A new lane takes the people on the status with it (the protected statuses keep theirs).
+    if let Some(lane) = p.lane
+        && lane.as_str() != before.lane
+    {
+        sqlx::query("select app.sales_status_relane($1, $2)")
+            .bind(key)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+    }
     if let Some(by) = p.move_by {
         let to = at as i64 + i64::from(by);
         if (0..rows.len() as i64).contains(&to) {
@@ -588,7 +473,7 @@ pub async fn remove_status(
     move_to: Option<&str>,
     now: DateTime<Utc>,
 ) -> Result<Vec<(Uuid, Option<Uuid>)>, StatusWriteFail> {
-    let rows = lock_rows(conn).await?;
+    let rows = lock_rows(conn, true).await?;
     let Some(this) = rows.iter().find(|r| r.code == key) else {
         return Err(StatusWriteFail::NotFound);
     };
@@ -603,7 +488,7 @@ pub async fn remove_status(
     let target = match move_to {
         Some(to) => Some(
             rows.iter()
-                .find(|r| r.code == to && r.code != key && !r.hidden)
+                .find(|r| r.code == to && r.code != key && !r.hidden && !set_one_by_one(&r.code))
                 .ok_or(StatusWriteFail::InvalidMoveTo)?,
         ),
         None if people > 0 => return Err(StatusWriteFail::MoveToRequired(people)),

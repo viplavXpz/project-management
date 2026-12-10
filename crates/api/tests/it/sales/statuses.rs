@@ -2,6 +2,7 @@
 //! name are edited; any status but the six the tool sets itself can be removed, its people moved.
 
 use axum::http::{Method, StatusCode};
+use domain::clock::Clock;
 use domain::ids::UserId;
 use domain::sales::ids::SalesPersonId;
 use serde_json::{Value, json};
@@ -51,6 +52,22 @@ async fn remove(h: &Harness, who: UserId, key: &str, body: Option<Value>) -> (St
         body,
     )
     .await
+}
+
+/// The year's Numbers totals and the board, as the sales lead sees them.
+async fn numbers_and_board(h: &Harness, lead: UserId) -> (Value, Value) {
+    let (st, b) = send(
+        h,
+        lead,
+        Method::GET,
+        "/api/sales/numbers?by=rep&from=2026-01-01&to=2026-12-31",
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let (st, board) = send(h, lead, Method::GET, "/api/sales/board", None).await;
+    assert_eq!(st, StatusCode::OK, "{board}");
+    (b["totals"].clone(), board)
 }
 
 async fn status_of(h: &Harness, p: SalesPersonId) -> String {
@@ -231,12 +248,43 @@ async fn changing_a_code_or_name_edits_one_status_and_is_audited(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
+    // A new lane takes the people on the status with it (everyone's, the closed lane clearing
+    // their follow-up and next try).
+    let f = person_of(&h, &w, w.rep_b, "F", "Farah", "FOK", "+919876500009").await;
+    sqlx::query(
+        "update app.sales_people set follow_up_on = '2026-12-20', next_try_at = now() where id = $1",
+    )
+    .bind(f.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
     let (st, b) = patch(&h, w.lead, "FOK", json!({ "lane": "closed" })).await;
     assert_eq!(st, StatusCode::OK, "{b}");
     assert_eq!(
         find(b["statuses"].as_array().unwrap(), "FOK").unwrap()["lane"],
         "closed"
     );
+    let (lane, fu, retry): (
+        String,
+        Option<chrono::NaiveDate>,
+        Option<chrono::DateTime<chrono::Utc>>,
+    ) = sqlx::query_as(
+        "select lane, follow_up_on, next_try_at from app.sales_people where id = $1",
+    )
+    .bind(f.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!((lane.as_str(), fu, retry), ("closed", None, None));
+    // DC and FU are among the protected now: their lane stays.
+    for key in ["DC", "FU"] {
+        let (st, b) = patch(&h, w.lead, key, json!({ "lane": "closed" })).await;
+        assert_eq!(
+            (st, b["code"].as_str()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some("lane_fixed")),
+            "{key}"
+        );
+    }
     // Six quick buttons at most (CB, FP, FOK, DC, MS, NI are on).
     let (st, b) = patch(&h, w.lead, "MB", json!({ "quick_button": true })).await;
     assert_eq!(
@@ -307,8 +355,8 @@ async fn removing_a_status_moves_its_people_and_cleans_up(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let a = person_of(&h, &w, w.rep_a, "A", "Asha", "FOK", "+919876500001").await;
     let b = person_of(&h, &w, w.rep_b, "B", "Bala", "FOK", "+919876500002").await;
-    // The six stay.
-    for key in ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO"] {
+    // The eight stay.
+    for key in ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO", "DC", "FU"] {
         let (st, r) = remove(&h, w.lead, key, Some(json!({ "move_to": "CB" }))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{key}");
         assert_eq!(r["code"], "system_status");
@@ -323,14 +371,33 @@ async fn removing_a_status_moves_its_people_and_cleans_up(pool: PgPool) {
     assert_eq!(r["code"], "move_to_required");
     assert_eq!(r["people"], 2);
     assert_eq!(r["message"], "Pick a status to move its 2 people to.");
-    // Not to itself, a hidden one or one that is not there.
+    // Not to itself, a hidden one, one that is not there, nor to a meeting, a discovery call or
+    // onboarded (set one person at a time; they count in Numbers and on the board).
     patch(&h, w.lead, "COLD", json!({ "hidden": true })).await;
-    for to in ["FOK", "COLD", "NOPE"] {
+    let before = numbers_and_board(&h, w.lead).await;
+    for to in ["FOK", "COLD", "NOPE", "MS", "DC", "CO"] {
         let (st, r) = remove(&h, w.lead, "FOK", Some(json!({ "move_to": to }))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{to}");
         assert_eq!(r["code"], "invalid_move_to");
-        assert_eq!(r["message"], "Pick another status that is not hidden.");
+        assert_eq!(
+            r["message"],
+            "Pick another status that is not hidden. People are not moved to a meeting, a discovery call or onboarded this way."
+        );
     }
+    assert_eq!(
+        (status_of(&h, a).await, status_of(&h, b).await),
+        ("FOK".into(), "FOK".into())
+    );
+    let entries: i64 = sqlx::query_scalar("select count(*) from app.sales_timeline")
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(entries, 0, "nothing written");
+    assert_eq!(
+        numbers_and_board(&h, w.lead).await,
+        before,
+        "Numbers and the board unchanged"
+    );
     // A rep may not.
     let (st, _) = remove(&h, w.rep_a, "FOK", Some(json!({ "move_to": "CB" }))).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
@@ -560,4 +627,215 @@ async fn an_import_reads_the_shown_code_first_then_the_key(pool: PgPool) {
     assert_eq!(status("Anil Two").await, "CB2");
     assert_eq!(status("Anil Three").await, "CB");
     assert_eq!(status("Anil Four").await, "UNKNOWN");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_settings_holder_who_does_not_see_everyone_still_moves_everyones_people(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let a = person_of(&h, &w, w.rep_a, "A", "Asha", "FOK", "+919876500001").await;
+    let b = person_of(&h, &w, w.rep_b, "B", "Bala", "FOK", "+919876500002").await;
+    // A custom studio role with the sales settings but not `sales.see_all`.
+    let role = h
+        .studio
+        .role(
+            domain::principal::Side::Studio,
+            "Sales admin",
+            Some(domain::principal::ProjectScope::Assigned),
+            &[
+                domain::capability::Cap::SalesUse,
+                domain::capability::Cap::SalesSettings,
+            ],
+        )
+        .await
+        .unwrap();
+    let sam = h
+        .studio
+        .staff("Sam Settings", "sam@xperie.nz", role)
+        .await
+        .unwrap();
+    let (_, people) = send(&h, sam, Method::GET, "/api/sales/people", None).await;
+    assert_eq!(people["items"], json!([]), "sees nobody: {people}");
+    // The count is everyone's all the same.
+    let l = list(&h, sam).await;
+    assert_eq!(find(&l, "FOK").unwrap()["people"], 2);
+    let (st, r) = remove(&h, sam, "FOK", None).await;
+    assert_eq!(
+        (st, r["people"].as_i64()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some(2))
+    );
+    let (st, r) = remove(&h, sam, "FOK", Some(json!({ "move_to": "NI" }))).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["moved"], 2);
+    assert_eq!(
+        (status_of(&h, a).await, status_of(&h, b).await),
+        ("NI".into(), "NI".into())
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_incoming_call_card_names_a_recoded_status(pool: PgPool) {
+    let t = super::calls::calling(pool).await;
+    sqlx::query(
+        "update app.sales_people set status = 'CB', follow_up_on = '2026-12-20' where id = $1",
+    )
+    .bind(t.anita.as_uuid())
+    .execute(&t.h.db.admin)
+    .await
+    .unwrap();
+    let (st, b) = patch(
+        &t.h,
+        t.w.lead,
+        "CB",
+        json!({ "short_code": "RB", "label": "Ring back" }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let id = t.start().await;
+    let (st, c) = t
+        .call(
+            Method::GET,
+            &format!("/api/sales/calls/{id}/caller"),
+            &t.rep_a,
+            None,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{c}");
+    assert_eq!(c["status"], "CB");
+    assert_eq!(c["status_code"], "RB");
+    assert_eq!(c["status_label"], "Ring back");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_wrap_up_waiting_on_a_removal_is_refused_plainly(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(&h, &w, w.rep_a, "A", "Asha", "UNKNOWN", "+919876500001").await;
+    // The lead's removal of Future prospect is under way (its rows locked, not yet committed).
+    let mut tx = h.db.app.begin().await.unwrap();
+    db::tx::set_local_user(&mut tx, w.lead).await.unwrap();
+    db::sales::crm::status::remove_status(&mut tx, w.lead, "FP", None, h.clock.now())
+        .await
+        .unwrap();
+    // Meanwhile the rep saves Future prospect: the save waits on the removal, then finds it gone.
+    let uri = format!("/api/sales/people/{p}/wrap-up");
+    let save = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &uri,
+        Some(json!({ "source": "phone", "connected": true,
+                     "status": { "code": "FP", "follow_up_on": "2026-12-20" } })),
+    );
+    let commit = async {
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        tx.commit().await.unwrap();
+    };
+    let ((st, r), ()) = tokio::join!(save, commit);
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    assert_eq!(r["code"], "status_gone");
+    assert_eq!(r["message"], "That status was removed. Pick another.");
+    assert_eq!(status_of(&h, p).await, "UNKNOWN");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn recoding_dc_keeps_the_closer_and_the_discovery_count(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let devyani = db::sales::testing::sales_user(
+        &h.studio,
+        "Devyani Closer",
+        "devyani@xperie.nz",
+        h.roles.sales_rep,
+    )
+    .await
+    .unwrap();
+    let (st, b) = send(
+        &h,
+        w.lead,
+        Method::PUT,
+        "/api/sales/settings/follow-ups",
+        Some(
+            json!({ "later_today_hours": 3, "whatsapp_template": "cgi_call_followup",
+                     "closer_id": devyani }),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let old = person_of(&h, &w, w.rep_b, "Old", "Omar Old", "DC", "+919876500002").await;
+    let anita = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "MS",
+        "+919876500001",
+    )
+    .await;
+    // A discovery call written before the re-code (keys only, as entries were then).
+    sqlx::query(
+        "insert into app.sales_timeline (studio_id, person_id, at, actor_id, kind, summary, data) \
+         values ($1, $2, '2026-12-09 10:00+05:30', $3, 'status', 'MS → DC', '{\"from\": \"MS\", \"to\": \"DC\"}')",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(old.as_uuid())
+    .bind(w.rep_b.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    // The lead re-codes and renames Discovery call done (and Meeting scheduled).
+    for (key, code, label) in [
+        ("DC", "DISC", "Discovery done"),
+        ("MS", "MEET", "Meeting booked"),
+    ] {
+        let (st, b) = patch(
+            &h,
+            w.lead,
+            key,
+            json!({ "short_code": code, "label": label }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+    }
+    // The shown code is not a key: a save names the key.
+    h.clock.set(super::retry::ist((2026, 12, 10), 16, 0));
+    let (st, r) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &format!("/api/sales/people/{anita}/status"),
+        Some(json!({ "code": "DISC" })),
+    )
+    .await;
+    assert_eq!(
+        (st, r["code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("status_gone"))
+    );
+    let (st, r) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        &format!("/api/sales/people/{anita}/status"),
+        Some(json!({ "code": "DC" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    while api::sales_jobs::run_once(&h.state, &api::sales_jobs::handlers(), 2).await > 0 {}
+    // Still goes to the closer.
+    let owner: Option<uuid::Uuid> =
+        sqlx::query_scalar("select owner_id from app.sales_people where id = $1")
+            .bind(anita.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(owner, Some(devyani.as_uuid()));
+    // Both discovery calls count, the old one and the new.
+    let (st, b) = send(
+        &h,
+        w.lead,
+        Method::GET,
+        "/api/sales/numbers?by=rep&from=2026-12-01&to=2026-12-31",
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["totals"]["discovery_done"], 2, "{b}");
 }

@@ -57,6 +57,13 @@ async fn calling_settings_name_what_the_server_misses_and_me_says_when_calling_i
     );
     let (_, me) = send(&h, w.rep_a, Method::GET, "/api/me", None).await;
     assert_eq!(me["calling_on"], false);
+    // The config says so too, never a 404.
+    let (st, c) = send(&h, w.rep_a, Method::GET, "/api/sales/calling/config", None).await;
+    assert_eq!(
+        (st, c["enabled"].as_bool()),
+        (StatusCode::OK, Some(false)),
+        "{c}"
+    );
     // A rep without the calling admin's right never sees the settings.
     let (st, _) = send(
         &h,

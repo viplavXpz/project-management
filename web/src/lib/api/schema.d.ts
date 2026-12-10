@@ -4095,7 +4095,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put: operations["put_statuses_route"];
+        put?: never;
         post: operations["create_status_route"];
         delete?: never;
         options?: never;
@@ -5052,8 +5052,12 @@ export interface components {
         CallingConfig: {
             /** @description Country codes browser calling is on for (`+91`). */
             countries: string[];
+            /**
+             * @description Browser calling is on for the caller. `false` (with no `login`) when the server is not
+             *     set up for calling or the caller's calling is not switched on.
+             */
             enabled: boolean;
-            login: components["schemas"]["SoftphoneLoginView"];
+            login?: null | components["schemas"]["SoftphoneLoginView"];
         };
         /** @description The calling settings (studio). */
         CallingSettingsView: {
@@ -8708,9 +8712,6 @@ export interface components {
         ProjectWatermarkBody: {
             enabled: boolean;
         };
-        PutStatuses: {
-            statuses: components["schemas"]["SalesStatusBody"][];
-        };
         QcAnswerBody: {
             /** @description `false`: needs work. */
             passed: boolean;
@@ -9586,17 +9587,6 @@ export interface components {
         };
         SalesRepsResponse: {
             reps: components["schemas"]["SalesRepView"][];
-        };
-        /** @description One status of the list. */
-        SalesStatusBody: {
-            /** @description Capital letters, digits and `_`, starting with a letter, up to 20. */
-            code: string;
-            colour?: string | null;
-            hidden: boolean;
-            label: string;
-            lane?: null | components["schemas"]["Lane"];
-            needs_follow_up: boolean;
-            quick_button: boolean;
         };
         /** @description An active studio-side person (not a freelancer) and their one role. */
         SalesTeamMember: {
@@ -10477,12 +10467,14 @@ export interface components {
         TodayResponse: {
             /**
              * Format: int64
-             * @description Different people called today (the rep's day).
+             * @description Different people the rep had a call with today (the rep's day; outgoing or incoming,
+             *     the same calls `done_today` lists), for the "18 of 50 called" header.
              */
             called_today: number;
             /**
-             * @description The people the rep called (or wrapped up) today in the rep's day, newest first, at most
-             *     100, as they are now.
+             * @description The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped
+             *     up or not: the calls `called_today` counts), newest first, at most 100, as they are now.
+             *     People moved to another rep since are left out, so the list can be shorter than the count.
              */
             done_today: components["schemas"]["DoneTodayItem"][];
             /** Format: uuid */
@@ -19134,6 +19126,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description `enabled: false` when calling is off for the caller */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19142,7 +19135,7 @@ export interface operations {
                     "application/json": components["schemas"]["CallingConfig"];
                 };
             };
-            /** @description calling is off for the caller */
+            /** @description not_found: the caller has no sales role */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -21098,7 +21091,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description not_a_closed_status | onboard_instead | too_many */
+            /** @description status_gone (with `message`: the status was removed) | not_a_closed_status | onboard_instead | too_many */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21503,7 +21496,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description follow_up_date_required, meeting_time_required, unknown_status, reason_required or onboard_instead (CO is set by onboarding) */
+            /** @description follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required or onboard_instead (CO is set by onboarding) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21579,7 +21572,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back */
+            /** @description invalid, status_gone (the status was removed; with `message`), follow_up_date_required, meeting_time_required, reason_required, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21964,42 +21957,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    put_statuses_route: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PutStatuses"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StatusesResponse"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description too_many_quick_buttons, builtin_cannot_be_deleted, status_in_use or invalid_status */
             422: {
                 headers: {
                     [name: string]: unknown;

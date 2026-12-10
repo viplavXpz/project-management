@@ -212,7 +212,16 @@ pub async fn wrap_up(
 
     // The status, the retry state, the one timeline entry.
     if let Some(sw) = &status_write {
-        write_status(conn, person, sw, &current, now).await?;
+        write_status(conn, person, sw, &current, now)
+            .await
+            .map_err(|e| {
+                // Removed while this wrap-up waited for it (the removal holds its row).
+                if super::status::is_status_gone(&e) {
+                    WrapUpFail::from(StatusError::UnknownStatus)
+                } else {
+                    WrapUpFail::Db(e)
+                }
+            })?;
     }
     let outcome = day::record_attempt(conn, studio, person, w.connected, now).await?;
     // A lead reaching DC goes to the closer, when one is set.

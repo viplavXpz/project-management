@@ -751,18 +751,24 @@ async fn config_returns_the_login_only_to_its_owner(pool: PgPool) {
             .requests()
             .contains(&FakeRequest::Login("ravi@xperie.nz".into()))
     );
-    // Rep B has no calling; the lead and an artist neither.
+    // Rep B and the lead have no calling: off, never a 404 (the web asks only when `calling_on`).
     for who in [&t.rep_b, &t.lead] {
-        let (s, _) = t
+        let (s, b) = t
             .call(Method::GET, "/api/sales/calling/config", who, None)
             .await;
-        assert_eq!(s, StatusCode::NOT_FOUND);
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert_eq!(b["enabled"], false);
+        assert!(b["login"].is_null(), "{b}");
     }
+    // Someone with no sales role has no sales area at all (and `calling_on` false: the web
+    // never asks).
     let artist = t.h.session_for(t.w.artist).await;
     let (s, _) = t
         .call(Method::GET, "/api/sales/calling/config", &artist, None)
         .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, me) = t.call(Method::GET, "/api/me", &artist, None).await;
+    assert_eq!(me["calling_on"], false);
     // Switched off: no login any more, and the phone cannot say it is ready.
     let (s, _) = t
         .call(
@@ -773,10 +779,11 @@ async fn config_returns_the_login_only_to_its_owner(pool: PgPool) {
         )
         .await;
     assert_eq!(s, StatusCode::OK);
-    let (s, _) = t
+    let (s, b) = t
         .call(Method::GET, "/api/sales/calling/config", &t.rep_a, None)
         .await;
-    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!((s, b["enabled"].as_bool()), (StatusCode::OK, Some(false)));
+    assert!(b["login"].is_null());
     let (s, _) = t.ready(&t.rep_a).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }

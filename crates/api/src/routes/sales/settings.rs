@@ -1,9 +1,9 @@
 //! Sales settings: statuses (`/api/sales/settings/statuses`, owner: lane A) and the follow-ups
 //! of Dec 2026 (`/api/sales/settings/follow-ups`).
 //!
-//! `PUT` replaces the studio's status list (needs `sales.settings`; anyone else gets `404`). The
-//! array order is the display order. Built-in statuses are renamed, hidden and re-flagged but never
-//! deleted; a custom status can be added, and removed again while nobody is on it.
+//! Statuses are written one at a time (needs `sales.settings`; anyone else gets `404`): create,
+//! change (name, shown code, flags, lane, place in the list) and remove. The key never changes;
+//! the eight the tool relies on are renamed, re-coded and hidden but never removed.
 //!
 //! The follow-ups: how far ahead "Later today" puts a call-back, the WhatsApp template sent after
 //! the brochure, and who closes deals after a meeting (empty: nobody). Read and written with
@@ -16,11 +16,10 @@ use axum::{
     extract::{State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, patch, put},
+    routing::{get, patch, post},
 };
 use db::sales::crm::status::{
-    NewStatus, StatusInput, StatusPatch, StatusWriteFail, StatusesFail, create_status,
-    put_statuses, remove_status, update_status,
+    NewStatus, StatusPatch, StatusWriteFail, create_status, remove_status, update_status,
 };
 use db::tx::{with_user, with_user_read_only};
 use domain::capability::Cap;
@@ -35,17 +34,12 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::SalesUser;
-use super::people::{
-    Fail, StatusView, StatusesResponse, json_body, status_views, statuses_of, unprocessable,
-};
+use super::people::{Fail, StatusView, json_body, status_views, unprocessable};
 use crate::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route(
-            "/api/sales/settings/statuses",
-            put(put_statuses_route).post(create_status_route),
-        )
+        .route("/api/sales/settings/statuses", post(create_status_route))
         .route(
             "/api/sales/settings/statuses/{key}",
             patch(update_status_route).delete(remove_status_route),
@@ -54,27 +48,6 @@ pub fn router() -> Router<AppState> {
             "/api/sales/settings/follow-ups",
             get(get_follow_ups).put(put_follow_ups),
         )
-}
-
-/// One status of the list.
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SalesStatusBody {
-    /// Capital letters, digits and `_`, starting with a letter, up to 20.
-    pub code: String,
-    pub label: String,
-    /// Needed for a new status; ignored for a built-in one.
-    pub lane: Option<Lane>,
-    pub colour: Option<String>,
-    pub needs_follow_up: bool,
-    pub quick_button: bool,
-    pub hidden: bool,
-}
-
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PutStatuses {
-    pub statuses: Vec<SalesStatusBody>,
 }
 
 const COLOURS: [&str; 10] = [
@@ -89,64 +62,6 @@ const COLOURS: [&str; 10] = [
     "purple",
     "sky",
 ];
-
-fn valid_code(code: &str) -> bool {
-    let mut chars = code.chars();
-    code.len() <= 20
-        && chars.next().is_some_and(|c| c.is_ascii_uppercase())
-        && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-}
-
-#[utoipa::path(
-    put, path = "/api/sales/settings/statuses", tag = "sales",
-    security(("session" = [])),
-    request_body = PutStatuses,
-    responses((status = 200, body = StatusesResponse), (status = 404),
-              (status = 422, description = "too_many_quick_buttons, builtin_cannot_be_deleted, status_in_use or invalid_status"))
-)]
-async fn put_statuses_route(
-    State(state): State<AppState>,
-    user: SalesUser,
-    body: Result<Json<PutStatuses>, JsonRejection>,
-) -> Result<Json<StatusesResponse>, Fail> {
-    user.require(Cap::SalesSettings)?;
-    let SalesUser(p) = user;
-    let b = json_body(body)?;
-    let mut input = Vec::with_capacity(b.statuses.len());
-    for s in &b.statuses {
-        let label = s.label.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !valid_code(&s.code) || label.is_empty() || label.chars().count() > 40 {
-            return Err(unprocessable("invalid_status"));
-        }
-        if s.colour.as_deref().is_some_and(|c| !COLOURS.contains(&c)) {
-            return Err(unprocessable("invalid_status"));
-        }
-        input.push(StatusInput {
-            code: s.code.clone(),
-            label,
-            lane: s.lane,
-            colour: s.colour.clone(),
-            needs_follow_up: s.needs_follow_up,
-            quick_button: s.quick_button,
-            hidden: s.hidden,
-        });
-    }
-    let now = state.clock.now();
-    let r = with_user(&state.db, p.user_id, async |c| {
-        put_statuses(c, p.studio_id, p.user_id, &input, now)
-            .await
-            .map_err(|e| match e {
-                StatusesFail::BuiltinMissing => unprocessable("builtin_cannot_be_deleted"),
-                StatusesFail::InUse => unprocessable("status_in_use"),
-                StatusesFail::TooManyQuickButtons => unprocessable("too_many_quick_buttons"),
-                StatusesFail::Invalid => unprocessable("invalid_status"),
-                StatusesFail::Db(d) => d.into(),
-            })?;
-        Ok::<_, Fail>(statuses_of(c, p.studio_id).await?)
-    })
-    .await?;
-    Ok(Json(r))
-}
 
 // ---------------------------------------------------------------------------------------------
 // One status at a time (sales redesign Part 2): rows saved in place. The key (`code`) never
@@ -551,7 +466,6 @@ async fn put_follow_ups(
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(
-        put_statuses_route,
         create_status_route,
         update_status_route,
         remove_status_route,
@@ -559,8 +473,6 @@ async fn put_follow_ups(
         put_follow_ups
     ),
     components(schemas(
-        SalesStatusBody,
-        PutStatuses,
         FollowUpSettings,
         NewStatusBody,
         StatusMove,

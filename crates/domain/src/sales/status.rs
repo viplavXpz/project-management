@@ -170,12 +170,25 @@ pub fn may_auto_no_response(current: &str) -> bool {
     matches!(current, "UNKNOWN" | "NR" | "NC" | "FU")
 }
 
-/// The six statuses the tool sets itself: renamed, re-coded and hidden, never removed.
-pub const SYSTEM_STATUSES: [&str; 6] = ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO"];
+/// The eight statuses the tool sets itself or keys a feature off (the fresh list: UNKNOWN, FU;
+/// no answer: NR; imports: RE, NNF; meetings: MS; the closer and "Discovery calls done": DC;
+/// onboarding: CO): renamed, re-coded and hidden, never removed, their lane fixed. Everything
+/// stored names them by key, so a re-code never turns a feature off.
+pub const SYSTEM_STATUSES: [&str; 8] = ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO", "DC", "FU"];
 
-/// Is `key` one of the six the tool sets itself?
+/// Is `key` one of the eight the tool relies on?
 pub fn is_system(key: &str) -> bool {
     SYSTEM_STATUSES.contains(&key)
+}
+
+/// Statuses set for one person at a time, never by moving people in bulk (a status removal):
+/// a meeting needs its time, a discovery call and a meeting count in Numbers and on the board,
+/// and Company onboarded is reached by onboarding only.
+pub const SET_ONE_BY_ONE: [&str; 3] = ["MS", "DC", "CO"];
+
+/// Is `key` one a removal may not move people to?
+pub fn set_one_by_one(key: &str) -> bool {
+    SET_ONE_BY_ONE.contains(&key)
 }
 
 /// The longest shown code.
@@ -248,7 +261,7 @@ pub mod messages {
     pub const TOO_MANY_QUICK: &str = "Six quick buttons at most. Turn one off first.";
     pub const LANE_FIXED: &str = "The tool sets this status itself. Its lane stays.";
     pub const SYSTEM_STATUS: &str = "The tool sets this status itself. Hide it instead.";
-    pub const INVALID_MOVE_TO: &str = "Pick another status that is not hidden.";
+    pub const INVALID_MOVE_TO: &str = "Pick another status that is not hidden. People are not moved to a meeting, a discovery call or onboarded this way.";
     pub const STATUS_GONE: &str = "That status was removed. Pick another.";
 
     /// Removing a status people are on.
@@ -483,12 +496,18 @@ mod tests {
         assert_eq!(n.code("GONE"), "GONE");
     }
     #[test]
-    fn the_six_are_the_system_statuses() {
-        for k in ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO"] {
+    fn the_eight_are_the_system_statuses_and_three_are_set_one_by_one() {
+        for k in ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO", "DC", "FU"] {
             assert!(is_system(k), "{k}");
         }
-        for k in ["CB", "DC", "FU", "NI", "co"] {
+        for k in ["CB", "NC", "FP", "NI", "co", "DC_IRRELEVANT"] {
             assert!(!is_system(k), "{k}");
+        }
+        for k in ["MS", "DC", "CO"] {
+            assert!(set_one_by_one(k), "{k}");
+        }
+        for k in ["UNKNOWN", "NR", "FU", "NI", "CB"] {
+            assert!(!set_one_by_one(k), "{k}");
         }
     }
 

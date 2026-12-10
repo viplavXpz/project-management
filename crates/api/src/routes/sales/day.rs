@@ -399,25 +399,27 @@ async fn bring_back(
     responses(
         (status = 200, body = ParkedCount),
         (status = 404, description = "not_found"),
-        (status = 422, description = "not_a_closed_status | onboard_instead | too_many")
+        (status = 422, description = "status_gone (with `message`: the status was removed) | not_a_closed_status | onboard_instead | too_many")
     )
 )]
 async fn close_parked(
     State(state): State<AppState>,
     user: SalesUser,
     body: Result<Json<ParkedCloseBody>, JsonRejection>,
-) -> Result<Json<ParkedCount>, ApiError> {
+) -> Result<Json<ParkedCount>, super::people::Fail> {
     user.require(Cap::SalesAssign)?;
     let p = user.0;
     let body = json_body(body)?;
     if body.person_ids.len() > MAX_BULK {
-        return Err(ApiError::Unprocessable("too_many"));
+        return Err(ApiError::Unprocessable("too_many").into());
     }
     let now = state.clock.now();
     let count = with_user(&state.db, p.user_id, async |c| {
-        let def = people::status_def(c, &body.status).await?;
-        if def.is_none_or(|d| d.lane != Lane::Closed) {
-            return Err(ApiError::Unprocessable("not_a_closed_status"));
+        let Some(def) = people::status_def(c, &body.status).await? else {
+            return Err(super::people::status_gone());
+        };
+        if def.lane != Lane::Closed {
+            return Err(ApiError::Unprocessable("not_a_closed_status").into());
         }
         let ids = dbretry::parked_ids(c, &body.person_ids).await?;
         let req = SetStatus {
@@ -434,14 +436,17 @@ async fn close_parked(
             people::set_status(c, p.user_id, SalesPersonId(*id), &req, now)
                 .await
                 .map_err(|e| match e {
-                    people::SetStatusError::NotFound => ApiError::NotFound,
+                    people::SetStatusError::NotFound => ApiError::NotFound.into(),
+                    people::SetStatusError::Status(
+                        domain::sales::status::StatusError::UnknownStatus,
+                    ) => super::people::status_gone(),
                     people::SetStatusError::Status(_) => {
-                        ApiError::Unprocessable("not_a_closed_status")
+                        ApiError::Unprocessable("not_a_closed_status").into()
                     }
-                    people::SetStatusError::Db(e) => ApiError::from(e),
+                    people::SetStatusError::Db(e) => ApiError::from(e).into(),
                 })?;
         }
-        Ok::<_, ApiError>(ids.len())
+        Ok::<_, super::people::Fail>(ids.len())
     })
     .await?;
     Ok(Json(ParkedCount { count }))
@@ -497,15 +502,17 @@ pub struct TodaySection {
 pub struct TodayResponse {
     pub rep_id: Uuid,
     pub rep_name: String,
-    /// Different people called today (the rep's day).
+    /// Different people the rep had a call with today (the rep's day; outgoing or incoming,
+    /// the same calls `done_today` lists), for the "18 of 50 called" header.
     pub called_today: i64,
     pub target: u32,
     /// The rep's own day zone (IANA; their `day.rep` setting, the studio's by default): the
     /// zone their day, follow-up dates and call-back times are read in.
     pub time_zone: String,
     pub sections: Vec<TodaySection>,
-    /// The people the rep called (or wrapped up) today in the rep's day, newest first, at most
-    /// 100, as they are now.
+    /// The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped
+    /// up or not: the calls `called_today` counts), newest first, at most 100, as they are now.
+    /// People moved to another rep since are left out, so the list can be shorter than the count.
     pub done_today: Vec<DoneTodayItem>,
 }
 

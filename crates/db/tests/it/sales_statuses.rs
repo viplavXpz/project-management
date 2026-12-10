@@ -154,17 +154,26 @@ async fn removing_a_status_moves_everyones_people_and_writes_their_timeline(pool
     assert_eq!(count(w.lead).await, Some(2));
     assert_eq!(count(w.rep_a).await, None);
 
-    // A rep may not remove a status; nobody removes one of the six.
+    // A rep may not remove a status; nobody removes one of the eight.
     assert!(remove(&db, w.rep_a, "FOK", Some("CB")).await.is_err());
-    for key in ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO"] {
+    for key in ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO", "DC", "FU"] {
         let e = remove(&db, w.lead, key, Some("CB")).await.unwrap_err();
         assert!(e.to_string().contains("system_status"), "{key}: {e}");
     }
-    // Not to itself, nor to one that does not exist.
-    for to in ["FOK", "NOPE"] {
+    // Not to itself, one that does not exist, a hidden one, nor to the three set one person at
+    // a time (a meeting, a discovery call, onboarded): the database refuses them itself.
+    sqlx::query(
+        "update app.sales_statuses set hidden = true where studio_id = $1 and code = 'COLD'",
+    )
+    .bind(w.studio.as_uuid())
+    .execute(&db.admin)
+    .await
+    .unwrap();
+    for to in ["FOK", "NOPE", "COLD", "MS", "DC", "CO"] {
         let e = remove(&db, w.lead, "FOK", Some(to)).await.unwrap_err();
         assert!(e.to_string().contains("invalid_move_to"), "{to}: {e}");
     }
+    assert_eq!(people_on(&db, &w, "FOK").await, 2, "nothing moved");
 
     // To Not interested (closed): both people move, their follow-ups and retries go.
     let mut moved = remove(&db, w.lead, "FOK", Some("NI")).await.unwrap();

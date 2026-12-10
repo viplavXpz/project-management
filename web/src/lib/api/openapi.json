@@ -10304,7 +10304,7 @@
         "operationId": "config",
         "responses": {
           "200": {
-            "description": "",
+            "description": "`enabled: false` when calling is off for the caller",
             "content": {
               "application/json": {
                 "schema": {
@@ -10314,7 +10314,7 @@
             }
           },
           "404": {
-            "description": "calling is off for the caller"
+            "description": "not_found: the caller has no sales role"
           },
           "502": {
             "description": "",
@@ -12945,7 +12945,7 @@
             "description": "not_found"
           },
           "422": {
-            "description": "not_a_closed_status | onboard_instead | too_many"
+            "description": "status_gone (with `message`: the status was removed) | not_a_closed_status | onboard_instead | too_many"
           }
         },
         "security": [
@@ -13582,7 +13582,7 @@
             "description": ""
           },
           "422": {
-            "description": "follow_up_date_required, meeting_time_required, unknown_status, reason_required or onboard_instead (CO is set by onboarding)"
+            "description": "follow_up_date_required, meeting_time_required, status_gone (the status was removed; with `message`), reason_required or onboard_instead (CO is set by onboarding)"
           }
         },
         "security": [
@@ -13701,7 +13701,7 @@
             "description": "already_wrapped_up"
           },
           "422": {
-            "description": "invalid, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back"
+            "description": "invalid, status_gone (the status was removed; with `message`), follow_up_date_required, meeting_time_required, reason_required, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back"
           }
         },
         "security": [
@@ -14143,45 +14143,6 @@
       }
     },
     "/api/sales/settings/statuses": {
-      "put": {
-        "tags": [
-          "sales"
-        ],
-        "operationId": "put_statuses_route",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PutStatuses"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StatusesResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": ""
-          },
-          "422": {
-            "description": "too_many_quick_buttons, builtin_cannot_be_deleted, status_in_use or invalid_status"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ]
-      },
       "post": {
         "tags": [
           "sales"
@@ -17204,7 +17165,6 @@
         "type": "object",
         "required": [
           "enabled",
-          "login",
           "countries"
         ],
         "properties": {
@@ -17216,10 +17176,18 @@
             "description": "Country codes browser calling is on for (`+91`)."
           },
           "enabled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Browser calling is on for the caller. `false` (with no `login`) when the server is not\nset up for calling or the caller's calling is not switched on."
           },
           "login": {
-            "$ref": "#/components/schemas/SoftphoneLoginView"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SoftphoneLoginView"
+              }
+            ]
           }
         }
       },
@@ -28577,21 +28545,6 @@
           }
         }
       },
-      "PutStatuses": {
-        "type": "object",
-        "required": [
-          "statuses"
-        ],
-        "properties": {
-          "statuses": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SalesStatusBody"
-            }
-          }
-        },
-        "additionalProperties": false
-      },
       "QcAnswerBody": {
         "type": "object",
         "required": [
@@ -31229,53 +31182,6 @@
           }
         }
       },
-      "SalesStatusBody": {
-        "type": "object",
-        "description": "One status of the list.",
-        "required": [
-          "code",
-          "label",
-          "needs_follow_up",
-          "quick_button",
-          "hidden"
-        ],
-        "properties": {
-          "code": {
-            "type": "string",
-            "description": "Capital letters, digits and `_`, starting with a letter, up to 20."
-          },
-          "colour": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "hidden": {
-            "type": "boolean"
-          },
-          "label": {
-            "type": "string"
-          },
-          "lane": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Lane",
-                "description": "Needed for a new status; ignored for a built-in one."
-              }
-            ]
-          },
-          "needs_follow_up": {
-            "type": "boolean"
-          },
-          "quick_button": {
-            "type": "boolean"
-          }
-        },
-        "additionalProperties": false
-      },
       "SalesTeamMember": {
         "type": "object",
         "description": "An active studio-side person (not a freelancer) and their one role.",
@@ -33847,14 +33753,14 @@
           "called_today": {
             "type": "integer",
             "format": "int64",
-            "description": "Different people called today (the rep's day)."
+            "description": "Different people the rep had a call with today (the rep's day; outgoing or incoming,\nthe same calls `done_today` lists), for the \"18 of 50 called\" header."
           },
           "done_today": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DoneTodayItem"
             },
-            "description": "The people the rep called (or wrapped up) today in the rep's day, newest first, at most\n100, as they are now."
+            "description": "The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped\nup or not: the calls `called_today` counts), newest first, at most 100, as they are now.\nPeople moved to another rep since are left out, so the list can be shorter than the count."
           },
           "rep_id": {
             "type": "string",

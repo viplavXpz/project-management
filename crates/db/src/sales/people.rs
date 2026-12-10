@@ -437,7 +437,15 @@ pub async fn set_status_by(
     .bind(w.reset_retry && from != w.code)
     .bind(now)
     .execute(&mut *conn)
-    .await?;
+    .await
+    .map_err(|e| {
+        // Removed while this change waited for it (the removal holds its row).
+        if super::crm::status::is_status_gone(&e) {
+            SetStatusError::Status(StatusError::UnknownStatus)
+        } else {
+            SetStatusError::Db(e)
+        }
+    })?;
     let studio = StudioId(studio);
     // The names of the day go with the entry: a later rename leaves it as it was written.
     let from_label = status_names(conn).await?.label(&from);

@@ -5,8 +5,10 @@
 -- and edit is the new shown code (`short_code`, 1 to 12 of A-Z, 0-9 and _, unique in the
 -- studio) and the name (`label`). Changing a code is an update of one row.
 --
--- Any status can be removed except the six the tool sets itself (UNKNOWN, NR, RE, NNF, MS, CO);
--- its people move to another status in the same transaction (`app.sales_status_remove`).
+-- Any status can be removed except the eight the tool relies on (UNKNOWN, NR, RE, NNF, MS, CO,
+-- DC, FU); its people move to another status in the same transaction (`app.sales_status_remove`),
+-- never to MS, DC or CO (set one person at a time: a meeting needs its time, both count in the
+-- numbers, CO is reached by onboarding).
 
 alter table app.sales_statuses add column short_code text;
 
@@ -116,8 +118,9 @@ grant execute on function app.sales_status_people(text) to xp_app;
 -- `p_move_to` first: one Status timeline entry each, written with the names of the day, and
 -- the people's lane follows the new status (a closed one clears follow-ups and retries).
 -- Staged import rows that named it (Apollo rows carry a status) name the new one. Holders of
--- `sales.settings` only; the caller has checked the rules (not one of the six, `p_move_to`
--- another visible status) and locked the status row. Answers the people moved.
+-- `sales.settings` only; refuses one of the eight, and a `p_move_to` that is the same status,
+-- absent, hidden, or MS, DC or CO. The API locks the status rows first. Answers the people
+-- moved.
 create function app.sales_status_remove(p_code text, p_move_to text, p_at timestamptz)
 returns table (moved_person uuid, moved_owner uuid)
 language plpgsql volatile security definer
@@ -134,7 +137,7 @@ begin
     if v_studio is null or not app.sales_has_cap('sales.settings') then
         raise exception 'sales_not_found' using errcode = 'P0002';
     end if;
-    if p_code in ('UNKNOWN', 'NR', 'RE', 'NNF', 'MS', 'CO') then
+    if p_code in ('UNKNOWN', 'NR', 'RE', 'NNF', 'MS', 'CO', 'DC', 'FU') then
         raise exception 'system_status' using errcode = '23514';
     end if;
     select * into v_from from app.sales_statuses where studio_id = v_studio and code = p_code;
@@ -143,7 +146,8 @@ begin
     end if;
     if p_move_to is not null then
         select * into v_to from app.sales_statuses
-        where studio_id = v_studio and code = p_move_to and code <> p_code;
+        where studio_id = v_studio and code = p_move_to and code <> p_code and not hidden
+          and code not in ('MS', 'DC', 'CO');
         if not found then
             raise exception 'invalid_move_to' using errcode = '23514';
         end if;
@@ -199,3 +203,36 @@ as $$
 $$;
 revoke all on function app.sales_status_key_used(text) from public;
 grant execute on function app.sales_status_key_used(text) to xp_app;
+
+-- A status's lane changed: its people (whoever owns them) follow, as a removal moves them (a
+-- closed lane clears follow-ups and the next try). The eight keep their lane, so they are
+-- refused. Holders of `sales.settings` only; the status row already has its new lane.
+create function app.sales_status_relane(p_code text, p_at timestamptz) returns void
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_studio uuid := app.sales_studio_id();
+    v_lane text;
+begin
+    if v_studio is null or not app.sales_has_cap('sales.settings') then
+        raise exception 'sales_not_found' using errcode = 'P0002';
+    end if;
+    if p_code in ('UNKNOWN', 'NR', 'RE', 'NNF', 'MS', 'CO', 'DC', 'FU') then
+        raise exception 'lane_fixed' using errcode = '23514';
+    end if;
+    select lane into v_lane from app.sales_statuses where studio_id = v_studio and code = p_code;
+    if not found then
+        raise exception 'sales_not_found' using errcode = 'P0002';
+    end if;
+    update app.sales_people p
+    set lane = v_lane,
+        follow_up_on = case when v_lane = 'closed' then null else p.follow_up_on end,
+        follow_up_time = case when v_lane = 'closed' then null else p.follow_up_time end,
+        next_try_at = case when v_lane = 'closed' then null else p.next_try_at end,
+        updated_at = p_at
+    where p.studio_id = v_studio and p.status = p_code and p.lane <> v_lane;
+end
+$$;
+revoke all on function app.sales_status_relane(text, timestamptz) from public;
+grant execute on function app.sales_status_relane(text, timestamptz) to xp_app;
