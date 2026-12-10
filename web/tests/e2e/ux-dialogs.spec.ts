@@ -10,6 +10,8 @@
  * - at 390 the bottom bar (`[data-bottom-bar]`) is there and not reachable (pages in the sidebar
  *   shell; the review room and a client keep the top bar and have no bottom bar);
  * - Escape closes it and the focus is back on the control that opened it.
+ * - a side panel beside the page (1366): the sidebar is folded while it is open
+ *   (`html[data-side-panel]`, ruling R8; its button reads "Open the sidebar"), and open again after.
  *
  * Slow: it runs only with `UX_WALK=1`. One test per (dialog, width), titled
  * `{family}: {key} at {width}`. Most fail until Parts S and P land (Settings' new addresses
@@ -1196,7 +1198,16 @@ for (const row of DIALOGS) {
 				if (!(await reachable(main.first()))) findings.push(`its main button (${row.mainName}) is not reachable`);
 			}
 
-			const modal = !(row.panel && size.width >= 1024);
+			// A side panel beside the page folds the sidebar while it is open under 1,440 px (spec
+			// Part 1; R8: SidePanel sets html[data-side-panel]; the folded sidebar's button is "Open the sidebar").
+			const beside = !!row.panel && size.width >= 1024;
+			if (beside) {
+				const flagged = await page.evaluate(() => document.documentElement.hasAttribute('data-side-panel'));
+				if (!flagged) findings.push('html[data-side-panel] is not set while the panel is open');
+				if (!(await page.getByRole('button', { name: 'Open the sidebar' }).isVisible())) findings.push('the sidebar is not folded while the panel is open');
+			}
+
+			const modal = !beside;
 			if (modal) {
 				const behind = await reachableBehind(page);
 				if (behind.length) findings.push(`the page behind is reachable (${behind.length}): ${behind.slice(0, 6).join('; ')}`);
@@ -1214,7 +1225,19 @@ for (const row of DIALOGS) {
 				.then(() => true)
 				.catch(() => false);
 			if (!closed) findings.push('Escape did not close it');
-			else if (opener) {
+			else if (beside) {
+				const cleared = await expect(page.locator('html[data-side-panel]'))
+					.toHaveCount(0, { timeout: 2000 })
+					.then(() => true)
+					.catch(() => false);
+				if (!cleared) findings.push('html[data-side-panel] is still set after the panel closed');
+				const open = await expect(page.getByRole('button', { name: 'Fold the sidebar' }))
+					.toBeVisible({ timeout: 2000 })
+					.then(() => true)
+					.catch(() => false);
+				if (!open) findings.push('the sidebar did not open again after the panel closed');
+			}
+			if (closed && opener) {
 				const back = await expect(opener)
 					.toBeFocused({ timeout: 2000 })
 					.then(() => true)

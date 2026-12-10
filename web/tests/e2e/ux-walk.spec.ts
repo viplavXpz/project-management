@@ -28,7 +28,7 @@
  * walked before it.
  */
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page, type Request, type Response } from '@playwright/test';
+import { expect, test, type ConsoleMessage, type Page, type Request, type Response } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { withoutTopBarOverlap } from './axe-top-bar';
@@ -134,7 +134,11 @@ export interface PageRow {
 	/** Who walks it through the first link matching `link` on the pages walked before it. */
 	found?: Walker[];
 	link?: RegExp;
+	/** Turns the link found into the address walked (default: the link itself). */
+	fromLink?: (link: string) => string;
 	expected?: Expected[];
+	/** Console errors allowed on this page: matched on the message's location URL, with why. */
+	expectedConsole?: Expected[];
 }
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -144,14 +148,18 @@ const at = (p: string) => () => p;
 export const PAGES: PageRow[] = [
 	// Studio
 	{ key: 'home', row: 'Home (studio) / Client: Home', width: 'W', path: at('/'), who: [...ADMINS, 'lead_artist', 'artist', 'preview_artist', 'client'] },
-	{ key: 'projects', row: 'Projects', width: 'W', path: at('/projects'), who: [...STUDIO, 'client'] },
+	// A client has no Projects page (the spec's table has none; /projects sends them Home).
+	{ key: 'projects', row: 'Projects', width: 'W', path: at('/projects'), who: STUDIO },
 	{ key: 'projects-new', row: 'New project', width: 'R', path: at('/projects/new'), who: CREATES },
 	{ key: 'schedule', row: 'Schedule', width: 'W', path: at('/schedule'), who: CREATES },
 	{ key: 'my-work', row: 'My work', width: 'W', path: at('/my-work'), who: STUDIO },
 	{ key: 'notifications', row: 'Notifications', width: 'R', path: at('/notifications'), who: SIGNED_IN },
 	{ key: 'help', row: 'Help (3 pages)', width: 'R', path: at('/help'), who: SIGNED_IN },
-	{ key: 'help-sharing-and-qc', row: 'Help (3 pages)', width: 'R', path: at('/help/sharing-and-qc'), who: STUDIO },
-	{ key: 'help-correcting-recorded-decisions', row: 'Help (3 pages)', width: 'R', path: at('/help/correcting-recorded-decisions'), who: STUDIO },
+	// Every studio-side person, sales people included (its gate is `side === 'studio'`).
+	{ key: 'help-sharing-and-qc', row: 'Help (3 pages)', width: 'R', path: at('/help/sharing-and-qc'), who: [...STUDIO, 'sales_lead', 'rep', 'preview_rep'] },
+	// Only who records decisions or reads the audit (`canReadCorrectionHelp`: client_decision.record
+	// or audit.view): the Admins, the Lead Artist and the staff Artist. The Freelancer gets Not found.
+	{ key: 'help-correcting-recorded-decisions', row: 'Help (3 pages)', width: 'R', path: at('/help/correcting-recorded-decisions'), who: CREATES },
 	// Sales
 	{ key: 'sales-today', row: 'Today', width: 'W', path: at('/sales/today'), who: SALES },
 	{ key: 'sales-inbox', row: 'Inbox', width: 'W', path: at('/sales/inbox'), who: SALES },
@@ -180,6 +188,7 @@ export const PAGES: PageRow[] = [
 	{ key: 'settings-health', row: 'Settings: Clients, Calendar, Audit, Health', width: 'R', path: at('/settings/health'), who: ADMINS },
 	{ key: 'settings-ai-helper', row: 'Settings: AI helper', width: 'R', path: at('/settings/ai-helper'), who: ADMINS },
 	{ key: 'settings-audit', row: 'Settings: Clients, Calendar, Audit, Health', width: 'W', path: at('/settings/audit'), who: ADMINS },
+	// R24: only holders of sales.settings, users.manage or settings.manage; a rep's foot block opens /settings/email.
 	{ key: 'settings-setup', row: 'Settings: Setup', width: 'R', path: at('/settings/setup'), who: SALES_TEAM },
 	// Dev pages (they exist with PUBLIC_TEST_HARNESS=1, as in this suite)
 	{ key: 'dev-ui-kit', row: 'Dev pages', width: 'W', path: at('/dev/ui-kit'), who: ['admin'] },
@@ -192,7 +201,9 @@ export const PAGES: PageRow[] = [
 		width: 'R',
 		path: at('/no-such-page'),
 		who: SIGNED_IN,
-		expected: [{ status: 404, url: /\/no-such-page$/, why: 'the page is there to say Not found' }]
+		expected: [{ status: 404, url: /\/no-such-page$/, why: 'the page is there to say Not found' }],
+		// The browser logs the document's own 404 as "Failed to load resource" at that address.
+		expectedConsole: [{ url: /\/no-such-page$/, why: "the browser's own log line for the page's 404" }]
 	},
 	// Signed out
 	{ key: 'sign-in', row: 'Sign-in, code, unsubscribe', width: 'own', path: at('/sign-in'), who: ['signed_out'] },
@@ -241,7 +252,11 @@ export const PAGES: PageRow[] = [
 		row: 'Project: Overview, Versions, Files, History, People',
 		width: 'W',
 		path: (w) => `/projects/${w.detail.project}?open=people`,
-		who: CREATES
+		who: CREATES,
+		// The Freelancer: the People panel of the first project of hers linked from her pages.
+		found: ['freelancer'],
+		link: new RegExp(`^/projects/${UUID}$`),
+		fromLink: (l) => `${l}?open=people`
 	},
 	{
 		key: 'review-room',
@@ -406,7 +421,11 @@ async function unreachableButtons(page: Page): Promise<string[]> {
 			})
 			.catch(() => 'skip');
 		if (ok === 'skip') continue;
-		if (!(await reachable(b).catch(() => true))) {
+		const tapped = await reachable(b).catch((e: unknown) => {
+			out.push(`could not check button ${i}: ${String(e).slice(0, 100)}`);
+			return null;
+		});
+		if (tapped === false) {
 			const name = ((await b.getAttribute('aria-label')) ?? (await b.innerText().catch(() => ''))).trim().replace(/\s+/g, ' ').slice(0, 50);
 			const covered = await b.evaluate((el) => {
 				const r = el.getBoundingClientRect();
@@ -429,8 +448,11 @@ async function visit(page: Page, who: Walker, width: number, row: PageRow, addre
 	const expected = [...EXPECTED_EVERYWHERE, ...(row.expected ?? [])];
 	const consoleErrors: string[] = [];
 	const failed: string[] = [];
-	const onConsole = (m: { type(): string; text(): string }) => {
-		if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 200));
+	const onConsole = (m: ConsoleMessage) => {
+		if (m.type() !== 'error') return;
+		const at = m.location()?.url ?? '';
+		if ((row.expectedConsole ?? []).some((e) => e.url.test(at))) return;
+		consoleErrors.push(m.text().slice(0, 200));
 	};
 	const onPageError = (e: Error) => consoleErrors.push(`uncaught: ${e.message.slice(0, 200)}`);
 	const onResponse = (r: Response) => {
@@ -524,11 +546,12 @@ for (const who of PERSONS) {
 				if (row.who.includes(who)) {
 					address = row.path(world);
 				} else if (row.link) {
-					address = seen.find((l) => row.link!.test(l));
-					if (!address) {
+					const link = seen.find((l) => row.link!.test(l));
+					if (!link) {
 						report.push(`${row.key}: no link to a page of this kind on the pages walked before it`);
 						continue;
 					}
+					address = row.fromLink ? row.fromLink(link) : link;
 				}
 				if (!address) continue;
 				const { findings, links } = await visit(page, who, size.width, row, address);
