@@ -194,8 +194,20 @@ create trigger studio_memberships_qc_gone after delete on app.studio_memberships
 ------------------------------------------------------------------------------------------
 -- 4. The data
 ------------------------------------------------------------------------------------------
--- Who keeps the studio role: the built-in Admin (the owner's rule). Every studio has that role
--- and the last-admin rule keeps someone in it, so no studio is left without an Admin.
+-- Who keeps the studio role: the built-in Admin (the owner's rule). The last-admin rule counts
+-- "effective admins" (any role holding users.manage and roles.manage), so nothing guarantees a
+-- built-in Admin: the studios that have an effective admin now are noted, and the step below
+-- fails loudly if one of them would be left with none.
+create temporary table one_role_admin_studios on commit drop as
+select distinct m.studio_id
+from app.studio_memberships m
+join app.users u on u.id = m.user_id and u.studio_id = m.studio_id
+where u.status = 'active' and not m.is_freelancer
+  and exists (select 1 from app.role_capabilities c
+              where c.role_id = m.role_id and c.cap_key = 'users.manage')
+  and exists (select 1 from app.role_capabilities c
+              where c.role_id = m.role_id and c.cap_key = 'roles.manage');
+
 create temporary table one_role_keepers on commit drop as
 select m.user_id, m.studio_id, true as builtin_admin
 from app.studio_memberships m
@@ -274,6 +286,28 @@ where s.user_id in (select v.user_id from one_role_movers v)
    or s.preview_target_id in (select v.user_id from one_role_movers v);
 
 select set_config('app.archived_ok', '', true);
+
+-- 4d. No studio that had someone to manage people and roles is left without one.
+do $$
+declare
+    v_studio uuid;
+begin
+    select a.studio_id into v_studio
+    from one_role_admin_studios a
+    where not exists (
+        select 1 from app.studio_memberships m
+        join app.users u on u.id = m.user_id and u.studio_id = m.studio_id
+        where m.studio_id = a.studio_id and u.status = 'active' and not m.is_freelancer
+          and exists (select 1 from app.role_capabilities c
+                      where c.role_id = m.role_id and c.cap_key = 'users.manage')
+          and exists (select 1 from app.role_capabilities c
+                      where c.role_id = m.role_id and c.cap_key = 'roles.manage'))
+    limit 1;
+    if found then
+        raise exception 'one role per person would leave studio % with nobody who manages people and roles: give one of its people the built-in Admin role first, then run this again', v_studio;
+    end if;
+end
+$$;
 
 ------------------------------------------------------------------------------------------
 -- 1. One role per person, from here on

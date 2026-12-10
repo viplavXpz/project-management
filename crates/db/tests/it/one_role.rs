@@ -610,3 +610,83 @@ async fn upgrade_world(url: &str) {
     db.app.close().await;
     admin_pool.close().await;
 }
+
+/// A studio at 0088 run only by a custom role (users.manage + roles.manage, not the built-in
+/// Admin) whose holder also sells: 0089 would move them to the sales role and leave nobody to
+/// manage people and roles, so it fails loudly, naming the studio (review ruling 12).
+#[tokio::test]
+async fn upgrading_refuses_to_leave_a_studio_without_anyone_to_manage_it() {
+    let _ = dotenvy::dotenv();
+    let base = std::env::var("MIGRATOR_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .expect("MIGRATOR_DATABASE_URL");
+    let name = format!("xp_one_role_{}", Uuid::now_v7().simple());
+    let mut server = PgConnection::connect(&base).await.unwrap();
+    sqlx::query(&format!("create database \"{name}\" template template0"))
+        .execute(&mut server)
+        .await
+        .unwrap();
+    let url = url_with_db(&base, &name);
+    migrate(&url, |v| v <= 88).await;
+    let admin_pool = PgPoolOptions::new()
+        .max_connections(3)
+        .connect(&url)
+        .await
+        .unwrap();
+    let db = TestDb::new(admin_pool.clone()).await.unwrap();
+    let s = db.studio("Xperienz").await.unwrap();
+    let roles = {
+        let mut c = db.admin.acquire().await.unwrap();
+        seed_builtin_roles(&mut c, s.id).await.unwrap()
+    };
+    let runs = s
+        .role(
+            Side::Studio,
+            "Studio manager",
+            Some(domain::principal::ProjectScope::All),
+            &[Cap::ProjectView, Cap::UsersManage, Cap::RolesManage],
+        )
+        .await
+        .unwrap();
+    let sunil = s
+        .staff("Sunil Manager", "sunil@xperie.nz", runs)
+        .await
+        .unwrap();
+    s.sales_grant(sunil, roles.sales_rep).await.unwrap();
+    admin_pool.close().await;
+
+    let subset: Vec<Migration> = db::MIGRATOR
+        .iter()
+        .filter(|m| m.version == 89)
+        .cloned()
+        .collect();
+    let migrator = Migrator {
+        migrations: Cow::Owned(subset),
+        ignore_missing: true,
+        locking: true,
+        no_tx: false,
+    };
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    let e = migrator.run(&mut conn).await.unwrap_err().to_string();
+    assert!(
+        e.contains(&format!(
+            "one role per person would leave studio {} with nobody who manages people and roles",
+            s.id
+        )),
+        "{e}"
+    );
+    // Nothing of 0089 stayed: Sunil still holds both roles.
+    let both: (i64, i64) = sqlx::query_as(
+        "select (select count(*) from app.studio_memberships where user_id = $1), \
+                (select count(*) from app.sales_grants where user_id = $1)",
+    )
+    .bind(sunil.as_uuid())
+    .fetch_one(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(both, (1, 1));
+    conn.close().await.ok();
+    let _ = sqlx::query(&format!("drop database \"{name}\" with (force)"))
+        .execute(&mut server)
+        .await;
+}
