@@ -44,6 +44,12 @@ const MAIN_RELEASES: &[&[i64]] = &[
     &[
         51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67,
     ],
+    // Artists see who is busy elsewhere; feedback still reaches the uploading artist (released
+    // 10 Dec 2026, before the sales follow-ups).
+    &[86, 87],
+    // The sales follow-ups (retry and reshuffle, a closer after the meeting): written as 0086 on
+    // their branch, renumbered when main took 0086 and 0087 first.
+    &[88],
 ];
 
 fn url_with_db(base: &str, db: &str) -> String {

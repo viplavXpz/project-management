@@ -9,6 +9,7 @@
 	import WhatsAppSettings from '$lib/sales/whatsapp/WhatsAppSettings.svelte';
 	import EmailSettings from '$lib/sales/google/EmailSettings.svelte';
 	import LeadSettings from '$lib/sales/lead/LeadSettings.svelte';
+	import FollowUpSettings from '$lib/sales/FollowUpSettings.svelte';
 
 	provideMutator();
 </script>
@@ -18,6 +19,7 @@
 <PageHeader title="Sales settings" />
 <StatusSettings />
 <DaySettings />
+<FollowUpSettings />
 <CallingSettings />
 <WhatsAppSettings />
 <EmailSettings />

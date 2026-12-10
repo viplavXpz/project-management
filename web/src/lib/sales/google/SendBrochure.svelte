@@ -3,8 +3,12 @@
 	 * Send brochure (design §8.5): one click with one brochure template, a small menu with several.
 	 * The email goes from the rep's own address with the brochure file or link, and is written on
 	 * the timeline. The status is not changed (MB only if the rep picks it).
+	 *
+	 * Once sent, one click sends the WhatsApp follow-up template the sales lead chose
+	 * (`POST /api/sales/whatsapp/{id}/follow-up`, the usual WhatsApp rules).
 	 */
-	import { api, postJson } from '$lib/api/client';
+	import { api, postJson, sendJson } from '$lib/api/client';
+	import { FOLLOW_UP_WA_MESSAGES } from '../followups';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { WHY_NOT } from './composer';
@@ -16,6 +20,9 @@
 	let choices = $state<{ id: string; name: string }[]>([]);
 	let menuOpen = $state(false);
 	let loading = $state(false);
+	/** After the brochure went: offer the WhatsApp follow-up, then say it went. */
+	let sent = $state<{ first: string } | null>(null);
+	let waSent = $state(false);
 
 	async function send(templateId: string, view: EmailView) {
 		menuOpen = false;
@@ -29,6 +36,22 @@
 			}
 		});
 		if (result.status === 'error') toast(messageOf(result), 'error');
+		else if (result.status === 'ok') {
+			sent = { first };
+			waSent = false;
+		}
+	}
+
+	async function followUp() {
+		if (!sent || mutator.busy) return;
+		const first = sent.first;
+		const result = await mutator.run(() => sendJson(fetch, 'POST', `/api/sales/whatsapp/${personId}/follow-up`), {
+			done: `WhatsApp follow-up sent to ${first}`,
+			invalidate: false,
+			messages: FOLLOW_UP_WA_MESSAGES
+		});
+		if (result.status === 'error') toast(messageOf(result), 'error');
+		else if (result.status === 'ok') waSent = true;
 	}
 
 	let lastView: EmailView | null = null;
@@ -85,12 +108,36 @@
 			<li role="none"><button type="button" role="menuitem" onclick={() => (menuOpen = false)}>Cancel</button></li>
 		</ul>
 	{/if}
+	{#if sent}
+		<span class="after" data-testid="brochure-sent">
+			<span role="status">{waSent ? 'Brochure and WhatsApp sent.' : 'Brochure sent.'}</span>
+			{#if !waSent}
+				<button
+					type="button"
+					class="btn quiet"
+					onclick={followUp}
+					aria-disabled={mutator.busy ? 'true' : undefined}
+					data-testid="whatsapp-follow-up">Send WhatsApp follow-up</button
+				>
+			{/if}
+		</span>
+	{/if}
 </span>
 
 <style>
 	.brochure {
 		position: relative;
-		display: inline-block;
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		align-items: center;
+	}
+	.after {
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		align-items: center;
+		color: var(--text-2);
 	}
 	.menu {
 		position: absolute;

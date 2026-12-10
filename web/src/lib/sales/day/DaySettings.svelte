@@ -23,7 +23,7 @@
 	const canTeam = $derived(!!me?.studio_caps?.includes('users.manage') && !me?.preview_of);
 
 	let loaded = $state(false);
-	let maxTries = $state(4);
+	let maxTries = $state(5);
 	let gap = $state(2);
 	let alternate = $state(true);
 	let start = $state('09:00');
@@ -100,7 +100,7 @@
 		<FormMessage {message} {attempt} />
 
 		<form class="ui-form rule" onsubmit={saveDay} novalidate aria-label="Retry rule and working hours">
-			<Field label="Tries before a lead is parked" width="date">
+			<Field label="Tries per rep" hint="When they run out, the lead goes to another rep once, then waits in Parked." width="date">
 				{#snippet children(a)}<input class="input" type="number" min="1" max="10" bind:value={maxTries} {...a.input} data-testid="day-max-tries" />{/snippet}
 			</Field>
 			<Field label="Working days between tries" width="date">

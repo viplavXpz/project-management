@@ -19,6 +19,7 @@
 	import SendBrochure from '$lib/sales/google/SendBrochure.svelte';
 	import WhatsAppTab from '$lib/sales/whatsapp/WhatsAppTab.svelte';
 	import CompanyPeople from '$lib/sales/people/CompanyPeople.svelte';
+	import { sdrText } from '$lib/sales/followups';
 	import { localTime } from '$lib/sales/people/local-time';
 	import NoteBox from '$lib/sales/people/NoteBox.svelte';
 	import PersonHeader from '$lib/sales/people/PersonHeader.svelte';
@@ -85,6 +86,7 @@
 			person.company_name,
 			person.location,
 			canSeeAll ? `Owner: ${ownerText(person)}` : '',
+			sdrText(person),
 			person.time_zone && localTime(person.time_zone) ? `local time ${localTime(person.time_zone)}` : ''
 		]
 			.filter(Boolean)

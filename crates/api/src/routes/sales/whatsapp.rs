@@ -26,6 +26,7 @@ use domain::sales::chat::refusal::{UNREACHABLE, refusal_message};
 use domain::sales::chat::{
     FillPerson, SendBlock, Window, check_send, fill, render_preview, validate_template, window,
 };
+use domain::sales::followups::WhatsAppFollowUpKey;
 use domain::sales::ids::SalesPersonId;
 use domain::sales::inbox::Channel;
 use domain::sales::live::SalesTopic;
@@ -49,6 +50,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/sales/whatsapp/media/{attachment_id}", get(media))
         .route("/api/sales/whatsapp/{person_id}", get(thread))
         .route("/api/sales/whatsapp/{person_id}/send", post(send))
+        .route("/api/sales/whatsapp/{person_id}/follow-up", post(follow_up))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -323,6 +325,20 @@ fn clean_text(t: &str) -> String {
         .to_string()
 }
 
+/// The `Idempotency-Key` header, when sent: printable, at most 200 characters.
+fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
+    match headers.get("idempotency-key") {
+        None => Ok(None),
+        Some(v) => {
+            let v = v.to_str().map_err(|_| ApiError::InvalidRequest)?.trim();
+            if v.is_empty() || v.len() > 200 || !v.is_ascii() {
+                return Err(ApiError::InvalidRequest);
+            }
+            Ok(Some(v.to_string()))
+        }
+    }
+}
+
 enum Prep {
     Gate(Gate),
     Blocked(SendBlock),
@@ -365,16 +381,7 @@ async fn send(
     let person = SalesPersonId(id);
     let now = state.clock.now();
     let Json(body) = body.map_err(ApiError::bad_json)?;
-    let idem = match headers.get("idempotency-key") {
-        None => None,
-        Some(v) => {
-            let v = v.to_str().map_err(|_| ApiError::InvalidRequest)?.trim();
-            if v.is_empty() || v.len() > 200 || !v.is_ascii() {
-                return Err(ApiError::InvalidRequest);
-            }
-            Some(v.to_string())
-        }
-    };
+    let idem = idempotency_key(&headers)?;
     let (text, template_name) = match (&body.text, &body.template) {
         (Some(t), None) => {
             let t = clean_text(t);
@@ -388,6 +395,22 @@ async fn send(
     };
     let seen_at = body.seen_at.map_or(now, |s| s.min(now));
 
+    deliver(&state, &p, person, idem, text, template_name, seen_at, now).await
+}
+
+/// Send `text` or the template `template_name` to `person` as `p` (the rules, the provider, the
+/// record): the one send path of the sales area.
+#[allow(clippy::too_many_arguments)]
+async fn deliver(
+    state: &AppState,
+    p: &domain::principal::Principal,
+    person: SalesPersonId,
+    idem: Option<String>,
+    text: Option<String>,
+    template_name: Option<String>,
+    seen_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<Response, ApiError> {
     // 1. Check the rules and save the message as queued (so a repeat press finds it).
     let prep = with_user(&state.db, p.user_id, async |c| {
         let Some(row) = people::person(c, person).await? else {
@@ -500,7 +523,7 @@ async fn send(
     };
 
     // 2. Straight to Meta, through the sender sales uses (never the notifier's outbox).
-    let sender = state.sales.whatsapp.sender(&state);
+    let sender = state.sales.whatsapp.sender(state);
     let sent = match &go.template {
         None => sender.send_text(&go.to, &go.text).await,
         Some((t, values)) => {
@@ -590,6 +613,42 @@ async fn send(
             ))
         }
     }
+}
+
+/// `POST /api/sales/whatsapp/{person_id}/follow-up`: the one-click WhatsApp after the brochure.
+/// Sends the template the sales lead chose (`chat.follow_up`, `cgi_call_followup` by default)
+/// through the same path and rules as any send: opted out and do-not-contact refuse; a template
+/// may go outside the 24-hour window.
+#[utoipa::path(
+    post, path = "/api/sales/whatsapp/{person_id}/follow-up", tag = "sales",
+    security(("session" = [])),
+    params(
+        ("person_id" = Uuid, Path),
+        ("Idempotency-Key" = Option<String>, Header, description = "The same key sends once")
+    ),
+    responses(
+        (status = 201, body = WaSendResult),
+        (status = 404, description = "not_found"),
+        (status = 409, description = "opted_out | do_not_contact | no_main_number | claim_first"),
+        (status = 422, description = "unknown_template: the chosen template is gone or off"),
+        (status = 502, description = "provider_refused")
+    )
+)]
+async fn follow_up(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let person = SalesPersonId(id);
+    let now = state.clock.now();
+    let idem = idempotency_key(&headers)?;
+    let template = with_user(&state.db, p.user_id, async |c| {
+        settings::get::<WhatsAppFollowUpKey>(c, p.studio_id).await
+    })
+    .await?
+    .template;
+    deliver(&state, &p, person, idem, None, Some(template), now, now).await
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -712,7 +771,7 @@ async fn templates_put(
 /// This module's slice of the OpenAPI contract.
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(thread, send, media, templates_get, templates_put),
+    paths(thread, send, follow_up, media, templates_get, templates_put),
     components(schemas(
         WaMessage,
         WaMedia,

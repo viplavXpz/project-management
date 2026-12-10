@@ -255,11 +255,12 @@ async fn a_missed_call_wrap_up_uses_the_real_retry_rule(pool: PgPool) {
     )
     .await;
     let miss = json!({ "source": "phone", "connected": false });
-    // Lane B's rule: two working days on, alternating morning and afternoon, four tries.
+    // Lane B's rule: two working days on, alternating morning and afternoon, five tries.
     let steps = [
         (ist(MON, 10, 0), 1, ist((2026, 12, 9), 14, 30)),
         (ist((2026, 12, 9), 14, 30), 2, ist((2026, 12, 11), 10, 30)),
         (ist((2026, 12, 11), 10, 30), 3, ist((2026, 12, 15), 14, 30)),
+        (ist((2026, 12, 15), 14, 30), 4, ist((2026, 12, 17), 10, 30)),
     ];
     for (n, (at, tries, next)) in steps.into_iter().enumerate() {
         h.clock.set(at);
@@ -269,7 +270,7 @@ async fn a_missed_call_wrap_up_uses_the_real_retry_rule(pool: PgPool) {
             assert_eq!(names(&today, "retry"), ["Sana Iqbal"], "{today}");
             assert_eq!(
                 item(&today, "Sana Iqbal")["reason"],
-                json!(format!("attempt {} of 4", n + 1))
+                json!(format!("attempt {} of 5", n + 1))
             );
         }
         let r = wrap_up(&h, w.rep_a, p, miss.clone()).await;
@@ -282,12 +283,15 @@ async fn a_missed_call_wrap_up_uses_the_real_retry_rule(pool: PgPool) {
         let (_, today) = send(&h, w.rep_a, Method::GET, "/api/sales/today", None).await;
         assert_eq!(totals(&today), [0, 0, 0, 0], "{today}");
     }
-    // The fourth miss parks the person.
-    h.clock.set(ist((2026, 12, 15), 14, 30));
+    // The fifth miss parks the person (and asks for a move to another rep, made by a job).
+    h.clock.set(ist((2026, 12, 17), 10, 30));
     let r = wrap_up(&h, w.rep_a, p, miss.clone()).await;
     assert_eq!(
         r,
-        json!({ "next_person_id": null, "tries": 4, "next_try_at": null, "parked": true })
+        json!({
+            "next_person_id": null, "tries": 5, "next_try_at": null, "parked": true,
+            "moving_on": true, "follow_up_on": null, "follow_up_time": null
+        })
     );
     let (st, parked) = send(&h, w.lead, Method::GET, "/api/sales/parked", None).await;
     assert_eq!(st, StatusCode::OK);
@@ -305,7 +309,7 @@ async fn a_missed_call_wrap_up_uses_the_real_retry_rule(pool: PgPool) {
     let summaries: Vec<String> = entries(&h, p).await.into_iter().map(|e| e.1).collect();
     assert_eq!(
         summaries,
-        (1..=4)
+        (1..=5)
             .map(|n| format!("NR. No answer, attempt {n}."))
             .collect::<Vec<_>>()
     );

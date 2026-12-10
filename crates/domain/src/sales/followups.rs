@@ -1,0 +1,376 @@
+//! Follow-ups the sales lead asked for after launch (Dec 2026):
+//!
+//! - **Retry and reshuffle.** When a person's tries run out with no answer, they move once, by
+//!   themselves, to another rep ([`pick_rep`]); the second time they are parked as before.
+//! - **"Later today"** on the after-call card: a call-back a few hours on, or the next working
+//!   morning when that is past the rep's working hours ([`later_today`]).
+//! - **WhatsApp after the brochure**: the template sent by one click ([`WhatsAppFollowUp`]).
+//! - **A closer after the meeting**: a person who takes leads that reach DC ([`Closer`]).
+//!
+//! Every rule takes "now" as an argument (never the database clock).
+
+use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Timelike, Utc};
+use chrono_tz::Tz;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::day::settings::Hours;
+use super::settings::SettingKey;
+
+/// Studio setting "day.later_today": how many hours "Later today" puts a call-back ahead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(default)]
+pub struct LaterToday {
+    /// 1 to 8.
+    pub hours: u8,
+}
+
+impl Default for LaterToday {
+    fn default() -> Self {
+        LaterToday { hours: 3 }
+    }
+}
+
+pub struct LaterTodayKey;
+impl SettingKey for LaterTodayKey {
+    const KEY: &'static str = "day.later_today";
+    type Value = LaterToday;
+}
+
+/// The template the launch had made for a follow-up after a call (design §8.4).
+pub const DEFAULT_FOLLOW_UP_TEMPLATE: &str = "cgi_call_followup";
+
+/// Studio setting "chat.follow_up": the WhatsApp template sent after the brochure.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(default)]
+pub struct WhatsAppFollowUp {
+    /// A template name of `app.sales_wa_templates`.
+    pub template: String,
+}
+
+impl Default for WhatsAppFollowUp {
+    fn default() -> Self {
+        WhatsAppFollowUp {
+            template: DEFAULT_FOLLOW_UP_TEMPLATE.into(),
+        }
+    }
+}
+
+pub struct WhatsAppFollowUpKey;
+impl SettingKey for WhatsAppFollowUpKey {
+    const KEY: &'static str = "chat.follow_up";
+    type Value = WhatsAppFollowUp;
+}
+
+/// Studio setting "lead.closer": who closes deals after a meeting. Empty: nobody (off).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(default)]
+pub struct Closer {
+    /// A sales user of the studio.
+    pub user_id: Option<Uuid>,
+}
+
+pub struct CloserKey;
+impl SettingKey for CloserKey {
+    const KEY: &'static str = "lead.closer";
+    type Value = Closer;
+}
+
+/// The status that sends a lead to the closer (Discovery call done).
+pub const DISCOVERY_DONE: &str = "DC";
+
+/// Does a status change from `from` to `to` send the lead to the closer?
+pub fn goes_to_closer(from: &str, to: &str) -> bool {
+    to == DISCOVERY_DONE && from != DISCOVERY_DONE
+}
+
+/// Why a follow-up setting was refused (the API's `422` code).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowUpSettingError {
+    LaterToday,
+    Template,
+    Closer,
+}
+
+impl FollowUpSettingError {
+    pub fn code(self) -> &'static str {
+        match self {
+            FollowUpSettingError::LaterToday => "later_today_out_of_range",
+            FollowUpSettingError::Template => "unknown_template",
+            FollowUpSettingError::Closer => "closer_not_in_sales",
+        }
+    }
+}
+
+/// "Later today" is 1 to 8 hours ahead.
+pub fn check_later_today(v: &LaterToday) -> Result<(), FollowUpSettingError> {
+    if (1..=8).contains(&v.hours) {
+        Ok(())
+    } else {
+        Err(FollowUpSettingError::LaterToday)
+    }
+}
+
+/// The call-back "Later today" sets, on the rep's own clock (the follow-up date and time Today
+/// reads in the rep's zone): `delay_hours` from `now`, to the minute. When that is past the end
+/// of working hours, or today is not a working day, the start of the next working day; when it
+/// is before the start of a working day, that day's start.
+pub fn later_today(
+    now: DateTime<Utc>,
+    rep_zone: Tz,
+    hours: &Hours,
+    delay_hours: u8,
+    is_working_day: impl Fn(NaiveDate) -> bool,
+) -> (NaiveDate, NaiveTime) {
+    let local = now.with_timezone(&rep_zone);
+    let today = local.date_naive();
+    let target = local.naive_local() + Duration::hours(i64::from(delay_hours));
+    let target_time = target
+        .time()
+        .with_second(0)
+        .and_then(|t| t.with_nanosecond(0))
+        .unwrap_or(target.time());
+    if is_working_day(today) && target.date() == today && target_time < hours.end {
+        return (today, target_time.max(hours.start));
+    }
+    let mut day = today;
+    for _ in 0..366 {
+        day = day.succ_opt().unwrap_or(day);
+        if is_working_day(day) {
+            return (day, hours.start);
+        }
+    }
+    (today.succ_opt().unwrap_or(today), hours.start)
+}
+
+/// A rep who might take a person whose tries ran out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub rep: Uuid,
+    pub name: String,
+    /// People they own who are not closed and not parked.
+    pub open: i64,
+    /// Away on their own today.
+    pub away: bool,
+    /// Their country, segment and list limits take this person.
+    pub takes: bool,
+}
+
+/// The rep a person moves to when their tries run out: never `from`, never a rep away today or
+/// whose limits do not take the person; the fewest open leads first, then by name. `None` when
+/// nobody qualifies (the person is parked as before).
+pub fn pick_rep(candidates: &[Candidate], from: Option<Uuid>) -> Option<Uuid> {
+    candidates
+        .iter()
+        .filter(|c| Some(c.rep) != from && !c.away && c.takes)
+        .min_by(|a, b| {
+            (a.open, a.name.to_lowercase(), a.rep).cmp(&(b.open, b.name.to_lowercase(), b.rep))
+        })
+        .map(|c| c.rep)
+}
+
+/// The timeline line of a reshuffle: "No answer 5 times; moved from Asha to Meera".
+pub fn reshuffle_text(tries: i32, from: &str, to: &str) -> String {
+    let times = if tries == 1 {
+        "once".to_string()
+    } else {
+        format!("{tries} times")
+    };
+    format!("No answer {times}; moved from {from} to {to}")
+}
+
+/// The timeline line of a move to the closer: "Moved to Devyani for closure after the meeting".
+pub fn closer_text(closer: &str) -> String {
+    format!("Moved to {closer} for closure after the meeting")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Datelike, TimeZone, Weekday};
+
+    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    fn t(h: u32, m: u32) -> NaiveTime {
+        NaiveTime::from_hms_opt(h, m, 0).unwrap()
+    }
+
+    fn at(zone: Tz, day: NaiveDate, h: u32, m: u32, s: u32) -> DateTime<Utc> {
+        zone.with_ymd_and_hms(day.year(), day.month(), day.day(), h, m, s)
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    fn weekdays(day: NaiveDate) -> bool {
+        !matches!(day.weekday(), Weekday::Sat | Weekday::Sun)
+    }
+
+    const IST: Tz = chrono_tz::Asia::Kolkata;
+    const LONDON: Tz = chrono_tz::Europe::London;
+
+    #[test]
+    fn defaults_are_the_sales_leads() {
+        assert_eq!(LaterToday::default().hours, 3);
+        assert_eq!(WhatsAppFollowUp::default().template, "cgi_call_followup");
+        assert_eq!(Closer::default().user_id, None);
+        // A stored value with a missing field reads the default.
+        let v: LaterToday = serde_json::from_str("{}").unwrap();
+        assert_eq!(v.hours, 3);
+    }
+
+    #[test]
+    fn later_today_is_1_to_8_hours() {
+        for ok in [1, 3, 8] {
+            assert!(check_later_today(&LaterToday { hours: ok }).is_ok(), "{ok}");
+        }
+        for bad in [0, 9, 24] {
+            assert_eq!(
+                check_later_today(&LaterToday { hours: bad }),
+                Err(FollowUpSettingError::LaterToday),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            FollowUpSettingError::LaterToday.code(),
+            "later_today_out_of_range"
+        );
+    }
+
+    #[test]
+    fn later_today_inside_working_hours_is_today_a_few_hours_on() {
+        // Wednesday 11:07:42 in India: back at 14:07 the same day.
+        let wed = d(2026, 12, 9);
+        let r = later_today(at(IST, wed, 11, 7, 42), IST, &Hours::default(), 3, weekdays);
+        assert_eq!(r, (wed, t(14, 7)));
+    }
+
+    #[test]
+    fn later_today_past_working_hours_is_the_next_working_morning() {
+        let hours = Hours::default();
+        // Wednesday 15:30 + 3 h = 18:30, past 18:00: Thursday 09:00.
+        let wed = d(2026, 12, 9);
+        let r = later_today(at(IST, wed, 15, 30, 0), IST, &hours, 3, weekdays);
+        assert_eq!(r, (d(2026, 12, 10), t(9, 0)));
+        // Exactly the end of the day is outside it too.
+        let r = later_today(at(IST, wed, 15, 0, 0), IST, &hours, 3, weekdays);
+        assert_eq!(r, (d(2026, 12, 10), t(9, 0)));
+        // Friday evening: Monday morning.
+        let fri = d(2026, 12, 11);
+        let r = later_today(at(IST, fri, 16, 0, 0), IST, &hours, 3, weekdays);
+        assert_eq!(r, (d(2026, 12, 14), t(9, 0)));
+        // Late at night, the clock passing midnight: the next working morning.
+        let r = later_today(at(IST, wed, 22, 0, 0), IST, &hours, 3, weekdays);
+        assert_eq!(r, (d(2026, 12, 10), t(9, 0)));
+        // A holiday is skipped like a weekend.
+        let r = later_today(at(IST, wed, 16, 0, 0), IST, &hours, 3, |x| {
+            weekdays(x) && x != d(2026, 12, 10)
+        });
+        assert_eq!(r, (d(2026, 12, 11), t(9, 0)));
+    }
+
+    #[test]
+    fn later_today_early_in_the_morning_waits_for_the_start() {
+        let wed = d(2026, 12, 9);
+        let r = later_today(at(IST, wed, 5, 0, 0), IST, &Hours::default(), 3, weekdays);
+        assert_eq!(r, (wed, t(9, 0)));
+    }
+
+    #[test]
+    fn later_today_on_a_day_off_is_the_next_working_morning() {
+        let sat = d(2026, 12, 12);
+        let r = later_today(at(IST, sat, 10, 0, 0), IST, &Hours::default(), 3, weekdays);
+        assert_eq!(r, (d(2026, 12, 14), t(9, 0)));
+    }
+
+    #[test]
+    fn later_today_follows_the_reps_own_zone() {
+        // 14:00 in London is 19:30 in India. A London rep: 17:00 London, inside the day.
+        let wed = d(2026, 12, 9);
+        let now = at(LONDON, wed, 14, 0, 0);
+        assert_eq!(
+            later_today(now, LONDON, &Hours::default(), 3, weekdays),
+            (wed, t(17, 0))
+        );
+        // The same instant for a rep in India is past their day.
+        assert_eq!(
+            later_today(now, IST, &Hours::default(), 3, weekdays),
+            (d(2026, 12, 10), t(9, 0))
+        );
+        // A London rep at 16:00 + 3 h: Thursday 09:00 London.
+        let r = later_today(
+            at(LONDON, wed, 16, 0, 0),
+            LONDON,
+            &Hours::default(),
+            3,
+            weekdays,
+        );
+        assert_eq!(r, (d(2026, 12, 10), t(9, 0)));
+    }
+
+    fn cand(n: u128, name: &str, open: i64) -> Candidate {
+        Candidate {
+            rep: Uuid::from_u128(n),
+            name: name.into(),
+            open,
+            away: false,
+            takes: true,
+        }
+    }
+
+    #[test]
+    fn pick_rep_takes_the_fewest_open_leads_never_the_same_rep() {
+        let asha = cand(1, "Asha", 0);
+        let meera = cand(2, "Meera", 7);
+        let kabir = cand(3, "Kabir", 3);
+        let all = [asha.clone(), meera.clone(), kabir.clone()];
+        // Asha has the fewest, but the person comes from her.
+        assert_eq!(pick_rep(&all, Some(asha.rep)), Some(kabir.rep));
+        assert_eq!(pick_rep(&all, Some(kabir.rep)), Some(asha.rep));
+        // A tie goes by name.
+        let tie = [cand(4, "Zoe", 2), cand(5, "Bina", 2)];
+        assert_eq!(pick_rep(&tie, None), Some(Uuid::from_u128(5)));
+    }
+
+    #[test]
+    fn pick_rep_skips_the_away_and_those_whose_limits_say_no() {
+        let mut away = cand(1, "Asha", 0);
+        away.away = true;
+        let mut limited = cand(2, "Meera", 1);
+        limited.takes = false;
+        let busy = cand(3, "Kabir", 40);
+        let from = Uuid::from_u128(9);
+        assert_eq!(
+            pick_rep(&[away.clone(), limited.clone(), busy.clone()], Some(from)),
+            Some(busy.rep)
+        );
+        assert_eq!(pick_rep(&[away, limited], Some(from)), None);
+        assert_eq!(pick_rep(&[cand(9, "Self", 0)], Some(from)), None);
+        assert_eq!(pick_rep(&[], Some(from)), None);
+    }
+
+    #[test]
+    fn the_timeline_lines() {
+        assert_eq!(
+            reshuffle_text(5, "Asha", "Meera"),
+            "No answer 5 times; moved from Asha to Meera"
+        );
+        assert_eq!(
+            reshuffle_text(1, "Asha", "Meera"),
+            "No answer once; moved from Asha to Meera"
+        );
+        assert_eq!(
+            closer_text("Devyani"),
+            "Moved to Devyani for closure after the meeting"
+        );
+    }
+
+    #[test]
+    fn only_reaching_dc_goes_to_the_closer() {
+        assert!(goes_to_closer("MS", "DC"));
+        assert!(goes_to_closer("CB", "DC"));
+        assert!(!goes_to_closer("DC", "DC"));
+        assert!(!goes_to_closer("MS", "CB"));
+    }
+}

@@ -87,7 +87,7 @@ pub async fn send(
 const MON: (i32, u32, u32) = (2026, 12, 7);
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_miss_sets_the_next_try_and_a_fourth_miss_parks(pool: PgPool) {
+async fn a_miss_sets_the_next_try_and_a_fifth_miss_parks(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
     let p = person_of(&h, &w, w.rep_a, "Sana Iqbal").await;
@@ -98,7 +98,8 @@ async fn a_miss_sets_the_next_try_and_a_fourth_miss_parks(pool: PgPool) {
         AttemptOutcome {
             tries: 1,
             next_try_at: Some(ist((2026, 12, 9), 14, 30)),
-            parked: false
+            parked: false,
+            moving_on: false
         }
     );
     let o = attempt(&h, &w, w.rep_a, p, false, ist((2026, 12, 9), 14, 30)).await;
@@ -110,16 +111,23 @@ async fn a_miss_sets_the_next_try_and_a_fourth_miss_parks(pool: PgPool) {
     );
     let o = attempt(&h, &w, w.rep_a, p, false, ist((2026, 12, 15), 14, 30)).await;
     assert_eq!(
+        (o.tries, o.next_try_at),
+        (4, Some(ist((2026, 12, 17), 10, 30)))
+    );
+    // Five tries by default; the first time they run out, a move to another rep is asked for.
+    let o = attempt(&h, &w, w.rep_a, p, false, ist((2026, 12, 17), 10, 30)).await;
+    assert_eq!(
         o,
         AttemptOutcome {
-            tries: 4,
+            tries: 5,
             next_try_at: None,
-            parked: true
+            parked: true,
+            moving_on: true
         }
     );
     let (tries, next, parked) = retry_state(&h, p).await;
-    assert_eq!((tries, next), (4, None));
-    assert_eq!(parked, Some(ist((2026, 12, 15), 14, 30)));
+    assert_eq!((tries, next), (5, None));
+    assert_eq!(parked, Some(ist((2026, 12, 17), 10, 30)));
 
     // Another rep cannot record an attempt on someone they do not see.
     let studio = w.studio;
@@ -151,7 +159,7 @@ async fn an_answered_call_resets_tries_and_unparks(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
     let p = person_of(&h, &w, w.rep_a, "Sana Iqbal").await;
-    for _ in 0..4 {
+    for _ in 0..5 {
         attempt(&h, &w, w.rep_a, p, false, ist(MON, 10, 0)).await;
     }
     let (status, body) = send(&h, Method::GET, "/api/sales/parked", w.lead, None).await;
@@ -167,7 +175,8 @@ async fn an_answered_call_resets_tries_and_unparks(pool: PgPool) {
         AttemptOutcome {
             tries: 0,
             next_try_at: None,
-            parked: false
+            parked: false,
+            moving_on: false
         }
     );
     let (_, body) = send(&h, Method::GET, "/api/sales/parked", w.lead, None).await;
@@ -216,7 +225,7 @@ async fn day_settings_round_trip_and_refuse_nonsense(pool: PgPool) {
     assert_eq!(
         body,
         json!({
-            "retry": { "max_tries": 4, "gap_working_days": 2, "alternate_half_day": true },
+            "retry": { "max_tries": 5, "gap_working_days": 2, "alternate_half_day": true },
             "hours": { "start": "09:00:00", "end": "18:00:00" }
         })
     );
@@ -321,7 +330,7 @@ async fn bring_back_resets_and_can_move_to_another_rep(pool: PgPool) {
     let p1 = person_of(&h, &w, w.rep_a, "Sana Iqbal").await;
     let p2 = person_of(&h, &w, w.rep_a, "Vikram Bose").await;
     for p in [p1, p2] {
-        for _ in 0..4 {
+        for _ in 0..5 {
             attempt(&h, &w, w.rep_a, p, false, ist(MON, 10, 0)).await;
         }
     }
@@ -398,7 +407,7 @@ async fn close_parked_sets_a_closed_status(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
     let p = person_of(&h, &w, w.rep_a, "Sana Iqbal").await;
-    for _ in 0..4 {
+    for _ in 0..5 {
         attempt(&h, &w, w.rep_a, p, false, ist(MON, 10, 0)).await;
     }
     let (status, body) = send(

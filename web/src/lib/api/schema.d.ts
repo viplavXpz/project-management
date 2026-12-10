@@ -4055,6 +4055,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/settings/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_follow_ups"];
+        put: operations["put_follow_ups"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/settings/lead": {
         parameters: {
             query?: never;
@@ -4177,6 +4193,28 @@ export interface paths {
         get: operations["thread"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/whatsapp/{person_id}/follow-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/sales/whatsapp/{person_id}/follow-up`: the one-click WhatsApp after the brochure.
+         *     Sends the template the sales lead chose (`chat.follow_up`, `cgi_call_followup` by default)
+         *     through the same path and rules as any send: opted out and do-not-contact refuse; a template
+         *     may go outside the 24-hour window.
+         */
+        post: operations["follow_up"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6494,6 +6532,24 @@ export interface components {
             /** Format: uuid */
             version_id: string;
         };
+        /** @description The follow-up settings, read and written together. */
+        FollowUpSettings: {
+            /**
+             * Format: uuid
+             * @description Who closes deals after a meeting: a sales user. `null`: nobody (leads stay with their rep).
+             */
+            closer_id?: string | null;
+            /**
+             * Format: int32
+             * @description How many hours "Later today" puts a call-back ahead: 1 to 8 (default 3).
+             */
+            later_today_hours: number;
+            /**
+             * @description The WhatsApp template sent after the brochure: an active template's name (default
+             *     `cgi_call_followup`).
+             */
+            whatsapp_template: string;
+        };
         FpsView: {
             /** Format: int32 */
             den: number;
@@ -8034,6 +8090,13 @@ export interface components {
             owner_name?: string | null;
             parked: boolean;
             phones: components["schemas"]["PhoneView"][];
+            /**
+             * Format: uuid
+             * @description The rep who booked the meeting, when the lead went to the closer (shown to everyone who
+             *     sees the person).
+             */
+            sdr_id?: string | null;
+            sdr_name?: string | null;
             status: string;
             time_zone?: string | null;
             /** Format: int32 */
@@ -8070,6 +8133,14 @@ export interface components {
             /** @description Only for callers who hold `sales.see_all`. */
             owner_name?: string | null;
             parked: boolean;
+            /**
+             * Format: uuid
+             * @description The rep who booked the meeting, when the lead went to the closer. Only for callers who
+             *     hold `sales.see_all`.
+             */
+            sdr_id?: string | null;
+            /** @description Only for callers who hold `sales.see_all`. */
+            sdr_name?: string | null;
             status: string;
             time_zone?: string | null;
             /** Format: int32 */
@@ -8916,7 +8987,7 @@ export interface components {
             /**
              * Format: int32
              * @description Tries before the lead is parked.
-             * @default 4
+             * @default 5
              */
             max_tries: number;
         };
@@ -10916,6 +10987,12 @@ export interface components {
         WrapUp: {
             call_id?: null | components["schemas"]["SalesCallId"];
             connected: boolean;
+            /**
+             * @description "Later today" (connected calls only): a call-back (CB) a few hours on, by the studio's
+             *     `day.later_today` setting, or the next working morning when that is past the rep's
+             *     working hours. The server sets the follow-up; a status sent with it must be CB.
+             */
+            later_today?: boolean;
             number_e164?: string | null;
             remark?: string | null;
             source: components["schemas"]["CallSource"];
@@ -10923,6 +11000,18 @@ export interface components {
         };
         /** @description What the wrap-up answers (contract C5.1). */
         WrapUpResponse: {
+            /**
+             * Format: date
+             * @description The follow-up after the call (with "Later today", the day and time it chose, on the rep's
+             *     clock).
+             */
+            follow_up_on?: string | null;
+            follow_up_time?: string | null;
+            /**
+             * @description The tries ran out for the first time: the person moves to another rep, or stays parked
+             *     for the sales lead when no other rep fits.
+             */
+            moving_on: boolean;
             next_person_id?: null | components["schemas"]["SalesPersonId"];
             /** Format: date-time */
             next_try_at?: string | null;
@@ -21230,7 +21319,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid, or onboard_instead (CO is set by onboarding, except saving CO again for someone at CO) */
+            /** @description invalid, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21526,6 +21615,67 @@ export interface operations {
                 content?: never;
             };
             /** @description max_tries_out_of_range | gap_out_of_range | hours_invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_follow_ups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpSettings"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_follow_ups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowUpSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpSettings"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description later_today_out_of_range, unknown_template or closer_not_in_sales */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21848,6 +21998,58 @@ export interface operations {
             };
             /** @description claim_first */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    follow_up: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The same key sends once */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                person_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaSendResult"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description opted_out | do_not_contact | no_main_number | claim_first */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description unknown_template: the chosen template is gone or off */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description provider_refused */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

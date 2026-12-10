@@ -13,6 +13,12 @@ pub enum WrapUpError {
     StatusRequired,
     #[error("remark_too_long")]
     RemarkTooLong,
+    /// "Later today" is for a call that connected.
+    #[error("later_today_needs_a_connected_call")]
+    LaterTodayNotConnected,
+    /// "Later today" is a call-back: no other status goes with it.
+    #[error("later_today_is_a_call_back")]
+    LaterTodayOtherStatus,
 }
 
 impl WrapUpError {
@@ -20,6 +26,8 @@ impl WrapUpError {
         match self {
             WrapUpError::StatusRequired => "status_required",
             WrapUpError::RemarkTooLong => "remark_too_long",
+            WrapUpError::LaterTodayNotConnected => "later_today_needs_a_connected_call",
+            WrapUpError::LaterTodayOtherStatus => "later_today_is_a_call_back",
         }
     }
 }
@@ -31,7 +39,12 @@ pub struct Plan {
     pub status: Option<SetStatus>,
     /// The remark, trimmed; `None` when empty.
     pub remark: Option<String>,
+    /// "Later today": `status` is CB and the database fills in its follow-up.
+    pub later_today: bool,
 }
+
+/// The status "Later today" sets: a call-back.
+pub const CALL_BACK: &str = "CB";
 
 /// Decide the status of a wrap-up. Connected: the status is required. Not connected: a sent
 /// status (the "Call back on…" choice) is applied; otherwise NR when the person is at UNKNOWN,
@@ -49,6 +62,22 @@ pub fn plan(current_status: &str, w: &WrapUp) -> Result<Plan, WrapUpError> {
     {
         return Err(WrapUpError::RemarkTooLong);
     }
+    if w.later_today {
+        if !w.connected {
+            return Err(WrapUpError::LaterTodayNotConnected);
+        }
+        if w.status.as_ref().is_some_and(|s| s.code != CALL_BACK) {
+            return Err(WrapUpError::LaterTodayOtherStatus);
+        }
+        return Ok(Plan {
+            status: Some(SetStatus {
+                code: CALL_BACK.into(),
+                ..Default::default()
+            }),
+            remark,
+            later_today: true,
+        });
+    }
     let status = if w.connected {
         Some(w.status.clone().ok_or(WrapUpError::StatusRequired)?)
     } else if let Some(s) = &w.status {
@@ -61,7 +90,11 @@ pub fn plan(current_status: &str, w: &WrapUp) -> Result<Plan, WrapUpError> {
     } else {
         None
     };
-    Ok(Plan { status, remark })
+    Ok(Plan {
+        status,
+        remark,
+        later_today: false,
+    })
 }
 
 /// The timeline line of a wrap-up: `"CB. Liked the mixer film."` when connected, and
@@ -98,7 +131,39 @@ mod tests {
                 ..Default::default()
             }),
             remark: remark.map(str::to_string),
+            later_today: false,
         }
+    }
+
+    #[test]
+    fn later_today_is_a_call_back_on_a_connected_call() {
+        let mut later = w(true, None, Some("Busy, call later"));
+        later.later_today = true;
+        let p = plan("UNKNOWN", &later).unwrap();
+        assert!(p.later_today);
+        assert_eq!(p.status.unwrap().code, "CB");
+        assert_eq!(p.remark.as_deref(), Some("Busy, call later"));
+        // CB sent with it is fine; another status is not.
+        let mut cb = w(true, Some("CB"), None);
+        cb.later_today = true;
+        assert_eq!(plan("UNKNOWN", &cb).unwrap().status.unwrap().code, "CB");
+        let mut dc = w(true, Some("DC"), None);
+        dc.later_today = true;
+        assert_eq!(
+            plan("UNKNOWN", &dc),
+            Err(WrapUpError::LaterTodayOtherStatus)
+        );
+        // Not for a call that did not connect.
+        let mut missed = w(false, None, None);
+        missed.later_today = true;
+        assert_eq!(
+            plan("UNKNOWN", &missed),
+            Err(WrapUpError::LaterTodayNotConnected)
+        );
+        assert_eq!(
+            WrapUpError::LaterTodayNotConnected.code(),
+            "later_today_needs_a_connected_call"
+        );
     }
 
     #[test]

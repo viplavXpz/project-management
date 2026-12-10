@@ -28,6 +28,8 @@ describe('which form', () => {
 		expect(formFor(true)).toBe('connected');
 		expect(buttonsFor('connected')).toContain('Save and next');
 		expect(buttonsFor('connected')).toContain('Book meeting');
+		// A call-back a few hours on, with no exact time (the sales lead, Dec 2026).
+		expect(buttonsFor('connected')).toContain('Later today');
 	});
 	it('shows a toggle between both while the provider has not said', () => {
 		expect(formFor(undefined)).toBe('either');

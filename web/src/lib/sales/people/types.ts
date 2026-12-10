@@ -36,6 +36,10 @@ export interface PersonItem {
 	last_activity_at: string | null;
 	owner_id: string | null;
 	owner_name: string | null;
+	/** The rep who booked the meeting, once the lead went to the closer (lead and Admin only in
+	 *  the list; everyone who sees the person on its page). */
+	sdr_id?: string | null;
+	sdr_name?: string | null;
 }
 
 export interface PersonPage {
@@ -147,4 +151,9 @@ export interface WrapUpResult {
 	tries: number;
 	next_try_at: string | null;
 	parked: boolean;
+	/** The tries ran out for the first time: the lead goes to another rep when one is free. */
+	moving_on?: boolean;
+	/** The follow-up after the call ("Later today" chose it), on the rep's clock. */
+	follow_up_on?: string | null;
+	follow_up_time?: string | null;
 }

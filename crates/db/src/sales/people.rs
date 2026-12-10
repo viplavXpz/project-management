@@ -59,6 +59,10 @@ pub struct PersonRow {
     pub twenty_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Moved by themselves to another rep when their tries ran out (once only).
+    pub reshuffled_at: Option<DateTime<Utc>>,
+    /// The rep who booked the meeting, kept when the lead went to the closer.
+    pub sdr_id: Option<Uuid>,
 }
 
 impl PersonRow {
@@ -81,7 +85,7 @@ pub const PERSON_COLS: &str = "id, studio_id, company_id, owner_id, name, job_ti
      lead_category, list_id, apollo_id, do_not_contact, whatsapp_opt_out, email_opt_out, \
      email_bounced, tries, last_try_at, next_try_at, parked_at, needs_whatsapp_at, \
      needs_email_at, needs_call_at, needs_whatsapp_last_at, needs_email_last_at, \n     needs_call_last_at, needs_preview, last_call_at, last_activity_at, twenty_id, \
-     created_at, updated_at";
+     created_at, updated_at, reshuffled_at, sdr_id";
 
 /// One `app.sales_companies` row.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -450,6 +454,8 @@ pub async fn set_status_by(
         },
     )
     .await?;
+    // A lead reaching DC goes to the closer, when one is set (a job: the move needs the system).
+    super::followups::ask_closer(conn, studio, person, &from, &w.code, now).await?;
     hint_person(conn, studio, owner.map(UserId), person).await?;
     Ok(StatusChange {
         from,

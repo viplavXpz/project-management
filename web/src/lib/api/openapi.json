@@ -13673,7 +13673,7 @@
             "description": "already_wrapped_up"
           },
           "422": {
-            "description": "invalid, or onboard_instead (CO is set by onboarding, except saving CO again for someone at CO)"
+            "description": "invalid, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back"
           }
         },
         "security": [
@@ -14020,6 +14020,73 @@
           },
           "422": {
             "description": "max_tries_out_of_range | gap_out_of_range | hours_invalid"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/settings/follow-ups": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "get_follow_ups",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowUpSettings"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "put_follow_ups",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowUpSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowUpSettings"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "later_today_out_of_range, unknown_template or closer_not_in_sales"
           }
         },
         "security": [
@@ -14403,6 +14470,67 @@
           },
           "409": {
             "description": "claim_first"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/whatsapp/{person_id}/follow-up": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "summary": "`POST /api/sales/whatsapp/{person_id}/follow-up`: the one-click WhatsApp after the brochure.\nSends the template the sales lead chose (`chat.follow_up`, `cgi_call_followup` by default)\nthrough the same path and rules as any send: opted out and do-not-contact refuse; a template\nmay go outside the 24-hour window.",
+        "operationId": "follow_up",
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "The same key sends once",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaSendResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "opted_out | do_not_contact | no_main_number | claim_first"
+          },
+          "422": {
+            "description": "unknown_template: the chosen template is gone or off"
+          },
+          "502": {
+            "description": "provider_refused"
           }
         },
         "security": [
@@ -21753,6 +21881,35 @@
           }
         }
       },
+      "FollowUpSettings": {
+        "type": "object",
+        "description": "The follow-up settings, read and written together.",
+        "required": [
+          "later_today_hours",
+          "whatsapp_template"
+        ],
+        "properties": {
+          "closer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Who closes deals after a meeting: a sales user. `null`: nobody (leads stay with their rep)."
+          },
+          "later_today_hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many hours \"Later today\" puts a call-back ahead: 1 to 8 (default 3).",
+            "minimum": 0
+          },
+          "whatsapp_template": {
+            "type": "string",
+            "description": "The WhatsApp template sent after the brochure: an active template's name (default\n`cgi_call_followup`)."
+          }
+        },
+        "additionalProperties": false
+      },
       "FpsView": {
         "type": "object",
         "required": [
@@ -26487,6 +26644,20 @@
               "$ref": "#/components/schemas/PhoneView"
             }
           },
+          "sdr_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The rep who booked the meeting, when the lead went to the closer (shown to everyone who\nsees the person)."
+          },
+          "sdr_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "type": "string"
           },
@@ -26600,6 +26771,21 @@
           },
           "parked": {
             "type": "boolean"
+          },
+          "sdr_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The rep who booked the meeting, when the lead went to the closer. Only for callers who\nhold `sales.see_all`."
+          },
+          "sdr_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only for callers who hold `sales.see_all`."
           },
           "status": {
             "type": "string"
@@ -29192,7 +29378,7 @@
             "type": "integer",
             "format": "int32",
             "description": "Tries before the lead is parked.",
-            "default": 4,
+            "default": 5,
             "minimum": 0
           }
         }
@@ -35083,6 +35269,10 @@
           "connected": {
             "type": "boolean"
           },
+          "later_today": {
+            "type": "boolean",
+            "description": "\"Later today\" (connected calls only): a call-back (CB) a few hours on, by the studio's\n`day.later_today` setting, or the next working morning when that is past the rep's\nworking hours. The server sets the follow-up; a status sent with it must be CB."
+          },
           "number_e164": {
             "type": [
               "string",
@@ -35115,9 +35305,28 @@
         "description": "What the wrap-up answers (contract C5.1).",
         "required": [
           "tries",
-          "parked"
+          "parked",
+          "moving_on"
         ],
         "properties": {
+          "follow_up_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The follow-up after the call (with \"Later today\", the day and time it chose, on the rep's\nclock)."
+          },
+          "follow_up_time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "moving_on": {
+            "type": "boolean",
+            "description": "The tries ran out for the first time: the person moves to another rep, or stays parked\nfor the sales lead when no other rep fits."
+          },
           "next_person_id": {
             "oneOf": [
               {

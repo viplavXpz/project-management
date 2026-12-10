@@ -85,11 +85,12 @@ test("the sales lead sees a rep's day read-only", async ({ page, request }) => {
 test('Parked: the lead brings a lead back to another rep @integration', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	const p = f.people.find((x) => x.owner_id === f.rep_a.id)!;
-	// Four unanswered calls from rep A's phone (lane A's wrap-up) park the lead. One to each of her
-	// four numbers: the same wrap-up again within a minute is the same click, refused (Ruling A4).
+	// Five unanswered calls from rep A's phone (lane A's wrap-up) park the lead. One to each of her
+	// five numbers: the same wrap-up again within a minute is the same click, refused (Ruling A4).
+	// Her company has other people Ravi is working, so she is not moved to another rep: parked.
 	await signInAs(page, f.rep_a.email);
 	const numbers = [p.phone];
-	for (const raw of ['+919811100001', '+919811100002', '+919811100003']) {
+	for (const raw of ['+919811100001', '+919811100002', '+919811100003', '+919811100004']) {
 		const res = await page.request.post(`/api/sales/people/${p.id}/phones`, { data: { raw } });
 		expect(res.ok(), await res.text()).toBeTruthy();
 		numbers.push(raw);
@@ -147,6 +148,29 @@ test('day settings: the lead changes a rep target and the Admin gives a sales ro
 	await pickOption(artist.getByTestId('team-role'), 'Sales rep');
 	await page.getByRole('button', { name: 'Make Sales rep' }).click();
 	await expect(page.getByText('is now Sales rep')).toBeVisible();
+});
+
+test('follow-up settings: the lead sets Later today and a closer after the meeting', async ({ page, request }) => {
+	const f = await salesFixture(request);
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/settings');
+	await hydrated(page);
+	const box = page.getByTestId('follow-up-settings');
+	await expect(box).toBeVisible();
+	await expect(box.getByTestId('later-today-hours')).toHaveValue('3');
+	await expect(box.getByTestId('follow-up-template')).toContainText('CGI call follow-up');
+	await expect(box.getByTestId('follow-up-closer')).toContainText('Nobody');
+	await box.getByTestId('later-today-hours').fill('9');
+	await box.getByTestId('follow-up-save').click();
+	await expect(box.getByText('Use 1 to 8 hours.')).toBeVisible();
+	await box.getByTestId('later-today-hours').fill('2');
+	await pickOption(box.getByTestId('follow-up-closer'), 'Rina Rep');
+	await box.getByTestId('follow-up-save').click();
+	await expect(page.getByText('Follow-up settings saved')).toBeVisible();
+	await page.reload();
+	await hydrated(page);
+	await expect(page.getByTestId('later-today-hours')).toHaveValue('2');
+	await expect(page.getByTestId('follow-up-closer')).toContainText('Rina Rep');
 });
 
 for (const [name, size] of [

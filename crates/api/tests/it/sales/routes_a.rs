@@ -20,6 +20,8 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/assign", &["post"]),
     ("/api/sales/statuses", &["get"]),
     ("/api/sales/settings/statuses", &["put"]),
+    // The follow-ups of Dec 2026.
+    ("/api/sales/settings/follow-ups", &["get", "put"]),
 ];
 
 /// (method, path template) that answer without a session (provider callbacks).

@@ -6,6 +6,8 @@
 //! - `day.top_up` (on demand, payload `{ rep_id }`): a rep asked for more fresh leads.
 //! - `day.cover_tick` (recurring, every 15 minutes): covers start and end by the clock's date
 //!   in the covered rep's zone.
+//! - `day.reshuffle` (on demand, payload `{ person_id }`): a person's tries ran out for the first
+//!   time; they move to another rep when one fits (`db::sales::followups::reshuffle`).
 //!
 //! Every handler runs in the system context and takes "now" from the job (the runner's clock).
 
@@ -20,12 +22,14 @@ use crate::AppState;
 pub const MORNING: &str = "day.morning";
 pub const TOP_UP: &str = "day.top_up";
 pub const COVER_TICK: &str = "day.cover_tick";
+pub const RESHUFFLE: &str = db::sales::followups::RESHUFFLE_JOB;
 
 pub fn handlers() -> Vec<(&'static str, Handler)> {
     vec![
         (MORNING, morning as Handler),
         (TOP_UP, top_up as Handler),
         (COVER_TICK, cover_tick as Handler),
+        (RESHUFFLE, reshuffle as Handler),
     ]
 }
 
@@ -97,6 +101,31 @@ fn cover_tick(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>> {
     Box::pin(async move {
         db::sales::with_system(&state.db, ctx.studio, async |c| {
             dbday::cover::tick(c, ctx.studio, ctx.now).await
+        })
+        .await
+        .map_err(retry)?;
+        Ok(())
+    })
+}
+
+fn reshuffle(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>> {
+    Box::pin(async move {
+        let Some(person) = ctx
+            .payload
+            .get("person_id")
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.parse::<uuid::Uuid>().ok())
+        else {
+            return Err(JobError::Dead("no person_id".into()));
+        };
+        db::sales::with_system(&state.db, ctx.studio, async |c| {
+            db::sales::followups::reshuffle(
+                c,
+                ctx.studio,
+                domain::sales::ids::SalesPersonId(person),
+                ctx.now,
+            )
+            .await
         })
         .await
         .map_err(retry)?;

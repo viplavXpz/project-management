@@ -17,7 +17,7 @@ export function formFor(connected: boolean | undefined | null): Form {
 export function buttonsFor(form: 'no_answer' | 'connected'): string[] {
 	return form === 'no_answer'
 		? ['Save and next', 'Call again', 'WhatsApp instead', 'Call back on…']
-		: ['Book meeting', 'Send brochure', 'Save and next'];
+		: ['Book meeting', 'Send brochure', 'Later today', 'Save and next'];
 }
 
 /** The card's own state: open or shrunk to the pill, and whether a save is under way. */
@@ -92,7 +92,11 @@ export function connectedHeading(name: string, seconds: number | null): string {
 }
 
 /** The line after a no-answer save: when the person comes back to the list. */
-export function comesBackText(res: Pick<WrapUpResult, 'next_try_at' | 'parked'>, zone = 'Asia/Kolkata'): string {
+export function comesBackText(
+	res: Pick<WrapUpResult, 'next_try_at' | 'parked'> & { moving_on?: boolean },
+	zone = 'Asia/Kolkata'
+): string {
+	if (res.parked && res.moving_on) return 'Tries used up. The lead goes to another rep, or to the sales lead if nobody is free.';
 	if (res.parked) return 'Parked: too many tries. The sales lead decides what happens next.';
 	if (!res.next_try_at) return '';
 	const day = new Date(res.next_try_at).toLocaleDateString('en-GB', { weekday: 'long', timeZone: zone });

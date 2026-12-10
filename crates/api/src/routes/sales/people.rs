@@ -219,6 +219,11 @@ pub struct PersonListItem {
     pub owner_id: Option<Uuid>,
     /// Only for callers who hold `sales.see_all`.
     pub owner_name: Option<String>,
+    /// The rep who booked the meeting, when the lead went to the closer. Only for callers who
+    /// hold `sales.see_all`.
+    pub sdr_id: Option<Uuid>,
+    /// Only for callers who hold `sales.see_all`.
+    pub sdr_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -294,6 +299,10 @@ pub struct PersonDetail {
     pub last_activity_at: Option<DateTime<Utc>>,
     pub owner_id: Option<Uuid>,
     pub owner_name: Option<String>,
+    /// The rep who booked the meeting, when the lead went to the closer (shown to everyone who
+    /// sees the person).
+    pub sdr_id: Option<Uuid>,
+    pub sdr_name: Option<String>,
     pub email: Option<String>,
     pub linkedin_url: Option<String>,
     pub location: Option<String>,
@@ -350,14 +359,20 @@ async fn person_detail(
         None => Vec::new(),
     };
     let names = owner_names(c, p).await?;
-    Ok(Some(detail_of(
+    let sdr_name = match row.sdr_id {
+        Some(s) => actor_names(c, &[s]).await?.remove(&s),
+        None => None,
+    };
+    let mut detail = detail_of(
         &row,
         phones,
         extras,
         colleagues,
         &names,
         can(p, Cap::SalesSeeAll, None),
-    )))
+    );
+    detail.sdr_name = sdr_name;
+    Ok(Some(detail))
 }
 
 fn detail_of(
@@ -390,6 +405,8 @@ fn detail_of(
         last_activity_at: row.last_activity_at,
         owner_id: see_all.then_some(row.owner_id).flatten(),
         owner_name: row.owner_id.and_then(|o| names.get(&o).cloned()),
+        sdr_id: row.sdr_id,
+        sdr_name: None,
         email: row.email.clone(),
         linkedin_url: row.linkedin_url.clone(),
         location: row.location.clone(),
@@ -519,6 +536,12 @@ async fn list_people(
         };
         let (rows, next) = list::people(c, &filter, after.as_ref(), limit).await?;
         let names = owner_names(c, &p).await?;
+        let sdrs: Vec<Uuid> = if see_all {
+            rows.iter().filter_map(|r| r.sdr_id).collect()
+        } else {
+            Vec::new()
+        };
+        let sdr_names = actor_names(c, &sdrs).await?;
         let items = rows
             .into_iter()
             .map(|r| PersonListItem {
@@ -539,6 +562,10 @@ async fn list_people(
                 last_activity_at: r.last_activity_at,
                 owner_id: see_all.then_some(r.owner_id).flatten(),
                 owner_name: r.owner_id.and_then(|o| names.get(&o).cloned()),
+                sdr_id: see_all.then_some(r.sdr_id).flatten(),
+                sdr_name: see_all
+                    .then(|| r.sdr_id.and_then(|o| sdr_names.get(&o).cloned()))
+                    .flatten(),
             })
             .collect();
         Ok::<_, Fail>(PersonPage {
@@ -1060,6 +1087,13 @@ pub struct WrapUpResponse {
     pub tries: i32,
     pub next_try_at: Option<DateTime<Utc>>,
     pub parked: bool,
+    /// The tries ran out for the first time: the person moves to another rep, or stays parked
+    /// for the sales lead when no other rep fits.
+    pub moving_on: bool,
+    /// The follow-up after the call (with "Later today", the day and time it chose, on the rep's
+    /// clock).
+    pub follow_up_on: Option<NaiveDate>,
+    pub follow_up_time: Option<NaiveTime>,
 }
 
 #[utoipa::path(
@@ -1071,7 +1105,7 @@ pub struct WrapUpResponse {
         (status = 200, body = WrapUpResponse),
         (status = 404, description = "not_found"),
         (status = 409, description = "already_wrapped_up"),
-        (status = 422, description = "invalid, or onboard_instead (CO is set by onboarding, except saving CO again for someone at CO)")
+        (status = 422, description = "invalid, onboard_instead (CO is set by onboarding, except saving CO again for someone at CO), later_today_needs_a_connected_call or later_today_is_a_call_back")
     )
 )]
 async fn wrap_up(
@@ -1095,6 +1129,9 @@ async fn wrap_up(
         tries: done.tries,
         next_try_at: done.next_try_at,
         parked: done.parked,
+        moving_on: done.moving_on,
+        follow_up_on: done.follow_up_on,
+        follow_up_time: done.follow_up_time,
     }))
 }
 

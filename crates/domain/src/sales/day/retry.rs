@@ -145,9 +145,10 @@ mod tests {
 
     #[test]
     fn the_last_try_parks() {
+        // Five tries by default (the sales lead, Dec 2026).
         let r = next_try(
             &RetryRule::default(),
-            4,
+            5,
             at(ist(), MON, 10, 0),
             ist(),
             &Hours::default(),
@@ -156,7 +157,7 @@ mod tests {
         assert_eq!(r, Retry::Park);
         let r = next_try(
             &RetryRule::default(),
-            3,
+            4,
             at(ist(), MON, 10, 0),
             ist(),
             &Hours::default(),

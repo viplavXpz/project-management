@@ -571,7 +571,10 @@ async fn it_returns_what_record_attempt_and_next_in_today_say(pool: PgPool) {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(
         r,
-        json!({ "next_person_id": null, "tries": 1, "next_try_at": "2026-12-03T05:00:00Z", "parked": false })
+        json!({
+            "next_person_id": null, "tries": 1, "next_try_at": "2026-12-03T05:00:00Z",
+            "parked": false, "moving_on": false, "follow_up_on": null, "follow_up_time": null
+        })
     );
     // The lead can wrap up a rep's person too.
     h.clock.set(h.clock.now() + chrono::Duration::hours(1));

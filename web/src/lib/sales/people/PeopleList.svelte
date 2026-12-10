@@ -12,6 +12,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { invalidate } from '$app/navigation';
+	import { sdrText } from '../followups';
 	import { ownerText } from './assign';
 	import { EMPTY_FILTERS, activeCount, toApiQuery, toQuery, type PeopleFilters } from './filters';
 	import MoveDialog from './MoveDialog.svelte';
@@ -101,7 +102,8 @@
 	const tone = (p: PersonItem) => (p.lane === 'working' ? 'orange' : p.lane === 'meeting' ? 'green' : undefined);
 	const late = (p: PersonItem) => !!p.follow_up_on && p.follow_up_on < today && p.lane === 'working';
 	// The lead sees who has each person.
-	const detail = (p: PersonItem) => [p.job_title, p.company_name, canSeeAll ? ownerText(p) : ''].filter(Boolean).join(' · ');
+	const detail = (p: PersonItem) =>
+		[p.job_title, p.company_name, canSeeAll ? ownerText(p) : '', canSeeAll ? sdrText(p) : ''].filter(Boolean).join(' · ');
 	const allPicked = $derived(items.length > 0 && items.every((p) => picked.includes(p.id)));
 </script>
 

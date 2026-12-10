@@ -32,4 +32,9 @@ pub struct WrapUp {
     pub number_e164: Option<String>,
     pub status: Option<SetStatus>,
     pub remark: Option<String>,
+    /// "Later today" (connected calls only): a call-back (CB) a few hours on, by the studio's
+    /// `day.later_today` setting, or the next working morning when that is past the rep's
+    /// working hours. The server sets the follow-up; a status sent with it must be CB.
+    #[serde(default)]
+    pub later_today: bool,
 }
