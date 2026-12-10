@@ -100,7 +100,7 @@ export function fixState(f: { done: boolean; status: string }): FixState {
 
 /** "In Draft 2, with Lena": the files for this fix are in a draft the client does not have yet. */
 export function inDraftLabel(d: { number: number; with?: string | null }): string {
-	return `In Draft ${d.number}, with ${d.with?.trim().split(/\s+/)[0] || 'the lead'}`;
+	return `In Draft ${d.number}, with ${d.with?.trim().split(/\s+/)[0] || 'the Lead Artist'}`;
 }
 
 /** "1 comment from the client to fix" / "10 comments from clients to fix"; none left: what is on its way. */

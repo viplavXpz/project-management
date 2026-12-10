@@ -56,7 +56,7 @@
 		{#if fix.handed_over}<p class="hint" data-testid="fix-handed-over">{handedOverLine(fix.handed_over)}</p>{/if}
 		{#if disputed.length > 0}
 			<p class="dispute" data-testid="fix-disputed">
-				{disputed.join(' and ')} {disputed.length === 1 ? 'disagrees' : 'disagree'} with this comment. Check with the lead before you change it.
+				{disputed.join(' and ')} {disputed.length === 1 ? 'disagrees' : 'disagree'} with this comment. Check with the Lead Artist before you change it.
 			</p>
 		{/if}
 		<div class="controls" data-guide="fix-status">

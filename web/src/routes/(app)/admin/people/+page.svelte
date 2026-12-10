@@ -153,7 +153,7 @@
 		const result = await run(() => patch(u, { role_id: roleId }), `${u.display_name} is now ${to.name}`, {
 			confirmed: true,
 			// Lowering can be taken back with the same call; raising was already asked.
-			undo: toSales || raisesAccess(from, to) || !u.role_id ? undefined : () => patch(u, { role_id: u.role_id! }),
+			undo: to.area === 'sales' || from?.area === 'sales' || raisesAccess(from, to) || !u.role_id ? undefined : () => patch(u, { role_id: u.role_id! }),
 			onSettled: (r) => {
 				if (r.status !== 'ok') again(u);
 			}
@@ -305,7 +305,7 @@
 </PageHeader>
 
 <FormMessage {message} />
-{#if teamLink}
+{#if message && teamLink}
 	<p class="notice-link"><a href={teamLink} data-testid="team-link">Open Sales > Team</a></p>
 {/if}
 {#if notice}

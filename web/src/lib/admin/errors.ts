@@ -469,7 +469,7 @@ Object.assign(MESSAGES, {
 // Plan 5 fix round: schedule refusals with their own words (gates C-2, C-4)
 Object.assign(MESSAGES, {
 	needs_milestone_edit:
-		'This would stretch its milestone, and you cannot change milestones on this project. Keep it inside the milestone, or ask a lead.',
+		'This would stretch its milestone, and you cannot change milestones on this project. Keep it inside the milestone, or ask a Lead Artist.',
 	already_assigned: 'That person is already on this milestone.',
 	assign_its_tasks: 'This milestone is split into tasks: give each task to someone instead.'
 });

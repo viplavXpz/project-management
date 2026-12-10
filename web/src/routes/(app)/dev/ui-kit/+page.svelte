@@ -21,7 +21,7 @@
 	import type { DayRange } from '$lib/ui/types';
 
 	const roles = [
-		{ value: 'lead', label: 'Lead', hint: 'Runs the project' },
+		{ value: 'lead', label: 'Lead Artist', hint: 'Runs the project' },
 		{ value: 'artist', label: 'Artist' },
 		{ value: 'client', label: 'Client viewer', disabled: true }
 	];

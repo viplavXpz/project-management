@@ -243,7 +243,7 @@
 				{:else}
 					<EmptyState
 						testid="my-work-empty"
-						line="Nothing assigned to you right now. A milestone, a task or a client comment from a lead shows up here."
+						line="Nothing assigned to you right now. A milestone, a task or a client comment from a Lead Artist shows up here."
 					/>
 				{/if}
 			{/snippet}
