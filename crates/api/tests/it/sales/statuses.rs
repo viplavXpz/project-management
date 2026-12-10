@@ -845,3 +845,146 @@ async fn recoding_dc_keeps_the_closer_and_the_discovery_count(pool: PgPool) {
     assert_eq!(st, StatusCode::OK, "{b}");
     assert_eq!(b["totals"]["discovery_done"], 2, "{b}");
 }
+
+async fn lane_row(
+    h: &Harness,
+    p: SalesPersonId,
+) -> (
+    String,
+    Option<chrono::NaiveDate>,
+    Option<chrono::DateTime<chrono::Utc>>,
+) {
+    sqlx::query_as("select lane, follow_up_on, next_try_at from app.sales_people where id = $1")
+        .bind(p.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lane_change_moves_its_people_records_it_and_refuses_the_meeting_lane_with_people(
+    pool: PgPool,
+) {
+    let (h, w) = setup(pool).await;
+    let a = person_of(&h, &w, w.rep_a, "A", "Asha", "FOK", "+919876500001").await;
+    let b = person_of(&h, &w, w.rep_b, "B", "Bala", "FOK", "+919876500002").await;
+    let set_follow_up = async |p: SalesPersonId| {
+        sqlx::query(
+            "update app.sales_people set follow_up_on = '2026-12-20', next_try_at = now() where id = $1",
+        )
+        .bind(p.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    };
+    set_follow_up(a).await;
+    set_follow_up(b).await;
+    let hints = async |topic: &str, user: UserId| -> i64 {
+        sqlx::query_scalar("select count(*) from app.live_events where topic = $1 and user_id = $2")
+            .bind(topic)
+            .bind(user.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap()
+    };
+
+    // To the meeting lane with people on it: refused, nothing changes.
+    let (st, r) = patch(&h, w.lead, "FOK", json!({ "lane": "meeting" })).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+    assert_eq!(r["code"], "meeting_lane_has_people");
+    assert_eq!(r["people"], 2);
+    assert_eq!(
+        r["message"],
+        "People on this status would have no meeting time. Move them one at a time."
+    );
+    let l = list(&h, w.lead).await;
+    assert_eq!(find(&l, "FOK").unwrap()["lane"], "working");
+    assert_eq!(lane_row(&h, a).await.0, "working");
+    // Nobody on it: allowed.
+    let (st, r) = patch(&h, w.lead, "MB", json!({ "lane": "meeting" })).await;
+    assert_eq!((st, r["moved"].as_i64()), (StatusCode::OK, Some(0)), "{r}");
+
+    // To closed: both reps' people move, their follow-up and next try go.
+    let before = (
+        hints("sales_today", w.rep_a).await,
+        hints("sales_today", w.rep_b).await,
+    );
+    let (st, r) = patch(&h, w.lead, "FOK", json!({ "lane": "closed" })).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["moved"], 2);
+    for p in [a, b] {
+        assert_eq!(lane_row(&h, p).await, ("closed".into(), None, None));
+    }
+    // Their owners' open screens hear of it.
+    assert!(hints("sales_today", w.rep_a).await > before.0);
+    assert!(hints("sales_today", w.rep_b).await > before.1);
+    assert!(hints("sales_person", w.rep_b).await > 0);
+    // One timeline entry each, in words, by the lead.
+    let (_, t) = send(
+        &h,
+        w.rep_a,
+        Method::GET,
+        &format!("/api/sales/people/{a}/timeline"),
+        None,
+    )
+    .await;
+    let e = &t["items"][0];
+    assert_eq!(
+        e["summary"],
+        "Find other KDM now counts as closed: the follow-up and next try were cleared",
+        "{t}"
+    );
+    assert_eq!(e["actor_name"], "Lata Lead");
+    assert_eq!(
+        (
+            e["data"]["lane_from"].as_str(),
+            e["data"]["lane_to"].as_str()
+        ),
+        (Some("working"), Some("closed"))
+    );
+    assert_eq!(e["data"]["lane_changed"], true);
+    assert_eq!(
+        (e["data"]["from"].as_str(), e["data"]["to"].as_str()),
+        (Some("FOK"), Some("FOK"))
+    );
+
+    // Back to working: people keep the follow-up they have.
+    set_follow_up(a).await;
+    let (st, r) = patch(&h, w.lead, "FOK", json!({ "lane": "working" })).await;
+    assert_eq!((st, r["moved"].as_i64()), (StatusCode::OK, Some(2)), "{r}");
+    let (lane, fu, _) = lane_row(&h, a).await;
+    assert_eq!(
+        (lane.as_str(), fu.map(|d| d.to_string())),
+        ("working", Some("2026-12-20".into()))
+    );
+    let (_, t) = send(
+        &h,
+        w.rep_a,
+        Method::GET,
+        &format!("/api/sales/people/{a}/timeline"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        t["items"][0]["summary"],
+        "Find other KDM now counts as working"
+    );
+
+    // Audited with the lanes and the count; a change without a lane says so too.
+    patch(&h, w.lead, "FOK", json!({ "label": "Other contact" })).await;
+    let lanes: Vec<serde_json::Value> = sqlx::query_scalar(
+        "select data -> 'lane' from app.audit_events where action = 'sales.settings_changed' \
+         and data ->> 'status' = 'FOK' order by at, id",
+    )
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        lanes,
+        [
+            json!({ "from": "working", "to": "closed", "people": 2 }),
+            json!({ "from": "closed", "to": "working", "people": 2 }),
+            serde_json::Value::Null,
+        ]
+    );
+}

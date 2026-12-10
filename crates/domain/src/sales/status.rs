@@ -263,6 +263,8 @@ pub mod messages {
     pub const SYSTEM_STATUS: &str = "The tool sets this status itself. Hide it instead.";
     pub const INVALID_MOVE_TO: &str = "Pick another status that is not hidden. People are not moved to a meeting, a discovery call or onboarded this way.";
     pub const STATUS_GONE: &str = "That status was removed. Pick another.";
+    pub const MEETING_LANE_HAS_PEOPLE: &str =
+        "People on this status would have no meeting time. Move them one at a time.";
 
     /// Removing a status people are on.
     pub fn move_to_required(people: i64) -> String {

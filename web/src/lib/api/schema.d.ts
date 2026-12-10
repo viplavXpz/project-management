@@ -10082,7 +10082,7 @@ export interface components {
             key: string;
             /**
              * Format: int64
-             * @description People moved by a removal (0 otherwise).
+             * @description People moved: by a removal, or by a lane change (0 otherwise).
              */
             moved: number;
             statuses: components["schemas"]["StatusView"][];
@@ -22071,7 +22071,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description invalid_code, code_taken, invalid_status, lane_fixed or too_many_quick_buttons; each with `message` */
+            /** @description invalid_code, code_taken, invalid_status, lane_fixed, too_many_quick_buttons, or meeting_lane_has_people (a new meeting lane while people are on the status; with `people`, the count); each with `message`. A new lane moves the status's people (`moved`: how many), closed clearing their follow-up and next try, with a timeline entry each. */
             422: {
                 headers: {
                     [name: string]: unknown;

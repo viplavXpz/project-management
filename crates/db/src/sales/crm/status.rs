@@ -207,6 +207,10 @@ pub enum StatusWriteFail {
     /// People are on it and no status to move them to was named (the count).
     #[error("move_to_required")]
     MoveToRequired(i64),
+    /// A new meeting lane while people are on the status (the count): they would have no
+    /// meeting time.
+    #[error("meeting_lane_has_people")]
+    MeetingLaneHasPeople(i64),
     /// The status to move to is this one, hidden, or not there.
     #[error("invalid_move_to")]
     InvalidMoveTo,
@@ -365,14 +369,15 @@ pub async fn create_status(
 }
 
 /// Change one status (needs `sales.settings`). A new shown code or name is one row's update:
-/// everything stored names the key. Moving reorders the whole list `0..n`.
+/// everything stored names the key. Moving reorders the whole list `0..n`. A new lane moves the
+/// status's people (`app.sales_status_relane`): answers them and their owners, for live hints.
 pub async fn update_status(
     conn: &mut PgConnection,
     actor: UserId,
     key: &str,
     p: &StatusPatch,
     now: DateTime<Utc>,
-) -> Result<(), StatusWriteFail> {
+) -> Result<Vec<(Uuid, Option<Uuid>)>, StatusWriteFail> {
     let mut rows = lock_rows(conn, false).await?;
     let Some(at) = rows.iter().position(|r| r.code == key) else {
         return Err(StatusWriteFail::NotFound);
@@ -408,7 +413,8 @@ pub async fn update_status(
     .bind(key)
     .bind(&p.short_code)
     .bind(&p.label)
-    .bind(p.lane.map(|l| l.as_str()))
+    // The lane goes through `app.sales_status_relane`, which moves the people with it.
+    .bind(None::<&str>)
     .bind(&p.colour)
     .bind(p.needs_follow_up)
     .bind(p.quick_button)
@@ -422,14 +428,26 @@ pub async fn update_status(
             StatusWriteFail::Db(e)
         }
     })?;
-    // A new lane takes the people on the status with it (the protected statuses keep theirs).
-    if let Some(lane) = p.lane
-        && lane.as_str() != before.lane
-    {
-        sqlx::query("select app.sales_status_relane($1, $2)")
+    // A new lane takes the people on the status with it (the protected statuses keep theirs);
+    // never into the meeting lane while people are on it (they would have no meeting time).
+    let new_lane = p.lane.filter(|l| l.as_str() != before.lane);
+    let mut moved: Vec<(Uuid, Option<Uuid>)> = Vec::new();
+    if let Some(lane) = new_lane {
+        if lane == Lane::Meeting {
+            let people: Option<i64> = sqlx::query_scalar("select app.sales_status_people($1)")
+                .bind(key)
+                .fetch_one(&mut *conn)
+                .await?;
+            let people = people.ok_or(StatusWriteFail::NotFound)?;
+            if people > 0 {
+                return Err(StatusWriteFail::MeetingLaneHasPeople(people));
+            }
+        }
+        moved = sqlx::query_as("select * from app.sales_status_relane($1, $2, $3)")
             .bind(key)
+            .bind(lane.as_str())
             .bind(now)
-            .execute(&mut *conn)
+            .fetch_all(&mut *conn)
             .await?;
     }
     if let Some(by) = p.move_by {
@@ -456,11 +474,14 @@ pub async fn update_status(
             "to": { "short_code": p.short_code.as_ref().unwrap_or(&before.short_code),
                     "label": p.label.as_ref().unwrap_or(&before.label) },
             "moved": p.move_by,
+            "lane": new_lane.map(|l| json!({
+                "from": before.lane, "to": l.as_str(), "people": moved.len(),
+            })),
         }),
         now,
     )
     .await?;
-    Ok(())
+    Ok(moved)
 }
 
 /// Remove a status (needs `sales.settings`), moving its people to `move_to` in the same

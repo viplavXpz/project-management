@@ -204,16 +204,22 @@ $$;
 revoke all on function app.sales_status_key_used(text) from public;
 grant execute on function app.sales_status_key_used(text) to xp_app;
 
--- A status's lane changed: its people (whoever owns them) follow, as a removal moves them (a
--- closed lane clears follow-ups and the next try). The nine keep their lane, so they are
--- refused. Holders of `sales.settings` only; the status row already has its new lane.
-create function app.sales_status_relane(p_code text, p_at timestamptz) returns void
+-- A status's lane changes, and its people (whoever owns them) go with it, as a removal moves
+-- them: a closed lane clears follow-up date and time and the next try. One Status timeline entry
+-- per person (the name and lanes of the day). Refused for the nine (their lane is fixed) and,
+-- while people are on the status, for the meeting lane: they would have no meeting time
+-- (`meeting_lane_has_people`). Holders of `sales.settings` only. Answers the people moved.
+create function app.sales_status_relane(p_code text, p_lane text, p_at timestamptz)
+returns table (moved_person uuid, moved_owner uuid)
 language plpgsql volatile security definer
 set search_path = app, pg_temp
 as $$
 declare
     v_studio uuid := app.sales_studio_id();
-    v_lane text;
+    v_actor uuid := app.current_user_id();
+    v_status app.sales_statuses;
+    v_ids uuid[] := '{}';
+    v_owners uuid[] := '{}';
 begin
     if v_studio is null or not app.sales_has_cap('sales.settings') then
         raise exception 'sales_not_found' using errcode = 'P0002';
@@ -221,18 +227,47 @@ begin
     if p_code in ('UNKNOWN', 'NR', 'RE', 'NNF', 'MS', 'CO', 'DC', 'FU', 'CB') then
         raise exception 'lane_fixed' using errcode = '23514';
     end if;
-    select lane into v_lane from app.sales_statuses where studio_id = v_studio and code = p_code;
+    select * into v_status from app.sales_statuses
+    where studio_id = v_studio and code = p_code for no key update;
     if not found then
         raise exception 'sales_not_found' using errcode = 'P0002';
     end if;
-    update app.sales_people p
-    set lane = v_lane,
-        follow_up_on = case when v_lane = 'closed' then null else p.follow_up_on end,
-        follow_up_time = case when v_lane = 'closed' then null else p.follow_up_time end,
-        next_try_at = case when v_lane = 'closed' then null else p.next_try_at end,
-        updated_at = p_at
-    where p.studio_id = v_studio and p.status = p_code and p.lane <> v_lane;
+    if p_lane = v_status.lane then
+        return;
+    end if;
+    if p_lane = 'meeting' and exists (select 1 from app.sales_people
+                                      where studio_id = v_studio and status = p_code) then
+        raise exception 'meeting_lane_has_people' using errcode = '23514';
+    end if;
+    update app.sales_statuses set lane = p_lane where studio_id = v_studio and code = p_code;
+    with moved as (
+        update app.sales_people p
+        set lane = p_lane,
+            follow_up_on = case when p_lane = 'closed' then null else p.follow_up_on end,
+            follow_up_time = case when p_lane = 'closed' then null else p.follow_up_time end,
+            next_try_at = case when p_lane = 'closed' then null else p.next_try_at end,
+            last_activity_at = greatest(p.last_activity_at, p_at),
+            updated_at = p_at
+        where p.studio_id = v_studio and p.status = p_code
+        returning p.id, p.owner_id
+    )
+    select coalesce(array_agg(m.id), '{}'), coalesce(array_agg(m.owner_id), '{}')
+    into v_ids, v_owners
+    from moved m;
+    insert into app.sales_timeline (studio_id, person_id, at, actor_id, kind, summary, data)
+    select v_studio, i, p_at, v_actor, 'status',
+           case when p_lane = 'closed'
+                then format('%s now counts as closed: the follow-up and next try were cleared',
+                            v_status.label)
+                else format('%s now counts as %s', v_status.label, p_lane)
+           end,
+           jsonb_build_object('from', v_status.code, 'to', v_status.code,
+                              'from_label', v_status.label, 'to_label', v_status.label,
+                              'lane_from', v_status.lane, 'lane_to', p_lane,
+                              'lane_changed', true)
+    from unnest(v_ids) as i;
+    return query select * from unnest(v_ids, v_owners);
 end
 $$;
-revoke all on function app.sales_status_relane(text, timestamptz) from public;
-grant execute on function app.sales_status_relane(text, timestamptz) to xp_app;
+revoke all on function app.sales_status_relane(text, text, timestamptz) from public;
+grant execute on function app.sales_status_relane(text, text, timestamptz) to xp_app;

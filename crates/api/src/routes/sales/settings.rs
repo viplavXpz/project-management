@@ -121,7 +121,7 @@ pub struct RemoveStatusBody {
 pub struct StatusesChanged {
     /// The status created, changed or removed.
     pub key: String,
-    /// People moved by a removal (0 otherwise).
+    /// People moved: by a removal, or by a lane change (0 otherwise).
     pub moved: i64,
     pub statuses: Vec<StatusView>,
 }
@@ -140,6 +140,15 @@ fn status_refusal(e: StatusWriteFail) -> Fail {
         StatusWriteFail::LaneFixed => ("lane_fixed", messages::LANE_FIXED.into()),
         StatusWriteFail::SystemStatus => ("system_status", messages::SYSTEM_STATUS.into()),
         StatusWriteFail::InvalidMoveTo => ("invalid_move_to", messages::INVALID_MOVE_TO.into()),
+        StatusWriteFail::MeetingLaneHasPeople(n) => {
+            return Fail::Coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({
+                    "error": "meeting_lane_has_people", "code": "meeting_lane_has_people",
+                    "people": n, "message": messages::MEETING_LANE_HAS_PEOPLE,
+                }),
+            );
+        }
         StatusWriteFail::MoveToRequired(n) => {
             return Fail::Coded(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -154,6 +163,27 @@ fn status_refusal(e: StatusWriteFail) -> Fail {
         StatusCode::UNPROCESSABLE_ENTITY,
         json!({ "error": code, "code": code, "message": message }),
     )
+}
+
+/// Live hints for people a status change moved: their owners' Today and person screens, and the
+/// sales lead's.
+async fn hint_moved(
+    c: &mut sqlx::PgConnection,
+    studio: domain::ids::StudioId,
+    moved: &[(Uuid, Option<Uuid>)],
+) -> Result<(), sqlx::Error> {
+    let mut owners: Vec<Uuid> = moved.iter().filter_map(|(_, o)| *o).collect();
+    owners.sort();
+    owners.dedup();
+    for o in owners {
+        let o = domain::ids::UserId(o);
+        db::sales::live::hint_user(c, studio, o, SalesTopic::Today, None).await?;
+        db::sales::live::hint_user(c, studio, o, SalesTopic::Person, None).await?;
+    }
+    if !moved.is_empty() {
+        db::sales::live::hint_all(c, studio, SalesTopic::Person, None).await?;
+    }
+    Ok(())
 }
 
 /// A name with its spaces tidied, 1 to 40 characters.
@@ -239,7 +269,7 @@ async fn create_status_route(
     responses(
         (status = 200, body = StatusesChanged),
         (status = 404),
-        (status = 422, description = "invalid_code, code_taken, invalid_status, lane_fixed or too_many_quick_buttons; each with `message`")
+        (status = 422, description = "invalid_code, code_taken, invalid_status, lane_fixed, too_many_quick_buttons, or meeting_lane_has_people (a new meeting lane while people are on the status; with `people`, the count); each with `message`. A new lane moves the status's people (`moved`: how many), closed clearing their follow-up and next try, with a timeline entry each.")
     )
 )]
 async fn update_status_route(
@@ -273,12 +303,13 @@ async fn update_status_route(
                 StatusMove::Down => 1,
             }),
         };
-        update_status(c, p.user_id, &key, &patch, now)
+        let moved = update_status(c, p.user_id, &key, &patch, now)
             .await
             .map_err(status_refusal)?;
+        hint_moved(c, p.studio_id, &moved).await?;
         Ok::<_, Fail>(StatusesChanged {
             key: key.clone(),
-            moved: 0,
+            moved: moved.len() as i64,
             statuses: status_views(c).await?,
         })
     })
@@ -316,31 +347,7 @@ async fn remove_status_route(
         let moved = remove_status(c, p.user_id, &key, b.move_to.as_deref(), now)
             .await
             .map_err(status_refusal)?;
-        // The moved people's owners see them change at once; the sales lead too.
-        let mut owners: Vec<Uuid> = moved.iter().filter_map(|(_, o)| *o).collect();
-        owners.sort();
-        owners.dedup();
-        for o in owners {
-            db::sales::live::hint_user(
-                c,
-                p.studio_id,
-                domain::ids::UserId(o),
-                SalesTopic::Today,
-                None,
-            )
-            .await?;
-            db::sales::live::hint_user(
-                c,
-                p.studio_id,
-                domain::ids::UserId(o),
-                SalesTopic::Person,
-                None,
-            )
-            .await?;
-        }
-        if !moved.is_empty() {
-            db::sales::live::hint_all(c, p.studio_id, SalesTopic::Person, None).await?;
-        }
+        hint_moved(c, p.studio_id, &moved).await?;
         Ok::<_, Fail>(StatusesChanged {
             key: key.clone(),
             moved: moved.len() as i64,
