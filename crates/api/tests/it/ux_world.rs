@@ -128,6 +128,9 @@ async fn ux_world_builds_every_person_and_the_rows_the_counts_read(pool: PgPool)
     let today = get(&h, &rep, "/api/sales/today").await;
     assert_eq!(today["called_today"], 2, "{}", today["called_today"]);
     assert!(today["target"].as_u64().unwrap() > 2);
+    // Their outcomes are saved: no wrap-up holds the rep on a person's page.
+    let waiting = get(&h, &rep, "/api/sales/calls/pending-wrap-up").await;
+    assert_eq!(waiting.as_array().unwrap().len(), 0, "{waiting}");
     let inbox = get(&h, &rep, "/api/sales/inbox/count").await;
     assert_eq!(inbox["count"], 2, "{inbox}");
     assert_eq!(w["sales"]["inbox_waiting"].as_array().unwrap().len(), 2);

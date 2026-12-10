@@ -189,6 +189,15 @@ async fn ux_world(State(state): State<AppState>) -> Result<Json<Value>, ApiError
         )
         .await?;
     }
+    // Their outcomes are saved, as a rep does after each call: a call left without one holds the
+    // rep on that person's page (the browser opens its wrap-up), and the walk could not leave it.
+    sqlx::query(
+        "update app.sales_calls set wrapped_up_at = $2 where rep_id = $1 and wrapped_up_at is null",
+    )
+    .bind(rep_a)
+    .bind(now)
+    .execute(&mut *c)
+    .await?;
     drop(c);
 
     let waiting: Vec<Value> = of_rep_a[2..4].iter().map(|p| brief(p)).collect();
