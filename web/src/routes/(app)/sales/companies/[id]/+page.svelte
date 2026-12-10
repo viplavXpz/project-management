@@ -45,7 +45,6 @@
 	<div><dt>Notes</dt><dd><InlineEdit as="text" label="Notes" value={company.notes ?? ''} required={false} placeholder="Add a note" save={field('notes')} messages={PEOPLE_MESSAGES} /></dd></div>
 </dl>
 
-<h2>People</h2>
 <CompanyPeople people={company.people} companyId={company.id} companyName={company.name} />
 
 <style>
@@ -62,9 +61,5 @@
 	dd {
 		margin: 0;
 		overflow-wrap: anywhere;
-	}
-	h2 {
-		margin: 0 0 var(--space-2);
-		font: var(--t-strong);
 	}
 </style>

@@ -81,7 +81,6 @@
 			href="/sales/companies/{c.id}"
 			detail={detail(c)}
 			date={`${c.people_count} ${c.people_count === 1 ? 'person' : 'people'}`}
-			action={{ label: 'Open', href: `/sales/companies/${c.id}` }}
 			testid="company-row"
 		/>
 	{/each}
@@ -108,13 +107,5 @@
 	.more {
 		display: flex;
 		justify-content: center;
-	}
-	.sr-only {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-		white-space: nowrap;
 	}
 </style>

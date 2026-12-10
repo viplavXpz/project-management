@@ -20,6 +20,9 @@ export const load: PageServerLoad = async ({ fetch, request, url, depends }) => 
 		if (!r.ok) error(500, await errorText(r));
 	}
 	return {
+		// The countries in use (the server's list, when it sends one); until then the list shows the
+		// countries of the people loaded.
+		countries: undefined as string[] | undefined,
 		filters,
 		page: (await people.json()) as PersonPage,
 		statuses: ((await statuses.json()) as StatusesResponse).statuses

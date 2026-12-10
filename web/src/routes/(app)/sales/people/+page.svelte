@@ -22,6 +22,6 @@
 	{/snippet}
 </PageHeader>
 
-<PeopleList page={data.page} filters={data.filters} statuses={data.statuses} {canSeeAll} {canMove} />
+<PeopleList page={data.page} filters={data.filters} statuses={data.statuses} {canSeeAll} {canMove} countries={data.countries} />
 
 <PersonForm bind:open={adding} onsaved={(id) => goto(`/sales/people/${id}`)} />
