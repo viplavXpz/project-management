@@ -8,8 +8,9 @@ use chrono::NaiveDate;
 use db::roles::seed_builtin_roles;
 use db::sales::testing as fx;
 use db::sales::with_system;
-use db::testing::{TestDb, UserStatus};
+use db::testing::{NewComment, NewFile, NewVersion, TestDb, UserStatus};
 use db::tx::with_user;
+use domain::capability::Cap;
 use domain::clock::SystemClock;
 use domain::ids::UserId;
 use domain::principal::Side;
@@ -348,22 +349,93 @@ async fn upgrade_world(url: &str) {
         .sales_staff("Lata Lead", "lata@xperie.nz", roles.sales_lead)
         .await
         .unwrap();
-    // Arun works on a project: a place on it, a milestone, a task.
+    // A custom role that runs the studio, held by someone who also sells: not the built-in
+    // Admin, so they keep the sales role (the owner's rule).
+    let runs = s
+        .role(
+            Side::Studio,
+            "Studio manager",
+            Some(domain::principal::ProjectScope::All),
+            &[Cap::ProjectView, Cap::UsersManage, Cap::RolesManage],
+        )
+        .await
+        .unwrap();
+    let sunil = s
+        .staff("Sunil Manager", "sunil@xperie.nz", runs)
+        .await
+        .unwrap();
+    s.sales_grant(sunil, roles.sales_rep).await.unwrap();
+    // Arun works on a project: a place on it, a milestone, a task, a comment to fix and a
+    // version to check (QC); and he is signed in.
     let company = s.client_company("Acme").await.unwrap();
     let project = s.project(company, "AC-1", "Acme film").await.unwrap();
     s.assign(project, arun).await.unwrap();
+    s.assign(project, asha).await.unwrap();
     let day = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
     let milestone = s
         .milestone(
             project,
             1,
             "Modelling",
-            domain::planning::MilestoneKind::Internal,
+            domain::planning::MilestoneKind::Review,
             day,
             day,
         )
         .await
         .unwrap();
+    let slot = s.slot(milestone, 0, "Hero 16:9", asha).await.unwrap();
+    let file = s
+        .file(NewFile {
+            media_kind: "image",
+            source_format: "png",
+            content_type: "image/png",
+            ..NewFile::ready(project, "review", "a1.png", asha)
+        })
+        .await
+        .unwrap();
+    let version = s
+        .version(NewVersion {
+            items: &[(slot, file)],
+            ..NewVersion::internal(milestone, 1, asha)
+        })
+        .await
+        .unwrap();
+    let item: Uuid = sqlx::query_scalar("select id from app.version_items where version_id = $1")
+        .bind(version)
+        .fetch_one(&db.admin)
+        .await
+        .unwrap();
+    let comment = s.comment(NewComment::studio(item, asha)).await.unwrap();
+    sqlx::query(
+        "insert into app.comment_assignments \
+         (comment_id, studio_id, project_id, assignee_id, assigned_by, assigned_at) \
+         select id, studio_id, project_id, $2, $3, now() from app.comments where id = $1",
+    )
+    .bind(comment)
+    .bind(arun.as_uuid())
+    .bind(asha.as_uuid())
+    .execute(&db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.qc_requests (studio_id, project_id, version_id, asked_by, checker_id, asked_at) \
+         select studio_id, project_id, id, $2, $3, now() from app.versions where id = $1",
+    )
+    .bind(version)
+    .bind(asha.as_uuid())
+    .bind(arun.as_uuid())
+    .execute(&db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.sessions (studio_id, user_id, token_hash, expires_at, last_seen_at) \
+         select studio_id, id, sha256(id::text::bytea), now() + interval '1 day', now() \
+         from app.users where id = $1",
+    )
+    .bind(arun.as_uuid())
+    .execute(&db.admin)
+    .await
+    .unwrap();
     sqlx::query(
         "insert into app.milestone_assignees (milestone_id, project_id, studio_id, user_id) \
          values ($1, $2, $3, $4)",
@@ -398,6 +470,9 @@ async fn upgrade_world(url: &str) {
         fx::person_alone(&mut c, s.id, None, "Tara Joshi", "UNKNOWN", None)
             .await
             .unwrap();
+        fx::person_alone(&mut c, s.id, Some(sunil), "Kiran Rao", "UNKNOWN", None)
+            .await
+            .unwrap();
     }
     let before = owners(&db.admin).await;
     let leads_of = |who: UserId| {
@@ -406,7 +481,7 @@ async fn upgrade_world(url: &str) {
             .filter(|o| **o == Some(who.as_uuid()))
             .count()
     };
-    assert_eq!((leads_of(asha), leads_of(arun)), (2, 1));
+    assert_eq!((leads_of(asha), leads_of(arun), leads_of(sunil)), (2, 1, 1));
 
     migrate(url, |v| v == 89).await;
 
@@ -454,6 +529,21 @@ async fn upgrade_world(url: &str) {
     .await
     .unwrap();
     assert_eq!(left, (0, 0, 0));
+    // His comment to fix is unassigned, the QC request goes back to Asha, he is signed out.
+    let after: (i64, String, i64) = sqlx::query_as(
+        "select (select count(*) from app.comment_assignments where assignee_id = $1), \
+                (select state from app.qc_requests where checker_id = $1), \
+                (select count(*) from app.sessions where user_id = $1)",
+    )
+    .bind(arun.as_uuid())
+    .fetch_one(&db.admin)
+    .await
+    .unwrap();
+    assert_eq!(after, (0, "withdrawn".to_string(), 0));
+    // Sunil runs no studio any more: a Sales rep who still owns and sees his lead.
+    assert_eq!(studio_role(sunil).await, None);
+    assert_eq!(sales_role(sunil).await.as_deref(), Some("sales_rep"));
+    assert!(!has_takes_leads(&db, sunil).await);
     // Lata is untouched.
     assert_eq!(sales_role(lata).await.as_deref(), Some("sales_lead"));
     assert_eq!(studio_role(lata).await, None);
@@ -469,7 +559,10 @@ async fn upgrade_world(url: &str) {
         .await
         .unwrap()
     };
-    assert_eq!((own(asha).await, own(arun).await), (2, 1));
+    assert_eq!(
+        (own(asha).await, own(arun).await, own(sunil).await),
+        (2, 1, 1)
+    );
     let reps: Vec<(UserId, bool)> = with_system(&db.app, s.id, async |c| {
         db::sales::access::sales_reps(c, s.id).await
     })
@@ -478,7 +571,10 @@ async fn upgrade_world(url: &str) {
     .into_iter()
     .map(|r| (r.user_id, r.is_lead))
     .collect();
-    assert_eq!(reps, vec![(arun, false), (asha, true), (lata, true)]);
+    assert_eq!(
+        reps,
+        vec![(arun, false), (asha, true), (lata, true), (sunil, false)]
+    );
     // Arun signs in as a sales person.
     let p = with_user(&db.app, arun, async |c| {
         db::principal_loader::load_principal(c, arun, &SystemClock).await
@@ -498,8 +594,10 @@ async fn upgrade_world(url: &str) {
     assert_eq!(
         audits,
         [
+            "comment.unassigned",
             "sales.role_changed",
             "sales.takes_leads_changed",
+            "user.role_changed",
             "user.role_changed"
         ]
     );

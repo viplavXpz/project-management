@@ -263,9 +263,28 @@ async fn nobody_is_left_holding_leads_they_cannot_hold(pool: PgPool) {
             json!({ "error": "move_leads_first" })
         )
     );
-    // Someone with leads who becomes Admin takes leads with it.
+    // Nor by themself: the change takes away their own right to manage people, never the check.
+    let (status, body) = patch_role(&h, second, second, w.roles.lead).await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({ "error": "move_leads_first" })
+        )
+    );
+    assert_eq!(roles_of(&h, second).await, (Some("admin".into()), None));
+    // Someone with leads who becomes Admin takes leads with it, and keeps their Google
+    // connection (no forget job: they still sell).
     let (status, _) = patch_role(&h, w.admin, w.rep_a, w.roles.admin).await;
     assert_eq!(status, StatusCode::OK);
+    let forget: i64 = sqlx::query_scalar(
+        "select count(*) from app.sales_jobs where kind = 'google.forget' and payload ->> 'user_id' = $1",
+    )
+    .bind(w.rep_a.to_string())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(forget, 0);
     let (_, team) = send(&h, Method::GET, "/api/sales/reps/team", w.admin, None).await;
     let ravi = team["people"]
         .as_array()
@@ -335,6 +354,15 @@ async fn an_admin_takes_leads_from_sales_settings(pool: PgPool) {
     // A rep sees nothing of it.
     let (status, _) = send(&h, Method::GET, "/api/sales/reps/team", w.rep_a, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    // Off when it already is: nothing changes, nothing is refused (even with old leads).
+    let anil = h
+        .studio
+        .staff("Anil Admin", "anil@xperie.nz", w.roles.admin)
+        .await
+        .unwrap();
+    lead_of(&h, w.studio, anil, "Old Lead").await;
+    let (status, body) = takes_leads(&h, w.lead, anil, false).await;
+    assert_eq!((status, body), (StatusCode::OK, json!({ "on": false })));
 
     // Not a rep: no leads for the Admin yet.
     let p = lead_of(&h, w.studio, w.rep_a, "Sana Iqbal").await;

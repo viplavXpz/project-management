@@ -473,16 +473,21 @@ async fn update(
                 Some(id) => roles::get_role(conn, id).await?,
                 None => None,
             };
-            if !users::set_role(conn, target, role.id, role.area, now).await? {
-                return Err(ApiError::NotFound);
-            }
+            let left_sales = match users::set_role(conn, target, role.id, role.area, now).await? {
+                users::RoleSwap::NotFound => return Err(ApiError::NotFound),
+                users::RoleSwap::Changed { left_sales } => left_sales,
+            };
             // Someone with open leads who becomes Admin takes leads with them (as the 0089
-            // migration did for the Admins who sold).
-            if role.builtin_key.as_deref() == Some("admin")
-                && db::sales::access::strands_leads(conn, target).await?
-            {
+            // migration did for the Admins who sold), and keeps their Google connection.
+            let takes_leads = role.builtin_key.as_deref() == Some("admin")
+                && db::sales::access::strands_leads(conn, target).await?;
+            if takes_leads {
                 db::sales::day::team::set_takes_leads(conn, p.user_id, target.as_uuid(), true, now)
                     .await?;
+            }
+            // Out of sales: their mailbox consent was for sales work.
+            if left_sales && !takes_leads {
+                users::forget_google(conn, target, now).await?;
             }
             if db::sales::access::strands_leads(conn, target).await? {
                 return Err(unprocessable("move_leads_first"));

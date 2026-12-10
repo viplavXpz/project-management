@@ -558,18 +558,18 @@ pub async fn set_studio_role(
 /// - leaving the studio side ends what hung off the studio role, as a deactivation does
 ///   (milestone, task and comment assignments, places on assigned projects; QC requests they
 ///   were checking go back by trigger), under their projects' locks;
-/// - leaving sales queues the Google "forget" job (their mailbox consent was for sales work).
+/// - leaving sales is told in the answer: the caller queues the Google "forget" job
+///   ([`forget_google`]) unless they still take leads (an Admin who takes leads).
 ///
 /// The caller checks who may give the role (`users.manage`, the role within their own, and
 /// `app.sales_may_grant` for a sales role) and that a freelancer never gets a sales role.
-/// Returns whether the person was found (a studio-side user of the context's studio).
 pub async fn set_role(
     conn: &mut sqlx::PgConnection,
     user: UserId,
     role: RoleId,
     area: crate::roles::RoleArea,
     now: DateTime<Utc>,
-) -> Result<bool, sqlx::Error> {
+) -> Result<RoleSwap, sqlx::Error> {
     use crate::roles::RoleArea;
     let found: Option<(bool, bool)> = sqlx::query_as(
         "select exists (select 1 from app.studio_memberships m where m.user_id = u.id), \
@@ -581,17 +581,22 @@ pub async fn set_role(
     .fetch_optional(&mut *conn)
     .await?;
     let Some((member, granted)) = found else {
-        return Ok(false);
+        return Ok(RoleSwap::NotFound);
     };
     match area {
-        RoleArea::Studio if member => return set_studio_role(conn, user, role, now).await,
+        RoleArea::Studio if member => {
+            return Ok(if set_studio_role(conn, user, role, now).await? {
+                RoleSwap::Changed { left_sales: false }
+            } else {
+                RoleSwap::NotFound
+            });
+        }
         RoleArea::Studio => {
             if granted {
                 sqlx::query("delete from app.sales_grants where user_id = $1")
                     .bind(user.as_uuid())
                     .execute(&mut *conn)
                     .await?;
-                forget_google(conn, user, now).await?;
             }
             sqlx::query(
                 "insert into app.studio_memberships (user_id, studio_id, role_id) \
@@ -633,12 +638,23 @@ pub async fn set_role(
             .await?;
         }
     }
-    Ok(true)
+    Ok(RoleSwap::Changed {
+        left_sales: granted && area == RoleArea::Studio,
+    })
+}
+
+/// What [`set_role`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoleSwap {
+    /// Not a studio-side person of the context's studio.
+    NotFound,
+    /// `left_sales`: a sales role was given up for a studio role.
+    Changed { left_sales: bool },
 }
 
 /// Queue the job that revokes `user`'s Google connection, if any, and forgets it: they no
 /// longer use sales.
-async fn forget_google(
+pub async fn forget_google(
     conn: &mut sqlx::PgConnection,
     user: UserId,
     now: DateTime<Utc>,

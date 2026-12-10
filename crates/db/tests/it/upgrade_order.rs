@@ -131,7 +131,9 @@ async fn main_history_order_upgrade_equals_fresh_schema() {
     let upgraded_db = format!("xp_order_up_{tag}");
     let mut admin = PgConnection::connect(&base).await.unwrap();
     for name in [&fresh_db, &upgraded_db] {
-        sqlx::query(&format!("create database \"{name}\""))
+        // From template0: the test cluster's template1 is migrated already (scripts/test-db.ps1),
+        // and a copy of it would leave both databases fully migrated before the test begins.
+        sqlx::query(&format!("create database \"{name}\" template template0"))
             .execute(&mut admin)
             .await
             .unwrap();

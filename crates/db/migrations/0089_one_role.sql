@@ -8,7 +8,7 @@
 --    who take leads are reps (app.sales_reps, is_lead = true: no fresh leads, no reshuffle).
 -- 3. A studio membership can now be deleted by someone who holds users.manage (a studio role
 --    changed for a sales role). What hung off it ends with it (QC requests it was checking).
--- 4. The data: every Admin who owns sales people or companies, or holds a sales grant with
+-- 4. The data: every built-in Admin who owns sales people or companies, or holds a sales grant with
 --    sales.use, takes leads; every Admin's sales grant goes. Anyone else holding both keeps the
 --    sales grant and loses the studio role (assignments and project places go, as for a
 --    deactivation). Nobody's lead changes owner.
@@ -110,12 +110,14 @@ $$;
 
 -- Whether p_user owns open sales people (not closed) of the context's studio while their role
 -- cannot hold leads: a role change or Takes leads off that does this is refused
--- (`move_leads_first`). Only for someone who manages people or the sales settings.
+-- (`move_leads_first`). Only for someone who manages people or the sales settings, or about
+-- oneself (asked after a change of one's own role, which may have taken those rights away).
 create function app.sales_strands_leads(p_user uuid) returns boolean
 language sql stable security definer
 set search_path = app, pg_temp
 as $$
-    select (app.current_user_has_studio_cap('users.manage')
+    select (p_user = app.current_user_id()
+            or app.current_user_has_studio_cap('users.manage')
             or app.sales_has_cap('sales.settings'))
        and exists (select 1 from app.sales_people p
                    where p.owner_id = p_user and p.studio_id = app.current_studio_id()
@@ -192,17 +194,13 @@ create trigger studio_memberships_qc_gone after delete on app.studio_memberships
 ------------------------------------------------------------------------------------------
 -- 4. The data
 ------------------------------------------------------------------------------------------
--- Who keeps the studio role: the built-in Admin, and (so that no studio is ever left without
--- one) any role that runs the studio (users.manage and roles.manage).
+-- Who keeps the studio role: the built-in Admin (the owner's rule). Every studio has that role
+-- and the last-admin rule keeps someone in it, so no studio is left without an Admin.
 create temporary table one_role_keepers on commit drop as
-select m.user_id, m.studio_id, r.builtin_key = 'admin' as builtin_admin
+select m.user_id, m.studio_id, true as builtin_admin
 from app.studio_memberships m
 join app.roles r on r.id = m.role_id and r.studio_id = m.studio_id
-where r.builtin_key = 'admin'
-   or (exists (select 1 from app.role_capabilities c
-               where c.role_id = m.role_id and c.cap_key = 'users.manage')
-       and exists (select 1 from app.role_capabilities c
-                   where c.role_id = m.role_id and c.cap_key = 'roles.manage'));
+where r.builtin_key = 'admin';
 
 -- 4a. Admins who sold take leads: they own sales people or companies, or their grant uses sales.
 insert into app.sales_takes_leads (user_id, studio_id, created_at)
@@ -234,7 +232,8 @@ delete from app.sales_grants g where g.user_id in (select k.user_id from one_rol
 
 -- 4c. Anyone else holding both keeps the sales role and loses the studio role. What hangs off
 -- the studio role goes as for a deactivation: milestone, task and comment assignments, and their
--- places on assigned projects; QC requests they were checking go back (triggers).
+-- places on assigned projects; QC requests they were checking go back (triggers). Their
+-- sessions end, as for any role change.
 create temporary table one_role_movers on commit drop as
 select m.user_id, m.studio_id, m.role_id as studio_role, g.role_id as sales_role
 from app.studio_memberships m
@@ -270,6 +269,9 @@ from one_role_movers v
 join app.roles sr on sr.id = v.studio_role
 join app.roles gr on gr.id = v.sales_role;
 delete from app.studio_memberships m where m.user_id in (select v.user_id from one_role_movers v);
+delete from app.sessions s
+where s.user_id in (select v.user_id from one_role_movers v)
+   or s.preview_target_id in (select v.user_id from one_role_movers v);
 
 select set_config('app.archived_ok', '', true);
 

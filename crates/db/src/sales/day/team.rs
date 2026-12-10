@@ -104,7 +104,7 @@ pub async fn set_takes_leads(
             .await?
             .rows_affected()
     };
-    if !on && crate::sales::access::strands_leads(conn, UserId(user)).await? {
+    if !on && changed > 0 && crate::sales::access::strands_leads(conn, UserId(user)).await? {
         return Ok(TakesLeads::MoveLeadsFirst);
     }
     if changed > 0 {
