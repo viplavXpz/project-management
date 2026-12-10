@@ -6,6 +6,7 @@
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import Status from '$lib/ui/Status.svelte';
+	import { colleagueStatus } from './colleague-status';
 	import { loadStatuses } from './statuses';
 	import PersonForm from './PersonForm.svelte';
 	import type { Colleague } from './types';
@@ -18,7 +19,7 @@
 
 	let adding = $state(false);
 
-	// A status is shown by its name; the code stands in until the names have come.
+	// A status is shown by its name (the server's, else the studio's list); never the key.
 	let labels = $state(new Map<string, string>());
 	onMount(() => {
 		void loadStatuses()
@@ -32,7 +33,7 @@
 		{#snippet empty()}<EmptyState line="Nobody else at {companyName} yet." />{/snippet}
 		{#each people as p (p.id)}
 			<ListRow name={p.name} href="/sales/people/{p.id}" detail={p.job_title ?? ''} testid="colleague-row">
-				{#snippet status()}<Status kind="neutral" text={labels.get(p.status) ?? p.status} />{/snippet}
+				{#snippet status()}{#if colleagueStatus(p, labels)}<Status kind="neutral" text={colleagueStatus(p, labels)} />{/if}{/snippet}
 			</ListRow>
 		{/each}
 	</List>

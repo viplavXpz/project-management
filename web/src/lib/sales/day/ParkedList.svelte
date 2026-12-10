@@ -105,7 +105,7 @@
 	}
 
 	const rowDetail = (i: ParkedItem) =>
-		[i.company_name, `${i.owner_name ?? 'Nobody'}`, i.tries === 1 ? '1 try' : `${i.tries} tries`].filter(Boolean).join(' · ');
+		[i.company_name, (i.owner_name ?? 'Nobody'), i.tries === 1 ? '1 try' : `${i.tries} tries`].filter(Boolean).join(' · ');
 	const when = (iso: string) =>
 		new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 </script>

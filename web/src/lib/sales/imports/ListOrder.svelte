@@ -72,7 +72,7 @@
 				detail="{n(l.people)} {l.people === 1 ? 'person' : 'people'}, {n(l.unassigned)} not given out, {n(l.called)} called, {n(l.meetings)} in meetings"
 				menu={busy ? [] : moveEntries(i, shown.length, (by) => step(i, by))}
 			>
-				{#snippet lead()}<span class="rank" aria-label="Place {i + 1}">{i + 1}</span>{/snippet}
+				{#snippet lead()}<span class="rank">{i + 1}</span>{/snippet}
 			</ListRow>
 		{/each}
 		{#snippet empty()}<EmptyState line="No lists yet. A list is made by an import." />{/snippet}

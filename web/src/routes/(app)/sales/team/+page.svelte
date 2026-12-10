@@ -9,6 +9,7 @@
 	import AlertList from '$lib/sales/lead/AlertList.svelte';
 	import TeamBoard from '$lib/sales/lead/TeamBoard.svelte';
 	import { makeThrottle, REFETCH_EVERY_MS, type BoardResponse } from '$lib/sales/lead/board';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 
 	let { data } = $props();
@@ -36,6 +37,30 @@
 	const covered = $derived(data.reps.find((r) => r.user_id === covering));
 	const leaving = $derived(data.reps.find((r) => r.user_id === moving));
 
+	// Said when the reps list is missing or lacks this person, instead of doing nothing.
+	let problem = $state('');
+	let attempt = $state(0);
+	function open(id: string, what: 'cover' | 'move') {
+		const rep = data.reps.find((r) => r.user_id === id);
+		if (!rep) {
+			const name = board.reps.find((r) => r.rep_id === id)?.name ?? 'This person';
+			problem =
+				data.reps.length === 0
+					? 'The list of reps could not be loaded, so this cannot be done now. Reload the page and try again.'
+					: `${name} is not in the list of reps, so this cannot be done now. Reload the page and try again.`;
+			attempt++;
+			return;
+		}
+		problem = '';
+		if (what === 'cover') {
+			covering = id;
+			coverOpen = true;
+		} else {
+			moving = id;
+			moveOpen = true;
+		}
+	}
+
 	const changed = async () => {
 		await invalidate('app:sales_team');
 	};
@@ -45,17 +70,8 @@
 
 <PageHeader title="Team" meta="How each rep's day is going." />
 <AlertList alerts={board.alerts} />
-<TeamBoard
-	reps={board.reps}
-	oncover={(id) => {
-		covering = id;
-		coverOpen = true;
-	}}
-	onmove={(id) => {
-		moving = id;
-		moveOpen = true;
-	}}
-/>
+<FormMessage message={problem} {attempt} />
+<TeamBoard reps={board.reps} oncover={(id) => open(id, 'cover')} onmove={(id) => open(id, 'move')} />
 <CoverList covers={data.covers} onchanged={changed} />
 
 {#if covered}
