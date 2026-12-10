@@ -154,9 +154,9 @@ async fn removing_a_status_moves_everyones_people_and_writes_their_timeline(pool
     assert_eq!(count(w.lead).await, Some(2));
     assert_eq!(count(w.rep_a).await, None);
 
-    // A rep may not remove a status; nobody removes one of the eight.
+    // A rep may not remove a status; nobody removes one of the nine.
     assert!(remove(&db, w.rep_a, "FOK", Some("CB")).await.is_err());
-    for key in ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO", "DC", "FU"] {
+    for key in ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO", "DC", "FU", "CB"] {
         let e = remove(&db, w.lead, key, Some("CB")).await.unwrap_err();
         assert!(e.to_string().contains("system_status"), "{key}: {e}");
     }
@@ -235,8 +235,9 @@ async fn removing_a_status_moves_everyones_people_and_writes_their_timeline(pool
     assert!(remove(&db, w.lead, "COLD", None).await.unwrap().is_empty());
     assert_eq!(shown(&db, &w, "COLD").await, None);
     // One with people and no move is refused by the database (the API asks first).
-    assert!(remove(&db, w.lead, "CB", None).await.is_err());
-    assert_eq!(people_on(&db, &w, "CB").await, 1);
+    let e = remove(&db, w.lead, "NI", None).await.unwrap_err();
+    assert!(!e.to_string().contains("system_status"), "{e}");
+    assert_eq!(people_on(&db, &w, "NI").await, 2);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

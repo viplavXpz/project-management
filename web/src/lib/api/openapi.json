@@ -32527,7 +32527,7 @@
               },
               {
                 "$ref": "#/components/schemas/Lane",
-                "description": "Fixed for the six the tool sets itself (`lane_fixed`)."
+                "description": "Fixed for the nine the tool relies on (`lane_fixed`)."
               }
             ]
           },
@@ -32589,7 +32589,7 @@
           },
           "deletable": {
             "type": "boolean",
-            "description": "May be removed (every status but the six)."
+            "description": "May be removed (every status but the nine)."
           },
           "hidden": {
             "type": "boolean"
@@ -32622,7 +32622,7 @@
           },
           "system": {
             "type": "boolean",
-            "description": "One of the six the tool sets itself (UNKNOWN, NR, RE, NNF, MS, CO): renamed, re-coded\nand hidden, never removed; their lane stays."
+            "description": "One of the nine the tool relies on (UNKNOWN, NR, RE, NNF, MS, CO, DC, FU, CB): renamed,\nre-coded and hidden, never removed; their lane stays."
           }
         }
       },

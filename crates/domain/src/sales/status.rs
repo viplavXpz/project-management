@@ -170,13 +170,13 @@ pub fn may_auto_no_response(current: &str) -> bool {
     matches!(current, "UNKNOWN" | "NR" | "NC" | "FU")
 }
 
-/// The eight statuses the tool sets itself or keys a feature off (the fresh list: UNKNOWN, FU;
+/// The nine statuses the tool sets itself or keys a feature off (the fresh list: UNKNOWN, FU;
 /// no answer: NR; imports: RE, NNF; meetings: MS; the closer and "Discovery calls done": DC;
-/// onboarding: CO): renamed, re-coded and hidden, never removed, their lane fixed. Everything
+/// onboarding: CO; "Later today" and its L key: CB): renamed, re-coded and hidden, never removed, their lane fixed. Everything
 /// stored names them by key, so a re-code never turns a feature off.
-pub const SYSTEM_STATUSES: [&str; 8] = ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO", "DC", "FU"];
+pub const SYSTEM_STATUSES: [&str; 9] = ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO", "DC", "FU", "CB"];
 
-/// Is `key` one of the eight the tool relies on?
+/// Is `key` one of the nine the tool relies on?
 pub fn is_system(key: &str) -> bool {
     SYSTEM_STATUSES.contains(&key)
 }
@@ -496,11 +496,11 @@ mod tests {
         assert_eq!(n.code("GONE"), "GONE");
     }
     #[test]
-    fn the_eight_are_the_system_statuses_and_three_are_set_one_by_one() {
-        for k in ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO", "DC", "FU"] {
+    fn the_nine_are_the_system_statuses_and_three_are_set_one_by_one() {
+        for k in ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO", "DC", "FU", "CB"] {
             assert!(is_system(k), "{k}");
         }
-        for k in ["CB", "NC", "FP", "NI", "co", "DC_IRRELEVANT"] {
+        for k in ["NC", "FP", "NI", "co", "cb", "DC_IRRELEVANT"] {
             assert!(!is_system(k), "{k}");
         }
         for k in ["MS", "DC", "CO"] {

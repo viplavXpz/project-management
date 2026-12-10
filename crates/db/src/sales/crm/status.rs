@@ -162,7 +162,7 @@ pub struct StatusRow {
 }
 
 impl StatusRow {
-    /// One of the six the tool sets itself.
+    /// One of the nine the tool relies on.
     pub fn system(&self) -> bool {
         is_system(&self.code)
     }
@@ -198,10 +198,10 @@ pub enum StatusWriteFail {
     Invalid,
     #[error("too_many_quick_buttons")]
     TooManyQuickButtons,
-    /// The lane of one of the six the tool sets itself.
+    /// The lane of one of the nine the tool relies on.
     #[error("lane_fixed")]
     LaneFixed,
-    /// Removing one of the six.
+    /// Removing one of the nine.
     #[error("system_status")]
     SystemStatus,
     /// People are on it and no status to move them to was named (the count).
@@ -464,7 +464,7 @@ pub async fn update_status(
 }
 
 /// Remove a status (needs `sales.settings`), moving its people to `move_to` in the same
-/// transaction, one timeline entry each (`app.sales_status_remove`). Not one of the six.
+/// transaction, one timeline entry each (`app.sales_status_remove`). Not one of the nine.
 /// Answers the people moved and their owners, for the live hints.
 pub async fn remove_status(
     conn: &mut PgConnection,

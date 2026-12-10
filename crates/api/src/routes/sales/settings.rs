@@ -3,7 +3,7 @@
 //!
 //! Statuses are written one at a time (needs `sales.settings`; anyone else gets `404`): create,
 //! change (name, shown code, flags, lane, place in the list) and remove. The key never changes;
-//! the eight the tool relies on are renamed, re-coded and hidden but never removed.
+//! the nine the tool relies on are renamed, re-coded and hidden but never removed.
 //!
 //! The follow-ups: how far ahead "Later today" puts a call-back, the WhatsApp template sent after
 //! the brochure, and who closes deals after a meeting (empty: nobody). Read and written with
@@ -98,7 +98,7 @@ pub enum StatusMove {
 pub struct StatusPatchBody {
     pub label: Option<String>,
     pub short_code: Option<String>,
-    /// Fixed for the six the tool sets itself (`lane_fixed`).
+    /// Fixed for the nine the tool relies on (`lane_fixed`).
     pub lane: Option<Lane>,
     pub colour: Option<String>,
     pub needs_follow_up: Option<bool>,

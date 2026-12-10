@@ -95,12 +95,18 @@ async fn the_list_gives_key_shown_code_name_and_what_may_be_done(pool: PgPool) {
         ("quick_button", json!(true)),
         ("hidden", json!(false)),
         ("position", json!(2)),
-        ("system", json!(false)),
-        ("deletable", json!(true)),
+        // "Later today" saves a call back: protected (ruling 13).
+        ("system", json!(true)),
+        ("deletable", json!(false)),
         ("people", json!(2)),
     ] {
         assert_eq!(cb[k], v, "{k}: {cb}");
     }
+    let fok = find(&l, "FOK").unwrap();
+    assert_eq!(
+        (fok["system"].as_bool(), fok["deletable"].as_bool()),
+        (Some(false), Some(true))
+    );
     let unknown = find(&l, "UNKNOWN").unwrap();
     assert_eq!(unknown["label"], "Unknown");
     assert_eq!(unknown["system"], true);
@@ -277,7 +283,7 @@ async fn changing_a_code_or_name_edits_one_status_and_is_audited(pool: PgPool) {
     .unwrap();
     assert_eq!((lane.as_str(), fu, retry), ("closed", None, None));
     // DC and FU are among the protected now: their lane stays.
-    for key in ["DC", "FU"] {
+    for key in ["DC", "FU", "CB"] {
         let (st, b) = patch(&h, w.lead, key, json!({ "lane": "closed" })).await;
         assert_eq!(
             (st, b["code"].as_str()),
@@ -355,8 +361,8 @@ async fn removing_a_status_moves_its_people_and_cleans_up(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let a = person_of(&h, &w, w.rep_a, "A", "Asha", "FOK", "+919876500001").await;
     let b = person_of(&h, &w, w.rep_b, "B", "Bala", "FOK", "+919876500002").await;
-    // The eight stay.
-    for key in ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO", "DC", "FU"] {
+    // The nine stay.
+    for key in ["UNKNOWN", "NR", "RE", "NNF", "MS", "CO", "DC", "FU", "CB"] {
         let (st, r) = remove(&h, w.lead, key, Some(json!({ "move_to": "CB" }))).await;
         assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{key}");
         assert_eq!(r["code"], "system_status");

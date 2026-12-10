@@ -10053,7 +10053,7 @@ export interface components {
             /** @description The key: never changes; what people, the timeline and every write name. */
             code: string;
             colour: string;
-            /** @description May be removed (every status but the six). */
+            /** @description May be removed (every status but the nine). */
             deletable: boolean;
             hidden: boolean;
             /** @description The name, shown wherever the status is. */
@@ -10071,8 +10071,8 @@ export interface components {
             /** @description The shown code (1 to 12 of A-Z, 0-9 and _; unique in the studio; editable). */
             short_code: string;
             /**
-             * @description One of the six the tool sets itself (UNKNOWN, NR, RE, NNF, MS, CO): renamed, re-coded
-             *     and hidden, never removed; their lane stays.
+             * @description One of the nine the tool relies on (UNKNOWN, NR, RE, NNF, MS, CO, DC, FU, CB): renamed,
+             *     re-coded and hidden, never removed; their lane stays.
              */
             system: boolean;
         };

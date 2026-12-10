@@ -1648,10 +1648,10 @@ pub struct StatusView {
     pub quick_button: bool,
     pub hidden: bool,
     pub position: i32,
-    /// One of the six the tool sets itself (UNKNOWN, NR, RE, NNF, MS, CO): renamed, re-coded
-    /// and hidden, never removed; their lane stays.
+    /// One of the nine the tool relies on (UNKNOWN, NR, RE, NNF, MS, CO, DC, FU, CB): renamed,
+    /// re-coded and hidden, never removed; their lane stays.
     pub system: bool,
-    /// May be removed (every status but the six).
+    /// May be removed (every status but the nine).
     pub deletable: bool,
     /// People on it: everyone's for holders of `sales.settings`, else those the caller sees.
     pub people: i64,
