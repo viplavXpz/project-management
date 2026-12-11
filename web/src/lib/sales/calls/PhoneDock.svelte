@@ -68,8 +68,12 @@
 		if (machine.phase === 'starting' || machine.phase === 'ringing') void finish();
 	}
 
+	/** Another tab holds the phone (known from the Web Lock): until then a tab waiting for the
+	 *  lock is offline, not "in another tab", so a Call pressed while it is still being elected
+	 *  (Today's row dials on load) waits for the phone instead of being refused. */
+	let otherHolds = false;
 	function dockState() {
-		phone.set({ dock: !leader ? 'other_tab' : registered ? 'ready' : 'offline' });
+		phone.set({ dock: leader ? (registered ? 'ready' : 'offline') : otherHolds ? 'other_tab' : 'offline' });
 	}
 
 	/** Press Call (this tab, or another tab of the rep's when this one is not the phone). */
@@ -189,10 +193,22 @@
 			soft = await startSoftphone(cfg.login, {
 				registered(on) {
 					registered = on;
-					dockState();
-					void calls.setReady(on);
 					if (keepReady) clearInterval(keepReady);
 					keepReady = on ? setInterval(() => void calls.setReady(true), KEEP_READY_MS) : null;
+					if (!on) {
+						dockState();
+						void calls.setReady(false);
+						return;
+					}
+					// "Ready" once the server knows: a Call pressed at once (Today's row opens the lead
+					// with ?call=1, which dials as soon as the phone says Ready) is otherwise refused
+					// "Your phone is not ready".
+					void calls
+						.setReady(true)
+						.catch(() => false)
+						.then(() => {
+							if (registered) dockState();
+						});
 				},
 				incoming: (c, number) => onIncoming(c.callSid ?? null, number),
 				connected() {
@@ -300,12 +316,35 @@
 				const ids = changes.map((c) => c.s).filter((s): s is string => !!s);
 				if (ids.length) void onCallsHint(ids);
 			});
-			const locks = (navigator as Navigator & { locks?: LockManagerLike }).locks;
+			const locks = (navigator as Navigator & { locks?: LockManagerLike & { query?: () => Promise<{ held?: { name?: string }[] }> } }).locks;
 			lead = electLeader(locks, CHANNEL, (isLeader) => {
 				leader = isLeader;
 				dockState();
+				if (!isLeader) {
+					const asked = locks?.query?.();
+					if (!asked) otherHolds = true;
+					void (asked ?? Promise.resolve(null))
+						.then((q) => {
+							if (q) otherHolds = (q.held ?? []).some((l) => l.name === CHANNEL);
+						})
+						.catch(() => (otherHolds = true))
+						.then(() => {
+							if (!leader && !stopped) dockState();
+						});
+				}
 				if (isLeader && !soft) void becomePhone(cfg);
 				if (!isLeader && soft) giveUpPhone();
+				// The phone tab can register again by hand ("Reconnect"); never during a call.
+				phone.set({
+					reconnect: isLeader
+						? () => {
+								if (machine.phase !== 'idle' || stopped) return;
+								giveUpPhone();
+								dockState();
+								void becomePhone(cfg);
+							}
+						: null
+				});
 			});
 		})();
 

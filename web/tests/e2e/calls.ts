@@ -18,9 +18,11 @@ export async function callingOn(request: APIRequestContext, userId: string) {
 	await fake(request, { action: 'enable', user_id: userId });
 }
 
-/** Exotel's SDK, replaced: registers at once; `window.__ring(sid, number)` rings the phone. */
-export async function fakeSoftphone(page: Page) {
-	await page.addInitScript(() => {
+/** Exotel's SDK, replaced: registers at once; `window.__ring(sid, number)` rings the phone.
+ *  `offline`: it never registers (the phone stays offline) until the page sets
+ *  `window.__offline = false` and registers again ("Reconnect"). */
+export async function fakeSoftphone(page: Page, { offline = false }: { offline?: boolean } = {}) {
+	await page.addInitScript((startOffline: boolean) => {
 		type Cb = (o: { callSid?: string }, event: string, phone?: string) => void;
 		const w = window as unknown as Record<string, unknown>;
 		let onCall: Cb = () => {};
@@ -31,10 +33,11 @@ export async function fakeSoftphone(page: Page) {
 			UnMute: () => {},
 			sendDTMF: () => {}
 		};
+		w.__offline = startOffline;
 		class ExotelWebClient {
 			initWebrtc(_a: unknown, reg: (s: string) => void, c: Cb) {
 				onCall = c;
-				setTimeout(() => reg('registered'), 50);
+				setTimeout(() => reg(w.__offline ? 'failed' : 'registered'), 50);
 				return true;
 			}
 			DoRegister() {
@@ -47,5 +50,5 @@ export async function fakeSoftphone(page: Page) {
 		}
 		w.exotelSDK = { ExotelWebClient };
 		w.__ring = (sid: string, number: string) => onCall({ callSid: sid }, 'incoming', number);
-	});
+	}, offline);
 }

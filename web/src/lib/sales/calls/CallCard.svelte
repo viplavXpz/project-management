@@ -3,8 +3,9 @@
 	 * The call card (design §8.1), at the bottom right of the page area (on a phone a strip right on
 	 * the bottom bar), kept while moving between pages, with its room kept at the page's foot
 	 * (`callSpace`) so it is never over a row's button: Connecting →
-	 * Calling → On call with a timer; Mute, Keypad, Hang up. After the hang-up it says "Checking
-	 * result…" until the provider's record is in (up to 10 s), then the wrap-up card takes over.
+	 * Calling → On call with a timer (outside the live region: only the state is announced,
+	 * A11Y-4); Mute, Keypad, Hang up. After the hang-up it says "Checking result…" until the
+	 * provider's record is in (up to 10 s), then the wrap-up card takes over.
 	 */
 	import { onDestroy } from 'svelte';
 	import { formatTimer, type Phase } from './phone.svelte';
@@ -45,25 +46,30 @@
 		if (tick) clearInterval(tick);
 	});
 
+	// The state, announced when it changes; the ticking time stands beside it, outside the live
+	// region, so a screen reader is not told every second (A11Y-4).
 	const line = $derived(
 		phase === 'starting'
 			? 'Connecting…'
 			: phase === 'ringing'
 				? `Calling ${name}…`
 				: phase === 'on_call'
-					? `On call · ${formatTimer(connectedAt ? (now - connectedAt) / 1000 : 0)}`
+					? 'On call'
 					: checking
 						? 'Checking result…'
 						: 'Call ended'
 	);
+	const timer = $derived(phase === 'on_call' ? formatTimer(connectedAt ? (now - connectedAt) / 1000 : 0) : '');
 	const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
 </script>
 
 <section class="card" aria-label="Call" data-testid="call-card" data-phase={phase} data-bottom-bar use:callSpace>
 	<p class="who">{name}</p>
 	<!-- Ringing, the phone's strip says "Calling…": the name stands right beside it. -->
-	<p class="line" role="status" aria-live="polite">
-		{#if phase === 'ringing'}<span class="long">{line}</span><span class="short">Calling…</span>{:else}{line}{/if}
+	<p class="line">
+		<span role="status" aria-live="polite" data-testid="call-state"
+			>{#if phase === 'ringing'}<span class="long">{line}</span><span class="short">Calling…</span>{:else}{line}{/if}</span
+		>{#if timer}<span data-testid="call-timer">{` · ${timer}`}</span>{/if}
 	</p>
 	{#if phase === 'on_call'}
 		<div class="actions">
