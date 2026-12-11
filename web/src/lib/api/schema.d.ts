@@ -780,6 +780,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/find": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["find_all"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -6593,6 +6609,48 @@ export interface components {
             label?: string | null;
             /** @description Withdrawals only. */
             reason?: string | null;
+        };
+        FindCompany: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["FindCompanyKind"];
+            name: string;
+        };
+        /** @enum {string} */
+        FindCompanyKind: "client" | "sales";
+        /** @description A person in sales. */
+        FindPerson: {
+            /** @description Their company's name, when they have one the person may see. */
+            company?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Their status's name (never its code). */
+            status_label: string;
+        };
+        /** @description A project of the person's Projects list. */
+        FindProject: {
+            code: string;
+            /** @description The client company's name. */
+            company: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /** @description Up to five of each group, best match first. A group the person may not open is empty. */
+        FindResults: {
+            companies: components["schemas"]["FindCompany"][];
+            people: components["schemas"]["FindPerson"][];
+            projects: components["schemas"]["FindProject"][];
+            staff: components["schemas"]["FindStaff"][];
+        };
+        /** @description A studio person. */
+        FindStaff: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Their role's name. */
+            role?: string | null;
         };
         Fix: {
             assigned_at: string;
@@ -13256,6 +13314,56 @@ export interface operations {
             };
             /** @description storage_unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    find_all: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The text: 2 to 80 characters once trimmed (fewer answers every group empty). */
+                q: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindResults"];
+                };
+            };
+            /** @description invalid_request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description a client */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description query_too_long */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

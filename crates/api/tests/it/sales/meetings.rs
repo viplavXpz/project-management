@@ -100,7 +100,7 @@ async fn booking_sets_ms_and_the_meeting_time(pool: PgPool) {
     assert_eq!(g.person_row(anita).await, ("MS".to_string(), Some(at())));
     let lines = g.summaries(anita).await;
     assert!(
-        lines.contains(&"Unknown → Meeting scheduled".to_string()),
+        lines.contains(&"New lead → Meeting scheduled".to_string()),
         "{lines:?}"
     );
     assert!(

@@ -668,7 +668,7 @@ async fn booking_a_meeting_from_the_wrap_up_sets_ms_once(pool: PgPool) {
         "{kinds:?}"
     );
     assert!(
-        kinds.contains(&("status", "Unknown → Meeting scheduled")),
+        kinds.contains(&("status", "New lead → Meeting scheduled")),
         "{kinds:?}"
     );
     assert!(

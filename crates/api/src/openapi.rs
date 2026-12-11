@@ -20,6 +20,8 @@ pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
         ("auth", routes::auth::Doc::openapi()),
         ("google", routes::google::Doc::openapi()),
         ("me", routes::me::Doc::openapi()),
+        // UI redesign: Find.
+        ("find", routes::find::Doc::openapi()),
         ("projects", routes::projects::Doc::openapi()),
         ("companies", routes::companies::Doc::openapi()),
         ("templates", routes::templates::Doc::openapi()),

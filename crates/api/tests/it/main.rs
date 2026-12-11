@@ -51,6 +51,8 @@ mod model_view;
 mod my_work;
 // UI redesign A1: the sidebar's counts
 mod nav_counts;
+// UI redesign A2: Find
+mod find;
 mod notices;
 mod notify_drain;
 mod notify_prefs;

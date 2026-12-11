@@ -21,6 +21,8 @@ pub mod delay_flags;
 pub mod downloads;
 pub mod feedback;
 pub mod finals;
+// UI redesign: Find.
+pub mod find;
 pub mod fixes;
 pub mod google;
 pub mod hand_over;

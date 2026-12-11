@@ -446,7 +446,7 @@ fn status_for(ctx: &Ctx<'_>, row: &MappedRow, no_number: bool, has_meeting: bool
     let fallback = || {
         find("UNKNOWN").unwrap_or(StatusDef {
             code: "UNKNOWN".into(),
-            label: "Unknown".into(),
+            label: "New lead".into(),
             lane: Lane::Working,
             needs_follow_up: false,
             quick_button: false,

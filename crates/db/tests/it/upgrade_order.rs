@@ -54,6 +54,8 @@ const MAIN_RELEASES: &[&[i64]] = &[
     &[89],
     // Statuses: an editable shown code beside the key, removing a status (sales redesign Part 2).
     &[90],
+    // The UI redesign: Find's search indexes, "New lead" for the first status (11 Dec 2026).
+    &[91],
 ];
 
 fn url_with_db(base: &str, db: &str) -> String {

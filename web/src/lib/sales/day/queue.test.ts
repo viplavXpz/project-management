@@ -70,7 +70,7 @@ describe('calling from a row', () => {
 describe('a status is shown by its name', () => {
 	const defs = [
 		{ code: 'CB', label: 'Call back' },
-		{ code: 'UNKNOWN', label: 'Unknown' }
+		{ code: 'UNKNOWN', label: 'New lead' }
 	];
 	it('finds the name', () => {
 		expect(statusName(defs, 'CB')).toBe('Call back');
@@ -78,7 +78,7 @@ describe('a status is shown by its name', () => {
 	it('never shows a raw code or UNKNOWN when the name is not known yet', () => {
 		expect(statusName(defs, 'XX')).toBe('');
 		expect(statusName([], 'CB')).toBe('');
-		expect(statusName(defs, 'UNKNOWN')).toBe('Unknown');
+		expect(statusName(defs, 'UNKNOWN')).toBe('New lead');
 	});
 });
 

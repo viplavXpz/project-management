@@ -2191,6 +2191,57 @@
         ]
       }
     },
+    "/api/find": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "operationId": "find_all",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "path",
+            "description": "The text: 2 to 80 characters once trimmed (fewer answers every group empty).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request"
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "404": {
+            "description": "a client"
+          },
+          "422": {
+            "description": "query_too_long"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -22061,6 +22112,148 @@
               "null"
             ],
             "description": "Withdrawals only."
+          }
+        }
+      },
+      "FindCompany": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FindCompanyKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "FindCompanyKind": {
+        "type": "string",
+        "enum": [
+          "client",
+          "sales"
+        ]
+      },
+      "FindPerson": {
+        "type": "object",
+        "description": "A person in sales.",
+        "required": [
+          "id",
+          "name",
+          "status_label"
+        ],
+        "properties": {
+          "company": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their company's name, when they have one the person may see."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status_label": {
+            "type": "string",
+            "description": "Their status's name (never its code)."
+          }
+        }
+      },
+      "FindProject": {
+        "type": "object",
+        "description": "A project of the person's Projects list.",
+        "required": [
+          "id",
+          "name",
+          "code",
+          "company"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "company": {
+            "type": "string",
+            "description": "The client company's name."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "FindResults": {
+        "type": "object",
+        "description": "Up to five of each group, best match first. A group the person may not open is empty.",
+        "required": [
+          "projects",
+          "companies",
+          "people",
+          "staff"
+        ],
+        "properties": {
+          "companies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindCompany"
+            }
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindPerson"
+            }
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindProject"
+            }
+          },
+          "staff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindStaff"
+            }
+          }
+        }
+      },
+      "FindStaff": {
+        "type": "object",
+        "description": "A studio person.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their role's name."
           }
         }
       },

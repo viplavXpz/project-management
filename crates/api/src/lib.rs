@@ -68,6 +68,7 @@ pub fn build_app(state: AppState) -> axum::Router {
     let app = routes::health::router()
         .merge(routes::auth::router())
         .merge(routes::me::router())
+        .merge(routes::find::router())
         .merge(routes::projects::router())
         .merge(routes::companies::router())
         .merge(routes::templates::router())

@@ -917,7 +917,7 @@ async fn a_note_lands_on_the_timeline_newest_first(pool: PgPool) {
     assert_eq!(
         kinds,
         [
-            ("status", "Unknown → Discovery call done"),
+            ("status", "New lead → Discovery call done"),
             ("note", "Second note"),
             ("note", "First note")
         ]
