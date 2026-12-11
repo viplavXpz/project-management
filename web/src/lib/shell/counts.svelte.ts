@@ -52,7 +52,7 @@ export class Counts {
 	start({ preview }: { preview: boolean }): () => void {
 		void this.refresh();
 		if (preview) return () => {};
-		const off = this.#deps.listen(COUNT_HINTS, () => this.#hint());
+		const off = this.#deps.listen(COUNT_HINTS, () => this.soon());
 		return () => {
 			off();
 			if (this.#timer) clearTimeout(this.#timer);
@@ -60,7 +60,8 @@ export class Counts {
 		};
 	}
 
-	#hint() {
+	/** Read again shortly: a hint, or the page reloaded its own data (a burst is read once). */
+	soon() {
 		if (this.#timer) clearTimeout(this.#timer);
 		this.#timer = setTimeout(() => {
 			this.#timer = null;

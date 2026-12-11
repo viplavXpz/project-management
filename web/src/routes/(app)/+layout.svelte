@@ -137,6 +137,17 @@
 		return counts.start({ preview: !!data.me.preview_of });
 	});
 
+	// A page that reloads its own data (after an action, or on its own hint) may have changed a
+	// count the live hints have not reached yet: read them again soon (not in a preview, R15).
+	let shownData: unknown = null;
+	$effect(() => {
+		const d = page.data;
+		untrack(() => {
+			if (shownData !== null && shownData !== d && data.me.side === 'studio' && !data.me.preview_of) counts.soon();
+			shownData = d;
+		});
+	});
+
 	// "Back to app" from Settings: the last page outside it, in this tab.
 	afterNavigate(() => lastOutside.note(page.url.pathname + page.url.search));
 

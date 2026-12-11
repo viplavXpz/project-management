@@ -72,6 +72,17 @@ describe('the menu counts', () => {
 		expect(w.reads()).toBe(3);
 	});
 
+	it('are read again soon after the page reloads its data, with a hint in the same burst read once', async () => {
+		const w = world([{ parked: 2 }, { parked: 1 }]);
+		w.counts.start({ preview: false });
+		await flush();
+		w.counts.soon();
+		w.hint('sales_board');
+		await vi.advanceTimersByTimeAsync(BURST_MS);
+		expect(w.reads()).toBe(2);
+		expect(w.counts.value).toEqual({ parked: 1 });
+	});
+
 	it('listen to the hints that change a count, Home included (R15)', () => {
 		expect([...COUNT_HINTS].sort()).toEqual(
 			['comments', 'notices', 'planning', 'review', 'sales_board', 'sales_inbox', 'sales_today', 'versions', 'work'].sort()
