@@ -10599,6 +10599,8 @@ export interface components {
             due_at?: string | null;
             /** @description Inside working hours in the person's zone. */
             inside_hours: boolean;
+            /** @description The person's job title. */
+            job_title?: string | null;
             /** @description The first line of the newest note or wrap-up remark. */
             last_note?: string | null;
             /** @description The person's own clock now, "11:20 am". */

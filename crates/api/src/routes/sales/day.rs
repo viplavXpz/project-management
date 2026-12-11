@@ -468,6 +468,8 @@ pub struct TodayItem {
     pub person_id: Uuid,
     pub name: String,
     pub company_name: Option<String>,
+    /// The person's job title.
+    pub job_title: Option<String>,
     /// The status's key.
     pub status: String,
     /// The status's shown code.
@@ -591,6 +593,7 @@ fn shape_today(
                         person_id: r.person_id,
                         name: r.name.clone(),
                         company_name: r.company_name.clone(),
+                        job_title: r.job_title.clone(),
                         status: r.status.clone(),
                         status_code: extras.names.code(&r.status),
                         status_label: extras.names.label(&r.status),

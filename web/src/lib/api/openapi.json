@@ -34078,6 +34078,13 @@
             "type": "boolean",
             "description": "Inside working hours in the person's zone."
           },
+          "job_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's job title."
+          },
           "last_note": {
             "type": [
               "string",
