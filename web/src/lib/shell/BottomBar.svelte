@@ -3,12 +3,13 @@
 	 * The phone's bottom bar (spec Part 1, under 768 px): the person's first three items (R22,
 	 * `barItems`) with their counts, then More. A `nav` (A11Y-3) carrying `data-bottom-bar`, so
 	 * toasts lift over it. It hides while a dialog or sheet is open (`html[data-dialog-open]`, R8)
-	 * and while the on-screen keyboard is up (the rule `ActionBar` uses), and stops being fixed
+	 * and while the on-screen keyboard is up (the rule `ActionBar` uses; `html[data-keyboard]`, so its
+	 * room goes too and what stands on it comes down to the visible foot), and stops being fixed
 	 * on a short window (under 480 px high: a phone on its side, 400% zoom).
 	 */
 	import Icon from '$lib/ui/Icon.svelte';
 	import { MENU, navIcon } from '$lib/ui/icons';
-	import { watchKeyboard } from '$lib/ui/keyboard';
+	import { flagKeyboard } from '$lib/ui/keyboard';
 	import { countLabel, countView, type NavCounts } from './counts.svelte';
 	import type { NavItem } from './items';
 
@@ -31,7 +32,7 @@
 	} = $props();
 
 	let keyboard = $state(false);
-	$effect(() => watchKeyboard((up) => (keyboard = up)));
+	$effect(() => flagKeyboard((up) => (keyboard = up)));
 </script>
 
 <div class="space" aria-hidden="true"></div>

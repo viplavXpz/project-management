@@ -4,7 +4,9 @@
  * - `html[data-dialog-open]` (ruling R8): a dialog or a sheet is open (the More sheet, Find, every
  *   `Dialog`, a side panel's phone sheet), so what must not be pressed behind it (the phone's
  *   bottom bar) hides;
- * - `html[data-panel]`: a panel beside the page (a side panel, the Ask panel), so the page narrows.
+ * - `html[data-panel]`: a panel beside the page (a side panel, the Ask panel), so the page narrows;
+ * - `html[data-keyboard]` (`flagKeyboard`, keyboard.ts): a phone's keyboard is up, so the bottom
+ *   bar hides and its room goes.
  */
 type Root = Pick<Element, 'setAttribute' | 'removeAttribute'>;
 

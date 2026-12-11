@@ -1,12 +1,23 @@
 <script lang="ts">
 	/** The foot of a settings section: the one Save, kept in view at the bottom while the form
 	 *  scrolls, standing on what is fixed at the window's foot (the phone's bottom bar, the call
-	 *  strip: `--page-bottom`); toasts lift over it (`data-bottom-bar`). */
+	 *  strip: `--page-bottom`); toasts lift over it (`data-bottom-bar`). It reserves its height for
+	 *  the browser's scrolling (as `ActionBar`), so a field brought into view (focused, or with the
+	 *  phone's keyboard up) stops above it, never under it. */
 	import type { Snippet } from 'svelte';
 	let { children }: { children: Snippet } = $props();
+
+	let height = $state(0);
+	$effect(() => {
+		const root = document.documentElement;
+		root.style.scrollPaddingBottom = `calc(${height + 8}px + var(--page-bottom))`;
+		return () => {
+			root.style.scrollPaddingBottom = '';
+		};
+	});
 </script>
 
-<div class="foot" data-bottom-bar>{@render children()}</div>
+<div class="foot" data-bottom-bar bind:offsetHeight={height}>{@render children()}</div>
 
 <style>
 	.foot {
