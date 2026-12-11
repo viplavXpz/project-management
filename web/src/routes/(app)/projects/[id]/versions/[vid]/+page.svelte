@@ -53,7 +53,7 @@
 	import { isStudioPanel, type ListedComment, type RoundPanel } from '$lib/review/dialogs';
 	import { keepDraft, keepOpened, keepRoom, openedItems, readDraft, readOpened, readRoom, type RoomMemory } from '$lib/review/draft-store';
 	import type { LookSetting, PinData, PinMarker } from '$lib/review/pins';
-	import { changesOf, declinedOf, roundCost, shownNumbers, whereText, type Change, type NotMade } from '$lib/review/room-rules';
+	import { changesOf, commentHint, declinedOf, roundCost, shownNumbers, whereText, type Change, type NotMade } from '$lib/review/room-rules';
 	import { createCommentStore } from '$lib/review/store.svelte';
 	import { setStudioContext } from '$lib/review/studio-context';
 	import { authorName, isStudioComment, isUnsent, type AnchorBody, type Comment } from '$lib/review/types';
@@ -1211,6 +1211,7 @@
 						{numbers}
 						{changes}
 						{mayAnswer}
+						hint={commentHint(data.side, !!clientPanel?.powers.comment, store.comments.length)}
 						rows={board?.comments}
 						rounds={board?.rounds ?? [...waitingRounds].map((id) => ({ id, number: 0, milestone_name: '', extra_status: 'pending' }))}
 						people={data.side === 'studio' ? data.people : null}

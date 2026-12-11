@@ -220,7 +220,7 @@
 <style>
 	.comment {
 		display: grid;
-		grid-template-columns: 26px minmax(0, 1fr) auto;
+		grid-template-columns: 24px minmax(0, 1fr) auto;
 		column-gap: var(--space-3);
 		padding: var(--space-3) var(--space-4) var(--space-3) calc(var(--space-4) - 2px);
 		border-bottom: 1px solid var(--border);
@@ -228,7 +228,7 @@
 		isolation: isolate;
 	}
 	.comment:has(.tick) {
-		grid-template-columns: var(--hit) 26px minmax(0, 1fr) auto;
+		grid-template-columns: var(--hit) 24px minmax(0, 1fr) auto;
 		padding-left: 0;
 		column-gap: var(--space-2);
 	}
@@ -246,8 +246,8 @@
 	.n {
 		display: grid;
 		place-items: center;
-		width: 26px;
-		height: 26px;
+		width: 24px;
+		height: 24px;
 		border: 1px solid var(--control-line);
 		border-radius: 50%;
 		font: var(--t-tiny);

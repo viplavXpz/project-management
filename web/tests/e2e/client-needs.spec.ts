@@ -141,11 +141,11 @@ test('a_confirmation_that_does_not_arrive_is_never_shown_as_done', async ({ page
 	await expect(page.getByTestId('action-date-change')).toHaveCount(0);
 });
 
-test('something_does_not_work_reaches_the_studio_and_the_plan_stays', async ({ page, context }) => {
+test('ask_for_other_dates_reaches_the_studio_and_the_plan_stays', async ({ page, context }) => {
 	await signInAs(page, fx.client_lead_email);
 	await open(page, `/projects/${fx.projects.alpha}`);
 	const text = 'Friday is a holiday here. Can it move?';
-	await page.getByRole('button', { name: "Something doesn't work" }).click();
+	await page.getByRole('button', { name: 'Ask for other dates' }).click();
 	await page.getByLabel("What doesn't work?").fill(text);
 	// Typed text survives a reload and a lost connection.
 	await page.reload();

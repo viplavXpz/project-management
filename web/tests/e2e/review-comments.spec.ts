@@ -39,6 +39,26 @@ test('reviewer_and_lead_share_the_draft_batch', async ({ page, browser, request 
 	await expect(lead.getByTestId('drafts-section')).toContainText('Not sent yet (4)');
 });
 
+test('a_client_is_told_how_to_comment_until_the_first_comment_and_the_chips_are_24px', async ({ page, request }) => {
+	const words = 'Tap the picture where you want a change, or write a general comment.';
+	const none = await reviewFixture(request, { state: 'shared', kind: 'image' });
+	await signInAs(page, none.client_lead!.email);
+	await openReview(page, none);
+	await expect(page.getByTestId('comment-hint')).toHaveText(words);
+	// The studio never gets it.
+	await signInAs(page, none.lead.email);
+	await openReview(page, none);
+	await expect(page.getByTestId('comment-hint')).toHaveCount(0);
+	// With a draft there, the hint is gone and the number chip is 24 px.
+	const some = await reviewFixture(request, { state: 'drafts', kind: 'image' });
+	await signInAs(page, some.client_lead!.email);
+	await openReview(page, some);
+	await expect(page.getByTestId('comment-hint')).toHaveCount(0);
+	const chip = (await page.getByTestId('comment-tag').first().boundingBox())!;
+	expect(Math.round(chip.width), 'chip width').toBe(24);
+	expect(Math.round(chip.height), 'chip height').toBe(24);
+});
+
 test('studio_sees_no_drafts_in_browser', async ({ page, request }) => {
 	const f = await reviewFixture(request, { state: 'drafts', kind: 'image' });
 	await signInAs(page, f.lead.email);

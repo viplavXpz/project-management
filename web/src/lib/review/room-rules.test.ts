@@ -5,6 +5,7 @@ import {
 	atTime,
 	changesOf,
 	clientBar,
+	commentHint,
 	declinedOf,
 	madeLine,
 	nameList,
@@ -349,4 +350,14 @@ describe('small rules', () => {
 		expect(whereText({ slot_name: 'Hero', anchor: { kind: 'whole' } })).toBe('Hero, general');
 	});
 	it('joins names', () => expect(nameList(['Riya K', 'Dev P', 'Asha R'])).toBe('Riya, Dev and Asha'));
+});
+
+describe('the hint over a client\'s comments', () => {
+	it('is_for_a_client_who_may_comment_until_the_first_comment', () => {
+		const words = 'Tap the picture where you want a change, or write a general comment.';
+		expect(commentHint('client', true, 0)).toBe(words);
+		expect(commentHint('client', true, 1)).toBe('');
+		expect(commentHint('client', false, 0)).toBe('');
+		expect(commentHint('studio', true, 0)).toBe('');
+	});
 });

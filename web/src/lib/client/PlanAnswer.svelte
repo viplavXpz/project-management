@@ -3,7 +3,7 @@
 	 * The dates to confirm, in one card with every date question that is open: each step has one
 	 * line and one date. Where the studio asks for another one, Yes and No stand in that line with
 	 * equal weight; the confirm button then sends the plan and those answers together.
-	 * "Something doesn't work" sends the studio a question; the plan stays as it was sent.
+	 * "Ask for other dates" sends the studio a question; the plan stays as it was sent.
 	 */
 	import { rowDay } from '$lib/format';
 	import type { NeedItem } from '$lib/home/types';
@@ -60,7 +60,7 @@
 		onconfirm(asks.map((a) => ({ id: a.change.id, approve: answers[a.change.id] })));
 	}
 
-	// "Something doesn't work": the text survives a reload and a sign-in, like a comment does.
+	// "Ask for other dates": the text survives a reload and a sign-in, like a comment does.
 	const draftKey = $derived(`plan-${id}`);
 	let asking = $state(false);
 	let text = $state('');
@@ -177,7 +177,7 @@
 		</div>
 	</form>
 {:else}
-	<button type="button" class="btn text other" disabled={!ready} onclick={openQuestion}>Something doesn't work</button>
+	<button type="button" class="btn text other" disabled={!ready} onclick={openQuestion}>Ask for other dates</button>
 {/if}
 
 <style>

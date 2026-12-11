@@ -114,6 +114,26 @@ test('a_reviewer_with_one_project_lands_on_it_and_reads_names', async ({ page })
 	await expect(page).toHaveURL(new RegExp(`/projects/${fx.projects.alpha}$`));
 });
 
+test('the_picked_date_answer_is_pressed_and_has_its_own_surface_and_other_dates_can_be_asked_for', async ({ page }) => {
+	await signInAs(page, fx.client_lead_email);
+	await open(page, `/projects/${fx.projects.alpha}`);
+	const box = needsBox(page);
+	// "Ask for other dates" is the way out of the question (it was "Something doesn't work").
+	await expect(box.getByRole('button', { name: 'Ask for other dates' })).toBeVisible();
+	const yes = box.getByRole('button', { name: /^Yes, / });
+	const no = box.getByRole('button', { name: /^No, / });
+	await expect(yes).toHaveAttribute('aria-pressed', 'false');
+	const plain = await no.evaluate((el) => getComputedStyle(el).backgroundColor);
+	await yes.click();
+	await expect(yes).toHaveAttribute('aria-pressed', 'true');
+	await expect(no).toHaveAttribute('aria-pressed', 'false');
+	// The chosen one has its own surface (not colour of the words alone).
+	// (The fill eases in over 120 ms: read it once it has settled.)
+	await expect
+		.poll(() => yes.evaluate((el) => getComputedStyle(el).backgroundColor), { message: 'the picked answer has the selected surface' })
+		.not.toBe(plain);
+});
+
 test('a_new_colleague_can_comment_unless_ticked', async ({ page }) => {
 	await signInAs(page, fx.client_lead_email);
 	await open(page, `/projects/${fx.projects.alpha}/people`);

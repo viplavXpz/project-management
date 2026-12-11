@@ -149,7 +149,7 @@
 		outline-width: 2px;
 	}
 	.mark {
-		--size: 26px;
+		--size: 24px;
 		--target: var(--hit);
 		position: absolute;
 		display: grid;

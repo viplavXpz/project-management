@@ -559,3 +559,13 @@ export function startTicked(
 ): string[] {
 	return unsent.filter((u) => u.mine || u.done).flatMap((u) => u.drafts.filter((id) => u.mine || !disputed.has(id)));
 }
+
+/**
+ * The line over a client's comments until their first comment exists (a draft counts): how to make
+ * one. Never for the studio's side, never for someone who may not comment, never once there is a
+ * comment.
+ */
+export function commentHint(side: 'client' | 'studio', mayComment: boolean, comments: number): string {
+	if (side !== 'client' || !mayComment || comments > 0) return '';
+	return 'Tap the picture where you want a change, or write a general comment.';
+}
