@@ -42,27 +42,3 @@ export function firstAdminPage(a: AdminAccess): string | null {
 	if (a.audit) return '/settings/audit';
 	return null;
 }
-
-/** One tab of the admin strip. */
-export interface AdminTab {
-	label: string;
-	href: string;
-	/** Paths (and their children) that make this tab the current one. */
-	under: string[];
-}
-
-/** The admin strip (redesign spec 4): People, Roles, Clients, Calendar, Health, Audit. */
-export function adminTabs(a: AdminAccess): AdminTab[] {
-	const tabs: AdminTab[] = [];
-	if (a.people) tabs.push({ label: 'People', href: '/settings/people', under: ['/settings/people'] });
-	if (a.roles) tabs.push({ label: 'Roles', href: '/settings/roles', under: ['/settings/roles'] });
-	if (a.clients) tabs.push({ label: 'Clients', href: '/settings/clients', under: ['/settings/clients'] });
-	if (a.calendar) tabs.push({ label: 'Calendar', href: '/settings/calendar', under: ['/settings/calendar'] });
-	if (a.health) tabs.push({ label: 'Health', href: '/settings/health', under: ['/settings/health'] });
-	if (a.audit) tabs.push({ label: 'Audit', href: '/settings/audit', under: ['/settings/audit'] });
-	return tabs;
-}
-
-export function tabIsCurrent(tab: AdminTab, path: string): boolean {
-	return tab.under.some((p) => path === p || path.startsWith(`${p}/`));
-}

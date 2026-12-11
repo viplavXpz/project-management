@@ -68,7 +68,7 @@ test("admin_sees_paused_email_and_resumes", async ({ page, request }) => {
 
 test("lead_cannot_open_the_notification_admin_page", async ({ page }) => {
   await signInAs(page, seed.lead_email);
-  const res = await page.goto("/admin/notifications");
+  const res = await page.goto("/settings/health/notifications");
   expect(res?.status()).toBe(404);
 });
 

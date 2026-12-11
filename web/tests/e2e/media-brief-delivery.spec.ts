@@ -314,7 +314,7 @@ test('studio_brief_upload_warns_that_clients_see_file_names (S-2) and previews i
 
 test('lead_without_settings_manage_has_no_jobs_page', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
-	await open(page, '/admin/jobs');
+	await open(page, '/settings/health/jobs');
 	await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
 });
 
@@ -331,7 +331,7 @@ test('brief_and_delivery_axe_clean', async ({ page }) => {
 		}
 	}
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/jobs');
+	await open(page, '/settings/health/jobs');
 	expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 

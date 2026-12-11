@@ -52,7 +52,7 @@
  * | (role change: "Change role" in the row menu, new in Part 2) | people and admin: role change |
  * | lib/sales/people/MoveDialog.svelte | people and admin: move (the People list's "Move to…"); sales: move (the lead's) |
  * | lib/sales/people/PersonForm.svelte | people and admin: person form |
- * | routes/(app)/admin/clients/+page.svelte (Add client; SidePanel) | people and admin: add client, clients panel |
+ * | routes/(app)/settings/(admin)/clients/+page.svelte (Add client; SidePanel) | people and admin: add client, clients panel |
  * | lib/sales/google/BookMeeting.svelte | sales: book meeting |
  * | lib/sales/lead/OnboardDialog.svelte | sales: onboard |
  * | lib/sales/day/CoverDialog.svelte | sales: cover |
@@ -836,7 +836,7 @@ export const DIALOGS: DialogRow[] = [
 	{
 		family: 'people and admin',
 		key: 'add client',
-		file: 'routes/(app)/admin/clients/+page.svelte',
+		file: 'routes/(app)/settings/(admin)/clients/+page.svelte',
 		who: 'Admin',
 		where: '/settings/clients, "Add client"',
 		shell: 'sidebar',
@@ -852,7 +852,7 @@ export const DIALOGS: DialogRow[] = [
 	{
 		family: 'people and admin',
 		key: 'clients panel',
-		file: 'routes/(app)/admin/clients/+page.svelte (SidePanel)',
+		file: 'routes/(app)/settings/(admin)/clients/+page.svelte (SidePanel)',
 		who: 'Admin',
 		where: '/settings/clients, a company row',
 		shell: 'sidebar',

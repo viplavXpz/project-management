@@ -323,7 +323,7 @@ test('the people screen only offers what this admin can do', async ({ page, play
 	await admin.dispose();
 
 	await signInAs(page, seed.lead_email);
-	await open(page, '/admin/people');
+	await open(page, '/settings/people');
 	await expect(page.getByRole('heading', { name: 'People' })).toBeVisible();
 	await expect(page.getByRole('button', { name: /^Preview as/ })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Invite', exact: true })).toHaveCount(0);
@@ -361,7 +361,7 @@ test('an archived project is never among what waits or runs', async ({ page }) =
 
 test('a holiday saves by itself, Enter in its field adds it, and Undo takes it back', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/calendar');
+	await open(page, '/settings/calendar');
 	await pickDate(page.getByLabel('Holiday date'), '2030-12-25');
 	await page.getByLabel('Holiday name').fill('Christmas');
 	await page.getByLabel('Holiday name').press('Enter');
@@ -379,7 +379,7 @@ test('a holiday saves by itself, Enter in its field adds it, and Undo takes it b
 
 test('two quick calendar changes both arrive', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/calendar');
+	await open(page, '/settings/calendar');
 	await page.getByLabel('Saturday').uncheck();
 	await page.getByLabel('Sunday').check();
 	await expect.poll(async () => ((await (await page.request.get('/api/admin/calendar')).json()) as { weekdays: number[] }).weekdays).toEqual([1, 2, 3, 4, 5, 7]);
@@ -387,7 +387,7 @@ test('two quick calendar changes both arrive', async ({ page }) => {
 
 test('the same error twice is announced twice', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/clients');
+	await open(page, '/settings/clients');
 	await page.getByRole('button', { name: 'Add client' }).click();
 	const dialog = page.getByRole('dialog');
 	await dialog.getByLabel('Company name').fill('kestrel films');
@@ -403,7 +403,7 @@ test('the same error twice is announced twice', async ({ page }) => {
 
 test('the role type switch is plain links, and status shapes are not read aloud', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/roles');
+	await open(page, '/settings/roles');
 	await expect(page.getByRole('tablist')).toHaveCount(0);
 	const nav = page.getByRole('navigation', { name: 'Role type' });
 	await expect(nav.getByRole('link', { name: 'Studio' })).toHaveAttribute('aria-current', 'page');

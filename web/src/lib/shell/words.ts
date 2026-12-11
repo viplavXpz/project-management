@@ -12,7 +12,7 @@ export function initials(person: string): string {
 		.toUpperCase();
 }
 
-/** Settings' mark for the Admin (the health dot of today's account menu, `adminMenuLabel`):
+/** Settings' mark for the Admin (the Admin's "N problems" mark):
  *  "Settings, 2 problems", the number as its chip. None without problems. */
 export function settingsLabel(problems: number): { view: CountView | null } {
 	if (!problems || problems <= 0) return { view: null };

@@ -48,10 +48,10 @@ const MOVES: [old: string, hop: string, lands: string, heading: string][] = [
 	['/admin/system', '/settings/health/system', '/settings/health#system', 'System health'],
 	// The invite address opens the dialog over People (which then drops `?invite=1`).
 	['/admin/people/invite', '/settings/people/invite', '/settings/people', 'People'],
-	['/sales/settings', '/settings/sales', '/settings/sales/statuses', 'Sales settings'],
-	['/sales/settings/day', '/settings/sales/day', '/settings/sales/day', 'Sales settings'],
-	['/sales/settings/team', '/settings/sales/team', '/settings/sales/team', 'Sales settings'],
-	['/sales/settings/email', '/settings/sales/email', '/settings/sales/email', 'Sales settings'],
+	['/sales/settings', '/settings/sales', '/settings/sales/statuses', 'Statuses'],
+	['/sales/settings/day', '/settings/sales/day', '/settings/sales/day', 'The day'],
+	['/sales/settings/team', '/settings/sales/team', '/settings/sales/team', 'Team'],
+	['/sales/settings/email', '/settings/sales/email', '/settings/sales/email', 'Email templates'],
 	// R2: coming back from Google mid-release: the connection lives at /settings/email now.
 	['/sales/settings/email?connected=1', '/settings/email?connected=1', '/settings/email?connected=1', 'Email and calendar'],
 	['/sales/settings/email?google=connected', '/settings/email?google=connected', '/settings/email?google=connected', 'Email and calendar']

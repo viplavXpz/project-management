@@ -418,7 +418,7 @@ test('a client never sees artist names, tasks or the dates of internal work @ci'
 
 test('a client cannot open the admin screens @ci', async ({ page }) => {
 	await signInAs(page, seed.client_email);
-	for (const url of ['/admin/calendar', '/admin/clients']) {
+	for (const url of ['/settings/calendar', '/settings/clients']) {
 		await page.goto(url);
 		await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
 	}
@@ -426,7 +426,7 @@ test('a client cannot open the admin screens @ci', async ({ page }) => {
 
 test('admin edits the working calendar and adds a holiday, each change saving by itself', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/calendar');
+	await open(page, '/settings/calendar');
 	await expect(page.getByLabel('Saturday')).toBeChecked();
 	await expect(page.getByLabel('Sunday')).not.toBeChecked();
 	await page.getByLabel('Saturday').uncheck();
@@ -444,7 +444,7 @@ test('admin edits the working calendar and adds a holiday, each change saving by
 
 test('admin adds a client company', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/clients');
+	await open(page, '/settings/clients');
 	await expect(page.getByText('Kestrel Films')).toBeVisible();
 	await page.getByRole('button', { name: 'Add client' }).click();
 	await page.getByRole('dialog').getByLabel('Company name').fill('Falcon Films');
@@ -460,7 +460,7 @@ test('admin adds a client company', async ({ page }) => {
 
 test('a client row opens its projects and people', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/clients');
+	await open(page, '/settings/clients');
 	const row = page.getByTestId('company-row').filter({ hasText: 'Kestrel Films' });
 	await expect(row).toContainText('project');
 	await row.getByRole('button', { name: 'Kestrel Films' }).click();
@@ -567,7 +567,7 @@ test('a very long name never makes the page scroll sideways', async ({ page }) =
 	const { id } = await res.json();
 	for (const width of [375, 768, 1280]) {
 		await page.setViewportSize({ width, height: 900 });
-		for (const url of ['/', `/projects/${id}`, `/projects/${id}?open=people`, '/admin/clients']) {
+		for (const url of ['/', `/projects/${id}`, `/projects/${id}?open=people`, '/settings/clients']) {
 			await open(page, url);
 			const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 			expect(fits, `${url} at ${width}px`).toBe(true);

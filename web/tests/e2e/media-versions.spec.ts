@@ -16,6 +16,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page, type TestInfo } from '@playwright/test';
 import { API, WEB } from './stack';
 import { pickOption } from './controls';
+import { bottomBar } from './nav';
 
 // This worker's own web server (see stack.ts and playwright.config.ts).
 test.use({ baseURL: WEB });
@@ -362,9 +363,10 @@ test('review_page_phone_layout_at_375px', async ({ page }) => {
 	const overflow2 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 	expect(overflow2).toBeLessThanOrEqual(0);
 	// QA3-17: the header's words stay whole (one line each), never broken letter by letter.
-	const header = page.getByTestId('top-bar');
+	// The phone's header is the top strip, and the menu's words are the bottom bar's.
+	const header = page.getByTestId('top-strip');
 	expect((await header.boundingBox())!.height, 'one header row').toBeLessThanOrEqual(56);
-	for (const el of await header.getByRole('navigation').getByRole('link').all()) {
+	for (const el of await bottomBar(page).locator('.word').all()) {
 		const name = await el.innerText();
 		const lineHeight = await el.evaluate((n) => parseFloat(getComputedStyle(n).lineHeight) || 24);
 		const textHeight = await el.evaluate((n) => {

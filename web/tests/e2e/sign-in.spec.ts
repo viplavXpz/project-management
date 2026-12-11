@@ -262,7 +262,7 @@ test('admin clears a sign-in lock from People', async ({ page, browser, request 
 	const admin = await (await browser.newContext({ baseURL: WEB })).newPage();
 	const signed = await admin.request.post('/api/test/sign-in-as', { data: { email: seed.admin_email } });
 	expect(signed.status()).toBe(204);
-	await open(admin, '/admin/people');
+	await open(admin, '/settings/people');
 	const row = admin.getByRole('listitem').filter({ hasText: seed.client_email });
 	await row.getByRole('button', { name: /^More for / }).click();
 	await admin.getByRole('menuitem', { name: 'Clear sign-in lock' }).click();

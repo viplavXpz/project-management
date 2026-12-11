@@ -1,6 +1,6 @@
 /**
- * The sales area's tabs (contract C6). Each tab is its own page, so they are links, styled as
- * tabs like the admin area's.
+ * The sales pages a person may open (contract C6); the sidebar's Sales groups are drawn from it
+ * (`shell/items.ts`).
  */
 
 export interface SalesLink {

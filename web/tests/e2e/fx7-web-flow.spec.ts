@@ -82,7 +82,7 @@ test('a_freelancer_is_offered_only_roles_limited_to_assigned_projects', async ({
 
 test('a_role_with_no_permissions_asks_first', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/roles/new?side=studio');
+	await open(page, '/settings/roles/new?side=studio');
 	await page.getByLabel('Name', { exact: true }).fill('Nothing yet');
 	await expect(page.getByTestId('no-permissions')).toBeVisible();
 	await page.getByRole('button', { name: 'Save role' }).click();

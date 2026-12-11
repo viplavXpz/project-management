@@ -164,12 +164,6 @@ export function verdict(problems: number, setup = 0): string {
 	return problems === 1 ? '1 thing needs you' : `${problems} things need you`;
 }
 
-/** The account menu's entry: "Admin" or "Admin, 2 problems". */
-export function adminMenuLabel(problems: number | null): string {
-	if (!problems) return 'Admin';
-	return `Admin, ${problems} ${problems === 1 ? 'problem' : 'problems'}`;
-}
-
 /** How many problems the system's own report shows: the cheap read behind the dot on the initials
  *  (`GET /api/admin/system` is one query per table, the page's own first read). */
 export function systemProblemCount(system: System): number {

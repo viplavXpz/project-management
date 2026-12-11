@@ -366,7 +366,7 @@ test('the_client_reads_refusals_in_the_clients_words', async ({ page }) => {
 
 test('admin_people_says_which_projects_were_left_without_a_decider', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/people');
+	await open(page, '/settings/people');
 	// The API reports what a change left behind; here it is the answer to the deactivation.
 	await page.route('**/api/admin/users/*', (route) => {
 		if (route.request().method() !== 'PATCH') return route.continue();
