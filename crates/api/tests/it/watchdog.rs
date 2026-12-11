@@ -281,7 +281,7 @@ fn dead_jobs_once_a_day_without_job_details() {
     let v = checks::dead_jobs(3, t0(), ORIGIN);
     assert_eq!(keys(&v), vec![("JobsDead", "jobs_dead:2026-12-02".into())]);
     assert!(v.alerts[0].detail.contains("3 background jobs"));
-    assert!(v.alerts[0].detail.contains("/admin/jobs"));
+    assert!(v.alerts[0].detail.contains("/settings/health/jobs"));
 }
 
 #[test]
@@ -439,7 +439,7 @@ async fn alerts_go_through_plan_7_and_dedupe_one_per_window(pool: PgPool) {
     let rows = outbox(&r).await;
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].0, "site_down");
-    assert!(rows[0].2.contains("/admin/system"));
+    assert!(rows[0].2.contains("/settings/health/system"));
     // The page's row says the site is down.
     let (ok, detail): (bool, String) =
         sqlx::query_as("select ok, detail from app.ops_checks where kind = 'site'")
@@ -554,7 +554,7 @@ async fn bursts_link_prefilters_audit_and_the_text_has_no_notes(pool: PgPool) {
     // The link opens the audit log filtered to this recorder's recordings.
     assert!(
         rows[0].2.contains(&format!(
-            "{ORIGIN}/admin/audit?recorded=1&actor={}&from=",
+            "{ORIGIN}/settings/audit?recorded=1&actor={}&from=",
             r.w.lena
         )),
         "{}",
@@ -586,7 +586,7 @@ async fn the_sign_in_lockout_row_is_raised_even_when_the_api_failed_to(pool: PgP
     assert!(
         rows[0]
             .2
-            .contains(&format!("/admin/people/{}/data", r.w.riya))
+            .contains(&format!("/settings/people/{}/data", r.w.riya))
     );
     assert!(!rows[0].2.contains('@'), "no contact in the text");
     // The API raised it too, with the same key: still one alert.

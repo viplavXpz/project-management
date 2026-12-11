@@ -129,7 +129,7 @@ pub async fn record_tokens(
         title: BUDGET_TITLE.to_string(),
         detail: format!(
             "When it reaches the allowance, the helper stops answering until next month; the \
-             walk-throughs still work. You can change the allowance in Admin, System: {}/admin/system",
+             walk-throughs still work. You can change the allowance in Admin, System: {}/settings/health/system",
             app_origin.trim_end_matches('/')
         ),
     };

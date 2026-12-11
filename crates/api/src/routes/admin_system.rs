@@ -235,7 +235,7 @@ async fn test_alert(
             count: 1,
             title: "Test alert from the System page".to_string(),
             detail: format!(
-                "If you can read this, alerts reach you. Nothing is wrong. {}/admin/system",
+                "If you can read this, alerts reach you. Nothing is wrong. {}/settings/health/system",
                 state.config.app_origin.trim_end_matches('/')
             ),
         };

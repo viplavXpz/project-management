@@ -134,7 +134,7 @@ impl G {
         let s = self.h.session_for(user).await;
         let (cookie, state) = self.start(&s).await;
         let to = self.come_back(&s, &cookie, &state, email).await;
-        assert_eq!(to, "/sales/settings?google=connected#email");
+        assert_eq!(to, "/settings/email?google=connected");
         s
     }
 
@@ -222,7 +222,7 @@ async fn callback_with_a_different_google_account_is_refused_and_stores_nothing(
     let to = g
         .come_back(&s, &cookie, &state, "ravi.personal@gmail.com")
         .await;
-    assert_eq!(to, "/sales/settings?google=wrong_account#email");
+    assert_eq!(to, "/settings/email?google=wrong_account");
     assert_eq!(
         g.count("select count(*) from app.sales_google_connections")
             .await,
@@ -284,12 +284,12 @@ async fn a_wrong_state_is_refused(pool: PgPool) {
     let to = g
         .come_back(&s, &cookie, "not-the-state", "ravi@xperie.nz")
         .await;
-    assert_eq!(to, "/sales/settings?google=failed#email");
+    assert_eq!(to, "/settings/email?google=failed");
     // Another rep cannot finish this rep's attempt either.
     let other = g.h.session_for(g.w.rep_b).await;
     let (cookie, state) = g.start(&s).await;
     let to = g.come_back(&other, &cookie, &state, "rina@xperie.nz").await;
-    assert_eq!(to, "/sales/settings?google=failed#email");
+    assert_eq!(to, "/settings/email?google=failed");
     // Without the cookie at all.
     let res = g
         .req(
@@ -300,7 +300,7 @@ async fn a_wrong_state_is_refused(pool: PgPool) {
             None,
         )
         .await;
-    assert_eq!(location(&res), "/sales/settings?google=failed#email");
+    assert_eq!(location(&res), "/settings/email?google=failed");
     assert!(g.oauth.exchanges().is_empty(), "no code was exchanged");
     assert_eq!(
         g.count("select count(*) from app.sales_google_connections")
@@ -323,11 +323,11 @@ async fn a_declined_or_partial_consent_stores_nothing(pool: PgPool) {
             None,
         )
         .await;
-    assert_eq!(location(&res), "/sales/settings?google=declined#email");
+    assert_eq!(location(&res), "/settings/email?google=declined");
     g.oauth.grant_only(&SCOPES[..2]);
     let (cookie, state) = g.start(&s).await;
     let to = g.come_back(&s, &cookie, &state, "ravi@xperie.nz").await;
-    assert_eq!(to, "/sales/settings?google=missing_access#email");
+    assert_eq!(to, "/settings/email?google=missing_access");
     assert_eq!(
         g.count("select count(*) from app.sales_google_connections")
             .await,
@@ -427,7 +427,7 @@ async fn without_a_key_connect_is_not_set_up(pool: PgPool) {
         .req(Method::GET, "/api/sales/google/connect", &s, None, None)
         .await;
     assert_eq!(res.status(), StatusCode::FOUND);
-    assert_eq!(location(&res), "/sales/settings?google=not_set_up#email");
+    assert_eq!(location(&res), "/settings/email?google=not_set_up");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -449,11 +449,25 @@ async fn the_rep_comes_back_to_the_sales_page_they_started_from(pool: PgPool) {
         ),
         (
             "https://evil.example/x",
-            "/sales/settings?google=connected#email".to_string(),
+            "/settings/email?google=connected".to_string(),
+        ),
+        ("/projects", "/settings/email?google=connected".to_string()),
+        (
+            "/settings/email",
+            "/settings/email?google=connected".to_string(),
         ),
         (
-            "/projects",
-            "/sales/settings?google=connected#email".to_string(),
+            "/settings/email?x=1",
+            "/settings/email?x=1&google=connected".to_string(),
+        ),
+        // A flow started before the release: the web sends it on.
+        (
+            "/sales/settings/email",
+            "/sales/settings/email?google=connected".to_string(),
+        ),
+        (
+            "/settings/people",
+            "/settings/email?google=connected".to_string(),
         ),
     ] {
         let res = g

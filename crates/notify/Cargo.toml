@@ -40,3 +40,4 @@ uuid.workspace = true
 
 [dev-dependencies]
 db = { workspace = true, features = ["testing"] }
+strum.workspace = true

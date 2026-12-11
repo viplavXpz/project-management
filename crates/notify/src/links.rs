@@ -12,6 +12,9 @@ use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use uuid::Uuid;
 
+/// Where an administrative alert opens: the notifications part of the Health page.
+pub const ADMIN_ALERT_PAGE: &str = "/settings/health/notifications";
+
 /// The landing path of an event when the facts carry no ids to be more precise (the fan-out
 /// stores a precise path when it knows one, e.g. [`version_page`]).
 pub fn target(event: EventKey, _facts: &EventFacts, _side: Side) -> String {
@@ -19,7 +22,7 @@ pub fn target(event: EventKey, _facts: &EventFacts, _side: Side) -> String {
     match event {
         E::AssignedToYou | E::DatesChanged => "/my-work".into(),
         E::DoubleBooked => "/schedule".into(),
-        E::AdminAlert => "/admin/notifications".into(),
+        E::AdminAlert => ADMIN_ALERT_PAGE.into(),
         E::Test => "/settings/notifications".into(),
         _ => "/".into(),
     }
@@ -149,7 +152,47 @@ mod tests {
         );
         assert_eq!(
             target(EventKey::AdminAlert, &EventFacts::Test, Side::Studio),
-            "/admin/notifications"
+            "/settings/health/notifications"
         );
+    }
+
+    /// Every page address the notifier writes: none may point at the old Admin or Sales
+    /// settings addresses (UX redesign A4).
+    #[test]
+    fn no_link_points_at_a_retired_address() {
+        use strum::IntoEnumIterator;
+        let mut all: Vec<String> = Vec::new();
+        for event in EventKey::iter() {
+            all.push(target(event, &EventFacts::Test, Side::Studio));
+            all.push(target(event, &EventFacts::Test, Side::Client));
+            if let Some((_, path)) = list_page(event) {
+                all.push(path.to_string());
+            }
+        }
+        all.push(ADMIN_ALERT_PAGE.to_string());
+        all.push(settings_url("https://p.x"));
+        let p = ProjectId(Uuid::nil());
+        all.push(project_page(p));
+        all.push(plan_section(p));
+        all.push(date_change_section(p, Uuid::nil()));
+        all.push(finals_withdrawn_section(p));
+        all.push(my_work_item(Uuid::nil()));
+        all.push(delivery_page(p));
+        all.push(version_page(p, Uuid::nil()));
+        for link in &all {
+            assert!(
+                !link.starts_with("/admin") && !link.starts_with("/sales/settings"),
+                "retired address: {link}"
+            );
+            assert!(
+                !link.contains("://p.x/admin") && !link.contains("://p.x/sales/settings"),
+                "retired address: {link}"
+            );
+        }
+        assert_eq!(
+            target(EventKey::AdminAlert, &EventFacts::Test, Side::Studio),
+            "/settings/health/notifications"
+        );
+        assert_eq!(ADMIN_ALERT_PAGE, "/settings/health/notifications");
     }
 }

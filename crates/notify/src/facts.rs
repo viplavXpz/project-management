@@ -1213,7 +1213,7 @@ pub async fn load(
                 ..base(
                     facts,
                     vec![Who::StudioGlobal(Cap::AlertsReceive)],
-                    "/admin/notifications".into(),
+                    links::ADMIN_ALERT_PAGE.into(),
                 )
             })
         }
