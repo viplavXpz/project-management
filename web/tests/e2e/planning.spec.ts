@@ -2,6 +2,7 @@ import { expect, test, type Page, type PlaywrightWorkerArgs } from '@playwright/
 import { API, WEB } from './stack';
 import { addMilestone, chooseFrom, openMilestone, openPeople, panelOf, pickPeople, rowOf } from './studio-helpers';
 import { pickDate, pickOption } from './controls';
+import { findButton, findDialog } from './nav';
 
 // This worker's own web server (see stack.ts and playwright.config.ts).
 test.use({ baseURL: WEB });
@@ -96,7 +97,7 @@ test('a typed name says whether it is a new client', async ({ page }) => {
 	await expect(page.getByText('Falcon Films is a new client')).toBeVisible();
 });
 
-test('the home lists what waits on the client, and the search narrows it', async ({ page }) => {
+test("the home lists what waits on the client; Find (not a box of Home's own) finds a project", async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	// Send Alpha's plan: it now waits on the client.
 	const sent = await apiCall(page, 'post', `/api/projects/${seed.project_visible}/plan/send`);
@@ -108,12 +109,13 @@ test('the home lists what waits on the client, and the search narrows it', async
 	const running = page.getByTestId('running').getByTestId('running-row');
 	await expect(running).toHaveCount(2);
 
-	await page.getByRole('searchbox', { name: 'Find a project' }).fill('bet');
-	await expect(running).toHaveCount(1);
-	await expect(running).toContainText('Beta');
-	await expect(waiting).toHaveCount(0);
-	await page.getByRole('searchbox', { name: 'Find a project' }).fill('nothing like it');
-	await page.getByRole('button', { name: 'Clear' }).click();
+	// UI redesign (spec Part 2, the Projects row): Home's "Find a project" box is replaced by Find.
+	await expect(page.getByRole('searchbox', { name: 'Find a project' })).toHaveCount(0);
+	await findButton(page).click();
+	await page.keyboard.type('bet');
+	await expect(findDialog(page).getByRole('group', { name: 'Projects' }).getByRole('option', { name: /^Beta\b/ })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(findDialog(page)).toHaveCount(0);
 	await expect(running).toHaveCount(2);
 	// Links of older summaries still land here.
 	await open(page, '/?filter=waiting');

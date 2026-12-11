@@ -87,7 +87,7 @@
 		{#snippet children({ props })}
 			<!-- Its name is its visible word, "Find" (the "Ctrl K" hint is left out of the name and given
 			     as its shortcut instead); folded, with no word drawn, the name is the label. -->
-			<button {...props} type="button" class="find" class:folded aria-label={folded ? 'Find' : undefined} aria-keyshortcuts="Control+K" data-testid="sidebar-find">
+			<button {...props} type="button" class="find" class:folded aria-label={folded ? 'Find' : undefined} aria-keyshortcuts="Control+K" aria-haspopup="dialog" data-testid="sidebar-find">
 				<Icon path={SEARCH} size={18} />
 				{#if !folded}<span class="find-word">Find</span><kbd aria-hidden="true">Ctrl K</kbd>{/if}
 			</button>

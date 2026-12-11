@@ -27,7 +27,7 @@
 <header class="strip" data-testid="top-strip">
 	<span class="brand"><Brand size={22} name={brand} /></span>
 	<span class="end">
-		<button type="button" class="btn icon" aria-label="Find" onclick={() => onfind()} data-testid="strip-find">
+		<button type="button" class="btn icon" aria-label="Find" aria-keyshortcuts="Control+K" aria-haspopup="dialog" onclick={() => onfind()} data-testid="strip-find">
 			<Icon path={SEARCH} size={22} />
 		</button>
 		<NoticeBell {readOnly} />

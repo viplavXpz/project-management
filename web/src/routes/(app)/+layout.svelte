@@ -57,6 +57,7 @@
 	import TopStrip from '$lib/shell/TopStrip.svelte';
 	import BottomBar from '$lib/shell/BottomBar.svelte';
 	import MoreSheet from '$lib/shell/MoreSheet.svelte';
+	import Find from '$lib/shell/Find.svelte';
 	import { fold } from '$lib/shell/fold.svelte';
 	import { counts, countLabel, moreMark } from '$lib/shell/counts.svelte';
 	import { lastOutside } from '$lib/shell/last-outside.svelte';
@@ -388,6 +389,11 @@
 	<Reminders />
 	<WrapUpHost />
 	<InboxWatch />
+{/if}
+<!-- Find (Ctrl K, the sidebar's Find, the phone's magnifier): the studio's people only (the API
+     answers a client with Not found). -->
+{#if data.me.side === 'studio'}
+	<Find {groups} settings={settingsMenu} />
 {/if}
 <AskPanel />
 <GuideOverlay />
