@@ -104,26 +104,30 @@ test('Connect Google is a real page load of our own address, never a data reques
 	expect(data.filter((u) => u.includes('/api/')), 'no data request for an /api address').toEqual([]);
 });
 
-test('the sales lead connects Google from the settings page', async ({ page }) => {
+test('the sales lead connects Google from Settings > Email and calendar', async ({ page }) => {
 	await signInAs(page, f.lead.email);
-	await page.goto('/sales/settings/email');
+	await page.goto('/settings/email');
 	await hydrated(page);
-	const section = page.getByTestId('email-settings');
-	await expect(section.getByRole('heading', { name: 'Email and meetings' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'Email and calendar' })).toBeVisible();
+	const section = page.getByTestId('google-connection');
 	await expect(section.getByTestId('connect-google')).toHaveAttribute('data-state', 'not_connected');
 	await fakeConsent(page, f.lead.email);
 	await section.getByTestId('connect-google-button').click();
-	await expect(page).toHaveURL(/\/sales\/settings\/email\?google=connected$/);
+	await expect(page).toHaveURL(/\/settings\/email\?google=connected$/);
 	await expect(page.getByTestId('google-outcome')).toHaveText('Google is connected. Email and meetings now use your own account.');
 	await expect(section.getByText(`Connected to Google as ${f.lead.email}`)).toBeVisible();
-	// The launch brochure template is there for the lead to fill in.
-	await expect(section.getByTestId('email-template-row').first()).toContainText('Xperienz brochure');
+	// The templates stay in Sales settings: the launch brochure template is there for the lead to fill in.
+	await page.goto('/settings/sales/email');
+	await hydrated(page);
+	const templates = page.getByTestId('email-settings');
+	await expect(templates.getByRole('heading', { name: 'Email templates' })).toBeVisible();
+	await expect(templates.getByTestId('email-template-row').first()).toContainText('Xperienz brochure');
 });
 
 test('connecting a different Google account is refused', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await fakeConsent(page, 'someone.personal@gmail.com');
-	await page.goto('/sales/settings/email');
+	await page.goto('/settings/email');
 	await hydrated(page);
 	await page.getByTestId('connect-google-button').click();
 	await expect(page.getByTestId('google-outcome')).toContainText('not the one you sign in with here');
@@ -167,7 +171,7 @@ test('send the brochure from the wrap-up card @integration', async ({ page, requ
 	const p = await lead(request);
 	// The lead adds the brochure file once.
 	await signInAs(page, f.lead.email);
-	await page.goto('/sales/settings/email');
+	await page.goto('/settings/sales/email');
 	await hydrated(page);
 	await page
 		.getByTestId('brochure-file')
@@ -256,13 +260,18 @@ for (const [name, width] of [
 	test(`the email settings have no accessibility violations at ${name} width`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 900 });
 		await signInAs(page, f.lead.email);
-		await page.goto('/sales/settings/email');
-		await hydrated(page);
-		await expect(page.getByTestId('email-settings')).toBeVisible();
-		const axe = await new AxeBuilder({ page })
-			.include('[data-testid="email-settings"]')
-			.withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
-			.analyze();
-		expect(axe.violations.map((v) => v.id)).toEqual([]);
+		for (const [address, part] of [
+			['/settings/sales/email', 'email-settings'],
+			['/settings/email', 'google-connection']
+		]) {
+			await page.goto(address);
+			await hydrated(page);
+			await expect(page.getByTestId(part)).toBeVisible();
+			const axe = await new AxeBuilder({ page })
+				.include(`[data-testid="${part}"]`)
+				.withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
+				.analyze();
+			expect(axe.violations.map((v) => v.id), address).toEqual([]);
+		}
 	});
 }

@@ -6,6 +6,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { settingsItem } from './nav';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
@@ -35,7 +36,7 @@ async function report(request: APIRequestContext, body: object) {
 }
 
 async function open(page: Page) {
-	await page.goto('/admin/health');
+	await page.goto('/settings/health');
 	await page.locator('html[data-hydrated]').waitFor();
 }
 
@@ -83,11 +84,9 @@ test('a problem is named in plain words, with a dot on the initials and in the m
 	await expect(rows.filter({ hasText: 'Site (API and web) has a problem' })).toContainText('the API does not answer');
 	await expect(rows.filter({ hasText: 'A backup failed' })).toBeVisible();
 
-	// The dot on the initials, and the number in the menu.
-	await expect(page.getByTestId('account-mark')).toBeVisible();
-	await page.getByTestId('account').click();
-	await expect(page.getByRole('menuitem', { name: 'Admin, 2 problems' })).toBeVisible();
-	await page.keyboard.press('Escape');
+	// The number on Settings, in the sidebar's foot (it was the dot on the initials and the
+	// account menu's "Admin, 2 problems").
+	await expect(settingsItem(page)).toHaveAccessibleName(/^Settings, 2 problems/);
 	await axeClean(page, 'a problem');
 });
 
@@ -170,7 +169,7 @@ test('paused email is a row with a button, and resuming asks first', async ({ pa
 
 test('a lead (no settings or users permission) gets the plain not-found page', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
-	for (const url of ['/admin/health', '/admin/system', '/admin/notifications', '/admin/jobs']) {
+	for (const url of ['/settings/health', '/settings/health/system', '/settings/health/notifications', '/settings/health/jobs']) {
 		const res = await page.goto(url);
 		expect(res?.status(), url).toBe(404);
 	}

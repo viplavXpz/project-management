@@ -22,4 +22,10 @@
 		background: var(--bg);
 		z-index: 1;
 	}
+	/* 400% zoom or a laptop's short window: a stuck bar would eat the page (A11Y-3, as ActionBar). */
+	@media (max-height: 479px) {
+		.foot {
+			position: static;
+		}
+	}
 </style>

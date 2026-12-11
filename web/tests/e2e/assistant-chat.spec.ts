@@ -173,14 +173,14 @@ test('the panel is accessible on a laptop, with a walk-through offer', async ({ 
 	await axeClean(page, 'the panel with an answer');
 });
 
-test('an admin turns the helper off in System, and the Ask button goes', async ({ page }) => {
+test('an admin turns the helper off in Settings > AI helper, and the Ask button goes', async ({ page }) => {
 	await switchOn(page);
-	await open(page, '/admin/health');
+	await open(page, '/settings/ai-helper');
 	const section = page.getByTestId('ai-helper');
 	await expect(section).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeVisible();
 	await expect(section.getByTestId('ai-use')).toContainText('about $12');
-	await axeClean(page, 'Admin > System with the AI helper section');
+	await axeClean(page, 'Settings > AI helper');
 
 	// A figure out of range is refused before anything is sent.
 	await section.getByLabel('Messages per person per day').fill('0');
@@ -214,7 +214,7 @@ test('the slash key does not open the panel over a walk-through or a dialog', as
 
 	// A kit dialog: focus on a button inside it.
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/people');
+	await open(page, '/settings/people');
 	await page.getByRole('button', { name: 'Invite', exact: true }).click();
 	const dialog = page.getByRole('dialog', { name: 'Invite someone' });
 	await expect(dialog).toBeVisible();

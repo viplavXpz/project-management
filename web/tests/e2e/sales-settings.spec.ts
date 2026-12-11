@@ -23,7 +23,7 @@ test('Settings > Team: an Admin takes leads on and off; roles are not changed he
 	const f = await salesFixture(request);
 	expect(f.lead.email).toBeTruthy();
 	await signInAs(page, 'asha@xperie.nz');
-	await page.goto('/sales/settings/team');
+	await page.goto('/settings/sales/team');
 	await hydrated(page);
 	const team = page.getByTestId('team-settings');
 	await expect(team).toBeVisible();
@@ -45,7 +45,7 @@ test('Settings > Team: an Admin takes leads on and off; roles are not changed he
 test('Statuses: add one, change its code, delete it and move its people', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await signInAs(page, f.lead.email);
-	await page.goto('/sales/settings/statuses');
+	await page.goto('/settings/sales/statuses');
 	await hydrated(page);
 	await page.getByTestId('new-status-add').click();
 	const dialog = page.getByRole('dialog', { name: 'Add a status' });
@@ -69,7 +69,7 @@ test('Statuses: add one, change its code, delete it and move its people', async 
 	const set = await page.request.post(`/api/sales/people/${person.id}/status`, { data: { code: 'WL' } });
 	expect(set.ok(), await set.text()).toBeTruthy();
 	await signInAs(page, f.lead.email);
-	await page.goto('/sales/settings/statuses');
+	await page.goto('/settings/sales/statuses');
 	await hydrated(page);
 	await page.getByTestId('status-row-WL').getByRole('button', { name: 'More for Warm lead' }).click();
 	await page.getByRole('menuitem', { name: 'Delete…' }).click();
@@ -87,7 +87,7 @@ test('Statuses: add one, change its code, delete it and move its people', async 
 test('The day has one Save for both forms', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await signInAs(page, f.lead.email);
-	await page.goto('/sales/settings/day');
+	await page.goto('/settings/sales/day');
 	await hydrated(page);
 	await expect(page.getByTestId('settings-save')).toHaveCount(1);
 	await page.getByTestId('later-today-hours').fill('2');
