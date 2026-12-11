@@ -26,12 +26,23 @@ pub struct Pattern {
     digits: Option<String>,
 }
 
+/// The characters of `q` that are searched: control characters are dropped.
+fn searched(q: &str) -> impl Iterator<Item = char> + '_ {
+    q.trim().chars().filter(|c| !c.is_control())
+}
+
+/// How many characters of `q` are searched (trimmed, control characters not counted): what the
+/// API's length floor and ceiling count, so they agree with what [`Pattern::new`] matches.
+pub fn searched_chars(q: &str) -> usize {
+    searched(q).count()
+}
+
 impl Pattern {
     /// `q` as typed (trimmed here).
     pub fn new(q: &str) -> Self {
         let q = q.trim();
         let mut esc = String::with_capacity(q.len());
-        for c in q.chars().filter(|c| !c.is_control()) {
+        for c in searched(q) {
             if matches!(c, '%' | '_' | '\\') {
                 esc.push('\\');
             }
@@ -209,6 +220,13 @@ mod tests {
         assert_eq!(p.starts, "anita%");
         assert_eq!(p.digits, None);
         assert_eq!(Pattern::new("50%_a\\b").contains, "%50\\%\\_a\\\\b%");
+    }
+
+    #[test]
+    fn control_characters_are_not_counted() {
+        assert_eq!(searched_chars("  ab "), 2);
+        assert_eq!(searched_chars("\u{80}\u{80}"), 0);
+        assert_eq!(searched_chars("a\u{85}"), 1);
     }
 
     #[test]

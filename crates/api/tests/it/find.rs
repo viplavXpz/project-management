@@ -379,3 +379,82 @@ async fn a_role_preview_finds_only_what_the_role_opens(pool: PgPool) {
     let v = body_json(get("/api/find?q=asha").await).await;
     assert_eq!(v["staff"], json!([]));
 }
+
+/// Control characters are not searched: a text that has under two characters left once they are
+/// dropped answers every group empty (it would otherwise match everything).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn control_characters_do_not_count_toward_the_two_character_floor(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = sales_world(&h).await;
+    let kestrel = h.studio.client_company("Kestrel Films").await.unwrap();
+    h.studio
+        .project(kestrel, "KES-1", "Kestrel Alpha")
+        .await
+        .unwrap();
+    let empty = json!({"projects": [], "companies": [], "people": [], "staff": []});
+    // C1 controls (U+0080..U+009F) get past the request filter, which refuses C0 ones with 422.
+    for q in [
+        "%C2%80%C2%80",
+        "a%C2%80",
+        "%C2%80%C2%9F%C2%80",
+        "%C2%80a%C2%85",
+    ] {
+        assert_eq!(find(&h, w.admin, q).await, empty, "{q}");
+    }
+    assert_eq!(
+        find_as(&h, w.admin, "%01%01").await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    // Two real characters around a control character still search.
+    let v = find(&h, w.admin, "ke%C2%80st").await;
+    assert_eq!(names(&v, "projects"), ["Kestrel Alpha"]);
+}
+
+/// A preview of a person reads with the Admin's row rules, then each project is checked with the
+/// person's own rights: a group is not left short while more of their projects match.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn projects_group_fills_from_the_persons_own_projects(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = sales_world(&h).await;
+    let kestrel = h.studio.client_company("Kestrel Films").await.unwrap();
+    for i in 1..=7 {
+        h.studio
+            .project(kestrel, &format!("KES-{i}"), &format!("Kestrel A{i}"))
+            .await
+            .unwrap();
+    }
+    let zed = h
+        .studio
+        .project(kestrel, "KES-Z", "Kestrel Zed")
+        .await
+        .unwrap();
+    let mia = h
+        .studio
+        .staff("Mia Artist", "mia@xperie.nz", builtin_artist(&h).await)
+        .await
+        .unwrap();
+    h.studio.assign(zed, mia).await.unwrap();
+    let asha = h.session_for(w.admin).await;
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/api/admin/preview/{mia}"))
+        .header(header::COOKIE, format!("xp_session={asha}"))
+        .body(Body::empty())
+        .unwrap();
+    let res = h.send(req).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let cookies = set_cookies(&res);
+    let cookie = format!(
+        "xp_session={}; xp_session_admin={}",
+        cookie_value(&cookies, "xp_session").unwrap(),
+        cookie_value(&cookies, "xp_session_admin").unwrap()
+    );
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/find?q=kestrel")
+        .header(header::COOKIE, cookie)
+        .body(Body::empty())
+        .unwrap();
+    let v = body_json(h.send(req).await).await;
+    assert_eq!(names(&v, "projects"), ["Kestrel Zed"]);
+}

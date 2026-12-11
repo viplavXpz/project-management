@@ -146,18 +146,27 @@ async fn items_follow_the_facts(pool: PgPool) {
     let reps = item(&h, w.admin, "calling_reps").await;
     assert_eq!(reps["done"], false);
     assert_eq!(reps["detail"], "1 of 2 reps are set up");
-    // A softphone that is switched off does not count.
+    // A softphone not yet set up at the provider (no provider user) does not count.
     let mut c = h.db.admin.acquire().await.unwrap();
     softphone(&mut c, &w, w.rep_b, "rina@xperie.nz", false).await;
     drop(c);
-    let reps = item(&h, w.admin, "calling_reps").await;
-    assert_eq!(reps["done"], false);
-    assert_eq!(reps["detail"], "1 of 2 reps are set up");
-    sqlx::query("update app.sales_softphones set enabled = true where user_id = $1")
+    sqlx::query("update app.sales_softphones set provider_user = null where user_id = $1")
         .bind(w.rep_b.as_uuid())
         .execute(&h.db.admin)
         .await
         .unwrap();
+    let reps = item(&h, w.admin, "calling_reps").await;
+    assert_eq!(reps["done"], false);
+    assert_eq!(reps["detail"], "1 of 2 reps are set up");
+    // Set up at the provider counts, whatever the on/off switch says (ruling R27).
+    sqlx::query(
+        "update app.sales_softphones set provider_user = 'rina@xperie.nz', enabled = false \
+         where user_id = $1",
+    )
+    .bind(w.rep_b.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
     let reps = item(&h, w.admin, "calling_reps").await;
     assert_eq!(reps["done"], true);
     assert_eq!(reps["detail"], "2 of 2 reps are set up");

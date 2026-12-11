@@ -10,7 +10,8 @@
 //! Facts are read in one read-only transaction of the caller's own, and only for the items shown:
 //! - `google`: the person's own row of `app.sales_google_connections` (state `connected`).
 //! - `calling_reps`: the Calling page's own reads, `app.sales_reps` (active reps) and the studio's
-//!   softphones; a rep is set up when their softphone is set up at the provider and switched on.
+//!   softphones; a rep is set up when their softphone is set up at the provider
+//!   (a provider user is present), whatever its on/off switch says (ruling R27).
 //! - `invite_team`: Settings > People's own list, active studio people.
 //! - The server's items: the names of the missing required calling settings, `WHATSAPP_PROVIDER`,
 //!   `NOTIFY_EMAIL` with `EMAIL_PROVIDER`, whether the Apollo and Gemini keys are present. Never
@@ -78,7 +79,6 @@ async fn checklist(
         ..Facts::default()
     };
     if shown(ItemId::Google) || shown(ItemId::CallingReps) || shown(ItemId::InviteTeam) {
-        let now = state.clock.now();
         let (me, studio) = (p.user_id, p.studio_id);
         let (google, reps, people) = with_user_read_only(&state.db, me, async |c| {
             let google = if shown(ItemId::Google) {
@@ -98,7 +98,7 @@ async fn checklist(
                     .filter(|r| {
                         phones
                             .iter()
-                            .any(|s| s.user_id == r.user_id.as_uuid() && s.calling(now).enabled)
+                            .any(|s| s.user_id == r.user_id.as_uuid() && s.provider_user.is_some())
                     })
                     .count();
                 (set_up, reps.len())

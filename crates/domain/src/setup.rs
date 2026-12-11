@@ -7,7 +7,7 @@
 //! | Item | Who sees it | Done when |
 //! |---|---|---|
 //! | `google` | sales people (`sales.use`) | their own Google connection is connected |
-//! | `calling_reps` | `sales.calling_admin` | every active rep has a switched-on softphone |
+//! | `calling_reps` | `sales.calling_admin` | every active rep has a softphone set up at the provider (the on/off switch does not matter) |
 //! | `calling_server` | the Admin (`settings.manage`) | no required calling setting is missing |
 //! | `whatsapp_real` | the Admin | WhatsApp is not the stand-in |
 //! | `email_notices` | the Admin | email notices are on and go through the real provider |
@@ -167,7 +167,7 @@ pub enum Google {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Facts {
     pub google: Google,
-    /// Active reps with a switched-on softphone.
+    /// Active reps with a softphone set up at the provider.
     pub reps_set_up: usize,
     /// Active reps.
     pub reps: usize,

@@ -15,7 +15,8 @@
 //!   row rules (`sales.use`), each with their status's name.
 //! - `staff`: studio people by name or email with their role (`users.manage`).
 //!
-//! `q` is trimmed; under 2 characters every group is empty, over 80 is `422 query_too_long`.
+//! `q` is trimmed and its control characters are not counted (they are not searched either);
+//! under 2 characters every group is empty, over 80 is `422 query_too_long`.
 //! Clients get `404`.
 
 use axum::{
@@ -40,6 +41,8 @@ pub fn router() -> Router<AppState> {
 
 /// Most rows of a group.
 const PER_GROUP: i64 = 5;
+/// Projects read before the per-row `project.view` check narrows them to [`PER_GROUP`].
+const PROJECT_CANDIDATES: i64 = 50;
 /// Fewest characters searched.
 const MIN_CHARS: usize = 2;
 /// Most characters of the text.
@@ -152,7 +155,7 @@ async fn find_all(
     }
     let Query(q) = query.map_err(|_| ApiError::InvalidRequest)?;
     let text = q.q.as_deref().unwrap_or("").trim();
-    let chars = text.chars().count();
+    let chars = find::searched_chars(text);
     if chars > MAX_CHARS {
         return Err(ApiError::Unprocessable("query_too_long"));
     }
@@ -164,11 +167,15 @@ async fn find_all(
     let sales = can(&p, Cap::SalesUse, None);
     let staff = can(&p, Cap::UsersManage, None);
     let out = with_user_read_only(&state.db, p.user_id, async |c| {
-        // As the Projects list: row-level security, and `project.view` per row again.
-        let projects = find::projects(c, &pat, PER_GROUP)
+        // As the Projects list: row-level security, and `project.view` per row again. The two
+        // can differ (a role preview reads with the Admin's rows; a membership the rows allow
+        // but the principal does not carry), so read more than a group holds, filter, then take
+        // the five: a group is never short while more of the person's projects match.
+        let projects = find::projects(c, &pat, PROJECT_CANDIDATES)
             .await?
             .into_iter()
             .filter(|r| can(&p, Cap::ProjectView, Some(ProjectId(r.id))))
+            .take(PER_GROUP as usize)
             .map(|r| FindProject {
                 id: r.id,
                 name: r.name,
