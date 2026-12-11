@@ -26,6 +26,12 @@ export class GuideRun {
 	target = $state.raw<Element | null>(null);
 	/** The step's target has not been found for `MISSING_AFTER_MS`. */
 	missing = $state(false);
+	/**
+	 * Opens the menu where a menu item is when it is not on the screen (on a phone, More: the
+	 * layout sets it). True when it opened something. A step on a menu item points at its
+	 * `data-guide="nav-<item id>"` (the sidebar's item; on a phone the bottom bar's, else More's).
+	 */
+	openMenu: (() => boolean) | null = null;
 
 	#catalogue: GuideDef[];
 	#timer: ReturnType<typeof setInterval> | null = null;
@@ -38,6 +44,8 @@ export class GuideRun {
 	#returnFocus: HTMLElement | null = null;
 	/** A page is loading (a navigation has not finished): no target is missing meanwhile. */
 	#loading = false;
+	/** This step has asked for the menu to open already (once per step). */
+	#menuAsked = false;
 
 	constructor(catalogue: GuideDef[]) {
 		this.#catalogue = catalogue;
@@ -148,6 +156,7 @@ export class GuideRun {
 		this.#since = Date.now();
 		this.#seen = here();
 		this.#path = '';
+		this.#menuAsked = false;
 		this.#look();
 		this.#timer = setInterval(() => this.#look(), POLL_MS);
 		if (this.current?.waitFor === 'click') this.#watchPress(this.current.target);
@@ -194,9 +203,15 @@ export class GuideRun {
 			this.#seen = here();
 			this.#since = Date.now();
 		}
-		const el = typeof document === 'undefined' ? null : document.querySelector(`[data-guide="${step.target}"]`);
-		// In the page but not drawn (display: none, hidden for this role or on a phone) is not found.
-		const found = el && shown(el) ? el : null;
+		// In the page but not drawn (display: none, hidden for this role or on a phone) is not found;
+		// a mark that is in the page twice (a menu item in the hidden bar and in More) is the drawn one.
+		const found = typeof document === 'undefined' ? null : drawn(`[data-guide="${step.target}"]`);
+		// A menu item not drawn (a phone shows three in its bar, the rest in More): open the menu
+		// once; the item is found on the next look.
+		if (!found && isMenuItem(step.target) && !this.#menuAsked && !this.#loading && this.openMenu) {
+			this.#menuAsked = true;
+			if (this.openMenu()) this.#since = Date.now();
+		}
 		if (found && !this.#path) this.#path = here();
 		if (found !== this.target) {
 			this.target = found;
@@ -218,6 +233,20 @@ export class GuideRun {
 		this.#clicked?.removeEventListener('click', this.#onClick);
 		this.#clicked = null;
 	}
+}
+
+/** A step's target that is an item of the menu (the sidebar, the bottom bar, More). */
+export function isMenuItem(target: string): boolean {
+	return target.startsWith('nav-');
+}
+
+/** The first element matching `selector` that is drawn. */
+function drawn(selector: string): Element | null {
+	if (typeof document.querySelectorAll !== 'function') {
+		const el = document.querySelector(selector);
+		return el && shown(el) ? el : null;
+	}
+	return Array.from(document.querySelectorAll(selector)).find(shown) ?? null;
 }
 
 /** The element is drawn: it has boxes (not `display: none` itself or inside), and is not `visibility: hidden`. */

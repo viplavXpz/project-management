@@ -1,8 +1,11 @@
 <script lang="ts">
 	/**
 	 * Someone is calling in (design §8.3): the caller's name, company, status and last note, with
-	 * Answer and Decline. Shown only in the tab that is the rep's phone.
+	 * Answer and Decline. Shown only in the tab that is the rep's phone: where the call card is (the
+	 * bottom right of the page area; on a phone a strip on the bottom bar), with its room kept.
 	 */
+	import { callSpace } from './space';
+
 	let {
 		name,
 		companyName,
@@ -22,7 +25,7 @@
 	} = $props();
 </script>
 
-<div class="card" role="alertdialog" aria-label="Incoming call" data-testid="incoming-card">
+<div class="card" role="alertdialog" aria-label="Incoming call" data-testid="incoming-card" data-bottom-bar use:callSpace>
 	<p class="kicker">Incoming call</p>
 	<p class="who" data-testid="incoming-name">{name}</p>
 	<p class="meta">
@@ -36,10 +39,12 @@
 </div>
 
 <style>
+	/* The bottom right of the page area: left of an open side panel or Ask panel, over the
+	   phone's bottom bar (`--bottom-bar-space`). */
 	.card {
 		position: fixed;
 		right: var(--space-4);
-		bottom: var(--space-4);
+		bottom: calc(var(--bottom-bar-space) + var(--space-4));
 		width: 300px;
 		padding: var(--space-4);
 		border: 1px solid var(--border);
@@ -67,5 +72,36 @@
 		display: flex;
 		gap: var(--space-2);
 		margin-top: var(--space-3);
+	}
+	@media (min-width: 1024px) {
+		:global(html[data-panel]) .card {
+			right: calc(var(--panel) + var(--space-4));
+		}
+	}
+	/* A phone: a strip right on the bottom bar, the full width. */
+	@media (max-width: 767px) {
+		.card {
+			left: 0;
+			right: 0;
+			bottom: var(--bottom-bar-space);
+			width: auto;
+			padding: var(--space-3) var(--space-4);
+			border-width: 1px 0 0;
+			border-radius: 0;
+			box-shadow: none;
+		}
+		.note {
+			display: -webkit-box;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
+			-webkit-box-orient: vertical;
+			overflow: hidden;
+		}
+		.actions {
+			margin-top: var(--space-2);
+		}
+		.actions .btn {
+			flex: 1;
+		}
 	}
 </style>

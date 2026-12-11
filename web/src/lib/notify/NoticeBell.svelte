@@ -17,6 +17,7 @@
 	import Icon from '$lib/ui/Icon.svelte';
 	import { BELL } from '$lib/ui/icons';
 	import Popover from '$lib/ui/Popover.svelte';
+	import { BESIDE_SIDEBAR } from '$lib/shell/beside';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import NoticeList from './NoticeList.svelte';
@@ -162,7 +163,7 @@
 		{@render body(true)}
 	</Dialog>
 {:else}
-	<Popover bind:open label="Notifications" side={row ? 'right' : 'bottom'} align="end" class="flush bell-panel">
+	<Popover bind:open label="Notifications" side={row ? 'right' : 'bottom'} sideOffset={row ? BESIDE_SIDEBAR : undefined} align="end" class="flush bell-panel">
 		{#snippet trigger({ props })}
 			{#if row}
 				<Tooltip text={bellLabel(unread)} side="right" delay={200} disabled={!folded} triggerProps={props}>

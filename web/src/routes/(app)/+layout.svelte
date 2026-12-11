@@ -50,6 +50,7 @@
 	import AskPanel from '$lib/assistant/Panel.svelte';
 	import { assistant } from '$lib/assistant/instance';
 	import GuideOverlay from '$lib/guides/Overlay.svelte';
+	import { guides } from '$lib/guides/run.svelte';
 	// The shell (Part 1): the menu's rules, its pieces, the fold, the counts, the way back.
 	import { backFromSettings, barItems, brandName, inSettings, mainGroups, settingsGroups } from '$lib/shell/items';
 	import Sidebar from '$lib/shell/Sidebar.svelte';
@@ -109,6 +110,30 @@
 	});
 	onMount(() => () => {
 		delete document.documentElement.dataset.shell;
+	});
+
+	// The page area (spec "Floating and fixed pieces"): `--page-left` follows the sidebar's fold
+	// (`html[data-sidebar]`, tokens.css), `--page-width` the page's own width, so toasts and
+	// dialogs centre on the page and the loading bar starts at its edge.
+	$effect(() => {
+		document.documentElement.dataset.sidebar = fold.folded ? 'folded' : 'open';
+	});
+	let mainEl = $state<HTMLElement>();
+	$effect(() => {
+		const el = mainEl;
+		const root = document.documentElement;
+		if (!el || topShell) return;
+		const write = () => root.style.setProperty('--page-width', `${el.getBoundingClientRect().width}px`);
+		const sizes = new ResizeObserver(write);
+		sizes.observe(el);
+		write();
+		return () => {
+			sizes.disconnect();
+			root.style.removeProperty('--page-width');
+		};
+	});
+	onMount(() => () => {
+		delete document.documentElement.dataset.sidebar;
 	});
 
 	// The preview banner stays at the top of the window: what sticks under it (the sidebar, the
@@ -212,6 +237,15 @@
 	let moreOpen = $state(false);
 	let moreButton = $state<HTMLButtonElement>();
 	afterNavigate(() => (moreOpen = false));
+	// A walk-through step on a menu item that is not in the phone's bottom bar: More opens first.
+	onMount(() => {
+		guides.openMenu = () => {
+			if (wide !== false || topShell) return false;
+			moreOpen = true;
+			return true;
+		};
+		return () => (guides.openMenu = null);
+	});
 
 	// Once per visit: send the browser's time zone when it differs from what we hold (never over
 	// one the person chose), and show the WhatsApp notice to someone with a phone who has not
@@ -316,7 +350,7 @@
 			{#if whatsappPhone !== null}
 				<WhatsAppNotice phone={whatsappPhone || undefined} ondone={() => (whatsappPhone = null)} />
 			{/if}
-			<main class="content" class:read={width === 'read'} id="main" tabindex="-1">
+			<main class="content" class:read={width === 'read'} id="main" tabindex="-1" bind:this={mainEl}>
 				{@render children()}
 			</main>
 			{#if wide !== true}
@@ -411,9 +445,39 @@
 		}
 	}
 
-	/* A side panel is open beside the page: the page moves over and stays usable. */
+	/* The call card's room at the foot of the page (`--call-space`, written by the card), so the
+	   last row's buttons can scroll clear of it. */
+	.content {
+		padding-bottom: calc(var(--space-8) + var(--call-space));
+	}
+	@media (max-width: 767px) {
+		.content {
+			padding-bottom: calc(var(--space-7) + var(--call-space));
+		}
+	}
+
+	/* The offline line and the WhatsApp notice: the top of the page area, lined up with the page. */
+	:where(.side) :global(.live-status p),
+	:where(.side) :global(.wa-notice .inner) {
+		max-width: calc(var(--page) + 2 * var(--space-6));
+		margin: 0;
+		padding-inline: var(--space-6);
+	}
+	@media (max-width: 767px) {
+		:where(.side) :global(.live-status p),
+		:where(.side) :global(.wa-notice .inner) {
+			padding-inline: var(--space-4);
+		}
+	}
+
+	/* A side panel (or the Ask panel) is open beside the page: the page narrows and stays usable.
+	   Beside the sidebar the page starts at the sidebar, so it gives up the panel's width; under
+	   today's top bar it is centred, so it moves over only as far as it must. */
 	@media (min-width: 1024px) {
-		:global(html[data-panel]) .content {
+		:global(html[data-panel]) :where(.side) .content {
+			margin-right: var(--panel);
+		}
+		:global(html[data-panel]) :where(.top) .content {
 			margin-right: max(var(--panel), calc((100vw - var(--page)) / 2 - var(--space-5)));
 		}
 	}

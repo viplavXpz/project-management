@@ -12,6 +12,7 @@
 	import PhonePill from '$lib/sales/calls/PhonePill.svelte';
 	import Menu from '$lib/ui/Menu.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
+	import { BESIDE_SIDEBAR } from './beside';
 	import SidebarItem from './SidebarItem.svelte';
 	import { initials, settingsLabel } from './words';
 
@@ -53,7 +54,7 @@
 	<div class="settings">
 		<SidebarItem item={{ label: 'Settings', href: settingsHref, icon: 'settings', current: false }} view={settings.view} {folded} />
 	</div>
-	<Menu label={who} items={account} side="right" align="end">
+	<Menu label={who} items={account} side="right" sideOffset={BESIDE_SIDEBAR} align="end">
 		{#snippet trigger({ props })}
 			<button {...props} type="button" class="who" class:folded data-testid="account">
 				<span class="avatar" aria-hidden="true">{initials(person)}</span>

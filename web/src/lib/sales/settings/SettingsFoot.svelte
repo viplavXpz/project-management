@@ -1,16 +1,18 @@
 <script lang="ts">
-	/** The foot of a settings section: the one Save, kept in view at the bottom while the form scrolls. */
+	/** The foot of a settings section: the one Save, kept in view at the bottom while the form
+	 *  scrolls, standing on what is fixed at the window's foot (the phone's bottom bar, the call
+	 *  strip: `--page-bottom`); toasts lift over it (`data-bottom-bar`). */
 	import type { Snippet } from 'svelte';
 	let { children }: { children: Snippet } = $props();
 </script>
 
-<div class="foot">{@render children()}</div>
+<div class="foot" data-bottom-bar>{@render children()}</div>
 
 <style>
 	.foot {
 		position: sticky;
 		flex: 1 1 100%;
-		bottom: 0;
+		bottom: var(--page-bottom);
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);

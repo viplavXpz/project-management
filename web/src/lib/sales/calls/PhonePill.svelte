@@ -10,6 +10,7 @@
 	 * is its dot, with its words as the name and the tooltip.
 	 */
 	import Popover from '$lib/ui/Popover.svelte';
+	import { BESIDE_SIDEBAR } from '$lib/shell/beside';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
 	import { formatTimer, phone } from './phone.svelte';
 	import { pillLabel, rowLabel } from './pill';
@@ -66,7 +67,7 @@
 
 {#if row}
 	{#if phone.state.calling && words}
-		<Popover bind:open={detailOpen} label={words} {side} align={side === 'right' ? 'end' : 'start'}>
+		<Popover bind:open={detailOpen} label={words} {side} sideOffset={side === 'right' ? BESIDE_SIDEBAR : undefined} align={side === 'right' ? 'end' : 'start'}>
 			{#snippet trigger({ props })}
 				<Tooltip text={words} side="right" delay={200} disabled={!folded} triggerProps={props}>
 					{#snippet children({ props: merged })}

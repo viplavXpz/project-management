@@ -5,8 +5,8 @@
 	import { dismiss, hold, release, toasts, undoToast } from './toast.svelte';
 	import { toastCorner, toastLift, toastText } from './toast-rules';
 
-	// QA-5: bars fixed to the bottom of the screen (`data-bottom-bar`) must stay usable, so the
-	// stack sits above them.
+	// QA-5: bars at the bottom of the screen (`data-bottom-bar`: the phone's bottom bar, an action
+	// bar, the settings Save bar, the call card) must stay usable, so the stack sits above them.
 	let lift = $state(0);
 	// A form the rep fills in (`data-toast-clear`, the outcome form) is never covered: the stack
 	// moves beside it, or to the top over a phone's sheet.
@@ -84,9 +84,11 @@
 </div>
 
 <style>
+	/* The bottom centre of the page area (beside the sidebar: `--page-left`, `--page-width`; the
+	   window under today's top bar), lifted over the bars at the foot (`--toast-lift`). */
 	.toaster {
 		position: fixed;
-		left: 50%;
+		left: calc(var(--page-left) + var(--page-width, calc(100% - var(--page-left))) / 2);
 		bottom: var(--toast-lift, var(--space-5));
 		transform: translateX(-50%);
 		display: flex;
@@ -99,7 +101,7 @@
 	}
 	/* Beside the outcome form (a wide screen): bottom left, clear of the right-hand column. */
 	.toaster[data-corner='left'] {
-		left: var(--space-5);
+		left: calc(var(--page-left) + var(--space-5));
 		transform: none;
 	}
 	.toaster[data-corner='top'] {

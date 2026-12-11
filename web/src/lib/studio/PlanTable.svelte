@@ -238,7 +238,7 @@
 		{/if}
 	</div>
 	<FormMessage {message} />
-	<div class="end">
+	<div class="end" data-bottom-bar>
 		<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined}>{mutator.busy ? 'Saving' : 'Save plan'}</button>
 		<button type="button" class="btn quiet" onclick={cancel}>Cancel</button>
 	</div>
@@ -300,12 +300,21 @@
 		gap: var(--space-2);
 		white-space: nowrap;
 	}
+	/* The plan's action bar: kept in view at the foot, standing on the phone's bottom bar (and the
+	   call strip: `--page-bottom`); toasts lift over it (`data-bottom-bar`). */
 	.end {
 		position: sticky;
-		bottom: 0;
+		bottom: var(--page-bottom);
+		z-index: var(--z-sticky);
 		margin: 0;
 		padding: var(--space-3) 0;
 		background: var(--bg);
+	}
+	/* 400% zoom or a phone on its side: a stuck bar would eat the page (A11Y-3, as ActionBar). */
+	@media (max-height: 479px) {
+		.end {
+			position: static;
+		}
 	}
 	@media (max-width: 1023px) {
 		.head {

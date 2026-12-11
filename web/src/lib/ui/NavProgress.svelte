@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * NavProgress: a thin line under the top bar while another page loads, so a press on a link or
+	 * NavProgress: a thin line across the top of the page area while another page loads, so a press on a link or
 	 * a tab is answered at once even when the server takes a second. Nothing shows on a quick
 	 * load (under 150 ms) or for a move within the same page (a panel, `#plan`).
 	 */
@@ -26,9 +26,12 @@
 {#if busy}<div class="line" aria-hidden="true" data-testid="nav-progress"></div>{/if}
 
 <style>
+	/* Across the top of the page area: from the sidebar's edge (`--page-left`), under the phone's
+	   top strip and the preview banner (`--top` beside the sidebar); today's top bar keeps it at the
+	   window's top. */
 	.line {
 		position: fixed;
-		inset: 0 0 auto;
+		inset: 0 0 auto var(--page-left);
 		z-index: var(--z-toast);
 		height: 2px;
 		background: var(--text-strong);
@@ -46,6 +49,9 @@
 		to {
 			transform: scaleX(0.95);
 		}
+	}
+	:global(html[data-shell='sidebar']) .line {
+		top: var(--top);
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.line {

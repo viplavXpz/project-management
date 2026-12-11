@@ -15,6 +15,7 @@
 	 */
 	import { Dialog } from 'bits-ui';
 	import { tick, type Snippet } from 'svelte';
+	import { markDialogOpen } from './dialog-flag';
 	import Icon from './Icon.svelte';
 	import { CLOSE } from './icons';
 
@@ -54,12 +55,18 @@
 		if (mode === 'beside') heading?.focus({ preventScroll: true });
 	});
 
-	// The page moves over (see the `.content` rule in ui-kit.css).
+	// Beside the page: the page narrows (`html[data-panel]`, the layout's `.content` rule) and the
+	// sidebar folds under 1,440 px (`html[data-side-panel]`, R8; the Ask panel sets only the first).
+	// A phone's sheet covers the bottom bar (`html[data-dialog-open]`).
 	$effect(() => {
+		if (mode === 'sheet') return markDialogOpen();
 		if (mode !== 'beside') return;
-		document.documentElement.dataset.panel = 'open';
+		const root = document.documentElement;
+		root.dataset.panel = 'open';
+		root.dataset.sidePanel = 'open';
 		return () => {
-			delete document.documentElement.dataset.panel;
+			delete root.dataset.panel;
+			delete root.dataset.sidePanel;
 		};
 	});
 

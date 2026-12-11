@@ -123,10 +123,37 @@
 		--top: var(--banner);
 	}
 }
+/* The page area (UI redesign Part 2, "Floating and fixed pieces"): what floats or sticks lines up
+   with it, not with the window's edges.
+   - `--page-left`: the sidebar's width now (236 px, folded 64 px; 0 on a phone and under today's
+     top bar). The layout marks `html[data-sidebar]`.
+   - `--page-width`: the page's own width (`main#main`), written by the layout beside the sidebar;
+     unset under the top bar, where pieces fall back to the window.
+   - `--bottom-bar-space`: the phone's bottom bar, fixed at the window's foot (0 elsewhere, and on a
+     short window, where it scrolls with the page).
+   - `--call-space`: the call card's room at the foot of the page while a call shows (the card
+     writes it), so nothing sticks or scrolls under the card.
+   - `--page-bottom`: both: where an action bar, a Save bar or a toast stands on. */
+:root {
+	--page-left: 0px;
+	--bottom-bar-space: 0px;
+	--call-space: 0px;
+	--page-bottom: calc(var(--bottom-bar-space) + var(--call-space));
+	/* A place scrolled to (a focused field, a row) stops above what is fixed at the foot. */
+	scroll-padding-bottom: var(--page-bottom);
+}
+@media (min-width: 768px) {
+	html[data-shell='sidebar'] {
+		--page-left: var(--side);
+	}
+	html[data-shell='sidebar'][data-sidebar='folded'] {
+		--page-left: var(--side-folded);
+	}
+}
 /* The phone's bottom bar is fixed over the page's foot: a place scrolled to stops above it. */
 @media (max-width: 767px) and (min-height: 480px) {
 	html[data-shell='sidebar'] {
-		scroll-padding-bottom: calc(var(--bottom-bar) + env(safe-area-inset-bottom));
+		--bottom-bar-space: calc(var(--bottom-bar) + env(safe-area-inset-bottom));
 	}
 }
 

@@ -38,7 +38,7 @@
 <nav class="bar" class:hidden={keyboard} aria-label="Bottom bar" data-bottom-bar data-testid="bottom-bar">
 	{#each items as item (item.id)}
 		{@const view = countView(item.count, counts)}
-		<a href={item.href} class="tab" aria-current={item.current ? 'page' : undefined} aria-label={countLabel(item.label, view)}>
+		<a href={item.href} class="tab" aria-current={item.current ? 'page' : undefined} aria-label={countLabel(item.label, view)} data-guide="nav-{item.id}">
 			<span class="icon"><Icon path={navIcon(item.icon)} size={22} /></span>
 			<span class="word">{item.label}</span>
 			{#if view}<span class="chip" class:accent={view.accent} aria-hidden="true">{view.chip}</span>{/if}

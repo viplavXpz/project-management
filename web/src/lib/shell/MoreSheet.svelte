@@ -7,7 +7,6 @@
 	 * is open `html[data-dialog-open]` is set (R8), so the bottom bar behind it hides.
 	 */
 	import Dialog from '$lib/ui/Dialog.svelte';
-	import { markDialogOpen } from '$lib/ui/dialog-flag';
 	import type { MenuEntry } from '$lib/ui/types';
 	import type { NavCounts } from './counts.svelte';
 	import type { NavGroup } from './items';
@@ -40,24 +39,9 @@
 		returnFocus?: () => HTMLElement | null | undefined;
 	} = $props();
 
-	// The page flag, set while open. Released as soon as the sheet starts closing (before the
-	// focus goes back to More, which must be visible again to take it).
-	let release: (() => void) | null = null;
-	$effect.pre(() => {
-		if (open && !release) release = markDialogOpen();
-		if (!open && release) {
-			release();
-			release = null;
-		}
-	});
-	$effect(() => () => {
-		release?.();
-		release = null;
-	});
-
+	// The page flag (`html[data-dialog-open]`) is the kit's Dialog's own: released as soon as the
+	// sheet starts closing, before the focus goes back to More, which must be drawn again by then.
 	function close() {
-		release?.();
-		release = null;
 		open = false;
 	}
 </script>
@@ -77,11 +61,11 @@
 <style>
 	/* Full height on a phone, over the bottom bar (the kit's sheet is a bottom sheet). */
 	:global(.ui-dialog.more-sheet) {
-		inset: 0;
+		inset: 0 0 var(--call-space);
 		width: 100%;
 		max-width: none;
-		height: 100vh;
-		height: 100dvh;
+		height: calc(100vh - var(--call-space));
+		height: calc(100dvh - var(--call-space));
 		max-height: none;
 		margin: 0;
 		border-radius: 0;

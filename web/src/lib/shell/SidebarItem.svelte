@@ -17,7 +17,8 @@
 		folded = false,
 		onclick
 	}: {
-		item: Pick<NavItem, 'label' | 'href' | 'icon' | 'current'>;
+		/** With its `id`, a walk-through step can point at it (`data-guide="nav-<id>"`). */
+		item: Pick<NavItem, 'label' | 'href' | 'icon' | 'current'> & { id?: string };
 		/** Its count, if it has one now. */
 		view?: CountView | null;
 		folded?: boolean;
@@ -38,6 +39,7 @@
 			aria-current={item.current ? 'page' : undefined}
 			aria-label={label}
 			data-nav-item
+			data-guide={item.id ? `nav-${item.id}` : undefined}
 		>
 			<span class="ui-navrow__icon"><Icon path={navIcon(item.icon)} size={folded ? 20 : 19} /></span>
 			<span class="ui-navrow__label">{item.label}</span>

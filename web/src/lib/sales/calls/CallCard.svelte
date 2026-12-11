@@ -1,11 +1,14 @@
 <script lang="ts">
 	/**
-	 * The call card (design §8.1), bottom right, kept while moving between pages: Connecting →
+	 * The call card (design §8.1), at the bottom right of the page area (on a phone a strip right on
+	 * the bottom bar), kept while moving between pages, with its room kept at the page's foot
+	 * (`callSpace`) so it is never over a row's button: Connecting →
 	 * Calling → On call with a timer; Mute, Keypad, Hang up. After the hang-up it says "Checking
 	 * result…" until the provider's record is in (up to 10 s), then the wrap-up card takes over.
 	 */
 	import { onDestroy } from 'svelte';
 	import { formatTimer, type Phase } from './phone.svelte';
+	import { callSpace } from './space';
 
 	let {
 		phase,
@@ -56,7 +59,7 @@
 	const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
 </script>
 
-<section class="card" aria-label="Call" data-testid="call-card" data-phase={phase}>
+<section class="card" aria-label="Call" data-testid="call-card" data-phase={phase} data-bottom-bar use:callSpace>
 	<p class="who">{name}</p>
 	<p class="line" role="status" aria-live="polite">{line}</p>
 	{#if phase === 'on_call'}
@@ -80,10 +83,12 @@
 </section>
 
 <style>
+	/* The bottom right of the page area: left of an open side panel or Ask panel, over the
+	   phone's bottom bar (`--bottom-bar-space`). */
 	.card {
 		position: fixed;
 		right: var(--space-4);
-		bottom: var(--space-4);
+		bottom: calc(var(--bottom-bar-space) + var(--space-4));
 		width: 300px;
 		padding: var(--space-4);
 		border: 1px solid var(--border);
@@ -111,5 +116,46 @@
 		grid-template-columns: repeat(3, 1fr);
 		gap: var(--space-1);
 		margin-top: var(--space-3);
+	}
+	@media (min-width: 1024px) {
+		:global(html[data-panel]) .card {
+			right: calc(var(--panel) + var(--space-4));
+		}
+	}
+	/* A phone: a strip right on the bottom bar, the full width: who and the state, then the buttons. */
+	@media (max-width: 767px) {
+		.card {
+			left: 0;
+			right: 0;
+			bottom: var(--bottom-bar-space);
+			width: auto;
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: center;
+			column-gap: var(--space-3);
+			padding: var(--space-2) var(--space-4);
+			border-width: 1px 0 0;
+			border-radius: 0;
+			box-shadow: none;
+		}
+		.who,
+		.line {
+			grid-column: 1;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.line {
+			margin: 0;
+		}
+		.actions {
+			grid-column: 2;
+			grid-row: 1 / span 2;
+			flex-wrap: nowrap;
+		}
+		.keypad {
+			grid-column: 1 / -1;
+			margin-top: var(--space-2);
+		}
 	}
 </style>

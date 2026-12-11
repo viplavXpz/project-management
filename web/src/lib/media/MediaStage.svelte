@@ -13,6 +13,7 @@
 	import { onMount, type Snippet } from 'svelte';
 	import type { ContentBox } from '$lib/review/anchors';
 	import { failureSentence } from '$lib/admin/errors';
+	import { markDialogOpen } from '$lib/ui/dialog-flag';
 	import type { Marking } from './gestures';
 	import ImageViewer from './ImageViewer.svelte';
 	import ModelViewer from './ModelViewer.svelte';
@@ -141,6 +142,8 @@
 	// reader (`inert` on everything outside the stage, F-9), and Escape leaves it.
 	$effect(() => {
 		if (!pseudo || !stage) return;
+		// It covers the sidebar and the phone's bottom bar too (`html[data-dialog-open]`, R8).
+		const released = markDialogOpen();
 		const before = document.documentElement.style.overflow;
 		document.documentElement.style.overflow = 'hidden';
 		const madeInert: HTMLElement[] = [];
@@ -158,6 +161,7 @@
 		};
 		window.addEventListener('keydown', onkey);
 		return () => {
+			released();
 			document.documentElement.style.overflow = before;
 			for (const el of madeInert) el.inert = false;
 			window.removeEventListener('keydown', onkey);

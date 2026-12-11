@@ -97,6 +97,41 @@ describe('guides', () => {
 		g.stop();
 	});
 
+	it('a step on a menu item that is not drawn opens the menu once (More on a phone), then points at it', () => {
+		const g = createGuides([{ id: 'menu', title: 'Menu', when: 'x', steps: [{ page: '/projects/[id]', target: 'nav-parked', text: 'Press Parked.' }] }]);
+		const opened = vi.fn(() => {
+			onScreen['nav-parked'] = el();
+			return true;
+		});
+		g.openMenu = opened;
+		g.start('menu');
+		expect(opened).toHaveBeenCalledTimes(1);
+		vi.advanceTimersByTime(300);
+		expect(g.target).toBe(onScreen['nav-parked']);
+		vi.advanceTimersByTime(3000);
+		expect(opened).toHaveBeenCalledTimes(1);
+		expect(g.missing).toBe(false);
+		g.stop();
+	});
+
+	it('a menu item already drawn (the sidebar, the bar) opens nothing; other targets never open the menu', () => {
+		const opened = vi.fn(() => true);
+		const g = createGuides([
+			{ id: 'menu', title: 'Menu', when: 'x', steps: [{ page: '/projects/[id]', target: 'nav-today', text: 'Press Today.' }] },
+			{ id: 'page', title: 'Page', when: 'x', steps: [{ page: '/projects/[id]', target: 'share', text: 'Share it.' }] }
+		]);
+		g.openMenu = opened;
+		onScreen = { 'nav-today': el() };
+		g.start('menu');
+		expect(g.target).toBe(onScreen['nav-today']);
+		g.stop();
+		g.start('page');
+		vi.advanceTimersByTime(3000);
+		expect(g.missing).toBe(true);
+		expect(opened).not.toHaveBeenCalled();
+		g.stop();
+	});
+
 	it('moves_on_by_itself_when_the_target_is_clicked', () => {
 		const g = createGuides(TEST_GUIDES);
 		onScreen = { milestone: el(), 'add-files': el(), send: el() };

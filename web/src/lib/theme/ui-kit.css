@@ -38,13 +38,22 @@
 	   height, so a long dialog never hides its fields behind its own buttons; on a tall one it
 	   hangs lower, at most 7.5rem down. */
 	--ui-dialog-top: clamp(var(--space-4), calc(50vh - 22rem), 7.5rem);
-	inset: var(--ui-dialog-top) 0 auto;
-	margin: 0 auto;
+	--ui-dialog-w: min(var(--ui-dialog-width, 520px), calc(100% - 2 * var(--space-4)));
+	/* Centred over the page area (beside the sidebar: `--page-left`, `--page-width`; the window
+	   under today's top bar), never past the window's edges. */
+	inset: var(--ui-dialog-top) auto auto
+		clamp(
+			var(--space-4),
+			calc(var(--page-left) + (var(--page-width, calc(100% - var(--page-left))) - var(--ui-dialog-w)) / 2),
+			calc(100% - var(--ui-dialog-w) - var(--space-4))
+		);
+	margin: 0;
 	height: fit-content;
 	z-index: var(--z-dialog);
-	width: min(var(--ui-dialog-width, 520px), calc(100vw - 2 * var(--space-4)));
-	max-height: calc(100vh - var(--ui-dialog-top) - var(--space-4));
-	max-height: calc(100dvh - var(--ui-dialog-top) - var(--space-4));
+	width: var(--ui-dialog-w);
+	/* It ends above the call card (`--call-space`, 0 without a call), whose buttons stay on top. */
+	max-height: calc(100vh - var(--ui-dialog-top) - var(--space-4) - var(--call-space));
+	max-height: calc(100dvh - var(--ui-dialog-top) - var(--space-4) - var(--call-space));
 	overflow-y: auto;
 	background: var(--surface-1);
 	color: var(--text);
@@ -85,13 +94,15 @@
 	background: var(--surface-1);
 }
 /* Phone: a bottom sheet, buttons full width with the main one on top (the last in the markup). */
+/* It covers the bottom bar (which hides: `html[data-dialog-open]`) and stands on the call strip
+   while there is one (`--call-space`). */
 @media (max-width: 767px) {
 	.ui-dialog {
-		inset: auto 0 0;
+		inset: auto 0 var(--call-space);
 		margin: 0;
 		width: 100%;
-		max-height: calc(100vh - var(--space-7));
-		max-height: calc(100dvh - var(--space-7));
+		max-height: calc(100vh - var(--space-7) - var(--call-space));
+		max-height: calc(100dvh - var(--space-7) - var(--call-space));
 		border-radius: var(--radius-card) var(--radius-card) 0 0;
 		padding: var(--space-5) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
 	}
@@ -591,6 +602,8 @@ button.ui-pill:disabled {
 }
 .ui-side.sheet {
 	width: 100%;
+	/* A call strip stays under it on a phone (`--call-space`). */
+	bottom: var(--call-space);
 	border: 0;
 }
 @keyframes ui-slide-in {

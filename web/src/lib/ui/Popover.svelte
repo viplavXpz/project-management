@@ -31,6 +31,7 @@
 		anchor,
 		trigger,
 		side = 'bottom',
+		sideOffset = 8,
 		align = 'center',
 		closable = true,
 		keepOpenWithin,
@@ -46,6 +47,8 @@
 		/** Draws the button that opens it. Spread `props` onto a `<button>`. */
 		trigger?: Snippet<[{ props: Record<string, unknown> }]>;
 		side?: 'top' | 'right' | 'bottom' | 'left';
+		/** The gap between the control and the panel, in px (the sidebar's panels clear its edge). */
+		sideOffset?: number;
 		align?: 'start' | 'center' | 'end';
 		/** Show a Close button (44px, top right). Keep it on: phones have no Escape key. Default true. */
 		closable?: boolean;
@@ -102,7 +105,7 @@
 			aria-label={label}
 			{side}
 			{align}
-			sideOffset={8}
+			{sideOffset}
 			collisionPadding={8}
 			{customAnchor}
 			trapFocus={!keepOpenWithin}
