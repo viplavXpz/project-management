@@ -285,12 +285,22 @@ describe('the More sheet (R28)', () => {
 		{ label: 'Sign out', onselect: () => {} },
 		{ label: 'Leave the preview', onselect: () => {} }
 	];
-	function more(opts: { calling?: boolean; ask?: boolean }): El {
+	function more(opts: { calling?: boolean; ask?: boolean; setup?: boolean }): El {
 		resetPhone();
 		if (opts.calling) phone.set({ calling: true, dock: 'offline', problem: 'The microphone is blocked.' });
 		assistant.available = opts.ask ?? false;
+		const block = createRawSnippet(() => ({ render: () => '<a href="/settings/email" data-testid="setup-block">Connect your Google account</a>' }));
 		const { body } = render(MoreBody, {
-			props: { groups: mainGroups(rep, '/sales/today', false), settings: '/settings/notifications', account, person: 'Ravi Kumar', role: 'Sales rep', counts: COUNTS, onclose: () => {} }
+			props: {
+				groups: mainGroups(rep, '/sales/today', false),
+				settings: '/settings/notifications',
+				account,
+				person: 'Ravi Kumar',
+				role: 'Sales rep',
+				counts: COUNTS,
+				setup: opts.setup ? block : undefined,
+				onclose: () => {}
+			}
 		});
 		return parse(body);
 	}
@@ -310,6 +320,16 @@ describe('the More sheet (R28)', () => {
 			'Help',
 			'Sign out',
 			'Leave the preview'
+		]);
+	});
+
+	it('R42: the setup block comes after the phone and Ask, before the groups', () => {
+		expect(controls(more({ calling: true, ask: true, setup: true })).slice(0, 5)).toEqual([
+			'Close',
+			'Phone offline, there is a problem',
+			'Ask',
+			'Connect your Google account',
+			'Today, 18 of 50 called'
 		]);
 	});
 

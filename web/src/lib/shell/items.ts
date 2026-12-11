@@ -8,6 +8,7 @@ import { adminAccess } from '$lib/admin/access';
 import { landing, usesSales, type Me } from '$lib/nav';
 import { salesLinks, seesTeamNumbers } from '$lib/sales/nav';
 import { settingsSections } from '$lib/sales/settings/sections';
+import { mayOpenSetup } from '$lib/setup/setup';
 
 export type { Me };
 
@@ -133,7 +134,6 @@ const SECTION_ICON: Record<string, string> = {
  */
 export function settingsGroups(me: Me, path: string): NavGroup[] {
 	const a = adminAccess(me.studio_caps);
-	const salesCaps = me.sales_caps ?? [];
 
 	const you: Draft[] = [{ id: 'notifications', label: 'Notifications', href: '/settings/notifications', icon: 'bell' }];
 	if (usesSales(me)) you.push({ id: 'email', label: 'Email and calendar', href: '/settings/email', icon: 'mail' });
@@ -159,7 +159,7 @@ export function settingsGroups(me: Me, path: string): NavGroup[] {
 	if (a.system) system.push({ id: 'ai-helper', label: 'AI helper', href: '/settings/ai-helper', icon: 'sparkles' });
 	if (a.audit) system.push({ id: 'audit', label: 'Audit', href: '/settings/audit', icon: 'history' });
 	// R24: the setup checklist's page.
-	if (salesCaps.includes('sales.settings') || a.people || a.system) {
+	if (mayOpenSetup(me)) {
 		system.push({ id: 'setup', label: 'Setup', href: '/settings/setup', icon: 'list-check' });
 	}
 

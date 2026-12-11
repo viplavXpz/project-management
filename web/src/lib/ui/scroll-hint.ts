@@ -72,8 +72,8 @@ export function orphaned(heading: Span, first: Span | null, view: Span): boolean
  *   owner draws a fade);
  * - `data-marked-above` / `data-marked-below` while an item with a count or mark (`[data-marked]`)
  *   is out of view that way (the owner draws a dot);
- * - the open item (`[aria-current="page"]`) is scrolled into view when it first shows and each
- *   time it changes, `FADE` px clear of an edge, so the fade never covers it (the owner gives the
+ * - the open item (`[aria-current="page"]`) is scrolled into view when it first shows, each
+ *   time it changes and when the list's height changes, `FADE` px clear of an edge, so the fade never covers it (the owner gives the
  *   list `scroll-padding-block` of the same, for a row reached by Tab);
  * - a heading marked `[data-keep-with-next]` (its group's first item is the first `li` after it)
  *   gets `data-orphan` while its first item is cut off below it.
@@ -103,9 +103,11 @@ export function scrollHintY(node: HTMLElement) {
 			h.toggleAttribute('data-orphan', orphaned(h.getBoundingClientRect(), first?.getBoundingClientRect() ?? null, view));
 		}
 	};
-	const follow = () => {
+	// `resized`: the list got shorter or longer (the window, or the foot under it: the setup block
+	// drawn once its answer comes) and the open item is put back in view the same way.
+	const follow = (resized = false) => {
 		const open = node.querySelector('[aria-current="page"]');
-		if (open && open !== current && node.scrollHeight > node.clientHeight) {
+		if (open && (open !== current || resized) && node.scrollHeight > node.clientHeight) {
 			const r = node.getBoundingClientRect();
 			const b = open.getBoundingClientRect();
 			// Only when it is out of view or under a fade (nothing moves under the person's pointer
@@ -120,9 +122,9 @@ export function scrollHintY(node: HTMLElement) {
 	};
 	follow();
 	node.addEventListener('scroll', mark, { passive: true });
-	const sizes = new ResizeObserver(mark);
+	const sizes = new ResizeObserver(() => follow(true));
 	sizes.observe(node);
-	const changes = new MutationObserver(follow);
+	const changes = new MutationObserver(() => follow());
 	changes.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-current', 'data-marked'] });
 	return {
 		destroy() {

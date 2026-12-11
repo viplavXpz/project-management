@@ -62,6 +62,10 @@
 	import { counts, countLabel, moreMark } from '$lib/shell/counts.svelte';
 	import { lastOutside } from '$lib/shell/last-outside.svelte';
 	import { settingsLabel } from '$lib/shell/words';
+	// The setup checklist's block (Part 3, Task F2): the sidebar's foot, More on a phone (R42).
+	import SetupBlock from '$lib/shell/SetupBlock.svelte';
+	import { block as setupBlockOf, mayOpenSetup } from '$lib/setup/setup';
+	import { setup } from '$lib/setup/store.svelte';
 
 	let { data, children } = $props();
 
@@ -178,6 +182,18 @@
 
 	// "Back to app" from Settings: the last page outside it, in this tab.
 	afterNavigate(() => lastOutside.note(page.url.pathname + page.url.search));
+
+	// The setup checklist (studio side only: a client's is Not found): read once per page load,
+	// and again after the person leaves a Settings page, where every item is fixed (`rereadAfter`;
+	// coming back from Google is a page load). A preview reads once (R15).
+	onMount(() => {
+		if (data.me.side !== 'studio') return;
+		return setup.start({ person: data.me.user_id, preview: !!data.me.preview_of });
+	});
+	afterNavigate(({ from, to }) => {
+		if (to) setup.moved(from?.url.pathname ?? null, to.url.pathname);
+	});
+	const setupBlock = $derived(setup.items ? setupBlockOf(setup.items, setup.hidden, mayOpenSetup(data.me)) : null);
 
 	// The Ask button shows only when the API says the helper is available to this person: asked
 	// once per page load (and again when an admin changes the switch). What this tab said to the
@@ -304,6 +320,9 @@
 
 <svelte:window bind:innerWidth />
 
+{#snippet sidebarSetup({ folded }: { folded: boolean })}<SetupBlock block={setupBlock} {folded} />{/snippet}
+{#snippet moreSetup({ onclose }: { onclose: () => void })}<SetupBlock block={setupBlock} onclick={onclose} />{/snippet}
+
 {#if data.me.preview_of}
 	<PreviewBanner name={data.me.display_name} role={data.me.preview_of.role_name} onexit={exitPreview} bind:height={bannerHeight} />
 {/if}
@@ -345,6 +364,7 @@
 					{settingsHref}
 					{problems}
 					readOnly={preview}
+					setup={setupBlock ? sidebarSetup : undefined}
 				/>
 			</div>
 		{/if}
@@ -379,6 +399,7 @@
 			{problems}
 			mode={settingsMode ? 'settings' : 'main'}
 			{backHref}
+			setup={setupBlock ? moreSetup : undefined}
 			returnFocus={() => moreButton}
 		/>
 	{/if}

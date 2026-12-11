@@ -6,6 +6,7 @@
 	 * (A11Y-3): focus stays inside, Escape and Close close it, focus goes back to More. While it
 	 * is open `html[data-dialog-open]` is set (R8), so the bottom bar behind it hides.
 	 */
+	import type { Snippet } from 'svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
 	import type { NavCounts } from './counts.svelte';
@@ -23,6 +24,7 @@
 		problems = 0,
 		mode = 'main',
 		backHref = '/',
+		setup,
 		returnFocus
 	}: {
 		open?: boolean;
@@ -40,6 +42,8 @@
 		/** In Settings: the settings menu, "Back to app" first. */
 		mode?: 'main' | 'settings';
 		backHref?: string;
+		/** The setup checklist's block (Task F2, R42). */
+		setup?: Snippet<[{ onclose: () => void }]>;
 		/** The More button, should the control that opened it be gone. */
 		returnFocus?: () => HTMLElement | null | undefined;
 	} = $props();
@@ -60,7 +64,7 @@
 		if (!o) close();
 	}}
 >
-	<MoreBody {groups} {settings} {account} {person} {role} {counts} {problems} {mode} {backHref} onclose={close} />
+	<MoreBody {groups} {settings} {account} {person} {role} {counts} {problems} {mode} {backHref} {setup} onclose={close} />
 </Dialog>
 
 <style>

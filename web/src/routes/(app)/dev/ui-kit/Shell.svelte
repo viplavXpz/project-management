@@ -7,6 +7,7 @@
 	import MoreSheet from '$lib/shell/MoreSheet.svelte';
 	import Sidebar from '$lib/shell/Sidebar.svelte';
 	import TopStrip from '$lib/shell/TopStrip.svelte';
+	import SetupBlock from '$lib/shell/SetupBlock.svelte';
 	import type { NavCounts } from '$lib/shell/counts.svelte';
 	import { assistant } from '$lib/assistant/instance';
 	import { phone } from '$lib/sales/calls/phone.svelte';
@@ -76,7 +77,7 @@
 				settingsHref="/settings/health"
 			>
 				{#snippet setup({ folded: f })}
-					<a class="ui-navrow" class:folded={f} href="#setup" aria-label="Setup: 3 of 7"><span class="ui-navrow__label">Setup: 3 of 7</span></a>
+					<SetupBlock block={{ text: 'Setup: 3 of 7', href: '#setup', icon: 'list-check', progress: 3 / 7 }} folded={f} />
 				{/snippet}
 			</Sidebar>
 		</div>

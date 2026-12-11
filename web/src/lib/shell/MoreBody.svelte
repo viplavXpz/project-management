@@ -2,9 +2,11 @@
 	/**
 	 * What the More sheet holds (ruling R28), in order: Close at the top right; in Settings "Back to
 	 * app" (as the sidebar); the phone's state (calling on) and Ask (the helper on), since a phone
-	 * has no sidebar foot; every group of the menu; Settings (current while in Settings); the person
-	 * with Help, Sign out and, in a preview, "Leave the preview". `MoreSheet` is the dialog.
+	 * has no sidebar foot; the setup checklist's block (R42, Task F2); every group of the menu;
+	 * Settings (current while in Settings); the person with Help, Sign out and, in a preview,
+	 * "Leave the preview". `MoreSheet` is the dialog.
 	 */
+	import type { Snippet } from 'svelte';
 	import AskButton from '$lib/assistant/AskButton.svelte';
 	import { assistant } from '$lib/assistant/instance';
 	import PhonePill from '$lib/sales/calls/PhonePill.svelte';
@@ -28,6 +30,7 @@
 		problems = 0,
 		mode = 'main',
 		backHref = '/',
+		setup,
 		onclose
 	}: {
 		groups: NavGroup[];
@@ -41,6 +44,9 @@
 		mode?: 'main' | 'settings';
 		/** Settings mode: "Back to app" (`backFromSettings(...)`). */
 		backHref?: string;
+		/** The setup checklist's block (Task F2; R42: after the phone's state and Ask, before the
+		 *  groups); `onclose` closes the sheet when it is followed. */
+		setup?: Snippet<[{ onclose: () => void }]>;
 		/** A link was followed, an action chosen, or Close pressed. */
 		onclose: () => void;
 	} = $props();
@@ -71,6 +77,7 @@
 			<AskButton row onbeforeopen={onclose} />
 		</div>
 	{/if}
+	{#if setup}{@render setup({ onclose })}{/if}
 	{#each groups as g, i (i)}
 		<section aria-labelledby={g.heading ? `${uid}-g${i}` : undefined}>
 			{#if g.heading}<p class="grp" id="{uid}-g{i}">{g.heading}</p>{/if}

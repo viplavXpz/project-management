@@ -142,7 +142,13 @@ async function open(page: Page, path: string) {
 /** Shown group headings are exactly `shown` of `all`. */
 async function expectHeadings(scope: Locator, shown: string[], all: string[]) {
 	for (const h of all) {
-		if (shown.includes(h)) await expect(scope.getByText(h, { exact: true }).first(), `heading ${h}`).toBeVisible();
+		if (shown.includes(h)) {
+			const head = scope.getByText(h, { exact: true }).first();
+			// A menu longer than the window shows a heading only with its first item (scrollHintY):
+			// its group is brought into view first (the setup block in the foot, Task F2, takes room).
+			await head.evaluate((el) => el.nextElementSibling?.scrollIntoView({ block: 'nearest' }));
+			await expect(head, `heading ${h}`).toBeVisible();
+		}
 		else await expect(scope.getByText(h, { exact: true }), `no heading ${h}`).toHaveCount(0);
 	}
 }
@@ -747,11 +753,23 @@ const inView = (b: Span, v: Span) => b.top >= v.top - 1 && b.bottom <= v.bottom 
 test("#5: at 1366x768 the Admin's whole main menu fits; the Settings menu says there is more, points at a count below, keeps the open item in view and never shows a heading alone", async ({ page }) => {
 	await page.setViewportSize(DESKTOP);
 	await signInAs(page, world.people.admin.email);
+	// The foot as S-fix2 measured it: the setup block (Task F2; the Admin has 5 of 8 open) hidden
+	// by the person. With it drawn, the menu says there is more (below).
+	const admin = world.people.admin;
 	await open(page, '/');
+	await page.evaluate((id) => localStorage.setItem('xp.setup.hidden', JSON.stringify([id])), admin.id);
+	await open(page, '/');
+	await expect(page.getByTestId('setup-block')).toHaveCount(0);
 	const main = await menuView(page);
 	expect(main.scroll, 'the main menu needs no scrolling').toBeLessThanOrEqual(0);
 	for (const i of main.items) expect(inView(i, main.view), `${i.name} is in full view`).toBe(true);
 	await expect(menuOf(page)).not.toHaveAttribute('data-more-bottom');
+	await page.evaluate(() => localStorage.removeItem('xp.setup.hidden'));
+	await open(page, '/');
+	await expect(page.getByTestId('setup-block')).toBeVisible();
+	const withBlock = await menuView(page);
+	expect(withBlock.scroll, 'at most the block\'s own row more').toBeLessThanOrEqual(38);
+	if (withBlock.scroll > 0) await expect(menuOf(page)).toHaveAttribute('data-more-bottom', '');
 
 	// Settings: longer than the window. The fade says so, and Health's problem below gets the dot.
 	await open(page, '/settings/notifications');
