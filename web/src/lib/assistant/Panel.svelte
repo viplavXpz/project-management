@@ -9,6 +9,7 @@
 	import { guides } from '$lib/guides/run.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CLOSE } from '$lib/ui/icons';
+	import { markPanelOpen } from '$lib/ui/dialog-flag';
 	import Card from './Card.svelte';
 	import { pageContext } from './context';
 	import { assistant } from './instance';
@@ -36,10 +37,8 @@
 		if (!assistant.shown) return;
 		void tick().then(() => input?.focus({ preventScroll: true }));
 		if (!window.matchMedia('(min-width: 1024px)').matches) return;
-		document.documentElement.dataset.panel = 'open';
-		return () => {
-			delete document.documentElement.dataset.panel;
-		};
+		// Counted with a side panel's (closing one never clears the other's).
+		return markPanelOpen();
 	});
 
 	// New words scroll into view.

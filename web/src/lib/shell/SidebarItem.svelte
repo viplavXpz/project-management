@@ -47,7 +47,9 @@
 				{#if folded}
 					<span class="ui-navrow__dot" class:accent={view.accent} aria-hidden="true"></span>
 				{:else}
-					<span class="ui-navrow__chip" class:accent={view.accent} aria-hidden="true">{view.chip}</span>
+					<!-- The number is drawn from data-chip (CSS), so the item's visible text is its label and
+					     its name starts with it ("Today, 18 of 50 called": label in name, WCAG 2.5.3). -->
+					<span class="ui-navrow__chip" class:accent={view.accent} aria-hidden="true" data-chip={view.chip}></span>
 				{/if}
 			{/if}
 		</a>

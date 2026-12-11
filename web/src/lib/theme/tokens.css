@@ -155,6 +155,11 @@
 	html[data-shell='sidebar'] {
 		--bottom-bar-space: calc(var(--bottom-bar) + env(safe-area-inset-bottom));
 	}
+	/* A dialog or sheet is open: the bar is hidden (BottomBar), so its room goes too; a call strip
+	   then sits at the window's foot and the sheet stands on it, never under it. */
+	html[data-shell='sidebar'][data-dialog-open] {
+		--bottom-bar-space: 0px;
+	}
 }
 
 *,

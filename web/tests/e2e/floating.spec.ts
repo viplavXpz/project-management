@@ -76,13 +76,19 @@ async function showToast(page: Page, text: string) {
 	return toast;
 }
 
-/** Ask the shared confirm (the kit's Dialog, drawn by ConfirmHost). */
-async function showConfirm(page: Page) {
+/** Ask the shared confirm (the kit's Dialog, drawn by ConfirmHost); `items` makes a long one. */
+async function showConfirm(page: Page, items = 0) {
 	const url = await moduleUrl(page, '/src/lib/ui/confirm.svelte.ts');
-	await page.evaluate(async (u) => {
-		const m = (await import(/* @vite-ignore */ u)) as { confirmAction: (r: { title: string; body: string; confirmLabel: string }) => Promise<boolean> };
-		void m.confirmAction({ title: 'Floating check', body: 'Where this sits.', confirmLabel: 'Fine' });
-	}, url);
+	await page.evaluate(
+		async ([u, n]) => {
+			const m = (await import(/* @vite-ignore */ u as string)) as {
+				confirmAction: (r: { title: string; body: string; confirmLabel: string; items?: string[] }) => Promise<boolean>;
+			};
+			const items = Array.from({ length: n as number }, (_, i) => `Line ${i + 1} of a long list`);
+			void m.confirmAction({ title: 'Floating check', body: 'Where this sits.', confirmLabel: 'Fine', ...(items.length ? { items } : {}) });
+		},
+		[url, items]
+	);
 	const dialog = page.getByRole('dialog', { name: 'Floating check' });
 	await expect(dialog).toBeVisible();
 	// Bits animates it in.
@@ -154,6 +160,16 @@ test('a dialog is centred over the page area; on a phone it covers the bottom ba
 	await page.keyboard.press('Escape');
 	await expect(dialog).toHaveCount(0);
 	await expect(page.locator('html')).not.toHaveAttribute('data-dialog-open', /.*/);
+	// With the sidebar folded too.
+	await page.getByRole('button', { name: 'Fold the sidebar' }).click();
+	await expect.poll(() => sidebarWidth(page)).toBeLessThan(70);
+	dialog = await showConfirm(page);
+	await expect
+		.poll(async () => Math.abs(centre(await box(dialog, 'the dialog')) - centre(await box(main(page), 'main'))), { message: 'folded: centred on main' })
+		.toBeLessThanOrEqual(2);
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	await page.getByRole('button', { name: 'Open the sidebar' }).click();
 
 	await page.setViewportSize(PHONE);
 	await open(page, '/');
@@ -166,6 +182,30 @@ test('a dialog is centred over the page area; on a phone it covers the bottom ba
 	await expect(dialog).toHaveCount(0);
 	await expect(moreButton(page)).toBeVisible();
 	expect(await reachable(moreButton(page)), 'the bottom bar is back').toBe(true);
+});
+
+test('R34: a phone sheet keeps Tab inside it (the bottom bar and More are not reachable by tap or Tab); a long one scrolls inside itself with its buttons in view, at 390x844 and 390x600', async ({ page }) => {
+	await signInAs(page, world.people.admin.email);
+	for (const size of [PHONE, { width: 390, height: 600 }]) {
+		await page.setViewportSize(size);
+		await open(page, '/');
+		await expect(bottomBar(page)).toBeVisible();
+		const dialog = await showConfirm(page, 60);
+		const d = await box(dialog, 'the sheet');
+		expectInside(d, size, 'the long sheet');
+		expect(await dialog.evaluate((el) => el.scrollHeight > el.clientHeight), 'it scrolls inside itself').toBe(true);
+		const fine = dialog.getByRole('button', { name: 'Fine' });
+		const cancel = dialog.getByRole('button', { name: 'Cancel' });
+		expect(await reachable(fine), `the main button at ${size.width}x${size.height}`).toBe(true);
+		expect(await reachable(cancel), `Cancel at ${size.width}x${size.height}`).toBe(true);
+		expect(await reachable(moreButton(page)), 'More by tap').toBe(false);
+		for (let i = 0; i < 12; i++) {
+			await page.keyboard.press('Tab');
+			expect(await dialog.evaluate((el) => el.contains(document.activeElement)), `Tab ${i + 1} stays in the sheet`).toBe(true);
+		}
+		await page.keyboard.press('Escape');
+		await expect(dialog).toHaveCount(0);
+	}
 });
 
 test('a side panel at 1366 folds the sidebar and narrows the page; closing it opens the sidebar again', async ({ page }) => {
@@ -251,6 +291,150 @@ test('during a call on a phone the call strip sits on the bottom bar and every r
 	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
 	const last = buttons.filter({ visible: true }).last();
 	expect(await reachable(last), 'the last row, scrolled to the end').toBe(true);
+});
+
+/** A call from the lead's page, started on a laptop (under 640 px "Call" goes from the rep's own phone). */
+async function startCall(page: Page, request: import('@playwright/test').APIRequestContext, who: 'rep' | 'admin_takes_leads' = 'rep') {
+	const rep = world.people[who];
+	const lead = world.sales.called_today[0];
+	await callingOn(request, rep.id);
+	await fakeSoftphone(page);
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, rep.email);
+	await open(page, `/sales/people/${lead.id}`);
+	await page.getByRole('button', { name: `Options for ${lead.phone}` }).click();
+	await page.getByRole('menuitem', { name: /^Call/ }).click();
+	const card = page.getByTestId('call-card');
+	await expect(card).toBeVisible();
+	// Exotel rings our own leg: the phone answers it, and the call is on.
+	await page.evaluate(() => (window as unknown as { __ring: (s: string, n: string) => void }).__ring('', ''));
+	await expect(card).toHaveAttribute('data-phase', 'on_call');
+	return card;
+}
+
+test("C1, R35: on a phone a sheet stands on the call strip: its buttons and Hang up can all be pressed", async ({ page, request }) => {
+	const card = await startCall(page, request);
+	await page.setViewportSize(PHONE);
+	const hangUp = card.getByTestId('call-hang-up');
+	const check = async (dialog: Locator, what: string) => {
+		await page.waitForTimeout(300);
+		const strip = await box(card, 'the strip');
+		const d = await box(dialog, what);
+		expect(Math.abs(strip.y + strip.height - PHONE.height), `${what}: the strip is at the window's foot (the bar is hidden)`).toBeLessThanOrEqual(1);
+		expect(Math.abs(d.y + d.height - strip.y), `${what}: the sheet stands on the strip`).toBeLessThanOrEqual(1);
+		const buttons = dialog.locator('button:visible');
+		const n = await buttons.count();
+		expect(n, `${what} has buttons`).toBeGreaterThan(0);
+		for (let i = 0; i < n; i++) {
+			const b = buttons.nth(i);
+			await b.scrollIntoViewIfNeeded();
+			expect(await reachable(b), `${what}: ${(await b.innerText()).trim().slice(0, 30)}`).toBe(true);
+		}
+		expect(await reachable(hangUp), `${what}: Hang up`).toBe(true);
+	};
+	// The shared confirm (main and Cancel).
+	const confirm = await showConfirm(page);
+	await check(confirm, 'the confirm');
+	await page.keyboard.press('Escape');
+	await expect(confirm).toHaveCount(0);
+	// The outcome sheet, while the call is on.
+	await page.getByTestId('log-outcome').first().click();
+	const sheet = page.getByRole('dialog', { name: /^Outcome for / });
+	await expect(sheet).toBeVisible();
+	await check(sheet, 'the outcome sheet');
+});
+
+test('I2: with the outcome sheet holding the focus, the keyboard can still hang up', async ({ page, request }) => {
+	const card = await startCall(page, request);
+	// A tablet: the outcome form is a sheet, and the call is in this browser.
+	await page.setViewportSize({ width: 700, height: 900 });
+	await page.getByTestId('log-outcome').first().click();
+	const sheet = page.getByRole('dialog', { name: /^Outcome for / });
+	await expect(sheet).toBeVisible();
+	// Something typed: Escape no longer closes it.
+	await sheet.getByTestId('wrapup-remark').fill('Talked about the brochure');
+	await page.keyboard.press('Escape');
+	await expect(sheet).toBeVisible();
+	const hang = sheet.getByTestId('sheet-hang-up');
+	await expect(hang).toBeVisible();
+	for (let i = 0; i < 60 && !(await hang.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+	await expect(hang).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(card).not.toHaveAttribute('data-phase', 'on_call');
+	await expect(sheet.getByTestId('sheet-hang-up')).toHaveCount(0);
+});
+
+test('I1: during a call a toast stays clear of the call card at 1024 and 768', async ({ page, request }) => {
+	const card = await startCall(page, request);
+	for (const size of [{ width: 1024, height: 768 }, { width: 768, height: 1024 }]) {
+		await page.setViewportSize(size);
+		await page.waitForTimeout(300);
+		const toast = await showToast(page, `Toast beside the call at ${size.width}`);
+		await expect
+			.poll(async () => {
+				const t = await box(toast, 'the toast');
+				const c = await box(card, 'the card');
+				const across = t.x < c.x + c.width && t.x + t.width > c.x;
+				return !across || t.y + t.height <= c.y;
+			}, { message: `the toast is above the card or beside it at ${size.width}` })
+			.toBe(true);
+		for (const name of ['Mute', 'Keypad', 'Hang up']) {
+			expect(await reachable(card.getByRole('button', { name, exact: true })), `${name} at ${size.width}`).toBe(true);
+		}
+	}
+});
+
+test('M3: the full screen without the Fullscreen API (iOS) covers the call card too', async ({ page, request }) => {
+	await page.addInitScript(() => {
+		// As on an iPhone: no element can go full screen, so the stage fills the window itself.
+		Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined, configurable: true });
+		Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: () => false, configurable: true });
+	});
+	// The Admin who takes leads: she can call, and open any project's brief.
+	const card = await startCall(page, request, 'admin_takes_leads');
+	const seed = world.fixtures.seed as { project_visible: string };
+	const made = await page.request.post('/api/test/media-fixture', { data: { project_id: seed.project_visible, kind: 'brief', fixture: 'image' } });
+	expect(made.ok(), await made.text()).toBeTruthy();
+	// Moving within the app keeps the call (a reload would end the browser's phone).
+	await page.evaluate((href) => {
+		// Inside the app's own root, so the router takes the link.
+		const a = Object.assign(document.createElement('a'), { href });
+		document.getElementById('main')?.append(a);
+		a.click();
+	}, `/projects/${seed.project_visible}/brief`);
+	// The studio's brief is a part of Files (`/files#brief`).
+	await page.waitForURL((u) => u.pathname.startsWith(`/projects/${seed.project_visible}`));
+	await hydrated(page);
+	await expect(card).toBeVisible();
+	const c = await box(card, 'the card');
+	await page.getByTestId('brief-row').first().getByRole('button', { name: /^Look at / }).click();
+	// The stage, in its CSS full screen, against the card's place: read at one moment. (A live
+	// hint during the call can reload the brief and with it the viewer, which leaves full screen:
+	// then press Fullscreen again.)
+	let seen: { hit: string; stage: number; card: number; flag: boolean } | null = null;
+	for (let attempt = 0; attempt < 4 && !seen; attempt++) {
+		await page.getByRole('button', { name: 'Fullscreen' }).click();
+		if (!(await page.locator('.stage.pseudo').waitFor({ timeout: 3000 }).then(() => true, () => false))) continue;
+		await page.waitForTimeout(300);
+		seen = await page.evaluate(([x, y]) => {
+			const stage = document.querySelector('.stage.pseudo');
+			const card = document.querySelector('[data-testid="call-card"]');
+			if (!stage || !card) return null;
+			const el = document.elementFromPoint(x, y);
+			return {
+				hit: el && stage.contains(el) ? 'stage' : (el?.outerHTML.slice(0, 80) ?? 'nothing'),
+				stage: Number(getComputedStyle(stage).zIndex),
+				card: Number(getComputedStyle(card).zIndex),
+				flag: document.documentElement.hasAttribute('data-dialog-open')
+			};
+		}, [c.x + c.width / 2, c.y + c.height / 2]);
+	}
+	expect(seen, 'the stage in its CSS full screen').not.toBeNull();
+	expect(seen!.hit, "the stage is over the call card's place").toBe('stage');
+	// Drawn over it too, not only in front of the pointer (the page behind is inert, so a hit
+	// test alone passes through a card that still shows): both are fixed in the page's own layer.
+	expect(seen!.stage, 'the stage is drawn over the call card').toBeGreaterThan(seen!.card);
+	expect(seen!.flag, 'html[data-dialog-open] while it fills the window').toBe(true);
 });
 
 test('the call card on a laptop sits at the bottom right of the page area and leaves room for the last row', async ({ page, request }) => {

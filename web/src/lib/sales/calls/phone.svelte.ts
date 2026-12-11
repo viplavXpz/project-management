@@ -177,6 +177,10 @@ export interface PhoneState {
 	problem: string | null;
 	/** Start a call (set by the dock once the phone is loaded). */
 	dial: (person: PersonRef, phone: PhoneRef) => void;
+	/** Hang up the call in hand: set by the phone tab's dock while there is one to hang up (it
+	 *  is dialling, ringing or on), else null. A sheet that holds the focus offers it too, so the
+	 *  call can be ended from the keyboard while the sheet is open. */
+	hangup: (() => void) | null;
 }
 
 const initial = (): PhoneState => ({
@@ -189,7 +193,8 @@ const initial = (): PhoneState => ({
 	onCall: false,
 	onCallSince: null,
 	problem: null,
-	dial: () => {}
+	dial: () => {},
+	hangup: null
 });
 
 let state: PhoneState = initial();

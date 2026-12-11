@@ -11,15 +11,20 @@
 	// A form the rep fills in (`data-toast-clear`, the outcome form) is never covered: the stack
 	// moves beside it, or to the top over a phone's sheet.
 	let corner = $state<'centre' | 'left' | 'top'>('centre');
+	let stack = $state<HTMLElement>();
 	function measure() {
 		corner = toastCorner({
 			form: document.querySelector('[data-toast-clear]') !== null,
 			stacked: window.matchMedia?.('(max-width: 1023px)').matches ?? false
 		});
 		const bars = [...document.querySelectorAll<HTMLElement>('[data-bottom-bar]')]
-			.map((el) => el.getBoundingClientRect())
+			.map((el) => {
+				const r = el.getBoundingClientRect();
+				return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height, floating: getComputedStyle(el).position === 'fixed' };
+			})
 			.filter((r) => r.height > 0);
-		lift = toastLift(bars, window.innerHeight);
+		const c = stack?.getBoundingClientRect();
+		lift = toastLift(bars, window.innerHeight, 8, c ? { left: c.left, right: c.right } : undefined);
 	}
 	$effect(() => {
 		void toasts.length;
@@ -59,7 +64,7 @@
 
 <!-- Two fixed places. Each keeps its own live region from the start, so screen readers announce a
      change; the buttons are outside the live text. -->
-<div class="toaster" data-corner={corner} style:--toast-lift={lift > 0 ? `${lift}px` : undefined}>
+<div class="toaster" bind:this={stack} data-corner={corner} style:--toast-lift={lift > 0 ? `${lift}px` : undefined}>
 	{#each [0, 1] as slot (slot)}
 		{@const t = toasts.find((x) => x.slot === slot)}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->

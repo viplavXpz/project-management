@@ -57,8 +57,15 @@
 		call = machine.call ? { ...machine.call } : null;
 		const busy = machine.phase !== 'idle' && machine.phase !== 'wrap_up';
 		const onCall = machine.phase === 'on_call';
-		phone.set({ busy, onCall, onCallSince: onCall ? (machine.call?.connectedAt ?? null) : null });
+		const live = machine.phase === 'starting' || machine.phase === 'ringing' || onCall;
+		phone.set({ busy, onCall, onCallSince: onCall ? (machine.call?.connectedAt ?? null) : null, hangup: live ? hangUp : null });
 		if (leader) channel?.postMessage({ type: 'busy', busy });
+	}
+
+	/** Hang up (the card's button, and a sheet's while it holds the focus). */
+	function hangUp() {
+		soft?.hangup();
+		if (machine.phase === 'starting' || machine.phase === 'ringing') void finish();
 	}
 
 	function dockState() {
@@ -347,10 +354,7 @@
 				soft?.mute(muted);
 			}}
 			ondigit={(d) => soft?.dtmf(d)}
-			onhangup={() => {
-				soft?.hangup();
-				if (machine.phase === 'starting' || machine.phase === 'ringing') void finish();
-			}}
+			onhangup={hangUp}
 		/>
 	{/if}
 {/if}

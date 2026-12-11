@@ -96,6 +96,8 @@
 		background: var(--surface-1);
 		box-shadow: var(--shadow-float);
 		z-index: var(--z-popover);
+		/* A modal dialog turns the pointer off for the rest of the page (Bits): the call keeps it. */
+		pointer-events: auto;
 	}
 	.who {
 		font: var(--t-strong);

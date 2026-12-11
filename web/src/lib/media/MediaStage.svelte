@@ -287,10 +287,12 @@
 		height: 100vh;
 	}
 	/* Full viewport without the Fullscreen API (iOS), keeping the watermark. */
+	/* Over everything of the page, the call card too (as the Fullscreen API's top layer would be;
+	   the page behind is inert meanwhile); under tooltips and toasts. */
 	.stage.pseudo {
 		position: fixed;
 		inset: 0;
-		z-index: 1000;
+		z-index: calc(var(--z-popover) + 50);
 		width: 100vw;
 		height: 100dvh;
 		padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)

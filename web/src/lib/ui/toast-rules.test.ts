@@ -24,6 +24,16 @@ describe('toast_rules', () => {
 		expect(toastLift([{ top: 300, bottom: 400 }, { top: 900, bottom: 960 }], 812)).toBe(0);
 		expect(toastLift([], 812)).toBe(0);
 	});
+	it('goes above the call card floating at the bottom right when the card stands in its column', () => {
+		const card = { top: 600, bottom: 752, left: 437, right: 737, floating: true };
+		// The stack spans 208 to 608 (a folded sidebar at 768 px): above the card.
+		expect(toastLift([card], 768, 8, { left: 208, right: 608 })).toBe(176);
+		// Clear of it (a wide window): no lift.
+		expect(toastLift([card], 768, 8, { left: 100, right: 400 })).toBe(0);
+		// Without a column (an older caller) or a card that is not floating: as before.
+		expect(toastLift([card], 768)).toBe(0);
+		expect(toastLift([{ ...card, floating: false }], 768, 8, { left: 208, right: 608 })).toBe(0);
+	});
 });
 
 describe('stale_done_toasts', () => {

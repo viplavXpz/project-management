@@ -192,7 +192,8 @@ describe('the sidebar (the Admin)', () => {
 
 	it('open: counts are chips with numbers only, never "(n)"', () => {
 		const doc = sidebar();
-		const chips = all(doc, (e) => hasClass(e, 'ui-navrow__chip')).map((e) => shown(e).trim());
+		// The number is drawn from data-chip (label in name: the item's visible text is its label).
+		const chips = all(doc, (e) => hasClass(e, 'ui-navrow__chip')).map((e) => (e.attrs['data-chip'] ?? '').trim());
 		expect(chips).toEqual(['5', '2', '18/50', '2', '1', '2']);
 		expect(chips.join(' ')).not.toMatch(/\(/);
 	});

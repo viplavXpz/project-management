@@ -57,9 +57,10 @@
 	<Menu label={who} items={account} side="right" sideOffset={BESIDE_SIDEBAR} align="end">
 		{#snippet trigger({ props })}
 			<button {...props} type="button" class="who" class:folded data-testid="account">
-				<span class="avatar" aria-hidden="true">{initials(person)}</span>
+				<!-- Initials drawn from data-initials (CSS): the visible text is the name and role (label in name). -->
+				<span class="avatar" aria-hidden="true" data-initials={initials(person)}></span>
 				{#if !folded}
-					<span class="words" aria-hidden="true"><span class="name">{person}</span>{#if role}<small>{role}</small>{/if}</span>
+					<span class="words" aria-hidden="true"><span class="name">{person}</span>{#if role}{' '}<small>{role}</small>{/if}</span>
 				{/if}
 			</button>
 		{/snippet}
@@ -112,6 +113,9 @@
 		color: var(--text-strong);
 		font: var(--t-tiny);
 		font-weight: 600;
+	}
+	.avatar::after {
+		content: attr(data-initials);
 	}
 	.words {
 		display: grid;

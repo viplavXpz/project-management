@@ -15,7 +15,7 @@
 	 */
 	import { Dialog } from 'bits-ui';
 	import { tick, type Snippet } from 'svelte';
-	import { markDialogOpen } from './dialog-flag';
+	import { holdFlag, markDialogOpen, markPanelOpen } from './dialog-flag';
 	import Icon from './Icon.svelte';
 	import { CLOSE } from './icons';
 
@@ -61,12 +61,11 @@
 	$effect(() => {
 		if (mode === 'sheet') return markDialogOpen();
 		if (mode !== 'beside') return;
-		const root = document.documentElement;
-		root.dataset.panel = 'open';
-		root.dataset.sidePanel = 'open';
+		const panel = markPanelOpen();
+		const side = holdFlag('data-side-panel', 'open');
 		return () => {
-			delete root.dataset.panel;
-			delete root.dataset.sidePanel;
+			panel();
+			side();
 		};
 	});
 

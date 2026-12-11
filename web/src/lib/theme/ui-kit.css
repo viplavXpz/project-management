@@ -875,6 +875,10 @@ details[open] > summary::before {
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
+/* The number, from `data-chip` (a drawn count, not part of the item's label). */
+.ui-navrow__chip[data-chip]::after {
+	content: attr(data-chip);
+}
 .ui-navrow[aria-current='page'] .ui-navrow__chip {
 	background: var(--surface-2);
 }

@@ -41,7 +41,7 @@
 		<a href={item.href} class="tab" aria-current={item.current ? 'page' : undefined} aria-label={countLabel(item.label, view)} data-guide="nav-{item.id}">
 			<span class="icon"><Icon path={navIcon(item.icon)} size={22} /></span>
 			<span class="word">{item.label}</span>
-			{#if view}<span class="chip" class:accent={view.accent} aria-hidden="true">{view.chip}</span>{/if}
+			{#if view}<span class="chip" class:accent={view.accent} aria-hidden="true" data-chip={view.chip}></span>{/if}
 		</a>
 	{/each}
 	<button type="button" class="tab" bind:this={moreButton} aria-haspopup="dialog" aria-expanded={moreOpen} onclick={onmore} data-testid="bottom-bar-more">
@@ -116,6 +116,10 @@
 		font: var(--t-tiny);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
+	}
+	/* The number, drawn from data-chip: the tab's visible text is its label (label in name). */
+	.chip::after {
+		content: attr(data-chip);
 	}
 	.chip.accent::before {
 		content: '';

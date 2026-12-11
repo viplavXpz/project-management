@@ -482,7 +482,11 @@ test('axe: Home with the sidebar open and folded, and on a phone, has no violati
 		await open(page, '/');
 		await expect(page.locator('html')).toHaveAttribute('data-shell', 'sidebar');
 		if (fold) await page.getByRole('button', { name: 'Fold the sidebar' }).click();
-		const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+		// label-content-name-mismatch is off by default in axe (experimental): switched on here.
+		const r = await new AxeBuilder({ page })
+			.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+			.options({ rules: { 'label-content-name-mismatch': { enabled: true } } })
+			.analyze();
 		expect(r.violations, `Home at ${size.width}${fold ? ', folded' : ''}`).toEqual([]);
 		if (fold) await page.getByRole('button', { name: 'Open the sidebar' }).click();
 	}

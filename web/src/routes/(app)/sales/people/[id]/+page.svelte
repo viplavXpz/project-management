@@ -37,6 +37,7 @@
 	import { repZone } from '$lib/sales/rep-zone';
 	import { whatsappHref, whatsappItem } from '$lib/sales/whatsapp/menu';
 	import { wrapUp } from '$lib/sales/wrapup.svelte';
+	import SheetHangUp from '$lib/sales/calls/SheetHangUp.svelte';
 
 	let { data } = $props();
 	provideMutator();
@@ -306,6 +307,8 @@
 		}}
 	>
 		<OutcomeForm {person} pending={pendingHere} bind:dirty={formDirty} onclose={() => (manual = false)} />
+		<!-- Last, so the sheet's first field keeps the focus on open and Enter never hangs up. -->
+		<SheetHangUp />
 	</Dialog>
 {/if}
 

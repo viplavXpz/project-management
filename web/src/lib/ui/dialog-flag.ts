@@ -1,26 +1,43 @@
 /**
- * `html[data-dialog-open]` (ruling R8): set while a dialog or a sheet is open (the More sheet,
- * Find, and from Task S5 every `Dialog`), so what must not be pressed behind it (the phone's
- * bottom bar) can hide. Counted, so two open at once clear it only when both have closed.
+ * Page flags on `<html>` that several pieces may hold at once, counted so the flag is cleared only
+ * when the last holder lets go:
+ * - `html[data-dialog-open]` (ruling R8): a dialog or a sheet is open (the More sheet, Find, every
+ *   `Dialog`, a side panel's phone sheet), so what must not be pressed behind it (the phone's
+ *   bottom bar) hides;
+ * - `html[data-panel]`: a panel beside the page (a side panel, the Ask panel), so the page narrows.
  */
 type Root = Pick<Element, 'setAttribute' | 'removeAttribute'>;
 
-const open = new Map<Root, number>();
+const held = new Map<Root, Map<string, number>>();
 
-/** Marks a dialog open; call the returned function (once or more) when it closes. */
-export function markDialogOpen(root: Root | null = typeof document === 'undefined' ? null : document.documentElement): () => void {
+const docRoot = (): Root | null => (typeof document === 'undefined' ? null : document.documentElement);
+
+/** Sets `name` on `root` while held; call the returned function (once or more) to let go. */
+export function holdFlag(name: string, value = '', root: Root | null = docRoot()): () => void {
 	if (!root) return () => {};
-	open.set(root, (open.get(root) ?? 0) + 1);
-	root.setAttribute('data-dialog-open', '');
+	const counts = held.get(root) ?? new Map<string, number>();
+	held.set(root, counts);
+	counts.set(name, (counts.get(name) ?? 0) + 1);
+	root.setAttribute(name, value);
 	let released = false;
 	return () => {
 		if (released) return;
 		released = true;
-		const left = (open.get(root) ?? 1) - 1;
-		if (left > 0) open.set(root, left);
+		const left = (counts.get(name) ?? 1) - 1;
+		if (left > 0) counts.set(name, left);
 		else {
-			open.delete(root);
-			root.removeAttribute('data-dialog-open');
+			counts.delete(name);
+			root.removeAttribute(name);
 		}
 	};
+}
+
+/** Marks a dialog open; call the returned function (once or more) when it closes. */
+export function markDialogOpen(root: Root | null = docRoot()): () => void {
+	return holdFlag('data-dialog-open', '', root);
+}
+
+/** Marks a panel open beside the page (`html[data-panel="open"]`); call the returned function to close. */
+export function markPanelOpen(root: Root | null = docRoot()): () => void {
+	return holdFlag('data-panel', 'open', root);
 }
