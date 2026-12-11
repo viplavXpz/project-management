@@ -11,6 +11,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { createHmac } from 'node:crypto';
+import { countName, itemName, mainNav } from './nav';
 import { API, WEB } from './stack';
 import { localContext, localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 
@@ -71,11 +72,13 @@ test('a message appears in the Inbox without a reload and the count goes up @int
 	await signInAs(page, world.rep_a.email);
 	await openInbox(page);
 	await expect(page.getByTestId('inbox-empty')).toBeVisible();
-	await expect(page.getByTestId('inbox-count')).toHaveCount(0);
+	// The Inbox's count is the sidebar item's (UI redesign Part 1; the sales tab row is gone).
+	const inboxItem = mainNav(page).getByRole('link', { name: itemName('Inbox') });
+	await expect(inboxItem).toHaveAccessibleName('Inbox');
 
 	await incoming(request, p.phone, 'Hello, I would like to hear more');
 	await expect(page.getByTestId('inbox-row').filter({ hasText: p.name })).toBeVisible();
-	await expect(page.getByTestId('inbox-count')).toHaveText('1');
+	await expect(inboxItem).toHaveAccessibleName(countName('Inbox', 1));
 	await expect(page).toHaveTitle('Inbox (1)');
 	// Nothing in the page title names anyone.
 	expect(await page.title()).not.toContain(p.name);
@@ -94,7 +97,7 @@ test('replying clears the row', async ({ page, request }) => {
 	await page.getByTestId('wa-text').press('Enter');
 	await expect(page.getByTestId('wa-thread')).toContainText('Yes, calling in five minutes.');
 	await expect(page.getByTestId('inbox-empty')).toBeVisible();
-	await expect(page.getByTestId('inbox-count')).toHaveCount(0);
+	await expect(mainNav(page).getByRole('link', { name: itemName('Inbox') })).toHaveAccessibleName('Inbox');
 });
 
 test('Done clears the row and Undo brings it back', async ({ page, request }) => {
@@ -107,7 +110,7 @@ test('Done clears the row and Undo brings it back', async ({ page, request }) =>
 	await expect(page.getByTestId('inbox-empty')).toBeVisible();
 	await page.getByRole('button', { name: 'Undo' }).click();
 	await expect(page.getByTestId('inbox-row').filter({ hasText: p.name })).toBeVisible();
-	await expect(page.getByTestId('inbox-count')).toHaveText('1');
+	await expect(mainNav(page).getByRole('link', { name: itemName('Inbox') })).toHaveAccessibleName(countName('Inbox', 1));
 });
 
 test('an unknown caller needs a Claim, and the second rep is told someone else has it', async ({ page, browser, request }) => {

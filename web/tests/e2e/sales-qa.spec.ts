@@ -12,6 +12,7 @@ import { createHmac } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { pickDate, pickOption } from './controls';
+import { countName, itemName, mainNav } from './nav';
 import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -484,7 +485,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		if (!broken) {
 			const row = page.getByTestId('inbox-row').filter({ hasText: sp.name });
 			await expect(row).toBeVisible();
-			await expect.soft(page.getByTestId('inbox-count')).toHaveText('1');
+			await expect.soft(mainNav(page).getByRole('link', { name: itemName('Inbox') })).toHaveAccessibleName(countName('Inbox', 1));
 			rec.note(`inbox row text: ${(await row.innerText()).replace(/\s+/g, ' ')}`);
 			await rec.check(page, 'Inbox list');
 			await row.click();
@@ -493,7 +494,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 			await rec.check(page, 'Inbox, a row open');
 		} else {
 			// The rep works round it: the person's WhatsApp tab.
-			const badge = await page.getByTestId('inbox-count').innerText().catch(() => '(none)');
+			const badge = await mainNav(page).getByRole('link', { name: itemName('Inbox') }).getAttribute('aria-label').catch(() => '(none)');
 			rec.note(`Inbox tab count while the page is broken: ${badge}`);
 			await page.goto(`/sales/people/${second}?tab=whatsapp`);
 			await hydrated(page);

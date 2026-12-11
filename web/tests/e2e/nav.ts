@@ -13,8 +13,10 @@ export const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1280) < PH
 
 export const mainNav = (page: Page): Locator => page.getByRole('navigation', { name: 'Main', exact: true });
 export const settingsNav = (page: Page): Locator => page.getByRole('navigation', { name: 'Settings', exact: true });
-export const bottomBar = (page: Page): Locator => page.locator('[data-bottom-bar]');
-export const moreButton = (page: Page): Locator => bottomBar(page).getByRole('button', { name: /^More\b/ });
+/** The shell's bottom bar: the nav (A11Y-3); action bars and the review's composer sheet carry `data-bottom-bar` too. */
+export const bottomBar = (page: Page): Locator => page.locator('nav[data-bottom-bar]');
+/** More, found even while the bar hides behind a dialog (so a test can say it is not reachable then). */
+export const moreButton = (page: Page): Locator => bottomBar(page).getByRole('button', { name: /^More\b/, includeHidden: true });
 /** The More sheet: the dialog that offers Sign out. */
 export const moreSheet = (page: Page): Locator => page.getByRole('dialog').filter({ hasText: 'Sign out' });
 
