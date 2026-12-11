@@ -7,7 +7,7 @@
 </script>
 
 <span class="line">
-	<span data-testid="today-progress">{progressLine(called, target)}</span>
+	<span class="words" data-testid="today-progress">{progressLine(called, target)}</span>
 	<span
 		class="bar"
 		role="progressbar"
@@ -23,14 +23,21 @@
 {/if}
 
 <style>
+	/* Its own row under the title (PageHeader's meta): the words never wrap, the bar takes what is
+	   left, up to 8 rem. */
 	.line {
-		display: inline-flex;
+		display: flex;
 		align-items: center;
 		gap: var(--space-3);
 	}
+	.words {
+		flex: none;
+		white-space: nowrap;
+	}
 	.bar {
-		display: inline-block;
-		width: 8rem;
+		display: block;
+		flex: 0 1 8rem;
+		min-width: 3rem;
 		height: 4px;
 		border-radius: var(--radius-round);
 		background: var(--surface-3);
@@ -42,8 +49,9 @@
 		background: var(--text-strong);
 	}
 	.viewing {
-		display: inline-block;
-		margin-left: var(--space-3);
+		display: block;
+		width: fit-content;
+		margin-top: var(--space-1);
 		padding: 0 var(--space-2);
 		border-radius: var(--radius-round);
 		background: var(--surface-2);

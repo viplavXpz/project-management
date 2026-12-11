@@ -1,10 +1,12 @@
 <script lang="ts">
 	/**
 	 * Today as one queue in call order (sales redesign, Part 3): Late and due, Call back at a set
-	 * time, Try again, Fresh. A heading shows only where there is somebody. Each row: the person,
-	 * their company, the status by name, the last note on one line, their own time when
-	 * it differs from the rep's; a Call button per row (it opens the lead and dials). Pressing the
-	 * row opens the lead. "Done today" (folded) lists who was called and what was set. Every link
+	 * time, Try again, Fresh. A heading shows only where there is somebody. Each row (UI review
+	 * finding 2): a follow-up says its company, "try 2 of 5" and the last note; a fresh lead its job
+	 * title, company and their time when it differs from the rep's (`rowDetail`); the date column
+	 * says how late (never "new"); the status pill is left out for a lead nobody has called (the
+	 * Fresh heading says it). A Call button per row (it opens the lead and dials; round 44 px on a
+	 * phone, where a row is two short lines). Pressing the row opens the lead. "Done today" (folded) lists who was called and what was set. Every link
 	 * opens the lead in the calling layout (`?queue=today`, spec Part 4).
 	 */
 	import { formatInstant } from '$lib/format';
@@ -12,13 +14,13 @@
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { queueHref } from './calling-queue';
-	import { callHref, doneLine, lastNoteLine, queueSections, showTheirTime } from './today';
+	import { callHref, doneLine, queueSections, rowDate, rowDetail } from './today';
 	import type { DoneItem, TodayItem, TodaySection } from './types';
 
-	let { sections, mine, done = [], readonly = false }: {
+	let { sections, zone, done = [], readonly = false }: {
 		sections: TodaySection[];
-		/** The rep's own clock now ("11:20 am"), to show another time only when it differs. */
-		mine: string;
+		/** The rep's time zone, to show another time only when it differs from the rep's clock. */
+		zone: string;
 		done?: DoneItem[];
 		readonly?: boolean;
 	} = $props();
@@ -26,15 +28,8 @@
 	const queue = $derived(queueSections(sections));
 	let folded = $state(true);
 
-	const name = (i: TodayItem) => i.status_label;
-	function detail(i: TodayItem): string {
-		const parts = [
-			i.company_name,
-			showTheirTime(i.local_time, mine) ? `their time ${i.local_time}${i.inside_hours ? '' : ', outside working hours'}` : '',
-			lastNoteLine(i.last_note, 90)
-		];
-		return parts.filter(Boolean).join(' · ');
-	}
+	/** The default status of a lead nobody has called says nothing the Fresh heading does not. */
+	const pill = (i: TodayItem) => (i.status === 'UNKNOWN' ? '' : i.status_label);
 </script>
 
 <div class="today" data-testid="today-list">
@@ -44,12 +39,13 @@
 				<ListRow
 					name={i.name}
 					href={readonly ? undefined : queueHref(i.person_id)}
-					detail={detail(i)}
-					date={i.reason}
+					detail={rowDetail(i, zone)}
+					date={rowDate(i.reason)}
+					compact
 					action={readonly ? null : { label: 'Call', name: `Call ${i.name}`, href: callHref(i.person_id), testid: 'row-call' }}
 					testid={i.inside_hours ? 'today-row' : 'today-row-outside'}
 				>
-					{#snippet status()}{#if name(i)}<Status kind="neutral" text={name(i)} />{/if}{/snippet}
+					{#snippet status()}{#if pill(i)}<Status kind="neutral" text={pill(i)} />{/if}{/snippet}
 				</ListRow>
 			{/each}
 		</List>

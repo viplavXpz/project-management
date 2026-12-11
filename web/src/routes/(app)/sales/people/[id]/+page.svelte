@@ -240,7 +240,19 @@
 	const tries = $derived(triesLine(person.tries, person.tries_max));
 	const note = $derived(lastNote(person.last_note));
 	const next = $derived(
-		nextStep({ statusName: label, follow_up_on: person.follow_up_on, follow_up_time: person.follow_up_time, meeting_at: person.meeting_at })
+		nextStep(
+			{
+				statusName: label,
+				status: person.status,
+				lane: person.lane,
+				follow_up_on: person.follow_up_on,
+				follow_up_time: person.follow_up_time,
+				meeting_at: person.meeting_at,
+				tries: person.tries,
+				tries_max: person.tries_max
+			},
+			{ today: repZone.today(), zone: repZone.zone }
+		)
 	);
 	const theirTime = $derived(person.time_zone ? localTime(person.time_zone) : '');
 	const showTime = $derived(theirTime !== '' && clockMinutes(theirTime) !== null && showTheirTime(theirTime, localTime(repZone.zone)));

@@ -9,6 +9,7 @@ import { pickOption } from './controls';
 import { settingsNav } from './nav';
 import { localContext, localOnly, salesFixture, signInAs } from './sales-helpers';
 import { API, WEB } from './stack';
+import { uxWorld } from './ux-world';
 
 test.use({ baseURL: WEB });
 
@@ -43,12 +44,61 @@ test('Today is one queue: only the sections with people, a Call button on each r
 	for (const p of mine) await expect(section(page, 'fresh')).toContainText(p.name);
 	const others = f.people.filter((p) => p.owner_id === f.rep_b.id);
 	for (const p of others) await expect(page.getByTestId('today-list')).not.toContainText(p.name);
-	await expect(section(page, 'fresh').getByTestId(/today-row/).first()).toContainText('new');
+	// Fresh rows (UI review finding 2): no "new" and no status pill (the Fresh heading says it);
+	// the first line is the company, and never a raw code.
+	const first = section(page, 'fresh').getByTestId(/today-row/).first();
+	await expect(first.locator('.date')).toHaveText('');
+	await expect(first.locator('.ui-pill')).toHaveCount(0);
+	await expect(first).not.toContainText(/Unknown|New lead/);
+	await expect(first.locator('.detail')).not.toHaveText('');
 	// A Call button per row opens the lead and dials it; pressing the name only opens the lead.
 	await expect(section(page, 'fresh').getByTestId('row-call').first()).toBeVisible();
 	await page.getByTestId('start-calling').click();
 	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+\?(call=1&)?queue=today$/);
 	await expect(page.getByTestId('call-main')).toBeVisible();
+});
+
+test('Today on a phone: one compact row per lead with a round 44 px Call, and the count on its own row', async ({ page, request }) => {
+	const f = await salesFixture(request);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/today');
+	await hydrated(page);
+	const row = section(page, 'fresh').getByTestId(/today-row/).first();
+	const call = row.getByTestId('row-call');
+	await expect(call).toBeVisible();
+	const box = (await call.boundingBox())!;
+	expect(Math.round(box.width)).toBe(44);
+	expect(Math.round(box.height)).toBe(44);
+	expect(await call.evaluate((e) => getComputedStyle(e).borderRadius)).toBe('50%');
+	// Its name is still "Call <person>" (the words are not drawn).
+	await expect(call).toHaveAccessibleName(/^Call \S/);
+	const rowBox = (await row.boundingBox())!;
+	expect(rowBox.height, 'a row is two short lines, not a card').toBeLessThanOrEqual(80);
+	// "0 of 50 called" is one line, with its bar after it.
+	const words = (await page.getByTestId('today-progress').boundingBox())!;
+	expect(words.height).toBeLessThanOrEqual(26);
+	const bar = (await page.getByTestId('today-bar').boundingBox())!;
+	expect(bar.x).toBeGreaterThan(words.x + words.width - 1);
+	expect(bar.x + bar.width).toBeLessThanOrEqual(390);
+});
+
+test('a preview does not ask for fresh leads (the API refuses a write in a preview)', async ({ page, request }) => {
+	const world = await uxWorld(request);
+	await signInAs(page, world.people.admin.email);
+	const started = await page.request.post(`/api/admin/preview/${world.people.rep.id}`);
+	expect(started.ok(), await started.text()).toBeTruthy();
+	const posts: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && r.url().includes('/api/sales/today/top-up')) posts.push(r.url());
+	});
+	await page.goto('/sales/today');
+	await hydrated(page);
+	await expect(page.getByTestId('preview-banner')).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
+	await page.waitForTimeout(1500);
+	expect(posts).toEqual([]);
+	await page.request.post('/api/admin/preview/exit');
 });
 
 test('a wrap-up elsewhere updates the header without a reload @integration', async ({ page, request, browser }) => {
@@ -128,7 +178,7 @@ test('a rep gets the not-found page for Parked', async ({ page, request }) => {
 test('day settings: the lead changes a rep target and the Admin sees the Team section', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await signInAs(page, f.lead.email);
-	await page.goto('/sales/settings/day');
+	await page.goto('/settings/sales/day');
 	await hydrated(page);
 	await expect(page.getByTestId('day-settings')).toBeVisible();
 	// One section per page. Team is for everyone with sales settings, the lead too; Calling for
@@ -142,7 +192,7 @@ test('day settings: the lead changes a rep target and the Admin sees the Team se
 	await expect(row).toContainText('40 a day');
 
 	await signInAs(page, 'asha@xperie.nz');
-	await page.goto('/sales/settings/team');
+	await page.goto('/settings/sales/team');
 	await hydrated(page);
 	await expect(page.getByTestId('team-settings')).toBeVisible();
 	// Roles are changed in Admin > People, not here.
@@ -151,7 +201,7 @@ test('day settings: the lead changes a rep target and the Admin sees the Team se
 test('follow-up settings: the lead sets Later today and a closer after the meeting', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await signInAs(page, f.lead.email);
-	await page.goto('/sales/settings/day');
+	await page.goto('/settings/sales/day');
 	await hydrated(page);
 	const box = page.getByTestId('follow-up-settings');
 	await expect(box).toBeVisible();

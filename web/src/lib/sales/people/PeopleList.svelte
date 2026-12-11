@@ -14,7 +14,7 @@
 	import { invalidate } from '$app/navigation';
 	import { sdrText } from '../followups';
 	import { ownerText } from './assign';
-	import { activeCount, countryOptions, toApiQuery, toQuery, type PeopleFilters } from './filters';
+	import { STAGES, activeCount, countryOptions, filteredNote, toApiQuery, toQuery, type PeopleFilters } from './filters';
 	import MoveDialog from './MoveDialog.svelte';
 	import type { PersonItem, PersonPage, StatusDef } from './types';
 
@@ -89,12 +89,6 @@
 		}
 	}
 
-	const LANES = [
-		{ value: '', label: 'Any lane' },
-		{ value: 'working', label: 'Working' },
-		{ value: 'meeting', label: 'Meeting' },
-		{ value: 'closed', label: 'Closed' }
-	];
 	const FOLLOW_UPS = [
 		{ value: '', label: 'Any follow-up' },
 		{ value: 'late', label: 'Late' },
@@ -103,11 +97,21 @@
 		{ value: 'none', label: 'None set' }
 	];
 
-	const tone = (p: PersonItem) => (p.lane === 'working' ? 'orange' : p.lane === 'meeting' ? 'green' : undefined);
 	const late = (p: PersonItem) => !!p.follow_up_on && p.follow_up_on < today && p.lane === 'working';
-	// The lead sees who has each person.
-	const detail = (p: PersonItem) =>
-		[p.job_title, p.company_name, canSeeAll ? ownerText(p) : '', canSeeAll ? sdrText(p) : ''].filter(Boolean).join(' · ');
+	// The Company column: the company, then the job title. The lead's Owner column says who has
+	// each person, and who booked the meeting once the lead went to the closer.
+	const company = (p: PersonItem) => [p.company_name, p.job_title].filter(Boolean).join(' · ');
+	const owner = (p: PersonItem) => [ownerText(p), sdrText(p)].filter(Boolean).join(' · ');
+	const columns = $derived({
+		lead: canMove,
+		name: 'Name',
+		detail: 'Company',
+		next: 'Next follow-up',
+		...(canSeeAll ? { date: 'Owner' } : {}),
+		status: 'Status',
+		menu: true
+	});
+	const clearFilters = () => void goto('?', { replace: true });
 	const allPicked = $derived(items.length > 0 && items.every((p) => picked.includes(p.id)));
 </script>
 
@@ -134,7 +138,7 @@
 		/>
 	</div>
 	<div class="filter">
-		<Select label="Lane" value={filters.lane} options={LANES} onValueChange={(v) => apply({ lane: v })} testid="filter-lane" />
+		<Select label="Stage" value={filters.lane} options={STAGES} onValueChange={(v) => apply({ lane: v })} testid="filter-lane" />
 	</div>
 	<div class="filter">
 		<Select
@@ -151,9 +155,6 @@
 	{#if canSeeAll}
 		<label class="check"><input type="checkbox" checked={filters.unassigned} onchange={(e) => apply({ unassigned: e.currentTarget.checked })} /> Unassigned</label>
 	{/if}
-	{#if activeCount(filters) > 0}
-		<button type="button" class="btn quiet" onclick={() => void goto('?', { replace: true })}>Clear</button>
-	{/if}
 </div>
 
 {#if canMove && items.length > 0}
@@ -162,8 +163,8 @@
 			<input type="checkbox" checked={allPicked} onchange={(e) => (picked = e.currentTarget.checked ? items.map((p) => p.id) : [])} data-testid="people-pick-all" />
 			Select all shown
 		</label>
-		<span class="count">{picked.length === 0 ? 'None selected' : `${picked.length} selected`}</span>
-		<button type="button" class="btn quiet" aria-disabled={picked.length === 0 ? 'true' : undefined} onclick={() => picked.length && (moving = true)} data-testid="people-move">Move to…</button>
+		<span class="count" id="people-picked">{picked.length === 0 ? 'Select people to move them' : `${picked.length} selected`}</span>
+		<button type="button" class="btn quiet" aria-disabled={picked.length === 0 ? 'true' : undefined} aria-describedby={picked.length === 0 ? 'people-picked' : undefined} onclick={() => picked.length && (moving = true)} data-testid="people-move">Move to…</button>
 	</div>
 	<MoveDialog
 		bind:open={moving}
@@ -176,10 +177,16 @@
 	/>
 {/if}
 
-<List label="People" count={items.length} hideLabel testid="people-list">
+<List
+	label="People"
+	count={items.length}
+	{columns}
+	filtered={activeCount(filters) > 0 ? { note: filteredNote(filters), onclear: clearFilters } : undefined}
+	testid="people-list"
+>
 	{#snippet empty()}
 		{#if activeCount(filters) > 0}
-			<EmptyState line="Nobody matches." action={{ label: 'Clear', onclick: () => void goto('?', { replace: true }) }} />
+			<EmptyState line="Nobody matches." />
 		{:else}
 			<EmptyState line="No people yet." />
 		{/if}
@@ -188,8 +195,7 @@
 		{#snippet pickCell()}
 			<input
 				type="checkbox"
-				class="pick"
-				aria-label="Select {p.name}"
+								aria-label="Select {p.name}"
 				checked={picked.includes(p.id)}
 				onchange={(e) => toggle(p.id, e.currentTarget.checked)}
 				data-testid="person-pick"
@@ -198,9 +204,9 @@
 		<ListRow
 			name={p.name}
 			href="/sales/people/{p.id}"
-			tone={tone(p)}
-			detail={detail(p)}
-			date={p.follow_up_on ? rowDay(p.follow_up_on, today) : ''}
+			detail={company(p)}
+			next={p.follow_up_on ? rowDay(p.follow_up_on, today) : ''}
+			date={canSeeAll ? owner(p) : undefined}
 			menu={[
 				...(p.main_phone ? [{ label: 'Copy number', onselect: () => void navigator.clipboard?.writeText(p.main_phone ?? '') }] : []),
 				...(p.company_id ? [{ label: 'Open company', href: `/sales/companies/${p.company_id}` }] : [])
@@ -269,10 +275,6 @@
 	}
 	.count {
 		color: var(--text-2);
-	}
-	.pick {
-		width: 1.25rem;
-		height: 1.25rem;
 	}
 	.more {
 		display: flex;

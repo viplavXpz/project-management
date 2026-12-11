@@ -39,6 +39,7 @@
 		outcomeKey,
 		refusalText,
 		saveReady,
+		saveWhy,
 		savePlan,
 		statusKeys
 	} from './outcome';
@@ -147,6 +148,10 @@
 	// Later today lets the server choose the time; it is a call-back, so only with CB.
 	const laterNow = $derived(later && isCallBack);
 	const ready = $derived(saveReady({ form, hasStatus: statusBody !== null, later: laterNow, saving }));
+	// The words beside a greyed Save and next. Not drawn while the same sentence is the error under
+	// the form (pressing the greyed button says it there), so it is never twice on the page.
+	const why = $derived(saveWhy({ form, ready, saving, missing: built && !built.ok && !laterNow ? MISSING_TEXT[built.error] : null }));
+	const whyShown = $derived(why !== '' && why !== error);
 	const dirty = $derived(chosen !== null || remark.trim() !== '' || later);
 	$effect(() => {
 		isDirty = dirty;
@@ -381,7 +386,8 @@
 			</div>
 		{/if}
 		<div class="actions">
-			<button type="button" class="btn" aria-disabled={!ready} onclick={() => save()} data-testid="wrapup-save">Save and next <kbd>Ctrl+Enter</kbd></button>
+			{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{/if}
+			<button type="button" class="btn" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : undefined} onclick={() => save()} data-testid="wrapup-save">Save and next <kbd>Ctrl+Enter</kbd></button>
 			<button type="button" class="btn quiet" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
 			<button type="button" class="btn quiet" aria-disabled={saving || !wa || wa.disabled} title={wa ? undefined : 'WhatsApp is not set up yet'} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp instead</button>
 			<button type="button" class="btn quiet" aria-pressed={callBackOpen} onclick={() => (callBackOpen = !callBackOpen)} data-testid="call-back-on">Call back on…</button>
@@ -484,7 +490,8 @@
 			/>
 		</div>
 		<div class="actions">
-			<button type="button" class="btn" aria-disabled={!ready} onclick={() => save()} data-testid="wrapup-save">Save and next <kbd>Ctrl+Enter</kbd></button>
+			{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{/if}
+			<button type="button" class="btn" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : undefined} onclick={() => save()} data-testid="wrapup-save">Save and next <kbd>Ctrl+Enter</kbd></button>
 			{#if !pending && onclose}
 				<button type="button" class="btn quiet" onclick={onclose} data-testid="outcome-close">Close</button>
 			{/if}

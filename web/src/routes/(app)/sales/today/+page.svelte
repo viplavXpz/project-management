@@ -4,8 +4,7 @@
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import TodayHeader from '$lib/sales/day/TodayHeader.svelte';
 	import TodayQueue from '$lib/sales/day/TodayQueue.svelte';
-	import { callHref, firstPerson, isShort } from '$lib/sales/day/today';
-	import { localTime } from '$lib/sales/people/local-time';
+	import { callHref, firstPerson, isShort, shouldTopUp } from '$lib/sales/day/today';
 	import { askedRecently, markAsked, tabStore } from '$lib/sales/quiet-asks';
 	import { repZone } from '$lib/sales/rep-zone';
 	import { wrapUp } from '$lib/sales/wrapup.svelte';
@@ -18,18 +17,19 @@
 	const done = $derived(today.done_today ?? []);
 	const pending = $derived(wrapUp.pending);
 
-	const mine = $derived(localTime(repZone.zone));
+	const zone = $derived(repZone.zone);
 
 	// A rep who opens Today with too few people asks for fresh leads once; the top-up runs in
 	// the background and the page refreshes when its live hint lands. (Asked at most once in ten
-	// minutes; a refusal is quiet.) The sales lead and Admin take no fresh leads.
+	// minutes; a refusal is quiet.) The sales lead and Admin take no fresh leads, and a preview
+	// asks for nothing (the API answers a write in a preview with 403: FIND-2).
 	const takesLeads = $derived(!data.me?.sales_caps?.includes('sales.see_all'));
 	// Changing tabs opens this page again, so the tab remembers when it asked (the server answers
 	// 429 inside the ten minutes).
 	const TOP_UP_MS = 10 * 60_000;
 	let asked = false;
 	$effect(() => {
-		if (asked || data.viewing || !takesLeads || !isShort(today)) return;
+		if (asked || !shouldTopUp({ takesLeads, viewing: data.viewing, preview: !!data.me?.preview_of, short: isShort(today) })) return;
 		asked = true;
 		const key = `top-up:${data.me?.user_id}`;
 		if (askedRecently(tabStore(), key, Date.now(), TOP_UP_MS)) return;
@@ -57,7 +57,7 @@
 	</p>
 {/if}
 
-<TodayQueue sections={today.sections} {mine} {done} readonly={data.viewing} />
+<TodayQueue sections={today.sections} {zone} {done} readonly={data.viewing} />
 
 <style>
 	.waiting {

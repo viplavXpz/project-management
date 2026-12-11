@@ -85,3 +85,17 @@ export function countryOptions(codes: string[], current: string): { value: strin
 	const options = [...all].map((value) => ({ value, label: label(value) })).sort((a, b) => a.label.localeCompare(b.label));
 	return [{ value: '', label: 'Any country' }, ...options];
 }
+
+/** The Stage filter's choices (the server's `lane`): "Any stage" and the three stages. */
+export const STAGES = [
+	{ value: '', label: 'Any stage' },
+	{ value: 'working', label: 'Working' },
+	{ value: 'meeting', label: 'Meeting' },
+	{ value: 'closed', label: 'Closed' }
+];
+
+/** The note of a filtered list: "1 filter on", "3 filters on"; empty when nothing is on. */
+export function filteredNote(f: PeopleFilters): string {
+	const n = activeCount(f);
+	return n === 0 ? '' : `${n} ${n === 1 ? 'filter' : 'filters'} on`;
+}

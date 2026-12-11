@@ -1,4 +1,5 @@
 /** Words of the Today page (design §7.1). */
+import { localTime } from '../people/local-time';
 
 /** "18 of 50 called today"; at the target, "50 of 50 called today. Target reached." */
 export function headerLine(called: number, target: number): string {
@@ -125,4 +126,61 @@ export function doneLine(d: { status_label?: string | null; follow_up_on?: strin
 export function nextAfter(today: { sections: { items: { person_id: string }[] }[] }, current: string): string | null {
 	for (const s of today.sections) for (const i of s.items) if (i.person_id !== current) return i.person_id;
 	return null;
+}
+
+// ---- A row of the queue (UI redesign, review finding 2) ----
+
+/** What a row of Today is given: the API's item, and the lead's job title when it sends it. */
+export interface RowFacts {
+	company_name?: string | null;
+	job_title?: string | null;
+	last_note?: string | null;
+	/** "2 days late", "today", "3:30 pm", "attempt 3 of 4", "new", perhaps " · covering for Asha". */
+	reason: string;
+	local_time: string;
+	inside_hours: boolean;
+}
+
+const COVERING = /\s*·\s*(covering for .+)$/;
+
+/** The reason without who the rep covers for. */
+function bareReason(reason: string): string {
+	return reason.replace(COVERING, '').trim();
+}
+
+/** The column that says when: "2 days late", "Today", "3:30 pm". Empty for a lead nobody has
+ *  called ("new" repeats the heading) and for a try (the detail says "try 2 of 5"). */
+export function rowDate(reason: string): string {
+	const r = bareReason(reason);
+	if (r === '' || r === 'new' || /^attempt \d+ of \d+$/.test(r)) return '';
+	return r === 'today' ? 'Today' : r;
+}
+
+/**
+ * The sentence under a row's name. A follow-up: "Lumen Audio · try 2 of 5 · “Liked the mixer
+ * film.”". A fresh lead: "Head of Marketing · Brightleaf Appliances · 2:40 pm their time". Their
+ * time only when it is not the rep's own (`repZone`, the rep's time zone); a person outside
+ * working hours says so. Nothing is invented: what is not known is left out.
+ */
+export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()): string {
+	const reason = bareReason(row.reason);
+	const attempt = /^attempt (\d+) of (\d+)$/.exec(reason);
+	const fresh = reason === 'new';
+	const mine = localTime(repZone, now);
+	const theirs = showTheirTime(row.local_time, mine)
+		? `${row.local_time} their time${row.inside_hours ? '' : ', outside working hours'}`
+		: '';
+	const note = lastNoteLine(row.last_note, 90);
+	const covering = COVERING.exec(row.reason)?.[1] ?? '';
+	const parts = fresh
+		? [row.job_title, row.company_name, theirs, covering]
+		: [row.company_name, attempt ? `try ${attempt[1]} of ${attempt[2]}` : '', theirs, note ? `“${note}”` : '', covering];
+	return parts.filter(Boolean).join(' · ');
+}
+
+/** Whether Today asks for fresh leads when it opens: a rep who takes leads and whose day is short,
+ *  looking at their own day and not previewing as someone (the API refuses a write in a preview
+ *  with 403, so the page must not make the call). */
+export function shouldTopUp(c: { takesLeads: boolean; viewing: boolean; preview: boolean; short: boolean }): boolean {
+	return c.takesLeads && !c.viewing && !c.preview && c.short;
 }

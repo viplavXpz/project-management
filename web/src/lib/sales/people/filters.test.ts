@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_FILTERS, activeCount, countryOptions, fromQuery, toApiQuery, toQuery } from './filters';
+import { EMPTY_FILTERS, STAGES, activeCount, countryOptions, filteredNote, fromQuery, toApiQuery, toQuery } from './filters';
 
 describe('filters', () => {
 	it('round trips through the address', () => {
@@ -55,5 +55,23 @@ describe('countryOptions', () => {
 	});
 	it('shows_the_code_for_a_code_that_is_not_a_country', () => {
 		expect(countryOptions(['ZZ'], '')[1]).toEqual({ value: 'ZZ', label: 'ZZ' });
+	});
+});
+
+describe('the People list says it is filtered (UI review finding 4)', () => {
+	it('calls the lane a stage', () => {
+		expect(STAGES).toEqual([
+			{ value: '', label: 'Any stage' },
+			{ value: 'working', label: 'Working' },
+			{ value: 'meeting', label: 'Meeting' },
+			{ value: 'closed', label: 'Closed' }
+		]);
+	});
+	it('says how many filters are on, the search among them', () => {
+		expect(filteredNote({ ...EMPTY_FILTERS, status: 'CB' })).toBe('1 filter on');
+		expect(filteredNote({ ...EMPTY_FILTERS, q: 'anita', lane: 'working', unassigned: true })).toBe('3 filters on');
+	});
+	it('has no note when nothing is on', () => {
+		expect(filteredNote(EMPTY_FILTERS)).toBe('');
 	});
 });

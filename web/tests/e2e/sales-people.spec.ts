@@ -42,6 +42,77 @@ test('a rep searches for a person and opens them', async ({ page }) => {
 	await expect(page.getByRole('heading', { name: 'Anita Rao', level: 1 })).toBeVisible();
 });
 
+test('People has a heading row, a count, "Any stage" and Clear filters, and no dot (finding 4)', async ({ page }) => {
+	await signInAs(page, f.rep_a.email);
+	await page.goto('/sales/people');
+	await hydrated(page);
+	await expect(page.getByTestId('list-columns').locator('.col')).toHaveText(['Name', 'Company', 'Next follow-up', 'Status', '']);
+	await expect(page.getByTestId('people-list').getByRole('heading', { name: /^People\s*8$/ })).toBeVisible();
+	await expect(page.getByTestId('list-filtered')).toHaveCount(0);
+	await expect(page.locator('[data-testid="person-row"] .dot')).toHaveCount(0);
+	// Each label starts where its cells do.
+	const heads = await page.getByTestId('list-columns').locator('.col').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+	const cells = await page.getByTestId('person-row').first().locator('.name, .detail, .next, .status').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+	expect(cells).toEqual(heads.slice(0, 4));
+	// The lane filter is the Stage filter.
+	await page.getByTestId('filter-lane').click();
+	await expect(page.getByRole('option', { name: 'Any stage' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(page.getByText('Any lane')).toHaveCount(0);
+	// A filter says so and offers the way out.
+	await page.getByTestId('people-search').fill('anita');
+	await expect(page.getByTestId('person-row')).toHaveCount(1);
+	await expect(page.getByTestId('list-filtered')).toContainText('1 filter on');
+	await page.getByTestId('list-filtered').getByRole('button', { name: 'Clear filters' }).click();
+	await expect(page.getByTestId('person-row')).toHaveCount(8);
+	await expect(page.getByTestId('people-search')).toHaveValue('');
+	await expect(page.getByTestId('list-filtered')).toHaveCount(0);
+	// Nothing left still offers the way out.
+	await page.getByTestId('people-search').fill('zzzz-nobody');
+	await expect(page.getByTestId('person-row')).toHaveCount(0);
+	await expect(page.getByTestId('list-filtered').getByRole('button', { name: 'Clear filters' })).toBeVisible();
+});
+
+test('the sales lead\'s People list has an Owner column', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/people');
+	await hydrated(page);
+	await expect(page.getByTestId('list-columns').locator('.col')).toHaveText(['', 'Name', 'Company', 'Next follow-up', 'Owner', 'Status', '']);
+});
+
+test('the company page has no Name field, renames from its menu, and "Add website" reads as a link (finding 4)', async ({ page }) => {
+	const p = mine();
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/companies/${p.company_id}`);
+	await hydrated(page);
+	const title = (await page.getByRole('heading', { level: 1 }).innerText()).trim();
+	expect(title).not.toBe('');
+	await expect(page.getByText('Name', { exact: true })).toHaveCount(0);
+	await expect(page.getByLabel('Company name')).toHaveCount(0);
+	const add = page.getByRole('button', { name: /Add website|change Website/ }).first();
+	await expect(add).toBeVisible();
+	if ((await add.innerText()).trim() === 'Add website') {
+		expect(await add.locator('span').evaluate((e) => getComputedStyle(e).textDecorationLine)).toContain('underline');
+	}
+	await page.getByRole('button', { name: `More for ${title}`, exact: true }).click();
+	await page.getByRole('menuitem', { name: 'Rename company…' }).click();
+	await page.getByTestId('company-rename').fill('Renamed Films');
+	await page.getByTestId('company-rename-save').click();
+	await expect(page.getByRole('heading', { name: 'Renamed Films', level: 1 })).toBeVisible();
+});
+
+test('the Companies list has its heading row, count and Clear filters', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/companies');
+	await hydrated(page);
+	await expect(page.getByTestId('list-columns').locator('.col')).toHaveText(['Company', 'Segment and place', 'Owner', 'People']);
+	await page.getByTestId('company-search').fill('zzzz-nobody');
+	await expect(page.getByTestId('company-row')).toHaveCount(0);
+	await page.getByTestId('list-filtered').getByRole('button', { name: 'Clear filters' }).click();
+	await expect(page.getByTestId('company-search')).toHaveValue('');
+	await expect(page.getByTestId('company-row').first()).toBeVisible();
+});
+
 test('a rep does not find another rep\'s people', async ({ page }) => {
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/people?q=Kavi');

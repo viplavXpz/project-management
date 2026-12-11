@@ -94,6 +94,14 @@ export function saveReady(i: { form: 'no_answer' | 'connected'; hasStatus: boole
 	return i.form === 'no_answer' || i.hasStatus || i.later;
 }
 
+/** The words beside a greyed Save and next: what is missing. Nothing while it can be pressed or
+ *  while a save runs. `missing` is the status form's own sentence ("Pick the day to follow up."). */
+export function saveWhy(i: { form: 'no_answer' | 'connected'; ready: boolean; saving: boolean; missing: string | null }): string {
+	if (i.ready || i.saving) return '';
+	if (i.missing) return i.missing;
+	return i.form === 'connected' ? 'Choose a status first.' : '';
+}
+
 /** The plain sentence for a save the server refused because of the status. */
 export function refusalText(code: string): string | null {
 	if (code === 'status_gone') return 'That status was removed. Pick another.';

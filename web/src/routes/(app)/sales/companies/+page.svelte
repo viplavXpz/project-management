@@ -54,7 +54,17 @@
 			loading = false;
 		}
 	}
-	const detail = (c: CompanyItem) => [c.segment, c.location, c.owner_name].filter(Boolean).join(' · ');
+	const detail = (c: CompanyItem) => [c.segment, c.location].filter(Boolean).join(' · ');
+	const filtered = $derived(data.q !== '' || data.unassigned);
+	const columns = $derived({
+		name: 'Company',
+		detail: 'Segment and place',
+		...(canSeeAll ? { next: 'Owner' } : {}),
+		date: 'People'
+	});
+	const note = $derived(
+		[data.q ? `Searching “${data.q}”` : '', data.unassigned ? 'Unassigned only' : ''].filter(Boolean).join(' · ')
+	);
 </script>
 
 <svelte:head><title>Companies · Sales</title></svelte:head>
@@ -71,15 +81,22 @@
 	{/if}
 </div>
 
-<List label="Companies" count={items.length} hideLabel testid="company-list">
+<List
+	label="Companies"
+	count={items.length}
+	{columns}
+	filtered={filtered ? { note, onclear: () => go('', false) } : undefined}
+	testid="company-list"
+>
 	{#snippet empty()}
-		<EmptyState line={data.q ? 'No company matches.' : 'No companies yet.'} action={data.q ? { label: 'Clear', onclick: () => go('', data.unassigned) } : undefined} />
+		<EmptyState line={filtered ? 'No company matches.' : 'No companies yet.'} />
 	{/snippet}
 	{#each items as c (c.id)}
 		<ListRow
 			name={c.name}
 			href="/sales/companies/{c.id}"
 			detail={detail(c)}
+			next={canSeeAll ? (c.owner_name ?? 'Unassigned') : undefined}
 			date={`${c.people_count} ${c.people_count === 1 ? 'person' : 'people'}`}
 			testid="company-row"
 		/>

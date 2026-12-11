@@ -12,7 +12,7 @@ import { createHmac } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { pickDate, pickOption } from './controls';
-import { countName, itemName, mainNav } from './nav';
+import { countName, goTo, itemName, mainNav } from './nav';
 import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -307,7 +307,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 
 	await test.step('setup: the lead adds the brochure file', async () => {
 		await signInAs(page, f.lead.email);
-		await page.goto('/sales/settings/email');
+		await page.goto('/settings/sales/email');
 		await hydrated(page);
 		await page
 			.getByTestId('brochure-file')
@@ -514,8 +514,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 	});
 
 	await test.step('the target counter moved', async () => {
-		await page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Today' }).click();
-		await hydrated(page);
+		await goTo(page, 'Today');
 		await expect(page.getByTestId('today-progress')).toHaveText('2 of 50 called');
 		await rec.shot(page, 'today-after');
 	});
@@ -571,8 +570,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 	});
 
 	await test.step('Parked: bring back', async () => {
-		await page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Parked' }).click();
-		await hydrated(page);
+		await goTo(page, 'Parked');
 		await expect(page.getByTestId('parked-row')).toHaveCount(1);
 		await expect(page.getByTestId('parked-row')).toContainText(parkedPerson.name);
 		await rec.shot(page, 'parked');
@@ -585,8 +583,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 
 	let importUrl = '';
 	await test.step('Imports: the spreadsheet', async () => {
-		await page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Imports' }).click();
-		await hydrated(page);
+		await goTo(page, 'Imports');
 		await rec.shot(page, 'imports');
 		await rec.check(page, 'Imports');
 		await page.getByTestId('import-file').setInputFiles(SHEET);
@@ -629,8 +626,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 	});
 
 	await test.step('Numbers by import list and the CSV', async () => {
-		await page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Numbers' }).click();
-		await hydrated(page);
+		await goTo(page, 'Numbers');
 		await rec.shot(page, 'numbers');
 		await rec.check(page, 'Numbers');
 		await pickOption(page.getByRole('combobox', { name: 'Cut by' }), 'Import list');
@@ -678,9 +674,8 @@ journey('J3', 'leave and cover', async ({ page, rec, browser, f }) => {
 
 	await test.step('the lead sets rep A away with rep B covering', async () => {
 		await signInAs(page, f.lead.email);
-		await page.goto('/sales/settings');
-		await hydrated(page);
-		await expect(page).toHaveURL(/\/sales\/settings\/statuses$/);
+		await goTo(page, 'Statuses', { area: 'Settings' });
+		await expect(page).toHaveURL(/\/settings\/sales\/statuses$/);
 		await rec.shot(page, 'settings');
 		await rec.check(page, 'Sales settings (lead)');
 		// Cover for leave is on the Team page, in the row menu.
@@ -856,7 +851,7 @@ const SALES_PATHS = (f: SalesFixture) => [
 	'/sales/numbers',
 	'/sales/imports',
 	'/sales/parked',
-	'/sales/settings'
+	'/settings/sales'
 ];
 
 journey('J5', 'outsiders', async ({ page, rec, seed, f }) => {

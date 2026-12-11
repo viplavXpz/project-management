@@ -6,12 +6,15 @@
 	import OnboardButton from '$lib/sales/lead/OnboardButton.svelte';
 	import MoveDialog from '$lib/sales/people/MoveDialog.svelte';
 	import { canAssign, ownerText } from '$lib/sales/people/assign';
+	import Dialog from '$lib/ui/Dialog.svelte';
+	import Field from '$lib/ui/Field.svelte';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import InlineEdit from '$lib/ui/InlineEdit.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
-	import { provideMutator } from '$lib/ui/mutate.svelte';
+	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
 
 	let { data } = $props();
-	provideMutator();
+	const mutator = provideMutator();
 	const company = $derived(data.company);
 	const patcher = $derived(companyPatcher(company.id, () => company.updated_at));
 	const field = (name: string) => (value: string) => patcher.patch({ [name]: value });
@@ -20,11 +23,33 @@
 	let moving = $state(false);
 	const owner = $derived(canMove ? `Owner: ${ownerText(company)}` : company.owner_name ? `Owner: ${company.owner_name}` : '');
 	const meta = $derived([company.segment, company.location, owner].filter(Boolean).join(' · '));
+
+	// The title is the name (UI redesign: the page has no Name field). It is changed from the "…"
+	// menu, so nobody loses the way to rename a company.
+	let renaming = $state(false);
+	let nameDraft = $state('');
+	let nameMessage = $state('');
+	function startRename() {
+		nameDraft = company.name;
+		nameMessage = '';
+		renaming = true;
+	}
+	async function rename(event: SubmitEvent) {
+		event.preventDefault();
+		const r = await mutator.run(() => patcher.patch({ name: nameDraft.trim() }), {
+			done: `Renamed to ${nameDraft.trim()}`,
+			messages: PEOPLE_MESSAGES,
+			onOk: () => {
+				renaming = false;
+			}
+		});
+		nameMessage = messageOf(r);
+	}
 </script>
 
 <svelte:head><title>{company.name} · Sales</title></svelte:head>
 
-<PageHeader title={company.name} {meta} parent={{ label: 'Companies', href: '/sales/companies' }}>
+<PageHeader title={company.name} {meta} parent={{ label: 'Companies', href: '/sales/companies' }} menu={[{ label: 'Rename company…', onselect: startRename }]}>
 	{#snippet side()}
 		{#if canMove}
 			<button type="button" class="btn quiet" onclick={() => (moving = true)} data-testid="company-move">Move to…</button>
@@ -37,12 +62,24 @@
 	<MoveDialog bind:open={moving} title="Move {company.name}" companyIds={[company.id]} />
 {/if}
 
+<Dialog bind:open={renaming} title="Rename company" size="sm" dismissible={!mutator.busy}>
+	<form class="ui-form" onsubmit={rename} novalidate>
+		<Field label="Company name">
+			{#snippet children(a)}<input class="input" type="text" maxlength="200" bind:value={nameDraft} {...a.input} data-testid="company-rename" />{/snippet}
+		</Field>
+		<FormMessage message={nameMessage} />
+		<div class="ui-dialog__actions">
+			<button type="button" class="btn quiet" onclick={() => (renaming = false)}>Cancel</button>
+			<button type="submit" class="btn" aria-disabled={mutator.busy || !nameDraft.trim() ? 'true' : undefined} data-testid="company-rename-save">Save name</button>
+		</div>
+	</form>
+</Dialog>
+
 <dl class="fields">
-	<div><dt>Name</dt><dd><InlineEdit as="text" label="Company name" value={company.name} save={field('name')} messages={PEOPLE_MESSAGES} /></dd></div>
-	<div><dt>Website</dt><dd><InlineEdit as="text" label="Website" value={company.website ?? ''} required={false} placeholder="Add a website" save={field('website')} messages={PEOPLE_MESSAGES} /></dd></div>
-	<div><dt>Location</dt><dd><InlineEdit as="text" label="Location" value={company.location ?? ''} required={false} placeholder="Add a location" save={field('location')} messages={PEOPLE_MESSAGES} /></dd></div>
-	<div><dt>Segment</dt><dd><InlineEdit as="text" label="Segment" value={company.segment ?? ''} required={false} placeholder="Add a segment" save={field('segment')} messages={PEOPLE_MESSAGES} /></dd></div>
-	<div><dt>Notes</dt><dd><InlineEdit as="text" label="Notes" value={company.notes ?? ''} required={false} placeholder="Add a note" save={field('notes')} messages={PEOPLE_MESSAGES} /></dd></div>
+	<div><dt>Website</dt><dd><InlineEdit as="text" label="Website" value={company.website ?? ''} required={false} placeholder="Add website" save={field('website')} messages={PEOPLE_MESSAGES} /></dd></div>
+	<div><dt>Location</dt><dd><InlineEdit as="text" label="Location" value={company.location ?? ''} required={false} placeholder="Add location" save={field('location')} messages={PEOPLE_MESSAGES} /></dd></div>
+	<div><dt>Segment</dt><dd><InlineEdit as="text" label="Segment" value={company.segment ?? ''} required={false} placeholder="Add segment" save={field('segment')} messages={PEOPLE_MESSAGES} /></dd></div>
+	<div><dt>Notes</dt><dd><InlineEdit as="text" label="Notes" value={company.notes ?? ''} required={false} placeholder="Add note" save={field('notes')} messages={PEOPLE_MESSAGES} /></dd></div>
 </dl>
 
 <CompanyPeople people={company.people} companyId={company.id} companyName={company.name} />
@@ -61,5 +98,11 @@
 	dd {
 		margin: 0;
 		overflow-wrap: anywhere;
+	}
+	/* An empty field reads as a link: "Add website" is underlined and as strong as the page's links. */
+	dd :global(.rest.none > span) {
+		color: var(--text-strong);
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 </style>

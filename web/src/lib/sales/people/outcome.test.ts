@@ -7,6 +7,7 @@ import {
 	refusalText,
 	restoreTarget,
 	saveReady,
+	saveWhy,
 	savePlan,
 	statusKeys
 } from './outcome';
@@ -202,5 +203,15 @@ describe('review focus 2: a status renamed or removed while the form is open', a
 	it('after the refusal the form stays open with what was typed, and only the status is dropped', () => {
 		const draft = { code: 'HP', remark: 'asked for the reel', followOn: '2026-12-14', followTime: '10:30', later: false };
 		expect(afterRefusal(draft, 'status_gone')).toEqual({ ...draft, code: null });
+	});
+});
+
+describe('Save and next says why it is grey (A11Y-5)', () => {
+	it('names what is missing, and says nothing when it can be pressed or is saving', () => {
+		expect(saveWhy({ form: 'connected', ready: false, saving: false, missing: null })).toBe('Choose a status first.');
+		expect(saveWhy({ form: 'connected', ready: false, saving: false, missing: 'Pick the day to follow up.' })).toBe('Pick the day to follow up.');
+		expect(saveWhy({ form: 'connected', ready: true, saving: false, missing: null })).toBe('');
+		expect(saveWhy({ form: 'connected', ready: false, saving: true, missing: null })).toBe('');
+		expect(saveWhy({ form: 'no_answer', ready: false, saving: false, missing: null })).toBe('');
 	});
 });
