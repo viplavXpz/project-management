@@ -333,9 +333,9 @@ test('the old addresses land on the right place', async ({ page }) => {
 		await open(page, `/admin/${old}`);
 		await expect(page, old).toHaveURL(new RegExp(`/settings/health#${old}$`));
 	}
-	// `/admin` opens the first settings page the person may see: Notifications for everyone.
+	// `/admin` opens the first admin page the person may see, at its new address (R32).
 	await open(page, '/admin');
-	await expect(page).toHaveURL(/\/settings\/notifications$/);
+	await expect(page).toHaveURL(/\/settings\/people$/);
 });
 
 // Every admin screen: axe, no sideways scroll, targets of 44 px, at 1440 and at a phone's 390.

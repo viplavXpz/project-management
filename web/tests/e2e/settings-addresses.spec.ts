@@ -29,12 +29,12 @@ const here = (page: Page) => {
 };
 
 /**
- * [old address, the 308's Location, where the person lands, the page's heading]. `/admin` and
- * `/settings` open the person's first settings page (`settingsGroups(me)[0].items[0]`): for the
- * Admin, Notifications, whose page is headed "Settings".
+ * [old address, the 308's Location, where the person lands, the page's heading]. A bare `/admin`
+ * (R32) opens the person's first admin page at its new address (People for the Admin) with a 307,
+ * as before: it depends on the person; `/settings` opens the first settings page (Notifications).
  */
 const MOVES: [old: string, hop: string, lands: string, heading: string][] = [
-	['/admin', '/settings', '/settings/notifications', 'Settings'],
+	['/admin', '/settings/people', '/settings/people', 'People'],
 	['/admin/people', '/settings/people', '/settings/people', 'People'],
 	['/admin/roles', '/settings/roles', '/settings/roles', 'Roles'],
 	['/admin/roles/new?side=studio', '/settings/roles/new?side=studio', '/settings/roles/new?side=studio', 'New studio role'],
@@ -60,7 +60,9 @@ const MOVES: [old: string, hop: string, lands: string, heading: string][] = [
 /** The 308 itself, without following it: the old address answers for good, query kept. */
 async function expectHop(page: Page, old: string, hop: string) {
 	const res = await page.request.get(old, { maxRedirects: 0 });
-	expect(res.status(), `${old} answers 308`).toBe(308);
+	// A bare `/admin` depends on the person (R32), so it is not permanent; `/settings` neither.
+	const status = old === '/admin' || old === '/settings' ? 307 : 308;
+	expect(res.status(), `${old} answers ${status}`).toBe(status);
 	expect(res.headers()['location'], `${old} → ${hop}`).toBe(hop);
 }
 
@@ -85,6 +87,8 @@ test('old settings addresses land on the new ones', async ({ page }) => {
 		// Settings' own menu, not the main one.
 		await expect(settingsNav(page), old).toBeVisible();
 	}
+	// `/settings` itself opens the first settings page: Notifications (headed "Settings").
+	await expectHop(page, '/settings', '/settings/notifications');
 	// The invite address, second hop, and its dialog.
 	await expectHop(page, '/settings/people/invite', '/settings/people?invite=1');
 	await page.goto('/admin/people/invite');
@@ -109,6 +113,22 @@ test('old settings addresses land on the new ones', async ({ page }) => {
 	await hydrated(page);
 	await expect(page.getByRole('heading', { level: 1, name: 'AI helper' })).toBeVisible();
 	await expect(page.getByRole('switch').first()).toBeVisible();
+});
+
+test('a bare /admin opens the first admin page the person had (R32)', async ({ page }) => {
+	// A Lead Artist's only admin page was Clients (project.create).
+	await signInAs(page, world.people.lead_artist.email);
+	await expectHop(page, '/admin', '/settings/clients');
+	await page.goto('/admin?from=bookmark');
+	await hydrated(page);
+	expect(here(page)).toBe('/settings/clients?from=bookmark');
+	await expect(page.getByRole('heading', { level: 1, name: 'Clients' })).toBeVisible();
+	// Someone with no admin page (a rep) goes to /settings, then their first settings page.
+	await signInAs(page, world.people.rep.email);
+	await expectHop(page, '/admin', '/settings');
+	await page.goto('/admin');
+	await hydrated(page);
+	expect(here(page)).toBe('/settings/notifications');
 });
 
 test('someone without the right gets Not found, with the sidebar and a way out', async ({ page }) => {
