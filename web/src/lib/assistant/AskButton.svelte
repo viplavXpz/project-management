@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	import { guides } from '$lib/guides/run.svelte';
+	import { keyStandsBack } from '$lib/ui/stand-back';
 	import { assistant } from './instance';
 
 	function typing(el: EventTarget | null): boolean {
@@ -11,7 +11,7 @@
 		if (!assistant.available || e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || typing(e.target)) return;
 		// Not over a walk-through, or a dialog, menu or list that is open: the panel would move the
 		// page under the highlight, or fight the dialog's focus trap.
-		if (guides.active || document.querySelector('[data-state="open"]:is(.ui-dialog, .ui-overlay, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"])')) return;
+		if (keyStandsBack()) return;
 		e.preventDefault();
 		// Already open: the cursor goes back to the question box.
 		if (assistant.shown) {

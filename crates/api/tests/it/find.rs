@@ -215,6 +215,8 @@ async fn find_answers_only_what_the_asker_could_open(pool: PgPool) {
     assert_eq!(m["staff"][0]["role"], "Artist");
     // A client is not studio staff.
     assert!(names(&find(&h, w.admin, "riya").await, "staff").is_empty());
+    // R39: not by the studio's domain, which every colleague's email shares.
+    assert!(names(&find(&h, w.admin, "xperie").await, "staff").is_empty());
 
     // Clients get 404.
     let s = h.session_for(riya).await;

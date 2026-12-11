@@ -17,6 +17,7 @@
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CLOSE, SEARCH, navIcon } from '$lib/ui/icons';
+	import { keyStandsBack } from '$lib/ui/stand-back';
 	import {
 		FIND_EVENT,
 		FIND_MAX,
@@ -51,6 +52,9 @@
 	let active = $state(-1);
 	// The arrows moved since the last answer: a new answer keeps the row under them if it is there.
 	let moved = false;
+	// Enter was pressed before the answer to this text was in: it opens the active row once it is
+	// (after a failure too, so a page still opens). Typing forgets it.
+	let enterFor: string | null = null;
 	let input = $state<HTMLInputElement>();
 	let list = $state<HTMLElement>();
 
@@ -61,10 +65,11 @@
 	const q = $derived(text.trim());
 	const asking = $derived(q.length >= FIND_MIN);
 	const found = $derived(places(groups, settings, q));
-	// The API's part only for what is typed now: an answer to older text is not shown.
-	const results = $derived<FindResults>(answer.q === q ? answer.results : NO_RESULTS);
-	const rows = $derived(asking ? flat(results, found) : []);
 	const settled = $derived(asking && answer.q === q && answer.state !== 'idle');
+	// Until the answer to what is typed now is in, the last answer's rows stay on screen (so the
+	// list does not collapse on each letter); they are not counted, and Enter waits for the new one.
+	const results = $derived<FindResults>(answer.results);
+	const rows = $derived(asking ? flat(results, found) : []);
 	const failed = $derived(settled && answer.state === 'failed');
 	const nothing = $derived(settled && !failed && rows.length === 0);
 	// Said once the answer is in (not on each letter).
@@ -90,17 +95,26 @@
 		(a) => (answer = a)
 	);
 
-	// A new list: Enter opens the best row, unless the arrows chose one that is still there.
-	let shownKey = '';
+	// A new list (or new text): Enter opens the best row, unless the arrows chose one that is still
+	// there. Then an Enter that waited for this answer opens the active row.
+	let shownKeys: string[] = [];
+	let shownFor = '';
 	$effect(() => {
-		const key = rows.map((r) => `${r.kind}:${r.id}`).join('|');
-		if (key === shownKey) return;
-		const was = untrack(() => active);
-		const chosen = moved && was >= 0 ? shownKey.split('|')[was] : undefined;
-		shownKey = key;
-		const kept = chosen ? key.split('|').indexOf(chosen) : -1;
-		active = kept >= 0 ? kept : bestRow(rows, q);
-		if (kept < 0) moved = false;
+		const keys = rows.map((r) => `${r.kind}:${r.id}`);
+		if (q !== shownFor || keys.join('|') !== shownKeys.join('|')) {
+			const was = untrack(() => active);
+			const chosen = moved && was >= 0 ? shownKeys[was] : undefined;
+			shownKeys = keys;
+			shownFor = q;
+			const kept = chosen ? keys.indexOf(chosen) : -1;
+			active = kept >= 0 ? kept : bestRow(rows, q);
+			if (kept < 0) moved = false;
+		}
+		if (enterFor !== null && settled && enterFor === q) {
+			enterFor = null;
+			const row = rows[untrack(() => active)];
+			if (row) go(row);
+		}
 	});
 
 	// The active row stays in view as the arrows move.
@@ -111,6 +125,7 @@
 
 	function show() {
 		text = '';
+		enterFor = null;
 		answer = { q: '', state: 'idle', results: NO_RESULTS };
 		active = -1;
 		moved = false;
@@ -119,11 +134,13 @@
 
 	function close() {
 		search.stop();
+		enterFor = null;
 		open = false;
 	}
 
 	function typed() {
 		moved = false;
+		enterFor = null;
 		search.type(text);
 	}
 
@@ -142,6 +159,13 @@
 			moved = true;
 		} else if (e.key === 'Enter') {
 			e.preventDefault();
+			if (!asking) return;
+			// The answer to this text is not in yet: the rows on screen are the pages and the last
+			// answer's; open the best row once it is.
+			if (!settled) {
+				enterFor = q;
+				return;
+			}
 			const row = rows[active];
 			if (row) go(row);
 		}
@@ -150,8 +174,8 @@
 	// Ctrl K / Cmd K from the page; the shell's Find buttons send `FIND_EVENT`.
 	function onWindowKey(e: KeyboardEvent) {
 		if (e.defaultPrevented || !findKey(e)) return;
-		// Not over another dialog (its own keys and focus trap), nor twice.
-		if (open || document.querySelector('[data-state="open"]:is(.ui-dialog, [role="dialog"], [role="alertdialog"])')) return;
+		// Not twice, and not over a walk-through or an open dialog, menu or list (as Ask's key).
+		if (open || keyStandsBack()) return;
 		e.preventDefault();
 		show();
 	}
@@ -211,7 +235,7 @@
 	<p class="sr-only" role="status" data-testid="find-count">{said}</p>
 
 	<div class="results" bind:this={list}>
-		<div role="listbox" id={listId} aria-label="Results" class:empty={rows.length === 0}>
+		<div role="listbox" id={listId} aria-label="Results" aria-busy={asking && !settled} class:empty={rows.length === 0}>
 			{#each sections as s, g (s.heading)}
 				<div role="group" aria-labelledby="{uid}-g{g}" class="group">
 					<div role="presentation" id="{uid}-g{g}" class="heading">{s.heading}</div>

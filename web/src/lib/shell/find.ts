@@ -139,6 +139,8 @@ export function countWords(n: number): string {
 /** The parts of a key event read here. */
 export interface FindKeyEvent {
 	key: string;
+	/** The physical key: `KeyK` on a keyboard whose K types another letter (Cyrillic, Greek…). */
+	code?: string;
 	ctrlKey: boolean;
 	metaKey: boolean;
 	altKey: boolean;
@@ -155,7 +157,7 @@ function typing(el: FindKeyEvent['target']): boolean {
 
 /** Ctrl K (Cmd K on a Mac) opens Find, never while the caret is in a text field. */
 export function findKey(e: FindKeyEvent): boolean {
-	return e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !typing(e.target);
+	return (e.key.toLowerCase() === 'k' || e.code === 'KeyK') && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !typing(e.target);
 }
 
 /** An answer for what was typed: `idle` under two letters (nothing asked), `done`, or `failed`. */

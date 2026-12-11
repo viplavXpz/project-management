@@ -68,6 +68,18 @@ test('a rep finds Anita under People and Enter opens her; "numbers" opens My num
 	await page.waitForURL((u) => u.pathname === '/sales/numbers');
 });
 
+test('Enter pressed before the answer is in opens the row the answer makes best', async ({ page }) => {
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, world.people.rep.email);
+	await open(page, '/sales/today');
+	await openFind(page);
+	// Only the pages are listed until /api/find answers ("Companies" has "ani" inside): Enter waits.
+	await page.keyboard.type('ani');
+	await page.keyboard.press('Enter');
+	await page.waitForURL(/\/sales\/people\/[0-9a-f-]{36}$/);
+	await expect(page.getByRole('heading', { level: 1 })).toContainText('Anita Rao');
+});
+
 test("an Artist typing a sales person's name sees nothing matches", async ({ page }) => {
 	await page.setViewportSize(DESKTOP);
 	await signInAs(page, world.people.artist.email);
@@ -172,6 +184,7 @@ test('at 390 the magnifier opens Find over the bottom bar, and Escape gives the 
 	await openFind(page);
 	await findDialog(page).getByRole('button', { name: 'Close' }).click();
 	await expect(findDialog(page)).toHaveCount(0);
+	await expect(findButton(page)).toBeFocused();
 });
 
 test('axe: Find open with results has no violations, at 1366 and 390', async ({ page }) => {

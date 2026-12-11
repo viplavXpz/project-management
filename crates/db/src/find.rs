@@ -181,8 +181,10 @@ pub struct StaffHit {
     pub role: Option<String>,
 }
 
-/// Studio-side people of the caller's studio whose name or email holds the text, with their
-/// role's name. The API asks only for holders of `users.manage`.
+/// Studio-side people of the caller's studio whose name holds the text, or whose email does inside
+/// its local part (before the @) or from its start (a whole address typed); never inside the
+/// domain, which every colleague shares (R39: "pe" would list everyone at `xperie.nz`). With
+/// their role's name. The API asks only for holders of `users.manage`.
 pub async fn staff(
     conn: &mut PgConnection,
     pat: &Pattern,
@@ -197,7 +199,8 @@ pub async fn staff(
          left join app.roles gr on gr.id = g.role_id and gr.studio_id = g.studio_id \
          where u.studio_id = app.current_studio_id() and u.side = 'studio' \
            and (lower(u.display_name) like $1 escape '\\' \
-                or lower(coalesce(u.email::text, '')) like $1 escape '\\') \
+                or split_part(lower(coalesce(u.email::text, '')), '@', 1) like $1 escape '\\' \
+                or lower(coalesce(u.email::text, '')) like $2 escape '\\') \
          order by (lower(u.display_name) like $2 escape '\\') desc, lower(u.display_name), u.id \
          limit $3",
     )

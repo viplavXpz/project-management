@@ -140,6 +140,10 @@ describe('findKey: Ctrl K and Cmd K, never from a text field', () => {
 		expect(key({ ctrlKey: false, metaKey: true })).toBe(true);
 		expect(key({ target: field('BUTTON') })).toBe(true);
 	});
+	it('by the physical key too, on a layout where K types another letter', () => {
+		expect(key({ key: 'л', code: 'KeyK' })).toBe(true);
+		expect(key({ key: 'л', code: 'KeyK', target: field('INPUT') })).toBe(false);
+	});
 	it('not on K alone, or with Alt or Shift', () => {
 		expect(key({ ctrlKey: false })).toBe(false);
 		expect(key({ altKey: true })).toBe(false);

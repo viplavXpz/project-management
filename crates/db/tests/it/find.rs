@@ -332,3 +332,38 @@ async fn staff_are_studio_people_with_their_role(pool: PgPool) {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].role.as_deref(), Some("Admin"));
 }
+
+// R39: an email is matched on its local part (before the @), or from its start; never inside the
+// studio's domain, which every colleague shares.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn staff_emails_match_on_their_local_part_only(pool: PgPool) {
+    let (db, w) = world(pool).await;
+    let s = db::testing::StudioFixture {
+        admin: db.admin.clone(),
+        id: w.studio,
+    };
+    s.staff("Mia Artist", "mx.artist@xperie.nz", w.roles.artist)
+        .await
+        .unwrap();
+    let staff = |q: &'static str| {
+        let db = &db;
+        async move {
+            let pat = Pattern::new(q);
+            with_user_read_only(&db.app, w.admin, async |c| find::staff(c, &pat, 10).await)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|h| h.name)
+                .collect::<Vec<_>>()
+        }
+    };
+    // Inside the domain: no one (it would be everyone).
+    assert!(staff("pe").await.is_empty());
+    assert!(staff("xperie").await.is_empty());
+    assert!(staff("nz").await.is_empty());
+    // The start of the local part, and inside it, still find the colleague.
+    assert_eq!(staff("mx").await, ["Mia Artist"]);
+    assert_eq!(staff("artis").await, ["Arun Artist", "Mia Artist"]);
+    // A whole address typed from its start.
+    assert_eq!(staff("mx.artist@xp").await, ["Mia Artist"]);
+}
