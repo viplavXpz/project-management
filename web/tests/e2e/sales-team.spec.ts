@@ -6,6 +6,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { pickOption } from './controls';
+import { goTo, itemName, mainNav } from './nav';
 import { localContext, localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -50,6 +51,21 @@ test('the board shows the reps in a row each', async ({ page }) => {
 	await expect(rows.first()).toContainText('Ravi Rep');
 	await expect(rows.nth(1)).toContainText('Rina Rep');
 	await expect(rows.first().getByTestId('board-check')).toHaveText(/On track/);
+});
+
+test('the board has the columns Called, Pick-up, Meetings and Check (finding 14)', async ({ page }) => {
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/team');
+	await hydrated(page);
+	await expect(page.getByTestId('list-columns').locator('.col')).toHaveText(['Rep', 'Called', 'Pick-up', 'Meetings', 'Check', '']);
+	const row = page.getByTestId('board-row').filter({ hasText: 'Ravi Rep' });
+	await expect(row.locator('.detail')).toHaveText(/\d+ of \d+$/);
+	await expect(row.locator('.next')).toHaveText(/\d+%$/);
+	await expect(row.locator('.date')).toHaveText(/\d+$/);
+	// The heading row's labels sit over their cells.
+	const heads = await page.getByTestId('list-columns').locator('.col').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+	const cells = await row.locator('.detail, .next, .date').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+	expect(cells).toEqual(heads.slice(1, 4));
 });
 
 test('a rep with too many late follow-ups is flagged @integration', async ({ page, browser }) => {
@@ -109,7 +125,7 @@ test('a rep sees only their own numbers, without a cut', async ({ page }) => {
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	await page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Numbers' }).click();
+	await goTo(page, 'My numbers');
 	await expect(page.getByRole('heading', { name: 'Numbers', level: 1 })).toBeVisible();
 	await expect(page.getByRole('combobox', { name: 'Cut by' })).toHaveCount(0);
 	await expect(page.getByTestId('numbers-csv')).toHaveCount(0);
@@ -121,43 +137,22 @@ test('a rep cannot open Team', async ({ page }) => {
 	await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
 	await page.goto('/sales/today');
 	await hydrated(page);
-	await expect(page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Team' })).toHaveCount(0);
+	await expect(mainNav(page).getByRole('link', { name: itemName('Team') })).toHaveCount(0);
 });
 
-/** Whether the tab named `label` shows whole inside the tab row (not under its faded edge). */
-async function inRow(page: Page, label: string) {
-	const nav = page.getByRole('navigation', { name: 'Sales' });
-	const row = (await nav.boundingBox())!;
-	const tab = (await nav.getByRole('link', { name: label, exact: true }).boundingBox())!;
-	return tab.x >= row.x && tab.x + tab.width <= row.x + row.width;
-}
-
-test('at phone width the tabs that do not fit are hinted, and the open one shows', async ({ page }) => {
-	// QA I4: at 390 px Team, Numbers, Imports, Parked and Settings were off-screen with no hint.
+test('at phone width the lead reaches Team, Numbers and Settings through the bottom bar and More', async ({ page }) => {
+	// QA I4 (the sales tab row hid Team, Numbers, Imports, Parked and Settings off-screen) is the
+	// sidebar's now: a phone has the bottom bar's first three items and More for the rest.
 	await page.setViewportSize({ width: 390, height: 844 });
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	const nav = page.getByRole('navigation', { name: 'Sales' });
-	await expect(nav.getByRole('link')).toHaveText(['Today', 'Inbox', 'People', 'Companies', 'Team', 'Numbers', 'Imports', 'Parked', 'Settings'].map((l) => new RegExp(`^${l}`)));
-	// More to the right: that edge fades.
-	await expect(nav).toHaveAttribute('data-more-right', '');
-	await expect(nav).not.toHaveAttribute('data-more-left', /.*/);
-	expect(await nav.evaluate((n) => getComputedStyle(n).maskImage)).toContain('gradient');
-	expect(await inRow(page, 'Settings')).toBe(false);
-	// Opening a page at the far end brings its tab into view; now the start fades.
-	await page.goto('/sales/settings');
-	await hydrated(page);
-	await expect.poll(() => inRow(page, 'Settings')).toBe(true);
-	await expect(nav).toHaveAttribute('data-more-left', '');
-	// And back by the tabs themselves.
-	await nav.getByRole('link', { name: 'Team', exact: true }).click();
+	await goTo(page, 'Team');
 	await expect(page.getByRole('heading', { name: 'Team', level: 1 })).toBeVisible();
-	await expect.poll(() => inRow(page, 'Team')).toBe(true);
-	// At desktop width every tab fits: no fade.
-	await page.setViewportSize({ width: 1280, height: 800 });
-	await expect(nav).not.toHaveAttribute('data-more-left', /.*/);
-	await expect(nav).not.toHaveAttribute('data-more-right', /.*/);
+	await goTo(page, 'Numbers');
+	await expect(page.getByRole('heading', { name: 'Numbers', level: 1 })).toBeVisible();
+	await goTo(page, 'Statuses', { area: 'Settings' });
+	await expect(page.getByRole('heading', { name: 'Statuses', level: 1 })).toBeVisible();
 });
 
 test('at phone width the total carries its labels', async ({ page }) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { calledText, checkKind, checkText, lateListHref, makeThrottle, percent, repDetail, repHref } from './board';
+import { calledText, checkKind, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
 
 const rep = (over: Partial<Parameters<typeof checkText>[0]> = {}) => ({ flags: [], away_today: false, ...over });
 
@@ -62,12 +62,15 @@ describe('refetching on live hints', () => {
 	});
 });
 
-describe('a row of the team list', () => {
-	const r = { called_today: 41, target: 50, pickup_rate_3d: 0.1166, team_pickup_rate_3d: 0.1, meetings_week: 2 };
+describe('a row of the team list (UI review finding 14)', () => {
+	const r = { called_today: 18, target: 50, pickup_rate_3d: 0.1166, meetings_week: 2 };
 
-	it('reads_called_picked_up_and_meetings_in_one_sentence', () => {
-		expect(repDetail(r)).toBe('Called 41 of 50 · Picked up 12%, team 10% · 2 meetings this week');
-		expect(repDetail({ ...r, meetings_week: 1 })).toContain('1 meeting this week');
+	it('has_the_numbers_in_columns_called_pick_up_and_meetings', () => {
+		expect(repColumns(r)).toEqual({ called: '18 of 50', pickup: '12%', meetings: '2' });
+	});
+
+	it('a_rate_of_nothing_reads_0_percent', () => {
+		expect(repColumns({ ...r, called_today: 0, pickup_rate_3d: 0 }).pickup).toBe('0%');
 	});
 
 	it('behind_on_follow_ups_leads_to_that_reps_late_list', () => {

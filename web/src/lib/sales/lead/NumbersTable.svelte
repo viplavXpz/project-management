@@ -1,7 +1,8 @@
 <script lang="ts">
 	/** The numbers of one cut, a total at the foot, and the reasons for "not going ahead". */
 	import EmptyState from '$lib/ui/EmptyState.svelte';
-	import { COLUMNS, cells, cutLabel, per100, type NumbersResponse } from './numbers';
+	import Tooltip from '$lib/ui/Tooltip.svelte';
+	import { COLUMNS, HELP, cells, countLine, cutLabel, per100, type NumbersResponse } from './numbers';
 
 	let { numbers }: { numbers: NumbersResponse } = $props();
 	const withList = $derived(numbers.by === 'list');
@@ -10,11 +11,21 @@
 {#if numbers.rows.length === 0}
 	<EmptyState line="No calls or meetings in these days." testid="numbers-empty" />
 {:else}
+	<p class="count" data-testid="numbers-count">{countLine(numbers.by, numbers.rows.length)}</p>
 	<table class="data numbers" aria-label="Numbers by {cutLabel(numbers.by).toLowerCase()}">
 		<thead>
 			<tr>
 				<th scope="col">{cutLabel(numbers.by)}</th>
-				{#each COLUMNS as c (c.label)}<th scope="col" class="num">{c.label}</th>{/each}
+				{#each COLUMNS as c, i (c.label)}
+					<th scope="col" class="num">
+						<Tooltip text={HELP[c.label]}>
+							{#snippet children({ props })}
+								<button type="button" class="hdr" {...props} aria-describedby="numbers-help-{i}">{c.label}</button>
+							{/snippet}
+						</Tooltip>
+						<span id="numbers-help-{i}" class="sr-only">{HELP[c.label]}</span>
+					</th>
+				{/each}
 				{#if withList}<th scope="col" class="num">Per 100 people</th>{/if}
 			</tr>
 		</thead>
@@ -52,6 +63,11 @@
 	.numbers {
 		margin-bottom: var(--space-5);
 	}
+	.count {
+		margin: 0 0 var(--space-2);
+		color: var(--text-2);
+		font: var(--t-label);
+	}
 	tbody th,
 	tfoot th {
 		color: var(--text-strong);
@@ -63,6 +79,18 @@
 	}
 	.num {
 		font-variant-numeric: tabular-nums;
+	}
+	/* A heading word that has a hover explanation: it looks like the heading, with a dotted line. */
+	.hdr {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: inherit;
+		cursor: help;
+		text-decoration: underline dotted;
+		text-underline-offset: 4px;
 	}
 	.reasons ul {
 		list-style: none;

@@ -18,6 +18,13 @@ export function cutLabel(by: By): string {
 	return CUTS.find((c) => c.value === by)?.label ?? 'Week';
 }
 
+/** "8 weeks", "1 rep": how many rows the table has, over it. */
+export function countLine(by: By, n: number): string {
+	const word = by === 'list' ? 'import list' : by === 'country' ? 'countr' : cutLabel(by).toLowerCase();
+	const many = by === 'country' ? 'countries' : `${word}s`;
+	return `${n} ${n === 1 ? (by === 'country' ? 'country' : word) : many}`;
+}
+
 /** The query string of the page and of its CSV (the same filters). */
 export function query(f: { from: string; to: string; by: By; repId?: string }): string {
 	const q = new URLSearchParams({ from: f.from, to: f.to, by: f.by });
@@ -48,6 +55,19 @@ export const COLUMNS: { label: string; value: (r: NumbersRow) => string }[] = [
 	{ label: 'Onboarded', value: (r) => String(r.onboarded) },
 	{ label: 'Not going ahead', value: (r) => String(r.not_going_ahead) }
 ];
+
+/** What each heading means, said on hover (a tooltip) and read by a screen reader. */
+export const HELP: Record<string, string> = {
+	Dials: 'Every call made, answered or not',
+	'People called': 'Different people who were called',
+	'Pick-ups': 'Calls somebody answered',
+	'Pick-up rate': 'Answered calls out of people called',
+	'Talk time': 'Time spent on answered calls',
+	Meetings: 'Meetings booked',
+	'Discovery calls': 'Discovery calls held',
+	Onboarded: 'Leads whose company became a client',
+	'Not going ahead': 'Leads closed for a reason other than onboarding'
+};
 
 /** A row's numbers with their labels: a phone shows the label beside each (the total too). */
 export function cells(r: NumbersRow): { label: string; value: string }[] {

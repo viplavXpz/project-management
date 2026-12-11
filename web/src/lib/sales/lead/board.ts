@@ -46,12 +46,12 @@ export function repHref(rep: Pick<BoardRep, 'rep_id'>): string {
 	return `/sales/today?rep=${rep.rep_id}`;
 }
 
-/** "Called 41 of 50 · Picked up 12%, team 10% · 2 meetings this week": a rep's day in a line. */
-export function repDetail(
-	rep: Pick<BoardRep, 'called_today' | 'target' | 'pickup_rate_3d' | 'team_pickup_rate_3d' | 'meetings_week'>
-): string {
-	const meetings = `${rep.meetings_week} ${rep.meetings_week === 1 ? 'meeting' : 'meetings'} this week`;
-	return [`Called ${calledText(rep)}`, `Picked up ${percent(rep.pickup_rate_3d)}, team ${percent(rep.team_pickup_rate_3d)}`, meetings].join(' · ');
+/** The numbers of a rep's row, one per column: Called "18 of 50", Pick-up "12%" (the last three
+ *  working days), Meetings "2" (this week). */
+export function repColumns(
+	rep: Pick<BoardRep, 'called_today' | 'target' | 'pickup_rate_3d' | 'meetings_week'>
+): { called: string; pickup: string; meetings: string } {
+	return { called: calledText(rep), pickup: percent(rep.pickup_rate_3d), meetings: String(rep.meetings_week) };
 }
 
 /** "Behind on follow-ups" leads here: that rep's people whose follow-up is late. */

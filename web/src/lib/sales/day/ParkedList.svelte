@@ -129,27 +129,32 @@
 				<input type="checkbox" checked={all} onchange={(e) => toggleAll(e.currentTarget.checked)} data-testid="parked-all" />
 				Select all
 			</label>
-			<span class="count">{none ? 'None selected' : `${plural(picked.length)} selected`}</span>
+			<span class="count" id="parked-picked">{none ? 'Select leads to act on them' : `${plural(picked.length)} selected`}</span>
 		</div>
 		<div class="act">
 			<div class="pick">
 				<label for="parked-to">Bring back to</label>
 				<div class="with">
 					<Select id="parked-to" bind:value={to} options={[{ value: '', label: 'Their own rep' }, ...reps.map((r) => ({ value: r.user_id, label: r.name }))]} testid="parked-to" />
-					<button type="button" class="btn quiet" aria-disabled={none ? 'true' : undefined} onclick={bringBack} data-testid="parked-bring-back">Bring back</button>
+					<button type="button" class="btn quiet" aria-disabled={none ? 'true' : undefined} aria-describedby={none ? 'parked-picked' : undefined} onclick={bringBack} data-testid="parked-bring-back">Bring back</button>
 				</div>
 			</div>
 			<div class="pick">
 				<label for="parked-close-as">Close as</label>
 				<div class="with">
 					<Select id="parked-close-as" bind:value={closeAs} options={CLOSED_STATUSES} testid="parked-close-as" />
-					<button type="button" class="btn quiet" aria-disabled={none ? 'true' : undefined} onclick={close} data-testid="parked-close">Close</button>
+					<button type="button" class="btn quiet" aria-disabled={none ? 'true' : undefined} aria-describedby={none ? 'parked-picked' : undefined} onclick={close} data-testid="parked-close">Close</button>
 				</div>
 			</div>
 		</div>
 	</div>
 
-	<List label="Parked leads" count={items.length} hideLabel testid="parked-table">
+	<List
+		label="Parked leads"
+		count={items.length}
+		columns={{ lead: true, name: 'Lead', detail: 'Company, rep and tries', date: 'Parked on' }}
+		testid="parked-table"
+	>
 		{#each items as i (i.person_id)}
 			<ListRow
 				name={i.name}
