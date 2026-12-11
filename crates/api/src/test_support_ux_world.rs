@@ -62,7 +62,10 @@ fn person(id: impl serde::Serialize, email: &str, name: &str, role: &str) -> Val
 
 async fn ux_world(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let at = || State(state.clone());
-    let Json(seed) = crate::test_support::seed(at()).await?;
+    // Quiet for the whole world, not only its wipe: a sales job that started between two
+    // fixtures (the morning top-up giving companies to the new reps) deadlocked with them.
+    let _quiet = crate::test_support::quiet().await?;
+    let Json(seed) = crate::test_support::seed_while_quiet(&state).await?;
     let Json(mut schedule) = crate::test_support_schedule::small(&state, false).await?;
 
     let admin = owner_pool(&state, 2).await?;

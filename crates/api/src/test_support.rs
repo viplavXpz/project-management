@@ -66,7 +66,9 @@ static CAPTURE: OnceLock<CaptureEmail> = OnceLock::new();
 /// the two deadlock and Postgres aborts one of them — often the seed. Every other request holds
 /// this gate for reading while it runs ([`seed_gate`]); the seed takes it for writing, so it
 /// starts once the requests in flight have finished, and requests that arrive meanwhile wait
-/// for the new data.
+/// for the new data. Background work that writes holds it for reading too: the share runner
+/// and each sales job (a job writing while the wipe runs deadlocked with it, and the stacked
+/// world answered 500).
 static SEED_GATE: LazyLock<tokio::sync::RwLock<()>> =
     LazyLock::new(|| tokio::sync::RwLock::new(()));
 
@@ -93,7 +95,8 @@ pub async fn seed_gate(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-/// Background work (the share runner) while no seed runs: hold what it answers.
+/// Background work (the share runner, each sales job) while no seed runs: hold what it answers.
+/// Never ask for it twice in one task: behind a waiting seed the second would wait for itself.
 pub async fn while_no_seed() -> tokio::sync::RwLockReadGuard<'static, ()> {
     SEED_GATE.read().await
 }
@@ -538,27 +541,65 @@ async fn last_email(Query(q): Query<ToQuery>) -> Result<Json<Value>, ApiError> {
         .ok_or(ApiError::NotFound)
 }
 
+/// Empty every table. The send logs are not tied to a studio by a foreign key: they are cleared
+/// too, or repeated test runs exhaust the per-address sign-in limits.
+///
+/// The `truncate … cascade` takes an exclusive lock on each table in turn. Whatever the gate
+/// does not hold back (a live stream reading, a tool on the database) may still hold one table
+/// while it asks for another the truncate already holds; Postgres then aborts one of the two
+/// (SQLSTATE 40P01). When that is the wipe, it runs once more: the other side has its locks by
+/// then and soon lets them go.
+async fn wipe(admin: &sqlx::PgPool) -> Result<(), sqlx::Error> {
+    const WIPE: &str = "truncate app.studios, app.otp_send_log, app.otp_challenges, \
+                        app.invite_throttle_log cascade";
+    match sqlx::query(WIPE).execute(admin).await {
+        Err(e) if is_deadlock(&e) => {
+            tracing::warn!("the seed's wipe met a deadlock; running it once more");
+            sqlx::query(WIPE).execute(admin).await.map(|_| ())
+        }
+        done => done.map(|_| ()),
+    }
+}
+
+/// SQLSTATE 40P01, deadlock detected.
+fn is_deadlock(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .and_then(|d| d.code())
+        .is_some_and(|c| c == "40P01")
+}
+
 /// A fresh studio "Xperienz": Admin Asha (asha@xperie.nz), a client company with client lead
 /// Riya (riya@kestrel.com) who is on project KES-1 only, and project KES-2 she cannot see.
 pub(crate) async fn seed(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    let admin = owner_pool(&state, 2).await?;
-    // No request of the previous test may still be reading or writing (see SEED_GATE), and no
-    // message delivery it started may still be recording its attempts.
-    let _quiet = tokio::time::timeout(SEED_QUIET_WAIT, SEED_GATE.write())
+    let _quiet = quiet().await?;
+    seed_while_quiet(&state).await
+}
+
+/// [`SEED_GATE`] held for writing: no request of the previous test is still reading or writing,
+/// no sales job is running (`crate::sales_jobs` holds the gate for reading around each job, its
+/// claim and its bookkeeping), the share runner is between runs, and no message delivery is
+/// still recording its attempts. Until it is dropped, none of them starts.
+pub(crate) async fn quiet() -> Result<tokio::sync::RwLockWriteGuard<'static, ()>, ApiError> {
+    let quiet = tokio::time::timeout(SEED_QUIET_WAIT, SEED_GATE.write())
         .await
         .map_err(|_| {
-            ApiError::Internal("requests still running after 30 s; the seed did not start")
+            ApiError::Internal(
+                "requests or sales jobs still running after 30 s; the seed did not start",
+            )
         })?;
     if !crate::ops::background().drain(SEED_QUIET_WAIT).await {
         return Err(ApiError::Internal(
             "message deliveries still running after 30 s; the seed did not start",
         ));
     }
-    // The send logs are not tied to a studio by a foreign key: clear them too, or repeated test
-    // runs exhaust the per-address sign-in limits.
-    sqlx::query("truncate app.studios, app.otp_send_log, app.otp_challenges, app.invite_throttle_log cascade")
-        .execute(&admin)
-        .await?;
+    Ok(quiet)
+}
+
+/// The seed, for a caller that holds [`quiet`] (the stacked world holds it through all its
+/// fixtures, so no sales job writes between them either).
+pub(crate) async fn seed_while_quiet(state: &AppState) -> Result<Json<Value>, ApiError> {
+    let admin = owner_pool(state, 2).await?;
+    wipe(&admin).await?;
     // The next test starts with the configured wait.
     SHARE_HOLD.store(-1, Ordering::Relaxed);
     let studio_id: Uuid =
