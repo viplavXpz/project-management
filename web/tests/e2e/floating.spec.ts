@@ -1,0 +1,542 @@
+/**
+ * The floating and fixed pieces in the new layout (UI redesign spec Part 2, "Floating and fixed
+ * pieces", row by row; plan Task S5; rulings R8, R25). Nothing that floats or sticks may hide a
+ * control: not the bottom bar, an action bar, the settings Save bar, the call card or a toast.
+ *
+ * The page area is `main#main`: beside the sidebar from 768 px (its left edge is the sidebar's
+ * width, `--page-left`), the whole width on a phone. At 1366x768 and 390x844.
+ *
+ * A toast and the shared confirm are shown through the app's own modules (`toast()`,
+ * `confirmAction()`), imported in the page from the dev server, so the check is about where they
+ * sit, not about the action that would show them.
+ */
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { callingOn, fakeSoftphone } from './calls';
+import { bottomBar, goTo, hydrated, moreButton, moreSheet, sidebar } from './nav';
+import { reachable } from './reach';
+import { localOnly, signInAs } from './sales-helpers';
+import { API, WEB } from './stack';
+import { uxWorld, type UxWorld } from './ux-world';
+
+test.use({ baseURL: WEB });
+test.describe.configure({ timeout: 180_000 });
+
+const DESKTOP = { width: 1366, height: 768 };
+const PHONE = { width: 390, height: 844 };
+
+type Box = { x: number; y: number; width: number; height: number };
+
+let world: UxWorld;
+
+test.beforeEach(async ({ context, request }) => {
+	await localOnly(context);
+	world = await uxWorld(request);
+});
+
+async function open(page: Page, path: string) {
+	const res = await page.goto(path);
+	expect(res?.status() ?? 0, `${path} answers`).toBeLessThan(400);
+	await hydrated(page);
+	await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {});
+}
+
+async function box(l: Locator, what: string): Promise<Box> {
+	const b = await l.boundingBox();
+	expect(b, `${what} has a box`).not.toBeNull();
+	return b!;
+}
+
+const centre = (b: Box) => b.x + b.width / 2;
+const main = (page: Page) => page.locator('main#main');
+
+/**
+ * The address the page loaded one of the app's own modules from (the dev server may add a
+ * `?t=` after a change), so `import()` in the page gets that very module, not a second copy.
+ */
+async function moduleUrl(page: Page, path: string): Promise<string> {
+	const url = await page.evaluate((p) => {
+		const loaded = performance.getEntriesByType('resource').map((e) => e.name).filter((n) => new URL(n).pathname === p);
+		return loaded.at(-1) ?? p;
+	}, path);
+	return url;
+}
+
+/** Show a toast through the app's own toast module (the one the Toaster draws). */
+async function showToast(page: Page, text: string) {
+	const url = await moduleUrl(page, '/src/lib/ui/toast.svelte.ts');
+	await page.evaluate(
+		async ([u, t]) => {
+			const m = (await import(/* @vite-ignore */ u)) as { toast: (text: string) => void };
+			m.toast(t);
+		},
+		[url, text]
+	);
+	const toast = page.getByTestId('toast').filter({ hasText: text });
+	await expect(toast).toBeVisible();
+	return toast;
+}
+
+/** Ask the shared confirm (the kit's Dialog, drawn by ConfirmHost). */
+async function showConfirm(page: Page) {
+	const url = await moduleUrl(page, '/src/lib/ui/confirm.svelte.ts');
+	await page.evaluate(async (u) => {
+		const m = (await import(/* @vite-ignore */ u)) as { confirmAction: (r: { title: string; body: string; confirmLabel: string }) => Promise<boolean> };
+		void m.confirmAction({ title: 'Floating check', body: 'Where this sits.', confirmLabel: 'Fine' });
+	}, url);
+	const dialog = page.getByRole('dialog', { name: 'Floating check' });
+	await expect(dialog).toBeVisible();
+	// Bits animates it in.
+	await page.waitForTimeout(300);
+	return dialog;
+}
+
+/** The box is inside the window. */
+function expectInside(b: Box, size: { width: number; height: number }, what: string) {
+	expect(b.x, `${what}: left edge in the window`).toBeGreaterThanOrEqual(-1);
+	expect(b.y, `${what}: top edge in the window`).toBeGreaterThanOrEqual(-1);
+	expect(b.x + b.width, `${what}: right edge in the window`).toBeLessThanOrEqual(size.width + 1);
+	expect(b.y + b.height, `${what}: bottom edge in the window`).toBeLessThanOrEqual(size.height + 1);
+}
+
+/** The window's width less its scrollbar: what a `position: fixed; left: 0; right: 0` piece spans. */
+const innerWidth = (page: Page) =>
+	page.evaluate(() => {
+		const probe = document.createElement('div');
+		probe.style.cssText = 'position:fixed;left:0;right:0;top:0;height:1px;visibility:hidden';
+		document.body.append(probe);
+		const w = probe.getBoundingClientRect().width;
+		probe.remove();
+		return w;
+	});
+
+/** The sidebar's own width now (236 open, 64 folded). */
+async function sidebarWidth(page: Page): Promise<number> {
+	return (await box(sidebar(page), 'the sidebar')).width;
+}
+
+test('a toast sits at the bottom centre of the page area, with the sidebar open and folded, and above the bottom bar on a phone', async ({ page }) => {
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, world.people.admin.email);
+	await open(page, '/');
+	await expect(page.getByRole('button', { name: 'Fold the sidebar' })).toBeVisible();
+	let toast = await showToast(page, 'Toast beside the open sidebar');
+	expect(Math.abs(centre(await box(toast, 'the toast')) - centre(await box(main(page), 'main'))), 'open: centred on main').toBeLessThanOrEqual(2);
+	expect(centre(await box(toast, 'the toast')), 'not the window centre').not.toBeCloseTo(DESKTOP.width / 2, 0);
+
+	await page.getByRole('button', { name: 'Fold the sidebar' }).click();
+	await expect(page.getByRole('button', { name: 'Open the sidebar' })).toBeVisible();
+	await expect.poll(() => sidebarWidth(page)).toBeLessThan(70);
+	toast = await showToast(page, 'Toast beside the folded sidebar');
+	await expect
+		.poll(async () => Math.abs(centre(await box(toast, 'the toast')) - centre(await box(main(page), 'main'))), { message: 'folded: centred on main' })
+		.toBeLessThanOrEqual(2);
+	// Put the sidebar back for the next test of this browser.
+	await page.getByRole('button', { name: 'Open the sidebar' }).click();
+
+	await page.setViewportSize(PHONE);
+	await open(page, '/');
+	toast = await showToast(page, 'Toast on a phone');
+	const t = await box(toast, 'the toast');
+	expect(Math.abs(centre(t) - centre(await box(main(page), 'main'))), 'phone: centred on main').toBeLessThanOrEqual(2);
+	const bar = await box(bottomBar(page), 'the bottom bar');
+	expect(t.y + t.height, 'the toast is above the bottom bar').toBeLessThanOrEqual(bar.y);
+	expect(await reachable(moreButton(page)), 'More stays reachable under a toast').toBe(true);
+});
+
+test('a dialog is centred over the page area; on a phone it covers the bottom bar', async ({ page }) => {
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, world.people.admin.email);
+	await open(page, '/');
+	let dialog = await showConfirm(page);
+	expect(Math.abs(centre(await box(dialog, 'the dialog')) - centre(await box(main(page), 'main'))), 'centred on main').toBeLessThanOrEqual(2);
+	expectInside(await box(dialog, 'the dialog'), DESKTOP, 'the dialog');
+	await expect(page.locator('html')).toHaveAttribute('data-dialog-open', '');
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	await expect(page.locator('html')).not.toHaveAttribute('data-dialog-open', /.*/);
+
+	await page.setViewportSize(PHONE);
+	await open(page, '/');
+	await expect(bottomBar(page)).toBeVisible();
+	dialog = await showConfirm(page);
+	expectInside(await box(dialog, 'the dialog'), PHONE, 'the dialog');
+	await expect(page.locator('html')).toHaveAttribute('data-dialog-open', '');
+	expect(await reachable(moreButton(page)), 'the bottom bar behind the dialog').toBe(false);
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	await expect(moreButton(page)).toBeVisible();
+	expect(await reachable(moreButton(page)), 'the bottom bar is back').toBe(true);
+});
+
+test('a side panel at 1366 folds the sidebar and narrows the page; closing it opens the sidebar again', async ({ page }) => {
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, world.people.lead_artist.email);
+	await open(page, `/projects/${world.detail.project}`);
+	await expect(page.getByRole('button', { name: 'Fold the sidebar' })).toBeVisible();
+	const name = page.getByTestId('milestone').locator('.name').getByRole('button', { name: 'Modelling', exact: true });
+	await name.click();
+	const panel = page.getByTestId('side-panel');
+	await expect(panel).toBeVisible();
+	await expect(page.locator('html')).toHaveAttribute('data-side-panel', /.*/);
+	await expect(page.getByRole('button', { name: 'Open the sidebar' })).toBeVisible();
+	await expect.poll(() => sidebarWidth(page)).toBeLessThan(70);
+	// The page narrows: nothing of it is under the panel.
+	const p = await box(panel, 'the panel');
+	await expect.poll(async () => {
+		const m = await box(main(page), 'main');
+		return m.x + m.width;
+	}, { message: "main's right edge is at the panel's left edge or before" }).toBeLessThanOrEqual(p.x + 1);
+	await page.keyboard.press('Escape');
+	await expect(panel).toHaveCount(0);
+	await expect(page.locator('html')).not.toHaveAttribute('data-side-panel', /.*/);
+	await expect(page.getByRole('button', { name: 'Fold the sidebar' })).toBeVisible();
+	await expect(name).toBeFocused();
+});
+
+test("the settings Save bar sits right on the phone's bottom bar; both can be pressed", async ({ page }) => {
+	await page.setViewportSize(PHONE);
+	await signInAs(page, world.people.sales_lead.email);
+	await open(page, '/settings/sales/day');
+	const save = page.getByTestId('settings-save');
+	await expect(save).toBeVisible();
+	// Its foot sticks while the form scrolls under it.
+	await page.evaluate(() => window.scrollTo(0, 0));
+	const bar = await box(bottomBar(page), 'the bottom bar');
+	const foot = await box(save.locator('xpath=..'), 'the Save bar');
+	expect(Math.abs(foot.y + foot.height - bar.y), "the Save bar's bottom edge is the bottom bar's top edge").toBeLessThanOrEqual(1);
+	expect(await reachable(save), 'Save').toBe(true);
+	expect(await reachable(moreButton(page)), 'More').toBe(true);
+	// A toast then sits above both.
+	const toast = await box(await showToast(page, 'Saved over the Save bar'), 'the toast');
+	expect(toast.y + toast.height, 'the toast is above the Save bar').toBeLessThanOrEqual(foot.y);
+	expect(await reachable(save), 'Save, with the toast').toBe(true);
+});
+
+test('during a call on a phone the call strip sits on the bottom bar and every row of Today can be pressed', async ({ page, request }) => {
+	const rep = world.people.rep;
+	const lead = world.sales.called_today[0];
+	await callingOn(request, rep.id);
+	await fakeSoftphone(page);
+	// The call starts in the browser on a laptop (under 640 px "Call" goes from the rep's own
+	// phone); the window then narrows to a phone's, and the call stays (as shell.spec's).
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, rep.email);
+	await open(page, `/sales/people/${lead.id}`);
+	await page.getByRole('button', { name: `Options for ${lead.phone}` }).click();
+	await page.getByRole('menuitem', { name: /^Call/ }).click();
+	const card = page.getByTestId('call-card');
+	await expect(card).toBeVisible();
+	await page.setViewportSize(PHONE);
+	await goTo(page, 'Today');
+	await expect(card).toBeVisible();
+
+	const bar = await box(bottomBar(page), 'the bottom bar');
+	const strip = await box(card, 'the call strip');
+	expect(Math.abs(strip.y + strip.height - bar.y), 'the strip sits right on the bottom bar').toBeLessThanOrEqual(1);
+	expect(strip.x, 'the strip spans the width').toBeLessThanOrEqual(1);
+	expect(strip.width, 'the strip spans the width').toBeGreaterThanOrEqual((await innerWidth(page)) - 1);
+	expect(await reachable(card.getByTestId('call-hang-up')), 'Hang up').toBe(true);
+
+	// Every row's button, brought into view the way the browser does, is above the strip.
+	const buttons = page.getByTestId('today-list').locator('a[href], button');
+	const n = await buttons.count();
+	expect(n, 'Today has rows').toBeGreaterThan(0);
+	for (let i = 0; i < n; i++) {
+		const b = buttons.nth(i);
+		if (!(await b.isVisible())) continue;
+		await b.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+		expect(await reachable(b), `row control ${i + 1} of ${n} (${(await b.innerText()).trim().slice(0, 30)})`).toBe(true);
+	}
+	// And at the very end of the page the last one still is.
+	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+	const last = buttons.filter({ visible: true }).last();
+	expect(await reachable(last), 'the last row, scrolled to the end').toBe(true);
+});
+
+test('the call card on a laptop sits at the bottom right of the page area and leaves room for the last row', async ({ page, request }) => {
+	const rep = world.people.rep;
+	const lead = world.sales.called_today[0];
+	await callingOn(request, rep.id);
+	await fakeSoftphone(page);
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, rep.email);
+	await open(page, `/sales/people/${lead.id}`);
+	await page.getByRole('button', { name: `Options for ${lead.phone}` }).click();
+	await page.getByRole('menuitem', { name: /^Call/ }).click();
+	const card = page.getByTestId('call-card');
+	await expect(card).toBeVisible();
+	await goTo(page, 'Today');
+	const c = await box(card, 'the call card');
+	const m = await box(main(page), 'main');
+	expect(c.x, 'inside the page area').toBeGreaterThanOrEqual(m.x);
+	expect(c.x + c.width, 'at its right').toBeGreaterThan((await innerWidth(page)) - 40);
+	expect(c.y + c.height, 'at its bottom').toBeGreaterThan(DESKTOP.height - 40);
+	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+	const last = page.getByTestId('today-list').locator('a[href], button').filter({ visible: true }).last();
+	expect(await reachable(last), 'the last row, scrolled to the end').toBe(true);
+});
+
+test("the plan table's action bar sits on the phone's bottom bar, and a toast above both", async ({ page }) => {
+	await page.setViewportSize(PHONE);
+	await signInAs(page, world.people.lead_artist.email);
+	await open(page, `/projects/${world.detail.project}`);
+	await page.getByRole('button', { name: 'Edit the plan' }).click();
+	const save = page.getByRole('button', { name: /^(Save plan|Saving)$/ });
+	await expect(save).toBeAttached();
+	// A plan taller than the window, its top in view: its action bar sticks at the window's foot.
+	const form = save.locator('xpath=ancestor::form');
+	for (let i = 0; i < 8 && (await box(form, 'the plan')).height < PHONE.height + 200; i++) {
+		await page.getByRole('button', { name: 'Add milestone' }).click();
+	}
+	await form.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+	const bar = await box(bottomBar(page), 'the bottom bar');
+	const end = await box(save.locator('xpath=..'), "the plan table's action bar");
+	expect(Math.abs(end.y + end.height - bar.y), "the action bar's bottom edge is the bottom bar's top edge").toBeLessThanOrEqual(1);
+	expect(await reachable(save), 'Save plan').toBe(true);
+	expect(await reachable(page.getByRole('button', { name: 'Cancel', exact: true }).last()), 'Cancel').toBe(true);
+	expect(await reachable(moreButton(page)), 'More').toBe(true);
+	const toast = await box(await showToast(page, 'Toast over the plan'), 'the toast');
+	expect(toast.y + toast.height, 'the toast is above the action bar').toBeLessThanOrEqual(end.y);
+	expect(await reachable(save), 'Save plan, with the toast').toBe(true);
+});
+
+test("the loading bar runs across the top of the page area, from the sidebar's edge", async ({ page }) => {
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, world.people.admin.email);
+	await open(page, '/');
+	// A slow page: its data waits a moment, so the bar shows.
+	await page.route('**/__data.json*', async (route) => {
+		await new Promise((r) => setTimeout(r, 1500));
+		await route.continue();
+	});
+	await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: /^Schedule\b/ }).click();
+	const line = page.getByTestId('nav-progress');
+	await expect(line).toBeAttached();
+	// Its box before the growing animation's scale: where it runs.
+	const l = await line.evaluate((el) => {
+		const s = getComputedStyle(el);
+		const x = parseFloat(s.left);
+		return { x, y: parseFloat(s.top), right: x + parseFloat(s.width) };
+	});
+	const left = await sidebarWidth(page);
+	expect(Math.abs(l.x - left), 'it starts at the page area').toBeLessThanOrEqual(1);
+	expect(l.y, 'at the top').toBeLessThanOrEqual(1);
+	expect(l.right, 'to the window edge').toBeGreaterThanOrEqual((await innerWidth(page)) - 1);
+	await page.waitForURL((u) => u.pathname === '/schedule');
+	await page.unroute('**/__data.json*');
+});
+
+test("a menu from the folded sidebar's account button opens to its right, inside the window", async ({ page }) => {
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, world.people.admin.email);
+	await open(page, '/');
+	await page.getByRole('button', { name: 'Fold the sidebar' }).click();
+	await expect.poll(() => sidebarWidth(page)).toBeLessThan(70);
+	await page.getByTestId('account').click();
+	const menu = page.getByRole('menu');
+	await expect(menu).toBeVisible();
+	const m = await box(menu, 'the menu');
+	expectInside(m, DESKTOP, 'the account menu');
+	expect(m.x, 'to the right of the folded sidebar').toBeGreaterThanOrEqual((await sidebarWidth(page)) - 1);
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Open the sidebar' }).click();
+});
+
+test('the "offline" line sits at the top of the page area', async ({ page }) => {
+	await page.clock.install();
+	await page.route('**/api/live**', (route) => route.abort());
+	await signInAs(page, world.people.admin.email);
+	for (const size of [DESKTOP, PHONE]) {
+		await page.setViewportSize(size);
+		await open(page, '/');
+		await page.clock.runFor(31_000);
+		const line = page.getByText("Offline: changes will appear when you're back online");
+		await expect(line).toBeVisible();
+		const l = await box(line, 'the offline line');
+		const m = await box(main(page), 'main');
+		expect(l.y + l.height, 'above the page').toBeLessThanOrEqual(m.y + 1);
+		if (size === DESKTOP) {
+			expect(Math.abs(l.x - m.x), 'it starts at the page area').toBeLessThanOrEqual(1);
+		} else {
+			const strip = await box(page.getByTestId('top-strip'), 'the top strip');
+			expect(l.y, 'under the top strip').toBeGreaterThanOrEqual(strip.y + strip.height - 1);
+		}
+	}
+});
+
+test('the first-sign-in WhatsApp notice sits at the top of the page area', async ({ page }) => {
+	await page.route('**/api/me/notify', async (route) => {
+		if (route.request().method() !== 'GET') return route.continue();
+		const res = await route.fetch();
+		const body = await res.json();
+		body.whatsapp = { ...body.whatsapp, available: true, informed: false, phone: body.whatsapp?.phone ?? '+919800000001' };
+		body.channels = body.channels ?? {};
+		await route.fulfill({ response: res, json: body });
+	});
+	await signInAs(page, world.people.admin.email);
+	for (const size of [DESKTOP, PHONE]) {
+		await page.setViewportSize(size);
+		await open(page, '/');
+		const notice = page.getByTestId('whatsapp-notice');
+		await expect(notice).toBeVisible();
+		const n = await box(notice, 'the notice');
+		const m = await box(main(page), 'main');
+		expect(n.y + n.height, 'above the page').toBeLessThanOrEqual(m.y + 1);
+		expect(Math.abs(n.x - m.x), 'it starts at the page area').toBeLessThanOrEqual(1);
+	}
+});
+
+test('the preview banner is full width above everything', async ({ page }) => {
+	await signInAs(page, world.people.admin.email);
+	const started = await page.request.post(`/api/admin/preview/${world.people.rep.id}`);
+	expect(started.ok(), await started.text()).toBeTruthy();
+	for (const size of [DESKTOP, PHONE]) {
+		await page.setViewportSize(size);
+		await open(page, '/sales/today');
+		const banner = await box(page.getByTestId('preview-banner'), 'the banner');
+		expect(banner.x).toBeLessThanOrEqual(0);
+		expect(banner.y).toBeLessThanOrEqual(0);
+		expect(banner.width).toBeGreaterThanOrEqual((await innerWidth(page)) - 1);
+		const under = size === DESKTOP ? sidebar(page) : page.getByTestId('top-strip');
+		expect((await box(under, 'the sidebar or strip')).y, 'under the banner').toBeGreaterThanOrEqual(banner.y + banner.height - 1);
+	}
+});
+
+test('a picture in full screen covers the sidebar too', async ({ page }) => {
+	const seed = world.fixtures.seed as { project_visible: string; lead_email: string; admin_email: string };
+	await signInAs(page, seed.admin_email);
+	const client = (world.fixtures.seed as { client_user_id?: string }).client_user_id;
+	const made = await page.request.post('/api/test/media-fixture', {
+		data: { project_id: seed.project_visible, kind: 'brief', fixture: 'image', ...(client ? { uploaded_by: client } : {}) }
+	});
+	expect(made.ok(), await made.text()).toBeTruthy();
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}/brief`);
+	await page.getByTestId('brief-row').first().getByRole('button', { name: /^Look at / }).click();
+	await page.getByRole('button', { name: 'Fullscreen' }).click();
+	await expect.poll(() => page.evaluate(() => document.fullscreenElement?.getAttribute('data-testid') ?? null)).toBe('media-stage');
+	const covered = await page.evaluate(() => {
+		const side = document.querySelector('[data-sidebar]');
+		if (!side) return 'no sidebar';
+		const r = side.getBoundingClientRect();
+		const hit = document.elementFromPoint(Math.max(1, r.left + r.width / 2), Math.max(1, r.top + 40));
+		return hit && document.fullscreenElement?.contains(hit) ? 'covered' : `not covered: ${hit?.outerHTML.slice(0, 80)}`;
+	});
+	expect(covered).toBe('covered');
+	await page.keyboard.press('Escape');
+});
+
+test('the Ask panel slides over the page from the right and never moves the sidebar', async ({ page }) => {
+	await signInAs(page, world.people.admin.email);
+	const on = await page.request.put('/api/assistant/settings', { data: { enabled: true, daily_messages: 100, monthly_tokens: 20_000_000 } });
+	expect(on.ok(), await on.text()).toBeTruthy();
+	await page.setViewportSize(DESKTOP);
+	await open(page, '/');
+	const before = await box(sidebar(page), 'the sidebar');
+	await page.getByTestId('ask-button').filter({ visible: true }).first().click();
+	const panel = page.locator('.ask-panel');
+	await expect(panel).toBeVisible();
+	const p = await box(panel, 'the Ask panel');
+	expect(p.x + p.width, 'from the right').toBeGreaterThanOrEqual((await innerWidth(page)) - 1);
+	await expect(page.getByRole('button', { name: 'Fold the sidebar' })).toBeVisible();
+	await page.waitForTimeout(300);
+	expect(await box(sidebar(page), 'the sidebar'), 'the sidebar did not move or fold').toEqual(before);
+	await expect(page.locator('html')).not.toHaveAttribute('data-side-panel', /.*/);
+});
+
+test('a walk-through step on a menu item points at the sidebar item, and on a phone opens More first', async ({ page }) => {
+	await signInAs(page, world.people.admin.email);
+	/** A walk-through of one step on a menu item, added to the app's own catalogue and started. */
+	const start = async (target: string) => {
+		const urls = [await moduleUrl(page, '/src/lib/guides/catalogue.ts'), await moduleUrl(page, '/src/lib/guides/run.svelte.ts')];
+		return page.evaluate(
+			async ([catUrl, runUrl, t]) => {
+				const cat = (await import(/* @vite-ignore */ catUrl)) as { GUIDES: unknown[] };
+				const run = (await import(/* @vite-ignore */ runUrl)) as { guides: { start: (id: string) => boolean } };
+				const id = `floating-${t}`;
+				if (!cat.GUIDES.some((g) => (g as { id: string }).id === id)) {
+					cat.GUIDES.push({ id, title: 'Menu item', when: 'test', steps: [{ page: '/', target: t, text: 'Press it.' }] });
+				}
+				return run.guides.start(id);
+			},
+			[...urls, target]
+		);
+	};
+	const hole = page.locator('.guide mask rect[fill="black"]');
+
+	for (const size of [DESKTOP, PHONE]) {
+		await page.setViewportSize(size);
+		await open(page, '/');
+		expect(await start('nav-parked'), 'the walk-through starts').toBe(true);
+		await expect(hole).toHaveCount(1);
+		const item = size === DESKTOP ? page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: /^Parked\b/ }) : moreSheet(page).getByRole('link', { name: /^Parked\b/ });
+		if (size === PHONE) await expect(moreSheet(page), 'More opened for the step').toBeVisible();
+		await expect(item).toBeVisible();
+		const i = await box(item, 'the item');
+		const h = await hole.evaluate((el) => ({ x: Number(el.getAttribute('x')), y: Number(el.getAttribute('y')), w: Number(el.getAttribute('width')), h: Number(el.getAttribute('height')) }));
+		expect(h.x, 'the window round the item').toBeLessThanOrEqual(i.x);
+		expect(h.y).toBeLessThanOrEqual(i.y);
+		expect(h.x + h.w).toBeGreaterThanOrEqual(i.x + i.width);
+		expect(h.y + h.h).toBeGreaterThanOrEqual(i.y + i.height);
+		await page.keyboard.press('Escape');
+		await expect(hole).toHaveCount(0);
+		if (size === PHONE && (await moreSheet(page).isVisible())) await page.keyboard.press('Escape');
+	}
+});
+
+test('Escape gives the focus back: the phone outcome sheet, and the consent asked after a change (FIND-1)', async ({ page }) => {
+	// The outcome sheet: a phone, the lead page's "Log an outcome".
+	await page.setViewportSize(PHONE);
+	await signInAs(page, world.people.sales_lead.email);
+	await open(page, `/sales/people/${world.detail.sales_person}`);
+	const log = page.getByTestId('log-outcome').first();
+	await log.click();
+	const sheet = page.getByRole('dialog', { name: /^Outcome for / });
+	await expect(sheet).toBeVisible();
+	await page.waitForTimeout(300);
+	await page.keyboard.press('Escape');
+	await expect(sheet).toHaveCount(0);
+	await expect(log).toBeFocused();
+
+	// The consent question, chained from the change dialog.
+	await page.setViewportSize(DESKTOP);
+	const [y, m, d] = world.today.split('-').map(Number);
+	const from = new Date(Date.UTC(y, m - 1, d - 3)).toISOString().slice(0, 10);
+	await signInAs(page, world.people.lead_artist.email);
+	await open(page, `/schedule?view=person&zoom=month&from=${from}`);
+	const bar = page.locator('[data-timeline]').getByRole('button', { name: /^Client review,/ }).first();
+	await bar.focus();
+	await page.keyboard.press('Enter');
+	const change = page.getByRole('dialog', { name: /^Change: Client review/ });
+	await change.getByRole('button', { name: 'Move the whole bar 1 day later' }).click();
+	await change.getByRole('button', { name: 'Save' }).click();
+	const consent = page.getByRole('dialog', { name: /^Before this changes/ });
+	await expect(consent).toBeVisible();
+	await page.waitForTimeout(300);
+	await page.keyboard.press('Escape');
+	await expect(consent).toHaveCount(0);
+	await expect(bar).toBeFocused();
+});
+
+test('the incoming-call card on a phone is a strip on the bottom bar', async ({ page, request }) => {
+	const rep = world.people.rep;
+	await callingOn(request, rep.id);
+	await fakeSoftphone(page);
+	await page.setViewportSize(PHONE);
+	await signInAs(page, rep.email);
+	await open(page, '/sales/today');
+	// The phone registers, then rings.
+	await page.waitForFunction(() => typeof (window as unknown as { __ring?: unknown }).__ring === 'function');
+	await expect.poll(async () => (await page.request.get(`${API}/api/health`)).ok()).toBe(true);
+	await page.waitForTimeout(500);
+	await page.evaluate(() => (window as unknown as { __ring: (s: string, n: string) => void }).__ring('CA-floating', '+919800000123'));
+	const card = page.getByTestId('incoming-card');
+	await expect(card).toBeVisible();
+	const bar = await box(bottomBar(page), 'the bottom bar');
+	const c = await box(card, 'the incoming card');
+	expect(Math.abs(c.y + c.height - bar.y), 'it sits right on the bottom bar').toBeLessThanOrEqual(1);
+	expect(c.width, 'a strip').toBeGreaterThanOrEqual((await innerWidth(page)) - 1);
+	expect(await reachable(card.getByTestId('incoming-answer')), 'Answer').toBe(true);
+	expect(await reachable(moreButton(page)), 'More').toBe(true);
+});

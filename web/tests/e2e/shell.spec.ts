@@ -7,6 +7,7 @@
  * (a staff Artist's Settings has You and Studio: Clients). The world is `POST /api/test/ux-world`;
  * after the first page of a test, every move between items goes through the sidebar (`goTo`).
  */
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { callingOn, fakeSoftphone } from './calls';
 import {
@@ -467,6 +468,31 @@ test('a call survives People, Settings, Back to app, Find and a lead, and on a p
 	await page.keyboard.press('Escape');
 	await expect(moreSheet(page)).toHaveCount(0);
 	await stillOn('More opened and closed');
+});
+
+test('axe: Home with the sidebar open and folded, and on a phone, has no violations (the Find button is named by its word)', async ({ page }) => {
+	const admin = world.people.admin;
+	await signInAs(page, admin.email);
+	for (const [size, fold] of [
+		[DESKTOP, false],
+		[DESKTOP, true],
+		[PHONE, false]
+	] as const) {
+		await page.setViewportSize(size);
+		await open(page, '/');
+		await expect(page.locator('html')).toHaveAttribute('data-shell', 'sidebar');
+		if (fold) await page.getByRole('button', { name: 'Fold the sidebar' }).click();
+		const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+		expect(r.violations, `Home at ${size.width}${fold ? ', folded' : ''}`).toEqual([]);
+		if (fold) await page.getByRole('button', { name: 'Open the sidebar' }).click();
+	}
+	// The Find button: its visible word is its name, its shortcut is given as one.
+	await page.setViewportSize(DESKTOP);
+	await open(page, '/');
+	const find = sidebar(page).getByRole('button', { name: 'Find', exact: true });
+	await expect(find).toBeVisible();
+	await expect(find).toHaveAttribute('aria-keyshortcuts', 'Control+K');
+	await expect(find).toContainText('Ctrl K');
 });
 
 test('A11Y-1: the skip link is the first tab stop, the menu is a nav of real links, main#main is kept', async ({ page }) => {
