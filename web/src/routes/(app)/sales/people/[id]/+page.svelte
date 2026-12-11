@@ -2,6 +2,12 @@
 	// Owner: sales redesign, Part 3. The lead page: who and what is next at the top, the history on
 	// the left, the outcome form on the right (a sheet on a phone), the details, company, calls,
 	// WhatsApp and email as tabs under them. Call is the page's one main button.
+	//
+	// Opened from Today (`?queue=today`), the calling layout (UI redesign, Part 4): Today's queue as
+	// a column at its left (`QueueColumn`, a line under the header on a phone), Save and next
+	// going to the queue's next lead; the sidebar folds by itself under 1,500 px while the column
+	// is open (`callingLayout`; the rule is `foldsByItself`). The call (the dock, the card) lives in
+	// the app layout, so moving from lead to lead never cuts it.
 	import { onMount, tick, untrack } from 'svelte';
 	import { goto, invalidate, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
@@ -14,8 +20,14 @@
 	import { provideMutator } from '$lib/ui/mutate.svelte';
 	import { clearToasts } from '$lib/ui/toast.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
-	import { callItem } from '$lib/sales/calls/menu';
+	import { callItem, fromMyPhone, offlineChoice } from '$lib/sales/calls/menu';
 	import { phone } from '$lib/sales/calls/phone.svelte';
+	import PhoneOffline from '$lib/sales/calls/PhoneOffline.svelte';
+	import { QUEUE_FOLD_KEY, inQueue, queueHref } from '$lib/sales/day/calling-queue';
+	import { QueueFeed } from '$lib/sales/day/queue-feed.svelte';
+	import QueueColumn from '$lib/sales/day/QueueColumn.svelte';
+	import QueueLine from '$lib/sales/day/QueueLine.svelte';
+	import { callingLayout } from '$lib/shell/fold.svelte';
 	import CallsTab from '$lib/sales/calls/CallsTab.svelte';
 	import { clockMinutes, shouldAutoCall, showTheirTime, triesLine } from '$lib/sales/day/today';
 	import BookMeeting from '$lib/sales/google/BookMeeting.svelte';
@@ -43,6 +55,9 @@
 	provideMutator();
 
 	const person = $derived(data.person);
+	// Keyed on the id, not the object: a live hint reloads the same person, and that must not close
+	// an outcome being written by hand (or what the page asked) on it.
+	const personId = $derived(person.id);
 	// ?tab= opens a section straight away (the WhatsApp button sends ?tab=whatsapp&compose=1).
 	const OPENABLE = ['details', 'calls', 'whatsapp', 'email', 'company'];
 	const asked = page.url.searchParams.get('tab');
@@ -120,6 +135,24 @@
 	const call = $derived(phoneRef ? callItem(personRef, phoneRef) : null);
 	const wa = $derived(phoneRef ? whatsappItem(personRef, phoneRef) : null);
 
+	// The browser phone is offline: Call says so, with Reconnect and Call from my phone (spec
+	// Part 4), instead of doing nothing. Gone once the phone is back.
+	const offline = $derived(phoneRef ? offlineChoice(personRef, phoneRef) : false);
+	let offlineAsked = $state(false);
+	$effect(() => {
+		if (!offline) offlineAsked = false;
+	});
+	$effect(() => {
+		void personId;
+		untrack(() => (offlineAsked = false));
+	});
+	// A greyed Call says why beside it (A11Y-5), never in a title only.
+	const callReason = $derived(!call ? 'No number to call' : call.disabled && !offline ? call.reason : undefined);
+	function pressCall() {
+		if (offline) offlineAsked = true;
+		else call?.run();
+	}
+
 	// "Call" on a row of Today (or "Start calling") opens this page with ?call=1: dial once the
 	// phone knows how (in the browser, or from the rep's own phone).
 	let autoCalled = false;
@@ -127,7 +160,9 @@
 		if (autoCalled || !shouldAutoCall(page.url.searchParams)) return;
 		const s = phone.state;
 		const ready = s.configKnown && (!s.calling || s.narrow || s.dock !== 'offline');
-		if (!ready || !call) return;
+		// In the calling layout the queue is read first: once called, a lead leaves Today's
+		// sections, and a first read after the call would list it last, under "Done today".
+		if (!ready || !call || (queued && !feed.ready && !feed.failed)) return;
 		autoCalled = true;
 		const url = new URL(page.url.href);
 		url.searchParams.delete('call');
@@ -142,10 +177,51 @@
 	let formDirty = $state(false);
 	const formOpen = $derived(pendingHere !== null || manual);
 	$effect(() => {
-		void person.id;
+		void personId;
 		manual = false;
 	});
 	let narrow = $state(false);
+
+	// ---- The calling layout (opened from Today) ----
+	const queued = $derived(inQueue(page.url.searchParams));
+	const feed = new QueueFeed();
+	$effect(() => {
+		if (!queued) return;
+		return untrack(() => feed.start({ preview: !!data.me.preview_of }));
+	});
+	// The column's fold button: for this tab's session.
+	function foldKept(): boolean {
+		try {
+			return sessionStorage.getItem(QUEUE_FOLD_KEY) === 'true';
+		} catch {
+			return false;
+		}
+	}
+	// Read once mounted: the server cannot know it, and the first drawing must match the server's.
+	let queueFolded = $state(false);
+	onMount(() => {
+		queueFolded = foldKept();
+	});
+	function foldQueue(folded: boolean) {
+		queueFolded = folded;
+		try {
+			sessionStorage.setItem(QUEUE_FOLD_KEY, String(folded));
+		} catch {
+			// Not kept: folded for this page.
+		}
+	}
+	const columnShown = $derived(queued && !narrow);
+	$effect(() => {
+		callingLayout.open = columnShown && !queueFolded;
+		return () => {
+			callingLayout.open = false;
+		};
+	});
+	/** Save and next in the calling layout: the queue's next lead, in the calling layout. */
+	async function queueNext(id: string): Promise<string | null> {
+		const n = await feed.nextAfter(id);
+		return n ? queueHref(n.id) : null;
+	}
 	onMount(() => {
 		const q = window.matchMedia('(max-width: 767px)');
 		const set = () => (narrow = q.matches);
@@ -200,7 +276,23 @@
 
 <svelte:head><title>{person.name} · Sales</title></svelte:head>
 
-<PageHeader title={person.name} parent={{ label: 'People', href: '/sales/people' }} {menu}>
+<div class="calling" class:queued={columnShown}>
+{#if columnShown}
+	<div class="queue-side">
+		<QueueColumn
+			rows={feed.rows}
+			current={person.id}
+			waiting={pending?.personId ?? null}
+			ready={feed.ready}
+			failed={feed.failed}
+			folded={queueFolded}
+			onfold={foldQueue}
+			hrefOf={queueHref}
+		/>
+	</div>
+{/if}
+<div class="lead">
+<PageHeader title={person.name} parent={queued ? { label: 'Today', href: '/sales/today' } : { label: 'People', href: '/sales/people' }} {menu}>
 	{#snippet status()}
 		{#if label}<Status kind="neutral" text={label} />{/if}
 	{/snippet}
@@ -215,13 +307,14 @@
 		{#if metaParts.length}<span> · {metaParts.join(' · ')}</span>{/if}
 	{/snippet}
 	{#snippet side()}
+		{#if callReason}<span class="call-reason" id="call-reason-{person.id}" data-testid="call-reason">{callReason}</span>{/if}
 		<button
 			type="button"
-			class="btn"
+			class="btn call"
 			class:quiet={callTone(formOpen) === 'quiet'}
-			aria-disabled={!call || call.disabled ? 'true' : undefined}
-			title={call?.reason}
-			onclick={() => call?.run()}
+			aria-disabled={callReason ? 'true' : undefined}
+			aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
+			onclick={pressCall}
 			data-testid="call-main"
 		>
 			{callText(call, mainPhone?.e164)}
@@ -232,13 +325,29 @@
 			aria-disabled={!wa || wa.disabled ? 'true' : undefined}
 			title={wa?.reason}
 			onclick={() => {
-				if (wa && !wa.disabled) void goto(whatsappHref(person.id), { shallow: true, replace: true }).then(() => openTab('whatsapp'));
+				if (wa && !wa.disabled)
+					void goto(whatsappHref(person.id) + (queued ? '&queue=today' : ''), { shallow: true, replace: true }).then(() =>
+						openTab('whatsapp')
+					);
 			}}
 			data-testid="person-whatsapp">WhatsApp</button
 		>
 		<button type="button" class="btn quiet" onclick={() => void openTab('email')} data-testid="person-email">Email</button>
 	{/snippet}
 </PageHeader>
+
+{#if queued}
+	<div class="phone-line"><QueueLine rows={feed.rows} current={person.id} ready={feed.ready} /></div>
+{/if}
+{#if offlineAsked && offline}
+	<PhoneOffline
+		onreconnect={() => phone.state.reconnect?.()}
+		onmyphone={() => {
+			offlineAsked = false;
+			if (phoneRef) fromMyPhone(personRef, phoneRef).run();
+		}}
+	/>
+{/if}
 
 {#if canMove}
 	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} />
@@ -288,7 +397,7 @@
 	{#if !narrow}
 		<aside class="outcome" aria-label="Outcome">
 			{#if formOpen}
-				<OutcomeForm {person} pending={pendingHere} onclose={() => (manual = false)} />
+				<OutcomeForm {person} pending={pendingHere} next={queued ? queueNext : undefined} onclose={() => (manual = false)} />
 			{:else}
 				<button type="button" class="btn quiet" onclick={() => (manual = true)} data-testid="log-outcome">Log an outcome</button>
 			{/if}
@@ -306,7 +415,7 @@
 			if (!o && !pendingHere) manual = false;
 		}}
 	>
-		<OutcomeForm {person} pending={pendingHere} bind:dirty={formDirty} onclose={() => (manual = false)} />
+		<OutcomeForm {person} pending={pendingHere} next={queued ? queueNext : undefined} bind:dirty={formDirty} onclose={() => (manual = false)} />
 		<!-- Last, so the sheet's first field keeps the focus on open and Enter never hangs up. -->
 		<SheetHangUp />
 	</Dialog>
@@ -329,8 +438,48 @@
 		{/snippet}
 	</Tabs>
 </div>
+</div>
+</div>
 
 <style>
+	/* The calling layout: the 280 px queue at the left of the lead (wide screens only). */
+	.calling.queued {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: var(--space-6);
+		align-items: start;
+	}
+	.calling.queued .lead {
+		container: lead / inline-size;
+	}
+	.queue-side {
+		align-self: stretch;
+	}
+	@media (max-width: 767px) {
+		.queue-side {
+			display: none;
+		}
+		.calling.queued {
+			display: block;
+		}
+	}
+	@media (min-width: 768px) {
+		.phone-line {
+			display: none;
+		}
+	}
+	/* The greyed Call: readable (A11Y-5), outlined like a quiet button, its reason beside it. */
+	.call[aria-disabled='true'] {
+		opacity: 1;
+		background: transparent;
+		color: var(--text-2);
+		border-color: var(--control-line);
+	}
+	.call-reason {
+		font: var(--t-label);
+		color: var(--text-2);
+		max-width: 16rem;
+	}
 	.flag {
 		margin: 0 0 var(--space-3);
 		color: var(--danger);
@@ -384,6 +533,16 @@
 		margin-bottom: var(--space-3);
 	}
 	@media (max-width: 1023px) {
+		.calling:not(.queued) .body {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.calling:not(.queued) .outcome {
+			position: static;
+		}
+	}
+	/* Beside the queue the lead is narrower than the window says: the outcome form keeps its
+	   column beside the history while the lead has room for both (1,280 px with the column). */
+	@container lead (max-width: 743px) {
 		.body {
 			grid-template-columns: minmax(0, 1fr);
 		}

@@ -58,7 +58,7 @@
 	import BottomBar from '$lib/shell/BottomBar.svelte';
 	import MoreSheet from '$lib/shell/MoreSheet.svelte';
 	import Find from '$lib/shell/Find.svelte';
-	import { fold } from '$lib/shell/fold.svelte';
+	import { callingLayout, fold } from '$lib/shell/fold.svelte';
 	import { counts, countLabel, moreMark } from '$lib/shell/counts.svelte';
 	import { lastOutside } from '$lib/shell/last-outside.svelte';
 	import { settingsLabel } from '$lib/shell/words';
@@ -89,17 +89,18 @@
 		return () => mq.removeEventListener('change', changed);
 	});
 
-	// The fold (spec Part 1): by the window's width, and beside an open side panel (R8:
-	// `html[data-side-panel]`, set by SidePanel). The calling layout (Task F3) adds its own reason.
+	// The fold (spec Part 1): by the window's width, beside an open side panel (R8:
+	// `html[data-side-panel]`, set by SidePanel), and while the calling layout's queue column is
+	// open (`callingLayout`, set by the page that shows it; the widths are `foldsByItself`'s).
 	function sidePanelOpen(): boolean {
 		return browser && document.documentElement.hasAttribute('data-side-panel');
 	}
 	let innerWidth = $state(browser ? window.innerWidth : 0);
 	let panelOpen = $state(sidePanelOpen());
 	// Before hydration, so a window that folds it never draws it open first.
-	if (browser) fold.watch(window.innerWidth, { panelOpen: sidePanelOpen(), calling: false });
+	if (browser) fold.watch(window.innerWidth, { panelOpen: sidePanelOpen(), calling: callingLayout.open });
 	$effect(() => {
-		const reasons = { panelOpen, calling: false };
+		const reasons = { panelOpen, calling: callingLayout.open };
 		const w = innerWidth;
 		untrack(() => fold.watch(w, reasons));
 	});
@@ -384,7 +385,7 @@
 			{#if whatsappPhone !== null}
 				<WhatsAppNotice phone={whatsappPhone || undefined} ondone={() => (whatsappPhone = null)} />
 			{/if}
-			<main class="content" class:read={width === 'read'} id="main" tabindex="-1" bind:this={mainEl}>
+			<main class="content" class:read={width === 'read'} class:calling={callingLayout.open} id="main" tabindex="-1" bind:this={mainEl}>
 				{@render children()}
 			</main>
 			{#if wide !== true}
@@ -461,6 +462,10 @@
 	}
 	:where(.side) .content.read {
 		max-width: calc(var(--read) + 2 * var(--space-6));
+	}
+	/* The calling layout (Part 4): the wide page plus the 280 px queue column and its gap. */
+	:where(.side) .content.calling {
+		max-width: calc(var(--page) + 280px + var(--space-6) + 2 * var(--space-6));
 	}
 	@media (max-width: 767px) {
 		:where(.side) .content {

@@ -58,7 +58,7 @@ describe('the progress header', () => {
 
 describe('calling from a row', () => {
 	it('opens the lead and asks for the call', () => {
-		expect(callHref('p1')).toBe('/sales/people/p1?call=1');
+		expect(callHref('p1')).toBe('/sales/people/p1?call=1&queue=today');
 	});
 	it('the lead page dials only when asked to, once', () => {
 		expect(shouldAutoCall(new URLSearchParams('call=1'))).toBe(true);

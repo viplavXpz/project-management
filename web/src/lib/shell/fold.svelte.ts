@@ -19,6 +19,11 @@ export interface FoldReasons {
 	calling?: boolean;
 }
 
+/** The calling layout's queue column is open beside the lead (Task F3): set by whoever shows the
+ *  column, read by the app layout's `fold.watch`. The 1,500 px rule itself is `foldsByItself`
+ *  only. */
+export const callingLayout = $state({ open: false });
+
 /** Whether the window folds the sidebar by itself. */
 export function foldsByItself(width: number, { panelOpen = false, calling = false }: FoldReasons = {}): boolean {
 	return width < FOLD_UNDER || (panelOpen && width < PANEL_FOLD_UNDER) || (calling && width < CALLING_FOLD_UNDER);

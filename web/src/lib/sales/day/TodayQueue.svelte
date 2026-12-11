@@ -4,12 +4,14 @@
 	 * time, Try again, Fresh. A heading shows only where there is somebody. Each row: the person,
 	 * their company, the status by name, the last note on one line, their own time when
 	 * it differs from the rep's; a Call button per row (it opens the lead and dials). Pressing the
-	 * row opens the lead. "Done today" (folded) lists who was called and what was set.
+	 * row opens the lead. "Done today" (folded) lists who was called and what was set. Every link
+	 * opens the lead in the calling layout (`?queue=today`, spec Part 4).
 	 */
 	import { formatInstant } from '$lib/format';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import Status from '$lib/ui/Status.svelte';
+	import { queueHref } from './calling-queue';
 	import { callHref, doneLine, lastNoteLine, queueSections, showTheirTime } from './today';
 	import type { DoneItem, TodayItem, TodaySection } from './types';
 
@@ -41,7 +43,7 @@
 			{#each s.items as i (i.person_id)}
 				<ListRow
 					name={i.name}
-					href={readonly ? undefined : `/sales/people/${i.person_id}`}
+					href={readonly ? undefined : queueHref(i.person_id)}
 					detail={detail(i)}
 					date={i.reason}
 					action={readonly ? null : { label: 'Call', name: `Call ${i.name}`, href: callHref(i.person_id), testid: 'row-call' }}
@@ -60,7 +62,7 @@
 			{#each done as d (d.person_id + d.at)}
 				<ListRow
 					name={d.name}
-					href={readonly ? undefined : `/sales/people/${d.person_id}`}
+					href={readonly ? undefined : queueHref(d.person_id)}
 					detail={[d.company_name, doneLine(d)].filter(Boolean).join(' · ')}
 					date={formatInstant(d.at)}
 					testid="done-row"

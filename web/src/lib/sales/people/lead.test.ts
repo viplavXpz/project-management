@@ -52,7 +52,8 @@ describe('review focus 5: Back on the lead page from a new tab or a notification
 		const { fileURLToPath } = await import('node:url');
 		const { backLink } = await import('$lib/ui/back');
 		const page = readFileSync(fileURLToPath(new URL('../../../routes/(app)/sales/people/[id]/+page.svelte', import.meta.url)), 'utf8');
-		expect(page).toContain("parent={{ label: 'People', href: '/sales/people' }}");
+		// People, outside the calling layout; opened from Today (?queue=today), Today (Task F3).
+		expect(page).toContain("parent={queued ? { label: 'Today', href: '/sales/today' } : { label: 'People', href: '/sales/people' }}");
 		const origin = 'https://portal.example';
 		const parent = { label: 'People', href: '/sales/people' };
 		const here = `${origin}/sales/people/p1`;

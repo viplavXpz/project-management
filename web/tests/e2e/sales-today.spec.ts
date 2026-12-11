@@ -6,6 +6,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { pickOption } from './controls';
+import { settingsNav } from './nav';
 import { localContext, localOnly, salesFixture, signInAs } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -46,7 +47,7 @@ test('Today is one queue: only the sections with people, a Call button on each r
 	// A Call button per row opens the lead and dials it; pressing the name only opens the lead.
 	await expect(section(page, 'fresh').getByTestId('row-call').first()).toBeVisible();
 	await page.getByTestId('start-calling').click();
-	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+(\?call=1)?$/);
+	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+\?(call=1&)?queue=today$/);
 	await expect(page.getByTestId('call-main')).toBeVisible();
 });
 
@@ -132,7 +133,7 @@ test('day settings: the lead changes a rep target and the Admin sees the Team se
 	await expect(page.getByTestId('day-settings')).toBeVisible();
 	// One section per page. Team is for everyone with sales settings, the lead too; Calling for
 	// whoever runs calling (the lead does).
-	await expect(page.getByTestId('settings-menu').getByRole('link')).toHaveText(['Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email templates', 'Team board', 'Reasons']);
+	await expect(settingsNav(page).locator('a[href^="/settings/sales/"]')).toHaveText(['Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email templates', 'Team board', 'Reasons']);
 	const row = page.getByTestId('rep-row').filter({ hasText: 'Ravi' });
 	await row.getByRole('button', { name: /more for/i }).click();
 	await page.getByRole('menuitem', { name: 'Change day…' }).click();

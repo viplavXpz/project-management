@@ -62,9 +62,10 @@ export function progressPercent(called: number, target: number): number {
 	return Math.min(100, Math.round((called / target) * 100));
 }
 
-/** The Call button of a row (and "Start calling"): open the lead and dial it. */
+/** The Call button of a row (and "Start calling"): open the lead in the calling layout and dial
+ *  it. */
 export function callHref(personId: string): string {
-	return `/sales/people/${personId}?call=1`;
+	return `/sales/people/${personId}?call=1&queue=today`;
 }
 
 /** The lead page dials its main number when it was opened with `?call=1`. */

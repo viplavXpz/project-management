@@ -7,6 +7,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { goTo } from './nav';
 import { localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -144,7 +145,7 @@ test('Escape is ignored while the outcome is unsaved, and a call to someone else
 	await expect(page.getByRole('heading', { name: second.name, level: 1 })).toBeVisible();
 	await expect(page.getByTestId('call-main')).toHaveAttribute('aria-disabled', 'true');
 	// In the app, not a reload: a reload takes the rep back to the lead (the next test).
-	await page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Today' }).click();
+	await goTo(page, 'Today');
 	await expect(page).toHaveURL(/\/sales\/today$/);
 	await expect(page.getByTestId('outcome-waiting')).toBeVisible();
 	await page.getByTestId('open-outcome').click();
