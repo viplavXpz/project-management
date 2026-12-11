@@ -50,53 +50,58 @@ describe('who holds the phone, for a tab waiting for the lock', () => {
 	});
 });
 
-type Fake = { stop: ReturnType<typeof vi.fn<() => void>>; registered: (on: boolean) => void };
+type Fake = {
+	stop: ReturnType<typeof vi.fn<() => void>>;
+	registered: (on: boolean) => void;
+	incoming: (sid: string) => void;
+};
 
-/** A softphone start that hands back the guarded "registered" callback. */
+/** A softphone start that hands back its guarded callbacks ("registered", "incoming"). */
 function starter(log: string[], name: string, gate?: Promise<void>) {
 	return async (live: Live): Promise<Fake> => {
 		const registered = live((on: boolean) => log.push(`${name}:${on}`));
+		const incoming = live((sid: string) => log.push(`${name}:ring ${sid}`));
 		if (gate) await gate;
-		return { stop: vi.fn<() => void>(), registered };
+		return { stop: vi.fn<() => void>(), registered, incoming };
 	};
 }
 
-describe('one softphone registration at a time', () => {
-	it("ignores the stopped softphone's late events after Reconnect", async () => {
+describe('one softphone registration at a time; events only from the current one (R46)', () => {
+	it("drops every event of a stopped softphone (a late registered or an incoming call)", async () => {
 		const log: string[] = [];
 		const r = new Registrar<Fake>();
 		await r.open(starter(log, 'first'));
 		const first = r.phone!;
 		r.answered();
-		expect(r.reconnect(starter(log, 'second'))).toBe(true);
-		expect(first.stop).toHaveBeenCalled();
-		await vi.waitFor(() => expect(r.phone).not.toBe(first));
-		first.registered(false); // the old one's late "unregistered"
+		r.stop();
+		expect(first.stop).toHaveBeenCalledTimes(1);
+		await r.open(starter(log, 'second'));
+		first.registered(true); // the stopped one's late "registered"
+		first.incoming('in-1'); // and a call ringing the stopped one
 		r.phone!.registered(true);
-		expect(log).toEqual(['second:true']);
+		r.phone!.incoming('in-2');
+		expect(log).toEqual(['second:true', 'second:ring in-2']);
 	});
 
-	it('Reconnect does nothing while a registration is under way', async () => {
-		const waits: boolean[] = [];
-		const r = new Registrar<Fake>((w) => waits.push(w));
-		const start = vi.fn(starter([], 'a'));
-		await r.open(start);
-		expect(r.waiting).toBe(true);
-		expect(r.reconnect(start)).toBe(false);
-		expect(start).toHaveBeenCalledTimes(1);
-		r.answered();
-		expect(r.waiting).toBe(false);
-		expect(r.reconnect(start)).toBe(true);
-		expect(waits).toEqual([true, false, true]);
+	it('after stop() alone nothing of the old softphone reaches the dock', async () => {
+		const log: string[] = [];
+		const r = new Registrar<Fake>();
+		await r.open(starter(log, 'only'));
+		const old = r.phone!;
+		r.stop();
+		old.registered(true);
+		old.incoming('in-1');
+		expect(log).toEqual([]);
+		expect(r.phone).toBeNull();
 	});
 
 	it('a start that answers after a newer one is stopped at once and never becomes the phone', async () => {
 		let open: () => void = () => {};
 		const gate = new Promise<void>((res) => (open = res));
 		const r = new Registrar<Fake>();
-		const older = r.open(starter([], 'old', gate));
-		r.stop();
-		await r.open(starter([], 'new'));
+		const log: string[] = [];
+		const older = r.open(starter(log, 'old', gate));
+		await r.open(starter(log, 'new'));
 		const current = r.phone;
 		open();
 		await older;
@@ -119,38 +124,48 @@ describe('a registration that never answers (N1)', () => {
 	beforeEach(() => vi.useFakeTimers());
 	afterEach(() => vi.useRealTimers());
 
-	it('stops waiting after the deadline, so Reconnect works again', async () => {
+	it('stops waiting after the deadline and says it timed out (once); an answer before it says nothing', async () => {
 		const waits: boolean[] = [];
-		const r = new Registrar<Fake>((w) => waits.push(w));
-		const start = vi.fn(starter([], 'silent')); // registers, then never answers
-		await r.open(start);
-		expect(r.waiting).toBe(true);
-		expect(r.reconnect(start)).toBe(false);
+		const timeouts = vi.fn();
+		const r = new Registrar<Fake>((w) => waits.push(w), REGISTER_DEADLINE_MS, timeouts);
+		await r.open(starter([], 'silent')); // registers, then never answers
 		await vi.advanceTimersByTimeAsync(REGISTER_DEADLINE_MS - 1);
 		expect(r.waiting).toBe(true);
 		await vi.advanceTimersByTimeAsync(1);
 		expect(r.waiting).toBe(false);
-		expect(r.reconnect(start)).toBe(true);
-		expect(start).toHaveBeenCalledTimes(2);
-		expect(waits).toEqual([true, false, true]);
+		expect(timeouts).toHaveBeenCalledTimes(1);
+		expect(waits).toEqual([true, false]);
+
+		const t2 = vi.fn();
+		const r2 = new Registrar<Fake>(() => {}, REGISTER_DEADLINE_MS, t2);
+		await r2.open(starter([], 'quick'));
+		r2.answered();
+		await vi.advanceTimersByTimeAsync(REGISTER_DEADLINE_MS * 2);
+		expect(t2).not.toHaveBeenCalled();
 	});
 
 	it('a start that never settles (the SDK never loads) also stops waiting at the deadline', async () => {
-		const r = new Registrar<Fake>();
+		const timeouts = vi.fn();
+		const r = new Registrar<Fake>(() => {}, REGISTER_DEADLINE_MS, timeouts);
 		void r.open(() => new Promise<Fake>(() => {}));
 		expect(r.waiting).toBe(true);
 		await vi.advanceTimersByTimeAsync(REGISTER_DEADLINE_MS);
 		expect(r.waiting).toBe(false);
+		expect(timeouts).toHaveBeenCalledTimes(1);
 	});
 
-	it("an old registration's deadline never ends a newer one's wait", async () => {
-		const r = new Registrar<Fake>();
-		await r.open(starter([], 'a'));
-		await vi.advanceTimersByTimeAsync(REGISTER_DEADLINE_MS - 100);
-		r.stop();
-		await r.open(starter([], 'b'));
-		await vi.advanceTimersByTimeAsync(200);
+	it("an older registration's deadline is ignored once a newer one has started (no stop between)", async () => {
+		const timeouts = vi.fn();
+		const r = new Registrar<Fake>(() => {}, REGISTER_DEADLINE_MS, timeouts);
+		await r.open(starter([], 'a')); // its deadline at 12 s
+		await vi.advanceTimersByTimeAsync(6_000);
+		await r.open(starter([], 'b')); // its deadline at 18 s
+		await vi.advanceTimersByTimeAsync(6_500); // 12.5 s: the first deadline has fired
 		expect(r.waiting).toBe(true);
+		expect(timeouts).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(5_500); // 18 s
+		expect(r.waiting).toBe(false);
+		expect(timeouts).toHaveBeenCalledTimes(1);
 	});
 });
 

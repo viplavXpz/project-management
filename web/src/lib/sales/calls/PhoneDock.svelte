@@ -29,7 +29,7 @@
 		type CallInHand,
 		type Phase
 	} from './phone.svelte';
-	import { Registrar, reannounceReady, watchHolder, type Live } from './dock';
+	import { REGISTER_DEADLINE_MS, Registrar, reannounceReady, watchHolder, type Live } from './dock';
 	import type { ExotelCallObject, Softphone } from './sdk';
 
 	const KEEP_READY_MS = 5 * 60_000;
@@ -47,7 +47,12 @@
 
 	const machine = createCallMachine(() => Date.now());
 	// One softphone registration at a time; an older softphone's late events are ignored.
-	const registrar = new Registrar<Softphone>((waiting) => phone.set({ reconnecting: waiting }));
+	// A registration that gets no answer in time says so ("The phone did not connect in time.").
+	const registrar = new Registrar<Softphone>(
+		(waiting) => phone.set(waiting ? { reconnecting: true, timedOut: false } : { reconnecting: false }),
+		REGISTER_DEADLINE_MS,
+		() => phone.set({ timedOut: true })
+	);
 	const soft = {
 		get current(): Softphone | null {
 			return registrar.phone;
@@ -209,6 +214,7 @@
 			return startSoftphone(cfg.login, {
 				registered: live((on: boolean) => {
 					registrar.answered();
+					if (on) phone.set({ timedOut: false });
 					registered = on;
 					if (keepReady) clearInterval(keepReady);
 					keepReady = on ? setInterval(() => void calls.setReady(true), KEEP_READY_MS) : null;
@@ -365,19 +371,15 @@
 				}
 				if (isLeader && !soft.current && !registrar.waiting) void becomePhone(cfg);
 				if (!isLeader && (soft.current || registrar.waiting)) giveUpPhone();
-				// The phone tab can register again by hand ("Reconnect"); never during a call, and
-				// not while a registration is under way (it says "Reconnecting…").
+				// R46: "Reconnect" reloads the page. The SDK has no sure way to drop a softphone in the
+				// page and start another: a second client for the same rep is refused (its phone
+				// pool's duplicate guard), and unregistering leaves a socket that never connected
+				// open (see the F3 report). Never during a call or with an outcome waiting.
 				phone.set({
 					reconnect: isLeader
 						? () => {
-								if (machine.phase !== 'idle' || stopped || registrar.waiting) return;
-								const wasRegistered = registered;
-								if (keepReady) clearInterval(keepReady);
-								keepReady = null;
-								registered = false;
-								dockState();
-								registrar.reconnect(startPhone(cfg));
-								if (wasRegistered) void calls.setReady(false);
+								if (machine.phase !== 'idle' || stopped || wrapUp.pending) return;
+								location.reload();
 							}
 						: null
 				});

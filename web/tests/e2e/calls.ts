@@ -20,7 +20,8 @@ export async function callingOn(request: APIRequestContext, userId: string) {
 
 /** Exotel's SDK, replaced: registers at once; `window.__ring(sid, number)` rings the phone.
  *  `offline`: it never registers (the phone stays offline) until the page sets
- *  `window.__offline = false` and registers again ("Reconnect"). `window.__inits` counts the
+ *  `window.__offline = false` (or `sessionStorage['xp-test-phone-online'] = 'true'`, which lasts
+ *  across the reload "Reconnect" makes) and registers again. `window.__inits` counts the
  *  registrations started. */
 export async function fakeSoftphone(page: Page, { offline = false }: { offline?: boolean } = {}) {
 	await page.addInitScript((startOffline: boolean) => {
@@ -34,7 +35,15 @@ export async function fakeSoftphone(page: Page, { offline = false }: { offline?:
 			UnMute: () => {},
 			sendDTMF: () => {}
 		};
-		w.__offline = startOffline;
+		// Offline until the page is told otherwise, across a reload too ("Reconnect" reloads).
+		const online = (() => {
+			try {
+				return sessionStorage.getItem('xp-test-phone-online') === 'true';
+			} catch {
+				return false;
+			}
+		})();
+		w.__offline = startOffline && !online;
 		class ExotelWebClient {
 			initWebrtc(_a: unknown, reg: (s: string) => void, c: Cb) {
 				onCall = c;

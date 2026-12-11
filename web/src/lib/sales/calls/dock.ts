@@ -5,11 +5,11 @@
  * - `watchHolder`: while this tab waits for the phone's Web Lock, is another tab holding it? Asked
  *   again every so often until the answer is yes, this tab becomes the phone, or it stops: two tabs
  *   electing at once can both ask before either holds the lock.
- * - `Registrar`: one softphone registration at a time. Each start is newer than the last; the
- *   callbacks of an older softphone (a late "unregistered" from the one Reconnect stopped) are
- *   ignored, and Reconnect does nothing while a registration is under way — at most
- *   `REGISTER_DEADLINE_MS`: a provider that never answers (a websocket that never connects, an SDK
- *   that never loads) does not keep Reconnect away for good.
+ * - `Registrar`: one softphone registration at a time. Each start is newer than the last; every
+ *   callback of an older or stopped softphone (a late "registered", an incoming call) is dropped
+ *   (R46). A registration counts as under way for at most `REGISTER_DEADLINE_MS`: a provider that
+ *   never answers (a websocket that never connects, an SDK that never loads) ends in a timeout the
+ *   page can say, not in a wait for good.
  * - `reannounceReady`: a Call refused "not ready" while this browser says Ready means the server
  *   missed the last "ready": say it again at once.
  */
@@ -75,10 +75,12 @@ export class Registrar<S extends { stop(): void }> {
 	#deadline: ReturnType<typeof setTimeout> | null = null;
 	#onWaiting: (waiting: boolean) => void;
 	#limit: number;
+	#onTimeout: () => void;
 
-	constructor(onWaiting: (waiting: boolean) => void = () => {}, limit = REGISTER_DEADLINE_MS) {
+	constructor(onWaiting: (waiting: boolean) => void = () => {}, limit = REGISTER_DEADLINE_MS, onTimeout: () => void = () => {}) {
 		this.#onWaiting = onWaiting;
 		this.#limit = limit;
+		this.#onTimeout = onTimeout;
 	}
 
 	/** The current softphone, once started. */
@@ -95,9 +97,13 @@ export class Registrar<S extends { stop(): void }> {
 	async open(start: (live: Live) => Promise<S>): Promise<void> {
 		const gen = ++this.#gen;
 		this.#setWaiting(true);
-		this.#deadline = setTimeout(() => {
-			if (gen === this.#gen) this.#setWaiting(false);
+		const deadline = setTimeout(() => {
+			// Only the current registration's own deadline counts.
+			if (gen !== this.#gen || !this.#waiting) return;
+			this.#setWaiting(false);
+			this.#onTimeout();
 		}, this.#limit);
+		this.#deadline = deadline;
 		const live: Live =
 			(fn) =>
 			(...a) => {
@@ -128,14 +134,6 @@ export class Registrar<S extends { stop(): void }> {
 		this.#phone?.stop();
 		this.#phone = null;
 		this.#setWaiting(false);
-	}
-
-	/** Register again ("Reconnect"). False, and nothing done, while a registration is under way. */
-	reconnect(start: (live: Live) => Promise<S>): boolean {
-		if (this.#waiting) return false;
-		this.stop();
-		void this.open(start).catch(() => {});
-		return true;
 	}
 
 	#setWaiting(w: boolean) {

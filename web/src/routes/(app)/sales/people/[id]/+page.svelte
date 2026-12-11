@@ -284,8 +284,10 @@
 
 {#snippet offlineAsk()}
 	<PhoneOffline
-		onreconnect={phone.state.reconnect}
+		onreconnect={pending || formOpen ? null : phone.state.reconnect}
 		reconnecting={phone.state.reconnecting}
+		timedOut={phone.state.timedOut}
+		held={phone.state.reconnect && (pending || formOpen) ? 'Reconnect after the outcome is saved.' : ''}
 		onmyphone={() => {
 			cancelAutoCall();
 			offlineAsked = false;

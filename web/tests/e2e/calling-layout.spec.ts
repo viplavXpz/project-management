@@ -209,28 +209,37 @@ test('the phone offline: Call says so with Reconnect and Call from my phone; not
 	await page.keyboard.press('Tab');
 	await expect(offline.getByRole('button', { name: 'Call from my phone', exact: true })).toBeFocused();
 
+	// R46: Reconnect reloads the page, and says so (beside it, its description).
+	await expect(offline.getByTestId('phone-reconnect')).toHaveAccessibleDescription(/Reloads this page to reconnect the phone\./);
+	await expect(offline.getByTestId('phone-reconnect-how')).toBeVisible();
+
 	// Call from my phone: the phone's dialler and the outcome; the browser dialled nothing.
 	await offline.getByRole('button', { name: 'Call from my phone', exact: true }).click();
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
 	await expect(offline).toHaveCount(0);
-	// The page will not dial this lead by itself any more.
+	// The page will not dial this lead by itself any more (a reload of this address included).
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${first}\\?queue=today$`));
 
-	// Reconnect: the phone registers again, the sentence goes.
+	// With that outcome waiting, Reconnect (a reload) is not offered; the choice says why.
 	await call.click();
 	await expect(offline).toBeVisible();
-	// Reconnect pressed twice: one registration ("Reconnecting…" meanwhile); still offline.
-	const inits = () => page.evaluate(() => (window as unknown as { __inits: number }).__inits);
-	const before = await inits();
-	await offline.getByTestId('phone-reconnect').dblclick();
-	await expect(offline.getByTestId('phone-reconnect')).toHaveText('Reconnect');
-	expect(await inits()).toBe(before + 1);
-	await expect(page.getByTestId('phone-dock')).toContainText('Phone offline');
-	await page.evaluate(() => ((window as unknown as { __offline: boolean }).__offline = false));
-	await offline.getByRole('button', { name: 'Reconnect', exact: true }).click();
+	await expect(offline.getByTestId('phone-reconnect')).toHaveCount(0);
+	await expect(offline.getByTestId('phone-reconnect-held')).toHaveText('Reconnect after the outcome is saved.');
+	await page.getByTestId('toggle-no-answer').click();
+	await page.getByTestId('outcome-form').getByTestId('wrapup-save').click();
+	await expect(page).not.toHaveURL(new RegExp(`/sales/people/${first}`));
+	await hydrated(page);
+
+	// Saved: Reconnect reloads the page; the phone comes back Ready; nothing is dialled.
+	await call.click();
+	await expect(offline.getByTestId('phone-reconnect')).toBeVisible();
+	await page.evaluate(() => sessionStorage.setItem('xp-test-phone-online', 'true'));
+	const reloaded = page.waitForEvent('load');
+	await offline.getByTestId('phone-reconnect').click();
+	await reloaded;
+	await hydrated(page);
 	await expect(page.getByTestId('phone-dock')).toContainText('Phone ready');
 	await expect(offline).toHaveCount(0);
-	// Ready now: still nothing dialled (the call from the rep's phone took the auto-dial's place).
 	await page.waitForTimeout(1500);
 	await expect(page.getByTestId('call-card')).toHaveCount(0);
 	expect(calls).toHaveLength(0);

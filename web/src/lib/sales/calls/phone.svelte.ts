@@ -181,11 +181,13 @@ export interface PhoneState {
 	 *  is dialling, ringing or on), else null. A sheet that holds the focus offers it too, so the
 	 *  call can be ended from the keyboard while the sheet is open. */
 	hangup: (() => void) | null;
-	/** Register the browser phone again (the lead page's "Reconnect" while it is offline): set by
-	 *  the phone tab's dock, else null. */
+	/** Reconnect the browser phone (the lead page's "Reconnect" while it is offline: it reloads the
+	 *  page, R46): set by the phone tab's dock, else null. */
 	reconnect: (() => void) | null;
 	/** A registration of the browser phone is under way ("Reconnecting…"). */
 	reconnecting: boolean;
+	/** The last registration got no answer in time. */
+	timedOut: boolean;
 }
 
 const initial = (): PhoneState => ({
@@ -201,7 +203,8 @@ const initial = (): PhoneState => ({
 	dial: () => {},
 	hangup: null,
 	reconnect: null,
-	reconnecting: false
+	reconnecting: false,
+	timedOut: false
 });
 
 let state: PhoneState = initial();
