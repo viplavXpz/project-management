@@ -13,6 +13,7 @@ import { phone, resetPhone } from '$lib/sales/calls/phone.svelte';
 import { NAV_ICONS } from '$lib/ui/icons';
 import { all, before, byRole, hasClass, name, parse, shown, text, type El } from '$lib/test-support/html';
 import BottomBar from './BottomBar.svelte';
+import MoreBody from './MoreBody.svelte';
 import Sidebar from './Sidebar.svelte';
 import TopStrip from './TopStrip.svelte';
 import { barItems, mainGroups, settingsGroups } from './items';
@@ -244,5 +245,46 @@ describe('the top strip', () => {
 		const bell = byRole(doc, 'button', /^Notifications\b/);
 		expect(bell).toHaveLength(1);
 		expect(before(doc, find[0], bell[0])).toBe(true);
+	});
+});
+
+describe('the More sheet (R28)', () => {
+	const rep = { side: 'studio', studio_caps: [], sales_caps: ['sales.use'] };
+	const account = [
+		{ label: 'Help', href: '/help' },
+		{ label: 'Sign out', onselect: () => {} },
+		{ label: 'Leave the preview', onselect: () => {} }
+	];
+	function more(opts: { calling?: boolean; ask?: boolean }): El {
+		resetPhone();
+		if (opts.calling) phone.set({ calling: true, dock: 'offline', problem: 'The microphone is blocked.' });
+		assistant.available = opts.ask ?? false;
+		const { body } = render(MoreBody, {
+			props: { groups: mainGroups(rep, '/sales/today', false), settings: '/settings/notifications', account, person: 'Ravi Kumar', role: 'Sales rep', counts: COUNTS, onclose: () => {} }
+		});
+		return parse(body);
+	}
+	const controls = (doc: El) => all(doc, (e) => e.tag === 'button' || (e.tag === 'a' && 'href' in e.attrs)).map((e) => name(e, doc));
+
+	it('starts with the phone and Ask, then the groups, Settings, Help, Sign out, Leave the preview, Close', () => {
+		expect(controls(more({ calling: true, ask: true }))).toEqual([
+			'Phone offline, there is a problem',
+			'Ask',
+			'Today, 18 of 50 called',
+			'Inbox, 2 waiting',
+			'People',
+			'Companies',
+			'My numbers',
+			'Settings',
+			'Help',
+			'Sign out',
+			'Leave the preview',
+			'Close'
+		]);
+	});
+
+	it('has no phone without calling and no Ask without the helper', () => {
+		expect(controls(more({}))[0]).toBe('Today, 18 of 50 called');
+		expect(controls(more({ ask: true })).slice(0, 2)).toEqual(['Ask', 'Today, 18 of 50 called']);
 	});
 });

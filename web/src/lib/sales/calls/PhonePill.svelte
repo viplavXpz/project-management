@@ -76,7 +76,7 @@
 					{/snippet}
 				</Tooltip>
 			{/snippet}
-			<p class="detail-text" class:problem={!!phone.state.problem} data-testid="phone-problem-text">{detail}</p>
+			<p class="detail-text" class:is-problem={!!phone.state.problem} data-testid="phone-problem-text">{detail}</p>
 		</Popover>
 		<!-- Changes of state only: never the time. -->
 		<span class="sr-only" aria-live="polite" data-testid="phone-announce">{words}</span>
@@ -135,7 +135,7 @@
 		margin: 0;
 		max-width: 18rem;
 	}
-	.detail-text.problem {
+	.detail-text.is-problem {
 		color: var(--danger);
 	}
 	.problem {

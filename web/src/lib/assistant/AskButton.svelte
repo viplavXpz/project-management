@@ -1,24 +1,13 @@
-<script lang="ts">
-	import Icon from '$lib/ui/Icon.svelte';
-	import Tooltip from '$lib/ui/Tooltip.svelte';
-	import { ASK, SPARKLES } from '$lib/ui/icons';
-	/**
-	 * AskButton: opens the helper's panel, in the top bar just before the bell, or as a row of the
-	 * sidebar's foot (`row`; `folded`: the icon, with "Ask" as its name and tooltip). It shows only
-	 * when `GET /api/assistant/status` says the helper is available to this person (never judged
-	 * from their rights here). `/` opens the panel too, unless focus is in a field.
-	 */
+<script lang="ts" module>
 	import { guides } from '$lib/guides/run.svelte';
 	import { assistant } from './instance';
-
-	let { row = false, folded = false }: { row?: boolean; folded?: boolean } = $props();
 
 	function typing(el: EventTarget | null): boolean {
 		if (!(el instanceof HTMLElement)) return false;
 		return el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName);
 	}
 
-	function onkeydown(e: KeyboardEvent) {
+	function onAskKey(e: KeyboardEvent) {
 		if (!assistant.available || e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || typing(e.target)) return;
 		// Not over a walk-through, or a dialog, menu or list that is open: the panel would move the
 		// page under the highlight, or fight the dialog's focus trap.
@@ -33,7 +22,23 @@
 	}
 </script>
 
-<svelte:window {onkeydown} />
+<script lang="ts">
+	import Icon from '$lib/ui/Icon.svelte';
+	import Tooltip from '$lib/ui/Tooltip.svelte';
+	import { ASK, SPARKLES } from '$lib/ui/icons';
+	/**
+	 * AskButton: opens the helper's panel, in the top bar just before the bell, or as a row of the
+	 * sidebar's foot (`row`; `folded`: the icon, with "Ask" as its name and tooltip). It shows only
+	 * when `GET /api/assistant/status` says the helper is available to this person (never judged
+	 * from their rights here). `/` opens the panel too, unless focus is in a field.
+	 */
+	import { holdListener } from '$lib/ui/shared-listener';
+
+	let { row = false, folded = false }: { row?: boolean; folded?: boolean } = $props();
+
+	// The `/` shortcut, added once however many Ask buttons are mounted (the foot, More, the kit).
+	$effect(() => holdListener(window, 'keydown', onAskKey as EventListener));
+</script>
 
 {#if assistant.available && row}
 	<Tooltip text="Ask" side="right" delay={200} disabled={!folded} triggerProps={{ onclick: () => assistant.toggle() }}>

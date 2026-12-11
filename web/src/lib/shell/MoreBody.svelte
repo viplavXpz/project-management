@@ -1,0 +1,134 @@
+<script lang="ts">
+	/**
+	 * What the More sheet holds (ruling R28), in order: the phone's state (calling on) and Ask (the
+	 * helper on), since a phone has no sidebar foot; every group of the menu; Settings; the person
+	 * with Help, Sign out and, in a preview, "Leave the preview"; Close. `MoreSheet` is the dialog.
+	 */
+	import AskButton from '$lib/assistant/AskButton.svelte';
+	import PhonePill from '$lib/sales/calls/PhonePill.svelte';
+	import type { MenuEntry } from '$lib/ui/types';
+	import { countView, type NavCounts } from './counts.svelte';
+	import type { NavGroup } from './items';
+	import SidebarItem from './SidebarItem.svelte';
+	import { settingsLabel } from './words';
+
+	let {
+		groups,
+		settings,
+		account,
+		person,
+		role,
+		counts = {},
+		problems = 0,
+		onclose
+	}: {
+		groups: NavGroup[];
+		settings: string;
+		account: MenuEntry[];
+		person: string;
+		role: string | null;
+		counts?: NavCounts;
+		problems?: number;
+		/** A link was followed, an action chosen, or Close pressed. */
+		onclose: () => void;
+	} = $props();
+
+	const uid = $props.id();
+	const settingsView = $derived(settingsLabel(problems).view);
+	type Item = Extract<MenuEntry, { type?: 'item' }>;
+	const entries = $derived(account.filter((e): e is Item => !e.type || e.type === 'item'));
+</script>
+
+<div class="sheet" data-testid="more-sheet">
+	<div class="tools">
+		<PhonePill row />
+		<AskButton row />
+	</div>
+	{#each groups as g, i (i)}
+		<section aria-labelledby={g.heading ? `${uid}-g${i}` : undefined}>
+			{#if g.heading}<p class="grp" id="{uid}-g{i}">{g.heading}</p>{/if}
+			<ul>
+				{#each g.items as item (item.id)}
+					<li><SidebarItem {item} view={countView(item.count, counts)} onclick={onclose} /></li>
+				{/each}
+			</ul>
+		</section>
+	{/each}
+	<div class="rest">
+		<SidebarItem item={{ label: 'Settings', href: settings, icon: 'settings', current: false }} view={settingsView} onclick={onclose} />
+	</div>
+	<div class="who">
+		<p class="name">{person}{#if role}<small>{role}</small>{/if}</p>
+		<ul>
+			{#each entries as e (e.label)}
+				<li>
+					{#if e.href}
+						<a class="ui-navrow" href={e.href} onclick={onclose}>{e.label}</a>
+					{:else}
+						<button
+							type="button"
+							class="ui-navrow"
+							disabled={e.disabled}
+							onclick={() => {
+								onclose();
+								e.onselect?.();
+							}}>{e.label}</button
+						>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	</div>
+	<button type="button" class="btn quiet close" onclick={onclose}>Close</button>
+</div>
+
+<style>
+	.sheet {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+	.tools {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.grp {
+		margin: 0;
+		padding: var(--space-3) 10px var(--space-1);
+		color: var(--text-2);
+		font: var(--t-tiny);
+	}
+	ul {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.sheet :global(.ui-navrow) {
+		min-height: var(--hit);
+	}
+	.rest,
+	.who {
+		margin-top: var(--space-2);
+		padding-top: var(--space-2);
+		border-top: 1px solid var(--border);
+	}
+	.name {
+		display: grid;
+		margin: 0;
+		padding: var(--space-1) 10px var(--space-2);
+		color: var(--text-strong);
+		font: var(--t-strong);
+	}
+	small {
+		color: var(--text-2);
+		font: var(--t-tiny);
+	}
+	.close {
+		margin-top: var(--space-4);
+		width: 100%;
+	}
+</style>
