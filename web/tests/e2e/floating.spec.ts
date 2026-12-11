@@ -473,12 +473,17 @@ test('a walk-through step on a menu item points at the sidebar item, and on a ph
 		const item = size === DESKTOP ? page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: /^Parked\b/ }) : moreSheet(page).getByRole('link', { name: /^Parked\b/ });
 		if (size === PHONE) await expect(moreSheet(page), 'More opened for the step').toBeVisible();
 		await expect(item).toBeVisible();
-		const i = await box(item, 'the item');
-		const h = await hole.evaluate((el) => ({ x: Number(el.getAttribute('x')), y: Number(el.getAttribute('y')), w: Number(el.getAttribute('width')), h: Number(el.getAttribute('height')) }));
-		expect(h.x, 'the window round the item').toBeLessThanOrEqual(i.x);
-		expect(h.y).toBeLessThanOrEqual(i.y);
-		expect(h.x + h.w).toBeGreaterThanOrEqual(i.x + i.width);
-		expect(h.y + h.h).toBeGreaterThanOrEqual(i.y + i.height);
+		// The clear window round the item, once a sheet that slid in has settled.
+		await expect
+			.poll(
+				async () => {
+					const i = await box(item, 'the item');
+					const h = await hole.evaluate((el) => ({ x: Number(el.getAttribute('x')), y: Number(el.getAttribute('y')), w: Number(el.getAttribute('width')), h: Number(el.getAttribute('height')) }));
+					return h.x <= i.x && h.y <= i.y && h.x + h.w >= i.x + i.width && h.y + h.h >= i.y + i.height;
+				},
+				{ message: 'the window round the item' }
+			)
+			.toBe(true);
 		await page.keyboard.press('Escape');
 		await expect(hole).toHaveCount(0);
 		if (size === PHONE && (await moreSheet(page).isVisible())) await page.keyboard.press('Escape');

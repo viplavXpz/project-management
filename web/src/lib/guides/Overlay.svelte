@@ -67,14 +67,19 @@
 		return () => sizes.disconnect();
 	});
 
-	// While one is on screen: follow scrolling (any scroller) and resizing.
+	// While one is on screen: follow scrolling (any scroller), resizing, and a sheet that has slid
+	// into place (More, opened for a step on a menu item, moves its items as it comes in).
 	$effect(() => {
 		if (!guides.active) return;
 		addEventListener('scroll', remeasure, { capture: true, passive: true });
 		addEventListener('resize', remeasure);
+		addEventListener('animationend', remeasure, { capture: true });
+		addEventListener('transitionend', remeasure, { capture: true });
 		return () => {
 			removeEventListener('scroll', remeasure, { capture: true });
 			removeEventListener('resize', remeasure);
+			removeEventListener('animationend', remeasure, { capture: true });
+			removeEventListener('transitionend', remeasure, { capture: true });
 			cancelAnimationFrame(frame);
 		};
 	});
