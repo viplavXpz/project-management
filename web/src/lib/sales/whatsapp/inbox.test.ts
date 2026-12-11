@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { channelsText, filtersFor, listQuery, nextAfter, seenAtFor, waitingText } from './inbox';
-import { blankTemplate, healthLine, healthWarns, templateProblem } from './settings';
+import { blankTemplate, healthLine, healthWarns, languageName, languageOptions, rowDetail, templateProblem } from './settings';
 
 const item = (channels: { channel: 'whatsapp' | 'email' | 'call'; at: string; last_at: string }[]) => ({ channels });
 
@@ -72,5 +72,27 @@ describe('the whatsapp settings', () => {
 		expect(templateProblem({ ...ok, label: ' ' }, [ok])).toContain('name your team');
 		expect(templateProblem(ok, [ok, { ...ok }])).toContain('Another template');
 		expect(templateProblem({ ...ok, param_names: ['a', 'b'] }, [ok])).toContain('every field');
+	});
+});
+
+describe('WhatsApp templates as rows (UI review finding 11)', () => {
+	it('names_a_language_not_its_code', () => {
+		expect(languageName('en')).toBe('English');
+		expect(languageName('en_US')).toBe('English (US)');
+		expect(languageName('hi')).toBe('Hindi');
+		expect(languageName('xx_YY')).toBe('xx_YY');
+	});
+
+	it('offers_languages_by_name_and_keeps_a_code_it_does_not_know', () => {
+		const o = languageOptions('en');
+		expect(o.find((x) => x.value === 'hi')).toEqual({ value: 'hi', label: 'Hindi' });
+		expect(o.some((x) => x.value === 'xx_YY')).toBe(false);
+		expect(languageOptions('xx_YY').at(-1)).toEqual({ value: 'xx_YY', label: 'xx_YY' });
+	});
+
+	it('a_row_says_the_language_and_the_fields_it_fills', () => {
+		const t = { ...blankTemplate(), name: 'intro', label: 'Intro', language: 'hi', params: ['first_name', 'company'] };
+		expect(rowDetail(t)).toBe('Hindi · fills first name, company');
+		expect(rowDetail({ ...t, params: [] })).toBe('Hindi');
 	});
 });

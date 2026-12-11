@@ -10,6 +10,7 @@
 	import Field from '$lib/ui/Field.svelte';
 	import { missingLine } from '../settings/calling-missing';
 	import SettingsFoot from '../settings/SettingsFoot.svelte';
+	import UnitBox from '../settings/UnitBox.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import {
 		callingUsers,
@@ -86,8 +87,7 @@
 </script>
 
 {#if allowed && reps && settings}
-	<section class="section" aria-labelledby="calling-title" data-testid="calling-settings">
-		<h2 id="calling-title">Calling</h2>
+	<section class="section" aria-label="Calling" data-testid="calling-settings">
 		{#if missing}<p class="missing" role="status" data-testid="calling-missing">{missing}</p>{/if}
 		<ul class="reps">
 			{#each reps as r (r.user_id)}
@@ -129,17 +129,17 @@
 			<Field label="Countries for calling in the browser" hint="Other numbers use the rep's own phone" {error}>
 				{#snippet children(a)}<input class="input" bind:value={countries} {...a.input} />{/snippet}
 			</Field>
-			<Field label="Keep recordings for (months)" width="date">
-				{#snippet children(a)}<input class="input" type="number" min="1" max="120" bind:value={settings!.retention_months} {...a.input} />{/snippet}
+			<Field label="Keep recordings for" width="date">
+				{#snippet children(a)}<UnitBox unit={settings!.retention_months === 1 ? 'month' : 'months'} min={1} max={120} bind:value={settings!.retention_months} {...a.input} data-testid="calling-retention" />{/snippet}
 			</Field>
-			<Field label="The owner's browser rings for (seconds)" width="date">
-				{#snippet children(a)}<input class="input" type="number" min="5" max="120" bind:value={settings!.ring.owner_seconds} {...a.input} />{/snippet}
+			<Field label="The owner's browser rings for" width="date">
+				{#snippet children(a)}<UnitBox unit="seconds" min={5} max={120} bind:value={settings!.ring.owner_seconds} {...a.input} data-testid="calling-ring-owner" />{/snippet}
 			</Field>
-			<Field label="Each other rep's browser rings for (seconds)" width="date">
-				{#snippet children(a)}<input class="input" type="number" min="5" max="120" bind:value={settings!.ring.other_seconds} {...a.input} />{/snippet}
+			<Field label="Each other rep's browser rings for" width="date">
+				{#snippet children(a)}<UnitBox unit="seconds" min={5} max={120} bind:value={settings!.ring.other_seconds} {...a.input} data-testid="calling-ring-other" />{/snippet}
 			</Field>
 			<Field label="Other ready reps to ring" width="date">
-				{#snippet children(a)}<input class="input" type="number" min="0" max="10" bind:value={settings!.ring.others} {...a.input} />{/snippet}
+				{#snippet children(a)}<UnitBox unit={settings!.ring.others === 1 ? 'rep' : 'reps'} min={0} max={10} bind:value={settings!.ring.others} {...a.input} data-testid="calling-ring-others" />{/snippet}
 			</Field>
 			<SettingsFoot><button type="submit" class="btn">Save</button></SettingsFoot>
 		</form>
@@ -147,10 +147,6 @@
 {/if}
 
 <style>
-	h2 {
-		font: var(--t-head);
-		margin: 0 0 var(--space-4);
-	}
 	.missing {
 		margin: 0 0 var(--space-4);
 		color: var(--warning);

@@ -90,8 +90,7 @@
 </script>
 
 {#if canSettings}
-	<section class="day" aria-labelledby="day-settings" data-testid="day-settings">
-		<h2 id="day-settings" class="title">The day</h2>
+	<section class="day" aria-label="The day" data-testid="day-settings">
 		<FormMessage {message} {attempt} />
 
 		<form class="ui-form rule" onsubmit={(e) => { e.preventDefault(); void save(); }} novalidate aria-label="Retry rule and working hours">
@@ -122,10 +121,6 @@
 {/if}
 
 <style>
-	.title {
-		margin: 0 0 var(--space-4);
-		font: var(--t-head);
-	}
 	/* One field under the other (the form's own column); a field beside another only where the two
 	   are a pair. */
 	.rule {
@@ -146,5 +141,12 @@
 	}
 	.hours :global(.fld) {
 		flex: 0 0 200px;
+	}
+	/* On a phone the two hours are as wide as the form, one under the other (not two half boxes). */
+	@media (max-width: 767px) {
+		.hours :global(.fld) {
+			flex: 1 1 100%;
+			max-width: none;
+		}
 	}
 </style>

@@ -56,8 +56,7 @@
 	}
 </script>
 
-<section aria-labelledby="team-settings-h" data-testid="team-settings">
-	<h2 id="team-settings-h">Team</h2>
+<section aria-label="Team" data-testid="team-settings">
 	<p class="help">
 		Everyone on the studio side, with their one role. Roles are changed in
 		{#if canPeople}<a href="/settings/people">Settings &gt; People</a>{:else}Settings &gt; People{/if}.
@@ -92,10 +91,6 @@
 </section>
 
 <style>
-	h2 {
-		margin: 0 0 var(--space-2);
-		font: var(--t-head);
-	}
 	.help {
 		margin: 0 0 var(--space-4);
 		color: var(--text-2);

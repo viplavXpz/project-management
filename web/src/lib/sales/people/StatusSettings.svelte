@@ -181,8 +181,7 @@
 	}
 </script>
 
-<section class="statuses" aria-labelledby="statuses-h" data-testid="status-settings">
-	<h2 id="statuses-h">Statuses</h2>
+<section class="statuses" aria-label="Statuses" data-testid="status-settings">
 	<p class="help">Up to six statuses are quick buttons ({quick} of {MAX_QUICK} chosen). Every change is saved at once. The statuses the tool sets itself can be renamed, re-coded and hidden, not deleted.</p>
 	{#if failed}
 		<p class="help">The statuses could not be loaded. Reload the page.</p>
@@ -250,10 +249,6 @@
 </Dialog>
 
 <style>
-	h2 {
-		margin: 0 0 var(--space-2);
-		font: var(--t-head);
-	}
 	.help {
 		margin: 0 0 var(--space-4);
 		color: var(--text-2);

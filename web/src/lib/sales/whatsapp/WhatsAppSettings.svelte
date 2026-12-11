@@ -3,24 +3,42 @@
 	 * Sales settings, WhatsApp section (design §8.4): the templates the team may send, and how the
 	 * number is doing. A template must already be approved by WhatsApp: the name here is its exact
 	 * name there. Only the sales lead reaches this (the settings page).
+	 *
+	 * UI redesign (review finding 11): each template is a row (what the team sees, its language by
+	 * name, "The team can send it") and pressing it opens an edit panel beside the list, like the
+	 * statuses. The panel's "Save template" saves the whole list in one request, as before.
 	 */
 	import { onMount } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import Field from '$lib/ui/Field.svelte';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import List from '$lib/ui/List.svelte';
+	import ListRow from '$lib/ui/ListRow.svelte';
 	import Select from '$lib/ui/Select.svelte';
+	import SidePanel from '$lib/ui/SidePanel.svelte';
+	import Status from '$lib/ui/Status.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
-	import { blankTemplate, FIELD_LABEL, FIELDS, healthLine, healthWarns, templateProblem } from './settings';
+	import { blankTemplate, FIELD_LABEL, FIELDS, healthLine, healthWarns, languageOptions, rowDetail, templateProblem } from './settings';
 	import type { NumberHealth, WaTemplate, WaTemplates } from './types';
-	import SettingsFoot from '../settings/SettingsFoot.svelte';
 
 	let templates = $state<WaTemplate[]>([]);
 	let health = $state<NumberHealth>({ rating: null, checked_at: null });
 	let loaded = $state(false);
 	let failed = $state(false);
 	let saving = $state(false);
-	let shown = $state(false);
 
-	const problems = $derived(templates.map((t) => templateProblem(t, templates)));
-	const valid = $derived(problems.every((p) => p === null));
+	// The panel: a copy of one template (or a new one: `at` = -1) until it is saved.
+	let at = $state<number | null>(null);
+	let draft = $state<WaTemplate>(blankTemplate());
+	let before = '';
+	let message = $state('');
+	let attempt = $state(0);
+
+	const open = $derived(at !== null);
+	const problem = $derived(open ? templateProblem(draft, at === -1 ? [...templates, draft] : templates.map((t, i) => (i === at ? draft : t))) : null);
+	const dirty = $derived(open && JSON.stringify($state.snapshot(draft)) !== before);
 
 	async function load() {
 		try {
@@ -39,43 +57,90 @@
 
 	onMount(() => void load());
 
-	function addField(t: WaTemplate) {
-		if (t.params.length >= 8) return;
-		t.params = [...t.params, 'first_name'];
-		if (t.param_names.length) t.param_names = [...t.param_names, ''];
+	function openAt(i: number) {
+		draft = $state.snapshot(i === -1 ? blankTemplate() : templates[i]) as WaTemplate;
+		before = JSON.stringify(draft);
+		message = '';
+		at = i;
 	}
 
-	function removeField(t: WaTemplate, i: number) {
-		t.params = t.params.filter((_, j) => j !== i);
-		t.param_names = t.param_names.filter((_, j) => j !== i);
+	async function close() {
+		if (dirty) {
+			const ok = await confirmAction({
+				title: 'Close without saving?',
+				body: 'What you changed in this template is not saved yet.',
+				confirmLabel: 'Close without saving',
+				cancelLabel: 'Keep editing',
+				danger: true
+			});
+			if (!ok) return;
+		}
+		at = null;
 	}
 
-	function named(t: WaTemplate, on: boolean) {
-		t.param_names = on ? t.params.map(() => '') : [];
+	function addField() {
+		if (draft.params.length >= 8) return;
+		draft.params = [...draft.params, 'first_name'];
+		if (draft.param_names.length) draft.param_names = [...draft.param_names, ''];
 	}
 
-	async function save() {
-		shown = true;
-		if (!valid || saving) return;
+	function removeField(i: number) {
+		draft.params = draft.params.filter((_, j) => j !== i);
+		draft.param_names = draft.param_names.filter((_, j) => j !== i);
+	}
+
+	function named(on: boolean) {
+		draft.param_names = on ? draft.params.map(() => '') : [];
+	}
+
+	/** The whole list goes to the server in one request. True when it was saved. */
+	async function put(next: WaTemplate[], done: string): Promise<boolean> {
+		if (saving) return false;
 		saving = true;
 		try {
-			const res = await sendJson(fetch, 'PUT', '/api/sales/whatsapp/templates', { templates });
+			const res = await sendJson(fetch, 'PUT', '/api/sales/whatsapp/templates', { templates: next });
 			if (!res.ok) throw new Error('save');
 			const t = (await res.json()) as WaTemplates;
 			templates = t.templates;
 			health = t.number_health;
-			shown = false;
-			toast('Saved');
+			toast(done);
+			return true;
 		} catch {
 			toast('We could not save the templates. Try again.', 'error');
+			return false;
 		} finally {
 			saving = false;
 		}
 	}
+
+	async function saveTemplate(event: SubmitEvent) {
+		event.preventDefault();
+		message = '';
+		if (problem) {
+			message = problem;
+			attempt++;
+			return;
+		}
+		const copy = $state.snapshot(draft) as WaTemplate;
+		const next = at === -1 ? [...templates, copy] : templates.map((t, i) => (i === at ? copy : t));
+		if (await put(next, 'Saved')) at = null;
+	}
+
+	async function remove(i: number) {
+		const t = templates[i];
+		const ok = await confirmAction({
+			title: `Remove ${t.label || t.name}?`,
+			body: 'The team can no longer send it. Messages already sent stay in their history.',
+			confirmLabel: 'Remove',
+			cancelLabel: 'Keep it',
+			danger: true
+		});
+		if (!ok) return;
+		await put(templates.filter((_, j) => j !== i), 'Template removed');
+	}
 </script>
 
-<section class="wa-settings" aria-labelledby="wa-settings-h" data-testid="wa-settings">
-	<h2 id="wa-settings-h">WhatsApp</h2>
+<section class="wa-settings" aria-label="WhatsApp" data-testid="wa-settings">
 	<p class="health" class:warn={healthWarns(health)} role="status">{healthLine(health)}</p>
 
 	{#if !loaded}
@@ -84,96 +149,110 @@
 		<p class="muted" role="alert">We could not load the templates. <button type="button" class="btn text small" onclick={load}>Try again</button></p>
 	{:else}
 		<p class="muted">Templates are written and approved in WhatsApp first. Add one here with its exact name to let the team send it.</p>
-		{#each templates as t, i (i)}
-			<fieldset class="tpl">
-				<legend>{t.label || 'New template'}</legend>
-				<div class="grid">
-					<label>Name in WhatsApp<input class="input" bind:value={t.name} autocomplete="off" /></label>
-					<label>Language<input class="input" bind:value={t.language} autocomplete="off" /></label>
-					<label>What the team sees<input class="input" bind:value={t.label} /></label>
-				</div>
-				<label class="wide">What it says (for the team's eyes; use {'{first_name}'}, {'{company}'}, {'{rep_name}'})
-					<textarea class="input" rows="2" bind:value={t.preview}></textarea>
-				</label>
-				<div class="fields">
-					<p class="label">Fields, in order</p>
-					{#each t.params as p, j (j)}
-						<div class="field">
-							<div class="pick">
-								<Select label={`Field ${j + 1}`} bind:value={t.params[j]} options={FIELDS.map((f) => ({ value: f, label: FIELD_LABEL[f] }))} />
-							</div>
-							{#if t.param_names.length}
-								<input class="input" aria-label={`WhatsApp name of field ${j + 1}`} placeholder="Name in WhatsApp" bind:value={t.param_names[j]} />
-							{/if}
-							<button type="button" class="btn text small" onclick={() => removeField(t, j)}>Remove field</button>
-						</div>
-					{/each}
-					<div class="field">
-						<button type="button" class="btn quiet small" onclick={() => addField(t)} disabled={t.params.length >= 8}>Add a field</button>
-						<label class="check"><input type="checkbox" class="switch" role="switch" checked={t.param_names.length > 0} onchange={(e) => named(t, e.currentTarget.checked)} /> The template names its fields</label>
-					</div>
-				</div>
-				<div class="foot">
-					<label class="check"><input type="checkbox" class="switch" role="switch" bind:checked={t.active} /> The team can send it</label>
-					<button type="button" class="btn text small" onclick={() => (templates = templates.filter((_, j) => j !== i))}>Remove template</button>
-				</div>
-				{#if shown && problems[i]}<p class="problem" role="alert">{problems[i]}</p>{/if}
-			</fieldset>
-		{/each}
-		<SettingsFoot>
-			<button type="button" class="btn quiet" onclick={() => (templates = [...templates, blankTemplate()])}>Add a template</button>
-			<button type="button" class="btn" disabled={saving} onclick={save} data-testid="wa-settings-save">{saving ? 'Saving…' : 'Save'}</button>
-		</SettingsFoot>
+		<List
+			label="Templates"
+			count={templates.length}
+			columns={{ name: 'What the team sees', detail: 'Language', status: 'Who can send it', menu: true, statusWidth: '12rem' }}
+			testid="wa-templates"
+		>
+			{#snippet side()}<button type="button" class="btn quiet small" onclick={() => openAt(-1)} data-testid="wa-add">Add a template</button>{/snippet}
+			{#snippet empty()}<EmptyState line="No templates yet. Add one to let the team start a WhatsApp conversation." />{/snippet}
+			{#each templates as t, i (t.name + i)}
+				<ListRow
+					name={t.label || t.name}
+					onopen={() => openAt(i)}
+					selected={at === i}
+					detail={rowDetail(t)}
+					statusWidth="12rem"
+					menu={[{ label: 'Edit…', onselect: () => openAt(i) }, { type: 'separator' }, { label: 'Remove…', danger: true, onselect: () => void remove(i) }]}
+					testid="wa-template-row"
+				>
+					{#snippet status()}<Status kind={t.active ? 'done' : 'neutral'} text={t.active ? 'The team can send it' : 'Not offered'} />{/snippet}
+				</ListRow>
+			{/each}
+		</List>
 	{/if}
 </section>
+
+<SidePanel key={at === null ? null : String(at)} title={at === -1 ? 'Add a template' : `Edit ${draft.label || draft.name || 'template'}`} onclose={() => void close()} testid="wa-panel">
+	<form id="wa-template-form" class="ui-form panel" onsubmit={saveTemplate} novalidate>
+		<FormMessage {message} {attempt} />
+		<Field label="Name in WhatsApp" hint="The exact name WhatsApp approved: lower-case letters, digits and underscores.">
+			{#snippet children(a)}<input class="input" bind:value={draft.name} autocomplete="off" {...a.input} data-testid="wa-name" />{/snippet}
+		</Field>
+		<Field label="Language">
+			{#snippet children(a)}<Select value={draft.language} options={languageOptions(draft.language)} onValueChange={(v) => (draft.language = v)} {...a.kit} testid="wa-language" />{/snippet}
+		</Field>
+		<Field label="What the team sees">
+			{#snippet children(a)}<input class="input" bind:value={draft.label} {...a.input} data-testid="wa-label" />{/snippet}
+		</Field>
+		<Field label="What it says" hint={'For the team\'s eyes. Use {first_name}, {company} and {rep_name}.'} width="full">
+			{#snippet children(a)}<textarea class="input" rows="3" bind:value={draft.preview} {...a.input}></textarea>{/snippet}
+		</Field>
+		<fieldset class="fields">
+			<legend>Fields, in order</legend>
+			{#each draft.params as _p, j (j)}
+				<div class="field">
+					<div class="pick">
+						<Select label={`Field ${j + 1}`} bind:value={draft.params[j]} options={FIELDS.map((f) => ({ value: f, label: FIELD_LABEL[f] }))} />
+					</div>
+					{#if draft.param_names.length}
+						<input class="input" aria-label={`WhatsApp name of field ${j + 1}`} placeholder="Name in WhatsApp" bind:value={draft.param_names[j]} />
+					{/if}
+					<button type="button" class="btn text small" onclick={() => removeField(j)}>Remove field {j + 1}</button>
+				</div>
+			{/each}
+			<div class="field">
+				<button type="button" class="btn quiet small" onclick={addField} disabled={draft.params.length >= 8}>Add a field</button>
+			</div>
+			<label class="check"><input type="checkbox" class="switch" role="switch" checked={draft.param_names.length > 0} onchange={(e) => named(e.currentTarget.checked)} /> The template names its fields</label>
+		</fieldset>
+		<label class="check"><input type="checkbox" class="switch" role="switch" bind:checked={draft.active} data-testid="wa-active" /> The team can send it</label>
+	</form>
+	{#snippet footer()}
+		<button type="button" class="btn quiet" onclick={() => void close()}>Cancel</button>
+		<button type="submit" form="wa-template-form" class="btn" aria-disabled={saving ? 'true' : undefined} data-testid="wa-settings-save">{saving ? 'Saving…' : 'Save template'}</button>
+	{/snippet}
+</SidePanel>
 
 <style>
 	.wa-settings {
 		display: grid;
 		gap: var(--space-3);
 	}
-	h2 {
-		margin: 0;
-		font: var(--t-head);
-		color: var(--text-strong);
-	}
 	p {
 		margin: 0;
+	}
+	.muted {
+		color: var(--text-2);
 	}
 	.warn {
 		color: var(--warning);
 	}
-	.tpl {
+	.panel {
 		display: grid;
 		gap: var(--space-3);
-		padding: var(--space-3);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-card);
 	}
-	.grid {
+	.fields {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-		gap: var(--space-3);
+		gap: var(--space-2);
+		margin: 0;
+		padding: 0;
+		border: 0;
 	}
-	label {
-		display: grid;
-		gap: var(--space-1);
+	.fields legend {
+		padding: 0;
+		margin-bottom: var(--space-1);
 		font: var(--t-label);
+		color: var(--text-2);
 	}
 	.pick {
 		min-width: 10rem;
 	}
-	.field,
-	.foot {
+	.field {
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);
 		align-items: center;
-	}
-	.foot {
-		justify-content: space-between;
-	}
-	.problem {
-		color: var(--danger);
 	}
 </style>

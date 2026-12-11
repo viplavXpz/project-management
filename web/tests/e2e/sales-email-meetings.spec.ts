@@ -120,7 +120,7 @@ test('the sales lead connects Google from Settings > Email and calendar', async 
 	await page.goto('/settings/sales/email');
 	await hydrated(page);
 	const templates = page.getByTestId('email-settings');
-	await expect(templates.getByRole('heading', { name: 'Email templates' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Email templates', level: 1 })).toBeVisible();
 	await expect(templates.getByTestId('email-template-row').first()).toContainText('Xperienz brochure');
 });
 
