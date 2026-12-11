@@ -87,4 +87,14 @@ describe('Setup (the block\'s checklist)', () => {
 		w.s.setHidden(false);
 		expect(w.s.hidden).toBe(false);
 	});
+
+	it('in a preview the mark is ignored and never written (M3)', () => {
+		const w = world([[]]);
+		w.s.start({ person: 'p', preview: false });
+		w.s.setHidden(true);
+		w.s.start({ person: 'p', preview: true });
+		expect(w.s.hidden).toBe(false);
+		w.s.setHidden(false);
+		expect(JSON.parse(w.kept.get(HIDDEN_KEY) ?? '[]')).toEqual(['p']);
+	});
 });

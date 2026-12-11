@@ -1,6 +1,7 @@
 /**
  * The setup checklist (UI redesign spec Part 3, "Setup checklist"; Task F2): what the sidebar's
- * block says and where it leads, the Setup page's links, who has that page (ruling R24), the
+ * block says, when it is drawn (R43) and where it leads, each item's title and line, the Setup
+ * page's links, who has that page (ruling R24), the
  * person's "hide it" mark, and when the block reads `GET /api/setup` again. Pure, so the unit
  * tests read it; `store.svelte.ts` holds this tab's answer.
  */
@@ -25,17 +26,87 @@ export function progress(items: SetupItem[]): { done: number; total: number } {
 	return { done: items.filter((i) => i.done).length, total: items.length };
 }
 
-/** The block is drawn while something is still open and the person has not hidden it. */
-export function visible(items: SetupItem[], hidden: boolean): boolean {
-	return !hidden && items.some((i) => !i.done);
-}
-
 /** R24: the Setup page is for holders of `sales.settings`, `users.manage` or `settings.manage`
  *  (the studio's people; a client's checklist is Not found). */
 export function mayOpenSetup(me: Me): boolean {
 	if (me.side !== 'studio') return false;
 	const studio = me.studio_caps;
 	return (me.sales_caps ?? []).includes('sales.settings') || studio.includes('users.manage') || studio.includes('settings.manage');
+}
+
+/**
+ * Each item's title by its state (controller's words): while it is open, what to do; once done,
+ * what is now true. The ids and their facts are the API's (Task A3); an id not here keeps the
+ * API's label.
+ */
+export const TITLES: Record<string, { todo: string; done: string }> = {
+	google: { todo: 'Connect your Google account', done: 'Your Google account is connected' },
+	calling_reps: { todo: 'Set up calling for each rep', done: 'Calling is set up for each rep' },
+	calling_server: { todo: 'Set up calling on the server', done: 'Calling is set up on the server' },
+	whatsapp_real: { todo: 'Switch WhatsApp to real messages', done: 'WhatsApp sends real messages' },
+	email_notices: { todo: 'Turn on email notices', done: 'Email notices are on' },
+	apollo: { todo: 'Connect Apollo', done: 'Apollo is connected' },
+	ai_helper: { todo: 'Give the AI helper its key', done: 'The AI helper is ready' },
+	invite_team: { todo: 'Invite your team', done: 'Your team is invited' }
+};
+
+export function title(item: SetupItem): string {
+	const t = TITLES[item.id];
+	return t ? (item.done ? t.done : t.todo) : item.label;
+}
+
+/** Done items whose detail adds a fact to the title ("14 people are active in the studio.",
+ *  "4 of 4 reps are set up"); the others' done detail only says the title again. */
+const DONE_FACT = new Set(['calling_reps', 'invite_team']);
+
+/** The line under the title: what is missing and why while open; once done, only a fact the title
+ *  does not give (else nothing). */
+export function shownDetail(item: SetupItem): string | null {
+	if (!item.done) return item.detail;
+	return DONE_FACT.has(item.id) ? item.detail : null;
+}
+
+/** "Only the person who runs the server can change this." while such an item is open. */
+export function ownerLine(item: SetupItem): boolean {
+	return item.owner_only && !item.done;
+}
+
+/** Whether the person may open a settings address (its path is in their own Settings menu,
+ *  `settingsPlace` in `$lib/shell/items`). */
+export type Reachable = (href: string) => boolean;
+
+/** The item's page, when the person may open it (I1: a custom role may hold the item's right but
+ *  not the page's, which would be Not found). */
+export function placeOf(item: SetupItem, reachable: Reachable): string | null {
+	if (item.owner_only || !item.href || !reachable(item.href)) return null;
+	return item.href;
+}
+
+/** An open item the person can fix themselves. */
+export function actionable(item: SetupItem, reachable: Reachable): boolean {
+	return !item.done && placeOf(item, reachable) !== null;
+}
+
+/** Who looks at the block. */
+export interface Viewer {
+	/** Has the Setup page (R24). */
+	page: boolean;
+	/** Holds `settings.manage` (an Admin, who sees the server's items as theirs to chase: R43). */
+	admin: boolean;
+	reachable: Reachable;
+}
+
+/**
+ * Whether the block is drawn (R43): not hidden (the mark counts only for someone with the Setup
+ * page, where they can show it again), and something open: for an Admin any open item, server
+ * items included; for anyone else an open item they can fix themselves. When only the server's
+ * items are left it goes away; the Setup page still lists everything.
+ */
+export function visible(items: SetupItem[], hidden: boolean, viewer: Viewer): boolean {
+	if (hidden && viewer.page) return false;
+	const open = items.filter((i) => !i.done);
+	if (open.length === 0) return false;
+	return viewer.admin || open.some((i) => actionable(i, viewer.reachable));
 }
 
 /** What the sidebar's block shows. */
@@ -52,20 +123,20 @@ export interface Block {
 const ITEM_ICON: Record<string, string> = { google: 'mail', calling_reps: 'phone', invite_team: 'users' };
 
 /**
- * The block, or null when it is not drawn. With the Setup page: "Setup: 1 of 3", opening it.
- * Without it (a rep, whose only item is Google): the first open item they can act on, by its own
- * label ("Connect your Google account"), opening its page. They cannot hide it (there would be
- * no page to show it again from), and an item only the server's owner can fix gives them none.
+ * The block, or null when it is not drawn (`visible`). With the Setup page: "Setup: 1 of 3"
+ * (every item counted, as the page does), opening it. Without it (a rep, whose only item is
+ * Google): the first open item they can fix, by its title ("Connect your Google account"),
+ * opening its page.
  */
-export function block(items: SetupItem[], hidden: boolean, mayOpenPage: boolean): Block | null {
-	if (mayOpenPage) {
-		if (!visible(items, hidden)) return null;
+export function block(items: SetupItem[], hidden: boolean, viewer: Viewer): Block | null {
+	if (!visible(items, hidden, viewer)) return null;
+	if (viewer.page) {
 		const { done, total } = progress(items);
 		return { text: `Setup: ${done} of ${total}`, href: SETUP_PAGE, icon: 'list-check', progress: done / total };
 	}
-	const next = items.find((i) => !i.done && !i.owner_only && i.href);
+	const next = items.find((i) => actionable(i, viewer.reachable));
 	if (!next?.href) return null;
-	return { text: next.label, href: next.href, icon: ITEM_ICON[next.id] ?? 'list-check', progress: null };
+	return { text: title(next), href: next.href, icon: ITEM_ICON[next.id] ?? 'list-check', progress: null };
 }
 
 /** The settings pages an item is fixed in, by the name the Settings menu gives them. */
@@ -76,10 +147,11 @@ const PLACE: Record<string, string> = {
 };
 
 /** The item's link on the Setup page, named for the place ("Open Calling"); null when only the
- *  server's owner can fix it, or there is no page. */
-export function linkName(item: SetupItem): string | null {
-	if (item.owner_only || !item.href) return null;
-	const place = PLACE[item.href.split(/[?#]/)[0]];
+ *  server's owner can fix it, there is no page, or the person may not open it. */
+export function linkName(item: SetupItem, reachable: Reachable): string | null {
+	const href = placeOf(item, reachable);
+	if (!href) return null;
+	const place = PLACE[href.split(/[?#]/)[0]];
 	return place ? `Open ${place}` : 'Open the page';
 }
 
@@ -96,9 +168,9 @@ function hiders(raw: string | null): string[] {
 }
 
 /** Whether this person hid the block. Kept per person: on a shared browser one person's choice is
- *  not the next person's, and an Admin's own choice is not the person they preview. */
-export function hiddenFor(raw: string | null, person: string): boolean {
-	return hiders(raw).includes(person);
+ *  not the next person's. `null`: a preview, where the mark is ignored (M3, R43). */
+export function hiddenFor(raw: string | null, person: string | null): boolean {
+	return person !== null && hiders(raw).includes(person);
 }
 
 /** The stored value with this person's mark set or cleared. */

@@ -284,7 +284,8 @@
 		visibility: hidden;
 	}
 	/* Tighter than the More sheet's rows (a pointer, not a thumb), so the Admin's whole main menu
-	   fits a 1366x768 laptop. */
+	   fits a 1366x768 laptop with the setup block hidden; with it, the fade (the foot's rows are as
+	   tight, SidebarFoot). */
 	.menu :global(.ui-navrow) {
 		min-height: 34px;
 		padding-block: 5px;

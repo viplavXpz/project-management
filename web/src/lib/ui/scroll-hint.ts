@@ -73,7 +73,8 @@ export function orphaned(heading: Span, first: Span | null, view: Span): boolean
  * - `data-marked-above` / `data-marked-below` while an item with a count or mark (`[data-marked]`)
  *   is out of view that way (the owner draws a dot);
  * - the open item (`[aria-current="page"]`) is scrolled into view when it first shows, each
- *   time it changes and when the list's height changes, `FADE` px clear of an edge, so the fade never covers it (the owner gives the
+ *   time it changes, and when the list's height changes if it was in view before, `FADE` px clear
+ *   of an edge, so the fade never covers it (the owner gives the
  *   list `scroll-padding-block` of the same, for a row reached by Tab);
  * - a heading marked `[data-keep-with-next]` (its group's first item is the first `li` after it)
  *   gets `data-orphan` while its first item is cut off below it.
@@ -83,12 +84,17 @@ export const FADE = 44;
 
 export function scrollHintY(node: HTMLElement) {
 	let current: Element | null = null;
+	// Whether the open item was in view when last looked at: a change of height puts it back only
+	// then (a menu the person scrolled away from it stays where they left it).
+	let openWasIn = false;
 	const mark = () => {
 		const e = edgesY(node);
 		node.toggleAttribute('data-more-top', e.top);
 		node.toggleAttribute('data-more-bottom', e.bottom);
 		const r = node.getBoundingClientRect();
 		const view = { top: r.top, bottom: r.top + node.clientHeight };
+		const open = node.querySelector('[aria-current="page"]');
+		openWasIn = !!open && place(open.getBoundingClientRect(), view) === 'in';
 		let above = false;
 		let below = false;
 		for (const el of node.querySelectorAll('[data-marked]')) {
@@ -104,10 +110,10 @@ export function scrollHintY(node: HTMLElement) {
 		}
 	};
 	// `resized`: the list got shorter or longer (the window, or the foot under it: the setup block
-	// drawn once its answer comes) and the open item is put back in view the same way.
+	// drawn once its answer comes) and the open item, in view before, is put back the same way.
 	const follow = (resized = false) => {
 		const open = node.querySelector('[aria-current="page"]');
-		if (open && (open !== current || resized) && node.scrollHeight > node.clientHeight) {
+		if (open && (open !== current || (resized && openWasIn)) && node.scrollHeight > node.clientHeight) {
 			const r = node.getBoundingClientRect();
 			const b = open.getBoundingClientRect();
 			// Only when it is out of view or under a fade (nothing moves under the person's pointer

@@ -80,6 +80,11 @@
 		padding-top: var(--space-2);
 		border-top: 1px solid var(--border);
 	}
+	/* As tight as the menu's rows (34 px, R37): the foot's room is the menu's. */
+	.foot :global(.ui-navrow) {
+		min-height: 34px;
+		padding-block: 5px;
+	}
 	.who {
 		display: flex;
 		align-items: center;

@@ -52,7 +52,7 @@
 	import GuideOverlay from '$lib/guides/Overlay.svelte';
 	import { guides } from '$lib/guides/run.svelte';
 	// The shell (Part 1): the menu's rules, its pieces, the fold, the counts, the way back.
-	import { backFromSettings, barItems, brandName, inSettings, mainGroups, settingsGroups } from '$lib/shell/items';
+	import { backFromSettings, barItems, brandName, inSettings, mainGroups, settingsGroups, settingsPlace } from '$lib/shell/items';
 	import Sidebar from '$lib/shell/Sidebar.svelte';
 	import TopStrip from '$lib/shell/TopStrip.svelte';
 	import BottomBar from '$lib/shell/BottomBar.svelte';
@@ -185,7 +185,7 @@
 
 	// The setup checklist (studio side only: a client's is Not found): read once per page load,
 	// and again after the person leaves a Settings page, where every item is fixed (`rereadAfter`;
-	// coming back from Google is a page load). A preview reads once (R15).
+	// coming back from Google is a page load). A preview reads once (R15) and ignores the hide mark.
 	onMount(() => {
 		if (data.me.side !== 'studio') return;
 		return setup.start({ person: data.me.user_id, preview: !!data.me.preview_of });
@@ -193,7 +193,14 @@
 	afterNavigate(({ from, to }) => {
 		if (to) setup.moved(from?.url.pathname ?? null, to.url.pathname);
 	});
-	const setupBlock = $derived(setup.items ? setupBlockOf(setup.items, setup.hidden, mayOpenSetup(data.me)) : null);
+	// R43: an Admin (settings.manage) sees it while anything is open; anyone else while something
+	// they can fix themselves is (a link to a page of their own Settings menu, I1).
+	const setupViewer = $derived({
+		page: mayOpenSetup(data.me),
+		admin: data.me.side === 'studio' && data.me.studio_caps.includes('settings.manage'),
+		reachable: settingsPlace(data.me)
+	});
+	const setupBlock = $derived(setup.items ? setupBlockOf(setup.items, setup.hidden, setupViewer) : null);
 
 	// The Ask button shows only when the API says the helper is available to this person: asked
 	// once per page load (and again when an admin changes the switch). What this tab said to the

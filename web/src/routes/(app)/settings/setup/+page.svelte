@@ -9,6 +9,7 @@
 	import Checklist from '$lib/setup/Checklist.svelte';
 	import { progress } from '$lib/setup/setup';
 	import { setup } from '$lib/setup/store.svelte';
+	import { settingsPlace } from '$lib/shell/items';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
@@ -50,7 +51,7 @@
 </PageHeader>
 
 {#if data.items.length}
-	<Checklist items={data.items} />
+	<Checklist items={data.items} reachable={settingsPlace(data.me)} />
 {:else}
 	<EmptyState line="Nothing to set up." testid="setup-empty" />
 {/if}

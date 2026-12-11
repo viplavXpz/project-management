@@ -2,28 +2,32 @@
 	/**
 	 * The setup checklist in full (spec Part 3): one row per item, a tick when it is done and an
 	 * open circle when it is not (the shape says it, and the words for a screen reader, never the
-	 * colour alone), what is missing and why under it, and its place: a link named for the page
-	 * ("Open Calling"), or, for what only the server's owner can change, that sentence and no link.
+	 * colour alone). Open: its title says what to do, the line under it what is missing and why, and
+	 * its place: a link named for the page ("Open Calling") when the person may open it, or, for
+	 * what only the server's owner can change, that sentence and no link. Done: its title says what
+	 * is true, and nothing else but a line that adds a fact ("14 people are active in the studio.").
 	 */
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CHECK } from '$lib/ui/icons';
-	import { OWNER_ONLY, linkName, type SetupItem } from './setup';
+	import { OWNER_ONLY, linkName, ownerLine, placeOf, shownDetail, title, type Reachable, type SetupItem } from './setup';
 
-	let { items }: { items: SetupItem[] } = $props();
+	let { items, reachable }: { items: SetupItem[]; reachable: Reachable } = $props();
 </script>
 
 <ul class="checklist" data-testid="setup-list">
 	{#each items as item (item.id)}
-		{@const link = linkName(item)}
+		{@const href = placeOf(item, reachable)}
+		{@const link = linkName(item, reachable)}
+		{@const detail = shownDetail(item)}
 		<li class="row" class:done={item.done} data-testid="setup-item" data-id={item.id} data-done={item.done}>
 			<span class="mark" aria-hidden="true">{#if item.done}<Icon path={CHECK} size={14} />{/if}</span>
 			<div class="text">
-				<h2 class="label">{item.label}<span class="sr-only">{item.done ? ', done' : ', to do'}</span></h2>
-				<p class="detail">{item.detail}</p>
-				{#if item.owner_only}
+				<h2 class="label">{title(item)}<span class="sr-only">{item.done ? ', done' : ', to do'}</span></h2>
+				{#if detail}<p class="detail">{detail}</p>{/if}
+				{#if ownerLine(item)}
 					<p class="owner">{OWNER_ONLY}</p>
-				{:else if link && item.href}
-					<a class="btn quiet" href={item.href}>{link}</a>
+				{:else if link && href && !item.done}
+					<a class="btn quiet" href={href}>{link}</a>
 				{/if}
 			</div>
 		</li>

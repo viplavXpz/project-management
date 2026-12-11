@@ -750,7 +750,7 @@ async function menuView(page: Page) {
 }
 const inView = (b: Span, v: Span) => b.top >= v.top - 1 && b.bottom <= v.bottom + 1;
 
-test("#5: at 1366x768 the Admin's whole main menu fits; the Settings menu says there is more, points at a count below, keeps the open item in view and never shows a heading alone", async ({ page }) => {
+test("#5: at 1366x768 the Admin's whole main menu fits with the setup block hidden; with it, the fade; the Settings menu says there is more, points at a count below, keeps the open item in view and never shows a heading alone", async ({ page }) => {
 	await page.setViewportSize(DESKTOP);
 	await signInAs(page, world.people.admin.email);
 	// The foot as S-fix2 measured it: the setup block (Task F2; the Admin has 5 of 8 open) hidden
@@ -768,7 +768,7 @@ test("#5: at 1366x768 the Admin's whole main menu fits; the Settings menu says t
 	await open(page, '/');
 	await expect(page.getByTestId('setup-block')).toBeVisible();
 	const withBlock = await menuView(page);
-	expect(withBlock.scroll, 'at most the block\'s own row more').toBeLessThanOrEqual(38);
+	expect(withBlock.scroll, 'at most the block\'s own row more').toBeLessThanOrEqual(36);
 	if (withBlock.scroll > 0) await expect(menuOf(page)).toHaveAttribute('data-more-bottom', '');
 
 	// Settings: longer than the window. The fade says so, and Health's problem below gets the dot.

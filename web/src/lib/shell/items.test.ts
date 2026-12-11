@@ -7,6 +7,7 @@ import {
 	mainGroups,
 	oldSettingsAddress,
 	settingsGroups,
+	settingsPlace,
 	type NavGroup
 } from './items';
 
@@ -349,4 +350,20 @@ describe('the old settings addresses (spec table, R3)', () => {
 		'%s has none',
 		(p) => expect(oldSettingsAddress(p)).toBeNull()
 	);
+});
+
+describe('settingsPlace (the setup checklist links only to pages of the person\'s own Settings menu, I1)', () => {
+	const studio = (studio_caps: string[], sales_caps: string[]) => ({ side: 'studio', studio_caps, sales_caps });
+	test('a sales lead may open Calling and Email and calendar, not People', () => {
+		const may = settingsPlace(studio([], ['sales.use', 'sales.settings', 'sales.calling_admin']));
+		expect(may('/settings/sales/calling')).toBe(true);
+		expect(may('/settings/email')).toBe(true);
+		expect(may('/settings/people?invite=1')).toBe(false);
+	});
+	test('a custom role with calling_admin but not sales.settings has no Calling page', () => {
+		expect(settingsPlace(studio([], ['sales.use', 'sales.calling_admin']))('/settings/sales/calling')).toBe(false);
+	});
+	test('users.manage opens People, its query aside', () => {
+		expect(settingsPlace(studio(['users.manage'], []))('/settings/people?invite=1')).toBe(true);
+	});
 });

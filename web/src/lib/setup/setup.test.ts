@@ -3,16 +3,21 @@ import {
 	HIDDEN_KEY,
 	OWNER_ONLY,
 	SETUP_PAGE,
+	TITLES,
 	block,
 	hiddenFor,
 	linkName,
 	mayOpenSetup,
 	normalize,
+	ownerLine,
 	progress,
 	rereadAfter,
+	shownDetail,
+	title,
 	visible,
 	withHidden,
-	type SetupItem
+	type SetupItem,
+	type Viewer
 } from './setup';
 
 // Items as GET /api/setup answers them (Task A3's report: the Admin's eight on the test server).
@@ -31,6 +36,11 @@ const INVITE = (done = true) => ({ ...item('invite_team', done, '/settings/peopl
 const SERVER = (id: string, done: boolean) => item(id, done, null, true);
 /** The sales lead's three (google, calling_reps, apollo). */
 const LEAD = [GOOGLE(), CALLING_REPS(), APOLLO()];
+const ALL = () => true;
+/** Whose block: the sales lead (the Setup page, not an Admin), the Admin, a rep. */
+const LEAD_VIEW: Viewer = { page: true, admin: false, reachable: ALL };
+const ADMIN_VIEW: Viewer = { page: true, admin: true, reachable: ALL };
+const REP_VIEW: Viewer = { page: false, admin: false, reachable: (h) => h === '/settings/email' };
 
 describe('progress', () => {
 	it('counts the done items of all of them', () => {
@@ -40,55 +50,112 @@ describe('progress', () => {
 	});
 });
 
-describe('visible', () => {
-	it('draws the block while an item is open and the person has not hidden it', () => {
-		expect(visible(LEAD, false)).toBe(true);
-		expect(visible(LEAD, true)).toBe(false);
+describe('visible (R43)', () => {
+	it('draws the block while an item the person can fix is open and they have not hidden it', () => {
+		expect(visible(LEAD, false, LEAD_VIEW)).toBe(true);
+		expect(visible(LEAD, true, LEAD_VIEW)).toBe(false);
 	});
 	it('draws nothing with nothing open, or nothing at all', () => {
-		expect(visible([GOOGLE(true), APOLLO(true)], false)).toBe(false);
-		expect(visible([], false)).toBe(false);
+		expect(visible([GOOGLE(true), APOLLO(true)], false, LEAD_VIEW)).toBe(false);
+		expect(visible([], false, ADMIN_VIEW)).toBe(false);
+	});
+	it("only the server's items open: an Admin still sees it, a sales lead does not", () => {
+		const serverOnly = [GOOGLE(true), CALLING_REPS(true), APOLLO(false)];
+		expect(visible(serverOnly, false, LEAD_VIEW)).toBe(false);
+		expect(visible([...serverOnly, SERVER('whatsapp_real', false)], false, ADMIN_VIEW)).toBe(true);
+		// The Admin's hide mark still counts.
+		expect(visible(serverOnly, true, ADMIN_VIEW)).toBe(false);
+	});
+	it('an open item whose page the person may not open (I1) does not count for them', () => {
+		const noCalling: Viewer = { page: true, admin: false, reachable: (h) => h !== '/settings/sales/calling' };
+		expect(visible([GOOGLE(true), CALLING_REPS(false), APOLLO(false)], false, noCalling)).toBe(false);
 	});
 });
 
 describe('block', () => {
-	it('"Setup: {done} of {total}", opening the Setup page, with its progress', () => {
-		expect(block(LEAD, false, true)).toEqual({ text: 'Setup: 1 of 3', href: SETUP_PAGE, icon: 'list-check', progress: 1 / 3 });
+	it('"Setup: {done} of {total}" (every item counted), opening the Setup page, with its progress', () => {
+		expect(block(LEAD, false, LEAD_VIEW)).toEqual({ text: 'Setup: 1 of 3', href: SETUP_PAGE, icon: 'list-check', progress: 1 / 3 });
+		const serverOnly = [GOOGLE(true), CALLING_REPS(true), APOLLO(false)];
+		expect(block(serverOnly, false, ADMIN_VIEW)?.text).toBe('Setup: 2 of 3');
 	});
 	it('none when hidden or when everything is done', () => {
-		expect(block(LEAD, true, true)).toBeNull();
-		expect(block([GOOGLE(true), CALLING_REPS(true), APOLLO(true)], false, true)).toBeNull();
+		expect(block(LEAD, true, LEAD_VIEW)).toBeNull();
+		expect(block([GOOGLE(true), CALLING_REPS(true), APOLLO(true)], false, LEAD_VIEW)).toBeNull();
 	});
 	it('a rep (google only, no Setup page): "Connect your Google account", opening Email and calendar, no progress line', () => {
-		expect(block([GOOGLE()], false, false)).toEqual({
+		expect(block([GOOGLE()], false, REP_VIEW)).toEqual({
 			text: 'Connect your Google account',
 			href: '/settings/email',
 			icon: 'mail',
 			progress: null
 		});
 		// Connected: nothing to do, nothing drawn.
-		expect(block([GOOGLE(true)], false, false)).toBeNull();
+		expect(block([GOOGLE(true)], false, REP_VIEW)).toBeNull();
 	});
 	it('without the Setup page, hiding is ignored (there is no page to show it again from)', () => {
-		expect(block([GOOGLE()], true, false)?.text).toBe('Connect your Google account');
+		expect(block([GOOGLE()], true, REP_VIEW)?.text).toBe('Connect your Google account');
 	});
 	it('without the Setup page, only an item the person can act on is offered', () => {
-		// google done, apollo (the server's owner's) open: nothing this person can do.
-		expect(block([GOOGLE(true), APOLLO(false)], false, false)).toBeNull();
-		expect(block([GOOGLE(false), APOLLO(false)], false, false)?.href).toBe('/settings/email');
+		expect(block([GOOGLE(true), APOLLO(false)], false, REP_VIEW)).toBeNull();
+		expect(block([GOOGLE(false), APOLLO(false)], false, REP_VIEW)?.href).toBe('/settings/email');
+	});
+	it('I1: never a block that opens a page the person may not open', () => {
+		// A custom role with sales.calling_admin but not the Calling page.
+		const calling: Viewer = { page: false, admin: false, reachable: () => false };
+		expect(block([CALLING_REPS()], false, calling)).toBeNull();
 	});
 });
 
 describe('linkName', () => {
 	it('names the place each item is fixed in', () => {
-		expect(linkName(GOOGLE())).toBe('Open Email and calendar');
-		expect(linkName(CALLING_REPS())).toBe('Open Calling');
-		expect(linkName(INVITE())).toBe('Open People');
+		expect(linkName(GOOGLE(), ALL)).toBe('Open Email and calendar');
+		expect(linkName(CALLING_REPS(), ALL)).toBe('Open Calling');
+		expect(linkName(INVITE(), ALL)).toBe('Open People');
 	});
 	it('none for what only the server owner can change', () => {
-		for (const id of ['calling_server', 'whatsapp_real', 'email_notices', 'ai_helper']) expect(linkName(SERVER(id, false)), id).toBeNull();
-		expect(linkName(APOLLO(false))).toBeNull();
+		for (const id of ['calling_server', 'whatsapp_real', 'email_notices', 'ai_helper']) expect(linkName(SERVER(id, false), ALL), id).toBeNull();
+		expect(linkName(APOLLO(false), ALL)).toBeNull();
 		expect(OWNER_ONLY).toBe('Only the person who runs the server can change this.');
+	});
+	it('I1: none for a page the person may not open (its path is not in their Settings menu)', () => {
+		const people = (h: string) => h.startsWith('/settings/people');
+		expect(linkName(CALLING_REPS(), people)).toBeNull();
+		expect(linkName(INVITE(), people)).toBe('Open People');
+	});
+});
+
+describe('titles, lines and the owner sentence', () => {
+	const IDS = ['google', 'calling_reps', 'calling_server', 'whatsapp_real', 'email_notices', 'apollo', 'ai_helper', 'invite_team'];
+	it('every id has a title to do and a title done', () => {
+		expect(Object.keys(TITLES).sort()).toEqual([...IDS].sort());
+		for (const id of IDS) {
+			expect(TITLES[id].todo, id).toBeTruthy();
+			expect(TITLES[id].done, id).toBeTruthy();
+			expect(TITLES[id].todo, id).not.toBe(TITLES[id].done);
+		}
+	});
+	it('open: what to do; done: what is true', () => {
+		expect(title(SERVER('email_notices', false))).toBe('Turn on email notices');
+		expect(title(SERVER('email_notices', true))).toBe('Email notices are on');
+		expect(title(APOLLO(false))).toBe('Connect Apollo');
+		expect(title(APOLLO(true))).toBe('Apollo is connected');
+		expect(title(SERVER('whatsapp_real', false))).toBe('Switch WhatsApp to real messages');
+		expect(title(SERVER('ai_helper', false))).toBe('Give the AI helper its key');
+		expect(title(SERVER('calling_server', false))).toBe('Set up calling on the server');
+		expect(title(GOOGLE())).toBe('Connect your Google account');
+		expect(title(item('unknown', false, null))).toBe('unknown');
+	});
+	it('a done item shows its title alone, unless its line adds a fact', () => {
+		expect(shownDetail(GOOGLE(false))).toBe('google detail');
+		expect(shownDetail(APOLLO(true))).toBeNull();
+		expect(shownDetail(SERVER('ai_helper', true))).toBeNull();
+		expect(shownDetail(INVITE(true))).toBe('invite_team detail');
+		expect(shownDetail(CALLING_REPS(true))).toBe('calling_reps detail');
+	});
+	it("the server owner's sentence only while the item is open", () => {
+		expect(ownerLine(APOLLO(false))).toBe(true);
+		expect(ownerLine(APOLLO(true))).toBe(false);
+		expect(ownerLine(GOOGLE(false))).toBe(false);
 	});
 });
 
@@ -130,6 +197,9 @@ describe('the hidden mark (localStorage xp.setup.hidden)', () => {
 		expect(hiddenFor('true', 'a')).toBe(false);
 		expect(hiddenFor('{"a":1}', 'a')).toBe(false);
 		expect(hiddenFor(withHidden('not json', 'a', true), 'a')).toBe(true);
+	});
+	it('in a preview (no person) it hides nothing (M3)', () => {
+		expect(hiddenFor(withHidden(null, 'a', true), null)).toBe(false);
 	});
 });
 

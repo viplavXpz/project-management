@@ -174,6 +174,13 @@ export function settingsGroups(me: Me, path: string): NavGroup[] {
 	);
 }
 
+/** Whether the person may open this settings address: its path is one of their own Settings
+ *  menu's pages (the one menu rule; the setup checklist links only to those, I1). */
+export function settingsPlace(me: Me): (href: string) => boolean {
+	const places = new Set(settingsGroups(me, '/settings').flatMap((g) => g.items.map((i) => pathOf(i.href))));
+	return (href) => places.has(pathOf(href));
+}
+
 /** Whether the address is in Settings (`/settings` and below). */
 export function inSettings(path: string): boolean {
 	return under(pathOf(path), '/settings');

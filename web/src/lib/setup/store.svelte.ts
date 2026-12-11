@@ -20,7 +20,8 @@ export class Setup {
 	/** Null until the first answer (and after a failed one): no block. */
 	items = $state<SetupItem[] | null>(null);
 	#raw = $state<string | null>(null);
-	#person = $state('');
+	/** Whose hide mark counts; null in a preview, where it is ignored (M3, R43). */
+	#person = $state<string | null>(null);
 	#deps: SetupDeps;
 	#asked = 0;
 	#preview = false;
@@ -51,7 +52,7 @@ export class Setup {
 	/** The page loaded (the layout mounted): whose mark to read, and the first read. Returns the
 	 *  way to stop: the answer is forgotten (the next person on this tab never sees it). */
 	start({ person, preview }: { person: string; preview: boolean }): () => void {
-		this.#person = person;
+		this.#person = preview ? null : person;
 		this.#preview = preview;
 		try {
 			this.#raw = this.#deps.storage()?.getItem(HIDDEN_KEY) ?? null;
@@ -80,6 +81,7 @@ export class Setup {
 
 	/** "Hide from the sidebar" / "Show in the sidebar" for this person, on this browser. */
 	setHidden(hidden: boolean) {
+		if (this.#person === null) return;
 		this.#raw = withHidden(this.#raw, this.#person, hidden);
 		try {
 			this.#deps.storage()?.setItem(HIDDEN_KEY, this.#raw);

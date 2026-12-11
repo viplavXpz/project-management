@@ -9,7 +9,8 @@
  * connected), calling_reps ("0 of 4 reps are set up") and apollo (no key: the server's owner's);
  * the Admin has all eight, three done (calling_server, ai_helper, invite_team); a rep has google.
  */
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { callingOn } from './calls';
 import { fakeConsent } from './google-consent';
 import { bottomBar, hydrated, mainNav, moreSheet, openMore, settingsNav } from './nav';
 import { localOnly, signInAs } from './sales-helpers';
@@ -70,7 +71,7 @@ test('a sales lead sees "Setup: 0 of 3", opens the three rows, and once Google i
 	await expect(page.getByTestId('setup-item').locator('h2')).toHaveText([
 		'Connect your Google account, to do',
 		'Set up calling for each rep, to do',
-		'Apollo is connected, to do'
+		'Connect Apollo, to do'
 	]);
 	await expect(row(page, 'google')).toContainText('Connect it so your mail and meetings with each lead show on the lead.');
 	await expect(row(page, 'google').getByRole('link', { name: 'Open Email and calendar', exact: true })).toHaveAttribute('href', '/settings/email');
@@ -102,7 +103,10 @@ test('a sales lead sees "Setup: 0 of 3", opens the three rows, and once Google i
 	await block(page).click();
 	await page.waitForURL((u) => u.pathname === '/settings/setup');
 	await expect(row(page, 'google')).toHaveAttribute('data-done', 'true');
-	await expect(row(page, 'google').locator('h2')).toHaveText('Connect your Google account, done');
+	await expect(row(page, 'google').locator('h2')).toHaveText('Your Google account is connected, done');
+	// Done: the title alone (no line that only says it again, no link).
+	await expect(row(page, 'google').locator('p')).toHaveCount(0);
+	await expect(row(page, 'google').getByRole('link')).toHaveCount(0);
 	await expect(page.getByText('1 of 3 done', { exact: true })).toBeVisible();
 });
 
@@ -183,12 +187,19 @@ test('the Admin sees "Setup: 3 of 8"; WhatsApp is the server owner\'s, said plai
 	await page.waitForURL((u) => u.pathname === '/settings/setup');
 	await expect(page.getByTestId('setup-item')).toHaveCount(8);
 	const wa = row(page, 'whatsapp_real');
-	await expect(wa.locator('h2')).toHaveText('WhatsApp sends real messages, to do');
+	await expect(wa.locator('h2')).toHaveText('Switch WhatsApp to real messages, to do');
 	await expect(wa).toContainText('Set on the server: WHATSAPP_PROVIDER');
 	await expect(wa).toContainText('Only the person who runs the server can change this.');
 	await expect(wa.getByRole('link')).toHaveCount(0);
-	await expect(row(page, 'invite_team').getByRole('link', { name: 'Open People', exact: true })).toHaveAttribute('href', '/settings/people?invite=1');
-	await expect(row(page, 'invite_team')).toHaveAttribute('data-done', 'true');
+	// Done: what is true; a line only when it adds a fact; the owner's sentence only while open.
+	const team = row(page, 'invite_team');
+	await expect(team).toHaveAttribute('data-done', 'true');
+	await expect(team.locator('h2')).toHaveText('Your team is invited, done');
+	await expect(team).toContainText('14 people are active in the studio.');
+	await expect(team.getByRole('link')).toHaveCount(0);
+	const server = row(page, 'calling_server');
+	await expect(server.locator('h2')).toHaveText('Calling is set up on the server, done');
+	await expect(server.locator('p')).toHaveCount(0);
 });
 
 test('R42: at 390 the block is in More, before the groups; it opens Setup and More closes', async ({ page }) => {
@@ -201,20 +212,24 @@ test('R42: at 390 the block is in More, before the groups; it opens Setup and Mo
 	await expect(block(sheet)).toHaveAccessibleName('Setup: 0 of 3');
 	await expectBefore(block(sheet), sheet.getByRole('link', { name: /^Today\b/ }), 'the block before the groups');
 	const box = await block(sheet).boundingBox();
-	expect(box?.height ?? 0, 'a 44 px row').toBeGreaterThanOrEqual(44);
+	// A 44 px row (sub-pixel layout gives 43.999996).
+	expect(Math.round(box?.height ?? 0), 'a 44 px row').toBeGreaterThanOrEqual(44);
 	await block(sheet).click();
 	await page.waitForURL((u) => u.pathname === '/settings/setup');
 	await expect(sheet).toHaveCount(0);
 	await expect(page.getByTestId('setup-item')).toHaveCount(3);
 });
 
-test('in a preview: the same rules as the previewed person, read-only (nothing to hide)', async ({ page }) => {
+test('in a preview: the same rules as the previewed person, read-only (nothing to hide), any hide mark ignored', async ({ page }) => {
 	// A preview holds no right that changes things (`can()`), so /api/me and /api/setup answer
 	// without sales.settings and settings.manage's items: the Admin who takes leads keeps the page
 	// (users.manage, settings.manage in the role) with one item, google.
 	const who = world.people.admin_takes_leads;
 	await page.setViewportSize(DESKTOP);
 	await signInAs(page, world.people.admin.email);
+	// M3: a hide mark (the Admin's own, or one for that person) is ignored in a preview.
+	await open(page, '/');
+	await page.evaluate((ids) => localStorage.setItem('xp.setup.hidden', JSON.stringify(ids)), [world.people.admin.id, who.id]);
 	const started = await page.request.post(`/api/admin/preview/${who.id}`);
 	expect(started.status(), await started.text()).toBe(204);
 	await open(page, '/settings/setup');
@@ -224,4 +239,42 @@ test('in a preview: the same rules as the previewed person, read-only (nothing t
 	await expect(row(page, 'google')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'More for Setup', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Show in the sidebar', exact: true })).toHaveCount(0);
+});
+
+/** Connect the signed-in person's Google from Settings > Email and calendar (the fake consent). */
+async function connectGoogle(page: Page, email: string) {
+	await fakeConsent(page, email);
+	await open(page, '/settings/email');
+	await page.getByTestId('google-connection').getByTestId('connect-google-button').click();
+	await expect(page).toHaveURL(/\/settings\/email\?google=connected$/);
+	await hydrated(page);
+}
+
+/** Every rep (the four of "0 of 4 reps are set up") gets a phone at the fake provider. */
+async function everyRepSetUp(request: APIRequestContext) {
+	for (const key of ['rep', 'rep_b', 'sales_lead', 'admin_takes_leads'] as const) await callingOn(request, world.people[key].id);
+}
+
+test("R43: with only the server's items open, a sales lead's block goes away (the page still lists them); an Admin's stays", async ({ page, context, request }) => {
+	await everyRepSetUp(request);
+	await page.setViewportSize(DESKTOP);
+	const lead = world.people.sales_lead;
+	await signInAs(page, lead.email);
+	await connectGoogle(page, lead.email);
+	await open(page, '/sales/today');
+	await expect(mainNav(page)).toBeVisible();
+	await expect(block(page)).toHaveCount(0);
+	await open(page, '/settings/setup');
+	await expect(page.getByText('2 of 3 done', { exact: true })).toBeVisible();
+	await expect(row(page, 'apollo').locator('h2')).toHaveText('Connect Apollo, to do');
+	await expect(row(page, 'apollo')).toContainText('Only the person who runs the server can change this.');
+	await expect(block(page)).toHaveCount(0);
+
+	await context.clearCookies();
+	const admin = world.people.admin;
+	await signInAs(page, admin.email);
+	await connectGoogle(page, admin.email);
+	await open(page, '/');
+	// google, calling_reps, calling_server, ai_helper, invite_team done; WhatsApp, email, Apollo open.
+	await expect(block(page)).toHaveAccessibleName('Setup: 5 of 8');
 });

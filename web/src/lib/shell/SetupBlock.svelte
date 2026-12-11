@@ -31,8 +31,8 @@
 {/if}
 
 <style>
-	/* The line inside the row's own 36 px (the foot's room is the menu's). */
-	.setup.lined {
+	/* The line inside the row's own 34 px (the foot's room is the menu's). */
+	.ui-navrow.setup.lined {
 		padding-top: 4px;
 		padding-bottom: 8px;
 	}
