@@ -2,7 +2,7 @@
 	/**
 	 * Settings > Team: everyone on the studio side with their one role. Each Admin has a "Takes
 	 * leads" switch (off by default: on, they appear among the reps, get a Today list and can be
-	 * given leads). Roles are changed in Admin > People, never here.
+	 * given leads). Roles are changed in Settings > People, never here.
 	 */
 	import { browser } from '$app/env';
 	import { page } from '$app/state';
@@ -60,7 +60,7 @@
 	<h2 id="team-settings-h">Team</h2>
 	<p class="help">
 		Everyone on the studio side, with their one role. Roles are changed in
-		{#if canPeople}<a href="/admin/people">Admin &gt; People</a>{:else}Admin &gt; People{/if}.
+		{#if canPeople}<a href="/settings/people">Settings &gt; People</a>{:else}Settings &gt; People{/if}.
 		An Admin who takes leads appears among the reps, gets a Today list and can be given leads.
 	</p>
 	<FormMessage {message} {attempt} />

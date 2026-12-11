@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { tick } from 'svelte';
+	import { afterNavigate } from '$app/navigation';
 	import { api } from '$lib/api/client';
 	import { formatInstant } from '$lib/format';
 	import { setHealthDot } from '$lib/admin/health-dot.svelte';
@@ -25,7 +27,6 @@
 		testAlertSentence,
 		watchdogSentence
 	} from '$lib/admin/system-text';
-	import AiHelperSettings from '$lib/admin/AiHelperSettings.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import List from '$lib/ui/List.svelte';
@@ -39,6 +40,18 @@
 	const mutator = provideMutator();
 	let message = $state('');
 	let details = $state(false);
+
+	// Health's parts had their own addresses (`/settings/health/jobs|notifications|system`, ruling
+	// R3): they land here with the part as the fragment, so the details open at that section (or
+	// the page top when the part has nothing to show).
+	const PARTS = ['jobs', 'notifications', 'system'];
+	afterNavigate(async ({ to }) => {
+		const part = to?.url.hash.slice(1) ?? '';
+		if (!PARTS.includes(part)) return;
+		details = true;
+		await tick();
+		document.getElementById(part)?.scrollIntoView({ block: 'start' });
+	});
 
 	const s = $derived(data.system);
 	const n = $derived(data.notify);
@@ -100,7 +113,7 @@
 </script>
 
 <svelte:head>
-	<title>System health · Admin · Xperienz</title>
+	<title>System health · Settings · Xperienz</title>
 </svelte:head>
 
 <PageHeader title="System health">
@@ -126,7 +139,7 @@
 {#if details}
 	<div id="health-details" class="details" data-testid="health-details">
 		{#if s}
-			<section aria-labelledby="h-checks">
+			<section id="system" aria-labelledby="h-checks">
 				<h2 id="h-checks" class="label">What the watchdog checks every minute</h2>
 				<p data-testid="watchdog" class:warn={!s.watchdog.alive} role={s.watchdog.alive ? undefined : 'alert'}>
 					{watchdogSentence(s.watchdog)}
@@ -174,7 +187,7 @@
 			</section>
 
 			{#if data.jobs.length > 0}
-				<section aria-labelledby="h-jobs">
+				<section id="jobs" aria-labelledby="h-jobs">
 					<h2 id="h-jobs" class="label">Stopped background jobs</h2>
 					<ul class="plain" data-testid="jobs-details">
 						{#each data.jobs as job (job.id)}
@@ -195,7 +208,7 @@
 		{/if}
 
 		{#if n}
-			<section aria-labelledby="h-messages">
+			<section id="notifications" aria-labelledby="h-messages">
 				<h2 id="h-messages" class="label">Messages</h2>
 				{#if !n.email.live}
 					<p class="muted" data-testid="email-off">Notification email is switched off in the server settings.</p>
@@ -274,10 +287,6 @@
 	</div>
 {/if}
 
-{#if data.assistant}
-	<AiHelperSettings settings={data.assistant} readOnly={!data.canAct} />
-{/if}
-
 {#if !s && !n}
 	<EmptyState line="Nothing to show." />
 {/if}
@@ -291,6 +300,10 @@
 		gap: var(--space-6);
 		margin-top: var(--space-4);
 		max-width: var(--read);
+	}
+	/* A part opened by its old address stops below the phone's top strip. */
+	.details > section {
+		scroll-margin-top: calc(var(--top) + var(--space-4));
 	}
 	.label {
 		margin: 0 0 var(--space-2);

@@ -27,8 +27,8 @@ describe('landing and menu (redesign spec 4)', () => {
 		expect(current(lead, '/projects/abc/versions')).toEqual(['Home']);
 		expect(current(lead, '/schedule')).toEqual(['Schedule']);
 		expect(current(lead, '/settings/notifications')).toEqual([]);
-		expect(current(lead, '/admin/people')).toEqual(['Admin']);
-		expect(current(admin, '/admin/people')).toEqual(['Admin']);
+		expect(current(lead, '/settings/people')).toEqual(['Admin']);
+		expect(current(admin, '/settings/people')).toEqual(['Admin']);
 		expect(current(artist, '/projects/abc')).toEqual(['Projects']);
 	});
 
@@ -61,8 +61,8 @@ describe('landing and menu (redesign spec 4)', () => {
 	});
 
 	it('admin_goes_to_the_first_admin_page_the_person_may_open', () => {
-		expect(mainLinks(admin, '/', false).find((l) => l.label === 'Admin')?.href).toBe('/admin/people');
-		expect(mainLinks(lead, '/', false).find((l) => l.label === 'Admin')?.href).toBe('/admin/clients');
+		expect(mainLinks(admin, '/', false).find((l) => l.label === 'Admin')?.href).toBe('/settings/people');
+		expect(mainLinks(lead, '/', false).find((l) => l.label === 'Admin')?.href).toBe('/settings/clients');
 		expect(mainLinks(artist, '/', false).find((l) => l.label === 'Admin')).toBeUndefined();
 	});
 });

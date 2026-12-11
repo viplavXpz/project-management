@@ -4,7 +4,7 @@ import { repHref } from '../lead/board';
 
 /**
  * The "…" menu of a row on the Team page: cover for leave, move their leads, open their day.
- * The same three for every person; sales roles are changed in Admin > People, never here.
+ * The same three for every person; sales roles are changed in Settings > People, never here.
  */
 export function teamMenu(
 	rep: { rep_id: string; name: string },

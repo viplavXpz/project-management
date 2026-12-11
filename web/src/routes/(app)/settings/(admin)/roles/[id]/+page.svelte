@@ -63,7 +63,7 @@
 				messages: ROLE_MESSAGES,
 				done: isNew ? `${name.trim()} was created.` : 'Role saved.',
 				invalidate: false,
-				onOk: () => goto(`/admin/roles?side=${data.side}`, { invalidateAll: true })
+				onOk: () => goto(`/settings/roles?side=${data.side}`, { invalidateAll: true })
 			}
 		);
 		message = messageOf(result);
@@ -74,16 +74,16 @@
 	<title>{heading} · Xperienz</title>
 </svelte:head>
 
-<PageHeader title={heading} parent={{ label: 'Roles', href: `/admin/roles?side=${data.side}` }} />
+<PageHeader title={heading} parent={{ label: 'Roles', href: `/settings/roles?side=${data.side}` }} />
 
 {#if isSales}
 	<p class="muted" data-testid="sales-role-note">
 		This is a sales role. Its permissions are fixed and cannot be changed or copied. People with it see Sales only, not studio
-		projects. Give it to someone in <a href="/admin/people">People</a>.
+		projects. Give it to someone in <a href="/settings/people">People</a>.
 	</p>
 	<p class="muted">{data.role?.member_count ?? 0} {data.role?.member_count === 1 ? 'person' : 'people'} hold it.</p>
 	<div class="buttons">
-		<a class="btn quiet" href={`/admin/roles?side=${data.side}`}>Back to roles</a>
+		<a class="btn quiet" href={`/settings/roles?side=${data.side}`}>Back to roles</a>
 	</div>
 {:else}
 <form onsubmit={save} novalidate>
@@ -134,7 +134,7 @@
 		<FormMessage {message} />
 	{/if}
 	<div class="buttons">
-		<a class="btn quiet" href={`/admin/roles?side=${data.side}`}>Cancel</a>
+		<a class="btn quiet" href={`/settings/roles?side=${data.side}`}>Cancel</a>
 		<button class="btn" type="submit" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined}>Save role</button>
 	</div>
 </form>

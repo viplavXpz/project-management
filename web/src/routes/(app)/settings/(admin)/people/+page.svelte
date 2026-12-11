@@ -271,7 +271,7 @@
 		if (!isErased(u) && u.status !== 'deactivated') {
 			items.push({ label: 'Clear sign-in lock', onselect: () => void clearLock(u) });
 		}
-		items.push({ label: 'Personal data', href: `/admin/people/${u.id}/data` });
+		items.push({ label: 'Personal data', href: `/settings/people/${u.id}/data` });
 		if (u.status === 'deactivated' && !isErased(u)) {
 			items.push({
 				label: 'Reactivate',

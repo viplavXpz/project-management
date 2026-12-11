@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Admin > System > AI helper: the studio's on/off switch, how many messages one person may
+	 * Settings > AI helper (its own page, under the page's heading): the studio's on/off switch, how many messages one person may
 	 * send a day, and the monthly allowance, shown as approximate money with this month's use.
 	 */
 	import { untrack } from 'svelte';
@@ -62,8 +62,7 @@
 	}
 </script>
 
-<section aria-labelledby="h-ai" class="ai" data-testid="ai-helper">
-	<h2 id="h-ai">AI helper</h2>
+<section aria-label="AI helper" class="ai" data-testid="ai-helper">
 	<p class="what">
 		When it is on, the studio's people get an <strong>Ask</strong> button at the top of every page (or press <kbd>/</kbd>). It answers questions about the portal,
 		shows where things are with steps drawn on the screen, and prepares changes such as a new project for the person to confirm. Clients never see it. More under
@@ -111,10 +110,6 @@
 		display: grid;
 		gap: var(--space-3);
 		max-width: var(--read);
-		margin-top: var(--space-7);
-	}
-	h2 {
-		margin: 0;
 	}
 	.what {
 		margin: 0;

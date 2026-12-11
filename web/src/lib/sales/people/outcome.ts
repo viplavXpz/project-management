@@ -115,10 +115,11 @@ export function afterRefusal(draft: Draft, code: string): Draft {
 }
 
 /** Where an outcome left unsaved is asked for again (a reload, signing in on another device): the
- *  lead it belongs to, from anywhere except that lead, sign-in and the settings pages. */
+ *  lead it belongs to, from anywhere except that lead, sign-in and the sales settings pages (Sales
+ *  settings, and the Google connection a person comes back to from Google). */
 export function restoreTarget(pending: { personId: string } | null, path: string): string | null {
 	if (!pending) return null;
 	const to = `/sales/people/${pending.personId}`;
-	if (path === to || path.startsWith('/sign-in') || path.startsWith('/sales/settings')) return null;
+	if (path === to || path.startsWith('/sign-in') || path.startsWith('/settings/sales') || path.startsWith('/settings/email')) return null;
 	return to;
 }

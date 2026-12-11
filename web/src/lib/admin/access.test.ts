@@ -7,7 +7,7 @@ describe('the admin strip', () => {
 	it('an_admin_has_six_tabs_and_health_is_one_page', () => {
 		const caps = ['users.manage', 'roles.manage', 'project.create', 'settings.manage', 'audit.view'];
 		expect(names(caps)).toEqual(['People', 'Roles', 'Clients', 'Calendar', 'Health', 'Audit']);
-		expect(firstAdminPage(adminAccess(caps))).toBe('/admin/people');
+		expect(firstAdminPage(adminAccess(caps))).toBe('/settings/people');
 	});
 
 	it('a_lead_without_settings_or_users_has_no_health', () => {
@@ -25,18 +25,18 @@ describe('the admin strip', () => {
 	it('roles_is_its_own_tab_and_needs_the_roles_capability', () => {
 		const tabs = adminTabs(adminAccess(['roles.manage']));
 		expect(tabs.map((t) => t.label)).toEqual(['Roles']);
-		expect(tabs[0].href).toBe('/admin/roles');
-		expect(tabIsCurrent(tabs[0], '/admin/roles/abc')).toBe(true);
+		expect(tabs[0].href).toBe('/settings/roles');
+		expect(tabIsCurrent(tabs[0], '/settings/roles/abc')).toBe(true);
 		expect(names(['users.manage'])).toEqual(['People', 'Health']);
 	});
 
 	it('the_current_tab_follows_the_path', () => {
 		const [people, roles, , , health] = adminTabs(adminAccess(['users.manage', 'roles.manage', 'project.create', 'settings.manage', 'audit.view']));
-		expect(tabIsCurrent(people, '/admin/people/abc/data')).toBe(true);
-		expect(tabIsCurrent(people, '/admin/roles/new')).toBe(false);
-		expect(tabIsCurrent(roles, '/admin/roles/new')).toBe(true);
-		expect(tabIsCurrent(health, '/admin/health')).toBe(true);
-		expect(tabIsCurrent(health, '/admin/healthy')).toBe(false);
+		expect(tabIsCurrent(people, '/settings/people/abc/data')).toBe(true);
+		expect(tabIsCurrent(people, '/settings/roles/new')).toBe(false);
+		expect(tabIsCurrent(roles, '/settings/roles/new')).toBe(true);
+		expect(tabIsCurrent(health, '/settings/health')).toBe(true);
+		expect(tabIsCurrent(health, '/settings/healthy')).toBe(false);
 	});
 
 	it('no_admin_screen_means_no_first_page', () => {

@@ -41,7 +41,7 @@
 	function menu(r: Role): MenuEntry[] {
 		// A sales role is fixed: it is not copied, and it cannot be previewed.
 		if (r.area === 'sales') return [];
-		const items: MenuEntry[] = [{ label: 'Copy', href: `/admin/roles/new?side=${r.side}&copy_from=${r.id}` }];
+		const items: MenuEntry[] = [{ label: 'Copy', href: `/settings/roles/new?side=${r.side}&copy_from=${r.id}` }];
 		if (canPreview && data.side === 'studio') items.push({ label: 'Preview as', onselect: () => void previewAs(r) });
 		if (!r.is_builtin && r.deletable) items.push({ label: 'Delete', danger: true, onselect: () => void askDelete(r) });
 		return items;
@@ -79,21 +79,21 @@
 
 <PageHeader title="Roles">
 	{#snippet side()}
-		<a class="btn" href={`/admin/roles/new?side=${data.side}`}>New {sideLabel} role</a>
+		<a class="btn" href={`/settings/roles/new?side=${data.side}`}>New {sideLabel} role</a>
 	{/snippet}
 </PageHeader>
 
 <!-- Two links to two lists (not tabs): the current one is marked as the current page. -->
 <nav class="seg" aria-label="Role type">
-	<a href="/admin/roles?side=studio" aria-current={data.side === 'studio' ? 'page' : undefined}>Studio</a>
-	<a href="/admin/roles?side=client" aria-current={data.side === 'client' ? 'page' : undefined}>Client</a>
+	<a href="/settings/roles?side=studio" aria-current={data.side === 'studio' ? 'page' : undefined}>Studio</a>
+	<a href="/settings/roles?side=client" aria-current={data.side === 'client' ? 'page' : undefined}>Client</a>
 </nav>
 
 <FormMessage {message} />
 
 <List label={`${data.side === 'client' ? 'Client' : 'Studio'} roles`} count={data.roles.length} hideLabel>
 	{#each data.roles as r (r.id)}
-		<ListRow name={r.name} href={`/admin/roles/${r.id}`} detail={detail(r)} menu={menu(r)} testid="role-row">
+		<ListRow name={r.name} href={`/settings/roles/${r.id}`} detail={detail(r)} menu={menu(r)} testid="role-row">
 			{#snippet status()}{#if r.is_builtin}<Status kind="neutral" text="Built-in" />{:else}<span class="kind">Custom</span>{/if}{/snippet}
 		</ListRow>
 	{/each}

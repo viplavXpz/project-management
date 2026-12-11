@@ -15,7 +15,8 @@
 
 	const context = $derived(
 		pageContext({
-			route: page.route.id?.replace(/^\/\(app\)/, '') || null,
+			// Route groups (`(app)`, `settings/(admin)`) are not part of the address.
+			route: page.route.id?.replace(/\/\([^/]+\)/g, '') || null,
 			params: page.params,
 			data: page.data,
 			who: page.data.me

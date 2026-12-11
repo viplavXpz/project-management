@@ -21,7 +21,7 @@ const TABS: { label: string; path: string; cap: string }[] = [
 	{ label: 'Numbers', path: '/sales/numbers', cap: 'sales.use' },
 	{ label: 'Imports', path: '/sales/imports', cap: 'sales.import' },
 	{ label: 'Parked', path: '/sales/parked', cap: 'sales.assign' },
-	{ label: 'Settings', path: '/sales/settings', cap: 'sales.settings' }
+	{ label: 'Settings', path: '/settings/sales', cap: 'sales.settings' }
 ];
 
 /** The tabs this person may open, in order; none without `sales.use`. */

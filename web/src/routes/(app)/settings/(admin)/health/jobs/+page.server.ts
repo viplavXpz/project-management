@@ -1,5 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 
-/** The old address: jobs, messages and system are one page, Health. */
-export const load: PageServerLoad = () => redirect(308, '/admin/health');
+/** Health is one page (ruling R3): this part's address (old `/admin/jobs`, and links the
+ *  notifier wrote) opens Health at its section, with any query string kept. */
+export const load: PageServerLoad = ({ url }) => redirect(308, `/settings/health${url.search}#jobs`);

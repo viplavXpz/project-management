@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
-	 * Sales settings, Email section (`#email`): the signed-in person's own Google connection, and
-	 * for holders of `sales.settings` the email and brochure templates with the brochure file.
-	 * Templates use `{{first_name|there}}`, `{{company}}` and `{{rep_name}}`.
+	 * Settings > Sales > Email templates (`/settings/sales/email`, holders of `sales.settings`):
+	 * the email and brochure templates with the brochure file. Templates use
+	 * `{{first_name|there}}`, `{{company}}` and `{{rep_name}}`. The person's own Google connection
+	 * is on Settings > You > Email and calendar (`GoogleConnection.svelte`).
 	 */
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
@@ -12,8 +13,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import ConnectGoogle from './ConnectGoogle.svelte';
-	import { OUTCOME, type GoogleStatus, type TemplateRow } from './types';
+	import type { TemplateRow } from './types';
 	import SettingsFoot from '../settings/SettingsFoot.svelte';
 
 	const KINDS = [
@@ -23,37 +23,24 @@
 
 	const MAX_PDF = 15 * 1024 * 1024;
 
-	let status = $state<GoogleStatus | null>(null);
 	let templates = $state<TemplateRow[]>([]);
 	let message = $state('');
 	const mutator = createMutator();
 
 	const canEdit = $derived(!!page.data.me?.sales_caps?.includes('sales.settings') && !page.data.me?.preview_of);
-	const outcome = $derived(OUTCOME[page.url.searchParams.get('google') ?? '']);
 
 	async function load() {
 		try {
-			const res = await api(fetch, '/api/sales/google');
-			if (res.ok) status = (await res.json()) as GoogleStatus;
 			if (canEdit) {
 				const t = await api(fetch, '/api/sales/email/templates');
 				if (t.ok) templates = (await t.json()) as TemplateRow[];
 			}
 		} catch {
-			message = 'Email settings could not be loaded. Check your connection and try again.';
+			message = 'The email templates could not be loaded. Check your connection and try again.';
 		}
 	}
 
 	onMount(load);
-
-	async function disconnect() {
-		const r = await mutator.run(() => sendJson(fetch, 'DELETE', '/api/sales/google'), {
-			done: 'Google is disconnected',
-			invalidate: false,
-			onOk: load
-		});
-		message = messageOf(r);
-	}
 
 	function addTemplate() {
 		templates.push({ id: '', kind: 'email', name: '', subject: '', body: '', link: null, active: true, file: null });
@@ -122,17 +109,10 @@
 </script>
 
 <section id="email" class="settings" aria-labelledby="email-settings-title" data-testid="email-settings">
-	<h2 id="email-settings-title">Email and meetings</h2>
-	{#if outcome}
-		<p class="outcome" class:bad={!outcome.ok} role="status" data-testid="google-outcome">{outcome.text}</p>
-	{/if}
-	{#if status}
-		<ConnectGoogle {status} returnTo="/sales/settings/email" ondisconnect={disconnect} />
-	{/if}
+	<h2 id="email-settings-title">Email templates</h2>
 
 	{#if canEdit}
 		<form class="ui-form templates" onsubmit={save} novalidate>
-			<h3>Templates</h3>
 			<p class="hint">Use {'{{first_name|there}}'}, {'{{company}}'} and {'{{rep_name}}'}; they are filled in for each person.</p>
 			{#each templates as t, i (t.id || `new-${i}`)}
 				<fieldset class="template" data-testid="email-template-row">
@@ -187,15 +167,8 @@
 		gap: var(--space-4);
 		margin-top: 0;
 	}
-	h2,
-	h3 {
+	h2 {
 		margin: 0;
-	}
-	.outcome {
-		margin: 0;
-	}
-	.outcome.bad {
-		color: var(--danger);
 	}
 	.hint {
 		margin: 0;

@@ -6,7 +6,7 @@ import type { PageServerLoad } from './$types';
 type Role = components['schemas']['RoleView'];
 type Catalogue = components['schemas']['CapabilitiesResponse'];
 
-/** `/admin/roles/new?side=client[&copy_from=<id>]` creates a role; any other id edits one. */
+/** `/settings/roles/new?side=client[&copy_from=<id>]` creates a role; any other id edits one. */
 export const load: PageServerLoad = async ({ fetch, request, params, url }) => {
 	const [roles, catalogue] = await Promise.all([
 		adminGet<Role[]>(fetch, request, '/api/admin/roles'),

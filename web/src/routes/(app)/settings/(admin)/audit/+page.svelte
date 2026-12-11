@@ -67,7 +67,7 @@
 </script>
 
 <svelte:head>
-	<title>Audit · Admin · Xperienz</title>
+	<title>Audit · Settings · Xperienz</title>
 </svelte:head>
 
 <PageHeader title="Audit" meta="Everything people did in the portal, newest first. Studio people only." />

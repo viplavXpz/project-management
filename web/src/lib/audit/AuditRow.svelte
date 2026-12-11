@@ -16,7 +16,7 @@
 	const note = $derived(typeof data.note === 'string' ? data.note : null);
 	/** The target's page, where one exists. */
 	const href = $derived(
-		row.project ? `/projects/${row.project.id}` : row.target_type === 'job' ? '/admin/health' : null
+		row.project ? `/projects/${row.project.id}` : row.target_type === 'job' ? '/settings/health' : null
 	);
 	const detailText = $derived(JSON.stringify(row.data ?? {}, null, 2));
 

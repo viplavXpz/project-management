@@ -2,7 +2,7 @@
 	/**
 	 * Sales settings, the day (lane B, design §9.1–9.3): the retry rule and working hours, each
 	 * rep's target, days, time zone, what leads they take and when they are away. Cover for leave
-	 * and hand-over are on the Team page; roles are changed in Admin > People.
+	 * and hand-over are on the Team page; roles are changed in Settings > People.
 	 */
 	import { browser } from '$app/env';
 	import { page } from '$app/state';

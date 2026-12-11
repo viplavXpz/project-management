@@ -1,4 +1,5 @@
-/** Which admin screens a person may open (the API enforces the same rules). */
+/** Which of Settings' Studio and System screens (the former admin area) a person may open (the API
+ *  enforces the same rules). */
 export interface AdminAccess {
 	people: boolean;
 	roles: boolean;
@@ -31,14 +32,14 @@ export function adminAccess(studioCaps: string[]): AdminAccess {
 	};
 }
 
-/** The first admin screen this person may open, or null for none. */
+/** The first of those screens this person may open, or null for none (none: `(admin)` is Not found). */
 export function firstAdminPage(a: AdminAccess): string | null {
-	if (a.people) return '/admin/people';
-	if (a.roles) return '/admin/roles';
-	if (a.clients) return '/admin/clients';
-	if (a.calendar) return '/admin/calendar';
-	if (a.health) return '/admin/health';
-	if (a.audit) return '/admin/audit';
+	if (a.people) return '/settings/people';
+	if (a.roles) return '/settings/roles';
+	if (a.clients) return '/settings/clients';
+	if (a.calendar) return '/settings/calendar';
+	if (a.health) return '/settings/health';
+	if (a.audit) return '/settings/audit';
 	return null;
 }
 
@@ -53,12 +54,12 @@ export interface AdminTab {
 /** The admin strip (redesign spec 4): People, Roles, Clients, Calendar, Health, Audit. */
 export function adminTabs(a: AdminAccess): AdminTab[] {
 	const tabs: AdminTab[] = [];
-	if (a.people) tabs.push({ label: 'People', href: '/admin/people', under: ['/admin/people'] });
-	if (a.roles) tabs.push({ label: 'Roles', href: '/admin/roles', under: ['/admin/roles'] });
-	if (a.clients) tabs.push({ label: 'Clients', href: '/admin/clients', under: ['/admin/clients'] });
-	if (a.calendar) tabs.push({ label: 'Calendar', href: '/admin/calendar', under: ['/admin/calendar'] });
-	if (a.health) tabs.push({ label: 'Health', href: '/admin/health', under: ['/admin/health'] });
-	if (a.audit) tabs.push({ label: 'Audit', href: '/admin/audit', under: ['/admin/audit'] });
+	if (a.people) tabs.push({ label: 'People', href: '/settings/people', under: ['/settings/people'] });
+	if (a.roles) tabs.push({ label: 'Roles', href: '/settings/roles', under: ['/settings/roles'] });
+	if (a.clients) tabs.push({ label: 'Clients', href: '/settings/clients', under: ['/settings/clients'] });
+	if (a.calendar) tabs.push({ label: 'Calendar', href: '/settings/calendar', under: ['/settings/calendar'] });
+	if (a.health) tabs.push({ label: 'Health', href: '/settings/health', under: ['/settings/health'] });
+	if (a.audit) tabs.push({ label: 'Audit', href: '/settings/audit', under: ['/settings/audit'] });
 	return tabs;
 }
 

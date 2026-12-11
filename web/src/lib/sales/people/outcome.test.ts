@@ -138,7 +138,8 @@ describe('an outcome left unsaved is asked for again', () => {
 	});
 	it('does not drag the rep away from sign-in or the sales settings', () => {
 		expect(restoreTarget(pending, '/sign-in')).toBeNull();
-		expect(restoreTarget(pending, '/sales/settings/statuses')).toBeNull();
+		expect(restoreTarget(pending, '/settings/sales/statuses')).toBeNull();
+		expect(restoreTarget(pending, '/settings/email')).toBeNull();
 	});
 });
 

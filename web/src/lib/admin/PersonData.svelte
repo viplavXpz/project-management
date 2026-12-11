@@ -44,7 +44,7 @@
 
 <PageHeader
 	title={person.display_name}
-	parent={{ label: 'People', href: '/admin/people' }}
+	parent={{ label: 'People', href: '/settings/people' }}
 	meta={`${person.side === 'client' ? 'Client' : 'Studio'}, ${person.erased_at ? `data erased on ${formatInstant(person.erased_at)}` : person.status === 'deactivated' ? 'deactivated' : person.status === 'invited' ? 'invited' : 'active'}`}
 />
 

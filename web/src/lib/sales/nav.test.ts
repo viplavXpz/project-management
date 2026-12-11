@@ -48,7 +48,7 @@ describe('the sales tabs', () => {
 		const current = (path: string) => names(salesLinks(lead, path).filter((l) => l.current));
 		expect(current('/sales/people/abc')).toEqual(['People']);
 		expect(current('/sales/companies')).toEqual(['Companies']);
-		expect(current('/sales/settings')).toEqual(['Settings']);
+		expect(current('/settings/sales')).toEqual(['Settings']);
 		expect(current('/sales')).toEqual([]);
 	});
 

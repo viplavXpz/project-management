@@ -41,7 +41,9 @@ export function mainLinks(me: Me, path: string, hasWork: boolean): NavLink[] {
 	const schedule = { label: 'Schedule', href: '/schedule', current: under('/schedule') };
 	const sales = usesSales(me) ? [{ label: 'Sales', href: '/sales/today', current: under('/sales') }] : [];
 	const adminPage = firstAdminPage(adminAccess(me.studio_caps));
-	const admin = adminPage ? [{ label: 'Admin', href: adminPage, current: under('/admin'), wide: true }] : [];
+	// The former admin area: Settings' Studio and System pages.
+	const adminPages = ['/settings/people', '/settings/roles', '/settings/clients', '/settings/calendar', '/settings/health', '/settings/ai-helper', '/settings/audit'];
+	const admin = adminPage ? [{ label: 'Admin', href: adminPage, current: adminPages.some(under), wide: true }] : [];
 	const doesWork = hasWork || me.studio_caps.includes('work.status_own');
 	switch (landing(me)) {
 		case 'client':
