@@ -25,6 +25,19 @@ async function big(locator: Locator, what: string) {
 	expect(Math.round(box!.width * 100) / 100, `${what} width`).toBeGreaterThanOrEqual(44);
 }
 
+/** WCAG contrast of two computed `rgb()` colours. */
+function contrast(a: string, b: string): number {
+	const lum = (c: string) => {
+		const [r, g, bl] = (c.match(/[\d.]+/g) ?? []).slice(0, 3).map((v) => {
+			const x = Number(v) / 255;
+			return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+		});
+		return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+	};
+	const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+	return (hi + 0.05) / (lo + 0.05);
+}
+
 for (const [name, size] of [
 	['desktop', { width: 1280, height: 800 }],
 	['phone', { width: 375, height: 812 }]
@@ -46,6 +59,62 @@ for (const [name, size] of [
 			await axe(page, 'showcase');
 			const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 			expect(overflow).toBeLessThanOrEqual(0);
+		});
+
+		test(`${name}: list_heading_row_sits_over_the_columns_and_filtered_offers_clear_filters`, async ({ page }) => {
+			const list = page.getByTestId('kit-columns');
+			const heads = list.getByTestId('list-columns');
+			if (name === 'phone') {
+				await expect(heads).toBeHidden();
+			} else {
+				await expect(heads).toBeVisible();
+				const row = list.getByRole('listitem').first();
+				const x = async (l: Locator) => Math.round((await l.boundingBox())!.x);
+				await expect(heads.locator('.col')).toHaveText(['Person', 'Next step', 'Due', 'Status', '', '']);
+				// A label starts where the cells under it start.
+				expect(await x(heads.locator('.col.name'))).toBe(await x(row.locator('.name')));
+				expect(await x(heads.locator('.col.detail'))).toBe(await x(row.locator('.detail')));
+				expect(await x(heads.locator('.col.date'))).toBe(await x(row.locator('.date')));
+				expect(await x(heads.locator('.col.status'))).toBe(await x(row.locator('.status')));
+			}
+			// Filtered: the note and the way out.
+			await expect(list.getByTestId('list-filtered')).toContainText('Showing 2 of 41');
+			const clear = list.getByRole('button', { name: 'Clear filters' });
+			await big(clear, 'clear filters');
+			await clear.click();
+			await expect(page.getByTestId('last-action')).toHaveText('clear filters');
+			await axe(page, 'list with columns');
+		});
+
+		test(`${name}: greyed_main_button_is_grey_readable_and_says_why`, async ({ page }) => {
+			const section = page.getByTestId('kit-greyed');
+			const greyed = section.getByTestId('greyed-save');
+			await expect(greyed).toHaveAttribute('aria-disabled', 'true');
+			await expect(greyed).not.toHaveAttribute('title');
+			const look = async (l: Locator) => l.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, fg: getComputedStyle(el).color, opacity: getComputedStyle(el).opacity }));
+			const accent = await page.getByTestId('open-dialog').evaluate((el) => getComputedStyle(el).backgroundColor);
+			const g = await look(greyed);
+			expect(g.bg, 'not the accent').not.toBe(accent);
+			expect(g.opacity, 'not dimmed').toBe('1');
+			expect(contrast(g.fg, g.bg), 'text contrast').toBeGreaterThanOrEqual(4.5);
+			// The reason is visible text, linked by aria-describedby.
+			const id = await greyed.getAttribute('aria-describedby');
+			expect(id).toBeTruthy();
+			const why = page.locator(`[id="${id}"]`);
+			await expect(why).toBeVisible();
+			await expect(why).toHaveText('Nothing has changed yet.');
+			const w = await look(why);
+			expect(contrast(w.fg, await page.evaluate(() => getComputedStyle(document.body).backgroundColor)), 'reason contrast').toBeGreaterThanOrEqual(4.5);
+			// Hovering does not turn it orange again; a press does nothing.
+			await greyed.hover();
+			expect((await look(greyed)).bg).toBe(g.bg);
+			await axe(page, 'greyed main button');
+		});
+
+		test(`${name}: checkbox_is_24px`, async ({ page }) => {
+			const box = await page.getByTestId('kit-check').boundingBox();
+			expect(Math.round(box!.width)).toBe(24);
+			expect(Math.round(box!.height)).toBe(24);
 		});
 
 		test(`${name}: dialog_traps_focus_nests_a_select_and_returns_focus`, async ({ page }) => {

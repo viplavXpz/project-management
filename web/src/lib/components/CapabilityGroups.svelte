@@ -43,15 +43,15 @@
 	}
 	.cap {
 		display: flex;
-		align-items: flex-start;
+		align-items: center;
 		gap: var(--space-2);
 		min-height: 44px;
 		padding: var(--space-1) 0;
 		cursor: pointer;
 	}
+	/* The box is the kit's 24 px (tokens.css); 44 px row, box at the first line. */
 	.cap input {
-		width: 18px;
-		height: 18px;
-		margin-top: 3px;
+		flex: none;
+		margin: 0;
 	}
 </style>

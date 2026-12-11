@@ -4,6 +4,7 @@
 	first one on stage, each manifest kept fresh by `loadManifest`.
 -->
 <script lang="ts">
+	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { page } from '$app/state';
 	import Filmstrip, { type FilmstripItem } from '$lib/media/Filmstrip.svelte';
 	import MediaStage from '$lib/media/MediaStage.svelte';
@@ -69,7 +70,7 @@
 
 <svelte:head><title>Media harness</title></svelte:head>
 
-<h1>Media harness</h1>
+<PageHeader title="Media harness" />
 {#if problem}
 	<p class="error-text" role="alert">{problem}</p>
 {/if}

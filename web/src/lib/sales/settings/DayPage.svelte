@@ -24,12 +24,6 @@
 <DaySettings bind:this={day} />
 <FollowUpSettings bind:this={followUps} />
 <SettingsFoot>
-	{#if idle}<span class="idle">{idle}</span>{/if}
-	<button type="button" class="btn" aria-disabled={busy || idle ? 'true' : undefined} onclick={save} data-testid="settings-save">{busy ? 'Saving' : 'Save'}</button>
+	{#if idle}<span class="reason" id="day-save-why">{idle}</span>{/if}
+	<button type="button" class="btn" aria-disabled={busy || idle ? 'true' : undefined} aria-describedby={idle ? 'day-save-why' : undefined} onclick={save} data-testid="settings-save">{busy ? 'Saving' : 'Save'}</button>
 </SettingsFoot>
-
-<style>
-	.idle {
-		color: var(--text-2);
-	}
-</style>

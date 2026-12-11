@@ -15,13 +15,16 @@
 	 * green on track; none when unset). The name is plain bold text, never underlined; the row lightens
 	 * on hover. `action` is always a quiet small button, never orange.
 	 *
-	 * Columns: name, `detail`, `date`, `status`, `action`, menu; a column exists when its prop is
-	 * given. Give every row of one list the same props ('' or [] keeps an empty cell), so they line
-	 * up.
+	 * Columns: `lead`, name, `detail`, `date`, `status`, `action`, `menu`; a column exists when its
+	 * prop is given. Give every row of one list the same props ('' or [] keeps an empty cell), so
+	 * they line up. The columns are named: `List`'s `columns` ({ name: 'Person', detail: 'Next
+	 * step', status: 'Status', ... }) draws a heading row over the same grid (list-columns.ts has
+	 * the one template); give `List` and the rows the same `statusWidth` when it is not the default.
 	 */
 	import type { Snippet } from 'svelte';
 	import ActionButton from './ActionButton.svelte';
 	import OverflowMenu from './OverflowMenu.svelte';
+	import { columnTemplate } from './list-columns';
 	import type { Action, MenuEntry } from './types';
 
 	let { name, href, onopen, tone, detail, date, status, action, menu, lead, statusWidth = '9rem', selected = false, dense = false, id, testid, guide }: {
@@ -56,19 +59,8 @@
 		guide?: string;
 	} = $props();
 
-	const columns = $derived(
-		[
-			lead && 'var(--hit)',
-			'minmax(0, 1.3fr)',
-			detail !== undefined && 'minmax(0, 1.6fr)',
-			date !== undefined && 'minmax(0, 7.5rem)',
-			status && `minmax(0, ${statusWidth})`,
-			action !== undefined && 'minmax(0, 11rem)',
-			menu && 'var(--hit)'
-		]
-			.filter(Boolean)
-			.join(' ')
-	);
+	/** The same template as `List`'s heading row (list-columns.ts). */
+	const columns = $derived(columnTemplate({ lead: !!lead, detail: detail !== undefined, date: date !== undefined, status: !!status, action: action !== undefined, menu: !!menu }, statusWidth));
 </script>
 
 <li class="row" class:selected class:dense class:opens={href || onopen} class:has-menu={menu} class:has-lead={lead} {id} data-testid={testid} data-guide={guide} style:--columns={columns}>

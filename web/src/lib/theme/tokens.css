@@ -276,12 +276,12 @@ textarea {
 	transition: background-color var(--fast);
 }
 
-.btn:hover:not(:disabled) {
+.btn:hover:not(:disabled):not([aria-disabled='true']) {
 	background: var(--accent-hover);
 	color: var(--on-accent);
 }
 
-.btn:active:not(:disabled) {
+.btn:active:not(:disabled):not([aria-disabled='true']) {
 	background: var(--accent-press);
 }
 
@@ -335,11 +335,34 @@ textarea {
 	color: var(--on-accent);
 }
 
-/* Inactive, but still readable: the button keeps its own look (orange stays orange, outlined stays
-   outlined) at half strength. No grey fill. `aria-disabled` is used while a save runs: it keeps focus. */
+/* Inactive. The quiet, text, icon and danger looks stay as they are at half strength. */
 .btn:disabled,
 .btn[aria-disabled='true'] {
 	opacity: 0.5;
+}
+/* The main button greyed (UI review finding 24, A11Y-5): a grey fill and grey words, not dim
+   orange (orange at half strength read about 2.3:1). --text-2 on --surface-3 is above 4.5:1. It
+   never says why by itself: put the reason beside it as visible text and link it with
+   `aria-describedby` (`.reason`; ActionButton does it for `action.reason`). Never a `title`. */
+.btn:is(:disabled, [aria-disabled='true']):not(.quiet, .text, .icon, .danger) {
+	opacity: 1;
+	background: var(--surface-3);
+	color: var(--text-2);
+	border-color: var(--border);
+}
+/* A button and the words that say why it is greyed, side by side; under the button when narrow. */
+.with-reason {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1) var(--space-3);
+	max-width: 100%;
+}
+.reason {
+	min-width: 0;
+	font: var(--t-label);
+	font-weight: 400;
+	color: var(--text-2);
 }
 .btn:disabled {
 	cursor: not-allowed;
@@ -395,10 +418,11 @@ input[type='time'].input::-webkit-datetime-edit {
 	padding: 0;
 }
 
+/* 24 px everywhere, a pointer or a finger alike (UI review finding 26). */
 input[type='checkbox'],
 input[type='radio'] {
-	width: 18px;
-	height: 18px;
+	width: 24px;
+	height: 24px;
 }
 
 .muted {
@@ -440,15 +464,6 @@ th,
 article,
 section {
 	min-width: 0;
-}
-
-/* Comfortable touch targets (WCAG 2.5.8; the studio's own aim is 44px). */
-@media (max-width: 767px), (pointer: coarse) {
-	input[type='checkbox'],
-	input[type='radio'] {
-		width: 22px;
-		height: 22px;
-	}
 }
 
 /* iOS zooms the page into any field under 16px. */

@@ -39,18 +39,20 @@ for (const [name, size] of [
 			await page.locator('html[data-hydrated]').waitFor();
 		});
 
-		test(`${name}: top_bar_is_one_row_and_the_account_menu_signs_out`, async ({ page }) => {
-			const bar = page.getByTestId('top-bar').first();
+		// The page itself has the sidebar shell now (no top bar on a desktop page); the kit shows the top
+		// bar that is kept for a client and the review room, in its focused form.
+		test(`${name}: top_bar_is_one_row_and_the_account_menu_opens`, async ({ page }) => {
+			const bar = page.getByTestId('kit-topbar').getByTestId('top-bar');
 			expect((await bar.boundingBox())!.height).toBeLessThanOrEqual(56);
 			await big(bar.getByTestId('account'), 'account');
-			await big(bar.getByTestId('notice-bell'), 'bell');
-			for (const link of await bar.getByRole('navigation', { name: 'Main' }).getByRole('link').all()) await big(link, 'menu link');
+			await big(bar.getByRole('link', { name: 'Back to Alpha' }), 'back');
 			await bar.getByTestId('account').click();
 			const menu = page.getByRole('menu');
-			await expect(menu.getByRole('menuitem')).toHaveText(['Settings', 'Help', /^Admin/, 'Sign out']);
+			await expect(menu.getByRole('menuitem')).toHaveText(['Sign out']);
 			await axe(page, 'account menu');
 			await menu.getByRole('menuitem', { name: 'Sign out' }).click();
-			await expect(page).toHaveURL(/\/sign-in/);
+			await expect(menu).toBeHidden();
+			await expect(page.getByTestId('r-last')).toHaveText('sign out');
 		});
 
 		test(`${name}: page_header_has_one_title_and_a_menu_with_danger_last`, async ({ page }) => {
