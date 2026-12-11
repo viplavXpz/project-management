@@ -143,7 +143,9 @@ export function settingsGroups(me: Me, path: string): NavGroup[] {
 	if (a.clients) studio.push({ id: 'clients', label: 'Clients', href: '/settings/clients', icon: 'building' });
 	if (a.calendar) studio.push({ id: 'calendar', label: 'Calendar', href: '/settings/calendar', icon: 'calendar' });
 
-	const sales: Draft[] = settingsSections(me).map((s) => ({
+	// Today's /sales/settings pages sit in the sales area (Not found without `sales.use`) and their
+	// APIs need a sales user, so the sections need `sales.use` as well as `sales.settings`.
+	const sales: Draft[] = (usesSales(me) ? settingsSections(me) : []).map((s) => ({
 		id: `sales-${s.slug}`,
 		label: s.label,
 		href: `/settings/sales/${s.slug}`,

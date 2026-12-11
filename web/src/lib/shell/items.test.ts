@@ -222,6 +222,13 @@ describe('each person', () => {
 		expect(has(client)).toBe(false);
 	});
 
+	test('Sales settings need sales.use too: the sales area is Not found without it', () => {
+		const s = settingsGroups({ side: 'studio', studio_caps: [], sales_caps: ['sales.settings'] }, '/settings');
+		expect(headings(s)).toEqual(['You', 'System']);
+		expect(labels(s)).toEqual(['Notifications', 'Setup']);
+		expect(labels(s).some((l) => ['Statuses', 'The day', 'Email templates'].includes(l))).toBe(false);
+	});
+
 	test('Health for users.manage or settings.manage; the AI helper for settings.manage; Audit for audit.view', () => {
 		const sys = (caps: string[]) =>
 			settingsGroups({ side: 'studio', studio_caps: caps, sales_caps: [] }, '/settings').find((g) => g.items.some((i) => i.label === 'Setup'))?.items.map((i) => i.label) ?? [];
