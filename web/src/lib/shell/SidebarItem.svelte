@@ -1,0 +1,53 @@
+<script lang="ts">
+	/**
+	 * One item of the sidebar (and of the More sheet): a real link with its icon, its words and its
+	 * count. Its accessible name is the label, then the count's words ("Inbox, 2 waiting": R23),
+	 * folded or open. Folded: the icon alone, the count a dot, the name as a tooltip on hover and on
+	 * keyboard focus (A11Y-2).
+	 */
+	import Icon from '$lib/ui/Icon.svelte';
+	import Tooltip from '$lib/ui/Tooltip.svelte';
+	import { navIcon } from '$lib/ui/icons';
+	import { countLabel, type CountView } from './counts.svelte';
+	import type { NavItem } from './items';
+
+	let {
+		item,
+		view = null,
+		folded = false,
+		onclick
+	}: {
+		item: Pick<NavItem, 'label' | 'href' | 'icon' | 'current'>;
+		/** Its count, if it has one now. */
+		view?: CountView | null;
+		folded?: boolean;
+		/** Followed (the More sheet closes). */
+		onclick?: () => void;
+	} = $props();
+
+	const label = $derived(countLabel(item.label, view));
+</script>
+
+<Tooltip text={label} side="right" delay={200} disabled={!folded} triggerProps={onclick ? { onclick } : {}}>
+	{#snippet children({ props })}
+		<a
+			{...props}
+			href={item.href}
+			class="ui-navrow"
+			class:folded
+			aria-current={item.current ? 'page' : undefined}
+			aria-label={label}
+			data-nav-item
+		>
+			<span class="ui-navrow__icon"><Icon path={navIcon(item.icon)} size={folded ? 20 : 19} /></span>
+			<span class="ui-navrow__label">{item.label}</span>
+			{#if view}
+				{#if folded}
+					<span class="ui-navrow__dot" class:accent={view.accent} aria-hidden="true"></span>
+				{:else}
+					<span class="ui-navrow__chip" class:accent={view.accent} aria-hidden="true">{view.chip}</span>
+				{/if}
+			{/if}
+		</a>
+	{/snippet}
+</Tooltip>

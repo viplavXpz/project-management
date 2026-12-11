@@ -1,0 +1,118 @@
+/**
+ * The menu's counts (spec Part 1, the sidebar table; `GET /api/me/nav-counts`): read once when
+ * the page loads and again after the live hints that can change one, a burst of hints read once.
+ * In a role preview only the first read (R15: every preview read writes an audit row). A failed
+ * read shows no count rather than a wrong one. The unread notices are the bell's own.
+ */
+import { api } from '$lib/api/client';
+import type { components } from '$lib/api/schema';
+import { onLive } from '$lib/live/connection.svelte';
+import type { Topic } from '$lib/live/topics';
+import type { CountKey } from './items';
+
+export type NavCounts = components['schemas']['NavCounts'];
+
+/** The hints after which a count may have changed: My work, the sales board, Today, the Inbox,
+ *  the notices, and Home's things (plans, reviews, versions, comments: R15). */
+export const COUNT_HINTS: readonly Topic[] = ['work', 'sales_board', 'sales_today', 'sales_inbox', 'notices', 'planning', 'review', 'versions', 'comments'];
+
+/** Hints this close together are one burst: one read. */
+export const BURST_MS = 400;
+
+export interface CountsDeps {
+	/** The counts, or null when the server said no. May throw (offline). */
+	read: () => Promise<NavCounts | null>;
+	/** Subscribe to live hints; returns the way to stop. */
+	listen: (topics: readonly Topic[], fn: () => void) => () => void;
+}
+
+export class Counts {
+	value = $state<NavCounts>({});
+	#deps: CountsDeps;
+	#timer: ReturnType<typeof setTimeout> | null = null;
+	#asked = 0;
+
+	constructor(deps: CountsDeps) {
+		this.#deps = deps;
+	}
+
+	/** Read now. An older answer never replaces a newer one. */
+	async refresh() {
+		const asked = ++this.#asked;
+		let next: NavCounts | null = null;
+		try {
+			next = await this.#deps.read();
+		} catch {
+			next = null;
+		}
+		if (asked === this.#asked) this.value = next ?? {};
+	}
+
+	/** The page loaded: read, then follow the hints (not in a preview). Returns the way to stop. */
+	start({ preview }: { preview: boolean }): () => void {
+		void this.refresh();
+		if (preview) return () => {};
+		const off = this.#deps.listen(COUNT_HINTS, () => this.#hint());
+		return () => {
+			off();
+			if (this.#timer) clearTimeout(this.#timer);
+			this.#timer = null;
+		};
+	}
+
+	#hint() {
+		if (this.#timer) clearTimeout(this.#timer);
+		this.#timer = setTimeout(() => {
+			this.#timer = null;
+			void this.refresh();
+		}, BURST_MS);
+	}
+}
+
+/** The chip a count draws (numbers only) and the words it adds to the item's name. */
+export interface CountView {
+	chip: string;
+	words: string;
+	/** The Inbox: waiting for the person's reply (drawn with the "your move" mark). */
+	accent: boolean;
+}
+
+function number(n: number | null | undefined, word: string, accent = false): CountView | null {
+	if (!n || n <= 0) return null;
+	return { chip: n > 99 ? '99+' : String(n), words: `${n} ${word}`, accent };
+}
+
+/** What an item with this count shows; null for no count (zero, unknown, or none). */
+export function countView(key: CountKey | undefined, c: NavCounts): CountView | null {
+	switch (key) {
+		case 'home':
+			return number(c.home, 'need you');
+		case 'my_work':
+			return number(c.my_work, 'open');
+		case 'inbox':
+			return number(c.inbox, 'waiting', true);
+		case 'parked':
+			return number(c.parked, 'waiting');
+		case 'today': {
+			const t = c.today;
+			if (!t || t.target <= 0) return null;
+			return { chip: `${t.called}/${t.target}`, words: `${t.called} of ${t.target} called`, accent: false };
+		}
+		default:
+			return null;
+	}
+}
+
+/** An item's accessible name: "{label}, {words}" (R23), or the label. */
+export function countLabel(label: string, view: CountView | null): string {
+	return view ? `${label}, ${view.words}` : label;
+}
+
+/** The counts of this tab. */
+export const counts = new Counts({
+	read: async () => {
+		const res = await api(fetch, '/api/me/nav-counts');
+		return res.ok ? ((await res.json()) as NavCounts) : null;
+	},
+	listen: (topics, fn) => onLive([...topics], () => fn())
+});

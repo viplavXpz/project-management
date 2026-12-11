@@ -1,13 +1,17 @@
 <script lang="ts">
 	import Icon from '$lib/ui/Icon.svelte';
-	import { ASK } from '$lib/ui/icons';
+	import Tooltip from '$lib/ui/Tooltip.svelte';
+	import { ASK, SPARKLES } from '$lib/ui/icons';
 	/**
-	 * AskButton: opens the helper's panel, in the top bar just before the bell. It shows only when
-	 * `GET /api/assistant/status` says the helper is available to this person (never judged from
-	 * their rights here). `/` opens the panel too, unless focus is in a field.
+	 * AskButton: opens the helper's panel, in the top bar just before the bell, or as a row of the
+	 * sidebar's foot (`row`; `folded`: the icon, with "Ask" as its name and tooltip). It shows only
+	 * when `GET /api/assistant/status` says the helper is available to this person (never judged
+	 * from their rights here). `/` opens the panel too, unless focus is in a field.
 	 */
 	import { guides } from '$lib/guides/run.svelte';
 	import { assistant } from './instance';
+
+	let { row = false, folded = false }: { row?: boolean; folded?: boolean } = $props();
 
 	function typing(el: EventTarget | null): boolean {
 		if (!(el instanceof HTMLElement)) return false;
@@ -31,7 +35,26 @@
 
 <svelte:window {onkeydown} />
 
-{#if assistant.available}
+{#if assistant.available && row}
+	<Tooltip text="Ask" side="right" delay={200} disabled={!folded} triggerProps={{ onclick: () => assistant.toggle() }}>
+		{#snippet children({ props })}
+			<button
+				type="button"
+				{...props}
+				class="ui-navrow"
+				class:folded
+				aria-label="Ask"
+				data-testid="ask-button"
+				aria-expanded={assistant.shown}
+				aria-controls="ask-panel"
+				aria-keyshortcuts="/"
+			>
+				<span class="ui-navrow__icon"><Icon path={SPARKLES} size={19} /></span>
+				<span class="ui-navrow__label">Ask</span>
+			</button>
+		{/snippet}
+	</Tooltip>
+{:else if assistant.available}
 	<button
 		type="button"
 		class="btn quiet ask"

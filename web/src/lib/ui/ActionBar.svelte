@@ -17,6 +17,7 @@
 	 */
 	import ActionButton from './ActionButton.svelte';
 	import OverflowMenu from './OverflowMenu.svelte';
+	import { watchKeyboard } from './keyboard';
 	import type { Action, MenuEntry } from './types';
 
 	let { label, note, main, second, menu, testid = 'action-bar' }: {
@@ -33,16 +34,8 @@
 	let height = $state(0);
 	let keyboard = $state(false);
 
-	// A phone's keyboard shrinks the visual viewport, not the layout one.
-	$effect(() => {
-		const vv = window.visualViewport;
-		if (!vv) return;
-		const check = () => {
-			keyboard = vv.scale < 1.1 && window.innerHeight - vv.height > 150;
-		};
-		vv.addEventListener('resize', check);
-		return () => vv.removeEventListener('resize', check);
-	});
+	// A phone's keyboard shrinks the visual viewport, not the layout one (shared with the bottom bar).
+	$effect(() => watchKeyboard((up) => (keyboard = up)));
 	$effect(() => {
 		const root = document.documentElement;
 		root.style.scrollPaddingBottom = `${height + 8}px`;

@@ -18,6 +18,7 @@
 	import Tabs from '$lib/ui/Tabs.svelte';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
 	import Redesign from './Redesign.svelte';
+	import Shell from './Shell.svelte';
 	import type { DayRange } from '$lib/ui/types';
 
 	const roles = [
@@ -203,6 +204,7 @@
 	</section>
 </div>
 <div class="redesign"><Redesign /></div>
+<Shell />
 
 <style>
 	.kit {

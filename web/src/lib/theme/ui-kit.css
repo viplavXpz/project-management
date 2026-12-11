@@ -795,3 +795,114 @@ details > summary::before {
 details[open] > summary::before {
 	transform: rotate(45deg);
 }
+
+/* ---- Sidebar rows (lib/shell; the row forms of PhonePill, AskButton and NoticeBell) ----------
+   One look for every row of the sidebar and the More sheet: an icon, the words, a count chip at
+   the end (numbers only). Folded (`.folded`): the icon alone and a dot for a count; the words
+   stay for screen readers and show as a tooltip. */
+.ui-navrow {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	min-height: 36px;
+	padding: 6px 10px;
+	border: 0;
+	border-radius: var(--radius-input);
+	background: transparent;
+	color: var(--text);
+	font: var(--t-body);
+	text-align: left;
+	text-decoration: none;
+	cursor: pointer;
+}
+.ui-navrow:hover {
+	background: var(--surface-2);
+	color: var(--text-strong);
+}
+.ui-navrow[aria-current='page'],
+.ui-navrow[aria-expanded='true'] {
+	background: var(--surface-3);
+	color: var(--text-strong);
+}
+.ui-navrow[aria-current='page'] {
+	font-weight: 600;
+}
+.ui-navrow:focus-visible {
+	outline-offset: -2px;
+}
+.ui-navrow__icon {
+	display: inline-flex;
+	flex: none;
+	color: var(--text-2);
+}
+.ui-navrow:hover .ui-navrow__icon,
+.ui-navrow[aria-current='page'] .ui-navrow__icon {
+	color: var(--text-strong);
+}
+.ui-navrow__label {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ui-navrow__chip {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	flex: none;
+	margin-left: auto;
+	padding: 1px 7px;
+	border-radius: var(--radius-round);
+	background: var(--surface-3);
+	color: var(--text-strong);
+	font: var(--t-tiny);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.ui-navrow[aria-current='page'] .ui-navrow__chip {
+	background: var(--surface-2);
+}
+/* Waiting for the person's reply (the Inbox): the "your move" mark before the number. */
+.ui-navrow__chip.accent::before {
+	content: '';
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--tone-orange);
+}
+.ui-navrow__dot {
+	position: absolute;
+	top: 5px;
+	left: calc(50% + 5px);
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	background: var(--text-strong);
+	border: 2px solid var(--surface-1);
+}
+.ui-navrow__dot.accent {
+	background: var(--tone-orange);
+}
+.ui-navrow.folded {
+	justify-content: center;
+	padding-inline: 0;
+}
+.ui-navrow.folded .ui-navrow__label {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+.ui-navrow.folded .ui-navrow__chip {
+	display: none;
+}
+@media (pointer: coarse) {
+	.ui-navrow {
+		min-height: var(--hit);
+	}
+}

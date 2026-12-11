@@ -56,7 +56,8 @@
 		phase = machine.phase;
 		call = machine.call ? { ...machine.call } : null;
 		const busy = machine.phase !== 'idle' && machine.phase !== 'wrap_up';
-		phone.set({ busy, onCall: machine.phase === 'on_call' });
+		const onCall = machine.phase === 'on_call';
+		phone.set({ busy, onCall, onCallSince: onCall ? (machine.call?.connectedAt ?? null) : null });
 		if (leader) channel?.postMessage({ type: 'busy', busy });
 	}
 

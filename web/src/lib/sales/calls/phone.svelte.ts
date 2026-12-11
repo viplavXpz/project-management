@@ -171,6 +171,8 @@ export interface PhoneState {
 	busy: boolean;
 	/** The call in hand is connected (the pill says On call). */
 	onCall: boolean;
+	/** When the call in hand connected (ms since the epoch), for the sidebar's "On a call 02:14". */
+	onCallSince: number | null;
 	/** Plain words for the last problem (microphone, connection, a refused call). */
 	problem: string | null;
 	/** Start a call (set by the dock once the phone is loaded). */
@@ -185,6 +187,7 @@ const initial = (): PhoneState => ({
 	narrow: false,
 	busy: false,
 	onCall: false,
+	onCallSince: null,
 	problem: null,
 	dial: () => {}
 });

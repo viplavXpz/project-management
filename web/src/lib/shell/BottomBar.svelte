@@ -1,0 +1,141 @@
+<script lang="ts">
+	/**
+	 * The phone's bottom bar (spec Part 1, under 768 px): the person's first three items (R22,
+	 * `barItems`) with their counts, then More. A `nav` (A11Y-3) carrying `data-bottom-bar`, so
+	 * toasts lift over it. It hides while a dialog or sheet is open (`html[data-dialog-open]`, R8)
+	 * and while the on-screen keyboard is up (the rule `ActionBar` uses), and stops being fixed
+	 * on a short window (under 480 px high: a phone on its side, 400% zoom).
+	 */
+	import Icon from '$lib/ui/Icon.svelte';
+	import { MENU, navIcon } from '$lib/ui/icons';
+	import { watchKeyboard } from '$lib/ui/keyboard';
+	import { countLabel, countView, type NavCounts } from './counts.svelte';
+	import type { NavItem } from './items';
+
+	let {
+		items,
+		counts = {},
+		onmore,
+		moreOpen = false,
+		moreButton = $bindable()
+	}: {
+		/** `barItems(mainGroups(...))`. */
+		items: NavItem[];
+		counts?: NavCounts;
+		/** More was pressed: open the More sheet. */
+		onmore: () => void;
+		/** The More sheet is open. */
+		moreOpen?: boolean;
+		/** The More button (the sheet gives the focus back to it). */
+		moreButton?: HTMLButtonElement;
+	} = $props();
+
+	let keyboard = $state(false);
+	$effect(() => watchKeyboard((up) => (keyboard = up)));
+</script>
+
+<div class="space" aria-hidden="true"></div>
+<nav class="bar" class:hidden={keyboard} aria-label="Bottom bar" data-bottom-bar data-testid="bottom-bar">
+	{#each items as item (item.id)}
+		{@const view = countView(item.count, counts)}
+		<a href={item.href} class="tab" aria-current={item.current ? 'page' : undefined} aria-label={countLabel(item.label, view)}>
+			<span class="icon"><Icon path={navIcon(item.icon)} size={22} /></span>
+			<span class="word">{item.label}</span>
+			{#if view}<span class="chip" class:accent={view.accent} aria-hidden="true">{view.chip}</span>{/if}
+		</a>
+	{/each}
+	<button type="button" class="tab" bind:this={moreButton} aria-haspopup="dialog" aria-expanded={moreOpen} onclick={onmore} data-testid="bottom-bar-more">
+		<span class="icon"><Icon path={MENU} size={22} /></span>
+		<span class="word">More</span>
+	</button>
+</nav>
+
+<style>
+	/* The bar's room at the end of the page, so the last row is never under it. */
+	.space {
+		height: calc(var(--bottom-bar) + env(safe-area-inset-bottom));
+	}
+	.bar {
+		position: fixed;
+		inset: auto 0 0;
+		z-index: var(--z-sticky);
+		display: grid;
+		grid-auto-flow: column;
+		grid-auto-columns: 1fr;
+		min-height: var(--bottom-bar);
+		padding-bottom: env(safe-area-inset-bottom);
+		background: var(--surface-1);
+		border-top: 1px solid var(--border);
+	}
+	.tab {
+		position: relative;
+		display: grid;
+		justify-items: center;
+		align-content: center;
+		gap: 2px;
+		min-height: var(--hit);
+		padding: 6px 0 var(--space-2);
+		border: 0;
+		background: none;
+		color: var(--text-2);
+		font: var(--t-tiny);
+		text-decoration: none;
+		cursor: pointer;
+	}
+	.tab:hover,
+	.tab[aria-current='page'],
+	.tab[aria-expanded='true'] {
+		color: var(--text-strong);
+	}
+	.tab[aria-current='page'] .word {
+		font-weight: 600;
+	}
+	.tab:focus-visible {
+		outline-offset: -2px;
+	}
+	.icon {
+		display: inline-flex;
+	}
+	.word {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.chip {
+		position: absolute;
+		top: 3px;
+		left: calc(50% + 6px);
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		padding: 0 5px;
+		border-radius: var(--radius-round);
+		background: var(--surface-3);
+		color: var(--text-strong);
+		font: var(--t-tiny);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	.chip.accent::before {
+		content: '';
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--tone-orange);
+	}
+	/* A dialog or sheet is open (R8), or the keyboard is up: nothing of the bar can be pressed. */
+	:global(html[data-dialog-open]) .bar,
+	.hidden {
+		display: none;
+	}
+	/* 400% zoom or a phone on its side: a stuck bar would eat the page (as ActionBar). */
+	@media (max-height: 479px) {
+		.space {
+			display: none;
+		}
+		.bar {
+			position: static;
+		}
+	}
+</style>

@@ -23,6 +23,8 @@
 		text,
 		side = 'top',
 		delay = 400,
+		disabled = false,
+		triggerProps = {},
 		children
 	}: {
 		/** The tooltip text: one short line. */
@@ -30,14 +32,19 @@
 		side?: 'top' | 'right' | 'bottom' | 'left';
 		/** Milliseconds of hover before it shows (keyboard focus shows it at once). Default 400. */
 		delay?: number;
+		/** True: no tooltip (the control keeps its props), as for a sidebar row whose name is shown. */
+		disabled?: boolean;
+		/** Another trigger's props (a Menu's or Popover's button that also has this tooltip): merged
+		 *  into `props`, their event handlers chained, as Bits UI composes triggers. */
+		triggerProps?: Record<string, unknown>;
 		/** Draws the control: spread `props` onto it (a `<button>` or `<a>`). */
 		children: Snippet<[{ props: Record<string, unknown> }]>;
 	} = $props();
 </script>
 
 <Tooltip.Provider delayDuration={delay} skipDelayDuration={300}>
-	<Tooltip.Root>
-		<Tooltip.Trigger>
+	<Tooltip.Root {disabled}>
+		<Tooltip.Trigger {...triggerProps}>
 			{#snippet child({ props })}
 				{@render children({ props })}
 			{/snippet}
