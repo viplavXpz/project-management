@@ -6,7 +6,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { settingsItem } from './nav';
+import { mainNav, openSettings, settingsItem, settingsNav } from './nav';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
@@ -62,8 +62,8 @@ test('when nothing is wrong the page says All fine and shows no row @ci', async 
 	await expect(page.getByRole('heading', { name: 'System health', level: 1 })).toBeVisible();
 	await expect(page.getByTestId('health-verdict')).toContainText('All fine');
 	await expect(page.getByTestId('problem-row')).toHaveCount(0);
-	// No mark on the initials, and the menu says just Admin.
-	await expect(page.getByTestId('account-mark')).toHaveCount(0);
+	// No problem count on the foot's Settings (with problems it is "Settings, 2 problems", below).
+	await expect(settingsItem(page)).toHaveAccessibleName(/^Settings$/);
 	await expect(page.getByRole('link', { name: 'Health' })).toHaveAttribute('aria-current', 'page');
 	await axeClean(page, 'all fine');
 });
@@ -182,5 +182,10 @@ test('a lead sees no dot and no Health tab', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await page.goto('/');
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(page.getByTestId('account-mark')).toHaveCount(0);
+	// No problem count on the foot's Settings, and Health is in neither menu.
+	await expect(settingsItem(page)).toHaveAccessibleName(/^Settings$/);
+	await expect(mainNav(page).getByRole('link', { name: 'Health' })).toHaveCount(0);
+	await openSettings(page);
+	await expect(settingsNav(page).getByRole('link', { name: 'Notifications' })).toBeVisible();
+	await expect(settingsNav(page).getByRole('link', { name: 'Health' })).toHaveCount(0);
 });

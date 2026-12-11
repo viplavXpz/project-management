@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { goTo } from './nav';
 import { API, WEB } from './stack';
 
 // This worker's own web server (see stack.ts and playwright.config.ts).
@@ -215,8 +216,8 @@ test('admin_replays_a_dead_job', async ({ page }) => {
 	const file = await clientBrief(page);
 	const dead = await page.request.post('/api/test/dead-job', { data: { file_id: file } });
 	expect(dead.ok()).toBeTruthy();
-	await open(page, '/admin');
-	await page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'Health' }).click();
+	await open(page, '/');
+	await goTo(page, 'Health', { area: 'Settings' });
 	const stopped = page.getByTestId('problem-row').filter({ hasText: 'Process image stopped' });
 	// QA3-5: a dead job does not retry on its own, and has no "next try".
 	await expect(stopped).toContainText('will not run again on its own');
