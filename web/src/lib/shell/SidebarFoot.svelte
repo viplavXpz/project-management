@@ -41,7 +41,8 @@
 		account: MenuEntry[];
 		/** A preview: the bell cannot mark notices read. */
 		readOnly?: boolean;
-		/** In Settings: Settings is the current place (its problems mark kept). */
+		/** In Settings: Settings is the current place (`aria-current="true"`: its link is not the
+		 *  page shown), its problems mark kept. */
 		current?: boolean;
 	} = $props();
 
@@ -55,7 +56,7 @@
 	<AskButton row {folded} />
 	<NoticeBell row {folded} {readOnly} />
 	<div class="settings">
-		<SidebarItem item={{ label: 'Settings', href: settingsHref, icon: 'settings', current }} view={settings.view} {folded} />
+		<SidebarItem item={{ label: 'Settings', href: settingsHref, icon: 'settings', current }} currentAs="true" view={settings.view} {folded} />
 	</div>
 	<Menu label={who} items={account} side="right" sideOffset={BESIDE_SIDEBAR} align="end">
 		{#snippet trigger({ props })}

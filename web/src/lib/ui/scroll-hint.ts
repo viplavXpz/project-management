@@ -73,10 +73,14 @@ export function orphaned(heading: Span, first: Span | null, view: Span): boolean
  * - `data-marked-above` / `data-marked-below` while an item with a count or mark (`[data-marked]`)
  *   is out of view that way (the owner draws a dot);
  * - the open item (`[aria-current="page"]`) is scrolled into view when it first shows and each
- *   time it changes;
+ *   time it changes, `FADE` px clear of an edge, so the fade never covers it (the owner gives the
+ *   list `scroll-padding-block` of the same, for a row reached by Tab);
  * - a heading marked `[data-keep-with-next]` (its group's first item is the first `li` after it)
  *   gets `data-orphan` while its first item is cut off below it.
  */
+/** The fade's depth at a cut edge: the open row stops this far from it. */
+export const FADE = 44;
+
 export function scrollHintY(node: HTMLElement) {
 	let current: Element | null = null;
 	const mark = () => {
@@ -104,12 +108,12 @@ export function scrollHintY(node: HTMLElement) {
 		if (open && open !== current && node.scrollHeight > node.clientHeight) {
 			const r = node.getBoundingClientRect();
 			const b = open.getBoundingClientRect();
-			// Only when it is out of view (nothing moves under the person's pointer otherwise), and only
-			// the list itself: the page behind stays where it is.
-			const view = { top: r.top, bottom: r.top + node.clientHeight };
-			const p = place(b, view);
-			if (p === 'below') node.scrollTop += b.bottom - view.bottom + 8;
-			else if (p === 'above') node.scrollTop -= view.top - b.top + 8;
+			// Only when it is out of view or under a fade (nothing moves under the person's pointer
+			// otherwise), and only the list itself: the page behind stays where it is.
+			const clear = { top: r.top + FADE, bottom: r.top + node.clientHeight - FADE };
+			const p = place(b, clear);
+			if (p === 'below') node.scrollTop += b.bottom - clear.bottom;
+			else if (p === 'above' && node.scrollTop > 0) node.scrollTop -= clear.top - b.top;
 		}
 		current = open;
 		mark();

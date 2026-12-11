@@ -834,12 +834,15 @@ details[open] > summary::before {
 	background: var(--surface-2);
 	color: var(--text-strong);
 }
+/* The open page's item, or the place the person is in (`true`: Settings' row while in Settings). */
 .ui-navrow[aria-current='page'],
+.ui-navrow[aria-current='true'],
 .ui-navrow[aria-expanded='true'] {
 	background: var(--surface-3);
 	color: var(--text-strong);
 }
-.ui-navrow[aria-current='page'] {
+.ui-navrow[aria-current='page'],
+.ui-navrow[aria-current='true'] {
 	font-weight: 600;
 }
 .ui-navrow:focus-visible {
@@ -851,7 +854,8 @@ details[open] > summary::before {
 	color: var(--text-2);
 }
 .ui-navrow:hover .ui-navrow__icon,
-.ui-navrow[aria-current='page'] .ui-navrow__icon {
+.ui-navrow[aria-current='page'] .ui-navrow__icon,
+.ui-navrow[aria-current='true'] .ui-navrow__icon {
 	color: var(--text-strong);
 }
 .ui-navrow__label {
@@ -879,7 +883,8 @@ details[open] > summary::before {
 .ui-navrow__chip[data-chip]::after {
 	content: attr(data-chip);
 }
-.ui-navrow[aria-current='page'] .ui-navrow__chip {
+.ui-navrow[aria-current='page'] .ui-navrow__chip,
+.ui-navrow[aria-current='true'] .ui-navrow__chip {
 	background: var(--surface-2);
 }
 /* Waiting for the person's reply (the Inbox): the "your move" mark before the number. */

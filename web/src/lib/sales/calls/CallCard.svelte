@@ -61,7 +61,10 @@
 
 <section class="card" aria-label="Call" data-testid="call-card" data-phase={phase} data-bottom-bar use:callSpace>
 	<p class="who">{name}</p>
-	<p class="line" role="status" aria-live="polite">{line}</p>
+	<!-- Ringing, the phone's strip says "Calling…": the name stands right beside it. -->
+	<p class="line" role="status" aria-live="polite">
+		{#if phase === 'ringing'}<span class="long">{line}</span><span class="short">Calling…</span>{:else}{line}{/if}
+	</p>
 	{#if phase === 'on_call'}
 		<div class="actions">
 			<button type="button" class="btn quiet" aria-pressed={muted} onclick={onmute}>{muted ? 'Unmute' : 'Mute'}</button>
@@ -113,6 +116,9 @@
 		gap: var(--space-2);
 		flex-wrap: wrap;
 	}
+	.short {
+		display: none;
+	}
 	.keypad {
 		display: grid;
 		grid-template-columns: repeat(3, 1fr);
@@ -155,6 +161,12 @@
 		}
 		.line {
 			grid-column: 2;
+		}
+		.long {
+			display: none;
+		}
+		.short {
+			display: inline;
 		}
 		.actions {
 			grid-column: 1 / -1;

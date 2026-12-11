@@ -15,6 +15,7 @@
 		item,
 		view = null,
 		folded = false,
+		currentAs = 'page',
 		onclick
 	}: {
 		/** With its `id`, a walk-through step can point at it (`data-guide="nav-<id>"`). */
@@ -22,6 +23,9 @@
 		/** Its count, if it has one now. */
 		view?: CountView | null;
 		folded?: boolean;
+		/** What `current` says: `page` (this link is the page shown) or `true` (the place the
+		 *  person is in, its link going elsewhere: Settings' row while in Settings). */
+		currentAs?: 'page' | 'true';
 		/** Followed (the More sheet closes). */
 		onclick?: () => void;
 	} = $props();
@@ -36,7 +40,7 @@
 			href={item.href}
 			class="ui-navrow"
 			class:folded
-			aria-current={item.current ? 'page' : undefined}
+			aria-current={item.current ? currentAs : undefined}
 			aria-label={label}
 			data-nav-item
 			data-marked={view ? '' : undefined}

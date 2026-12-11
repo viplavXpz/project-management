@@ -227,6 +227,8 @@
 		min-height: 0;
 		overflow-y: auto;
 		scrollbar-width: thin;
+		/* A row reached by Tab stops clear of the fades (`FADE`, 36 px deep). */
+		scroll-padding-block: 44px;
 	}
 	/* More past an edge: the items fade out there. */
 	.menu[data-more-bottom] {

@@ -155,12 +155,17 @@
 	html[data-shell='sidebar'] {
 		--bottom-bar-space: calc(var(--bottom-bar) + env(safe-area-inset-bottom));
 	}
-	/* A dialog or sheet is open, or the on-screen keyboard is up (`html[data-keyboard]`): the bar
-	   is hidden (BottomBar), so its room goes too; a call strip then sits at the visible foot and
-	   the sheet, an action bar or the Save bar stands on it, never under it or 56 px above it. */
-	html[data-shell='sidebar'][data-dialog-open],
-	html[data-shell='sidebar'][data-keyboard] {
+	/* A dialog or sheet is open: the bar is hidden (BottomBar), so its room goes too; a call strip
+	   then sits at the window's foot and the sheet stands on it, never under it. */
+	html[data-shell='sidebar'][data-dialog-open] {
 		--bottom-bar-space: 0px;
+	}
+	/* The on-screen keyboard is up (`html[data-keyboard]`, keyboard.ts): the bar is hidden, and the
+	   room at the foot is what the keyboard covers of the window (`--keyboard-cover`: the browser
+	   shrinks only the visual viewport, so a fixed piece at bottom 0 would sit behind it). The call
+	   strip, the Save bar and a toast stand right on the keyboard, at the visible foot. */
+	html[data-shell='sidebar'][data-keyboard] {
+		--bottom-bar-space: var(--keyboard-cover, 0px);
 	}
 }
 

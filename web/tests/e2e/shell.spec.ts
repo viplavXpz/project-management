@@ -797,6 +797,8 @@ test("#5: at 1366x768 the Admin's whole main menu fits; the Settings menu says t
 	const a = await menuView(page);
 	const audit = a.items.find((i) => i.name === 'Audit');
 	expect(audit && inView(audit, a.view), 'the open item, Audit, is in view').toBe(true);
+	// And clear of the fade at the cut edge (36 px deep).
+	expect(audit!.bottom, 'Audit is clear of the fade below').toBeLessThanOrEqual(a.view.bottom - 36);
 	expect(await page.evaluate(() => window.scrollY), 'the page itself did not move').toBe(0);
 });
 
@@ -815,8 +817,10 @@ test('#6, A, B, #7: in Settings Health carries the problems mark, the foot Setti
 	expect(n, `the foot's Settings carries the problems (${footName})`).toBeTruthy();
 	// #6: Health, the same number.
 	await expect(nav.getByRole('link', { name: /^Health\b/ })).toHaveAccessibleName(`Health, ${n} ${n === '1' ? 'problem' : 'problems'}`);
-	// A: the foot's Settings is current, with its mark; the Settings nav keeps exactly one (the page).
-	await expect(foot).toHaveAttribute('aria-current', 'page');
+	// A: the foot's Settings is the current place (aria-current="true": it links to /settings…, not
+	// the page shown), with its mark; the page item is the one "page" in the whole document.
+	await expect(foot).toHaveAttribute('aria-current', 'true');
+	await expect(page.locator('[aria-current="page"]')).toHaveCount(1);
 	await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
 	await expect(nav.locator('[aria-current="page"]')).toHaveAccessibleName('Notifications');
 	// B: the menu's Notifications sits in the list named by its "You" heading; the foot's bell is
@@ -842,7 +846,7 @@ test('#6, A, B, #7: in Settings Health carries the problems mark, the foot Setti
 	await expect(controls.nth(0)).toHaveAccessibleName('Close');
 	await expect(controls.nth(1)).toHaveAccessibleName('Back to app');
 	await expect(sheet.getByRole('link', { name: /^Health\b/ })).toHaveAccessibleName(`Health, ${n} ${n === '1' ? 'problem' : 'problems'}`);
-	await expect(sheet.getByRole('link', { name: /^Settings\b/ })).toHaveAttribute('aria-current', 'page');
+	await expect(sheet.getByRole('link', { name: /^Settings\b/ })).toHaveAttribute('aria-current', 'true');
 	await controls.nth(1).click();
 	await page.waitForURL((u) => !u.pathname.startsWith('/settings'));
 });
@@ -855,10 +859,14 @@ test('C: the More sheet has a Close at its top right, at least 44 px, that close
 	const sheet = moreSheet(page);
 	const close = sheet.getByRole('button', { name: 'Close', exact: true });
 	await expect(close).toHaveCount(1);
+	// It is the first control: the sheet opens with the focus on it.
+	await expect(close).toBeFocused();
+	// Bits animates the sheet in (a scale): measure once it has settled, in whole CSS pixels.
+	await page.waitForTimeout(300);
 	const c = (await close.boundingBox())!;
 	const d = (await sheet.boundingBox())!;
-	expect(c.width, 'Close is at least 44 px wide').toBeGreaterThanOrEqual(44);
-	expect(c.height, 'Close is at least 44 px high').toBeGreaterThanOrEqual(44);
+	expect(Math.round(c.width), 'Close is at least 44 px wide').toBeGreaterThanOrEqual(44);
+	expect(Math.round(c.height), 'Close is at least 44 px high').toBeGreaterThanOrEqual(44);
 	expect(d.x + d.width - (c.x + c.width), 'at the right').toBeLessThanOrEqual(24);
 	expect(c.y - d.y, 'at the top').toBeLessThanOrEqual(24);
 	expect(await reachable(close), 'Close can be pressed').toBe(true);

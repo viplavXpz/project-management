@@ -175,9 +175,11 @@ describe('the sidebar (the Admin)', () => {
 				settingsGroups(admin, '/settings/people').flatMap((g) => g.items.map((i) => (i.id === 'health' ? 'Health, 2 problems' : i.label)))
 			);
 			expect(all(navs[0], (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['People']);
-			// The foot's Settings is the current place too, its mark kept; outside the Settings nav.
+			// The foot's Settings is the current place (aria-current="true": its link is not the page
+			// shown), its mark kept; outside the Settings nav. The page item stays the one "page".
 			const foot = all(doc, (e) => e.tag === 'a' && e.attrs.href === '/settings');
-			expect(foot.map((e) => [name(e, doc), e.attrs['aria-current']])).toEqual([['Settings, 2 problems', 'page']]);
+			expect(foot.map((e) => [name(e, doc), e.attrs['aria-current']])).toEqual([['Settings, 2 problems', 'true']]);
+			expect(all(doc, (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['People']);
 		});
 
 		it(`${how}: outside Settings the foot's Settings is not current`, () => {
@@ -338,6 +340,7 @@ describe('the More sheet (R28)', () => {
 		expect(names.slice(0, 2)).toEqual(['Close', 'Back to app']);
 		expect(all(doc, (e) => e.tag === 'a' && e.attrs.href === '/projects').map((e) => name(e, doc))).toEqual(['Back to app']);
 		expect(names).toContain('Health, 1 problem');
-		expect(all(doc, (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['People', 'Settings, 1 problem']);
+		expect(all(doc, (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['People']);
+		expect(all(doc, (e) => e.attrs['aria-current'] === 'true').map((e) => name(e, doc))).toEqual(['Settings, 1 problem']);
 	});
 });

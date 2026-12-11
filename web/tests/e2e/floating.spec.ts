@@ -348,14 +348,24 @@ test("C1, R35: on a phone a sheet stands on the call strip: its buttons and Hang
 	await expect(sheet.getByTestId('sheet-hang-up')).toHaveCount(0);
 });
 
-test("#2: at 390 the call strip gives the name and the state a line of their own, read in full for a usual name; the buttons share the row under it", async ({ page, request }) => {
-	const card = await startCall(page, request);
+test("#2: at 390 the call strip gives the name and the state a line of their own, read in full for a usual name (ringing and on the call); the buttons share the row under it", async ({ page, request }) => {
+	const rep = world.people.rep;
+	const lead = world.sales.called_today[0];
+	await callingOn(request, rep.id);
+	await fakeSoftphone(page);
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, rep.email);
+	await open(page, `/sales/people/${lead.id}`);
+	await page.getByRole('button', { name: `Options for ${lead.phone}` }).click();
+	await page.getByRole('menuitem', { name: /^Call/ }).click();
+	const card = page.getByTestId('call-card');
+	await expect(card).toHaveAttribute('data-phase', 'ringing');
 	await page.setViewportSize(PHONE);
 	await page.waitForTimeout(300);
 	const who = card.locator('.who');
 	const line = card.locator('.line');
 	/** Neither the name nor the state is cut, and both stand above the buttons. */
-	const check = async (what: string) => {
+	const check = async (what: string, buttonsShown: number) => {
 		for (const [el, part] of [
 			[who, 'the name'],
 			[line, 'the state']
@@ -366,7 +376,7 @@ test("#2: at 390 the call strip gives the name and the state a line of their own
 		const w = await box(who, 'the name');
 		const l = await box(line, 'the state');
 		const buttons = card.locator('.actions button');
-		expect(await buttons.count()).toBe(3);
+		expect(await buttons.count()).toBe(buttonsShown);
 		for (const b of await buttons.all()) {
 			const bb = await box(b, 'a button');
 			expect(bb.y, `${what}: ${(await b.innerText()).trim()} is under the name and the state`).toBeGreaterThanOrEqual(Math.max(w.y + w.height, l.y + l.height) - 1);
@@ -376,10 +386,21 @@ test("#2: at 390 the call strip gives the name and the state a line of their own
 		const strip = await box(card, 'the strip');
 		expect(Math.abs(strip.y + strip.height - bar.y), `${what}: the strip still sits on the bottom bar`).toBeLessThanOrEqual(1);
 	};
-	await check(`the lead's own name`);
+	// Ringing: "Calling…" beside the name (the name is not said twice).
+	// What is drawn (and read: the long form is display: none here), not the DOM's text.
+	await expect.poll(() => line.innerText()).toBe('Calling…');
+	await check('ringing', 1);
+	await who.evaluate((e) => (e.dataset.name = e.textContent ?? ''));
+	await who.evaluate((e) => (e.textContent = 'Priyanka Venkataraman'));
+	await check('ringing, a 21-letter name', 1);
+	await who.evaluate((e) => (e.textContent = e.dataset.name ?? ''));
+	// Exotel rings our own leg: the phone answers it, and the call is on.
+	await page.evaluate(() => (window as unknown as { __ring: (s: string, n: string) => void }).__ring('', ''));
+	await expect(card).toHaveAttribute('data-phase', 'on_call');
+	await check(`on the call, the lead's own name`, 3);
 	// A usual long name (21 letters), drawn in the strip's own place.
 	await who.evaluate((e) => (e.textContent = 'Priyanka Venkataraman'));
-	await check('a 21-letter name');
+	await check('on the call, a 21-letter name', 3);
 });
 
 /** Follow a link inside the app's own root, so the router takes it (a reload would end the browser's phone). */
@@ -397,87 +418,99 @@ async function follow(page: Page, href: string) {
 const KEYBOARD = 300;
 
 /**
- * The keyboard comes up on a 390x844 phone. Simulated as the page lives with it: the visible
- * area (the window Playwright sizes, so the visual viewport too) shrinks to the 544 px above the
- * keyboard, while `window.innerHeight` keeps the screen's 844, as a phone's browser reports it
- * (the keyboard shrinks the visual viewport, not the layout one). The app's own rule
- * (`keyboardUp`: the visual viewport 150 px shorter than the window) then sees it, on the
- * visual viewport's own `resize` event.
+ * The keyboard comes up on a 390x844 phone, as iOS Safari and Chrome on Android lay it out: the
+ * layout viewport (the window, `innerHeight`, every `position: fixed` piece's frame) stays 844
+ * tall; only the VISUAL viewport shrinks to the 544 px above the keyboard (and pans, its
+ * `offsetTop`, when the page under it scrolls). Faked by overriding the visual viewport's
+ * `height` and `offsetTop` and firing its own `resize` and `scroll` events; the window is not
+ * resized. The visible foot is then at `offsetTop + height` in the layout viewport.
  */
-async function keyboardShows(page: Page) {
-	await page.evaluate((h) => {
-		const w = window as unknown as { __innerHeight?: PropertyDescriptor };
-		w.__innerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
-		Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => h });
-	}, PHONE.height);
-	await page.setViewportSize({ width: PHONE.width, height: PHONE.height - KEYBOARD });
+async function keyboardShows(page: Page, offsetTop = 0) {
+	await page.evaluate(
+		([h, t]) => {
+			const vv = window.visualViewport!;
+			Object.defineProperty(vv, 'height', { configurable: true, get: () => h });
+			Object.defineProperty(vv, 'offsetTop', { configurable: true, get: () => t });
+			vv.dispatchEvent(new Event('resize'));
+			vv.dispatchEvent(new Event('scroll'));
+		},
+		[PHONE.height - KEYBOARD, offsetTop]
+	);
 	// The bar hides for it (as the action bar does).
 	await expect(bottomBar(page), 'the bottom bar hides for the keyboard').toBeHidden();
+	return offsetTop + PHONE.height - KEYBOARD;
 }
 
 async function keyboardGoes(page: Page) {
 	await page.evaluate(() => {
-		const w = window as unknown as { __innerHeight?: PropertyDescriptor; innerHeight?: number };
-		if (w.__innerHeight) Object.defineProperty(window, 'innerHeight', w.__innerHeight);
-		else delete w.innerHeight;
+		const vv = window.visualViewport! as unknown as Record<string, unknown>;
+		delete vv.height;
+		delete vv.offsetTop;
+		window.visualViewport!.dispatchEvent(new Event('resize'));
+		window.visualViewport!.dispatchEvent(new Event('scroll'));
 	});
-	await page.setViewportSize(PHONE);
 	await expect(bottomBar(page), 'the bottom bar is back').toBeVisible();
 }
 
-test("the keyboard up during a call on a phone: the bottom bar and its room go; the call strip and the Save bar stand at the visible foot; the focused field and every button can be reached", async ({ page, request }) => {
+test("the keyboard up during a call on a phone: the bottom bar hides; the call strip and the Save bar stand at the visible viewport's foot, above the keyboard; the focused field and every button can be reached", async ({ page, request }) => {
 	// The Admin who takes leads: she can call, and open Settings > Sales.
 	const card = await startCall(page, request, 'admin_takes_leads');
 	await page.setViewportSize(PHONE);
-	const visible = PHONE.height - KEYBOARD;
 	const hangUp = card.getByTestId('call-hang-up');
 
-	/** The strip at the visible foot, and its buttons all pressable. */
-	const stripAtFoot = async (what: string) => {
+	/** The strip stands on the keyboard (at the visible foot), and its buttons can all be pressed. */
+	const stripAtFoot = async (foot: number, what: string) => {
 		await page.waitForTimeout(200);
 		const strip = await box(card, `${what}: the strip`);
-		expect(Math.abs(strip.y + strip.height - visible), `${what}: the strip stands at the visible foot, not the bottom bar's height above it`).toBeLessThanOrEqual(1);
+		expect(Math.abs(strip.y + strip.height - foot), `${what}: the strip's bottom is the visible foot (${foot}), not the window's (${PHONE.height})`).toBeLessThanOrEqual(1);
 		await expect(page.locator('html'), `${what}: html[data-keyboard] while the keyboard is up`).toHaveAttribute('data-keyboard', '');
 		for (const b of await card.locator('button:visible').all()) {
 			expect(await reachable(b), `${what}: the strip's ${(await b.innerText()).trim()}`).toBe(true);
 		}
 		return strip;
 	};
-	/** The focused field, brought into view the way the browser does, is above `over` and can be tapped. */
-	const fieldInView = async (field: Locator, over: Box, what: string) => {
+	/** The focused field, brought into view the way the browser does, is in the visible area above `over`. */
+	const fieldInView = async (field: Locator, over: Box, top: number, what: string) => {
 		await expect(field, `${what}: the field keeps the focus`).toBeFocused();
 		await field.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
 		const f = await box(field, what);
-		expect(f.y + f.height, `${what}: the field is above the foot`).toBeLessThanOrEqual(over.y + 1);
-		expect(f.y, `${what}: the field is in the visible area`).toBeGreaterThanOrEqual(0);
+		expect(f.y + f.height, `${what}: the field is above the strip`).toBeLessThanOrEqual(over.y + 1);
+		expect(f.y, `${what}: the field is in the visible area`).toBeGreaterThanOrEqual(top - 1);
 		expect(await reachable(field), `${what}: the field can be tapped`).toBe(true);
 	};
-	/** Every visible button of the page, scrolled to the visible foot, can be pressed. */
-	const buttonsReachable = async (scope: Locator, what: string) => {
+	/** Every visible button of the page, scrolled to the foot the way the browser does, is above the strip and can be pressed. */
+	const buttonsReachable = async (scope: Locator, strip: Locator, what: string) => {
 		const buttons = scope.locator('button:visible');
 		const n = await buttons.count();
 		expect(n, `${what} has buttons`).toBeGreaterThan(0);
 		for (let i = 0; i < n; i++) {
 			const b = buttons.nth(i);
 			await b.evaluate((el) => el.scrollIntoView({ block: 'end' }));
-			expect(await reachable(b), `${what}: button ${i + 1} of ${n} (${(await b.innerText()).trim().slice(0, 30)})`).toBe(true);
+			const bb = await box(b, 'a button');
+			const s = await box(strip, 'the strip');
+			const name = (await b.innerText()).trim().slice(0, 30);
+			expect(bb.y + bb.height, `${what}: button ${i + 1} of ${n} (${name}) is above the strip, out from behind the keyboard`).toBeLessThanOrEqual(s.y + 1);
+			expect(await reachable(b), `${what}: button ${i + 1} of ${n} (${name})`).toBe(true);
 		}
 	};
 
 	// The lead's page: the note box.
 	const note = page.getByTestId('note-text');
 	await note.click();
-	await keyboardShows(page);
-	let strip = await stripAtFoot("the lead's page");
-	await fieldInView(note, strip, 'the note');
-	await buttonsReachable(main(page), "the lead's page");
+	let foot = await keyboardShows(page);
+	let strip = await stripAtFoot(foot, "the lead's page");
+	await fieldInView(note, strip, 0, 'the note');
+	await buttonsReachable(main(page), card, "the lead's page");
 	expect(await reachable(hangUp), "the lead's page: Hang up").toBe(true);
+	// The visual viewport pans (the page under it scrolled): the strip follows it.
+	foot = await keyboardShows(page, 120);
+	await stripAtFoot(foot, "the lead's page, panned 120 px");
 	await keyboardGoes(page);
 	// The keyboard gone, the bar is back and the strip stands on it again.
-	await expect(bottomBar(page)).toBeVisible();
 	const bar = await box(bottomBar(page), 'the bottom bar');
 	strip = await box(card, 'the strip');
 	expect(Math.abs(strip.y + strip.height - bar.y), 'the strip is back on the bottom bar').toBeLessThanOrEqual(1);
+	await expect(page.locator('html')).not.toHaveAttribute('data-keyboard');
 
 	// A settings page with its Save bar.
 	await follow(page, '/settings/sales/day');
@@ -489,13 +522,13 @@ test("the keyboard up during a call on a phone: the bottom bar and its room go; 
 	expect(await typed.count(), 'The day has fields to type in').toBeGreaterThan(0);
 	const field = page.locator(`[id="${await typed.last().getAttribute('id')}"]`);
 	await field.click();
-	await keyboardShows(page);
-	strip = await stripAtFoot('Settings > The day');
-	const foot = await box(save.locator('xpath=..'), 'the Save bar');
-	expect(Math.abs(foot.y + foot.height - strip.y), 'the Save bar stands right on the strip').toBeLessThanOrEqual(1);
+	foot = await keyboardShows(page);
+	strip = await stripAtFoot(foot, 'Settings > The day');
+	const saveBar = await box(save.locator('xpath=..'), 'the Save bar');
+	expect(Math.abs(saveBar.y + saveBar.height - strip.y), 'the Save bar stands right on the strip, above the keyboard').toBeLessThanOrEqual(1);
 	expect(await reachable(save), 'Save').toBe(true);
-	await fieldInView(field, foot, 'the last field');
-	await buttonsReachable(main(page), 'Settings > The day');
+	await fieldInView(field, saveBar, 0, 'the last field');
+	await buttonsReachable(main(page), card, 'Settings > The day');
 	await keyboardGoes(page);
 	await expect(card).toHaveAttribute('data-phase', 'on_call');
 });

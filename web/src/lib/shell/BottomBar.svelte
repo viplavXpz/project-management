@@ -3,8 +3,9 @@
 	 * The phone's bottom bar (spec Part 1, under 768 px): the person's first three items (R22,
 	 * `barItems`) with their counts, then More. A `nav` (A11Y-3) carrying `data-bottom-bar`, so
 	 * toasts lift over it. It hides while a dialog or sheet is open (`html[data-dialog-open]`, R8)
-	 * and while the on-screen keyboard is up (the rule `ActionBar` uses; `html[data-keyboard]`, so its
-	 * room goes too and what stands on it comes down to the visible foot), and stops being fixed
+	 * and while the on-screen keyboard is up (the rule `ActionBar` uses; `html[data-keyboard]` and
+	 * `--keyboard-cover`, so its room becomes the keyboard's and what stands on it rides on the
+	 * keyboard, at the visible foot), and stops being fixed
 	 * on a short window (under 480 px high: a phone on its side, 400% zoom).
 	 */
 	import Icon from '$lib/ui/Icon.svelte';
@@ -65,9 +66,13 @@
 </nav>
 
 <style>
-	/* The bar's room at the end of the page, so the last row is never under it. */
+	/* The bar's room at the end of the page, so the last row is never under it; with the keyboard
+	   up, the keyboard's (`--keyboard-cover`), so the last row can be scrolled up above it. */
 	.space {
 		height: calc(var(--bottom-bar) + env(safe-area-inset-bottom));
+	}
+	:global(html[data-keyboard]) .space {
+		height: max(var(--keyboard-cover, 0px), calc(var(--bottom-bar) + env(safe-area-inset-bottom)));
 	}
 	.bar {
 		position: fixed;

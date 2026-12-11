@@ -82,7 +82,7 @@
 		</section>
 	{/each}
 	<div class="rest">
-		<SidebarItem item={{ label: 'Settings', href: settings, icon: 'settings', current: mode === 'settings' }} view={settingsView} onclick={onclose} />
+		<SidebarItem item={{ label: 'Settings', href: settings, icon: 'settings', current: mode === 'settings' }} currentAs="true" view={settingsView} onclick={onclose} />
 	</div>
 	<div class="who">
 		<p class="name">{person}{#if role}<small>{role}</small>{/if}</p>
