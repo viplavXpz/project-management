@@ -18,6 +18,7 @@
 		counts = {},
 		onmore,
 		moreOpen = false,
+		more = null,
 		moreButton = $bindable()
 	}: {
 		/** `barItems(mainGroups(...))`. */
@@ -27,6 +28,8 @@
 		onmore: () => void;
 		/** The More sheet is open. */
 		moreOpen?: boolean;
+		/** The counts that live inside More (`moreMark`): a dot on More and words in its name. */
+		more?: { words: string; accent: boolean } | null;
 		/** The More button (the sheet gives the focus back to it). */
 		moreButton?: HTMLButtonElement;
 	} = $props();
@@ -45,8 +48,18 @@
 			{#if view}<span class="chip" class:accent={view.accent} aria-hidden="true" data-chip={view.chip}></span>{/if}
 		</a>
 	{/each}
-	<button type="button" class="tab" bind:this={moreButton} aria-haspopup="dialog" aria-expanded={moreOpen} onclick={onmore} data-testid="bottom-bar-more">
+	<button
+		type="button"
+		class="tab"
+		bind:this={moreButton}
+		aria-haspopup="dialog"
+		aria-expanded={moreOpen}
+		aria-label={more ? `More, ${more.words}` : undefined}
+		onclick={onmore}
+		data-testid="bottom-bar-more"
+	>
 		<span class="icon"><Icon path={MENU} size={22} /></span>
+		{#if more}<span class="dot" class:accent={more.accent} aria-hidden="true" data-testid="more-dot"></span>{/if}
 		<span class="word">More</span>
 	</button>
 </nav>
@@ -103,10 +116,11 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	/* Beside the icon's top right (the icon is 22 px wide, centred), never over it. */
 	.chip {
 		position: absolute;
-		top: 3px;
-		left: calc(50% + 6px);
+		top: 2px;
+		left: calc(50% + 13px);
 		display: inline-flex;
 		align-items: center;
 		gap: 3px;
@@ -121,6 +135,18 @@
 	/* The number, drawn from data-chip: the tab's visible text is its label (label in name). */
 	.chip::after {
 		content: attr(data-chip);
+	}
+	.dot {
+		position: absolute;
+		top: 5px;
+		left: calc(50% + 13px);
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+		background: var(--text-strong);
+	}
+	.dot.accent {
+		background: var(--tone-orange);
 	}
 	.chip.accent::before {
 		content: '';

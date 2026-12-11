@@ -24,7 +24,8 @@
 		person,
 		role,
 		account,
-		readOnly = false
+		readOnly = false,
+		current = false
 	}: {
 		folded?: boolean;
 		/** The setup checklist's block (Task F2), drawn first while it has open items. */
@@ -40,6 +41,8 @@
 		account: MenuEntry[];
 		/** A preview: the bell cannot mark notices read. */
 		readOnly?: boolean;
+		/** In Settings: Settings is the current place (its problems mark kept). */
+		current?: boolean;
 	} = $props();
 
 	const who = $derived(role ? `${person}, ${role}` : person);
@@ -52,7 +55,7 @@
 	<AskButton row {folded} />
 	<NoticeBell row {folded} {readOnly} />
 	<div class="settings">
-		<SidebarItem item={{ label: 'Settings', href: settingsHref, icon: 'settings', current: false }} view={settings.view} {folded} />
+		<SidebarItem item={{ label: 'Settings', href: settingsHref, icon: 'settings', current }} view={settings.view} {folded} />
 	</div>
 	<Menu label={who} items={account} side="right" sideOffset={BESIDE_SIDEBAR} align="end">
 		{#snippet trigger({ props })}

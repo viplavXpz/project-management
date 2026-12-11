@@ -58,7 +58,7 @@
 	import BottomBar from '$lib/shell/BottomBar.svelte';
 	import MoreSheet from '$lib/shell/MoreSheet.svelte';
 	import { fold } from '$lib/shell/fold.svelte';
-	import { counts, countLabel } from '$lib/shell/counts.svelte';
+	import { counts, countLabel, moreMark } from '$lib/shell/counts.svelte';
 	import { lastOutside } from '$lib/shell/last-outside.svelte';
 	import { settingsLabel } from '$lib/shell/words';
 
@@ -235,6 +235,12 @@
 	const width = $derived(page.error ? 'read' : page.data.width === 'read' ? 'read' : 'wide');
 
 	let moreOpen = $state(false);
+	// The counts that live inside More (not on the bar), and Settings' problems there: a dot on More.
+	const more = $derived.by(() => {
+		const onBar = new Set(barItems(groups).map((i) => i.href));
+		const inside = menu.flatMap((g) => g.items).filter((i) => !onBar.has(i.href));
+		return moreMark(settingsMode ? inside : [...inside, { label: 'Settings', count: 'problems' as const }], counts.value, problems);
+	});
 	let moreButton = $state<HTMLButtonElement>();
 	afterNavigate(() => (moreOpen = false));
 	// A walk-through step on a menu item that is not in the phone's bottom bar: More opens first.
@@ -355,7 +361,7 @@
 			</main>
 			{#if wide !== true}
 				<div class="phone-only">
-					<BottomBar items={barItems(groups)} counts={counts.value} onmore={() => (moreOpen = true)} {moreOpen} bind:moreButton />
+					<BottomBar items={barItems(groups)} counts={counts.value} onmore={() => (moreOpen = true)} {moreOpen} {more} bind:moreButton />
 				</div>
 			{/if}
 		</div>
@@ -370,6 +376,8 @@
 			role={data.me.role_name ?? null}
 			counts={counts.value}
 			{problems}
+			mode={settingsMode ? 'settings' : 'main'}
+			{backHref}
 			returnFocus={() => moreButton}
 		/>
 	{/if}

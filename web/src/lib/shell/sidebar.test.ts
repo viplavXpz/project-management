@@ -170,8 +170,20 @@ describe('the sidebar (the Admin)', () => {
 			const links = linksIn(navs[0]);
 			expect(name(links[0], doc)).toBe('Back to app');
 			expect(links[0].attrs.href).toBe('/sales/people');
-			expect(links.slice(1).map((l) => name(l, doc))).toEqual(settingsGroups(admin, '/settings/people').flatMap((g) => g.items.map((i) => i.label)));
+			// Health carries the problems mark the foot's Settings carries ("Health, 2 problems").
+			expect(links.slice(1).map((l) => name(l, doc))).toEqual(
+				settingsGroups(admin, '/settings/people').flatMap((g) => g.items.map((i) => (i.id === 'health' ? 'Health, 2 problems' : i.label)))
+			);
 			expect(all(navs[0], (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['People']);
+			// The foot's Settings is the current place too, its mark kept; outside the Settings nav.
+			const foot = all(doc, (e) => e.tag === 'a' && e.attrs.href === '/settings');
+			expect(foot.map((e) => [name(e, doc), e.attrs['aria-current']])).toEqual([['Settings, 2 problems', 'page']]);
+		});
+
+		it(`${how}: outside Settings the foot's Settings is not current`, () => {
+			const doc = sidebar({ folded });
+			const foot = all(doc, (e) => e.tag === 'a' && e.attrs.href === '/settings');
+			expect(foot.map((e) => e.attrs['aria-current'])).toEqual([undefined]);
 		});
 	}
 
@@ -240,6 +252,15 @@ describe('the phone bar', () => {
 		const doc = parse(body);
 		expect(all(doc, (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['Inbox, 2 waiting']);
 	});
+
+	it('More carries a dot and the words of the counts inside it; none without', () => {
+		const marked = parse(render(BottomBar, { props: { items: barItems(groups), counts: COUNTS, onmore: () => {}, more: { words: 'Parked 1 waiting', accent: false } } }).body);
+		expect(byRole(marked, 'button', /^More\b/).map((b) => name(b, marked))).toEqual(['More, Parked 1 waiting']);
+		expect(all(marked, (e) => e.attrs['data-testid'] === 'more-dot')).toHaveLength(1);
+		const plain = parse(render(BottomBar, { props: { items: barItems(groups), counts: COUNTS, onmore: () => {} } }).body);
+		expect(byRole(plain, 'button', /^More\b/).map((b) => name(b, plain))).toEqual(['More']);
+		expect(all(plain, (e) => e.attrs['data-testid'] === 'more-dot')).toHaveLength(0);
+	});
 });
 
 describe('the top strip', () => {
@@ -273,8 +294,9 @@ describe('the More sheet (R28)', () => {
 	}
 	const controls = (doc: El) => all(doc, (e) => e.tag === 'button' || (e.tag === 'a' && 'href' in e.attrs)).map((e) => name(e, doc));
 
-	it('starts with the phone and Ask, then the groups, Settings, Help, Sign out, Leave the preview, Close', () => {
+	it('starts with Close (top right), the phone and Ask, then the groups, Settings, Help, Sign out, Leave the preview', () => {
 		expect(controls(more({ calling: true, ask: true }))).toEqual([
+			'Close',
 			'Phone offline, there is a problem',
 			'Ask',
 			'Today, 18 of 50 called',
@@ -285,15 +307,37 @@ describe('the More sheet (R28)', () => {
 			'Settings',
 			'Help',
 			'Sign out',
-			'Leave the preview',
-			'Close'
+			'Leave the preview'
 		]);
 	});
 
 	it('has no phone without calling and no Ask without the helper', () => {
 		const none = more({});
-		expect(controls(none)[0]).toBe('Today, 18 of 50 called');
+		expect(controls(none)[1]).toBe('Today, 18 of 50 called');
 		expect(all(none, (e) => hasClass(e, 'tools'))).toHaveLength(0);
-		expect(controls(more({ ask: true })).slice(0, 2)).toEqual(['Ask', 'Today, 18 of 50 called']);
+		expect(controls(more({ ask: true })).slice(1, 3)).toEqual(['Ask', 'Today, 18 of 50 called']);
+	});
+
+	it('in Settings: Close, then "Back to app", the settings menu with Health marked, Settings current', () => {
+		const { body } = render(MoreBody, {
+			props: {
+				groups: settingsGroups(admin, '/settings/people'),
+				settings: '/settings/health',
+				account,
+				person: 'Asha Rao',
+				role: 'Admin',
+				counts: COUNTS,
+				problems: 1,
+				mode: 'settings',
+				backHref: '/projects',
+				onclose: () => {}
+			}
+		});
+		const doc = parse(body);
+		const names = controls(doc);
+		expect(names.slice(0, 2)).toEqual(['Close', 'Back to app']);
+		expect(all(doc, (e) => e.tag === 'a' && e.attrs.href === '/projects').map((e) => name(e, doc))).toEqual(['Back to app']);
+		expect(names).toContain('Health, 1 problem');
+		expect(all(doc, (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['People', 'Settings, 1 problem']);
 	});
 });

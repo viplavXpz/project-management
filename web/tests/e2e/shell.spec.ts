@@ -30,7 +30,7 @@ import {
 } from './nav';
 import { reachable } from './reach';
 import { localOnly, signInAs } from './sales-helpers';
-import { WEB } from './stack';
+import { API, WEB } from './stack';
 import { uxWorld, type UxPerson, type UxPersonKey, type UxWorld } from './ux-world';
 
 test.use({ baseURL: WEB });
@@ -723,4 +723,206 @@ test("Parked's count is its list's length, and bringing a lead back takes one of
 	await page.getByTestId('parked-bring-back').click();
 	await expect(rows).toHaveCount(parked.length - 1);
 	await expect(item).toHaveAccessibleName(countName('Parked', parked.length - 1));
+});
+
+// ---- S-fix2: the shell items found in Part S's screenshots ----
+
+type Span = { top: number; bottom: number };
+const menuOf = (page: Page) => page.getByTestId('sidebar-menu');
+
+/** The menu's visible part and each item's place against it. */
+async function menuView(page: Page) {
+	return menuOf(page).evaluate((nav) => {
+		const r = nav.getBoundingClientRect();
+		const view = { top: r.top, bottom: r.top + nav.clientHeight };
+		const items = [...nav.querySelectorAll('a[data-nav-item]')].map((a) => {
+			const b = a.getBoundingClientRect();
+			return { name: a.getAttribute('aria-label') ?? '', top: b.top, bottom: b.bottom, marked: a.hasAttribute('data-marked') };
+		});
+		return { view, items, scroll: nav.scrollHeight - nav.clientHeight };
+	});
+}
+const inView = (b: Span, v: Span) => b.top >= v.top - 1 && b.bottom <= v.bottom + 1;
+
+test("#5: at 1366x768 the Admin's whole main menu fits; the Settings menu says there is more, points at a count below, keeps the open item in view and never shows a heading alone", async ({ page }) => {
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, world.people.admin.email);
+	await open(page, '/');
+	const main = await menuView(page);
+	expect(main.scroll, 'the main menu needs no scrolling').toBeLessThanOrEqual(0);
+	for (const i of main.items) expect(inView(i, main.view), `${i.name} is in full view`).toBe(true);
+	await expect(menuOf(page)).not.toHaveAttribute('data-more-bottom');
+
+	// Settings: longer than the window. The fade says so, and Health's problem below gets the dot.
+	await open(page, '/settings/notifications');
+	const menu = menuOf(page);
+	await expect(menu).toHaveAttribute('data-more-bottom', '');
+	const s = await menuView(page);
+	expect(s.scroll, 'the Settings menu scrolls').toBeGreaterThan(0);
+	const health = s.items.find((i) => i.name.startsWith('Health'));
+	expect(health?.marked, 'Health carries a mark').toBe(true);
+	expect(inView(health!, s.view), 'Health starts out of view').toBe(false);
+	await expect(page.getByTestId('sidebar-marked-below')).toBeVisible();
+	const mask = await menu.evaluate((el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage);
+	expect(mask, 'the cut edge fades').toContain('gradient');
+
+	// Scrolled through: wherever the cut falls, a shown heading has its first item in full view.
+	for (let top = 0; top <= s.scroll; top += 6) {
+		const alone = await menu.evaluate((nav, t) => {
+			nav.scrollTop = t;
+			nav.dispatchEvent(new Event('scroll'));
+			const r = nav.getBoundingClientRect();
+			const bottom = r.top + nav.clientHeight;
+			for (const h of nav.querySelectorAll<HTMLElement>('[data-keep-with-next]')) {
+				const hb = h.getBoundingClientRect();
+				const first = h.nextElementSibling?.querySelector('li')?.getBoundingClientRect();
+				const shows = getComputedStyle(h).visibility !== 'hidden' && hb.bottom > r.top && hb.top < bottom;
+				if (shows && first && first.bottom > bottom + 1) return h.textContent;
+			}
+			return null;
+		}, top);
+		expect(alone, `scrolled to ${top}: a heading shown without its first item`).toBeNull();
+	}
+	// At the end: no fade below, one above; the dot is gone (Health is in view).
+	await menu.evaluate((nav) => {
+		nav.scrollTop = nav.scrollHeight;
+		nav.dispatchEvent(new Event('scroll'));
+	});
+	await expect(menu).not.toHaveAttribute('data-more-bottom');
+	await expect(menu).toHaveAttribute('data-more-top', '');
+	await expect(page.getByTestId('sidebar-marked-below')).toBeHidden();
+
+	// An open item past the fold (Audit) is scrolled into view on load.
+	await open(page, '/settings/audit');
+	const a = await menuView(page);
+	const audit = a.items.find((i) => i.name === 'Audit');
+	expect(audit && inView(audit, a.view), 'the open item, Audit, is in view').toBe(true);
+	expect(await page.evaluate(() => window.scrollY), 'the page itself did not move').toBe(0);
+});
+
+test('#6, A, B, #7: in Settings Health carries the problems mark, the foot Settings is the current place, the two Notifications are told apart, and the way back is the menu', async ({ page, request }) => {
+	const admin = world.people.admin;
+	const seeded = await request.post(`${API}/api/test/notify/notice`, { data: { email: admin.email, title: 'A notice for the bell' } });
+	expect(seeded.ok(), await seeded.text()).toBeTruthy();
+	await page.setViewportSize(DESKTOP);
+	await signInAs(page, admin.email);
+	await open(page, '/settings/notifications');
+	const nav = settingsNav(page);
+	// The foot's Settings (the one link named "Settings…": the menu's are its pages).
+	const foot = settingsItem(page);
+	const footName = (await foot.getAttribute('aria-label')) ?? '';
+	const n = /^Settings, (\d+) problems?$/.exec(footName)?.[1];
+	expect(n, `the foot's Settings carries the problems (${footName})`).toBeTruthy();
+	// #6: Health, the same number.
+	await expect(nav.getByRole('link', { name: /^Health\b/ })).toHaveAccessibleName(`Health, ${n} ${n === '1' ? 'problem' : 'problems'}`);
+	// A: the foot's Settings is current, with its mark; the Settings nav keeps exactly one (the page).
+	await expect(foot).toHaveAttribute('aria-current', 'page');
+	await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
+	await expect(nav.locator('[aria-current="page"]')).toHaveAccessibleName('Notifications');
+	// B: the menu's Notifications sits in the list named by its "You" heading; the foot's bell is
+	// named "Notifications" with its unread count.
+	await expect(nav.getByRole('list', { name: 'You', exact: true }).getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
+	await expect(sidebar(page).getByRole('button', { name: /^Notifications, \d+ unread$/ })).toBeVisible();
+	// #7: no page-level "Back to Home" inside Settings; "Back to app" leads the menu.
+	await expect(page.getByTestId('back-link')).toHaveCount(0);
+	await expect(nav.getByRole('link').first()).toHaveAccessibleName('Back to app');
+	// Outside Settings the foot's Settings is not current.
+	await nav.getByRole('link', { name: 'Back to app' }).click();
+	await page.waitForURL((u) => !u.pathname.startsWith('/settings'));
+	await hydrated(page);
+	await expect(settingsItem(page)).not.toHaveAttribute('aria-current');
+
+	// The phone: More in Settings starts with Close and "Back to app"; Settings current there too.
+	await page.setViewportSize(PHONE);
+	await open(page, '/settings/notifications');
+	await expect(page.getByTestId('back-link')).toHaveCount(0);
+	await openMore(page);
+	const sheet = moreSheet(page);
+	const controls = sheet.locator('a[href], button');
+	await expect(controls.nth(0)).toHaveAccessibleName('Close');
+	await expect(controls.nth(1)).toHaveAccessibleName('Back to app');
+	await expect(sheet.getByRole('link', { name: /^Health\b/ })).toHaveAccessibleName(`Health, ${n} ${n === '1' ? 'problem' : 'problems'}`);
+	await expect(sheet.getByRole('link', { name: /^Settings\b/ })).toHaveAttribute('aria-current', 'page');
+	await controls.nth(1).click();
+	await page.waitForURL((u) => !u.pathname.startsWith('/settings'));
+});
+
+test('C: the More sheet has a Close at its top right, at least 44 px, that closes it and gives the focus back to More', async ({ page }) => {
+	await page.setViewportSize(PHONE);
+	await signInAs(page, world.people.admin.email);
+	await open(page, '/');
+	await openMore(page);
+	const sheet = moreSheet(page);
+	const close = sheet.getByRole('button', { name: 'Close', exact: true });
+	await expect(close).toHaveCount(1);
+	const c = (await close.boundingBox())!;
+	const d = (await sheet.boundingBox())!;
+	expect(c.width, 'Close is at least 44 px wide').toBeGreaterThanOrEqual(44);
+	expect(c.height, 'Close is at least 44 px high').toBeGreaterThanOrEqual(44);
+	expect(d.x + d.width - (c.x + c.width), 'at the right').toBeLessThanOrEqual(24);
+	expect(c.y - d.y, 'at the top').toBeLessThanOrEqual(24);
+	expect(await reachable(close), 'Close can be pressed').toBe(true);
+	await close.click();
+	await expect(sheet).toHaveCount(0);
+	await expect(moreButton(page)).toBeFocused();
+});
+
+test("#9, #13: the bar's count chips stand beside their icons, not on them; More shows a dot and says which counts are inside", async ({ page }) => {
+	await page.setViewportSize(PHONE);
+	// The rep: Today 2/50 and Inbox 2 on the bar; nothing with a count inside More.
+	await signInAs(page, world.people.rep.email);
+	await open(page, '/sales/today');
+	const bar = bottomBar(page);
+	await expect(bar.locator('[data-chip]')).toHaveCount(2);
+	const overlaps = await bar.evaluate((nav) => {
+		const hit = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+		const tabs = [...nav.querySelectorAll('.tab')];
+		const out: string[] = [];
+		for (const [i, tab] of tabs.entries()) {
+			const chip = tab.querySelector('[data-chip]');
+			if (!chip) continue;
+			const c = chip.getBoundingClientRect();
+			for (const [j, other] of tabs.entries()) {
+				for (const part of other.querySelectorAll('svg, .word')) {
+					if (hit(c, part.getBoundingClientRect())) out.push(`tab ${i + 1}'s chip on tab ${j + 1}'s ${part.tagName}`);
+				}
+			}
+			const b = nav.getBoundingClientRect();
+			if (c.top < b.top - 1 || c.right > b.right + 1) out.push(`tab ${i + 1}'s chip leaves the bar`);
+		}
+		return out;
+	});
+	expect(overlaps).toEqual([]);
+	await expect(moreButton(page)).toHaveAccessibleName('More');
+	await expect(page.getByTestId('more-dot')).toHaveCount(0);
+
+	// The staff Artist: My work (a count) lives in More.
+	await signInAs(page, world.people.artist.email);
+	await open(page, '/');
+	await expect(moreButton(page)).toHaveAccessibleName(/^More, My work \d+ open$/);
+	await expect(page.getByTestId('more-dot')).toBeVisible();
+});
+
+test('#11: on a phone, open More starts below the preview banner, which stays in view', async ({ page }) => {
+	await page.setViewportSize(PHONE);
+	await signInAs(page, world.people.admin.email);
+	const started = await page.request.post(`/api/admin/preview/${world.people.rep.id}`);
+	expect(started.status(), await started.text()).toBe(204);
+	await open(page, '/sales/today');
+	const banner = page.getByTestId('preview-banner');
+	await expect(banner).toBeVisible();
+	await openMore(page);
+	await page.waitForTimeout(300);
+	const b = (await banner.boundingBox())!;
+	const s = (await moreSheet(page).boundingBox())!;
+	expect(b.y, 'the banner stays at the top').toBeLessThanOrEqual(1);
+	expect(s.y, 'the sheet starts below the banner').toBeGreaterThanOrEqual(b.y + b.height - 1);
+	const covered = await banner.evaluate((el) => {
+		const r = el.getBoundingClientRect();
+		const overlay = document.querySelector('.ui-overlay.more-sheet');
+		return overlay ? overlay.getBoundingClientRect().top < r.bottom - 1 : false;
+	});
+	expect(covered, 'the dimmed page starts below the banner too').toBe(false);
+	await expect(moreSheet(page).getByRole('button', { name: 'Leave the preview' })).toBeVisible();
+	await page.request.post('/api/admin/preview/exit');
 });

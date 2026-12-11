@@ -170,3 +170,26 @@ describe("a count's chip and words", () => {
 		}
 	});
 });
+
+describe("the More button's mark (counts that live inside More)", async () => {
+	const { moreMark, countView } = await import('./counts.svelte');
+	const c = { home: 0, my_work: 1, inbox: 2, parked: 2, today: { called: 0, target: 50 } };
+	it('names each count after its item, and is null when nothing inside has one', () => {
+		expect(moreMark([{ label: 'My work', count: 'my_work' }], c)).toEqual({ words: 'My work 1 open', accent: false });
+		expect(moreMark([{ label: 'Projects' }, { label: 'Home', count: 'home' }], c)).toBeNull();
+	});
+	it("takes Settings' problems and marks the Inbox's waiting as the person's move", () => {
+		expect(moreMark([{ label: 'Inbox', count: 'inbox' }, { label: 'Settings', count: 'problems' }], c, 1)).toEqual({
+			words: 'Inbox 2 waiting, Settings 1 problem',
+			accent: true
+		});
+	});
+	it("leaves out Today's progress: 0 of 50 called waits for nobody", () => {
+		expect(moreMark([{ label: 'Today', count: 'today' }], c)).toBeNull();
+	});
+	it('Health shows the problems as the foot does', () => {
+		expect(countView('problems', c, 2)?.words).toBe('2 problems');
+		expect(countView('problems', c, 1)).toEqual({ chip: '1', words: '1 problem', accent: false });
+		expect(countView('problems', c, 0)).toBeNull();
+	});
+});

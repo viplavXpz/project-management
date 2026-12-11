@@ -1,6 +1,7 @@
 /** The one set of line icons (24 x 24 path data, drawn by `Icon.svelte`, always `aria-hidden`).
  *  No emoji and no typed characters as icons anywhere: they differ per phone and font. */
 export const CHEVRON_DOWN = 'M6 9l6 6 6-6';
+export const CHEVRON_UP = 'M6 15l6-6 6 6';
 export const CHEVRON_LEFT = 'M15 6l-6 6 6 6';
 export const CHEVRON_RIGHT = 'M9 6l6 6-6 6';
 export const BACK = 'M20 12H5M11 6l-6 6 6 6';

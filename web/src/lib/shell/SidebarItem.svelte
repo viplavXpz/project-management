@@ -39,6 +39,7 @@
 			aria-current={item.current ? 'page' : undefined}
 			aria-label={label}
 			data-nav-item
+			data-marked={view ? '' : undefined}
 			data-guide={item.id ? `nav-${item.id}` : undefined}
 		>
 			<span class="ui-navrow__icon"><Icon path={navIcon(item.icon)} size={folded ? 20 : 19} /></span>

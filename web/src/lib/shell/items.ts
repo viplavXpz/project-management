@@ -12,7 +12,8 @@ import { settingsSections } from '$lib/sales/settings/sections';
 export type { Me };
 
 /** Which of the `/api/me/nav-counts` numbers an item shows. */
-export type CountKey = 'home' | 'my_work' | 'today' | 'inbox' | 'parked' | 'notifications';
+/** `problems` is the Admin's system problems (Health), the same mark the foot's Settings carries. */
+export type CountKey = 'home' | 'my_work' | 'today' | 'inbox' | 'parked' | 'notifications' | 'problems';
 
 export interface NavItem {
 	/** Stable within one menu (main or Settings). */
@@ -153,7 +154,7 @@ export function settingsGroups(me: Me, path: string): NavGroup[] {
 	}));
 
 	const system: Draft[] = [];
-	if (a.health) system.push({ id: 'health', label: 'Health', href: '/settings/health', icon: 'heart-rate' });
+	if (a.health) system.push({ id: 'health', label: 'Health', href: '/settings/health', icon: 'heart-rate', count: 'problems' });
 	// The AI helper block on Health is for `settings.manage` (GET|PUT /api/assistant/settings).
 	if (a.system) system.push({ id: 'ai-helper', label: 'AI helper', href: '/settings/ai-helper', icon: 'sparkles' });
 	if (a.audit) system.push({ id: 'audit', label: 'Audit', href: '/settings/audit', icon: 'history' });

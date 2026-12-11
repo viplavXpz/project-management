@@ -13,7 +13,8 @@
 	import Brand from '$lib/ui/Brand.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
-	import { SEARCH, SIDEBAR_FOLD, SIDEBAR_OPEN } from '$lib/ui/icons';
+	import { CHEVRON_DOWN, CHEVRON_UP, SEARCH, SIDEBAR_FOLD, SIDEBAR_OPEN } from '$lib/ui/icons';
+	import { scrollHintY } from '$lib/ui/scroll-hint';
 	import type { MenuEntry } from '$lib/ui/types';
 	import { countView, type NavCounts } from './counts.svelte';
 	import { openFind } from './find';
@@ -93,26 +94,33 @@
 		{/snippet}
 	</Tooltip>
 
-	<nav class="menu" aria-label={mode === 'settings' ? 'Settings' : 'Main'}>
-		{#if mode === 'settings'}
-			<div class="back">
-				<SidebarItem item={{ label: 'Back to app', href: backHref, icon: 'arrow-left', current: false }} {folded} />
-			</div>
-		{/if}
-		{#each groups as g, i (i)}
-			{#if folded && i > 0}<div class="sep" aria-hidden="true"></div>{/if}
-			{#if g.heading}
-				<p class="grp" class:sr-only={folded} id="{uid}-g{i}">{g.heading}</p>
+	<!-- The menu scrolls between the head and the foot: a fade at an edge with more past it, a dot
+	     there when an item with a count is past it, the open item kept in view, a group's heading
+	     never shown without its first item (`scrollHintY`). -->
+	<div class="menu-wrap">
+		<nav class="menu" aria-label={mode === 'settings' ? 'Settings' : 'Main'} use:scrollHintY data-testid="sidebar-menu">
+			{#if mode === 'settings'}
+				<div class="back">
+					<SidebarItem item={{ label: 'Back to app', href: backHref, icon: 'arrow-left', current: false }} {folded} />
+				</div>
 			{/if}
-			<ul aria-labelledby={g.heading ? `${uid}-g${i}` : undefined}>
-				{#each g.items as item (item.id)}
-					<li><SidebarItem {item} view={countView(item.count, counts)} {folded} /></li>
-				{/each}
-			</ul>
-		{/each}
-	</nav>
+			{#each groups as g, i (i)}
+				{#if folded && i > 0}<div class="sep" aria-hidden="true"></div>{/if}
+				{#if g.heading}
+					<p class="grp" class:sr-only={folded} id="{uid}-g{i}" data-keep-with-next>{g.heading}</p>
+				{/if}
+				<ul aria-labelledby={g.heading ? `${uid}-g${i}` : undefined}>
+					{#each g.items as item (item.id)}
+						<li><SidebarItem {item} view={countView(item.count, counts, problems)} {folded} /></li>
+					{/each}
+				</ul>
+			{/each}
+		</nav>
+		<span class="marked up" aria-hidden="true" data-testid="sidebar-marked-above"><Icon path={CHEVRON_UP} size={14} /></span>
+		<span class="marked down" aria-hidden="true" data-testid="sidebar-marked-below"><Icon path={CHEVRON_DOWN} size={14} /></span>
+	</div>
 
-	<SidebarFoot {folded} {setup} {settingsHref} {problems} {person} {role} {account} {readOnly} />
+	<SidebarFoot {folded} {setup} {settingsHref} {problems} {person} {role} {account} {readOnly} current={mode === 'settings'} />
 </aside>
 
 <style>
@@ -205,6 +213,13 @@
 	}
 	/* The menu scrolls between the head and the foot, so the foot (the phone, Settings, the
 	   account) stays in view; on a short window the whole sidebar scrolls instead. */
+	.menu-wrap {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		flex: 1 1 auto;
+		min-height: 0;
+	}
 	.menu {
 		display: flex;
 		flex-direction: column;
@@ -213,18 +228,71 @@
 		overflow-y: auto;
 		scrollbar-width: thin;
 	}
+	/* More past an edge: the items fade out there. */
+	.menu[data-more-bottom] {
+		mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+	}
+	.menu[data-more-top] {
+		mask-image: linear-gradient(to top, #000 calc(100% - 36px), transparent);
+	}
+	.menu[data-more-top][data-more-bottom] {
+		mask-image: linear-gradient(to bottom, transparent, #000 36px, #000 calc(100% - 36px), transparent);
+	}
+	/* An item with a count is past that edge: a chevron with a dot says so. */
+	.marked {
+		position: absolute;
+		left: 50%;
+		display: none;
+		align-items: center;
+		gap: 3px;
+		padding: 1px 6px;
+		transform: translateX(-50%);
+		border-radius: var(--radius-round);
+		background: var(--surface-3);
+		color: var(--text-strong);
+		pointer-events: none;
+	}
+	.marked::after {
+		content: '';
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--text-strong);
+	}
+	.marked.up {
+		top: 2px;
+	}
+	/* On the line between the menu and the foot, clear of the last item's words. */
+	.marked.down {
+		bottom: -11px;
+	}
+	.menu[data-marked-above] ~ .marked.up,
+	.menu[data-marked-below] ~ .marked.down {
+		display: inline-flex;
+	}
 	@media (max-height: 599px) {
+		.menu-wrap,
 		.menu {
 			flex: none;
 			overflow: visible;
 		}
+	}
+	/* The heading's first item is cut off below it: the heading waits for it. */
+	.grp[data-orphan] {
+		visibility: hidden;
+	}
+	/* Tighter than the More sheet's rows (a pointer, not a thumb), so the Admin's whole main menu
+	   fits a 1366x768 laptop. */
+	.menu :global(.ui-navrow) {
+		min-height: 34px;
+		padding-block: 5px;
 	}
 	.back {
 		margin-bottom: var(--space-2);
 	}
 	.grp {
 		margin: 0;
-		padding: 14px 10px var(--space-1);
+		padding: 10px 10px var(--space-1);
 		color: var(--text-2);
 		font: var(--t-tiny);
 	}

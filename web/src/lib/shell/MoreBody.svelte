@@ -1,14 +1,17 @@
 <script lang="ts">
 	/**
-	 * What the More sheet holds (ruling R28), in order: the phone's state (calling on) and Ask (the
-	 * helper on), since a phone has no sidebar foot; every group of the menu; Settings; the person
-	 * with Help, Sign out and, in a preview, "Leave the preview"; Close. `MoreSheet` is the dialog.
+	 * What the More sheet holds (ruling R28), in order: Close at the top right; in Settings "Back to
+	 * app" (as the sidebar); the phone's state (calling on) and Ask (the helper on), since a phone
+	 * has no sidebar foot; every group of the menu; Settings (current while in Settings); the person
+	 * with Help, Sign out and, in a preview, "Leave the preview". `MoreSheet` is the dialog.
 	 */
 	import AskButton from '$lib/assistant/AskButton.svelte';
 	import { assistant } from '$lib/assistant/instance';
 	import PhonePill from '$lib/sales/calls/PhonePill.svelte';
 	import { phone } from '$lib/sales/calls/phone.svelte';
 	import { rowLabel } from '$lib/sales/calls/pill';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { CLOSE } from '$lib/ui/icons';
 	import type { MenuEntry } from '$lib/ui/types';
 	import { countView, type NavCounts } from './counts.svelte';
 	import type { NavGroup } from './items';
@@ -23,6 +26,8 @@
 		role,
 		counts = {},
 		problems = 0,
+		mode = 'main',
+		backHref = '/',
 		onclose
 	}: {
 		groups: NavGroup[];
@@ -32,6 +37,10 @@
 		role: string | null;
 		counts?: NavCounts;
 		problems?: number;
+		/** In Settings the groups are the settings menu: "Back to app" first, Settings current. */
+		mode?: 'main' | 'settings';
+		/** Settings mode: "Back to app" (`backFromSettings(...)`). */
+		backHref?: string;
 		/** A link was followed, an action chosen, or Close pressed. */
 		onclose: () => void;
 	} = $props();
@@ -45,6 +54,16 @@
 </script>
 
 <div class="sheet" data-testid="more-sheet">
+	<!-- Top right, on the title's line; the first control, so the sheet opens with the focus on it. -->
+	<button type="button" class="btn quiet close" onclick={onclose} data-testid="more-close">
+		<Icon path={CLOSE} size={18} />
+		Close
+	</button>
+	{#if mode === 'settings'}
+		<div class="back">
+			<SidebarItem item={{ label: 'Back to app', href: backHref, icon: 'arrow-left', current: false }} onclick={onclose} />
+		</div>
+	{/if}
 	{#if tools}
 		<div class="tools">
 			<PhonePill row side="bottom" />
@@ -57,13 +76,13 @@
 			{#if g.heading}<p class="grp" id="{uid}-g{i}">{g.heading}</p>{/if}
 			<ul>
 				{#each g.items as item (item.id)}
-					<li><SidebarItem {item} view={countView(item.count, counts)} onclick={onclose} /></li>
+					<li><SidebarItem {item} view={countView(item.count, counts, problems)} onclick={onclose} /></li>
 				{/each}
 			</ul>
 		</section>
 	{/each}
 	<div class="rest">
-		<SidebarItem item={{ label: 'Settings', href: settings, icon: 'settings', current: false }} view={settingsView} onclick={onclose} />
+		<SidebarItem item={{ label: 'Settings', href: settings, icon: 'settings', current: mode === 'settings' }} view={settingsView} onclick={onclose} />
 	</div>
 	<div class="who">
 		<p class="name">{person}{#if role}<small>{role}</small>{/if}</p>
@@ -87,7 +106,6 @@
 			{/each}
 		</ul>
 	</div>
-	<button type="button" class="btn quiet close" onclick={onclose}>Close</button>
 </div>
 
 <style>
@@ -135,8 +153,16 @@
 		color: var(--text-2);
 		font: var(--t-tiny);
 	}
+	/* On the title's line, at the sheet's top right (the dialog box is its containing block). */
 	.close {
-		margin-top: var(--space-4);
-		width: 100%;
+		position: absolute;
+		top: var(--space-2);
+		right: var(--space-2);
+		min-height: var(--hit);
+		min-width: var(--hit);
+		gap: var(--space-1);
+	}
+	.back {
+		margin-bottom: var(--space-1);
 	}
 </style>

@@ -348,6 +348,40 @@ test("C1, R35: on a phone a sheet stands on the call strip: its buttons and Hang
 	await expect(sheet.getByTestId('sheet-hang-up')).toHaveCount(0);
 });
 
+test("#2: at 390 the call strip gives the name and the state a line of their own, read in full for a usual name; the buttons share the row under it", async ({ page, request }) => {
+	const card = await startCall(page, request);
+	await page.setViewportSize(PHONE);
+	await page.waitForTimeout(300);
+	const who = card.locator('.who');
+	const line = card.locator('.line');
+	/** Neither the name nor the state is cut, and both stand above the buttons. */
+	const check = async (what: string) => {
+		for (const [el, part] of [
+			[who, 'the name'],
+			[line, 'the state']
+		] as const) {
+			const cut = await el.evaluate((e) => e.scrollWidth > e.clientWidth + 1);
+			expect(cut, `${what}: ${part} is read in full ("${(await el.innerText()).trim()}")`).toBe(false);
+		}
+		const w = await box(who, 'the name');
+		const l = await box(line, 'the state');
+		const buttons = card.locator('.actions button');
+		expect(await buttons.count()).toBe(3);
+		for (const b of await buttons.all()) {
+			const bb = await box(b, 'a button');
+			expect(bb.y, `${what}: ${(await b.innerText()).trim()} is under the name and the state`).toBeGreaterThanOrEqual(Math.max(w.y + w.height, l.y + l.height) - 1);
+			expect(await reachable(b), `${what}: ${(await b.innerText()).trim()}`).toBe(true);
+		}
+		const bar = await box(bottomBar(page), 'the bottom bar');
+		const strip = await box(card, 'the strip');
+		expect(Math.abs(strip.y + strip.height - bar.y), `${what}: the strip still sits on the bottom bar`).toBeLessThanOrEqual(1);
+	};
+	await check(`the lead's own name`);
+	// A usual long name (21 letters), drawn in the strip's own place.
+	await who.evaluate((e) => (e.textContent = 'Priyanka Venkataraman'));
+	await check('a 21-letter name');
+});
+
 /** Follow a link inside the app's own root, so the router takes it (a reload would end the browser's phone). */
 async function follow(page: Page, href: string) {
 	await page.evaluate((h) => {

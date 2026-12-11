@@ -21,6 +21,8 @@
 		role,
 		counts = {},
 		problems = 0,
+		mode = 'main',
+		backHref = '/',
 		returnFocus
 	}: {
 		open?: boolean;
@@ -35,6 +37,9 @@
 		counts?: NavCounts;
 		/** The Admin's system problems: "Settings, 2 problems". */
 		problems?: number;
+		/** In Settings: the settings menu, "Back to app" first. */
+		mode?: 'main' | 'settings';
+		backHref?: string;
 		/** The More button, should the control that opened it be gone. */
 		returnFocus?: () => HTMLElement | null | undefined;
 	} = $props();
@@ -55,20 +60,24 @@
 		if (!o) close();
 	}}
 >
-	<MoreBody {groups} {settings} {account} {person} {role} {counts} {problems} onclose={close} />
+	<MoreBody {groups} {settings} {account} {person} {role} {counts} {problems} {mode} {backHref} onclose={close} />
 </Dialog>
 
 <style>
-	/* Full height on a phone, over the bottom bar (the kit's sheet is a bottom sheet). */
+	/* Full height on a phone, over the bottom bar (the kit's sheet is a bottom sheet); under the
+	   preview banner (`--banner`), which stays above everything, and on the call strip. */
 	:global(.ui-dialog.more-sheet) {
-		inset: 0 0 var(--call-space);
+		inset: var(--banner) 0 var(--call-space);
 		width: 100%;
 		max-width: none;
-		height: calc(100vh - var(--call-space));
-		height: calc(100dvh - var(--call-space));
+		height: calc(100vh - var(--banner) - var(--call-space));
+		height: calc(100dvh - var(--banner) - var(--call-space));
 		max-height: none;
 		margin: 0;
 		border-radius: 0;
 		padding: var(--space-4) var(--space-3) calc(var(--space-4) + env(safe-area-inset-bottom));
+	}
+	:global(.ui-overlay.more-sheet) {
+		top: var(--banner);
 	}
 </style>

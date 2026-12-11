@@ -124,7 +124,8 @@
 			right: calc(var(--panel) + var(--space-4));
 		}
 	}
-	/* A phone: a strip right on the bottom bar, the full width: who and the state, then the buttons. */
+	/* A phone: a strip right on the bottom bar, the full width, in two rows: who and the state on a
+	   line of their own (read in full for a usual name), then the buttons sharing the width. */
 	@media (max-width: 767px) {
 		.card {
 			left: 0;
@@ -132,9 +133,10 @@
 			bottom: var(--bottom-bar-space);
 			width: auto;
 			display: grid;
-			grid-template-columns: minmax(0, 1fr) auto;
-			align-items: center;
-			column-gap: var(--space-3);
+			grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+			align-items: baseline;
+			column-gap: var(--space-2);
+			row-gap: var(--space-2);
 			padding: var(--space-2) var(--space-4);
 			border-width: 1px 0 0;
 			border-radius: 0;
@@ -142,22 +144,29 @@
 		}
 		.who,
 		.line {
-			grid-column: 1;
+			grid-row: 1;
+			margin: 0;
 			overflow: hidden;
 			text-overflow: ellipsis;
 			white-space: nowrap;
 		}
+		.who {
+			grid-column: 1;
+		}
 		.line {
-			margin: 0;
+			grid-column: 2;
 		}
 		.actions {
-			grid-column: 2;
-			grid-row: 1 / span 2;
+			grid-column: 1 / -1;
+			grid-row: 2;
 			flex-wrap: nowrap;
+		}
+		.actions > .btn {
+			flex: 1 1 0;
 		}
 		.keypad {
 			grid-column: 1 / -1;
-			margin-top: var(--space-2);
+			margin-top: 0;
 		}
 	}
 </style>

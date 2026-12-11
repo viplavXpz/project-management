@@ -95,9 +95,12 @@ function number(n: number | null | undefined, word: string, accent = false): Cou
 	return { chip: n > 99 ? '99+' : String(n), words: `${n} ${word}`, accent };
 }
 
-/** What an item with this count shows; null for no count (zero, unknown, or none). */
-export function countView(key: CountKey | undefined, c: NavCounts): CountView | null {
+/** What an item with this count shows; null for no count (zero, unknown, or none). `problems`:
+ *  the Admin's system problems (Health: "Health, 1 problem", as the foot's Settings). */
+export function countView(key: CountKey | undefined, c: NavCounts, problems = 0): CountView | null {
 	switch (key) {
+		case 'problems':
+			return number(problems, problems === 1 ? 'problem' : 'problems');
 		case 'home':
 			return number(c.home, 'need you');
 		case 'my_work':
@@ -114,6 +117,25 @@ export function countView(key: CountKey | undefined, c: NavCounts): CountView | 
 		default:
 			return null;
 	}
+}
+
+/**
+ * What the phone's More button says about the counts that live inside More (the items not on the
+ * bar, and Settings' problems): a dot, and the words for its name, each count after its item's
+ * label ("More, Parked 2 waiting, Settings 1 problem"). Today's progress ("0 of 50 called") is
+ * not something waiting for the person: it gives no dot. Null when nothing inside has a count.
+ */
+export function moreMark(items: { label: string; count?: CountKey }[], c: NavCounts, problems = 0): { words: string; accent: boolean } | null {
+	const parts: string[] = [];
+	let accent = false;
+	for (const item of items) {
+		if (item.count === 'today') continue;
+		const view = countView(item.count, c, problems);
+		if (!view) continue;
+		parts.push(`${item.label} ${view.words}`);
+		accent ||= view.accent;
+	}
+	return parts.length ? { words: parts.join(', '), accent } : null;
 }
 
 /** An item's accessible name: "{label}, {words}" (R23), or the label. */
