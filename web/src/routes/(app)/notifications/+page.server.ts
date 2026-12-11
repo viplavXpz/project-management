@@ -23,6 +23,7 @@ export const load: PageServerLoad = async ({ fetch, request, url, depends }) => 
 	return {
 		page: (await res.json()) as NoticePage,
 		category: (CATEGORY_KEYS as string[]).includes(category) ? category : '',
-		paged: before !== ''
+		paged: before !== '',
+		width: 'read' as const
 	};
 };

@@ -50,7 +50,11 @@
 
 	function close() {
 		assistant.close();
-		document.querySelector<HTMLElement>('[data-testid="ask-button"]')?.focus();
+		// Back to the Ask button the person can see; on a phone Ask lives in More, so to More.
+		const shown = (e: HTMLElement) => e.getClientRects().length > 0;
+		const ask = [...document.querySelectorAll<HTMLElement>('[data-testid="ask-button"]')].find(shown);
+		const more = [...document.querySelectorAll<HTMLElement>('[data-testid="bottom-bar-more"]')].find(shown);
+		(ask ?? more ?? document.getElementById('main'))?.focus();
 	}
 
 	async function submit(e?: Event) {

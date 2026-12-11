@@ -37,7 +37,7 @@
 <style>
 	.strip {
 		position: sticky;
-		top: 0;
+		top: var(--banner);
 		z-index: var(--z-sticky);
 		display: flex;
 		align-items: center;

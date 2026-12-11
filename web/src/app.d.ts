@@ -9,7 +9,10 @@ declare global {
 			apiUnavailable: boolean;
 		}
 		interface PageData {
-			/** A page's own narrow head instead of the menu (TopBar.svelte; the review room). */
+			/** The page's width (spec Part 2, rule 1): 'read' for forms, settings sections, Help and
+			 *  notifications (720 px); wide (1,120 px) when absent. */
+			width?: 'read';
+			/** A page's own narrow head instead of the sidebar (TopBar.svelte; the review room). */
 			topBar?: {
 				title: string;
 				back: { label: string; href: string };

@@ -115,15 +115,18 @@
 
 <style>
 	.sidebar {
+		/* Beside the page, the window's full height; under the preview banner when there is one. */
 		position: sticky;
-		top: 0;
+		top: var(--banner);
+		flex: none;
+		align-self: flex-start;
 		z-index: var(--z-sticky);
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-1);
 		width: var(--side);
-		height: 100vh;
-		height: 100dvh;
+		height: calc(100vh - var(--banner));
+		height: calc(100dvh - var(--banner));
 		padding: var(--space-3) 10px;
 		overflow-x: hidden;
 		overflow-y: auto;

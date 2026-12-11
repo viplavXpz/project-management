@@ -68,7 +68,9 @@
 	--panel: 420px;
 	--comments: 360px;
 	--page: 1120px;
-	--read: 640px;
+	--read: 720px;
+	/* The preview banner's height while it shows (the layout measures it), else 0. */
+	--banner: 0px;
 	/* The shell (UI redesign Part 1): the sidebar open and folded, the phone's strip and bar. */
 	--side: 236px;
 	--side-folded: 64px;
@@ -100,6 +102,31 @@
 		--t-label: 500 14px/20px var(--font);
 		--row: 64px;
 		--top: 52px;
+	}
+}
+
+/* The sidebar shell (UI redesign Part 1; Part 2 rule 3): nothing above the page beside the
+   sidebar, the 52 px top strip on a phone (it scrolls away on a short window), and the preview
+   banner above either. Today's top bar (a client, the review room) keeps --top as it is. */
+@media (min-width: 768px) {
+	[data-shell='sidebar'] {
+		--top: var(--banner);
+	}
+}
+@media (max-width: 767px) {
+	[data-shell='sidebar'] {
+		--top: calc(var(--strip) + var(--banner));
+	}
+}
+@media (max-width: 767px) and (max-height: 479px) {
+	[data-shell='sidebar'] {
+		--top: var(--banner);
+	}
+}
+/* The phone's bottom bar is fixed over the page's foot: a place scrolled to stops above it. */
+@media (max-width: 767px) and (min-height: 480px) {
+	html[data-shell='sidebar'] {
+		scroll-padding-bottom: calc(var(--bottom-bar) + env(safe-area-inset-bottom));
 	}
 }
 

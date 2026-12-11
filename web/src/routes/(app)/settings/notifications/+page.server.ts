@@ -11,5 +11,5 @@ export const load: PageServerLoad = async ({ fetch, request, url, depends }) => 
 	const res = await api(fetch, '/api/me/notify', { cookie: request.headers.get('cookie') });
 	if (res.status === 401) redirect(303, `/sign-in?return_to=${encodeURIComponent(url.pathname)}`);
 	if (!res.ok) error(500, await errorText(res));
-	return { settings: (await res.json()) as NotifySettings };
+	return { settings: (await res.json()) as NotifySettings, width: 'read' as const };
 };

@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { scrollHint } from './scroll-hint';
 	/**
-	 * TopBar: the one header row, at every width. The app layout draws it on every page; a page
-	 * never does. A page that needs the room (the review) returns `topBar` from its load and gets
-	 * the 48 px form with Back and its own name instead of the menu:
+	 * TopBar: today's top bar, kept for two (UI redesign, "Who keeps today's top bar"): a client's
+	 * person (the brand, the bell, the account) and the review room for everyone. The app layout
+	 * draws it; a page never does. A page that needs the room (the review) returns `topBar` from
+	 * its load and gets the 48 px form with Back, its own name and its versions:
 	 *
 	 * ```ts
 	 * return { topBar: { title: 'Hero film', back: { label: 'Alpha', href: `/projects/${id}` } } };
@@ -16,9 +16,7 @@
 	import { BACK, CHEVRON_DOWN } from './icons';
 	import type { MenuEntry } from './types';
 
-	let { links = [], person, account, phone, ask, bell, focused, mark = '' }: {
-		/** At most 4; the current one is light with a white line. */
-		links?: { label: string; href: string; current: boolean; wide?: boolean }[];
+	let { person, account, phone, ask, bell, focused, mark = '' }: {
 		/** The signed-in person's name. */
 		person: string;
 		/** The account menu's items. */
@@ -28,9 +26,9 @@
 		/** The AI helper's Ask button, just before the bell. */
 		ask?: Snippet;
 		bell?: Snippet;
-		/** The page's own head instead of the menu. */
+		/** The page's own head instead of the brand. */
 		focused?: App.PageData['topBar'];
-		/** Something needs this person in the account menu (Admin, 2 problems): a dot on the initials,
+		/** Something needs this person in the account menu (Settings, 2 problems): a dot on the initials,
 		 *  and these words added to the menu's name. */
 		mark?: string;
 	} = $props();
@@ -66,13 +64,6 @@
 		{/if}
 	{:else}
 		<a class="brand" href="/" aria-label="Xperienz"><Brand size={26} /></a>
-		{#if links.length}
-			<nav aria-label="Main" use:scrollHint>
-				{#each links as l (l.href)}
-					<a href={l.href} class:wide={l.wide} aria-current={l.current ? 'page' : undefined}>{l.label}</a>
-				{/each}
-			</nav>
-		{/if}
 	{/if}
 	<div class="end">
 		{@render phone?.()}
@@ -118,27 +109,13 @@
 		text-decoration: none;
 		white-space: nowrap;
 	}
-	a:hover,
-	nav a[aria-current] {
+	a:hover {
 		color: var(--text-strong);
 	}
 	.brand {
 		font: var(--t-strong);
 		color: var(--text-strong);
 	}
-	nav {
-		display: flex;
-		gap: var(--space-5);
-		height: 100%;
-		min-width: 0;
-	}
-	nav a {
-		justify-content: center;
-	}
-	nav a[aria-current] {
-		box-shadow: inset 0 -2px var(--text-strong);
-	}
-	nav a:focus-visible,
 	.brand:focus-visible {
 		outline-offset: -2px;
 	}
@@ -216,7 +193,6 @@
 			line-height: 1.25;
 		}
 	}
-	/* One row on a phone: the menu's first entry is already the way home, so the name goes. */
 	@media (max-width: 767px) {
 		.top {
 			gap: var(--space-4);
@@ -225,39 +201,6 @@
 		.focused {
 			padding-left: 0;
 			gap: 0;
-		}
-		/* Links keep their full size: when they don't fit, the row scrolls (with a fading edge)
-		   instead of squeezing them. */
-		nav {
-			gap: var(--space-3);
-			overflow-x: auto;
-			scrollbar-width: none;
-		}
-		nav a {
-			flex: none;
-		}
-		nav:global([data-more-right]) {
-			mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
-		}
-		nav:global([data-more-left]) {
-			mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
-		}
-		nav:global([data-more-left][data-more-right]) {
-			mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
-		}
-		/* The menu bar needs the room: the logo mark stays, the name goes. */
-		.brand:has(+ nav) :global(.ui-brand > span) {
-			display: none;
-		}
-		.brand:has(+ nav) {
-			min-width: var(--hit);
-			justify-content: center;
-		}
-	}
-	/* The phone's top bar has room for three: Admin is in the account menu there. */
-	@media (max-width: 767px) {
-		a.wide {
-			display: none;
 		}
 	}
 </style>
