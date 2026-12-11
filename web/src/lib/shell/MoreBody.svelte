@@ -5,7 +5,10 @@
 	 * with Help, Sign out and, in a preview, "Leave the preview"; Close. `MoreSheet` is the dialog.
 	 */
 	import AskButton from '$lib/assistant/AskButton.svelte';
+	import { assistant } from '$lib/assistant/instance';
 	import PhonePill from '$lib/sales/calls/PhonePill.svelte';
+	import { phone } from '$lib/sales/calls/phone.svelte';
+	import { rowLabel } from '$lib/sales/calls/pill';
 	import type { MenuEntry } from '$lib/ui/types';
 	import { countView, type NavCounts } from './counts.svelte';
 	import type { NavGroup } from './items';
@@ -34,16 +37,21 @@
 	} = $props();
 
 	const uid = $props.id();
+	// The rows draw themselves only when they apply; the block goes with them.
+	const tools = $derived((phone.state.calling && rowLabel(phone.state.dock, phone.state.onCall) !== '') || assistant.available);
 	const settingsView = $derived(settingsLabel(problems).view);
 	type Item = Extract<MenuEntry, { type?: 'item' }>;
 	const entries = $derived(account.filter((e): e is Item => !e.type || e.type === 'item'));
 </script>
 
 <div class="sheet" data-testid="more-sheet">
-	<div class="tools">
-		<PhonePill row />
-		<AskButton row />
-	</div>
+	{#if tools}
+		<div class="tools">
+			<PhonePill row side="bottom" />
+			<!-- The sheet closes first: the helper's panel then takes the focus. -->
+			<AskButton row onbeforeopen={onclose} />
+		</div>
+	{/if}
 	{#each groups as g, i (i)}
 		<section aria-labelledby={g.heading ? `${uid}-g${i}` : undefined}>
 			{#if g.heading}<p class="grp" id="{uid}-g{i}">{g.heading}</p>{/if}

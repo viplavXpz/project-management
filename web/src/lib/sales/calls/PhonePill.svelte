@@ -14,7 +14,16 @@
 	import { formatTimer, phone } from './phone.svelte';
 	import { pillLabel, rowLabel } from './pill';
 
-	let { row = false, folded = false }: { row?: boolean; folded?: boolean } = $props();
+	let {
+		row = false,
+		folded = false,
+		side = 'right'
+	}: {
+		row?: boolean;
+		folded?: boolean;
+		/** Where the row's detail opens: right of the sidebar, below the row in the More sheet. */
+		side?: 'right' | 'bottom';
+	} = $props();
 
 	const label = $derived(pillLabel(phone.state.dock, phone.state.onCall));
 	let showProblem = $state(false);
@@ -57,7 +66,7 @@
 
 {#if row}
 	{#if phone.state.calling && words}
-		<Popover bind:open={detailOpen} label={words} side="right" align="end">
+		<Popover bind:open={detailOpen} label={words} {side} align={side === 'right' ? 'end' : 'start'}>
 			{#snippet trigger({ props })}
 				<Tooltip text={words} side="right" delay={200} disabled={!folded} triggerProps={props}>
 					{#snippet children({ props: merged })}

@@ -4,7 +4,7 @@
  * What only a browser shows (the tooltip on focus, the fold keeping focus, the bar hiding) is the
  * browser suite's.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('$app/env', () => ({ browser: false, dev: false, building: false, version: 't' }));
 import { createRawSnippet } from 'svelte';
 import { render } from 'svelte/server';
@@ -91,6 +91,12 @@ function sidebar(opts: { folded?: boolean; mode?: 'main' | 'settings'; path?: st
 	});
 	return parse(body);
 }
+
+// What a test sets on the tab's phone and helper does not reach the next one.
+afterEach(() => {
+	resetPhone();
+	assistant.available = false;
+});
 
 const linksIn = (nav: El) => all(nav, (e) => e.tag === 'a' && 'href' in e.attrs);
 
@@ -284,7 +290,9 @@ describe('the More sheet (R28)', () => {
 	});
 
 	it('has no phone without calling and no Ask without the helper', () => {
-		expect(controls(more({}))[0]).toBe('Today, 18 of 50 called');
+		const none = more({});
+		expect(controls(none)[0]).toBe('Today, 18 of 50 called');
+		expect(all(none, (e) => hasClass(e, 'tools'))).toHaveLength(0);
 		expect(controls(more({ ask: true })).slice(0, 2)).toEqual(['Ask', 'Today, 18 of 50 called']);
 	});
 });

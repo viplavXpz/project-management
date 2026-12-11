@@ -8,6 +8,7 @@
 	import Sidebar from '$lib/shell/Sidebar.svelte';
 	import TopStrip from '$lib/shell/TopStrip.svelte';
 	import type { NavCounts } from '$lib/shell/counts.svelte';
+	import { assistant } from '$lib/assistant/instance';
 	import { phone } from '$lib/sales/calls/phone.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
 
@@ -37,10 +38,13 @@
 
 	/** The foot's phone row, as during a call (the real one follows `PhoneDock`). */
 	function pretendCall() {
-		phone.set({ calling: true, dock: 'ready', onCall: true, onCallSince: Date.now() - 134_000 });
+		phone.set({ calling: true, dock: 'ready', onCall: true, onCallSince: Date.now() - 134_000, problem: null });
+	}
+	function pretendProblem() {
+		phone.set({ calling: true, dock: 'offline', onCall: false, onCallSince: null, problem: 'The microphone is blocked. Allow it in the browser and reload.' });
 	}
 	function pretendReady() {
-		phone.set({ calling: true, dock: 'ready', onCall: false, onCallSince: null });
+		phone.set({ calling: true, dock: 'ready', onCall: false, onCallSince: null, problem: null });
 	}
 </script>
 
@@ -52,6 +56,9 @@
 	<div class="buttons">
 		<button type="button" class="btn quiet" onclick={pretendReady}>Show the phone as ready</button>
 		<button type="button" class="btn quiet" onclick={pretendCall}>Show the phone on a call</button>
+		<button type="button" class="btn quiet" onclick={pretendProblem}>Show the phone offline with a problem</button>
+		<!-- Sample only: the panel opens; a question would still ask the server. -->
+		<button type="button" class="btn quiet" onclick={() => (assistant.available = true)}>Show Ask as on</button>
 	</div>
 
 	<div class="row">

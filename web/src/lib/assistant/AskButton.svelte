@@ -34,14 +34,35 @@
 	 */
 	import { holdListener } from '$lib/ui/shared-listener';
 
-	let { row = false, folded = false }: { row?: boolean; folded?: boolean } = $props();
+	let {
+		row = false,
+		folded = false,
+		onbeforeopen
+	}: {
+		row?: boolean;
+		folded?: boolean;
+		/** Runs before the panel opens (the More sheet closes itself first, so the panel is not
+		 *  under a modal sheet and its question box gets the focus, not More). */
+		onbeforeopen?: () => void;
+	} = $props();
+
+	async function press() {
+		if (assistant.shown || !onbeforeopen) {
+			assistant.toggle();
+			return;
+		}
+		onbeforeopen();
+		// Two frames: the sheet is gone and has given the focus back before the panel takes it.
+		await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+		assistant.open();
+	}
 
 	// The `/` shortcut, added once however many Ask buttons are mounted (the foot, More, the kit).
 	$effect(() => holdListener(window, 'keydown', onAskKey as EventListener));
 </script>
 
 {#if assistant.available && row}
-	<Tooltip text="Ask" side="right" delay={200} disabled={!folded} triggerProps={{ onclick: () => assistant.toggle() }}>
+	<Tooltip text="Ask" side="right" delay={200} disabled={!folded} triggerProps={{ onclick: () => void press() }}>
 		{#snippet children({ props })}
 			<button
 				type="button"
