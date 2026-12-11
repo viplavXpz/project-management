@@ -50,22 +50,23 @@ function framed(fn: () => void): () => void {
 
 /**
  * The calling layout's dock (R44): while the queue column is open, the call card and the
- * incoming card stand at its foot, its width, instead of the page's bottom right. `node` is the
- * column's foot (its height is the card's room, `--call-space`); its place is written on `<html>`
- * (`data-call-dock`, `--call-dock-left`, `--call-dock-width`, `--call-dock-bottom`) and the cards
- * follow it (wide screens only). The cards stay where they are in the page (the keyboard order is
- * unchanged); only where they are drawn moves.
+ * incoming card (`call`), and the phone-offline choice (`offline`), are drawn at its foot, its
+ * width, instead of where they float. `node` is a slot in the column's foot that keeps their room;
+ * its place is written on `<html>` (`data-{name}-dock`, `--{name}-dock-left`, `-width`,
+ * `-bottom`) and the piece follows it (wide screens only). The pieces stay where they are in the
+ * page, so the keyboard order is unchanged; only where they are drawn moves.
  */
-export function callDock(node: HTMLElement): { destroy(): void } {
+export function dockSlot(node: HTMLElement, name: 'call' | 'offline' = 'call'): { destroy(): void } {
 	const root = document.documentElement;
+	const vars = ['left', 'width', 'bottom'].map((k) => `--${name}-dock-${k}`);
 	const write = () => {
 		const r = node.getBoundingClientRect();
-		root.style.setProperty('--call-dock-left', `${r.left}px`);
-		root.style.setProperty('--call-dock-width', `${r.width}px`);
-		root.style.setProperty('--call-dock-bottom', `${Math.max(0, window.innerHeight - r.bottom)}px`);
+		root.style.setProperty(vars[0], `${r.left}px`);
+		root.style.setProperty(vars[1], `${r.width}px`);
+		root.style.setProperty(vars[2], `${Math.max(0, window.innerHeight - r.bottom)}px`);
 	};
 	const soon = framed(write);
-	root.setAttribute('data-call-dock', '');
+	root.setAttribute(`data-${name}-dock`, '');
 	write();
 	// The column moves when the sidebar folds or opens: the page area changes size then.
 	const sizes = new ResizeObserver(soon);
@@ -79,8 +80,28 @@ export function callDock(node: HTMLElement): { destroy(): void } {
 			sizes.disconnect();
 			removeEventListener('resize', soon);
 			removeEventListener('scroll', soon);
-			root.removeAttribute('data-call-dock');
-			for (const p of ['--call-dock-left', '--call-dock-width', '--call-dock-bottom']) root.style.removeProperty(p);
+			root.removeAttribute(`data-${name}-dock`);
+			for (const p of vars) root.style.removeProperty(p);
+		}
+	};
+}
+
+/** The call cards' slot (`dockSlot(node, 'call')`). */
+export function callDock(node: HTMLElement): { destroy(): void } {
+	return dockSlot(node, 'call');
+}
+
+/** A docked piece's height on `<html>` as `variable`, so its slot keeps that much room. */
+export function roomOf(node: HTMLElement, variable: string): { destroy(): void } {
+	const root = document.documentElement;
+	const write = () => root.style.setProperty(variable, `${Math.ceil(node.getBoundingClientRect().height)}px`);
+	const sizes = new ResizeObserver(write);
+	sizes.observe(node);
+	write();
+	return {
+		destroy() {
+			sizes.disconnect();
+			root.style.removeProperty(variable);
 		}
 	};
 }
@@ -100,7 +121,7 @@ export function callBeside(node: HTMLElement, on = true): { update(on: boolean):
 	const write = () => {
 		const left = node.getBoundingClientRect().left;
 		const start = document.getElementById('main')?.getBoundingClientRect().left ?? 0;
-		if (active && left - start >= CARD_ROOM) root.style.setProperty('--call-right', `${Math.round(window.innerWidth - left + 16)}px`);
+		if (active && left - start >= CARD_ROOM) root.style.setProperty('--call-right', `${Math.round(root.clientWidth - left + 16)}px`);
 		else root.style.removeProperty('--call-right');
 	};
 	const soon = framed(write);

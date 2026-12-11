@@ -29,7 +29,7 @@
 		type CallInHand,
 		type Phase
 	} from './phone.svelte';
-	import { Registrar, watchHolder, type Live } from './dock';
+	import { Registrar, reannounceReady, watchHolder, type Live } from './dock';
 	import type { ExotelCallObject, Softphone } from './sdk';
 
 	const KEEP_READY_MS = 5 * 60_000;
@@ -95,6 +95,12 @@
 			machine.failed();
 			sync();
 			toast(r.message, 'error');
+			// Refused "not ready" while this browser says Ready: the server missed the last "ready"
+			// (lost, or timed out). Say it again now, so the next Call works.
+			if (reannounceReady(r.code, phone.state.dock)) {
+				if (leader && registered) void calls.setReady(true);
+				else channel?.postMessage({ type: 'announce' });
+			}
 			return;
 		}
 		if (leader) {
@@ -236,7 +242,11 @@
 					}
 					void finish();
 				}),
-				problem: live((m: string | null) => phone.set({ problem: m }))
+				problem: live((m: string | null) => {
+					phone.set({ problem: m });
+					// A problem is an answer too: Reconnect is offered again at once.
+					if (m) registrar.answered();
+				})
 			});
 		};
 	}
@@ -320,6 +330,7 @@
 					providerCallId?: string | null;
 				};
 				if (m.type === 'busy' && !leader) phone.set({ busy: !!m.busy });
+				if (m.type === 'announce' && leader && registered) void calls.setReady(true);
 				if (m.type === 'dialled' && leader && m.personId && m.callId) {
 					machine.dialledElsewhere({
 						personId: m.personId,

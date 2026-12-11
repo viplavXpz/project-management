@@ -146,6 +146,14 @@
 			bottom: var(--call-dock-bottom);
 			box-shadow: none;
 		}
+		/* Docked: Mute and Keypad share the first row in halves, Hang up takes the second. */
+		:global(html[data-call-dock]) .actions {
+			display: grid;
+			grid-template-columns: 1fr 1fr;
+		}
+		:global(html[data-call-dock]) .actions > .danger {
+			grid-column: 1 / -1;
+		}
 	}
 	/* A phone: a strip right on the bottom bar, the full width, in two rows: who and the state on a
 	   line of their own (read in full for a usual name), then the buttons sharing the width. */

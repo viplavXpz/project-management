@@ -7,8 +7,20 @@
  *   electing at once can both ask before either holds the lock.
  * - `Registrar`: one softphone registration at a time. Each start is newer than the last; the
  *   callbacks of an older softphone (a late "unregistered" from the one Reconnect stopped) are
- *   ignored, and Reconnect does nothing while a registration is under way.
+ *   ignored, and Reconnect does nothing while a registration is under way — at most
+ *   `REGISTER_DEADLINE_MS`: a provider that never answers (a websocket that never connects, an SDK
+ *   that never loads) does not keep Reconnect away for good.
+ * - `reannounceReady`: a Call refused "not ready" while this browser says Ready means the server
+ *   missed the last "ready": say it again at once.
  */
+
+/** The longest a registration counts as under way without an answer. */
+export const REGISTER_DEADLINE_MS = 12_000;
+
+/** The server refused a Call as "not ready" (`calling_off`) while the phone says it is up. */
+export function reannounceReady(code: string | undefined, dock: 'off' | 'offline' | 'ready' | 'other_tab'): boolean {
+	return code === 'calling_off' && (dock === 'ready' || dock === 'other_tab');
+}
 
 type LockQuery = () => Promise<{ held?: { name?: string }[] } | null | undefined>;
 
@@ -60,10 +72,13 @@ export class Registrar<S extends { stop(): void }> {
 	#gen = 0;
 	#phone: S | null = null;
 	#waiting = false;
+	#deadline: ReturnType<typeof setTimeout> | null = null;
 	#onWaiting: (waiting: boolean) => void;
+	#limit: number;
 
-	constructor(onWaiting: (waiting: boolean) => void = () => {}) {
+	constructor(onWaiting: (waiting: boolean) => void = () => {}, limit = REGISTER_DEADLINE_MS) {
 		this.#onWaiting = onWaiting;
+		this.#limit = limit;
 	}
 
 	/** The current softphone, once started. */
@@ -80,6 +95,9 @@ export class Registrar<S extends { stop(): void }> {
 	async open(start: (live: Live) => Promise<S>): Promise<void> {
 		const gen = ++this.#gen;
 		this.#setWaiting(true);
+		this.#deadline = setTimeout(() => {
+			if (gen === this.#gen) this.#setWaiting(false);
+		}, this.#limit);
 		const live: Live =
 			(fn) =>
 			(...a) => {
@@ -121,6 +139,10 @@ export class Registrar<S extends { stop(): void }> {
 	}
 
 	#setWaiting(w: boolean) {
+		if (!w && this.#deadline) {
+			clearTimeout(this.#deadline);
+			this.#deadline = null;
+		}
 		if (this.#waiting === w) return;
 		this.#waiting = w;
 		this.#onWaiting(w);

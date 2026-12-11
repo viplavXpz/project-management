@@ -185,6 +185,29 @@ test('the phone offline: Call says so with Reconnect and Call from my phone; not
 	await expect(offline.getByRole('button', { name: 'Reconnect', exact: true })).toBeVisible();
 	await expect(offline.getByRole('button', { name: 'Call from my phone', exact: true })).toBeVisible();
 	await expect(page.getByTestId('call-card')).toHaveCount(0);
+	// R44: drawn at the queue column's foot, the column's width…
+	await expect(column(page)).toBeVisible();
+	const col = (await column(page).boundingBox())!;
+	const drawn = (await offline.boundingBox())!;
+	expect(drawn.x).toBeGreaterThanOrEqual(col.x - 1);
+	expect(drawn.x + drawn.width).toBeLessThanOrEqual(col.x + col.width + 1);
+	expect(drawn.y + drawn.height).toBeLessThanOrEqual(col.y + col.height + 1);
+	// …but in the page right after the header: from Call, Tab reaches Reconnect before anything
+	// else on the page, and never passes through the queue column.
+	await call.focus();
+	let reached = false;
+	for (let i = 0; i < 8 && !reached; i++) {
+		await page.keyboard.press('Tab');
+		const at = await page.evaluate(() => {
+			const el = document.activeElement as HTMLElement | null;
+			return { id: el?.dataset.testid ?? '', inQueue: !!el?.closest('[data-testid="queue-column"]') };
+		});
+		expect(at.inQueue, `Tab ${i + 1} (${at.id})`).toBe(false);
+		reached = at.id === 'phone-reconnect';
+	}
+	expect(reached).toBe(true);
+	await page.keyboard.press('Tab');
+	await expect(offline.getByRole('button', { name: 'Call from my phone', exact: true })).toBeFocused();
 
 	// Call from my phone: the phone's dialler and the outcome; the browser dialled nothing.
 	await offline.getByRole('button', { name: 'Call from my phone', exact: true }).click();
@@ -500,6 +523,7 @@ for (const size of [
 			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 			// The first screen shows the quick choices (1 to 6) uncovered, without scrolling.
 			const choices = form.getByTestId('status-picker').getByRole('button');
+			await expect(choices.nth(5), state).toBeVisible(); // the statuses are read when the form opens
 			const n = Math.min(6, await choices.count());
 			expect(n, state).toBeGreaterThanOrEqual(6);
 			for (let i = 0; i < n; i++) expect(await reachable(choices.nth(i)), `${state}: choice ${i + 1}`).toBe(true);
@@ -520,6 +544,15 @@ for (const size of [
 		expect(docked.x + docked.width).toBeLessThanOrEqual(col.x + col.width + 1);
 		expect(docked.y + docked.height).toBeLessThanOrEqual(col.y + col.height + 1);
 		expect(docked.y + docked.height).toBeGreaterThan(col.y + col.height - 40);
+		// Docked: Mute and Keypad in halves on one row, Hang up the whole second row.
+		const mute = (await card.getByRole('button', { name: 'Mute' }).boundingBox())!;
+		const keypad = (await card.getByRole('button', { name: 'Keypad' }).boundingBox())!;
+		const hang = (await card.getByTestId('call-hang-up').boundingBox())!;
+		expect(Math.abs(mute.y - keypad.y)).toBeLessThan(2);
+		expect(Math.abs(mute.width - keypad.width)).toBeLessThan(2);
+		expect(hang.y).toBeGreaterThan(mute.y + mute.height - 1);
+		expect(Math.abs(hang.x - mute.x)).toBeLessThan(2);
+		expect(Math.abs(hang.x + hang.width - (keypad.x + keypad.width))).toBeLessThan(2);
 		// The list scrolls above it: the last row can be brought clear of the card.
 		const last = rows(page).last();
 		await last.scrollIntoViewIfNeeded();
@@ -532,6 +565,9 @@ for (const size of [
 		await expect(page.getByTestId('queue-rail')).toBeVisible();
 		const aside = (await page.getByRole('complementary', { name: 'Outcome' }).boundingBox())!;
 		await expect.poll(async () => (await card.boundingBox())!.x + (await card.boundingBox())!.width).toBeLessThanOrEqual(aside.x);
+		// Floating: one row, Mute, Keypad, Hang up.
+		const ys = await Promise.all(['Mute', 'Keypad', 'Hang up'].map(async (n) => (await card.getByRole('button', { name: n }).boundingBox())!.y));
+		expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(2);
 		await check('queue folded');
 		await page.getByTestId('call-hang-up').click();
 	});

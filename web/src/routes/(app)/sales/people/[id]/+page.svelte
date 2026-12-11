@@ -24,7 +24,7 @@
 	import { callItem, fromMyPhone, offlineChoice } from '$lib/sales/calls/menu';
 	import { phone } from '$lib/sales/calls/phone.svelte';
 	import PhoneOffline from '$lib/sales/calls/PhoneOffline.svelte';
-	import { callBeside, callDock } from '$lib/sales/calls/space';
+	import { callBeside, callDock, dockSlot, roomOf } from '$lib/sales/calls/space';
 	import { QUEUE_FOLD_KEY, inQueue, queueFoldKept, queueHref } from '$lib/sales/day/calling-queue';
 	import { QueueFeed } from '$lib/sales/day/queue-feed.svelte';
 	import QueueColumn from '$lib/sales/day/QueueColumn.svelte';
@@ -308,7 +308,9 @@
 			hrefOf={queueHref}
 		>
 			{#snippet foot()}
-				{#if offlineAsked && offline}{@render offlineAsk()}{/if}
+				<!-- The phone-offline choice is drawn here while the column is open (it stays after the
+				     header in the page, so the keyboard reaches it right after Call). -->
+				{#if offlineAsked && offline}<div class="offline-dock" use:dockSlot={'offline'}></div>{/if}
 				<!-- R44: the call card and the incoming card stand here while the column is open. -->
 				<div class="call-dock" use:callDock></div>
 			{/snippet}
@@ -363,7 +365,9 @@
 {#if queued}
 	<div class="phone-line"><QueueLine rows={feed.rows} current={person.id} ready={feed.ready} /></div>
 {/if}
-{#if offlineAsked && offline && !docked}{@render offlineAsk()}{/if}
+{#if offlineAsked && offline}
+	<div class="offline-place" class:docked use:roomOf={'--offline-space'}>{@render offlineAsk()}</div>
+{/if}
 
 {#if canMove}
 	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} />
@@ -493,6 +497,25 @@
 		background: transparent;
 		color: var(--text-2);
 		border-color: var(--control-line);
+	}
+	.offline-place {
+		display: flow-root;
+	}
+	.offline-dock {
+		height: var(--offline-space, 0px);
+	}
+	/* Drawn at the queue column's foot, above the call card's place (R44), the column's width. */
+	@media (min-width: 768px) {
+		:global(html[data-offline-dock]) .offline-place.docked {
+			position: fixed;
+			left: var(--offline-dock-left);
+			width: var(--offline-dock-width);
+			bottom: var(--offline-dock-bottom);
+			z-index: var(--z-popover);
+		}
+		.offline-place.docked :global(.offline) {
+			margin: 0;
+		}
 	}
 	.call-dock {
 		height: max(0px, calc(var(--call-space, 0px) - var(--space-6)));

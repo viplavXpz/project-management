@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Registrar, watchHolder, type Live } from './dock';
+import { Registrar, reannounceReady, REGISTER_DEADLINE_MS, watchHolder, type Live } from './dock';
 
 describe('who holds the phone, for a tab waiting for the lock', () => {
 	beforeEach(() => vi.useFakeTimers());
@@ -114,3 +114,53 @@ describe('one softphone registration at a time', () => {
 		expect(r.phone).toBeNull();
 	});
 });
+
+describe('a registration that never answers (N1)', () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+
+	it('stops waiting after the deadline, so Reconnect works again', async () => {
+		const waits: boolean[] = [];
+		const r = new Registrar<Fake>((w) => waits.push(w));
+		const start = vi.fn(starter([], 'silent')); // registers, then never answers
+		await r.open(start);
+		expect(r.waiting).toBe(true);
+		expect(r.reconnect(start)).toBe(false);
+		await vi.advanceTimersByTimeAsync(REGISTER_DEADLINE_MS - 1);
+		expect(r.waiting).toBe(true);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(r.waiting).toBe(false);
+		expect(r.reconnect(start)).toBe(true);
+		expect(start).toHaveBeenCalledTimes(2);
+		expect(waits).toEqual([true, false, true]);
+	});
+
+	it('a start that never settles (the SDK never loads) also stops waiting at the deadline', async () => {
+		const r = new Registrar<Fake>();
+		void r.open(() => new Promise<Fake>(() => {}));
+		expect(r.waiting).toBe(true);
+		await vi.advanceTimersByTimeAsync(REGISTER_DEADLINE_MS);
+		expect(r.waiting).toBe(false);
+	});
+
+	it("an old registration's deadline never ends a newer one's wait", async () => {
+		const r = new Registrar<Fake>();
+		await r.open(starter([], 'a'));
+		await vi.advanceTimersByTimeAsync(REGISTER_DEADLINE_MS - 100);
+		r.stop();
+		await r.open(starter([], 'b'));
+		await vi.advanceTimersByTimeAsync(200);
+		expect(r.waiting).toBe(true);
+	});
+});
+
+describe('a Call refused "not ready" while the phone says Ready', () => {
+	it('tells the server again at once (a lost or timed-out ready)', () => {
+		expect(reannounceReady('calling_off', 'ready')).toBe(true);
+		expect(reannounceReady('calling_off', 'other_tab')).toBe(true);
+		expect(reannounceReady('calling_off', 'offline')).toBe(false);
+		expect(reannounceReady('do_not_contact', 'ready')).toBe(false);
+		expect(reannounceReady(undefined, 'ready')).toBe(false);
+	});
+});
+
