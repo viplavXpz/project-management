@@ -29,7 +29,8 @@
 		type CallInHand,
 		type Phase
 	} from './phone.svelte';
-	import type { Softphone } from './sdk';
+	import { Registrar, watchHolder, type Live } from './dock';
+	import type { ExotelCallObject, Softphone } from './sdk';
 
 	const KEEP_READY_MS = 5 * 60_000;
 	const CHANNEL = 'xp-sales-phone';
@@ -45,7 +46,13 @@
 	let enabled = $state(false);
 
 	const machine = createCallMachine(() => Date.now());
-	let soft: Softphone | null = null;
+	// One softphone registration at a time; an older softphone's late events are ignored.
+	const registrar = new Registrar<Softphone>((waiting) => phone.set({ reconnecting: waiting }));
+	const soft = {
+		get current(): Softphone | null {
+			return registrar.phone;
+		}
+	};
 	let channel: BroadcastChannel | null = null;
 	let keepReady: ReturnType<typeof setInterval> | null = null;
 	let resultWait: ReturnType<typeof setTimeout> | null = null;
@@ -64,7 +71,7 @@
 
 	/** Hang up (the card's button, and a sheet's while it holds the focus). */
 	function hangUp() {
-		soft?.hangup();
+		soft.current?.hangup();
 		if (machine.phase === 'starting' || machine.phase === 'ringing') void finish();
 	}
 
@@ -111,12 +118,12 @@
 	function onIncoming(sid: string | null, number: string) {
 		const what = machine.invite(sid);
 		if (what === 'answer') {
-			soft?.answer();
+			soft.current?.answer();
 			return;
 		}
 		if (what === 'refuse') {
 			// The leg of a call the rep already hung up: no phantom incoming call.
-			soft?.hangup();
+			soft.current?.hangup();
 			return;
 		}
 		// One call at a time: the SDK refuses a second session anyway.
@@ -187,11 +194,15 @@
 		}
 	}
 
-	async function becomePhone(cfg: calls.CallingConfig) {
-		try {
+	/** How long Ready waits for the server to hear of it before showing anyway. */
+	const READY_WAIT_MS = 3000;
+
+	function startPhone(cfg: calls.CallingConfig) {
+		return async (live: Live): Promise<Softphone> => {
 			const { startSoftphone } = await import('./sdk');
-			soft = await startSoftphone(cfg.login, {
-				registered(on) {
+			return startSoftphone(cfg.login, {
+				registered: live((on: boolean) => {
+					registrar.answered();
 					registered = on;
 					if (keepReady) clearInterval(keepReady);
 					keepReady = on ? setInterval(() => void calls.setReady(true), KEEP_READY_MS) : null;
@@ -203,19 +214,20 @@
 					// "Ready" once the server knows: a Call pressed at once (Today's row opens the lead
 					// with ?call=1, which dials as soon as the phone says Ready) is otherwise refused
 					// "Your phone is not ready".
-					void calls
-						.setReady(true)
-						.catch(() => false)
-						.then(() => {
-							if (registered) dockState();
-						});
-				},
-				incoming: (c, number) => onIncoming(c.callSid ?? null, number),
-				connected() {
+					// A server that does not answer soon does not keep the phone from saying so.
+					void Promise.race([
+						calls.setReady(true).catch(() => false),
+						new Promise((res) => setTimeout(res, READY_WAIT_MS))
+					]).then(() => {
+						if (registered) dockState();
+					});
+				}),
+				incoming: live((c: ExotelCallObject, number: string) => onIncoming(c.callSid ?? null, number)),
+				connected: live(() => {
 					machine.connected();
 					sync();
-				},
-				ended() {
+				}),
+				ended: live(() => {
 					if (machine.phase === 'incoming') {
 						machine.declined();
 						caller = null;
@@ -223,9 +235,15 @@
 						return;
 					}
 					void finish();
-				},
-				problem: (m) => phone.set({ problem: m })
+				}),
+				problem: live((m: string | null) => phone.set({ problem: m }))
 			});
+		};
+	}
+
+	async function becomePhone(cfg: calls.CallingConfig) {
+		try {
+			await registrar.open(startPhone(cfg));
 		} catch {
 			phone.set({ problem: 'The phone could not start. Reload the page to try again.' });
 		}
@@ -234,8 +252,7 @@
 	function giveUpPhone() {
 		if (keepReady) clearInterval(keepReady);
 		keepReady = null;
-		soft?.stop();
-		soft = null;
+		registrar.stop();
 		if (registered) {
 			const body = new Blob([JSON.stringify({ ready: false })], { type: 'application/json' });
 			navigator.sendBeacon?.('/api/sales/calling/ready', body);
@@ -253,6 +270,7 @@
 		let stopped = false;
 		const waiter: { stop: (() => void) | null } = { stop: null };
 		let wake: (() => void) | null = null;
+		let stopHolder: () => void = () => {};
 
 		void (async () => {
 			// A call that ended while no tab was open still waits for its wrap-up.
@@ -320,28 +338,35 @@
 			lead = electLeader(locks, CHANNEL, (isLeader) => {
 				leader = isLeader;
 				dockState();
+				stopHolder();
 				if (!isLeader) {
-					const asked = locks?.query?.();
-					if (!asked) otherHolds = true;
-					void (asked ?? Promise.resolve(null))
-						.then((q) => {
-							if (q) otherHolds = (q.held ?? []).some((l) => l.name === CHANNEL);
-						})
-						.catch(() => (otherHolds = true))
-						.then(() => {
-							if (!leader && !stopped) dockState();
-						});
+					// Asked again until another tab holds the phone or this one gets it.
+					otherHolds = false;
+					stopHolder = watchHolder({
+						query: locks?.query ? () => locks.query!() : undefined,
+						name: CHANNEL,
+						waiting: () => !leader && !stopped,
+						onHolder: (holds) => {
+							otherHolds = holds;
+							dockState();
+						}
+					});
 				}
-				if (isLeader && !soft) void becomePhone(cfg);
-				if (!isLeader && soft) giveUpPhone();
-				// The phone tab can register again by hand ("Reconnect"); never during a call.
+				if (isLeader && !soft.current && !registrar.waiting) void becomePhone(cfg);
+				if (!isLeader && (soft.current || registrar.waiting)) giveUpPhone();
+				// The phone tab can register again by hand ("Reconnect"); never during a call, and
+				// not while a registration is under way (it says "Reconnecting…").
 				phone.set({
 					reconnect: isLeader
 						? () => {
-								if (machine.phase !== 'idle' || stopped) return;
-								giveUpPhone();
+								if (machine.phase !== 'idle' || stopped || registrar.waiting) return;
+								const wasRegistered = registered;
+								if (keepReady) clearInterval(keepReady);
+								keepReady = null;
+								registered = false;
 								dockState();
-								void becomePhone(cfg);
+								registrar.reconnect(startPhone(cfg));
+								if (wasRegistered) void calls.setReady(false);
 							}
 						: null
 				});
@@ -351,6 +376,7 @@
 		window.addEventListener('pagehide', giveUpPhone);
 		return () => {
 			stopped = true;
+			stopHolder();
 			waiter.stop?.();
 			wake?.();
 			window.removeEventListener('pagehide', giveUpPhone);
@@ -373,9 +399,9 @@
 			status={caller?.status ?? null}
 			lastNote={caller?.last_note ?? null}
 			number={caller?.number_e164 ?? incomingNumber}
-			onanswer={() => soft?.answer()}
+			onanswer={() => soft.current?.answer()}
 			ondecline={() => {
-				soft?.hangup();
+				soft.current?.hangup();
 				machine.declined();
 				caller = null;
 				sync();
@@ -390,9 +416,9 @@
 			{muted}
 			onmute={() => {
 				muted = !muted;
-				soft?.mute(muted);
+				soft.current?.mute(muted);
 			}}
-			ondigit={(d) => soft?.dtmf(d)}
+			ondigit={(d) => soft.current?.dtmf(d)}
 			onhangup={hangUp}
 		/>
 	{/if}

@@ -184,6 +184,8 @@ export interface PhoneState {
 	/** Register the browser phone again (the lead page's "Reconnect" while it is offline): set by
 	 *  the phone tab's dock, else null. */
 	reconnect: (() => void) | null;
+	/** A registration of the browser phone is under way ("Reconnecting…"). */
+	reconnecting: boolean;
 }
 
 const initial = (): PhoneState => ({
@@ -198,7 +200,8 @@ const initial = (): PhoneState => ({
 	problem: null,
 	dial: () => {},
 	hangup: null,
-	reconnect: null
+	reconnect: null,
+	reconnecting: false
 });
 
 let state: PhoneState = initial();
