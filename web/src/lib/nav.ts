@@ -1,7 +1,7 @@
 import { adminAccess, firstAdminPage } from '$lib/admin/access';
 import type { components } from '$lib/api/schema';
 
-type Me = Pick<components['schemas']['MeResponse'], 'side' | 'studio_caps'> & {
+export type Me = Pick<components['schemas']['MeResponse'], 'side' | 'studio_caps'> & {
 	/** Sales CRM: sales capability keys (either grant). Absent in older callers: none. */
 	sales_caps?: string[];
 };

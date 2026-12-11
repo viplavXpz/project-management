@@ -10,7 +10,7 @@ const admin = {
 describe('settings sections', () => {
 	it('lists_the_eight_sections_in_order_for_an_admin', () => {
 		expect(settingsSections(admin).map((s) => s.label)).toEqual([
-			'Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email and meetings', 'Team board', 'Reasons'
+			'Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email templates', 'Team board', 'Reasons'
 		]);
 	});
 

@@ -16,7 +16,7 @@ const ALL: (SettingsSection & { allowed: (me: Me) => boolean })[] = [
 	{ slug: 'team', label: 'Team', allowed: () => true },
 	{ slug: 'calling', label: 'Calling', allowed: (me) => !!me.sales_caps?.includes('sales.calling_admin') },
 	{ slug: 'whatsapp', label: 'WhatsApp', allowed: () => true },
-	{ slug: 'email', label: 'Email and meetings', allowed: () => true },
+	{ slug: 'email', label: 'Email templates', allowed: () => true },
 	{ slug: 'board', label: 'Team board', allowed: () => true },
 	{ slug: 'reasons', label: 'Reasons', allowed: () => true }
 ];
