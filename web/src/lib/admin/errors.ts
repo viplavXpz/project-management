@@ -13,7 +13,7 @@ export const MESSAGES: Record<string, string> = {
 	freelancer_requires_assigned_scope:
 		'Freelancers can only have a role that works on assigned projects.',
 	role_not_allowed_for_freelancer: 'A freelancer cannot have a sales role. Freelancers only see the projects they are on.',
-	move_leads_first: 'Move their leads first, on Sales > Team.',
+	move_leads_first: 'Move their leads first, on the Team page (Sales team in the sidebar).',
 	own_role_to_sales: "You can't change your own role to a sales role. Ask another Admin to do it.",
 	sales_role_fixed: "Sales roles can't be changed here. Choose one when you give someone a role.",
 	role_area_mismatch: "A sales role can't be copied or used as a studio role.",
@@ -113,10 +113,10 @@ export const MESSAGES: Record<string, string> = {
 	is_staff: 'That address belongs to someone in the studio team, so they can’t be invited as a client.',
 	belongs_to_other_company:
 		'That address belongs to a person at another client company, so they can’t join this project.',
-	user_deactivated: 'That person’s account is deactivated. Reactivate them in Admin → People first.',
+	user_deactivated: 'That person’s account is deactivated. Reactivate them in Settings > People first.',
 	already_member: 'That person is already on this project. Use Change role to give them another role.',
 	workspace_address:
-		'That is a studio address. Studio team members are invited from Admin → People and sign in with Google.',
+		'That is a studio address. Studio team members are invited from Settings > People and sign in with Google.',
 	has_signed_in:
 		'This person has already signed in, so they can’t be deleted. Deactivate them instead.',
 	preview_role_studio_only:
@@ -601,7 +601,7 @@ export const FINAL_TOO_LARGE_TEXT = 'This file is over 10 GB. Final files can be
 // AI helper change cards (Task 3.3)
 Object.assign(MESSAGES, {
 	card_used: 'This change list was already used or replaced. Ask again to make a new one.',
-	assistant_off: 'The helper is switched off. An admin can turn it on in Settings, AI helper.',
+	assistant_off: 'The helper is switched off. An admin can turn it on in Settings > AI helper.',
 	card_expired: 'This change list expired after 30 minutes. Ask again to make a new one.',
 	apply_interrupted: 'The changes were cut off part of the way. Check the pages before trying again.',
 	invalid_choice: 'That choice is no longer on offer.',

@@ -338,7 +338,7 @@
 
 <FormMessage {message} />
 {#if message && teamLink}
-	<p class="notice-link"><a href={teamLink} data-testid="team-link">Open Sales > Team</a></p>
+	<p class="notice-link"><a href={teamLink} data-testid="team-link">Open Team</a></p>
 {/if}
 {#if notice}
 	<p class="notice" role="status" data-testid="people-notice">{notice}</p>

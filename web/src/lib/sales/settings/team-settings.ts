@@ -3,6 +3,6 @@ export const roleLine = (p: { role_name?: string | null }): string => p.role_nam
 
 export function takesLeadsError(code: string): string {
 	return code === 'move_leads_first'
-		? 'Move their leads first, on Sales > Team (the row menu, Move their leads to…).'
+		? 'Move their leads first, on the Team page (the row menu, Move their leads to…).'
 		: 'Not saved. Try again.';
 }

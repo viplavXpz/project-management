@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JobView } from '$lib/media/types';
-import { adminMenuLabel, faults, healthProblems, jobSentence, systemProblemCount, verdict } from './health';
+import { faults, healthProblems, jobSentence, systemProblemCount, verdict } from './health';
 
 const system = (over: Record<string, unknown> = {}) =>
 	({
@@ -93,12 +93,5 @@ describe('health', () => {
 		const s = system({ checks: [{ kind: 'jobs', ok: false, detail: '2 dead', since: '2026-12-02T08:00:00Z', checked_at: '2026-12-02T09:00:00Z' }] });
 		expect(healthProblems({ system: s, jobs: [job()], notify: null })).toHaveLength(1);
 		expect(healthProblems({ system: s, jobs: [], notify: null })).toHaveLength(1);
-	});
-
-	it('the_menu_says_how_many_problems', () => {
-		expect(adminMenuLabel(null)).toBe('Admin');
-		expect(adminMenuLabel(0)).toBe('Admin');
-		expect(adminMenuLabel(1)).toBe('Admin, 1 problem');
-		expect(adminMenuLabel(2)).toBe('Admin, 2 problems');
 	});
 });

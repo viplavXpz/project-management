@@ -35,6 +35,6 @@ export function raiseSentence(person: string, to: RoleLike): string {
 	}
 	const admin = to.caps.filter((c) => ADMIN_CAPS.includes(c)).length;
 	return admin > 0
-		? `${person} will get access to parts of the Admin area.`
+		? `${person} will get access to more of Settings (people, roles, health or the audit log).`
 		: `${person} will see every project.`;
 }

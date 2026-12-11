@@ -49,7 +49,7 @@ Worked example: on 5 Dec Lena recorded the client's approval of version 3 of "Lo
 
 The decision was right, but its note is wrong (a typo, the wrong person's name, the wrong channel).
 
-Nothing edits a note. If the mistake matters, record nothing new: tell the client and keep an explanation in your own records. The only way a note's text ever changes is a personal-data removal, when the person the note names asks for their data to be erased (an Admin does it from that person's **Personal data** page under People). That is for personal data only, never for settling a disagreement about what was agreed.
+Nothing edits a note. If the mistake matters, record nothing new: tell the client and keep an explanation in your own records. The only way a note's text ever changes is a personal-data removal, when the person the note names asks for their data to be erased (an Admin does it from that person's **Personal data** page in Settings > People). That is for personal data only, never for settling a disagreement about what was agreed.
 
 ## What you cannot do
 
@@ -60,4 +60,4 @@ Nothing edits a note. If the mistake matters, record nothing new: tell the clien
 
 ## For Admins: checking a burst
 
-When the "Many client decisions recorded quickly" alert arrives, its link opens the audit log filtered to that person's recordings ("Recorded for the client"). Read each entry's note and the project. If an entry is wrong, ask the person who recorded it to correct it as described above. If it looks like misuse of an account, deactivate the account first (Admin → People), then correct the entries.
+When the "Many client decisions recorded quickly" alert arrives, its link opens the audit log (Settings > Audit) filtered to that person's recordings ("Recorded for the client"). Read each entry's note and the project. If an entry is wrong, ask the person who recorded it to correct it as described above. If it looks like misuse of an account, deactivate the account first (Settings > People), then correct the entries.

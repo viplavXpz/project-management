@@ -7,7 +7,7 @@ describe('team settings words', () => {
 		expect(roleLine({ role_name: null })).toBe('No role');
 	});
 	it('says_where_to_move_leads_first', () => {
-		expect(takesLeadsError('move_leads_first')).toBe('Move their leads first, on Sales > Team (the row menu, Move their leads to…).');
+		expect(takesLeadsError('move_leads_first')).toBe('Move their leads first, on the Team page (the row menu, Move their leads to…).');
 		expect(takesLeadsError('other')).toBe('Not saved. Try again.');
 	});
 });

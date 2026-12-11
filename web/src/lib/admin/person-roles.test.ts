@@ -45,7 +45,7 @@ describe('studioAreaRoles', () => {
 
 describe('error words', () => {
 	it('says what to do when leads must move first', () => {
-		expect(MESSAGES.move_leads_first).toBe('Move their leads first, on Sales > Team.');
+		expect(MESSAGES.move_leads_first).toBe('Move their leads first, on the Team page (Sales team in the sidebar).');
 	});
 	it('has plain words for the other role refusals', () => {
 		for (const code of ['own_role_to_sales', 'sales_role_fixed', 'role_area_mismatch', 'role_not_allowed_for_freelancer']) {
