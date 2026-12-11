@@ -3,7 +3,7 @@
 	/**
 	 * My work. First "From the client": the comments the person has to fix, grouped by milestone
 	 * with one Upload per group (not per card), each with the same status strip as a task. Then
-	 * the work by date: Overdue, Today, This week, Later. The page does not reload after a change,
+	 * the work by date: Late, Today, This week, Later. The page does not reload after a change,
 	 * so finished work stays in place until the person leaves (a slip is undone from the toast or
 	 * by choosing another status). "Hide finished" hides the folded ones (remembered per browser).
 	 */

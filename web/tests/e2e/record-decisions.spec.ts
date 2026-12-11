@@ -91,7 +91,7 @@ test('lead_records_confirmation_on_a_project_without_client_login @ci', async ({
 	await expect(rowOf(page, 'Modelling')).not.toContainText('Agreed');
 	// Nothing left to record or send.
 	await expect(page.getByRole('button', { name: /^Send/ })).toHaveCount(0);
-	await page.locator('header').getByRole('button', { name: 'Client said…' }).click();
+	await page.locator('header').getByRole('button', { name: "Record the client's answer" }).click();
 	await expect(said(page)).toContainText('Nothing waits for an answer from Kestrel Films now.');
 });
 
@@ -163,7 +163,7 @@ test('lead_records_approval_of_a_pending_request @ci', async ({ page }) => {
 	// The panel offers the same sheet, with this request first.
 	const panel = await openMilestone(page, 'Final delivery');
 	await expect(panel.getByTestId('pending-request')).toContainText('Waiting for the client');
-	await panel.getByRole('button', { name: 'Client said…' }).click();
+	await panel.getByRole('button', { name: "Record the client's answer" }).click();
 	const dialog = said(page);
 	await dialog.getByRole('checkbox', { name: /^Yes to Wed 27 Mar 2030/ }).check();
 	await expect(dialog).toContainText('Final delivery moves from Wed 20 Mar 2030 to Wed 27 Mar 2030. This becomes the agreed date.');
@@ -213,7 +213,7 @@ test('artist_sees_no_record_buttons @ci', async ({ page }) => {
 	// A draft plan: nothing to record for an artist.
 	await open(page);
 	await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible();
-	await expect(page.getByRole('button', { name: /Client said/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Record the client's answer/ })).toHaveCount(0);
 
 	// A request waiting for the client: still nothing to record, in the row or its panel.
 	await fixture(page, 'request_pending');
@@ -221,8 +221,8 @@ test('artist_sees_no_record_buttons @ci', async ({ page }) => {
 	await expect(rowOf(page, 'Final delivery')).toContainText('Asked:');
 	const panel = await openMilestone(page, 'Final delivery');
 	await expect(panel.getByTestId('pending-request')).toBeVisible();
-	await expect(panel.getByRole('button', { name: /Client said|Withdraw|Ask/ })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: /Client said/ })).toHaveCount(0);
+	await expect(panel.getByRole('button', { name: /Record the client's answer|Withdraw|Ask/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Record the client's answer/ })).toHaveCount(0);
 });
 
 test('client_said_keyboard_only_and_focus_returns', async ({ page }) => {
@@ -230,7 +230,7 @@ test('client_said_keyboard_only_and_focus_returns', async ({ page }) => {
 	await fixture(page, 'draft_no_client');
 	await open(page);
 
-	const trigger = page.locator('header').getByRole('button', { name: 'Client said…' });
+	const trigger = page.locator('header').getByRole('button', { name: "Record the client's answer" });
 	await trigger.focus();
 	await page.keyboard.press('Enter');
 	const dialog = said(page);

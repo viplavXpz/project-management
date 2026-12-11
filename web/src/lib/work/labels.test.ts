@@ -14,9 +14,9 @@ describe('startLabel', () => {
 });
 
 describe('dueLabel', () => {
-	it('counts calendar days overdue', () => {
-		expect(dueLabel('2026-12-04', '2026-12-05', 0)).toBe('1 day overdue');
-		expect(dueLabel('2026-12-03', '2026-12-05', 0)).toBe('2 days overdue');
+	it('counts calendar days late', () => {
+		expect(dueLabel('2026-12-04', '2026-12-05', 0)).toBe('1 day late');
+		expect(dueLabel('2026-12-03', '2026-12-05', 0)).toBe('2 days late');
 	});
 	it('says due today on the day', () => {
 		expect(dueLabel('2026-12-05', '2026-12-05', 1)).toBe('due today');
@@ -36,7 +36,7 @@ describe('clientDateLabel', () => {
 
 describe('labels', () => {
 	it('names the four groups in order and the three statuses', () => {
-		expect(Object.values(GROUP_LABEL)).toEqual(['Overdue', 'Today', 'This week', 'Later']);
+		expect(Object.values(GROUP_LABEL)).toEqual(['Late', 'Today', 'This week', 'Later']);
 		expect(STATUS_OPTIONS.map((s) => s.label)).toEqual(['Not started', 'In progress', 'Done']);
 	});
 });

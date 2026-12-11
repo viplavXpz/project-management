@@ -161,7 +161,7 @@ test('release_gate_and_recorded_approval', async ({ page }) => {
 	await expect(page.getByText(`The client has not approved Version ${f.client_number} of Review fixture in the portal.`)).toBeVisible();
 	// No override: the only way on is recording the client's approval.
 	await expect(page.getByRole('button', { name: /override/i })).toHaveCount(0);
-	await gate.getByRole('button', { name: 'Client said…' }).click();
+	await gate.getByRole('button', { name: "Record the client's answer" }).click();
 	// It is about that review and starts on the approval; how they told you is still asked.
 	const record = said(page);
 	await expect(record.getByRole('checkbox', { name: /^Approved Review fixture/ })).toBeChecked();

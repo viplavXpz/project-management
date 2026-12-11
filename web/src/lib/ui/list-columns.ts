@@ -9,6 +9,8 @@ export interface ListColumns {
 	lead?: boolean;
 	name: string;
 	detail?: string;
+	/** A second text column between the detail and the date ("Next" on Projects): `ListRow`'s `next`. */
+	next?: string;
 	date?: string;
 	status?: string;
 	action?: string;
@@ -22,6 +24,7 @@ export interface ListColumns {
 export interface ColumnPresence {
 	lead?: boolean;
 	detail?: boolean;
+	next?: boolean;
 	date?: boolean;
 	status?: boolean;
 	action?: boolean;
@@ -33,6 +36,7 @@ export function columnTemplate(has: ColumnPresence, statusWidth = '9rem'): strin
 		has.lead && 'var(--hit)',
 		'minmax(0, 1.3fr)',
 		has.detail && 'minmax(0, 1.6fr)',
+		has.next && 'minmax(0, 1.3fr)',
 		has.date && 'minmax(0, 7.5rem)',
 		has.status && `minmax(0, ${statusWidth})`,
 		has.action && 'minmax(0, 11rem)',
@@ -42,7 +46,7 @@ export function columnTemplate(has: ColumnPresence, statusWidth = '9rem'): strin
 		.join(' ');
 }
 
-export type HeadingCell = { key: 'lead' | 'name' | 'detail' | 'date' | 'status' | 'action' | 'menu'; label: string };
+export type HeadingCell = { key: 'lead' | 'name' | 'detail' | 'next' | 'date' | 'status' | 'action' | 'menu'; label: string };
 
 /** One cell per track of the template, in the row's order. */
 export function headingCells(c: ListColumns): HeadingCell[] {
@@ -50,6 +54,7 @@ export function headingCells(c: ListColumns): HeadingCell[] {
 	if (c.lead) cells.push({ key: 'lead', label: '' });
 	cells.push({ key: 'name', label: c.name });
 	if (c.detail !== undefined) cells.push({ key: 'detail', label: c.detail });
+	if (c.next !== undefined) cells.push({ key: 'next', label: c.next });
 	if (c.date !== undefined) cells.push({ key: 'date', label: c.date });
 	if (c.status !== undefined) cells.push({ key: 'status', label: c.status });
 	if (c.action !== undefined) cells.push({ key: 'action', label: c.action });
@@ -59,7 +64,7 @@ export function headingCells(c: ListColumns): HeadingCell[] {
 
 export function headingTemplate(c: ListColumns): string {
 	return columnTemplate(
-		{ lead: c.lead, detail: c.detail !== undefined, date: c.date !== undefined, status: c.status !== undefined, action: c.action !== undefined, menu: c.menu },
+		{ lead: c.lead, detail: c.detail !== undefined, next: c.next !== undefined, date: c.date !== undefined, status: c.status !== undefined, action: c.action !== undefined, menu: c.menu },
 		c.statusWidth
 	);
 }

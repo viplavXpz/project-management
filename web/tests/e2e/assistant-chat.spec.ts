@@ -5,6 +5,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { openMore, isPhone, mainNav } from './nav';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
@@ -41,6 +42,12 @@ async function switchOn(page: Page) {
 async function script(page: Page, replies: object[]) {
 	const res = await page.request.post(`${API}/api/test/assistant/script`, { data: { replies, reset: true } });
 	expect(res.ok(), 'script the fake model').toBeTruthy();
+}
+
+/** Press Ask where the person finds it: the sidebar's foot, and in More on a phone. */
+async function pressAsk(page: Page) {
+	if (isPhone(page)) await openMore(page);
+	await page.getByRole('button', { name: 'Ask', exact: true }).click();
 }
 
 async function open(page: Page, path: string) {
@@ -93,7 +100,7 @@ test('the panel and the conversation survive going to another page @ci', async (
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
 
-	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await pressAsk(page);
 	const panel = page.getByTestId('ask-panel');
 	await expect(panel.getByTestId('ask-here')).toHaveText("You're on Alpha · Overview");
 	await ask(page, 'where are the files');
@@ -123,14 +130,14 @@ test('a freelancer sees no Ask button, whatever their role', async ({ page }) =>
 	await open(page, '/');
 	const status = await page.request.get('/api/assistant/status');
 	expect(await status.json()).toEqual({ available: false, reason: 'freelancer' });
-	await expect(page.getByTestId('top-bar')).toBeVisible();
+	await expect(mainNav(page)).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Ask', exact: true })).toHaveCount(0);
 });
 
 test('an artist who is not a freelancer sees Ask, and nobody sees it while the helper is off', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/');
-	await expect(page.getByTestId('top-bar')).toBeVisible();
+	await expect(mainNav(page)).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Ask', exact: true })).toHaveCount(0);
 
 	await switchOn(page);
@@ -145,7 +152,7 @@ test('on a phone the panel is a bottom sheet @ci', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await page.setViewportSize({ width: 375, height: 812 });
 	await open(page, `/projects/${seed.project_visible}`);
-	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await pressAsk(page);
 	const panel = page.getByTestId('ask-panel');
 	await expect(panel).toBeVisible();
 	const box = (await panel.boundingBox())!;
@@ -166,7 +173,7 @@ test('the panel is accessible on a laptop, with a walk-through offer', async ({ 
 	await script(page, ADD_FILES);
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}/versions`);
-	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await pressAsk(page);
 	await axeClean(page, 'the empty panel');
 	await ask(page, 'how do I add files');
 	await expect(page.getByRole('button', { name: /^Show me/ })).toBeVisible();
@@ -201,7 +208,7 @@ test('the slash key does not open the panel over a walk-through or a dialog', as
 	await script(page, ADD_FILES);
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}/versions`);
-	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await pressAsk(page);
 	await ask(page, 'how do I add files');
 	await page.getByTestId('ask-panel').getByRole('button', { name: /^Show me/ }).click();
 	const note = page.getByRole('dialog', { name: 'Add files for client review', exact: true });
@@ -225,7 +232,7 @@ test('the slash key does not open the panel over a walk-through or a dialog', as
 	await expect(dialog).toHaveCount(0);
 
 	// With the panel already open, the slash key puts the cursor back in the question box.
-	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await pressAsk(page);
 	await page.getByRole('button', { name: 'Close Ask' }).focus();
 	await page.keyboard.press('/');
 	await expect(page.getByRole('textbox', { name: 'Your question' })).toBeFocused();
@@ -258,7 +265,7 @@ test('a card applies when confirmed, and the project page shows it @ci', async (
 		{ name: 'send_plan', args: { project_id: ids.project } }
 	]);
 	await open(page, `/projects/${ids.project}`);
-	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await pressAsk(page);
 	await ask(page, 'Set up Alpha with Arjun on modelling and send the plan');
 
 	const panel = page.getByTestId('ask-panel');
@@ -276,7 +283,7 @@ test('a card applies when confirmed, and the project page shows it @ci', async (
 
 	// The page behind shows what changed.
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
-	await expect(page.getByRole('button', { name: /^People:.*Arjun/ })).toBeVisible();
+	await expect(page.getByRole('button', { name: /Arjun.*change People on/ })).toBeVisible();
 });
 
 test('unticking leaves a line out, Edit opens its page, Cancel ends the card, and it fits a phone', async ({ page }) => {
@@ -290,7 +297,7 @@ test('unticking leaves a line out, Edit opens its page, Cancel ends the card, an
 	await page.setViewportSize({ width: 375, height: 812 });
 	await cardScript(page, calls);
 	await open(page, `/projects/${ids.project}`);
-	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await pressAsk(page);
 	await ask(page, 'assign and send');
 	const panel = page.getByTestId('ask-panel');
 	const card = panel.getByRole('group', { name: 'Ready to apply (2 changes)' });
@@ -330,7 +337,7 @@ test('Edit on a one-line card opens the new project form with the name filled in
 	await signInAs(page, seed.admin_email);
 	await cardScript(page, [{ name: 'create_project', args: { company_name: 'Kestrel Films', name: 'Gamma film' } }]);
 	await open(page, '/');
-	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await pressAsk(page);
 	await ask(page, 'make a project called Gamma film for Kestrel Films');
 	const card = page.getByTestId('ask-panel').getByRole('group', { name: 'Ready to apply (1 change)' });
 	await expect(card).toBeVisible();

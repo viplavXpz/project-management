@@ -130,7 +130,7 @@
 	type FinalReviewRef = { milestone_id: string; milestone_name: string; version_id: string; client_number: number };
 	let gate = $state<Record<string, FinalReviewRef | null>>({});
 
-	/** "Client said…" about the review the gate names; once the approval is recorded the files go. */
+	/** "Record the client's answer" about the review the gate names; once the approval is recorded the files go. */
 	let said = $state(false);
 	let saidFor = $state<{ v: FinalVersionStudio; key: string; versionId: string } | null>(null);
 	function recordThenRelease(v: FinalVersionStudio, key: string) {
@@ -444,7 +444,7 @@
 						<div class="gate" data-testid="release-gate">
 							{#if s.can.record}
 								<button type="button" class="btn quiet" aria-disabled={busy} onclick={() => recordThenRelease(v, `release-${v.id}`)}>
-									Client said…
+									Record the client's answer
 								</button>
 								<p class="hint">If they approved outside the portal, record it with how and when; then the files are delivered.</p>
 							{:else}

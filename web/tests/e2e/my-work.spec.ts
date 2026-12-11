@@ -46,17 +46,19 @@ test('artist_sees_groups_in_order @ci', async ({ page }) => {
 	await expect(page.getByRole('link', { name: 'My work' })).toHaveAttribute('aria-current', 'page');
 	const headings = await page.locator('[data-work-group] h2').allTextContents();
 	const names = headings.map((h) => h.replace(/\s*\d+\s*$/, '').trim());
-	expect(names[0]).toBe('Overdue');
+	expect(names[0]).toBe('Late');
 	expect(names[1]).toBe('Today');
 	expect(names.at(-1)).toBe('Later');
 	// Each heading carries its count.
-	await expect(page.locator('[data-work-group="overdue"] h2')).toHaveText('Overdue 1');
+	await expect(page.locator('[data-work-group="overdue"] h2')).toHaveText('Late 1');
 	await expect(page.locator('[data-work-group="today"] h2')).toHaveText('Today 1');
 	const overdue = page.locator('[data-work-group="overdue"]');
 	await expect(overdue).toContainText('Concept boards');
-	await expect(overdue).toContainText('1 day overdue');
+	await expect(overdue).toContainText('1 day late');
 	await expect(page.locator('[data-work-group="today"]')).toContainText('Colour pass');
 	await expect(page.locator('[data-work-group="today"]')).toContainText('due today');
+	// A dot between two phrases always has its space before it ("11–19 Dec · starts today", never "Dec· starts").
+	expect(await page.locator('main').innerText()).not.toMatch(/[^\s]·/);
 	// The agreed client date is worded "client date", and dates are IST.
 	await expect(page.getByText('client date').first()).toBeVisible();
 	await expect(page.getByText('Dates are IST')).toBeVisible();

@@ -518,7 +518,7 @@
 	{/if}
 {/snippet}
 
-<Dialog {open} title="Client said…" class="said" dismissible={false}>
+<Dialog {open} title="Record the client's answer" class="said" dismissible={false}>
 	{#if overview}<p class="project">{overview.project.name}, {client}</p>{/if}
 	{#if failed}
 		<FormMessage message={NETWORK_ERROR} />

@@ -259,9 +259,9 @@ fn waiting_text(i: &StudioItem, today: NaiveDate) -> String {
     if let Some(due) = i.due_on {
         text.push_str(&format!(", due {}", day(due)));
     }
-    // An overdue review is said once, here, not again under Overdue.
+    // An overdue review is said once, here, not again under Late.
     if let Some(n) = i.overdue_days {
-        text.push_str(&format!(", overdue by {}", days(n)));
+        text.push_str(&format!(", late by {}", days(n)));
     }
     text
 }

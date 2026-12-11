@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { messageFor } from './message';
-import { actionLabel, ago, dueText, healthText, lateText, matches, subjectOf, thingFacts, thingSentence, type Thing } from './things';
+import { actionLabel, ago, dueText, healthText, lateText, matches, rowActions, subjectOf, thingFacts, thingSentence, thingToneWord, type Thing } from './things';
 
 const today = '2026-12-02';
 const thing = (over: object): Thing =>
@@ -56,7 +56,24 @@ describe('the words of the rows', () => {
 		expect(actionLabel('assign_comments', thing({ comment_ids: ['a'] }))).toBe('Assign 1 comment');
 		expect(actionLabel('send_plan', thing({ dates_to_set: 1 }))).toBe('Set the dates');
 		expect(actionLabel('send_plan', thing({ plan_update: true }))).toBe('Send the new plan');
-		expect(actionLabel('record_answer', thing({}))).toBe('Client said…');
+		expect(actionLabel('record_answer', thing({}))).toBe("Record the client's answer");
+	});
+
+	it('recording_the_answer_and_copying_the_message_wait_in_the_menu', () => {
+		// Never a button on every row: the button is the row's own work, the helpers are in "…".
+		expect(rowActions(['record_answer', 'copy_message'])).toEqual({ shown: null, more: ['record_answer', 'copy_message'] });
+		expect(rowActions(['record_answer', 'resend_invitation', 'copy_message'])).toEqual({ shown: 'resend_invitation', more: ['record_answer', 'copy_message'] });
+		expect(rowActions(['assign_comments', 'record_answer'])).toEqual({ shown: 'assign_comments', more: ['record_answer'] });
+		expect(rowActions([])).toEqual({ shown: null, more: [] });
+	});
+
+	it('the_dot_says_its_word', () => {
+		const waiting = new Set(['w']);
+		expect(thingToneWord({ kind: 'late_work', key: 'a' }, waiting)).toBe('Late');
+		expect(thingToneWord({ kind: 'client_late', key: 'a' }, waiting)).toBe('Late');
+		expect(thingToneWord({ kind: 'double_booking', key: 'a' }, waiting)).toBe('Double-booked');
+		expect(thingToneWord({ kind: 'review', key: 'w' }, waiting)).toBe('Waiting on the client');
+		expect(thingToneWord({ kind: 'unassigned_feedback', key: 'a' }, waiting)).toBe('Your move');
 	});
 
 	it('client_said_starts_with_the_pressed_row', () => {
@@ -70,7 +87,7 @@ describe('the words of the rows', () => {
 		expect(healthText('on_track', null)).toBe('On track');
 		expect(healthText('late', { code: 'milestone_late', milestone_name: 'Look', due_on: '2026-11-30' }, today)).toBe('Late: Look was due Mon 30 Nov');
 		expect(healthText('at_risk', { code: 'date_change_waiting', milestone_name: 'Final', asked_date: '2026-12-29' }, today)).toBe('At risk: the move of Final to Tue 29 Dec is not answered yet');
-		expect(healthText('at_risk', { code: 'milestone_overrun', milestone_name: 'Modelling', overdue_days: 1 }, today)).toBe('At risk: Modelling is 1 day over');
+		expect(healthText('at_risk', { code: 'milestone_overrun', milestone_name: 'Modelling', overdue_days: 1 }, today)).toBe('At risk: Modelling is 1 day late');
 	});
 
 	it('days_and_search', () => {

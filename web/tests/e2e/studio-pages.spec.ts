@@ -59,10 +59,16 @@ test('three_comments_from_whatsapp_then_assigned_both_from_the_home @ci', async 
 	await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
 	await row.getByRole('button', { name: /^More for/ }).focus();
 	await page.keyboard.press('Enter');
+	// The menu holds "Record the client's answer" first, then "Copy message": both by keyboard.
+	await expect(page.getByRole('menuitem', { name: "Record the client's answer" })).toBeFocused();
+	await page.keyboard.press('ArrowDown');
 	await expect(page.getByRole('menuitem', { name: 'Copy message' })).toBeFocused();
 	await page.keyboard.press('Enter');
 	await expect(toast(page, 'Message copied')).toBeVisible();
-	await row.getByRole('button', { name: /^Client said/ }).click();
+	// Recording the client's answer is in the row's "..." too, never a button on every row.
+	await expect(row.getByRole('button', { name: /^Record the client's answer/ })).toHaveCount(0);
+	await row.getByRole('button', { name: /^More for/ }).click();
+	await page.getByRole('menuitem', { name: "Record the client's answer" }).click();
 	const dialog = said(page);
 	// The pressed row first, the rest behind one button.
 	await expect(dialog.getByRole('checkbox', { name: /^Approved Review fixture/ })).toBeVisible();
@@ -80,7 +86,7 @@ test('three_comments_from_whatsapp_then_assigned_both_from_the_home @ci', async 
 	await dialog.getByTestId('said-record').click();
 	await expect(dialog).toBeHidden();
 	await expect(toast(page, 'Recorded as round 1.')).toBeVisible();
-	expect(await clicks(), 'record 3 comments from WhatsApp').toBe(4);
+	expect(await clicks(), 'record 3 comments from WhatsApp: the menu and its item are one press more than the old button').toBe(5);
 
 	// Feedback is in: the home offers to assign it, and the milestone's people are asked once.
 	const needs = page.getByTestId('needs-you').getByTestId('thing').filter({ hasText: '3 comments on Review fixture' });
@@ -242,9 +248,8 @@ test('the_project_head_stays_put_on_every_tab_and_people_opens_in_place', async 
 	expect(new URL(page.url()).pathname).toBe(`${base}/history`);
 	await page.keyboard.press('Escape');
 	await expect(page.getByTestId('side-panel')).toBeHidden();
-	// The button in the head does the same, and a link to the panel opens it on this page.
-	await page.getByRole('button', { name: /^People: / }).click();
-	await expect(page.getByTestId('side-panel').getByRole('heading', { name: 'People', exact: true })).toBeVisible();
+	// The head has no People button any more (the tab is the one way); a link to the panel opens it on this page.
+	await expect(page.getByRole('button', { name: /^People/ })).toHaveCount(0);
 	await open(page, `${base}/versions?open=people`);
 	await expect(page.getByTestId('side-panel').getByRole('heading', { name: 'People', exact: true })).toBeVisible();
 	await page.keyboard.press('Escape');

@@ -235,7 +235,7 @@ async fn a_project_without_a_client_login_agrees_too(pool: PgPool) {
     assert_eq!(s.projects_home, (Turn::Client, Some(d(12, 4))));
     assert_eq!(s.reminders, None);
     assert!(says(&s.digest, d(12, 4)), "{:?}", s.digest);
-    assert!(s.digest[0].contains("overdue by 11 days"), "{:?}", s.digest);
+    assert!(s.digest[0].contains("late by 11 days"), "{:?}", s.digest);
     assert!(s.digest_at_risk.is_empty(), "{:?}", s.digest_at_risk);
 }
 

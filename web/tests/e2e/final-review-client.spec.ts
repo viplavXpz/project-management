@@ -166,7 +166,7 @@ test('typed_words_then_one_click_on_a_channel_counts', async ({ page, request })
 	await signInAs(page, f.lead.email);
 	await openReview(page, f);
 	await page.getByTestId('client-said').click();
-	const dialog = page.getByRole('dialog', { name: 'Client said…' });
+	const dialog = page.getByRole('dialog', { name: "Record the client's answer" });
 	await dialog.getByRole('checkbox', { name: /^Changes to/ }).click();
 	// Nothing to click first: the box has the focus.
 	await expect(dialog.getByTestId('said-paste')).toBeFocused();

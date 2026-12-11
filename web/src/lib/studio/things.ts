@@ -170,11 +170,11 @@ export function actionLabel(a: HomeAction, t: Thing): string {
 		case 'archive_project':
 			return 'Archive';
 		case 'record_answer':
-			return 'Client said…';
+			return "Record the client's answer";
 	}
 }
 
-/** What "Client said…" is about when it is pressed on this row. */
+/** What "Record the client's answer" is about when it is pressed on this row. */
 export function subjectOf(t: Thing): Subject | null {
 	if (t.kind === 'confirm_plan') return { kind: 'plan' };
 	if (t.kind === 'decide_date_change' && t.request_id) return { kind: 'date', id: t.request_id };
@@ -197,7 +197,7 @@ export function healthText(health: S['Health'], r: S['HealthReasonView'] | null 
 		case 'version_after_agreed':
 			return `${word}: the next version of ${m} is planned for ${rowDay(r.expected_on, today)}, agreed ${rowDay(r.due_on, today)}`;
 		case 'milestone_overrun':
-			return `${word}: ${m} is ${n(r.overdue_days ?? 0, 'day')} over`;
+			return `${word}: ${m} is ${n(r.overdue_days ?? 0, 'day')} late`;
 		default:
 			return word;
 	}
@@ -223,4 +223,21 @@ export function orderActions(actions: HomeAction[]): HomeAction[] {
 export function thingTone(t: Pick<Thing, 'kind' | 'key'>, waitingKeys: ReadonlySet<string>): 'red' | 'orange' | 'blue' {
 	if (t.kind === 'late_work' || t.kind === 'client_late' || t.kind === 'double_booking') return 'red';
 	return waitingKeys.has(t.key) ? 'blue' : 'orange';
+}
+
+/** The dot's word, for hover and screen readers (the colour alone says nothing). */
+export function thingToneWord(t: Pick<Thing, 'kind' | 'key'>, waitingKeys: ReadonlySet<string>): string {
+	if (t.kind === 'double_booking') return 'Double-booked';
+	const tone = thingTone(t, waitingKeys);
+	return tone === 'red' ? 'Late' : tone === 'blue' ? 'Waiting on the client' : 'Your move';
+}
+
+/**
+ * A row's button and its "…": the button is the row's own work; recording the client's answer and
+ * copying the message are always in "…" (a row may have no button at all).
+ */
+export function rowActions(actions: HomeAction[]): { shown: HomeAction | null; more: HomeAction[] } {
+	const ordered = orderActions(actions);
+	const shown = ordered.find((a) => a !== 'record_answer' && a !== 'copy_message') ?? null;
+	return { shown, more: ordered.filter((a) => a !== shown) };
 }

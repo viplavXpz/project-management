@@ -1,6 +1,6 @@
 <!--
 	The studio's project head on Versions, Files and History: the same head as the overview, with
-	People and "Client said…" opening here, on the page the person is on. The rare things in "..."
+	The People tab and "Record the client's answer" opening here, on the page the person is on. The rare things in "..."
 	live on the overview and open there.
 -->
 <script lang="ts">

@@ -921,7 +921,7 @@ pub fn sentence(s: &str) -> String {
 pub const DIGEST_HEADINGS: [&str; 7] = [
     "Needs you",
     "Waiting on the client",
-    "Overdue",
+    "Late",
     "At risk",
     "Due this week",
     "Decisions recorded since the last summary",

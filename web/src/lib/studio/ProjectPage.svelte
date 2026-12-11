@@ -109,7 +109,7 @@
 	const now = $derived<Thing[]>([
 		// Sending the plan is the button under the plan itself.
 		...overview.needs_you.filter((t) => t.kind !== 'plan_not_sent'),
-		// "Client said…" is in the header: a waiting row offers the message to copy.
+		// "Record the client's answer" is in the header: a waiting row offers the message to copy.
 		...overview.waiting.map((t) => ({ ...t, actions: t.actions.filter((a) => a !== 'record_answer') }))
 	]);
 	const toDo = $derived(overview.needs_you.filter((t) => t.kind !== 'plan_not_sent').length);
@@ -294,7 +294,7 @@
 					]
 				: []),
 			...(m.agreed_date && canRequest && !pending && plan.plan_status !== 'sent' ? [{ label: 'Ask for a new date', onselect: () => request(m) }] : []),
-			...(pending && canRecord ? [{ label: 'Client said…', onselect: () => clientSaid({ kind: 'date', id: pending.id }) }] : []),
+			...(pending && canRecord ? [{ label: "Record the client's answer", onselect: () => clientSaid({ kind: 'date', id: pending.id }) }] : []),
 			...(pending && canRequest ? [{ label: 'Withdraw request', onselect: () => void withdraw(pending) }] : []),
 			...(canReopen(m) ? [{ label: 'Reopen review', onselect: () => reopen(m) }] : []),
 			...(canEdit && m.kind !== 'delivery' && !m.agreed_date ? [{ label: 'Remove', danger: true, onselect: () => void remove(m) }] : [])
@@ -439,6 +439,12 @@
 			<button type="button" class="btn quiet small" disabled={!ready} onclick={() => ((editing = true), panel.close())}>Edit the plan</button>
 		{/if}
 	</div>
+	<p class="client-note" data-testid="client-note">
+		{#if project.studio_note}Note to the client: “{project.studio_note.body}”{:else}No note to the client.{/if}
+		{#if has('studio_note.post') && !data.previewing}
+			<button type="button" class="btn quiet small" aria-label={project.studio_note ? 'Change the note to the client' : 'Write a note to the client'} onclick={() => (note = { id, name: project.name })}>{project.studio_note ? 'Change' : 'Write'}</button>
+		{/if}
+	</p>
 	{#if plan.plan_status === 'confirmed' && plan.snapshot?.on_behalf}
 		<p class="small" data-testid="plan-record-note">Note for the record: “{plan.snapshot.on_behalf.note}”</p>
 	{/if}
@@ -525,20 +531,11 @@
 			{/if}
 			<FormMessage message={planMessage} />
 			{#if noConfirmer && canRecordPlan && milestones.length > 0}
-				<p class="small" data-testid="record-nudge">Nobody at {client} can sign in to confirm. Use Client said… when they agree, or invite someone under People.</p>
+				<p class="small" data-testid="record-nudge">Nobody at {client} can sign in to confirm. Use "Record the client's answer" when they agree, or invite someone under People.</p>
 			{/if}
 		</div>
 	{/if}
 </section>
-
-<footer>
-	<p>
-		{#if project.studio_note}Note to the client: “{project.studio_note.body}”{:else}No note to the client.{/if}
-		{#if has('studio_note.post') && !data.previewing}
-			<button type="button" class="btn quiet small" aria-label={project.studio_note ? 'Change the note to the client' : 'Write a note to the client'} onclick={() => (note = { id, name: project.name })}>{project.studio_note ? 'Change' : 'Write'}</button>
-		{/if}
-	</p>
-</footer>
 
 <SidePanel {key} title={panelTitle} onclose={panel.close} footer={foot}>
 	{#if open}
@@ -747,18 +744,18 @@
 		font-weight: 400;
 		color: var(--text-2);
 	}
-	footer {
+	/* The client's note stands with the plan it is about, under the plan's own line. */
+	.client-note {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		justify-content: space-between;
-		gap: 0 var(--space-5);
-		margin-top: var(--space-7);
-		padding-top: var(--space-3);
-		border-top: 1px solid var(--border);
-	}
-	footer p {
+		gap: 0 var(--space-3);
 		margin: 0;
+		padding: var(--space-2) 0;
+		border-bottom: 1px solid var(--border);
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
 	}
 	.new {
 		display: grid;

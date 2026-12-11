@@ -59,10 +59,10 @@
 			{#if placeholder}
 				<p data-testid="dates-not-set">{placeholder}</p>
 			{:else}
-				<p class="num">{formatRange(item.start, item.end)}{#if startLabel(item.start, today)}<span class="muted"> · {startLabel(item.start, today)}</span>{/if}</p>
+				<p class="num">{formatRange(item.start, item.end)}{#if startLabel(item.start, today)}<span class="muted">{` · ${startLabel(item.start, today)}`}</span>{/if}</p>
 				<p class="due" class:overdue={item.end < today && !done && !item.with_client_since}>
 					{#if done}Done{:else if item.with_client_since}<span data-testid="with-client">With the client since {formatDayWithWeekday(item.with_client_since)}</span>{:else}{dueLabel(item.end, today, item.working_days_left)}{/if}
-					{#if item.agreed_date}<span class="muted"> · {clientDateLabel(item.agreed_date)}</span>{/if}
+					{#if item.agreed_date}<span class="muted">{` · ${clientDateLabel(item.agreed_date)}`}</span>{/if}
 				</p>
 				{#if moved}<p class="moved" data-testid="moved-dates">{moved}</p>{/if}
 			{/if}

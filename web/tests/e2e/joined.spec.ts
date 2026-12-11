@@ -128,7 +128,8 @@ test('visible_words_are_in_the_names_and_nobody_asks_without_the_right', async (
 	await signInAs(page, fx.lead_email);
 	await page.goto(`/projects/${fx.projects.alpha}`);
 	await ready(page);
-	await expect(page.getByRole('button', { name: /^People: / })).toBeVisible();
+	await expect(page.getByTestId('project-tab-people')).toBeVisible();
+	await expect(page.getByRole('button', { name: /^People: / })).toHaveCount(0);
 	await names('studio project');
 	await signInAs(page, f.client_lead!.email);
 	await page.goto(`/projects/${f.project_id}`);

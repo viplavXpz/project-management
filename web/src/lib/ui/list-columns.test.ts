@@ -22,6 +22,11 @@ describe('list columns', () => {
 		expect(cells.map((c) => c.label)).toEqual(['', 'Person', 'Next step', 'Status', '', '']);
 	});
 
+	it('next_is_a_text_column_between_the_detail_and_the_date', () => {
+		expect(columnTemplate({ detail: true, next: true, date: true, status: true })).toBe('minmax(0, 1.3fr) minmax(0, 1.6fr) minmax(0, 1.3fr) minmax(0, 7.5rem) minmax(0, 9rem)');
+		expect(headingCells({ name: 'Project', detail: 'Company', next: 'Next', date: 'Delivery', status: 'State' }).map((c) => c.label)).toEqual(['Project', 'Company', 'Next', 'Delivery', 'State']);
+	});
+
 	it('a_column_without_a_label_prop_has_no_cell', () => {
 		expect(headingCells({ name: 'Name', date: 'Due' }).map((c) => c.key)).toEqual(['name', 'date']);
 	});

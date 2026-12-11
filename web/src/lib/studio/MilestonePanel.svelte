@@ -235,7 +235,7 @@
 		<div class="pending" data-testid="pending-request">
 			<p>Waiting for the client: you asked to {askedFor(pending)}.</p>
 			<div class="acts">
-				{#if onsaid}<button type="button" class="btn quiet" onclick={() => onsaid(pending)}>Client said…</button>{/if}
+				{#if onsaid}<button type="button" class="btn quiet" onclick={() => onsaid(pending)}>Record the client's answer</button>{/if}
 				{#if canRequest}<button type="button" class="btn quiet small" onclick={() => onwithdraw(pending)}>Withdraw request</button>{/if}
 			</div>
 		</div>
@@ -347,7 +347,7 @@
 									required={false}
 									value={task.assignee?.user_id ?? ''}
 									options={taskPeople(task)}
-									placeholder={canAssign ? 'Nobody: assign' : '–'}
+									placeholder={canAssign ? 'Not assigned · Assign' : '–'}
 									readonly={!canTaskEdit || !canAssign}
 									{queue}
 									save={(id) => patchTask(task, { assignee_user_id: id || null })}

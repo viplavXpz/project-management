@@ -2,7 +2,7 @@ import { expect, test, type Page, type PlaywrightWorkerArgs } from '@playwright/
 import { API, WEB } from './stack';
 import { addMilestone, chooseFrom, openMilestone, openPeople, panelOf, pickPeople, rowOf } from './studio-helpers';
 import { pickDate, pickOption } from './controls';
-import { findButton, findDialog } from './nav';
+import { findButton, findDialog, goTo } from './nav';
 
 // This worker's own web server (see stack.ts and playwright.config.ts).
 test.use({ baseURL: WEB });
@@ -186,7 +186,7 @@ test('lead builds a plan, assigns an artist and sends it @ci', async ({ page }) 
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(rowOf(page, 'Layout review')).toContainText('Arjun');
-	await expect(rowOf(page, 'Modelling')).toContainText('Nobody: assign');
+	await expect(rowOf(page, 'Modelling')).toContainText('Not assigned · Assign');
 
 	// The confirmation lists the client-facing dates only, never internal work.
 	await page.getByRole('button', { name: 'Send plan', exact: true }).click();
@@ -302,7 +302,7 @@ test('an artist sees the project but cannot change the plan', async ({ page }) =
 	await open(page, `/projects/${seed.project_visible}`);
 	await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible();
 	await expect(rowOf(page, 'Layout review')).toBeVisible();
-	await expect(page.getByRole('button', { name: /Send plan|Edit the plan|Add milestone|Client said/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Send plan|Edit the plan|Add milestone|Record the client's answer/ })).toHaveCount(0);
 	// Nothing in the row can be changed, and the panel is for reading.
 	await expect(rowOf(page, 'Layout review').getByRole('button', { name: /change/ })).toHaveCount(0);
 	const panel = await openMilestone(page, 'Layout review');
@@ -515,15 +515,15 @@ test('a lead takes a project with no template all the way to the client', async 
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 });
 
-test('a lead can open the admin area for client companies', async ({ page }) => {
+test('a lead can open the settings page for client companies', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, '/');
-	await page.getByTestId('account').click();
-	await page.getByRole('menuitem', { name: 'Admin' }).click();
-	await expect(page).toHaveURL(/\/admin\/clients$/);
+	await goTo(page, 'Clients', { area: 'Settings' });
+	await expect(page).toHaveURL(/\/settings\/clients$/);
 	await expect(page.getByRole('heading', { name: 'Clients' })).toBeVisible();
+	// The old address opens Settings at the lead's first page (Clients); People stays closed to a lead.
 	await page.goto('/admin');
-	await expect(page).toHaveURL(/\/admin\/clients$/);
+	await expect(page).toHaveURL(/\/settings\/clients$/);
 	await page.goto('/admin/people');
 	await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
 });

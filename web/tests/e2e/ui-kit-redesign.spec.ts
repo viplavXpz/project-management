@@ -320,11 +320,14 @@ test('old_addresses_and_landing_pages_per_role', async ({ page, request }) => {
 	await expect(page).toHaveURL(new RegExp(`/projects/${fx.project_id}$`));
 	await expect(page.getByRole('navigation', { name: 'Main' })).toHaveCount(0);
 	await expect(page.getByRole('link', { name: /All projects/ })).toHaveCount(0);
-	// A Lead: the home; /projects still leads there.
+	// A Lead lands on the home, and the sidebar's Projects opens a real list for them too (no hop back to Home).
 	await as(fx.lead.email);
-	await page.goto('/projects?archived=1');
-	await expect(page).toHaveURL(`${WEB}/?archived=1`);
+	await page.goto('/');
 	await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link').first()).toHaveText('Home');
+	await page.goto('/projects?archived=1');
+	await expect(page).toHaveURL(`${WEB}/projects?archived=1`);
+	await expect(page.getByRole('heading', { name: 'Projects', level: 1 })).toBeVisible();
+	await expect(page.getByTestId('list-columns')).toContainText('Delivery');
 });
 
 test('an_artist_lands_on_my_work_and_has_projects', async ({ page, request }) => {

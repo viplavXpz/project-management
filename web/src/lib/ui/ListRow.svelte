@@ -12,7 +12,7 @@
 	 * ```
 	 *
 	 * `tone` puts a coloured dot before the name (red fix, orange your move, blue waiting on the client,
-	 * green on track; none when unset). The name is plain bold text, never underlined; the row lightens
+	 * green on track; none when unset); `toneWord` says it in words on hover and to screen readers. The name is plain bold text, never underlined; the row lightens
 	 * on hover. `action` is always a quiet small button, never orange.
 	 *
 	 * Columns: `lead`, name, `detail`, `date`, `status`, `action`, `menu`; a column exists when its
@@ -20,6 +20,11 @@
 	 * they line up. The columns are named: `List`'s `columns` ({ name: 'Person', detail: 'Next
 	 * step', status: 'Status', ... }) draws a heading row over the same grid (list-columns.ts has
 	 * the one template); give `List` and the rows the same `statusWidth` when it is not the default.
+	 *
+	 * `compact` (Today's rows) is for a list read at a glance and called from: on a phone the row
+	 * is two short lines (the name and its date, the detail, each cut to one line) with the
+	 * `action` as a round 44 px button at the right (its words stay as the button's name), and no
+	 * status; from 768 px up nothing changes.
 	 */
 	import type { Snippet } from 'svelte';
 	import ActionButton from './ActionButton.svelte';
@@ -27,7 +32,7 @@
 	import { columnTemplate } from './list-columns';
 	import type { Action, MenuEntry } from './types';
 
-	let { name, href, onopen, tone, detail, date, status, action, menu, lead, statusWidth = '9rem', selected = false, dense = false, id, testid, guide }: {
+	let { name, href, onopen, tone, toneWord, detail, next, date, status, action, menu, lead, statusWidth = '9rem', selected = false, dense = false, compact = false, id, testid, guide }: {
 		name: string;
 		/** Where the name leads. */
 		href?: string;
@@ -35,8 +40,13 @@
 		onopen?: () => void;
 		/** A dot before the name for the kind of item. */
 		tone?: 'red' | 'orange' | 'blue' | 'green';
+		/** What the dot means in words (the dot's `title`, and read out to screen readers). A dot with
+		 *  no word stays hidden from them: give one wherever the colour carries a meaning. */
+		toneWord?: string;
 		/** A sentence, or a snippet with an InlineEdit. */
 		detail?: string | Snippet;
+		/** A second text column after the detail ("Next" on Projects). */
+		next?: string | Snippet;
 		date?: string | Snippet;
 		status?: Snippet;
 		/** The status column's width, the same on every row of a list: wider where a pill has more
@@ -52,6 +62,8 @@
 		selected?: boolean;
 		/** 44 px rows, for long studio lists. */
 		dense?: boolean;
+		/** One compact line pair with a round action on a phone (Today); no change from 768 px. */
+		compact?: boolean;
 		/** The row's id, for a deep link. */
 		id?: string;
 		testid?: string;
@@ -60,18 +72,22 @@
 	} = $props();
 
 	/** The same template as `List`'s heading row (list-columns.ts). */
-	const columns = $derived(columnTemplate({ lead: !!lead, detail: detail !== undefined, date: date !== undefined, status: !!status, action: action !== undefined, menu: !!menu }, statusWidth));
+	const columns = $derived(columnTemplate({ lead: !!lead, detail: detail !== undefined, next: next !== undefined, date: date !== undefined, status: !!status, action: action !== undefined, menu: !!menu }, statusWidth));
 </script>
 
-<li class="row" class:selected class:dense class:opens={href || onopen} class:has-menu={menu} class:has-lead={lead} {id} data-testid={testid} data-guide={guide} style:--columns={columns}>
+<li class="row" class:selected class:dense class:compact class:opens={href || onopen} class:has-menu={menu} class:has-lead={lead} {id} data-testid={testid} data-guide={guide} style:--columns={columns}>
 	{#if lead}<div class="lead">{@render lead()}</div>{/if}
 	<div class="name">
-		{#if tone}<span class="dot {tone}" aria-hidden="true"></span>{/if}
+		{#if tone}
+			{#if toneWord}<span class="dot {tone}" title={toneWord}></span><span class="sr-only">{toneWord}: </span>
+			{:else}<span class="dot {tone}" aria-hidden="true"></span>{/if}
+		{/if}
 		{#if href}<a {href} aria-current={selected ? 'true' : undefined}>{name}</a>
 		{:else if onopen}<button type="button" aria-expanded={selected} onclick={onopen}>{name}</button>
 		{:else}<span>{name}</span>{/if}
 	</div>
 	{#if detail !== undefined}<div class="detail">{#if typeof detail === 'string'}{detail}{:else}{@render detail()}{/if}</div>{/if}
+	{#if next !== undefined}<div class="next">{#if typeof next === 'string'}{next}{:else}{@render next()}{/if}</div>{/if}
 	{#if date !== undefined}<div class="date num">{#if typeof date === 'string'}{date}{:else}{@render date()}{/if}</div>{/if}
 	{#if status}<div class="status">{@render status()}</div>{/if}
 	{#if action !== undefined}<div class="action">{#if action}<ActionButton {action} look="quiet" class="small" />{/if}</div>{/if}
@@ -175,6 +191,7 @@
 		outline-offset: -2px;
 	}
 	.detail :global(:is(a, button, input, label)),
+	.next :global(:is(a, button, input, label)),
 	.date :global(:is(a, button, input, label)),
 	.lead :global(:is(a, button, input, label)),
 	.status :global(:is(a, button)),
@@ -186,10 +203,15 @@
 	.detail {
 		min-width: 0;
 	}
-	.date {
+	.date,
+	.next {
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);
+	}
+	.next {
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	.lead {
 		display: grid;
@@ -208,22 +230,22 @@
 	@media (max-width: 767px) {
 		.row {
 			grid-template-columns: minmax(0, 1fr) fit-content(60%);
-			grid-template-areas: 'name status' 'detail detail' 'date date' 'action action';
+			grid-template-areas: 'name status' 'detail detail' 'next next' 'date date' 'action action';
 			gap: 0 var(--space-3);
 			align-content: center;
 			padding: var(--space-3) var(--space-3);
 		}
 		.has-menu {
 			grid-template-columns: minmax(0, 1fr) fit-content(60%) var(--hit);
-			grid-template-areas: 'name status menu' 'detail detail menu' 'date date menu' 'action action action';
+			grid-template-areas: 'name status menu' 'detail detail menu' 'next next menu' 'date date menu' 'action action action';
 		}
 		.has-lead {
 			grid-template-columns: var(--hit) minmax(0, 1fr) fit-content(60%);
-			grid-template-areas: 'lead name status' 'lead detail detail' 'lead date date' 'action action action';
+			grid-template-areas: 'lead name status' 'lead detail detail' 'lead next next' 'lead date date' 'action action action';
 		}
 		.has-lead.has-menu {
 			grid-template-columns: var(--hit) minmax(0, 1fr) fit-content(60%) var(--hit);
-			grid-template-areas: 'lead name status menu' 'lead detail detail menu' 'lead date date menu' 'action action action action';
+			grid-template-areas: 'lead name status menu' 'lead detail detail menu' 'lead next next menu' 'lead date date menu' 'action action action action';
 		}
 		.lead {
 			grid-area: lead;
@@ -231,11 +253,59 @@
 		.name {
 			grid-area: name;
 		}
+		.compact {
+			grid-template-columns: minmax(0, 1fr) auto var(--hit);
+			grid-template-areas: 'name date action' 'detail detail action';
+			gap: var(--space-1) var(--space-3);
+			min-height: 64px;
+			padding-block: var(--space-2);
+		}
+		.compact .status {
+			display: none;
+		}
+		.compact .name,
+		.compact .detail {
+			display: block;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+		.compact .date {
+			justify-self: end;
+			white-space: nowrap;
+		}
+		.compact .action {
+			justify-self: end;
+		}
+		/* The round button: the words stay as its name (aria-label); what is seen is a phone (the
+		   one action of a compact row is a call). */
+		.compact .action > :global(.btn) {
+			display: inline-grid;
+			place-items: center;
+			width: var(--hit);
+			min-width: var(--hit);
+			height: var(--hit);
+			margin: 0;
+			padding: 0;
+			border-radius: 50%;
+			font-size: 0;
+		}
+		.compact .action > :global(.btn)::before {
+			content: '';
+			width: 20px;
+			height: 20px;
+			background: currentColor;
+			-webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2'/%3E%3C/svg%3E") center / contain no-repeat;
+			mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2'/%3E%3C/svg%3E") center / contain no-repeat;
+		}
 		.detail {
 			grid-area: detail;
 			font: var(--t-label);
 			font-weight: 400;
 			color: var(--text-2);
+		}
+		.next {
+			grid-area: next;
 		}
 		.date {
 			grid-area: date;

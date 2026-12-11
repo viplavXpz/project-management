@@ -3,7 +3,7 @@ import { daysBetween, formatDay, formatDayWithWeekday } from '$lib/schedule/date
 
 /** The group headings, in the order the page shows them (Plan 5 D15). */
 export const GROUP_LABEL = {
-	overdue: 'Overdue',
+	overdue: 'Late',
 	today: 'Today',
 	this_week: 'This week',
 	later: 'Later'
@@ -26,11 +26,11 @@ export function startLabel(start: string, today: string): string {
 	return `starts ${formatDayWithWeekday(start)}`;
 }
 
-/** "2 days overdue", "due today" or "5 working days left". */
+/** "2 days late", "due today" or "5 working days left". */
 export function dueLabel(end: string, today: string, workingDaysLeft: number): string {
 	if (end < today) {
 		const n = daysBetween(end, today);
-		return `${n} ${n === 1 ? 'day' : 'days'} overdue`;
+		return `${n} ${n === 1 ? 'day' : 'days'} late`;
 	}
 	if (end === today) return 'due today';
 	if (workingDaysLeft === 0) return 'no working days left';

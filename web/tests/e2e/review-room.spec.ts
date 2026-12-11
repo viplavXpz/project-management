@@ -157,7 +157,7 @@ test('a_recorded_approval_is_told_as_it_was_and_unsent_comments_are_shown_not_se
 	await signInAs(page, f.lead.email);
 	await openReview(page, f);
 	await page.getByTestId('client-said').click();
-	const record = page.getByRole('dialog', { name: 'Client said…' });
+	const record = page.getByRole('dialog', { name: "Record the client's answer" });
 	await record.getByRole('checkbox', { name: /^Approved / }).check();
 	// Names and counts, never the words.
 	await expect(record).toContainText(/1 unsent comment by .* will not be sent\./);

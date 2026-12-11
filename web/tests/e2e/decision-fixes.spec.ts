@@ -154,7 +154,7 @@ test('an_empty_plan_or_a_missing_delivery_is_said_before_any_dialog', async ({ p
 	await open(page, `/projects/${id}`);
 	// Nothing to send or to record yet.
 	await expect(page.getByRole('button', { name: /^Send/ })).toHaveCount(0);
-	await page.locator('header').getByRole('button', { name: 'Client said…' }).click();
+	await page.locator('header').getByRole('button', { name: "Record the client's answer" }).click();
 	await expect(said(page)).toContainText('Nothing waits for an answer');
 	await page.keyboard.press('Escape');
 
@@ -179,7 +179,7 @@ test('recording_from_draft_needs_the_right_to_send_too', async ({ page, playwrig
 	await open(page);
 	await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible();
 	// A Draft: nothing to send (no right) and nothing to record (needs the right to send as well).
-	await page.locator('header').getByRole('button', { name: 'Client said…' }).click();
+	await page.locator('header').getByRole('button', { name: "Record the client's answer" }).click();
 	await expect(said(page)).toContainText('Nothing waits for an answer');
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('button', { name: /^Send/ })).toHaveCount(0);
@@ -232,7 +232,7 @@ test('someone_who_cannot_record_is_not_sent_here', async ({ page, playwright }) 
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'draft_no_client');
 	await open(page);
-	await expect(page.getByRole('button', { name: /Client said/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Record the client's answer/ })).toHaveCount(0);
 	const people = await openPeople(page);
 	await expect(people.getByTestId('no-confirmer')).toHaveText(
 		'Nobody at the client can confirm in the portal. A studio lead can record their decisions.'
@@ -338,7 +338,7 @@ test('a_decision_that_waits_for_the_plan_says_why_approve_is_missing', async ({ 
 	await open(page);
 	const panel = await openMilestone(page, 'Final delivery');
 	await expect(panel.getByTestId('pending-request')).toContainText('Waiting for the client');
-	await panel.getByRole('button', { name: 'Client said…' }).click();
+	await panel.getByRole('button', { name: "Record the client's answer" }).click();
 	const dialog = said(page);
 	// Yes alone waits for the plan; no can be recorded now.
 	await dialog.getByRole('radio', { name: 'Call' }).check();

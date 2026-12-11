@@ -17,7 +17,7 @@ export function stateOf(m: Row): { kind: StatusKind; text?: string } {
 		return r.client_overdue_days ? { kind: 'late', text: `Client ${days(r.client_overdue_days)} late` } : { kind: 'with_client' };
 	}
 	if (r?.state === 'extra_pending') return { kind: 'at_risk', text: 'Extra round to answer' };
-	if (m.overdue_days) return { kind: 'late', text: `${days(m.overdue_days)} over` };
+	if (m.overdue_days) return { kind: 'late', text: `${days(m.overdue_days)} late` };
 	if (r?.state === 'with_studio') return { kind: 'in_progress', text: 'Feedback is in' };
 	return { kind: m.status as StatusKind };
 }

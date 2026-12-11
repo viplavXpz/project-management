@@ -24,7 +24,7 @@
 	import NoteDialog from './NoteDialog.svelte';
 	import { messageFor } from './message';
 	import { sendPlan } from './send-plan';
-	import { actionLabel, lateText, orderActions, splitActions, subjectOf, thingFacts, thingSentence, thingTone, type HomeAction, type Thing } from './things';
+	import { actionLabel, lateText, rowActions, subjectOf, thingFacts, thingSentence, thingTone, thingToneWord, type HomeAction, type Thing } from './things';
 
 	let { label, rows, today, inList = false, showProject = true, limit, waiting = [], planHere, readOnly = false, lead = false, testid }: {
 		/** Names the list. */
@@ -188,11 +188,11 @@
 		{@const facts = thingFacts(t, today)}
 		{@const late = lateText(t)}
 		{@const sentence = thingSentence(t, today)}
-		{@const split = splitActions(readOnly ? [] : orderActions(t.actions))}
+		{@const split = rowActions(readOnly ? [] : t.actions)}
 		{@const more = split.more}
 		<li class="row" class:has-menu={more.length > 0} data-testid="thing" data-kind={t.kind}>
 			<div class="name">
-				<span class="dot {thingTone(t, waitingKeys)}" aria-hidden="true"></span>
+				<span class="dot {thingTone(t, waitingKeys)}" title={thingToneWord(t, waitingKeys)}></span><span class="sr-only">{thingToneWord(t, waitingKeys)}: </span>
 				<a class="what" href={hrefOf(t)}>{sentence}</a>
 			</div>
 			<div class="detail">

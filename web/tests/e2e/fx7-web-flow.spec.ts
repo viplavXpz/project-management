@@ -46,7 +46,7 @@ test.describe('in Los Angeles', () => {
 
 test('preview_as_a_role_shows_the_role_banner_and_exits', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/roles');
+	await open(page, '/settings/roles');
 	await page.getByRole('button', { name: 'More for Artist', exact: true }).click();
 	await page.getByRole('menuitem', { name: 'Preview as' }).click();
 	// Since 9 Dec 2026 an artist runs their own projects, so they land on the home, not My work.
@@ -55,12 +55,12 @@ test('preview_as_a_role_shows_the_role_banner_and_exits', async ({ page }) => {
 	// The banner is there before its button works.
 	await page.locator('html[data-hydrated]').waitFor();
 	await page.getByRole('button', { name: 'Exit preview' }).click();
-	await page.waitForURL(/\/admin\/people/);
+	await page.waitForURL(/\/settings\/people/);
 });
 
 test('a_freelancer_is_offered_only_roles_limited_to_assigned_projects', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/people/invite');
+	await open(page, '/settings/people/invite');
 	const dialog = page.getByRole('dialog', { name: 'Invite someone' });
 	const options = async () => {
 		await dialog.getByRole('combobox', { name: 'Role' }).click();

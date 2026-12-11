@@ -49,7 +49,7 @@ export const GUIDES: GuideDef[] = [
 		when: 'Use when someone wants a person at the client to be able to sign in and see the project.',
 		needs: 'client.invite',
 		steps: [
-			{ page: PROJECT, target: 'people', text: 'Press People to see who is on this project.', waitFor: 'click' },
+			{ page: PROJECT, target: 'tab-people', text: 'Press the People tab to see who is on this project.', waitFor: 'click' },
 			{ page: PROJECT, target: 'invite', text: 'Fill in their name, their email or WhatsApp number and their role, then press Send invitation.' }
 		]
 	},
@@ -62,7 +62,7 @@ export const GUIDES: GuideDef[] = [
 			{
 				page: PROJECT,
 				target: 'assign',
-				text: 'Press the people on a milestone (it says "Nobody: assign" when it has none) and tick the artists who work on it. It saves as you pick.'
+				text: 'Press the people on a milestone (it says "Not assigned · Assign" when it has none) and tick the artists who work on it. It saves as you pick.'
 			}
 		]
 	},
@@ -72,7 +72,7 @@ export const GUIDES: GuideDef[] = [
 		when: 'Use when the client agreed, asked for a change or gave feedback by phone or message, and the studio needs it in the portal.',
 		needs: 'client_decision.record',
 		steps: [
-			{ page: PROJECT, target: 'record-decision', text: 'Press Client said… to record what the client told you.', waitFor: 'click' },
+			{ page: PROJECT, target: 'record-decision', text: "Press Record the client's answer to record what the client told you.", waitFor: 'click' },
 			{ page: PROJECT, target: 'said-record', text: 'Choose what they said, then press the button at the bottom to record it. It stays in the history.' }
 		]
 	},

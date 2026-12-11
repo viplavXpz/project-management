@@ -1,8 +1,8 @@
-<!-- The artists' list of projects (a Lead Artist has them on the home): a line each, and one box to find one. -->
+<!-- The list of projects (the sidebar's Projects): a line each under a heading row (Project, Company, Next, Delivery, State), and one box to narrow it. -->
 <script lang="ts">
 	import { rowDay } from '$lib/format';
 	import type { StudioProjects } from '$lib/server/studio-projects';
-	import { healthText, matches } from '$lib/studio/things';
+	import { matches } from '$lib/studio/things';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
@@ -13,6 +13,11 @@
 
 	let query = $state('');
 	const shown = $derived(data.projects.filter((p) => matches(query, p.name, p.client_company_name)));
+	/** "Layout review, Thu 14 Mar": the next date of a running project, when the home knows it. */
+	const nextOf = (id: string) => {
+		const n = data.next[id];
+		return n ? `${n.name}, ${rowDay(n.due_on, data.today)}` : '';
+	};
 </script>
 
 <PageHeader title="Projects">
@@ -21,25 +26,29 @@
 	{/snippet}
 </PageHeader>
 
-<List label="Projects" hideLabel count={shown.length}>
+<List
+	label="Projects"
+	hideLabel
+	count={shown.length}
+	columns={{ name: 'Project', detail: 'Company', next: 'Next', date: 'Delivery', status: 'State' }}
+	filtered={query.trim() ? { note: `Showing ${shown.length} of ${data.projects.length}`, onclear: () => (query = '') } : undefined}
+>
 	{#snippet empty()}
-		<EmptyState
-			line={query.trim() ? `No project matches “${query.trim()}”.` : 'No projects yet.'}
-			action={query.trim() ? { label: 'Clear', onclick: () => (query = '') } : undefined}
-		/>
+		<EmptyState line={query.trim() ? `No project matches “${query.trim()}”.` : 'No projects yet.'} />
 	{/snippet}
 	{#each shown as p (p.id)}
 		<ListRow
 			name={p.name}
 			href="/projects/{p.id}"
 			detail={p.client_company_name}
-			date={p.delivery_date ? rowDay(p.delivery_date) : 'No date yet'}
+			next={nextOf(p.id)}
+			date={p.delivery_date ? rowDay(p.delivery_date, data.today) : 'No date yet'}
 			testid="project-row"
 		>
 			{#snippet status()}
 				{#if p.archived}<Status kind="neutral" text="Archived" />
 				{:else if p.stage === 'delivered'}<Status kind="done" text="Delivered" />
-				{:else if p.health !== 'on_track'}<Status kind={p.health} text={healthText(p.health, p.health_reason)} />{/if}
+				{:else if p.health !== 'on_track'}<Status kind={p.health} text={p.health === 'late' ? 'Late' : 'At risk'} />{/if}
 			{/snippet}
 		</ListRow>
 	{/each}
