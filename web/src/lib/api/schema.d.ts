@@ -4317,6 +4317,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["checklist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/templates": {
         parameters: {
             query?: never;
@@ -9984,6 +10000,29 @@ export interface components {
             /** Format: date-time */
             meeting_at?: string | null;
             meeting_remarks?: string | null;
+        };
+        /** @description One item of the checklist. */
+        SetupItem: {
+            /**
+             * @description One plain sentence: what is missing and why it matters, or that it is done. Names server
+             *     settings, never their values.
+             */
+            detail: string;
+            done: boolean;
+            /** @description The settings page that fixes it; `null` when only the server's owner can. */
+            href?: string | null;
+            /**
+             * @description `google`, `calling_reps`, `calling_server`, `whatsapp_real`, `email_notices`, `apollo`,
+             *     `ai_helper` or `invite_team`.
+             */
+            id: string;
+            label: string;
+            /** @description Only the person who runs the server can fix it. */
+            owner_only: boolean;
+        };
+        /** @description The person's checklist, in the table's order. */
+        SetupView: {
+            items: components["schemas"]["SetupItem"][];
         };
         ShareAsked: {
             /** @description When the client gets it. Until then it can be undone, and they see nothing. */
@@ -22666,6 +22705,39 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupView"];
+                };
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description a client */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

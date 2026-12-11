@@ -22,6 +22,8 @@ pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
         ("me", routes::me::Doc::openapi()),
         // UI redesign: Find.
         ("find", routes::find::Doc::openapi()),
+        // UI redesign: the setup checklist.
+        ("setup", routes::setup::Doc::openapi()),
         ("projects", routes::projects::Doc::openapi()),
         ("companies", routes::companies::Doc::openapi()),
         ("templates", routes::templates::Doc::openapi()),

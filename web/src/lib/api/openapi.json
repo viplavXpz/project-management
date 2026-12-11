@@ -14877,6 +14877,37 @@
         ]
       }
     },
+    "/api/setup": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "operationId": "checklist",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "404": {
+            "description": "a client"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/templates": {
       "get": {
         "tags": [
@@ -32347,6 +32378,59 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "SetupItem": {
+        "type": "object",
+        "description": "One item of the checklist.",
+        "required": [
+          "id",
+          "label",
+          "done",
+          "detail",
+          "owner_only"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string",
+            "description": "One plain sentence: what is missing and why it matters, or that it is done. Names server\nsettings, never their values."
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "href": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The settings page that fixes it; `null` when only the server's owner can."
+          },
+          "id": {
+            "type": "string",
+            "description": "`google`, `calling_reps`, `calling_server`, `whatsapp_real`, `email_notices`, `apollo`,\n`ai_helper` or `invite_team`."
+          },
+          "label": {
+            "type": "string"
+          },
+          "owner_only": {
+            "type": "boolean",
+            "description": "Only the person who runs the server can fix it."
+          }
+        }
+      },
+      "SetupView": {
+        "type": "object",
+        "description": "The person's checklist, in the table's order.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SetupItem"
+            }
           }
         }
       },
