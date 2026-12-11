@@ -103,6 +103,20 @@ describe('the menu counts', () => {
 		expect(w.counts.value).toEqual({ home: 3 });
 	});
 
+	it('in a preview are not read again when the sidebar comes back from the review room (R15)', async () => {
+		const w = world([{ home: 3 }, { home: 4 }]);
+		// The sidebar shell starts the counts; the review room's top bar stops them; back, again.
+		const stop = w.counts.start({ preview: true });
+		await flush();
+		stop();
+		w.counts.start({ preview: true })();
+		w.counts.start({ preview: true });
+		await vi.advanceTimersByTimeAsync(BURST_MS * 2);
+		expect(w.reads()).toBe(1);
+		// What was read stays shown.
+		expect(w.counts.value).toEqual({ home: 3 });
+	});
+
 	it('stop listening when the layout goes', async () => {
 		const w = world([{}, {}]);
 		const stop = w.counts.start({ preview: false });

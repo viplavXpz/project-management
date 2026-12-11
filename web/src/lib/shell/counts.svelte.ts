@@ -31,6 +31,8 @@ export class Counts {
 	#deps: CountsDeps;
 	#timer: ReturnType<typeof setTimeout> | null = null;
 	#asked = 0;
+	/** A preview has read once on this page load (R15): it never reads again until the next load. */
+	#previewRead = false;
 
 	constructor(deps: CountsDeps) {
 		this.#deps = deps;
@@ -48,10 +50,20 @@ export class Counts {
 		if (asked === this.#asked) this.value = next ?? {};
 	}
 
-	/** The page loaded: read, then follow the hints (not in a preview). Returns the way to stop. */
+	/**
+	 * The page loaded: read, then follow the hints. Returns the way to stop. A preview reads once
+	 * per page load and never again, not on a hint and not when the sidebar comes back after the
+	 * review room's top bar (R15: each read in a preview writes an audit row).
+	 */
 	start({ preview }: { preview: boolean }): () => void {
+		if (preview) {
+			if (!this.#previewRead) {
+				this.#previewRead = true;
+				void this.refresh();
+			}
+			return () => {};
+		}
 		void this.refresh();
-		if (preview) return () => {};
 		const off = this.#deps.listen(COUNT_HINTS, () => this.soon());
 		return () => {
 			off();

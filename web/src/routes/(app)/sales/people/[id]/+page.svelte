@@ -276,7 +276,8 @@
 <div class="body">
 	<section class="history" aria-labelledby="history-h">
 		<h2 id="history-h">History</h2>
-		{#if narrow && !formOpen}
+		<!-- Kept while the sheet is open (it lies over it), so Escape gives the focus back to it. -->
+		{#if narrow}
 			<button type="button" class="btn quiet log" onclick={() => (manual = true)} data-testid="log-outcome">Log an outcome</button>
 		{/if}
 		<NoteBox personId={person.id} />

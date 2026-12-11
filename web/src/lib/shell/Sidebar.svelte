@@ -84,9 +84,11 @@
 
 	<Tooltip text="Find" side="right" delay={200} disabled={!folded} triggerProps={{ onclick: () => onfind() }}>
 		{#snippet children({ props })}
-			<button {...props} type="button" class="find" class:folded aria-label="Find" aria-keyshortcuts="Control+K" data-testid="sidebar-find">
+			<!-- Its name is its visible word, "Find" (the "Ctrl K" hint is left out of the name and given
+			     as its shortcut instead); folded, with no word drawn, the name is the label. -->
+			<button {...props} type="button" class="find" class:folded aria-label={folded ? 'Find' : undefined} aria-keyshortcuts="Control+K" data-testid="sidebar-find">
 				<Icon path={SEARCH} size={18} />
-				{#if !folded}<span class="find-word" aria-hidden="true">Find</span><kbd aria-hidden="true">Ctrl K</kbd>{/if}
+				{#if !folded}<span class="find-word">Find</span><kbd aria-hidden="true">Ctrl K</kbd>{/if}
 			</button>
 		{/snippet}
 	</Tooltip>
