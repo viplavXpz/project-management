@@ -14,8 +14,6 @@
 		const me = page.data.me;
 		if (!me) return { label: 'Back to your projects', href: '/' };
 		switch (landing(me)) {
-			case 'client':
-				return { label: 'Back to your projects', href: '/' };
 			case 'work':
 				return { label: 'Go to My work', href: '/my-work' };
 			case 'sales':
@@ -70,10 +68,15 @@
 		<p class="muted">Please try again in a moment. Check your connection if it keeps happening.</p>
 		<p><a class="btn" href={page.url.pathname + page.url.search} data-sveltekit-reload>Try again</a></p>
 	{/if}
-	<p class="ways">
-		{#if canGoBack}<button type="button" class="btn quiet" onclick={() => history.back()} data-testid="error-back">Back</button>{/if}
-		<a class="btn quiet" href={home.href} data-testid="error-home">{home.label}</a>
-	</p>
+	{#if client}
+		<!-- A client's page stays as it was (R31). -->
+		<p><a class="btn quiet" href="/">Back to your projects</a></p>
+	{:else}
+		<p class="ways">
+			{#if canGoBack}<button type="button" class="btn quiet" onclick={() => history.back()} data-testid="error-back">Back</button>{/if}
+			<a class="btn quiet" href={home.href} data-testid="error-home">{home.label}</a>
+		</p>
+	{/if}
 </div>
 
 <style>

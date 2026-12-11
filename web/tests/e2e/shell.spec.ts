@@ -383,6 +383,11 @@ test('folding keeps the names and the focus, survives a reload, and 1100 px fold
 test('the review room and a client keep the top bar, with no Main navigation', async ({ page, browser }) => {
 	const room = world.detail.review_room;
 	await signInAs(page, world.people.admin.email);
+	// Nothing under the top bar draws the menu's counts, so they are never asked for there.
+	const asked: string[] = [];
+	page.on('request', (r) => {
+		if (r.url().includes('/api/me/nav-counts')) asked.push(r.url());
+	});
 	for (const size of [DESKTOP, PHONE]) {
 		await page.setViewportSize(size);
 		await open(page, `/projects/${room.project_id}/versions/${room.version_id}`);
@@ -391,10 +396,14 @@ test('the review room and a client keep the top bar, with no Main navigation', a
 		await expect(mainNav(page)).toHaveCount(0);
 		await expect(bottomBar(page)).toHaveCount(0);
 	}
+	expect(asked, 'no counts asked for in the review room').toEqual([]);
 
 	const client = await browser.newContext({ baseURL: WEB });
 	await localOnly(client);
 	const riya = await client.newPage();
+	riya.on('request', (r) => {
+		if (r.url().includes('/api/me/nav-counts')) asked.push(r.url());
+	});
 	await signInAs(riya, world.people.client.email);
 	for (const size of [DESKTOP, PHONE]) {
 		await riya.setViewportSize(size);
@@ -406,6 +415,7 @@ test('the review room and a client keep the top bar, with no Main navigation', a
 			await expect(bottomBar(riya)).toHaveCount(0);
 		}
 	}
+	expect(asked, 'no counts asked for by a client').toEqual([]);
 	await client.close();
 });
 

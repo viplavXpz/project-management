@@ -131,10 +131,12 @@
 		return () => clearInterval(timer);
 	});
 
-	// The menu's counts: read once, then on the live hints (a preview reads once, R15).
-	onMount(() => {
-		if (data.me.side !== 'studio') return;
-		return counts.start({ preview: !!data.me.preview_of });
+	// The menu's counts, for the sidebar shell only (nothing draws them under the top bar): read
+	// once, then on the live hints (a preview reads once, R15). Back from the review room, again.
+	const drawsCounts = $derived(!topShell);
+	$effect(() => {
+		if (!drawsCounts) return;
+		return untrack(() => counts.start({ preview: !!data.me.preview_of }));
 	});
 
 	// A page that reloads its own data (after an action, or on its own hint) may have changed a
@@ -143,7 +145,7 @@
 	$effect(() => {
 		const d = page.data;
 		untrack(() => {
-			if (shownData !== null && shownData !== d && data.me.side === 'studio' && !data.me.preview_of) counts.soon();
+			if (shownData !== null && shownData !== d && drawsCounts && !data.me.preview_of) counts.soon();
 			shownData = d;
 		});
 	});

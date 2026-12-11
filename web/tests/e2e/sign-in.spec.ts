@@ -135,11 +135,28 @@ test('studio button starts the Google flow @ci', async ({ page }) => {
 	await open(page, '/sign-in?return_to=/projects/abc');
 	// The client tab is open first; the Google button is on the team tab.
 	await page.getByRole('tab', { name: 'Xperienz team' }).click();
+	// The browser itself goes there (a page load of the main frame), never the app's router asking
+	// for that address's data (`…/__data.json`), which would answer Not found.
+	const data: string[] = [];
+	page.on('request', (r) => {
+		if (r.url().includes('__data.json')) data.push(r.url());
+	});
 	const [req] = await Promise.all([
-		page.waitForRequest(/\/api\/auth\/google\/start/),
+		page.waitForRequest((r) => new URL(r.url()).pathname === '/api/auth/google/start' && r.isNavigationRequest() && r.frame() === page.mainFrame()),
 		page.getByRole('link', { name: 'Sign in with Google' }).click()
 	]);
 	expect(new URL(req.url()).searchParams.get('return_to')).toBe('/projects/abc');
+	await expect(page.getByText('google', { exact: true })).toBeVisible();
+	expect(data.filter((u) => u.includes('/api/')), 'no data request for an /api address').toEqual([]);
+});
+
+test('an address no page answers is Not found, to a POST as much as to a GET @ci', async ({ request }) => {
+	expect((await request.get('/no-such-page')).status()).toBe(404);
+	// A form post (same origin, as a browser sends it) and a JSON post.
+	const form = await request.post('/no-such-page', { form: { a: '1' }, headers: { origin: WEB } });
+	expect(form.status()).toBe(404);
+	const json = await request.post('/no-such-page', { data: { a: 1 } });
+	expect(json.status()).toBe(404);
 });
 
 test('the client tab is open first; a refused Google account opens the team tab @ci', async ({ page }) => {

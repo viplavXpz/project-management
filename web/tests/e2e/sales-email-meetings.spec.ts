@@ -81,6 +81,29 @@ async function connect(page: Page, email: string, personId: string) {
 	await expect(page.getByTestId('email-tab').getByTestId('email-composer')).toBeVisible();
 }
 
+test('Connect Google is a real page load of our own address, never a data request', async ({ page }) => {
+	// Nothing reaches Google: our own /api/sales/google/connect is answered here.
+	await page.route('**/api/sales/google/connect**', (route) => route.fulfill({ status: 200, contentType: 'text/plain', body: 'consent' }));
+	const data: string[] = [];
+	page.on('request', (r) => {
+		if (r.url().includes('__data.json')) data.push(r.url());
+	});
+	const p = f.people.find((x) => x.owner_id === f.rep_a.id)!;
+	await signInAs(page, f.rep_a.email);
+	await page.goto(`/sales/people/${p.id}`);
+	await hydrated(page);
+	await page.getByRole('tab', { name: 'Email' }).click();
+	const button = page.getByTestId('email-tab').getByTestId('connect-google-button');
+	await button.hover();
+	const [req] = await Promise.all([
+		page.waitForRequest((r) => new URL(r.url()).pathname === '/api/sales/google/connect' && r.isNavigationRequest() && r.frame() === page.mainFrame()),
+		button.click()
+	]);
+	expect(new URL(req.url()).searchParams.get('return_to')).toContain(`/sales/people/${p.id}`);
+	await expect(page.getByText('consent', { exact: true })).toBeVisible();
+	expect(data.filter((u) => u.includes('/api/')), 'no data request for an /api address').toEqual([]);
+});
+
 test('the sales lead connects Google from the settings page', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/settings/email');

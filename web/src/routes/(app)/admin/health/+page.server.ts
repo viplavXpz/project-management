@@ -28,7 +28,6 @@ export const load: PageServerLoad = async ({ fetch, request, parent }) => {
 		notify,
 		assistant,
 		canAct: access.system && !me.preview_of,
-		canResume: access.system && !me.preview_of,
-		width: 'read' as const
+		canResume: access.system && !me.preview_of
 	};
 };
