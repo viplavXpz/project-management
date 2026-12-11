@@ -8,7 +8,11 @@
 	 *
 	 * Under it: "This lead is no longer in today's list." when the open lead left the list, and
 	 * "That was the last one for today." with the way back to Today when nobody else waits.
+	 *
+	 * The column runs to the foot of the window; `foot` (the host's) is pinned to its bottom and the
+	 * list scrolls above it (R44: the call card's dock and the phone-offline choice).
 	 */
+	import type { Snippet } from 'svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
 	import { CHECK, SIDEBAR_FOLD, SIDEBAR_OPEN } from '$lib/ui/icons';
@@ -23,7 +27,8 @@
 		folded = false,
 		onfold,
 		hrefOf,
-		backHref = '/sales/today'
+		backHref = '/sales/today',
+		foot
 	}: {
 		rows: QueueRow[];
 		/** The open lead's id. */
@@ -41,12 +46,29 @@
 		hrefOf: (id: string) => string;
 		/** Back to Today, after the last one. */
 		backHref?: string;
+		/** Pinned to the column's foot, under the list. */
+		foot?: Snippet;
 	} = $props();
 
 	const at = $derived(position(rows, current));
 	const count = $derived(countLine(at));
 	const gone = $derived(ready && at.index === 0);
 	const over = $derived(ready && finished(rows, current));
+
+	// Folding swaps one button for the other: the focus goes to the one that replaced it.
+	let openButton = $state<HTMLButtonElement>();
+	let foldButton = $state<HTMLButtonElement>();
+	let refocus = false;
+	function toggle(next: boolean) {
+		refocus = true;
+		onfold(next);
+	}
+	$effect(() => {
+		const target = folded ? openButton : foldButton;
+		if (!refocus || !target) return;
+		refocus = false;
+		target.focus();
+	});
 
 	/** Consecutive rows under one heading. */
 	const groups = $derived.by(() => {
@@ -62,9 +84,9 @@
 
 {#if folded}
 	<div class="rail" data-testid="queue-rail">
-		<Tooltip text="Show today's queue" side="right" delay={200} triggerProps={{ onclick: () => onfold(false) }}>
+		<Tooltip text="Show today's queue" side="right" delay={200} triggerProps={{ onclick: () => toggle(false) }}>
 			{#snippet children({ props })}
-				<button {...props} type="button" class="btn icon" aria-label="Show today's queue" aria-expanded="false" data-testid="queue-open">
+				<button {...props} bind:this={openButton} type="button" class="btn icon" aria-label="Show today's queue" aria-expanded="false" data-testid="queue-open">
 					<Icon path={SIDEBAR_OPEN} />
 				</button>
 			{/snippet}
@@ -74,9 +96,9 @@
 	<nav class="queue" aria-labelledby="queue-h" data-testid="queue-column">
 		<div class="head">
 			<h2 id="queue-h">Today's queue</h2>
-			<Tooltip text="Hide today's queue" side="bottom" delay={200} triggerProps={{ onclick: () => onfold(true) }}>
+			<Tooltip text="Hide today's queue" side="bottom" delay={200} triggerProps={{ onclick: () => toggle(true) }}>
 				{#snippet children({ props })}
-					<button {...props} type="button" class="btn icon" aria-label="Hide today's queue" aria-expanded="true" data-testid="queue-fold">
+					<button {...props} bind:this={foldButton} type="button" class="btn icon" aria-label="Hide today's queue" aria-expanded="true" data-testid="queue-fold">
 						<Icon path={SIDEBAR_FOLD} />
 					</button>
 				{/snippet}
@@ -91,6 +113,7 @@
 			</div>
 		{/if}
 		{#if failed}<p class="note" data-testid="queue-failed">Today's list could not be read again. It is as it was.</p>{/if}
+		<div class="list">
 		{#if !ready}
 			<p class="note">Reading today's list…</p>
 		{:else}
@@ -121,19 +144,22 @@
 				</ol>
 			{/each}
 		{/if}
+		</div>
+		{#if foot}<div class="foot">{@render foot()}</div>{/if}
 	</nav>
 {/if}
 
 <style>
+	/* Sticky at the page's own top gap, down to the window's foot (the foot is pinned there). */
 	.queue,
 	.rail {
 		position: sticky;
-		top: calc(var(--top) + var(--space-4));
-		max-height: calc(100dvh - var(--top) - var(--space-4) - var(--page-bottom));
-		overflow-y: auto;
-		overscroll-behavior: contain;
+		top: calc(var(--top) + var(--space-5));
 	}
 	.queue {
+		display: flex;
+		flex-direction: column;
+		height: calc(100dvh - var(--top) - var(--space-5) - var(--space-4) - var(--bottom-bar-space));
 		width: 280px;
 		padding: var(--space-3);
 		border: 1px solid var(--border);
@@ -142,6 +168,20 @@
 	}
 	.rail {
 		width: var(--hit);
+	}
+	.list {
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	.foot {
+		flex: none;
+		display: grid;
+		gap: var(--space-2);
+	}
+	.foot:empty {
+		display: none;
 	}
 	.head {
 		display: flex;

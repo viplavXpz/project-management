@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
+	menuPath,
 	backFromSettings,
 	barItems,
 	brandName,
@@ -279,6 +280,16 @@ describe('the open item', () => {
 		expect(current(mainGroups(admin, '/help', false))).toEqual([]);
 		// A sibling address that only starts with the same letters is not under the item.
 		expect(current(mainGroups(admin, '/projectsx', false))).toEqual([]);
+	});
+	test('R45: a lead in the calling layout (?queue=today) is under Today, else under People', () => {
+		const at = (href: string) => new URL(href, 'https://portal.example');
+		expect(menuPath(at('/sales/people/p1?queue=today'))).toBe('/sales/today');
+		expect(menuPath(at('/sales/people/p1?call=1&queue=today'))).toBe('/sales/today');
+		expect(menuPath(at('/sales/people/p1'))).toBe('/sales/people/p1');
+		expect(menuPath(at('/sales/people?queue=today'))).toBe('/sales/people');
+		expect(menuPath(at('/sales/companies/c1?queue=today'))).toBe('/sales/companies/c1');
+		expect(current(mainGroups(rep, menuPath(at('/sales/people/p1?queue=today')), false))).toEqual(['/sales/today']);
+		expect(current(mainGroups(rep, menuPath(at('/sales/people/p1')), false))).toEqual(['/sales/people']);
 	});
 	test('in Settings', () => {
 		expect(current(settingsGroups(admin, '/settings/health/jobs'))).toEqual(['/settings/health']);

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	countLine,
 	finished,
+	inCallingLayout,
 	inQueue,
 	mergeQueue,
 	position,
@@ -174,6 +175,13 @@ describe('the queue in the address', () => {
 		expect(queueHref('p1')).toBe('/sales/people/p1?queue=today');
 		expect(inQueue(new URLSearchParams('queue=today'))).toBe(true);
 		expect(inQueue(new URLSearchParams('call=1&queue=today'))).toBe(true);
+	});
+	it('the calling layout is a lead page with ?queue=today, nothing else', () => {
+		const at = (href: string) => new URL(href, 'https://portal.example');
+		expect(inCallingLayout(at('/sales/people/p1?queue=today'))).toBe(true);
+		expect(inCallingLayout(at('/sales/people/p1'))).toBe(false);
+		expect(inCallingLayout(at('/sales/people?queue=today'))).toBe(false);
+		expect(inCallingLayout(at('/sales/people/p1/x?queue=today'))).toBe(false);
 	});
 	it('a lead opened from anywhere else has no queue', () => {
 		expect(inQueue(new URLSearchParams(''))).toBe(false);

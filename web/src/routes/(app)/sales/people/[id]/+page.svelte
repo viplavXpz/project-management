@@ -10,6 +10,7 @@
 	// the app layout, so moving from lead to lead never cuts it.
 	import { onMount, tick, untrack } from 'svelte';
 	import { goto, invalidate, replaceState } from '$app/navigation';
+	import { browser } from '$app/env';
 	import { page } from '$app/state';
 	import { api } from '$lib/api/client';
 	import { onLive } from '$lib/live/connection.svelte';
@@ -23,7 +24,8 @@
 	import { callItem, fromMyPhone, offlineChoice } from '$lib/sales/calls/menu';
 	import { phone } from '$lib/sales/calls/phone.svelte';
 	import PhoneOffline from '$lib/sales/calls/PhoneOffline.svelte';
-	import { QUEUE_FOLD_KEY, inQueue, queueHref } from '$lib/sales/day/calling-queue';
+	import { callBeside, callDock } from '$lib/sales/calls/space';
+	import { QUEUE_FOLD_KEY, inQueue, queueFoldKept, queueHref } from '$lib/sales/day/calling-queue';
 	import { QueueFeed } from '$lib/sales/day/queue-feed.svelte';
 	import QueueColumn from '$lib/sales/day/QueueColumn.svelte';
 	import QueueLine from '$lib/sales/day/QueueLine.svelte';
@@ -195,18 +197,11 @@
 		if (!queued) return;
 		return untrack(() => feed.start({ preview: !!data.me.preview_of }));
 	});
-	// The column's fold button: for this tab's session.
-	function foldKept(): boolean {
-		try {
-			return sessionStorage.getItem(QUEUE_FOLD_KEY) === 'true';
-		} catch {
-			return false;
-		}
-	}
-	// Read once mounted: the server cannot know it, and the first drawing must match the server's.
+	// The column's fold button: for this tab's session. Read once mounted: the server cannot know
+	// it, and the first drawing must match the server's.
 	let queueFolded = $state(false);
 	onMount(() => {
-		queueFolded = foldKept();
+		queueFolded = queueFoldKept();
 	});
 	function foldQueue(folded: boolean) {
 		queueFolded = folded;
@@ -217,6 +212,11 @@
 		}
 	}
 	const columnShown = $derived(queued && !narrow);
+	/** The queue column is open: the call card docks at its foot (R44). */
+	const docked = $derived(columnShown && !queueFolded);
+	// Said at once in the browser (before any effect), so the sidebar never opens for a moment
+	// between 1,200 and 1,500 px; the effect below keeps it right after that.
+	if (browser) callingLayout.open = untrack(() => queued) && !matchMedia('(max-width: 767px)').matches && !queueFoldKept();
 	$effect(() => {
 		callingLayout.open = columnShown && !queueFolded;
 		return () => {
@@ -282,6 +282,18 @@
 
 <svelte:head><title>{person.name} · Sales</title></svelte:head>
 
+{#snippet offlineAsk()}
+	<PhoneOffline
+		onreconnect={phone.state.reconnect}
+		reconnecting={phone.state.reconnecting}
+		onmyphone={() => {
+			cancelAutoCall();
+			offlineAsked = false;
+			if (phoneRef) fromMyPhone(personRef, phoneRef).run();
+		}}
+	/>
+{/snippet}
+
 <div class="calling" class:queued={columnShown}>
 {#if columnShown}
 	<div class="queue-side">
@@ -294,11 +306,17 @@
 			folded={queueFolded}
 			onfold={foldQueue}
 			hrefOf={queueHref}
-		/>
+		>
+			{#snippet foot()}
+				{#if offlineAsked && offline}{@render offlineAsk()}{/if}
+				<!-- R44: the call card and the incoming card stand here while the column is open. -->
+				<div class="call-dock" use:callDock></div>
+			{/snippet}
+		</QueueColumn>
 	</div>
 {/if}
 <div class="lead">
-<PageHeader title={person.name} parent={queued ? { label: 'Today', href: '/sales/today' } : { label: 'People', href: '/sales/people' }} {menu}>
+<PageHeader title={person.name} parent={queued ? { label: 'Today', href: '/sales/today' } : { label: 'People', href: '/sales/people' }} exact={queued} {menu}>
 	{#snippet status()}
 		{#if label}<Status kind="neutral" text={label} />{/if}
 	{/snippet}
@@ -345,16 +363,7 @@
 {#if queued}
 	<div class="phone-line"><QueueLine rows={feed.rows} current={person.id} ready={feed.ready} /></div>
 {/if}
-{#if offlineAsked && offline}
-	<PhoneOffline
-		onreconnect={() => phone.state.reconnect?.()}
-		onmyphone={() => {
-			cancelAutoCall();
-			offlineAsked = false;
-			if (phoneRef) fromMyPhone(personRef, phoneRef).run();
-		}}
-	/>
-{/if}
+{#if offlineAsked && offline && !docked}{@render offlineAsk()}{/if}
 
 {#if canMove}
 	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} />
@@ -404,7 +413,10 @@
 	{#if !narrow}
 		<aside class="outcome" aria-label="Outcome">
 			{#if formOpen}
-				<OutcomeForm {person} pending={pendingHere} next={queued ? queueNext : undefined} onclose={() => (manual = false)} />
+				<!-- R44: a floating call card stands left of the form, never over its choices or Save. -->
+				<div use:callBeside={!docked}>
+					<OutcomeForm {person} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} onclose={() => (manual = false)} />
+				</div>
 			{:else}
 				<button type="button" class="btn quiet" onclick={() => (manual = true)} data-testid="log-outcome">Log an outcome</button>
 			{/if}
@@ -422,7 +434,7 @@
 			if (!o && !pendingHere) manual = false;
 		}}
 	>
-		<OutcomeForm {person} pending={pendingHere} next={queued ? queueNext : undefined} bind:dirty={formDirty} onclose={() => (manual = false)} />
+		<OutcomeForm {person} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} bind:dirty={formDirty} onclose={() => (manual = false)} />
 		<!-- Last, so the sheet's first field keeps the focus on open and Enter never hangs up. -->
 		<SheetHangUp />
 	</Dialog>
@@ -481,6 +493,14 @@
 		background: transparent;
 		color: var(--text-2);
 		border-color: var(--control-line);
+	}
+	.call-dock {
+		height: max(0px, calc(var(--call-space, 0px) - var(--space-6)));
+	}
+	/* A card floating at the bottom right where the history has no room for it (R44): the form
+	   keeps the card's room at its foot. */
+	:global(html:not([data-call-dock])) .outcome {
+		padding-bottom: var(--call-space, 0px);
 	}
 	.call-reason {
 		font: var(--t-label);

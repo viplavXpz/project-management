@@ -6,6 +6,7 @@
  */
 import { adminAccess } from '$lib/admin/access';
 import { landing, usesSales, type Me } from '$lib/nav';
+import { inCallingLayout } from '$lib/sales/day/calling-queue';
 import { salesLinks, seesTeamNumbers } from '$lib/sales/nav';
 import { settingsSections } from '$lib/sales/settings/sections';
 import { mayOpenSetup } from '$lib/setup/setup';
@@ -179,6 +180,12 @@ export function settingsGroups(me: Me, path: string): NavGroup[] {
 export function settingsPlace(me: Me): (href: string) => boolean {
 	const places = new Set(settingsGroups(me, '/settings').flatMap((g) => g.items.map((i) => pathOf(i.href))));
 	return (href) => places.has(pathOf(href));
+}
+
+/** The address the main menu marks its open item by: a lead in the calling layout (opened from
+ *  Today, `?queue=today`) is under Today (R45); anything else is its own path. */
+export function menuPath(url: { pathname: string; searchParams: { get(name: string): string | null } }): string {
+	return inCallingLayout(url) ? '/sales/today' : url.pathname;
 }
 
 /** Whether the address is in Settings (`/settings` and below). */

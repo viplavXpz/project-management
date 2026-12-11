@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('$app/env', () => ({ browser: true, dev: false, building: false, version: 't' }));
+import { position } from './calling-queue';
 import { QueueFeed, type FeedDeps } from './queue-feed.svelte';
 
 const item = (id: string) => ({ person_id: id, name: `Name ${id}`, company_name: null });
@@ -96,18 +97,40 @@ describe("the calling layout's queue feed", () => {
 		expect((await f.nextAfter('c'))?.id).toBe('b');
 	});
 
-	it('a lead saved here comes back in its place, ticked, even when a read had dropped it just before', async () => {
+	it('a lead saved here comes back in its place, ticked, even when a read during its save had dropped it; Save and next goes on from there', async () => {
 		// Today's hint after the save lands before Save and next marks the lead (the outcome by
-		// hand moved it out of Today).
-		const { f } = feed([today(['a', 'b', 'c'], ['a']), today(['a', 'c'], ['a']), today(['a', 'c'], ['a'])]);
+		// hand moved it out of Today). 'a' is not done: Save and next must not go back to it.
+		const { f } = feed([today(['a', 'b', 'c']), today(['a', 'c']), today(['a', 'c'])]);
 		await f.load();
+		f.saving('b');
 		await f.load();
 		expect(f.rows.map((r) => r.id)).toEqual(['a', 'c']);
 		expect((await f.nextAfter('b'))?.id).toBe('c');
 		expect(f.rows.map((r) => [r.id, r.done])).toEqual([
-			['a', true],
+			['a', false],
 			['b', true],
 			['c', false]
 		]);
 	});
+
+	it("the open lead no longer listed (a queue link opened the next day): today's list, the lead gone, next the first not done", async () => {
+		const { f } = feed([today(['a', 'b'], ['a']), today(['c', 'd'])]);
+		await f.load();
+		await f.load(); // the next day: yesterday's leads and ticks are not today's
+		expect(f.rows.map((r) => [r.id, r.done])).toEqual([
+			['c', false],
+			['d', false]
+		]);
+		expect(position(f.rows, 'a')).toMatchObject({ index: 0, total: 2, next: { id: 'c' } });
+	});
+
+	it('a lead a colleague now covers (or called while covering) leaves the column at the next read', async () => {
+		const { f, hint } = feed([today(['a', 'b', 'c']), today(['a', 'c'])]);
+		f.start();
+		await vi.waitFor(() => expect(f.rows).toHaveLength(3));
+		hint();
+		await vi.waitFor(() => expect(f.rows.map((r) => r.id)).toEqual(['a', 'c']));
+		expect(position(f.rows, 'a').next?.id).toBe('c');
+	});
 });
+

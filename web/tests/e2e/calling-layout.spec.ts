@@ -10,7 +10,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import { callingOn, fakeSoftphone } from './calls';
 import { pickOption } from './controls';
-import { goTo } from './nav';
+import { bottomBar, goTo, itemName, mainNav } from './nav';
+import { reachable } from './reach';
 import { localContext, localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -95,6 +96,9 @@ test("from Today: Call on the second row opens the calling layout; Save and next
 	await expect(page.locator('[aria-current="true"][data-testid="queue-row"]')).toHaveCount(1);
 	await expect(column(page).getByTestId('queue-count')).toHaveText(`2 of ${ids.length}`);
 	await expect(page.getByTestId('back-link')).toHaveText(/Back to Today/);
+	// R45: the calling layout is under Today in the menu, not People.
+	await expect(mainNav(page).getByRole('link', { name: itemName('Today') })).toHaveAttribute('aria-current', 'page');
+	await expect(mainNav(page).getByRole('link', { name: itemName('People') })).not.toHaveAttribute('aria-current', 'page');
 	// 280 px at the left of the lead's page.
 	const box = (await column(page).boundingBox())!;
 	expect(Math.round(box.width)).toBe(280);
@@ -138,6 +142,7 @@ test("from Today: Call on the second row opens the calling layout; Save and next
 	// At 390 px: no column; the line "3 of N · Next: …" under the header.
 	await page.setViewportSize({ width: 390, height: 844 });
 	await expect(column(page)).toHaveCount(0);
+	await expect(bottomBar(page).getByRole('link', { name: itemName('Today') })).toHaveAttribute('aria-current', 'page');
 	const line = page.getByTestId('queue-line');
 	await expect(line).toHaveText(new RegExp(`^3 of ${after} · Next: .+`));
 	const title = (await page.getByRole('heading', { level: 1 }).boundingBox())!;
@@ -191,6 +196,13 @@ test('the phone offline: Call says so with Reconnect and Call from my phone; not
 	// Reconnect: the phone registers again, the sentence goes.
 	await call.click();
 	await expect(offline).toBeVisible();
+	// Reconnect pressed twice: one registration ("Reconnecting…" meanwhile); still offline.
+	const inits = () => page.evaluate(() => (window as unknown as { __inits: number }).__inits);
+	const before = await inits();
+	await offline.getByTestId('phone-reconnect').dblclick();
+	await expect(offline.getByTestId('phone-reconnect')).toHaveText('Reconnect');
+	expect(await inits()).toBe(before + 1);
+	await expect(page.getByTestId('phone-dock')).toContainText('Phone offline');
 	await page.evaluate(() => ((window as unknown as { __offline: boolean }).__offline = false));
 	await offline.getByRole('button', { name: 'Reconnect', exact: true }).click();
 	await expect(page.getByTestId('phone-dock')).toContainText('Phone ready');
@@ -252,6 +264,9 @@ test('a call survives a click in the column and Save and next; the call card ann
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${ids[1]}\\?queue=today$`));
 	await expect(card).toContainText('On call');
 	await expect(card).toContainText(name);
+	// Always back to Today in the calling layout, not to the lead before.
+	await expect(page.getByTestId('back-link')).toHaveText(/Back to Today/);
+	await expect(page.getByTestId('back-link')).toHaveAttribute('href', '/sales/today');
 	// Another call cannot start meanwhile: the greyed Call says why, beside it (A11Y-5).
 	await expectGreyedWithReason(page, 'You are on a call');
 
@@ -423,12 +438,14 @@ test('the sidebar folds by itself under 1,500 px while the column is open, and c
 	await column(page).getByTestId('queue-fold').click();
 	await expect(column(page)).toHaveCount(0);
 	await expect(page.getByTestId('queue-rail')).toBeVisible();
+	await expect(page.getByTestId('queue-open')).toBeFocused();
 	await expect.poll(() => sidebarFolded(page)).toBe(false);
 	await page.reload();
 	await hydrated(page);
 	await expect(page.getByTestId('queue-rail')).toBeVisible();
 	await page.getByTestId('queue-open').click();
 	await expect(column(page)).toBeVisible();
+	await expect(column(page).getByTestId('queue-fold')).toBeFocused();
 	await expect.poll(() => sidebarFolded(page)).toBe(true);
 	// Leaving the calling layout: the sidebar comes back; the person's own fold was never touched.
 	await goTo(page, 'Today');
@@ -454,3 +471,69 @@ for (const width of [1366, 390]) {
 		expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' ')}`)).toEqual([]);
 	});
 }
+
+// R44: while the queue column is open the call card stands at its foot; folded (or without the
+// column) it floats, left of the wide outcome form. Never over an outcome choice or Save.
+for (const size of [
+	{ width: 1366, height: 768 },
+	{ width: 1280, height: 720 },
+	{ width: 1920, height: 1080 }
+]) {
+	test(`R44: at ${size.width}x${size.height} the call card is never over an outcome choice or Save, queue open and folded`, async ({ page, request }) => {
+		await page.setViewportSize(size);
+		await callingOn(request, f.rep_a.id);
+		await fakeSoftphone(page);
+		await signInAs(page, f.rep_a.email);
+		const ids = await todayIds(page);
+		await page.goto(`/sales/people/${ids[0]}?call=1&queue=today`);
+		await hydrated(page);
+		const card = page.getByTestId('call-card');
+		await expect(card).toBeVisible();
+		await page.evaluate(() => (window as unknown as { __ring: (s: string, n: string) => void }).__ring('', ''));
+		await expect(card).toContainText('On call');
+		await page.getByTestId('log-outcome').click();
+		const form = page.getByTestId('outcome-form');
+		await expect(form).toBeVisible();
+
+		const check = async (state: string) => {
+			await page.evaluate(() => window.scrollTo(0, 0));
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+			// The first screen shows the quick choices (1 to 6) uncovered, without scrolling.
+			const choices = form.getByTestId('status-picker').getByRole('button');
+			const n = Math.min(6, await choices.count());
+			expect(n, state).toBeGreaterThanOrEqual(6);
+			for (let i = 0; i < n; i++) expect(await reachable(choices.nth(i)), `${state}: choice ${i + 1}`).toBe(true);
+			// Save, scrolled to, is not under the card.
+			const save = form.getByTestId('wrapup-save');
+			await save.scrollIntoViewIfNeeded();
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+			expect(await reachable(save), `${state}: Save`).toBe(true);
+			// The card's own buttons can be pressed.
+			expect(await reachable(card.getByTestId('call-hang-up')), `${state}: Hang up`).toBe(true);
+		};
+
+		// Queue open: the card at the column's foot, the column's width.
+		await expect(column(page)).toBeVisible();
+		const col = (await column(page).boundingBox())!;
+		const docked = (await card.boundingBox())!;
+		expect(docked.x).toBeGreaterThanOrEqual(col.x - 1);
+		expect(docked.x + docked.width).toBeLessThanOrEqual(col.x + col.width + 1);
+		expect(docked.y + docked.height).toBeLessThanOrEqual(col.y + col.height + 1);
+		expect(docked.y + docked.height).toBeGreaterThan(col.y + col.height - 40);
+		// The list scrolls above it: the last row can be brought clear of the card.
+		const last = rows(page).last();
+		await last.scrollIntoViewIfNeeded();
+		expect(await reachable(last), 'last queue row').toBe(true);
+		await check('queue open');
+
+		// Queue folded: the card floats, left of the outcome form's edge.
+		await page.evaluate(() => window.scrollTo(0, 0));
+		await page.getByTestId('queue-fold').click();
+		await expect(page.getByTestId('queue-rail')).toBeVisible();
+		const aside = (await page.getByRole('complementary', { name: 'Outcome' }).boundingBox())!;
+		await expect.poll(async () => (await card.boundingBox())!.x + (await card.boundingBox())!.width).toBeLessThanOrEqual(aside.x);
+		await check('queue folded');
+		await page.getByTestId('call-hang-up').click();
+	});
+}
+

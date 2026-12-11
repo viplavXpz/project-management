@@ -41,6 +41,9 @@ export class QueueFeed {
 	#all: QueueRow[] = [];
 	/** The leads Today listed in the last answer. */
 	#listed = new Set<string>();
+	/** Whether each lead was listed when its save began (Save and next decides by that, not by a
+	 *  read that landed during the save: the save itself can take the lead out of Today). */
+	#listedAtSave = new Map<string, boolean>();
 	#asked = 0;
 	#deps: FeedDeps;
 
@@ -89,11 +92,17 @@ export class QueueFeed {
 		this.#show();
 	}
 
+	/** A save of `id` begins: note whether the column lists it now. */
+	saving(id: string) {
+		this.#listedAtSave.set(id, this.rows.some((r) => r.id === id));
+	}
+
 	/** Save and next: `id` was saved; read Today again and give the next lead not done after it,
-	 *  or, when the column showed it no longer in the list, the first lead not done (null after
-	 *  the last one). If the read fails, the queue as shown decides. */
+	 *  or, when the column showed it no longer in the list as the save began, the first lead not
+	 *  done (null after the last one). If the read fails, the queue as shown decides. */
 	async nextAfter(id: string): Promise<QueueRow | null> {
-		const gone = !this.rows.some((r) => r.id === id);
+		const gone = !(this.#listedAtSave.get(id) ?? this.rows.some((r) => r.id === id));
+		this.#listedAtSave.delete(id);
 		this.saved(id);
 		await this.load();
 		return position(gone ? this.rows.filter((r) => r.id !== id) : this.rows, id).next;

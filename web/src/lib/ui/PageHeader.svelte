@@ -16,10 +16,12 @@
 	import OverflowMenu from './OverflowMenu.svelte';
 	import type { MenuEntry } from './types';
 
-	let { title, parent, meta, menu, status, side }: {
+	let { title, parent, exact = false, meta, menu, status, side }: {
 		title: string;
 		/** The page this one belongs to; `label` is its name, as in "Back to People". */
 		parent?: { label: string; href: string };
+		/** The back link always goes to `parent`, never to the page before (BackLink's `exact`). */
+		exact?: boolean;
 		/** One short line: text, or a snippet when it holds links. */
 		meta?: string | Snippet;
 		/** The "..." items; the menu is named "More for {title}". */
@@ -32,7 +34,7 @@
 </script>
 
 <header class="ph">
-	{#if parent}<BackLink {parent} />{/if}
+	{#if parent}<BackLink {parent} {exact} />{/if}
 	<div class="line">
 		<div class="text">
 			<div class="title">

@@ -96,7 +96,7 @@
 	   phone's bottom bar (`--bottom-bar-space`). */
 	.card {
 		position: fixed;
-		right: var(--space-4);
+		right: var(--call-right, var(--space-4));
 		bottom: calc(var(--bottom-bar-space) + var(--space-4));
 		width: 300px;
 		padding: var(--space-4);
@@ -134,6 +134,17 @@
 	@media (min-width: 1024px) {
 		:global(html[data-panel]) .card {
 			right: calc(var(--panel) + var(--space-4));
+		}
+	}
+	/* The calling layout's queue column is open: the card stands at its foot, its width (R44;
+	   space.ts callDock). */
+	@media (min-width: 768px) {
+		:global(html[data-call-dock]) .card {
+			left: var(--call-dock-left);
+			right: auto;
+			width: var(--call-dock-width);
+			bottom: var(--call-dock-bottom);
+			box-shadow: none;
 		}
 	}
 	/* A phone: a strip right on the bottom bar, the full width, in two rows: who and the state on a

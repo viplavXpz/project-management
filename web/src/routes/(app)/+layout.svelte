@@ -52,13 +52,14 @@
 	import GuideOverlay from '$lib/guides/Overlay.svelte';
 	import { guides } from '$lib/guides/run.svelte';
 	// The shell (Part 1): the menu's rules, its pieces, the fold, the counts, the way back.
-	import { backFromSettings, barItems, brandName, inSettings, mainGroups, settingsGroups, settingsPlace } from '$lib/shell/items';
+	import { backFromSettings, barItems, brandName, inSettings, mainGroups, menuPath, settingsGroups, settingsPlace } from '$lib/shell/items';
 	import Sidebar from '$lib/shell/Sidebar.svelte';
 	import TopStrip from '$lib/shell/TopStrip.svelte';
 	import BottomBar from '$lib/shell/BottomBar.svelte';
 	import MoreSheet from '$lib/shell/MoreSheet.svelte';
 	import Find from '$lib/shell/Find.svelte';
 	import { callingLayout, fold } from '$lib/shell/fold.svelte';
+	import { inCallingLayout, queueFoldKept } from '$lib/sales/day/calling-queue';
 	import { counts, countLabel, moreMark } from '$lib/shell/counts.svelte';
 	import { lastOutside } from '$lib/shell/last-outside.svelte';
 	import { settingsLabel } from '$lib/shell/words';
@@ -98,7 +99,11 @@
 	let innerWidth = $state(browser ? window.innerWidth : 0);
 	let panelOpen = $state(sidePanelOpen());
 	// Before hydration, so a window that folds it never draws it open first.
-	if (browser) fold.watch(window.innerWidth, { panelOpen: sidePanelOpen(), calling: callingLayout.open });
+	// Before hydration the page has not said yet whether its queue column is open: the address does.
+	if (browser) {
+		const calling = callingLayout.open || (inCallingLayout(page.url) && !queueFoldKept());
+		fold.watch(window.innerWidth, { panelOpen: sidePanelOpen(), calling });
+	}
 	$effect(() => {
 		const reasons = { panelOpen, calling: callingLayout.open };
 		const w = innerWidth;
@@ -228,7 +233,8 @@
 	});
 
 	const path = $derived(page.url.pathname);
-	const groups = $derived(mainGroups(data.me, path, hasWork));
+	// R45: a lead in the calling layout is under Today in the menu and the bottom bar.
+	const groups = $derived(mainGroups(data.me, menuPath(page.url), hasWork));
 	const brand = $derived(brandName(groups));
 	// Settings is a view of its own; an error page there keeps the main menu, a way out.
 	const settingsMode = $derived(inSettings(path) && !page.error);

@@ -56,13 +56,15 @@
 	import type { PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
 	import { comesBackText, formFor, noAnswerHeading } from './wrapup-form';
 
-	let { person, pending = null, onclose, next: queueNext, dirty: isDirty = $bindable(false) }: {
+	let { person, pending = null, onclose, next: queueNext, onsave, dirty: isDirty = $bindable(false) }: {
 		/** Something is typed or chosen (the phone sheet then ignores Escape). */
 		dirty?: boolean;
 		/** The calling layout: where Save and next goes, asked once the outcome is saved (the
 		 *  queue's next lead, or null after the last one: the page stays). Without it, the
 		 *  server's next (a call's wrap-up) or Today's first other lead (by hand). */
 		next?: (personId: string) => Promise<string | null>;
+		/** A save of this person's outcome begins (the calling layout notes where the lead was). */
+		onsave?: (personId: string) => void;
 		person: PersonDetail;
 		/** The call waiting for its outcome, when there is one for this person. */
 		pending?: PendingWrapUp | null;
@@ -212,6 +214,7 @@
 			return;
 		}
 		saving = true;
+		onsave?.(person.id);
 		const plan = savePlan({
 			pending,
 			form,

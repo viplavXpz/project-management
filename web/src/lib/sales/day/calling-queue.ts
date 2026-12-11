@@ -133,3 +133,17 @@ export function queueHref(personId: string): string {
 export function inQueue(params: { get(name: string): string | null }): boolean {
 	return params.get(QUEUE_PARAM) === QUEUE_TODAY;
 }
+
+/** The address is a lead page in the calling layout (a lead opened from Today). */
+export function inCallingLayout(url: { pathname: string; searchParams: { get(name: string): string | null } }): boolean {
+	return /^\/sales\/people\/[^/]+\/?$/.test(url.pathname) && inQueue(url.searchParams);
+}
+
+/** The column folded in this tab's session (false where it cannot be read). */
+export function queueFoldKept(): boolean {
+	try {
+		return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(QUEUE_FOLD_KEY) === 'true';
+	} catch {
+		return false;
+	}
+}
