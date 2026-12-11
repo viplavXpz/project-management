@@ -133,11 +133,22 @@
      short window, where it scrolls with the page).
    - `--call-space`: the call card's room at the foot of the page while a call shows (the card
      writes it), so nothing sticks or scrolls under the card.
-   - `--page-bottom`: both: where an action bar, a Save bar or a toast stands on. */
+   - `--page-bottom`: both: where an action bar, a Save bar or a toast stands on.
+   - `--call-dock-*` and `--offline-dock-*`: where the queue column's foot is (left, width, distance
+     from the window's foot) while the calling layout docks the call card and the phone-offline
+     choice there (`html[data-call-dock]`); `--offline-space` is the room the offline choice takes
+     in the page. The calling layout writes them; they are 0 otherwise. */
 :root {
 	--page-left: 0px;
 	--bottom-bar-space: 0px;
 	--call-space: 0px;
+	--call-dock-left: 0px;
+	--call-dock-width: 0px;
+	--call-dock-bottom: 0px;
+	--offline-space: 0px;
+	--offline-dock-left: 0px;
+	--offline-dock-width: 0px;
+	--offline-dock-bottom: 0px;
 	--page-bottom: calc(var(--bottom-bar-space) + var(--call-space));
 	/* A place scrolled to (a focused field, a row) stops above what is fixed at the foot. */
 	scroll-padding-bottom: var(--page-bottom);
