@@ -11536,7 +11536,7 @@
         "tags": [
           "sales"
         ],
-        "summary": "`GET /api/sales/google/callback`: Google sends the rep back here. On success the tokens are\nsealed and stored, the first mailbox check is queued, and the browser goes to\n`/sales/settings?google=connected#email`. Otherwise nothing is stored and the outcome is one\nof `declined`, `wrong_account`, `missing_access`, `not_set_up`, `failed`.",
+        "summary": "`GET /api/sales/google/callback`: Google sends the rep back here. On success the tokens are\nsealed and stored, the first mailbox check is queued, and the browser goes to\n`/settings/email?google=connected`. Otherwise nothing is stored and the outcome is one\nof `declined`, `wrong_account`, `missing_access`, `not_set_up`, `failed`.",
         "operationId": "callback",
         "parameters": [
           {
@@ -11584,13 +11584,13 @@
         "tags": [
           "sales"
         ],
-        "summary": "`GET /api/sales/google/connect?return_to=/sales/…`: `302` to Google's consent page (offline\naccess, a fresh consent, exactly the three scopes, the rep's own address as the hint), with a\nsigned state cookie bound to the rep. The rep comes back to `return_to` (a sales page; default\nthe settings page's Email section) with `?google=<outcome>`. Without email set up: straight\nback with `google=not_set_up`.",
+        "summary": "`GET /api/sales/google/connect?return_to=/sales/…` (or `/settings/email`): `302` to Google's consent page (offline\naccess, a fresh consent, exactly the three scopes, the rep's own address as the hint), with a\nsigned state cookie bound to the rep. The rep comes back to `return_to` (a sales page or\n`/settings/email`; default `/settings/email`, the Email settings page) with `?google=<outcome>`. Without email set up: straight\nback with `google=not_set_up`.",
         "operationId": "connect",
         "parameters": [
           {
             "name": "return_to",
             "in": "query",
-            "description": "A sales page to come back to",
+            "description": "A sales page, or /settings/email, to come back to",
             "required": false,
             "schema": {
               "type": "string"

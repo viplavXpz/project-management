@@ -601,7 +601,7 @@ export const FINAL_TOO_LARGE_TEXT = 'This file is over 10 GB. Final files can be
 // AI helper change cards (Task 3.3)
 Object.assign(MESSAGES, {
 	card_used: 'This change list was already used or replaced. Ask again to make a new one.',
-	assistant_off: 'The helper is switched off. An admin can turn it on in Admin, System.',
+	assistant_off: 'The helper is switched off. An admin can turn it on in Settings, AI helper.',
 	card_expired: 'This change list expired after 30 minutes. Ask again to make a new one.',
 	apply_interrupted: 'The changes were cut off part of the way. Check the pages before trying again.',
 	invalid_choice: 'That choice is no longer on offer.',

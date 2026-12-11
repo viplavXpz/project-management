@@ -3340,7 +3340,7 @@ export interface paths {
         /**
          * `GET /api/sales/google/callback`: Google sends the rep back here. On success the tokens are
          *     sealed and stored, the first mailbox check is queued, and the browser goes to
-         *     `/sales/settings?google=connected#email`. Otherwise nothing is stored and the outcome is one
+         *     `/settings/email?google=connected`. Otherwise nothing is stored and the outcome is one
          *     of `declined`, `wrong_account`, `missing_access`, `not_set_up`, `failed`.
          */
         get: operations["callback"];
@@ -3360,10 +3360,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * `GET /api/sales/google/connect?return_to=/sales/…`: `302` to Google's consent page (offline
+         * `GET /api/sales/google/connect?return_to=/sales/…` (or `/settings/email`): `302` to Google's consent page (offline
          *     access, a fresh consent, exactly the three scopes, the rep's own address as the hint), with a
-         *     signed state cookie bound to the rep. The rep comes back to `return_to` (a sales page; default
-         *     the settings page's Email section) with `?google=<outcome>`. Without email set up: straight
+         *     signed state cookie bound to the rep. The rep comes back to `return_to` (a sales page or
+         *     `/settings/email`; default `/settings/email`, the Email settings page) with `?google=<outcome>`. Without email set up: straight
          *     back with `google=not_set_up`.
          */
         get: operations["connect"];
@@ -20250,7 +20250,7 @@ export interface operations {
     connect: {
         parameters: {
             query?: {
-                /** @description A sales page to come back to */
+                /** @description A sales page, or /settings/email, to come back to */
                 return_to?: string;
             };
             header?: never;

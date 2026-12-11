@@ -195,4 +195,29 @@ mod tests {
         );
         assert_eq!(ADMIN_ALERT_PAGE, "/settings/health/notifications");
     }
+
+    /// No source of the notifier holds a page literal at the retired addresses.
+    #[test]
+    fn sources_hold_no_retired_page_literal() {
+        for (name, src) in [
+            ("facts.rs", include_str!("facts.rs")),
+            ("digest.rs", include_str!("digest.rs")),
+            ("clashes.rs", include_str!("clashes.rs")),
+            (
+                "links.rs",
+                include_str!("links.rs")
+                    .split("#[cfg(test)]")
+                    .next()
+                    .unwrap(),
+            ),
+        ] {
+            for (n, line) in src.lines().enumerate() {
+                assert!(
+                    !line.contains("\"/admin") && !line.contains("\"/sales/settings"),
+                    "{name}:{}: retired page literal",
+                    n + 1
+                );
+            }
+        }
+    }
 }

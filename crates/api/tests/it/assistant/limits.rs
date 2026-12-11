@@ -13,7 +13,7 @@ use crate::common::*;
 const DAILY: &str = "You've sent today's 2 messages to the helper. You can ask again tomorrow. \
                      The walk-throughs in Help still work.";
 const MONTHLY: &str = "The helper has used this month's allowance. An admin can raise it in \
-                       Admin, System. The walk-throughs in Help still work.";
+                       Settings, AI helper. The walk-throughs in Help still work.";
 
 fn d(y: i32, m: u32, day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(y, m, day).unwrap()

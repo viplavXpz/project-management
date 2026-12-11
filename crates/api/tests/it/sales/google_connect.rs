@@ -466,6 +466,14 @@ async fn the_rep_comes_back_to_the_sales_page_they_started_from(pool: PgPool) {
             "/sales/settings/email?google=connected".to_string(),
         ),
         (
+            "/settings/emailx",
+            "/settings/email?google=connected".to_string(),
+        ),
+        (
+            "/settings/email/../x",
+            "/settings/email?google=connected".to_string(),
+        ),
+        (
             "/settings/people",
             "/settings/email?google=connected".to_string(),
         ),

@@ -238,15 +238,15 @@ struct ConnectQuery {
     return_to: Option<String>,
 }
 
-/// `GET /api/sales/google/connect?return_to=/sales/…`: `302` to Google's consent page (offline
+/// `GET /api/sales/google/connect?return_to=/sales/…` (or `/settings/email`): `302` to Google's consent page (offline
 /// access, a fresh consent, exactly the three scopes, the rep's own address as the hint), with a
-/// signed state cookie bound to the rep. The rep comes back to `return_to` (a sales page; default
-/// the settings page's Email section) with `?google=<outcome>`. Without email set up: straight
+/// signed state cookie bound to the rep. The rep comes back to `return_to` (a sales page or
+/// `/settings/email`; default `/settings/email`, the Email settings page) with `?google=<outcome>`. Without email set up: straight
 /// back with `google=not_set_up`.
 #[utoipa::path(
     get, path = "/api/sales/google/connect", tag = "sales",
     security(("session" = [])),
-    params(("return_to" = Option<String>, Query, description = "A sales page to come back to")),
+    params(("return_to" = Option<String>, Query, description = "A sales page, or /settings/email, to come back to")),
     responses((status = 302, description = "To Google, or back to the page"), (status = 404))
 )]
 async fn connect(

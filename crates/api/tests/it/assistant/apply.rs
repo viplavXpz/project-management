@@ -908,7 +908,7 @@ async fn switch(w: &World, on: bool) {
         .unwrap();
 }
 
-const OFF: &str = "The helper is switched off. An admin can turn it on in Admin, System.";
+const OFF: &str = "The helper is switched off. An admin can turn it on in Settings, AI helper.";
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn confirm_after_switch_off_is_refused(pool: PgPool) {
