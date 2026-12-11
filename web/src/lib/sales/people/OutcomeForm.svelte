@@ -267,7 +267,8 @@
 		if (ok && !after && queueNext) to = await queueNext(person.id);
 		saving = false;
 		if (!ok) return;
-		wrapUp.close();
+		// Only the outcome this form saved: a call to another lead still waiting stays waiting.
+		if (pending || wrapUp.pending?.personId === person.id) wrapUp.close();
 		if (after) return after();
 		if (to) void goto(to);
 		else {

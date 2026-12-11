@@ -149,24 +149,30 @@
 	// A greyed Call says why beside it (A11Y-5), never in a title only.
 	const callReason = $derived(!call ? 'No number to call' : call.disabled && !offline ? call.reason : undefined);
 	function pressCall() {
+		cancelAutoCall();
 		if (offline) offlineAsked = true;
 		else call?.run();
 	}
 
 	// "Call" on a row of Today (or "Start calling") opens this page with ?call=1: dial once the
-	// phone knows how (in the browser, or from the rep's own phone).
-	let autoCalled = false;
+	// phone knows how (in the browser, or from the rep's own phone). Anything the rep does by hand
+	// first (Call, Call from my phone) takes its place: the page never dials the lead again.
+	let autoCalledFor: string | null = null;
+	function cancelAutoCall() {
+		autoCalledFor = personId;
+		if (!shouldAutoCall(page.url.searchParams)) return;
+		const url = new URL(page.url.href);
+		url.searchParams.delete('call');
+		replaceState(url.pathname + url.search, page.state);
+	}
 	$effect(() => {
-		if (autoCalled || !shouldAutoCall(page.url.searchParams)) return;
+		if (autoCalledFor === personId || !shouldAutoCall(page.url.searchParams)) return;
 		const s = phone.state;
 		const ready = s.configKnown && (!s.calling || s.narrow || s.dock !== 'offline');
 		// In the calling layout the queue is read first: once called, a lead leaves Today's
 		// sections, and a first read after the call would list it last, under "Done today".
 		if (!ready || !call || (queued && !feed.ready && !feed.failed)) return;
-		autoCalled = true;
-		const url = new URL(page.url.href);
-		url.searchParams.delete('call');
-		replaceState(url.pathname + url.search, page.state);
+		cancelAutoCall();
 		if (!call.disabled) call.run();
 	});
 
@@ -343,6 +349,7 @@
 	<PhoneOffline
 		onreconnect={() => phone.state.reconnect?.()}
 		onmyphone={() => {
+			cancelAutoCall();
 			offlineAsked = false;
 			if (phoneRef) fromMyPhone(personRef, phoneRef).run();
 		}}

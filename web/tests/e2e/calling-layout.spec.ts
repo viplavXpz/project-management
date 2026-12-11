@@ -167,7 +167,8 @@ test('the phone offline: Call says so with Reconnect and Call from my phone; not
 	const calls = dialled(page);
 	await signInAs(page, f.rep_a.email);
 	const [first] = await todayIds(page);
-	await page.goto(`/sales/people/${first}?queue=today`);
+	// Opened from Today's Call (?call=1): the page waits for the phone, then the rep acts by hand.
+	await page.goto(`/sales/people/${first}?call=1&queue=today`);
 	await hydrated(page);
 	await expect(page.getByTestId('phone-dock')).toContainText('Phone offline');
 	const call = page.getByTestId('call-main');
@@ -184,6 +185,8 @@ test('the phone offline: Call says so with Reconnect and Call from my phone; not
 	await offline.getByRole('button', { name: 'Call from my phone', exact: true }).click();
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
 	await expect(offline).toHaveCount(0);
+	// The page will not dial this lead by itself any more.
+	await expect(page).toHaveURL(new RegExp(`/sales/people/${first}\\?queue=today$`));
 
 	// Reconnect: the phone registers again, the sentence goes.
 	await call.click();
@@ -192,6 +195,9 @@ test('the phone offline: Call says so with Reconnect and Call from my phone; not
 	await offline.getByRole('button', { name: 'Reconnect', exact: true }).click();
 	await expect(page.getByTestId('phone-dock')).toContainText('Phone ready');
 	await expect(offline).toHaveCount(0);
+	// Ready now: still nothing dialled (the call from the rep's phone took the auto-dial's place).
+	await page.waitForTimeout(1500);
+	await expect(page.getByTestId('call-card')).toHaveCount(0);
 	expect(calls).toHaveLength(0);
 });
 
@@ -321,10 +327,23 @@ test('an unsaved outcome is not lost by a click in the column: the lead keeps it
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${ids[1]}\\?queue=today$`));
 	await expect(rowOf(page, ids[0])).toContainText('No outcome yet');
 	await expectGreyedWithReason(page, 'Wrap up the last call first');
+	// An outcome logged by hand on this lead (Save and next) leaves the other lead's waiting.
+	await page.getByTestId('log-outcome').click();
+	const byHand = page.getByTestId('outcome-form');
+	await byHand.getByTestId('status-CB').click();
+	await byHand.getByTestId('chip-3 days').click();
+	await byHand.getByTestId('wrapup-save').click();
+	await expect(page).toHaveURL(new RegExp(`/sales/people/${ids[2]}\\?queue=today$`));
+	await expect(rowOf(page, ids[0])).toContainText('No outcome yet');
+	await expect(rowOf(page, ids[1])).toHaveAttribute('data-done', 'true');
 	// Back to it: the outcome is still waiting there.
 	await rowOf(page, ids[0]).click();
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${ids[0]}\\?queue=today$`));
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
+	await expect(page.getByTestId('outcome-form')).toContainText('No answer');
+	// And across a reload (a "Call from my phone" outcome is kept in this browser).
+	await page.reload();
+	await hydrated(page);
 	await expect(page.getByTestId('outcome-form')).toContainText('No answer');
 });
 
