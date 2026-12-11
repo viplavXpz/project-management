@@ -10,6 +10,7 @@
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import CapabilityGroups from '$lib/components/CapabilityGroups.svelte';
+	import SettingsFoot from '$lib/sales/settings/SettingsFoot.svelte';
 
 	let { data } = $props();
 
@@ -28,6 +29,8 @@
 	onMount(() => (ready = true));
 
 	const isNew = $derived(data.mode === 'new');
+	/** The Admin role: nothing in it can change, so its Save says why it is grey. */
+	const nothingToSave = $derived(!isNew && (data.role?.caps_fixed ?? false) && (data.role?.scope_fixed ?? false));
 	const capsFixed = $derived(data.role?.caps_fixed ?? false);
 	const scopeFixed = $derived(data.role?.scope_fixed ?? false);
 	/** Sales rep and Sales lead: listed with the other roles, but fixed (the API refuses changes). */
@@ -111,6 +114,7 @@
 
 	<h2 class="label">Permissions</h2>
 	{#if capsFixed}
+		<p class="muted" id="fixed-note" data-testid="builtin-fixed">Built-in roles cannot be changed.</p>
 		<p class="muted">The Admin role always has every studio permission.</p>
 	{:else if data.side === 'client'}
 		<p class="muted">
@@ -125,7 +129,7 @@
 			<a href="/help/sharing-and-qc">What the project setting allows</a>
 		</p>
 	{/if}
-	<CapabilityGroups groups={data.groups} bind:selected={caps} disabled={capsFixed} />
+	<CapabilityGroups groups={data.groups} bind:selected={caps} fixed={capsFixed} />
 	{#if !capsFixed && caps.length === 0}
 		<p class="muted" data-testid="no-permissions">No permissions are ticked: people with this role will not be able to do anything.</p>
 	{/if}
@@ -133,10 +137,20 @@
 	{#if message}
 		<FormMessage {message} />
 	{/if}
-	<div class="buttons">
+	<SettingsFoot>
 		<a class="btn quiet" href={`/settings/roles?side=${data.side}`}>Cancel</a>
-		<button class="btn" type="submit" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined}>Save role</button>
-	</div>
+		{#if nothingToSave}<span class="reason" id="role-save-why">Nothing in this role can be changed.</span>{/if}
+		<button
+			class="btn"
+			type="submit"
+			disabled={!ready}
+			aria-disabled={mutator.busy || nothingToSave ? 'true' : undefined}
+			aria-describedby={nothingToSave ? 'role-save-why' : undefined}
+			onclick={(e) => {
+				if (nothingToSave) e.preventDefault();
+			}}>Save role</button
+		>
+	</SettingsFoot>
 </form>
 {/if}
 

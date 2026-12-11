@@ -6,8 +6,14 @@
 	let {
 		groups,
 		selected = $bindable([]),
-		disabled = false
-	}: { groups: Group[]; selected: string[]; disabled?: boolean } = $props();
+		fixed = false
+	}: {
+		groups: Group[];
+		selected: string[];
+		/** A built-in role's boxes: shown as they are, in the tab order, and refuse a change
+		 *  (`aria-disabled`, not `disabled`, so they are read out and reached). */
+		fixed?: boolean;
+	} = $props();
 </script>
 
 <div class="groups">
@@ -16,7 +22,15 @@
 			<legend>{group.group}</legend>
 			{#each group.caps as cap (cap.key)}
 				<label class="cap">
-					<input type="checkbox" value={cap.key} bind:group={selected} {disabled} />
+					<input
+						type="checkbox"
+						value={cap.key}
+						bind:group={selected}
+						aria-disabled={fixed ? 'true' : undefined}
+						onclick={(e) => {
+							if (fixed) e.preventDefault();
+						}}
+					/>
 					<span>{cap.label}</span>
 				</label>
 			{/each}
@@ -48,6 +62,10 @@
 		min-height: 44px;
 		padding: var(--space-1) 0;
 		cursor: pointer;
+	}
+	.cap:has(input[aria-disabled='true']) {
+		cursor: default;
+		color: var(--text-2);
 	}
 	/* The box is the kit's 24 px (tokens.css); 44 px row, box at the first line. */
 	.cap input {

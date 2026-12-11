@@ -857,7 +857,9 @@ export const DIALOGS: DialogRow[] = [
 		where: '/settings/clients, a company row',
 		shell: 'sidebar',
 		panel: true,
-		mainName: "the panel's first button",
+		// The company's panel only reads (its projects are links, its people a list; nothing is saved
+		// here), so it has no main button by design: the control to reach is its first link, or Close.
+		mainName: "the panel's first control (a project link, or Close)",
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.admin.email);
 			await go(c.page, '/settings/clients');
@@ -865,7 +867,7 @@ export const DIALOGS: DialogRow[] = [
 			return press(row.getByRole('button').first());
 		},
 		dialog: sidePanel,
-		main: (d) => d.locator('.ui-side__body button, .ui-side__foot button').first()
+		main: (d) => d.locator('.ui-side__body a, .ui-side__head button, .ui-side__foot button').first()
 	},
 
 	// ---- sales ----

@@ -94,7 +94,10 @@ test('mute_email_for_reviews', async ({ page, request }) => {
 	await signInAs(page, f.client_lead!.email);
 	await open(page, '/settings/notifications');
 	// Topics are one click away ("Choose topics"); the page starts with the two ways of reaching you.
-	await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Notifications', level: 1 })).toBeVisible();
+	// Email is words, not a switch that does nothing.
+	await expect(page.getByTestId('email-always')).toHaveText('Always on');
+	await expect(page.getByRole('switch', { name: 'Email', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('switch', { name: 'Email for Reviews' })).toHaveCount(0);
 	await page.getByRole('button', { name: 'Choose topics' }).click();
 

@@ -64,7 +64,7 @@
 
 <section aria-label="AI helper" class="ai" data-testid="ai-helper">
 	<p class="what">
-		When it is on, the studio's people get an <strong>Ask</strong> button at the top of every page (or press <kbd>/</kbd>). It answers questions about the portal,
+		When it is on, the studio's people get an <strong>Ask</strong> button at the foot of the sidebar (in More on a phone), or they press <kbd>/</kbd>. It answers questions about the portal,
 		shows where things are with steps drawn on the screen, and prepares changes such as a new project for the person to confirm. Clients never see it. More under
 		<a href="/help">Help</a>.
 	</p>
@@ -74,7 +74,7 @@
 			and restarts it.
 		</p>
 	{:else if settings.enabled && assistant.available}
-		<p class="use" role="status">It is on: the Ask button is at the top right, beside the bell.</p>
+		<p class="use" role="status">It is on: the Ask button is at the foot of the sidebar, in More on a phone.</p>
 	{/if}
 	<form onsubmit={save} novalidate>
 		<p class="toggle">

@@ -161,7 +161,7 @@ test('a client keeps the top bar on Notifications, and /admin and /settings open
 		await page.goto(address);
 		await hydrated(page);
 		expect(here(page), address).toBe('/settings/notifications');
-		await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Notifications' })).toBeVisible();
 		await expect(page.locator('div[data-shell="top"]')).toBeVisible();
 		await expect(mainNav(page)).toHaveCount(0);
 		await expect(settingsNav(page)).toHaveCount(0);

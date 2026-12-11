@@ -11,6 +11,9 @@
 	import InviteDialog from '$lib/admin/InviteDialog.svelte';
 	import type { components } from '$lib/api/schema';
 	import { instantDay, istToday, rowDay } from '$lib/format';
+	import { matches } from '$lib/studio/things';
+	import Dialog from '$lib/ui/Dialog.svelte';
+	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import InlineEdit from '$lib/ui/InlineEdit.svelte';
 	import List from '$lib/ui/List.svelte';
@@ -77,9 +80,9 @@
 		return { active: 'Active', invited: 'Invited', deactivated: 'Deactivated' }[u.status] ?? u.status;
 	}
 
-	/** "Last here today", "yesterday", "Tue 22 Dec"; "Invited" or "Never" for someone who has not been. */
+	/** "Last here today", "yesterday", "Tue 22 Dec"; "Has not signed in yet" for someone who has not been. */
 	function lastHere(u: User): string {
-		if (!u.last_active_at) return u.status === 'invited' ? 'Invited' : 'Never here';
+		if (!u.last_active_at) return 'Has not signed in yet';
 		const day = instantDay(u.last_active_at);
 		if (day === today) return 'Last here today';
 		const yesterday = new Date(new Date(today).getTime() - 86_400_000).toISOString().slice(0, 10);
@@ -120,6 +123,25 @@
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify(body)
 		});
+	}
+
+	// ---- role: "Change role…" in the row's menu opens the choice; raising asks, lowering acts at once with Undo ----
+	let roleFor = $state<User | null>(null);
+	let roleOpen = $state(false);
+	let picked = $state('');
+	function openRole(u: User) {
+		roleFor = u;
+		picked = u.role_id ?? '';
+		roleOpen = true;
+	}
+	/** Whether this person's role can be changed here (it is text for everyone else). */
+	const roleChangeable = (u: User) => manageable(u) && u.side === 'studio' && data.roles.length > 0 && u.status !== 'deactivated';
+	async function chooseRole() {
+		const u = roleFor;
+		if (!u || !picked || picked === u.role_id) return;
+		// The dialog goes first: the confirmations below are dialogs of their own.
+		roleOpen = false;
+		await changeRole(u, picked);
 	}
 
 	// ---- role: raising asks, lowering acts at once with Undo (critique S13) ----
@@ -261,6 +283,7 @@
 	/** The "..." of one person: rare things, and the ones that need a word first. */
 	function menu(u: User): MenuEntry[] {
 		const items: MenuEntry[] = [];
+		if (roleChangeable(u)) items.push({ label: 'Change role…', onselect: () => openRole(u) });
 		if (canPreview && u.status === 'active' && !u.access_ended && u.id !== data.me.user_id) {
 			items.push({ label: 'Preview as', onselect: () => void previewAs(u) });
 		}
@@ -286,8 +309,17 @@
 		return items;
 	}
 
-	const studio = $derived(data.users.filter((u) => u.side === 'studio'));
-	const clients = $derived(data.users.filter((u) => u.side !== 'studio'));
+	/** Above 20 people a search box finds one by name or email. */
+	const SEARCH_FROM = 20;
+	let query = $state('');
+	const searching = $derived(data.users.length > SEARCH_FROM);
+	const found = $derived(searching && query.trim() ? data.users.filter((u) => matches(query, u.display_name, u.email)) : data.users);
+	const studio = $derived(found.filter((u) => u.side === 'studio'));
+	const clients = $derived(found.filter((u) => u.side !== 'studio'));
+	const filtered = $derived(
+		searching && query.trim() ? { note: `Showing ${found.length} of ${data.users.length}`, onclear: () => (query = '') } : undefined
+	);
+	const columns = { name: 'Name', detail: 'Contact', date: 'Last here', status: 'Role', menu: true, statusWidth: '12rem' };
 
 	function accessEnd(u: User): boolean {
 		return u.is_freelancer && !!u.access_ends_on && u.status !== 'deactivated' && manageable(u);
@@ -314,7 +346,7 @@
 
 {#snippet people(users: User[])}
 	{#each users as u (u.id)}
-		<ListRow name={u.display_name} menu={manageable(u) ? menu(u) : []} testid="person-row">
+		<ListRow name={u.display_name} statusWidth="12rem" menu={manageable(u) ? menu(u) : []} testid="person-row">
 			{#snippet detail()}
 				<span class="contact">{contact(u)}</span>
 				{#if !manageable(u)}
@@ -339,32 +371,60 @@
 				{/if}
 			{/snippet}
 			{#snippet status()}
-				{#if manageable(u) && u.side === 'studio' && data.roles.length > 0 && u.status !== 'deactivated'}
-					{#key redraw[u.id] ?? 0}
-						<Select
-							label={`Role for ${u.display_name}`}
-							value={u.role_id ?? ''}
-							options={roleOptions(u)}
-							onValueChange={(v) => void changeRole(u, v)}
-						/>
-					{/key}
-				{:else}
-					<span>{u.role_name ?? (u.side === 'studio' ? '' : 'Per project')}</span>
-				{/if}
+				<span class="role">{u.role_name ?? (u.side === 'studio' ? '' : 'Per project')}</span>
 			{/snippet}
 		</ListRow>
 	{/each}
 {/snippet}
 
-<List label="Studio" count={studio.length} hideLabel={clients.length === 0}>
+{#if searching}
+	<div class="search" role="search">
+		<label>
+			<span class="sr-only">Search people</span>
+			<input class="input" type="search" placeholder="Search by name or email" autocomplete="off" bind:value={query} />
+		</label>
+	</div>
+{/if}
+
+<List label="Studio" count={studio.length} hideLabel={clients.length === 0} {columns} {filtered}>
 	{@render people(studio)}
 </List>
 
 {#if clients.length > 0}
-	<List label="At clients" count={clients.length}>
+	<List label="At clients" count={clients.length} {columns}>
 		{@render people(clients)}
 	</List>
 {/if}
+
+<Dialog bind:open={roleOpen} title={roleFor ? `Change role of ${roleFor.display_name}` : 'Change role'} size="sm">
+	{#if roleFor}
+		<form
+			class="ui-form"
+			onsubmit={(e) => {
+				e.preventDefault();
+				void chooseRole();
+			}}
+			novalidate
+		>
+			<Field label={`Role for ${roleFor.display_name}`}>
+				{#snippet children(a)}
+					<Select bind:value={picked} options={roleOptions(roleFor!)} {...a.kit} />
+				{/snippet}
+			</Field>
+			{#if picked === roleFor.role_id}<p class="reason" id="role-why">Choose a different role.</p>{/if}
+			<div class="ui-dialog__actions">
+				<button type="button" class="btn quiet" onclick={() => (roleOpen = false)}>Cancel</button>
+				<button
+					type="button"
+					class="btn"
+					aria-disabled={picked === roleFor.role_id ? 'true' : undefined}
+					aria-describedby={picked === roleFor.role_id ? 'role-why' : undefined}
+					onclick={() => void chooseRole()}>Change role</button
+				>
+			</div>
+		</form>
+	{/if}
+</Dialog>
 
 {#if data.canInvite}
 	<InviteDialog bind:open={inviting} roles={data.roles} salesRoles={data.salesRoles} />
@@ -388,6 +448,15 @@
 		color: var(--text-2);
 		font: var(--t-label);
 		font-weight: 400;
+	}
+	.search {
+		max-width: 24rem;
+		margin: 0 0 var(--space-4);
+	}
+	/* The role is words, never cut: "Artist (limited)" wraps rather than ending in dots. */
+	.role {
+		overflow-wrap: anywhere;
+		hyphens: auto;
 	}
 	.ends {
 		margin-right: var(--space-1);

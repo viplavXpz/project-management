@@ -36,9 +36,14 @@ async function open(page: Page, url: string) {
 const row = (page: Page, name: string) => page.getByTestId('person-row').filter({ hasText: name });
 const toast = (page: Page, text: string) => page.getByTestId('toast').filter({ hasText: text });
 
+/** "Change role…" in the person's row menu, the role in its dialog, then the button (a raise asks once more). */
 async function pickRole(page: Page, person: string, role: string) {
-	await page.getByRole('combobox', { name: `Role for ${person}` }).click();
+	await page.getByRole('button', { name: `More for ${person}` }).click();
+	await page.getByRole('menuitem', { name: 'Change role…' }).click();
+	const dialog = page.getByRole('dialog', { name: `Change role of ${person}` });
+	await dialog.getByRole('combobox', { name: `Role for ${person}` }).click();
 	await page.getByRole('option', { name: role, exact: true }).click();
+	await dialog.getByRole('button', { name: 'Change role' }).click();
 }
 
 async function openMenu(page: Page, person: string) {
@@ -108,7 +113,7 @@ test('admin invites a sales-only person from the same dialog', async ({ page }) 
 	const rhea = row(page, 'Rhea Rep');
 	await expect(rhea).toContainText('invited');
 	// One role per person: the sales role is in the same Role dropdown as the studio roles.
-	await expect(rhea.getByRole('combobox', { name: 'Role for Rhea Rep' })).toContainText('Sales rep');
+	await expect(rhea).toContainText('Sales rep');
 });
 
 test('a sales role is given and taken in the same Role dropdown', async ({ page }) => {
@@ -246,7 +251,7 @@ test('raising a role asks, lowering acts at once with Undo', async ({ page }) =>
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	// The seed's artist holds "Artist (limited)" (the built-in Artist runs projects since 9 Dec).
 	expect(await roleOf(seed.artist_email)).toBe('Artist (limited)');
-	await expect(page.getByRole('combobox', { name: 'Role for Arjun' })).toContainText('Artist (limited)');
+	await expect(row(page, 'Arjun')).toContainText('Artist (limited)');
 
 	// Confirmed: done.
 	await pickRole(page, 'Arjun', 'Lead Artist');

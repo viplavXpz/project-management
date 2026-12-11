@@ -95,11 +95,11 @@
 		<ul class="ways">
 			<li>
 				<div class="what">
-					<label for="email-switch" class="name">Email</label>
+					<span class="name" id="email-name">Email</span>
 					<span class="detail">{settings.email.address ?? 'No address on your account'}</span>
 				</div>
-				<!-- On only when there is an address that mail reaches; it cannot be switched off here. -->
-				<input id="email-switch" type="checkbox" role="switch" class="switch" checked={emailOn} disabled aria-describedby={emailOn ? 'email-always' : settings.email.suppressed ? 'email-stopped' : undefined} />
+				<!-- It cannot be switched off here: the words say so, not a switch that does nothing. -->
+				<span class="always" id="email-state" data-testid="email-always">{emailOn ? 'Always on' : 'Not reaching you'}</span>
 			</li>
 			<li>
 				<div class="what">
@@ -118,7 +118,7 @@
 				/>
 			</li>
 		</ul>
-		{#if emailOn}<p id="email-always" class="note">Email is always on: sign-in codes and alerts use it.</p>{/if}
+		{#if emailOn}<p id="email-always" class="note">Sign-in codes and alerts use email, so it cannot be turned off.</p>{/if}
 		<!-- Only when something is off: the sentence says what, and why. -->
 		{#if !settings.whatsapp.available || !settings.whatsapp.on || settings.whatsapp.unreachable || settings.whatsapp.opted_out_by_reply}
 			<p id="wa-status" class="note">{whatsappStatus(settings)}</p>
@@ -265,6 +265,11 @@
 	.name {
 		font: var(--t-strong);
 		color: var(--text-strong);
+	}
+	.always {
+		font: var(--t-label);
+		color: var(--text-strong);
+		white-space: nowrap;
 	}
 	.detail {
 		color: var(--text-2);
