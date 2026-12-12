@@ -142,7 +142,9 @@ export function settingsGroups(me: Me, path: string): NavGroup[] {
 	const studio: Draft[] = [];
 	if (a.people) studio.push({ id: 'people', label: 'People', href: '/settings/people', icon: 'users' });
 	if (a.roles) studio.push({ id: 'roles', label: 'Roles', href: '/settings/roles', icon: 'shield' });
-	if (a.clients) studio.push({ id: 'clients', label: 'Clients', href: '/settings/clients', icon: 'building' });
+	// A preview is read-only and Clients is read by project.create (a changing right), so in a
+	// preview its page would only say Not found.
+	if (a.clients && !me.preview_of) studio.push({ id: 'clients', label: 'Clients', href: '/settings/clients', icon: 'building' });
 	if (a.calendar) studio.push({ id: 'calendar', label: 'Calendar', href: '/settings/calendar', icon: 'calendar' });
 
 	// Today's /sales/settings pages sit in the sales area (Not found without `sales.use`) and their

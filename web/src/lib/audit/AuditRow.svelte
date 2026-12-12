@@ -44,7 +44,7 @@
 		{/if}
 	</td>
 	<td class="what" data-label="What">
-		<button type="button" class="label" aria-expanded={open} aria-controls="audit-{row.id}" data-testid="audit-label" onclick={() => (open = !open)}>{label}</button>
+		<button type="button" class="label tap" aria-expanded={open} aria-controls="audit-{row.id}" data-testid="audit-label" onclick={() => (open = !open)}>{label}</button>
 		{#if recorded}
 			<p class="recorded" data-testid="audit-recorded">
 				<strong>Recorded for the client</strong>,
@@ -52,7 +52,7 @@
 			</p>
 			<blockquote class="note" data-testid="audit-recorded-note">{recorded.note}</blockquote>
 			<p class="correct">
-				<a href={CORRECTION_HELP} data-testid="audit-correct-link"
+				<a class="tap" href={CORRECTION_HELP} data-testid="audit-correct-link"
 					>Recorded by mistake? How to correct it</a
 				>
 			</p>
@@ -67,9 +67,9 @@
 	</td>
 	<td data-label="Project">
 		{#if row.project}
-			{#if href}<a {href}>{row.project.name}</a>{:else}{row.project.name}{/if}
+			{#if href}<a class="tap" {href}>{row.project.name}</a>{:else}{row.project.name}{/if}
 		{:else if href}
-			<a {href}>Open</a>
+			<a class="tap" {href}>Open</a>
 		{:else}
 			<span class="muted">Studio</span>
 		{/if}

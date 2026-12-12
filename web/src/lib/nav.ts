@@ -4,6 +4,8 @@ import type { components } from '$lib/api/schema';
 export type Me = Pick<components['schemas']['MeResponse'], 'side' | 'studio_caps'> & {
 	/** Sales CRM: sales capability keys (either grant). Absent in older callers: none. */
 	sales_caps?: string[];
+	/** Set while an Admin views the app as this person (a read-only preview). */
+	preview_of?: unknown;
 };
 
 /** Whether the person works in the sales area (sales CRM). */

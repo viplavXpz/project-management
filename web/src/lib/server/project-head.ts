@@ -8,12 +8,13 @@ import type { ClientProject, ContactView, DateChange, PeopleStudio, StudioPlan, 
 type Get = <T>(path: string, optional?: boolean) => Promise<T | null>;
 
 /** The studio's project head for a page that is not the overview (which has all of it already). */
-export async function loadStudioHead(get: Get, caps: Set<string>): Promise<StudioHead> {
+export async function loadStudioHead(get: Get, caps: Set<string>, previewing = false): Promise<StudioHead> {
 	const [overview, plan, dateChanges, projectPeople, studioPeople, contact] = await Promise.all([
 		get<components['schemas']['ProjectOverview']>('/overview').then((x) => x!),
 		get<StudioPlan>('/plan').then((x) => x!),
 		get<DateChange[]>('/date-changes').then((x) => x ?? []),
-		caps.has('client.invite') ? get<PeopleStudio>('/people', true) : null,
+		// A preview is read-only: the people list is read by a changing right (client.invite), so asking only fails.
+		caps.has('client.invite') && !previewing ? get<PeopleStudio>('/people', true) : null,
 		caps.has('task.assign') && caps.has('people.view_artist_names') ? get<StudioProjectPerson[]>('/studio-people', true) : null,
 		get<ContactView>('/contact', true)
 	]);

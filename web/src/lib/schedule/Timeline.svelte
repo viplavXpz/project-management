@@ -388,6 +388,9 @@
 		/* As tall as its rows, at most the window (polish 9). */
 		max-height: max(360px, calc(100vh - 300px));
 		overflow: auto;
+		/* The row names and the day header stick; what is scrolled or focused into view stops short of them. */
+		scroll-padding-left: var(--name-w);
+		scroll-padding-top: var(--header-h);
 		border: 1px solid var(--border);
 		border-radius: var(--radius-input);
 		background: var(--bg);

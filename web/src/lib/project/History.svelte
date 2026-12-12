@@ -63,7 +63,7 @@
 						<p class="detail muted">{row.detail}</p>
 					{/if}
 					{#if row.recorded && correctionLink && audience === 'studio'}
-						<p class="detail"><a href={CORRECTION_HELP} data-testid="history-correct-link">Recorded by mistake? How to correct it</a></p>
+						<p class="detail"><a class="tap" href={CORRECTION_HELP} data-testid="history-correct-link">Recorded by mistake? How to correct it</a></p>
 					{/if}
 				</div>
 			</li>

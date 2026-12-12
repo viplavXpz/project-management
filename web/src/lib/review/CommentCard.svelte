@@ -321,6 +321,9 @@
 		pointer-events: none;
 	}
 	.body.own {
+		/* 24 px tall without moving the words: the padding is taken back by the margin. */
+		padding-block: 1px;
+		margin-block: -1px;
 		pointer-events: auto;
 		cursor: text;
 		justify-self: start;

@@ -91,7 +91,7 @@
 		{/if}
 	</nav>
 
-	<p class="settings-link"><a href="/settings/notifications">Notification settings</a></p>
+	<p class="settings-link"><a class="tap" href="/settings/notifications">Notification settings</a></p>
 </div>
 
 <style>

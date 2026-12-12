@@ -24,6 +24,7 @@
 								<button type="button" class="hdr" {...props} aria-describedby="numbers-help-{i}">{c.label}</button>
 							{/snippet}
 						</Tooltip>
+						<span class="hdr-card">{c.label}</span>
 						<span id="numbers-help-{i}" class="sr-only">{HELP[c.label]}</span>
 					</th>
 				{/each}
@@ -95,6 +96,7 @@
 		margin: 0 0 var(--space-5);
 	}
 	.means summary {
+		padding-block: 3px;
 		color: var(--text-2);
 		font: var(--t-label);
 	}
@@ -125,7 +127,7 @@
 	}
 	/* A heading word that has a hover explanation: it looks like the heading, with a dotted line. */
 	.hdr {
-		padding: 0;
+		padding: 3px 0;
 		border: 0;
 		background: none;
 		color: inherit;
@@ -134,6 +136,9 @@
 		cursor: help;
 		text-decoration: underline dotted;
 		text-underline-offset: 4px;
+	}
+	.hdr-card {
+		display: none;
 	}
 	.reasons ul {
 		list-style: none;
@@ -151,6 +156,14 @@
 		.numbers tbody,
 		.numbers tfoot {
 			display: block;
+		}
+		/* The header row is for screen readers here (a card has its labels beside the numbers): its
+		   explanation buttons are not drawn, so a keyboard does not stop on them unseen; the words stay. */
+		.numbers .hdr {
+			display: none;
+		}
+		.numbers .hdr-card {
+			display: inline;
 		}
 		.numbers thead {
 			position: absolute;

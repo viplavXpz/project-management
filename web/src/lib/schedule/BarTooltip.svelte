@@ -59,4 +59,10 @@
 		cursor: help;
 		z-index: 3;
 	}
+	/* A 24 px target around the 16 px diamond. */
+	.diamond::after {
+		content: '';
+		position: absolute;
+		inset: -4px;
+	}
 </style>

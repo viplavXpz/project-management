@@ -19,7 +19,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 			get<StudioMilestone[]>('/milestones'),
 			get<DeliveryStudio>('/delivery'),
 			get<BriefStudio>('/brief'),
-			loadStudioHead(get, caps)
+			loadStudioHead(get, caps, !!locals.me?.preview_of)
 		]);
 		const milestone = milestones!.find((m) => m.kind === 'delivery') ?? null;
 		// The delivery milestone's items, for numbering and checking new names (P-1).

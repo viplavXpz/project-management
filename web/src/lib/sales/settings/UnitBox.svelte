@@ -33,6 +33,8 @@
 		outline-offset: 2px;
 	}
 	.num {
+		/* The field fills the box's height: a tap anywhere in the box's row of it lands in the field. */
+		align-self: stretch;
 		width: 4.5ch;
 		min-width: 0;
 		padding: 0;

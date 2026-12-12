@@ -247,6 +247,14 @@ a:hover {
 	text-decoration-color: currentColor;
 }
 
+/* A link or text button that stands alone on its line (not inside a sentence) keeps a 24 px target
+   (WCAG 2.5.8); its words do not move. */
+.tap {
+	display: inline-flex;
+	align-items: center;
+	min-height: 24px;
+}
+
 :focus-visible {
 	outline: 2px solid var(--focus);
 	outline-offset: 2px;

@@ -92,6 +92,10 @@ describe('the brief', () => {
 		expect(headings(settingsGroups(salesLead, '/settings/sales/statuses'))).toEqual(['You', 'Sales', 'System']); // System: Setup only
 		expect(headings(settingsGroups(admin, '/settings/people'))).toEqual(['You', 'Studio', 'Sales', 'System']);
 	});
+	test('a preview has no Clients (its page is read by a changing right, so it would say Not found)', () => {
+		expect(labels(settingsGroups(artist, '/settings/notifications'))).toContain('Clients');
+		expect(labels(settingsGroups({ ...artist, preview_of: 'u1' }, '/settings/notifications'))).not.toContain('Clients');
+	});
 	test('the open item is the longest match', () => {
 		expect(current(mainGroups(admin, '/projects/abc/versions', false))).toEqual(['/projects']);
 		expect(current(mainGroups(admin, '/sales/people/abc', false))).toEqual(['/sales/people']);

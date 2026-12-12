@@ -22,7 +22,7 @@
 		<section aria-labelledby="help-articles">
 			<h2 id="help-articles">Articles</h2>
 			<ul role="list" class="articles">
-				{#each articles as a (a.href)}<li><a href={a.href}>{a.title}</a></li>{/each}
+				{#each articles as a (a.href)}<li><a class="tap" href={a.href}>{a.title}</a></li>{/each}
 			</ul>
 		</section>
 	{/if}

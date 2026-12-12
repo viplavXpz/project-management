@@ -25,7 +25,8 @@ export async function loadStudioProject(id: string, get: Get, caps: Set<string>,
 		get<DateChange[]>('/date-changes').then((x) => x ?? []),
 		caps.has('delay_flag.view') ? get<DelayFlag[]>('/delay-flags', true).then((x) => x ?? []) : [],
 		caps.has('task.assign') ? get<Person[]>('/assignable-people', true).then((x) => x ?? []) : [],
-		caps.has('client.invite') ? get<PeopleStudio>('/people', true) : null,
+		// A preview is read-only: the people list is read by a changing right (client.invite), so asking only fails.
+		caps.has('client.invite') && !previewing ? get<PeopleStudio>('/people', true) : null,
 		caps.has('task.assign') && caps.has('people.view_artist_names') ? get<StudioProjectPerson[]>('/studio-people', true) : null,
 		get<ContactView>('/contact', true)
 	]);

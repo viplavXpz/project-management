@@ -49,7 +49,7 @@
 <li class="row" class:done class:has-menu={more.length > 0}>
 	<article class="in" id="item-{item.id}" data-work-item={item.id} aria-label={`${item.name}, ${item.project.name}${done ? ', done' : ''}`}>
 		<div class="what">
-			<h3 data-focus-title><a href={item.links.project}>{item.name}</a></h3>
+			<h3 data-focus-title><a class="tap" href={item.links.project}>{item.name}</a></h3>
 			<p class="meta">
 				<span class="swatch" style:background={colour.bg} aria-hidden="true"></span>
 				{item.project.name}{#if item.kind === 'task'}, task of {item.milestone.name}{/if}
