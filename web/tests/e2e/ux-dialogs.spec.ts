@@ -209,11 +209,17 @@ async function schedule(c: Ctx, view: 'person' | 'project') {
 	await go(c.page, `/schedule?view=${view}&zoom=month&from=${from}`);
 }
 
-/** A bar's change dialog, opened from the keyboard (the same on a phone and a laptop). */
-async function changeBar(page: Page, name: RegExp): Promise<Locator> {
-	const bar = page.locator('[data-timeline]').getByRole('button', { name }).first();
+/**
+ * A bar's change dialog, opened from the keyboard. From 768 px it is the bar on the timeline; on a
+ * phone the Schedule is a list (D13) whose items open the same dialog, so the item is pressed
+ * (its name is "Layout review, Lumen film, 7-11 Dec ...", the bar's is "Layout review, review of
+ * Lumen film, ..."): `names` gives both.
+ */
+async function changeBar(c: Ctx, names: { bar: RegExp; item: RegExp }): Promise<Locator> {
+	const where = c.phone ? c.page.locator('[data-schedule-list]') : c.page.locator('[data-timeline]');
+	const bar = where.getByRole('button', { name: c.phone ? names.item : names.bar }).first();
 	await bar.focus();
-	await page.keyboard.press('Enter');
+	await c.page.keyboard.press('Enter');
 	return bar;
 }
 
@@ -543,7 +549,7 @@ export const DIALOGS: DialogRow[] = [
 		mainName: 'Ask the client',
 		open: async (c) => {
 			await schedule(c, 'project');
-			const bar = await changeBar(c.page, /^Layout review, review of Lumen film,/);
+			const bar = await changeBar(c, { bar: /^Layout review, review of Lumen film,/, item: /^Layout review, Lumen film,/ });
 			const change = c.page.getByRole('dialog', { name: /^Change: Layout review/ });
 			await change.getByRole('button', { name: 'Move the end 1 week later' }).click();
 			await change.getByRole('button', { name: 'Save' }).click();
@@ -569,7 +575,7 @@ export const DIALOGS: DialogRow[] = [
 		mainName: 'Confirm',
 		open: async (c) => {
 			await schedule(c, 'person');
-			const bar = await changeBar(c.page, /^Client review,/);
+			const bar = await changeBar(c, { bar: /^Client review,/, item: /^Client review,/ });
 			const change = c.page.getByRole('dialog', { name: /^Change: Client review/ });
 			await change.getByRole('button', { name: 'Move the whole bar 1 day later' }).click();
 			await change.getByRole('button', { name: 'Save' }).click();
@@ -588,7 +594,7 @@ export const DIALOGS: DialogRow[] = [
 		mainName: 'Save',
 		open: async (c) => {
 			await schedule(c, 'person');
-			return changeBar(c.page, /^Storyboard,/);
+			return changeBar(c, { bar: /^Storyboard,/, item: /^Storyboard,/ });
 		},
 		dialog: dialogNamed(/^Change: Storyboard/),
 		main: (d) => d.getByRole('button', { name: 'Save' })
