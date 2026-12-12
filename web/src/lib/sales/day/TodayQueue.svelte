@@ -69,10 +69,6 @@
 </div>
 
 <style>
-	.today :global([data-testid='today-row-outside'] .name),
-	.today :global([data-testid='today-row-outside'] .detail) {
-		color: var(--text-2);
-	}
 	.none {
 		margin: 0 0 var(--space-6);
 		color: var(--text-2);
