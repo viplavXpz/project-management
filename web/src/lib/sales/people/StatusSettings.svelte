@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Sales settings: the statuses and the six quick buttons (design §6.2, Part 2). A list saved in
-	 * place: each change is its own request. Name, code, lane, "Needs a date", "Quick button" and
+	 * place: each change is its own request. Name, code, stage, "Needs a date", "Quick button" and
 	 * "Hidden" are in a small edit panel, the order and Delete are in the "…" menu. The server says
 	 * which statuses are the tool's own (never deleted) and how many people are on each.
 	 */
@@ -210,7 +210,7 @@
 			{#snippet children(a)}<input class="input" value={draft.short_code} oninput={(e) => typeCode(e.currentTarget.value)} {...a.input} data-testid="status-code" />{/snippet}
 		</Field>
 		{#if isNew || (editing && !editing.system)}
-			<Field label="Lane" width="date">
+			<Field label="Stage" width="date">
 				{#snippet children(a)}
 					<Select
 						value={draft.lane}

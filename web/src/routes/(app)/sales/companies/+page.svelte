@@ -54,6 +54,7 @@
 			loading = false;
 		}
 	}
+	// The owner is sent only to a caller who sees every owner (the server), who has its column.
 	const detail = (c: CompanyItem) => [c.segment, c.location].filter(Boolean).join(' · ');
 	const filtered = $derived(data.q !== '' || data.unassigned);
 	const columns = $derived({
@@ -92,11 +93,12 @@
 		<EmptyState line={filtered ? 'No company matches.' : 'No companies yet.'} />
 	{/snippet}
 	{#each items as c (c.id)}
+		{#snippet ownerCell()}<span class="ui-cell-text">{c.owner_name ?? 'Unassigned'}</span>{/snippet}
 		<ListRow
 			name={c.name}
 			href="/sales/companies/{c.id}"
 			detail={detail(c)}
-			next={canSeeAll ? (c.owner_name ?? 'Unassigned') : undefined}
+			next={canSeeAll ? ownerCell : undefined}
 			date={`${c.people_count} ${c.people_count === 1 ? 'person' : 'people'}`}
 			testid="company-row"
 		/>

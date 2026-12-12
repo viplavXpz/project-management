@@ -155,6 +155,26 @@ test('at phone width the lead reaches Team, Numbers and Settings through the bot
 	await expect(page.getByRole('heading', { name: 'Statuses', level: 1 })).toBeVisible();
 });
 
+test('at phone width a rep row keeps a gap between each label and its number', async ({ page }) => {
+	// Area review: "Called2 of 50" ran together; a flex cell drops a trailing space.
+	await page.setViewportSize({ width: 390, height: 844 });
+	await signInAs(page, f.lead.email);
+	await page.goto('/sales/team');
+	await hydrated(page);
+	const row = page.getByTestId('board-row').first();
+	await expect(row).toBeVisible();
+	const gaps = await row.locator('.what').evaluateAll((spans) =>
+		spans.map((span) => {
+			const number = span.nextSibling as Text;
+			const r = document.createRange();
+			r.selectNodeContents(number);
+			return Math.round(r.getBoundingClientRect().left - span.getBoundingClientRect().right);
+		})
+	);
+	expect(gaps).toHaveLength(3);
+	for (const g of gaps) expect(g).toBeGreaterThanOrEqual(3);
+});
+
 test('at phone width the total carries its labels', async ({ page }) => {
 	// QA I6: the Total card showed bare numbers (4, 1, 0, 0%…).
 	const person = f.people.find((p) => p.owner_id === f.rep_a.id)!;

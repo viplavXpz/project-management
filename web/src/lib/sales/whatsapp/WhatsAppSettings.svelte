@@ -152,7 +152,7 @@
 		<List
 			label="Templates"
 			count={templates.length}
-			columns={{ name: 'What the team sees', detail: 'Language', status: 'Who can send it', menu: true, statusWidth: '12rem' }}
+			columns={{ name: 'What the team sees', detail: 'Language and fields', status: 'Who can send it', menu: true, statusWidth: '12rem' }}
 			testid="wa-templates"
 		>
 			{#snippet side()}<button type="button" class="btn quiet small" onclick={() => openAt(-1)} data-testid="wa-add">Add a template</button>{/snippet}

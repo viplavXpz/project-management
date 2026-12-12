@@ -43,6 +43,9 @@ describe('the next step is a sentence (UI review finding 3)', () => {
 		expect(nextStep(person({ follow_up_on: '2026-12-18' }), ctx)).toBe('Call back on Fri 18 Dec');
 		expect(nextStep(person({ follow_up_on: '2026-12-18', follow_up_time: '10:30:00' }), ctx)).toBe('Call back on Fri 18 Dec at 10:30 am');
 	});
+	it('says Call back by the status key when a studio renamed the status', () => {
+		expect(nextStep(person({ statusName: 'Ring again', follow_up_on: '2026-12-11', follow_up_time: '15:00:00' }), ctx)).toBe('Call back today at 3 pm');
+	});
 	it('says a call back that is late', () => {
 		expect(nextStep(person({ follow_up_on: '2026-12-09' }), ctx)).toBe('Call back on Wed 9 Dec, late');
 	});

@@ -129,7 +129,7 @@
 				<input type="checkbox" checked={all} onchange={(e) => toggleAll(e.currentTarget.checked)} data-testid="parked-all" />
 				Select all
 			</label>
-			<span class="count" id="parked-picked">{none ? 'Select leads to act on them' : `${plural(picked.length)} selected`}</span>
+			{#if !none}<span class="count" aria-live="polite">{plural(picked.length)} selected</span>{/if}
 		</div>
 		<div class="act">
 			<div class="pick">
@@ -146,6 +146,7 @@
 					<button type="button" class="btn quiet" aria-disabled={none ? 'true' : undefined} aria-describedby={none ? 'parked-picked' : undefined} onclick={close} data-testid="parked-close">Close</button>
 				</div>
 			</div>
+			{#if none}<p class="why" id="parked-picked">Select leads to bring them back or close them.</p>{/if}
 		</div>
 	</div>
 
@@ -219,6 +220,16 @@
 	.count {
 		color: var(--text-2);
 	}
+	.with .btn {
+		white-space: nowrap;
+	}
+	/* Why the buttons are greyed, right under them. */
+	.why {
+		flex-basis: 100%;
+		margin: 0;
+		color: var(--text-2);
+		text-align: end;
+	}
 	@media (max-width: 767px) {
 		.bar,
 		.act,
@@ -229,6 +240,9 @@
 		.who {
 			flex-direction: row;
 			align-items: center;
+		}
+		.why {
+			text-align: start;
 		}
 		.with {
 			flex-wrap: wrap;

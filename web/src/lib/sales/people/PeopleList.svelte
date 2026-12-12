@@ -121,7 +121,7 @@
 		<input
 			type="search"
 			class="input"
-			placeholder="Search name, company, email or number"
+			placeholder="Name, company, email, number"
 			maxlength="100"
 			bind:value={text}
 			oninput={typing}
@@ -201,12 +201,13 @@
 				data-testid="person-pick"
 			/>
 		{/snippet}
+		{#snippet ownerCell()}<span class="ui-cell-text">{owner(p)}</span>{/snippet}
 		<ListRow
 			name={p.name}
 			href="/sales/people/{p.id}"
 			detail={company(p)}
 			next={p.follow_up_on ? rowDay(p.follow_up_on, today) : ''}
-			date={canSeeAll ? owner(p) : undefined}
+			date={canSeeAll ? ownerCell : undefined}
 			menu={[
 				...(p.main_phone ? [{ label: 'Copy number', onselect: () => void navigator.clipboard?.writeText(p.main_phone ?? '') }] : []),
 				...(p.company_id ? [{ label: 'Open company', href: `/sales/companies/${p.company_id}` }] : [])
@@ -240,10 +241,10 @@
 		align-items: center;
 		margin-bottom: var(--space-4);
 	}
-	/* One row at desktop width: the search takes what the filters leave. */
+	/* The search keeps room for its words; the filters wrap under it when the page is narrow. */
 	.search {
-		flex: 1 1 12rem;
-		min-width: 0;
+		flex: 1 1 16rem;
+		min-width: 16rem;
 	}
 	.search input {
 		width: 100%;
@@ -253,9 +254,6 @@
 		min-width: 0;
 	}
 	@media (min-width: 900px) {
-		.bar {
-			flex-wrap: nowrap;
-		}
 		.bar > :global(.btn),
 		.bar > :global(.check) {
 			flex: none;

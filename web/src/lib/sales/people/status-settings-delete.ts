@@ -65,7 +65,7 @@ export const STATUS_MESSAGES: Record<string, string> = {
 	code_taken: 'Another status already has that code.',
 	invalid_status: 'Give the status a name of up to 40 characters.',
 	too_many_quick_buttons: 'Six quick buttons at most. Turn one off first.',
-	lane_fixed: 'The tool sets this status itself. Its lane stays.',
+	lane_fixed: 'The tool sets this status itself. Its stage stays.',
 	system_status: 'The tool sets this status itself. Hide it instead.',
 	move_to_required: 'Pick a status to move its people to.',
 	invalid_move_to: 'Pick another status that is not hidden.',

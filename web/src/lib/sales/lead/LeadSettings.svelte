@@ -51,28 +51,28 @@
 	{#if failed}
 		<p class="muted">The team board settings could not be loaded.</p>
 	{:else if form}
-		<form onsubmit={save} novalidate>
+		<form onsubmit={save} novalidate class:wide={part === 'reasons'}>
 			{#if part === 'board'}
 			<p class="intro">The team board flags a rep when one of these is true.</p>
 			<div class="rules">
 				<p class="rule" data-testid="rule-pickup">
 					Flag a rep whose pick-up rate is under
 					<UnitBox bind:value={form!.pickupPercent} min={1} max={100} aria-label="Pick-up rate, percent of the team's" data-testid="board-pickup-percent" />
-					% of the team's over the last
+					<span class="nw">% of the team's</span> over the last
 					<UnitBox bind:value={form!.pickupDays} min={1} max={14} aria-label="Working days to look at" data-testid="board-pickup-days" />
-					working days, once they have made
+					<span class="nw">working days,</span> once they have made
 					<UnitBox bind:value={form!.pickupMinDials} min={0} aria-label="Fewest dials before a rep is flagged" data-testid="board-pickup-dials" />
-					dials.
+					<span class="nw">dials.</span>
 				</p>
 				<p class="rule" data-testid="rule-late">
 					Flag a rep with more than
 					<UnitBox bind:value={form!.lateFollowUps} min={0} aria-label="Late follow-ups before a rep is flagged" data-testid="board-late" />
-					late follow-ups.
+					<span class="nw">late follow-ups.</span>
 				</p>
 				<p class="rule" data-testid="rule-fresh">
 					Warn when fresh leads cover fewer than
 					<UnitBox bind:value={form!.freshDays} min={1} max={60} aria-label="Working days fresh leads must cover" data-testid="board-fresh" />
-					working days.
+					<span class="nw">working days.</span>
 				</p>
 			</div>
 			{:else}
@@ -92,6 +92,13 @@
 		gap: var(--space-4);
 		justify-items: start;
 	}
+	/* The reasons box takes the whole width of the page's column. */
+	.lead-settings form.wide {
+		justify-items: stretch;
+	}
+	.nw {
+		white-space: nowrap;
+	}
 	.intro {
 		margin: 0;
 		color: var(--text-2);
@@ -103,7 +110,7 @@
 	/* A rule is a sentence with its numbers inside it: the boxes sit in the line of words. */
 	.rule {
 		margin: 0;
-		line-height: 3rem;
+		line-height: 2.5rem;
 	}
 	.rule :global(.box) {
 		margin-inline: var(--space-1);

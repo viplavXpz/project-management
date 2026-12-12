@@ -213,6 +213,12 @@
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}
+	/* A cell that holds words, not a date (an owner, a count): wrap its content in this for the
+	   detail's own type; the date columns are small and grey. */
+	:global(.ui-cell-text) {
+		font: var(--t-body);
+		color: var(--text);
+	}
 	.lead {
 		display: grid;
 		place-items: center;
@@ -306,6 +312,11 @@
 		}
 		.next {
 			grid-area: next;
+		}
+		:global(.ui-cell-text) {
+			font: var(--t-label);
+			font-weight: 400;
+			color: var(--text-2);
 		}
 		.date {
 			grid-area: date;

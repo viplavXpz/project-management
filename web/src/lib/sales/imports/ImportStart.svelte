@@ -115,9 +115,10 @@
 
 	<FormMessage {message} />
 	<div class="actions">
-		<button type="button" class="btn" aria-disabled={busy || !ready ? 'true' : undefined} onclick={check} data-testid="import-check">
+		<button type="button" class="btn" aria-disabled={busy || !ready ? 'true' : undefined} aria-describedby={!ready ? 'import-check-why' : undefined} onclick={check} data-testid="import-check">
 			{busy ? 'Reading' : source === 'file' ? 'Check the file' : 'Check the list'}
 		</button>
+		{#if !ready}<span class="note" id="import-check-why" data-testid="import-check-why">{source === 'file' ? 'Choose a file first.' : 'Choose a list first.'}</span>{/if}
 	</div>
 </section>
 
@@ -165,6 +166,8 @@
 	}
 	.actions {
 		display: flex;
-		gap: var(--space-2);
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
 	}
 </style>

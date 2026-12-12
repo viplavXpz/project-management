@@ -69,7 +69,8 @@ export function nextStep(
 	}
 	const late = on < ctx.today ? ', late' : '';
 	const at = time ? ` at ${time}` : '';
-	if (p.status === 'CB') return `${p.statusName} ${when}${at}${late}`;
+	// By its key, not its name: a studio that renamed Call back still reads "Call back today at 3 pm".
+	if (p.status === 'CB') return `Call back ${when}${at}${late}`;
 	return `${p.statusName}, follow up ${when}${at}${late}`;
 }
 

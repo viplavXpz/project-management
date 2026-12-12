@@ -32,8 +32,8 @@
 		{@const n = repColumns(rep)}
 		<!-- On a phone a row stacks and the heading row is gone: each number says what it is. -->
 		{#snippet detail()}<span class="what">Called </span>{n.called}{/snippet}
-		{#snippet next()}<span class="what">Pick-up </span>{n.pickup}{/snippet}
-		{#snippet date()}<span class="what">Meetings </span>{n.meetings}{/snippet}
+		{#snippet next()}<span class="ui-cell-text"><span class="what">Pick-up </span>{n.pickup}</span>{/snippet}
+		{#snippet date()}<span class="ui-cell-text"><span class="what">Meetings </span>{n.meetings}</span>{/snippet}
 		<ListRow
 			name={rep.name}
 			href={repHref(rep)}
@@ -65,6 +65,8 @@
 		.what {
 			display: inline;
 			color: var(--text-2);
+			/* The row is a flex box there, which drops a trailing space: the gap is a margin. */
+			margin-right: 0.4em;
 		}
 	}
 	.late {

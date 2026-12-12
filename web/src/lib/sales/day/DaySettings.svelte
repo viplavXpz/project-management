@@ -105,13 +105,14 @@
 				Alternate morning and afternoon
 			</label>
 			<div class="hours">
-				<Field label="Working hours start (each person's own time)" width="date">
+				<Field label="Working hours start" width="date">
 					{#snippet children(a)}<Select bind:value={start} options={timeOptions([start])} {...a.kit} testid="day-start" />{/snippet}
 				</Field>
 				<Field label="Working hours end" width="date">
 					{#snippet children(a)}<Select bind:value={end} options={timeOptions([end])} {...a.kit} testid="day-end" />{/snippet}
 				</Field>
 			</div>
+			<p class="hours-note">The hours are each person's own time.</p>
 		</form>
 
 		{#if loaded}
@@ -132,6 +133,12 @@
 	/* The switch's label is as wide as its words, not the form (a click beside it does nothing). */
 	.rule :global(.check) {
 		justify-self: start;
+	}
+	.hours-note {
+		margin: calc(var(--space-2) * -1) 0 0;
+		color: var(--text-2);
+		font: var(--t-label);
+		font-weight: 400;
 	}
 	.hours {
 		display: flex;

@@ -2,7 +2,7 @@
 	/** The numbers of one cut, a total at the foot, and the reasons for "not going ahead". */
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
-	import { COLUMNS, HELP, cells, countLine, cutLabel, per100, type NumbersResponse } from './numbers';
+	import { COLUMNS, HELP, cells, cutLabel, groupName, per100, type NumbersResponse } from './numbers';
 
 	let { numbers }: { numbers: NumbersResponse } = $props();
 	const withList = $derived(numbers.by === 'list');
@@ -11,7 +11,8 @@
 {#if numbers.rows.length === 0}
 	<EmptyState line="No calls or meetings in these days." testid="numbers-empty" />
 {:else}
-	<p class="count" data-testid="numbers-count">{countLine(numbers.by, numbers.rows.length)}</p>
+	<!-- The same heading as every list: its name and its count in a grey pill. -->
+	<h2 class="heading" data-testid="numbers-count">{groupName(numbers.by)} <span class="pill">{numbers.rows.length}</span></h2>
 	<table class="data numbers" aria-label="Numbers by {cutLabel(numbers.by).toLowerCase()}">
 		<thead>
 			<tr>
@@ -46,6 +47,15 @@
 			</tr>
 		</tfoot>
 	</table>
+	<!-- The column words are on hover for a mouse; this is the same for a finger. -->
+	<details class="means" data-testid="numbers-means">
+		<summary>What these columns mean</summary>
+		<dl>
+			{#each COLUMNS as c (c.label)}
+				<div><dt>{c.label}</dt><dd>{HELP[c.label]}</dd></div>
+			{/each}
+		</dl>
+	</details>
 {/if}
 
 {#if numbers.reasons.length > 0}
@@ -63,10 +73,43 @@
 	.numbers {
 		margin-bottom: var(--space-5);
 	}
-	.count {
+	.heading {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
 		margin: 0 0 var(--space-2);
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.pill {
+		display: inline-flex;
+		align-items: center;
+		min-height: 20px;
+		padding: 0 var(--space-2);
+		border-radius: var(--radius-round);
+		background: var(--surface-3);
+		color: var(--text-2);
+		font: var(--t-tiny);
+	}
+	.means {
+		margin: 0 0 var(--space-5);
+	}
+	.means summary {
 		color: var(--text-2);
 		font: var(--t-label);
+	}
+	.means dl {
+		display: grid;
+		gap: var(--space-2);
+		margin: var(--space-3) 0 0;
+	}
+	.means dt {
+		font: var(--t-label);
+		color: var(--text-strong);
+	}
+	.means dd {
+		margin: 0;
+		color: var(--text-2);
 	}
 	tbody th,
 	tfoot th {

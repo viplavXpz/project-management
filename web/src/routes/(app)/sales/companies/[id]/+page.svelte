@@ -26,6 +26,7 @@
 
 	// The title is the name (UI redesign: the page has no Name field). It is changed from the "…"
 	// menu, so nobody loses the way to rename a company.
+	let onboardEntry = $state<{ label: string; onselect: () => void } | null>(null);
 	let renaming = $state(false);
 	let nameDraft = $state('');
 	let nameMessage = $state('');
@@ -49,12 +50,12 @@
 
 <svelte:head><title>{company.name} · Sales</title></svelte:head>
 
-<PageHeader title={company.name} {meta} parent={{ label: 'Companies', href: '/sales/companies' }} menu={[{ label: 'Rename company…', onselect: startRename }]}>
+<PageHeader title={company.name} {meta} parent={{ label: 'Companies', href: '/sales/companies' }} menu={[{ label: 'Rename company…', onselect: startRename }, ...(onboardEntry ? [onboardEntry] : [])]}>
 	{#snippet side()}
 		{#if canMove}
 			<button type="button" class="btn quiet" onclick={() => (moving = true)} data-testid="company-move">Move to…</button>
 		{/if}
-		<OnboardButton companyId={company.id} />
+		<OnboardButton companyId={company.id} onentry={(e) => (onboardEntry = e)} />
 	{/snippet}
 </PageHeader>
 

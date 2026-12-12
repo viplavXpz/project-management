@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COLUMNS, HELP, cells, countLine, cutLabel, per100, query, rangeOk, rate, talk } from './numbers';
+import { COLUMNS, HELP, cells, countLine, cutLabel, groupName, per100, query, rangeOk, rate, talk } from './numbers';
 
 const row = (over: Record<string, unknown> = {}) =>
 	({ key: 'k', label: 'K', dials: 10, people_called: 8, pickups: 2, pickup_rate: 0.2, talk_minutes: 5, meetings: 1, discovery_done: 0, onboarded: 0, not_going_ahead: 0, ...over }) as never;
@@ -53,5 +53,8 @@ describe('the count over the table', () => {
 		expect(countLine('list', 2)).toBe('2 import lists');
 		expect(countLine('country', 3)).toBe('3 countries');
 		expect(countLine('segment', 0)).toBe('0 segments');
+	});
+	it('names the table over its count like every list: the plural, first letter up', () => {
+		expect(['week', 'rep', 'list', 'segment', 'country'].map((b) => groupName(b as never))).toEqual(['Weeks', 'Reps', 'Import lists', 'Segments', 'Countries']);
 	});
 });

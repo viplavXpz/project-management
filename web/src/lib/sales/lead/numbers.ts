@@ -25,6 +25,12 @@ export function countLine(by: By, n: number): string {
 	return `${n} ${n === 1 ? (by === 'country' ? 'country' : word) : many}`;
 }
 
+/** The table's name over its count: "Weeks", "Reps", "Import lists". */
+export function groupName(by: By): string {
+	const plural = countLine(by, 2).slice(2);
+	return plural.charAt(0).toUpperCase() + plural.slice(1);
+}
+
 /** The query string of the page and of its CSV (the same filters). */
 export function query(f: { from: string; to: string; by: By; repId?: string }): string {
 	const q = new URLSearchParams({ from: f.from, to: f.to, by: f.by });

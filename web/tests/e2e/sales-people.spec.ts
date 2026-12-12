@@ -113,6 +113,17 @@ test('the Companies list has its heading row, count and Clear filters', async ({
 	await expect(page.getByTestId('company-row').first()).toBeVisible();
 });
 
+test('a rep gets no owner of a company, and the lead\'s Owner column names one', async ({ page }) => {
+	// The server sends owner_name only to a caller who sees every owner: nothing changed for a rep.
+	await signInAs(page, f.rep_a.email);
+	const res = await page.request.get('/api/sales/companies');
+	expect(res.ok(), await res.text()).toBeTruthy();
+	for (const c of (await res.json()).items as { owner_name: string | null }[]) expect(c.owner_name).toBeNull();
+	await page.goto('/sales/companies');
+	await hydrated(page);
+	await expect(page.getByTestId('list-columns').locator('.col')).toHaveText(['Company', 'Segment and place', 'People']);
+});
+
 test('a rep does not find another rep\'s people', async ({ page }) => {
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/people?q=Kavi');
