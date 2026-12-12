@@ -32,7 +32,7 @@
 	import { columnTemplate } from './list-columns';
 	import type { Action, MenuEntry } from './types';
 
-	let { name, href, onopen, tone, toneWord, detail, next, date, status, action, menu, lead, statusWidth = '9rem', selected = false, dense = false, compact = false, id, testid, guide }: {
+	let { name, href, onopen, tone, toneWord, detail, next, date, status, action, menu, lead, statusWidth = '9rem', dateWidth = '7.5rem', selected = false, dense = false, compact = false, id, testid, guide }: {
 		name: string;
 		/** Where the name leads. */
 		href?: string;
@@ -52,6 +52,8 @@
 		/** The status column's width, the same on every row of a list: wider where a pill has more
 		 *  words ("Behind on follow-ups"); a pill is never cut. */
 		statusWidth?: string;
+		/** As `statusWidth`, for the date column (default 7.5rem). */
+		dateWidth?: string;
 		/** The row's own button. */
 		action?: Action | null;
 		/** The "..." items; the menu is named "More for {name}". */
@@ -72,7 +74,7 @@
 	} = $props();
 
 	/** The same template as `List`'s heading row (list-columns.ts). */
-	const columns = $derived(columnTemplate({ lead: !!lead, detail: detail !== undefined, next: next !== undefined, date: date !== undefined, status: !!status, action: action !== undefined, menu: !!menu }, statusWidth));
+	const columns = $derived(columnTemplate({ lead: !!lead, detail: detail !== undefined, next: next !== undefined, date: date !== undefined, status: !!status, action: action !== undefined, menu: !!menu }, statusWidth, dateWidth));
 </script>
 
 <li class="row" class:selected class:dense class:compact class:opens={href || onopen} class:has-menu={menu} class:has-lead={lead} {id} data-testid={testid} data-guide={guide} style:--columns={columns}>

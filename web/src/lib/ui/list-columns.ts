@@ -18,6 +18,8 @@ export interface ListColumns {
 	menu?: boolean;
 	/** As `ListRow`'s `statusWidth`; give the same value to both. */
 	statusWidth?: string;
+	/** As `ListRow`'s `dateWidth` (default 7.5rem); give the same value to both. */
+	dateWidth?: string;
 }
 
 /** Which columns a row has. */
@@ -31,13 +33,13 @@ export interface ColumnPresence {
 	menu?: boolean;
 }
 
-export function columnTemplate(has: ColumnPresence, statusWidth = '9rem'): string {
+export function columnTemplate(has: ColumnPresence, statusWidth = '9rem', dateWidth = '7.5rem'): string {
 	return [
 		has.lead && 'var(--hit)',
 		'minmax(0, 1.3fr)',
 		has.detail && 'minmax(0, 1.6fr)',
 		has.next && 'minmax(0, 1.3fr)',
-		has.date && 'minmax(0, 7.5rem)',
+		has.date && `minmax(0, ${dateWidth})`,
 		has.status && `minmax(0, ${statusWidth})`,
 		has.action && 'minmax(0, 11rem)',
 		has.menu && 'var(--hit)'
@@ -65,6 +67,7 @@ export function headingCells(c: ListColumns): HeadingCell[] {
 export function headingTemplate(c: ListColumns): string {
 	return columnTemplate(
 		{ lead: c.lead, detail: c.detail !== undefined, next: c.next !== undefined, date: c.date !== undefined, status: c.status !== undefined, action: c.action !== undefined, menu: c.menu },
-		c.statusWidth
+		c.statusWidth,
+		c.dateWidth
 	);
 }

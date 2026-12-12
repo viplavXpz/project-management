@@ -319,7 +319,7 @@
 	const filtered = $derived(
 		searching && query.trim() ? { note: `Showing ${found.length} of ${data.users.length}`, onclear: () => (query = '') } : undefined
 	);
-	const columns = { name: 'Name', detail: 'Contact', date: 'Last here', status: 'Role', menu: true, statusWidth: '12rem' };
+	const columns = { name: 'Name', detail: 'Contact', date: 'Last here', status: 'Role', menu: true, statusWidth: '12rem', dateWidth: '11rem' };
 
 	function accessEnd(u: User): boolean {
 		return u.is_freelancer && !!u.access_ends_on && u.status !== 'deactivated' && manageable(u);
@@ -346,7 +346,7 @@
 
 {#snippet people(users: User[])}
 	{#each users as u (u.id)}
-		<ListRow name={u.display_name} statusWidth="12rem" menu={manageable(u) ? menu(u) : []} testid="person-row">
+		<ListRow name={u.display_name} statusWidth="12rem" dateWidth="11rem" menu={manageable(u) ? menu(u) : []} testid="person-row">
 			{#snippet detail()}
 				<span class="contact">{contact(u)}</span>
 				{#if !manageable(u)}
@@ -355,7 +355,7 @@
 			{/snippet}
 			{#snippet date()}
 				{#if accessEnd(u)}
-					<span class="ends">Access ends</span>
+					<span class="endrow"><span class="ends">Access ends</span>
 					<InlineEdit
 						as="date"
 						label={`Access end date for ${u.display_name}`}
@@ -363,7 +363,7 @@
 						min={today}
 						save={(access_ends_on) => patch(u, { access_ends_on })}
 						done={(d) => `${u.display_name}'s access now ends ${rowDay(d)}`}
-					/>
+					/></span>
 				{:else if u.access_ends_on}
 					<span>Access ended {rowDay(u.access_ends_on)}</span>
 				{:else}
@@ -458,8 +458,20 @@
 		overflow-wrap: anywhere;
 		hyphens: auto;
 	}
+	/* "Access ends Tue 22 Dec" on one line, not the label far above a tall date button. */
+	.endrow {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		column-gap: var(--space-1);
+	}
+	.endrow :global(.inline) {
+		width: auto;
+	}
+	.endrow :global(.rest) {
+		width: auto;
+	}
 	.ends {
-		margin-right: var(--space-1);
 		color: var(--text-2);
 	}
 </style>

@@ -435,16 +435,16 @@
 	<div class="plan-head">
 		<h2 tabindex="-1">Milestones</h2>
 		<p data-testid="plan-status">{planLine}</p>
+		<p class="client-note" data-testid="client-note">
+			{#if project.studio_note}Note to the client: “{project.studio_note.body}”{:else}No note to the client.{/if}
+			{#if has('studio_note.post') && !data.previewing}
+				<button type="button" class="btn quiet small" aria-label={project.studio_note ? 'Change the note to the client' : 'Write a note to the client'} onclick={() => (note = { id, name: project.name })}>{project.studio_note ? 'Change' : 'Write'}</button>
+			{/if}
+		</p>
 		{#if canEdit && !project.archived && !editing && milestones.length > 0}
 			<button type="button" class="btn quiet small" disabled={!ready} onclick={() => ((editing = true), panel.close())}>Edit the plan</button>
 		{/if}
 	</div>
-	<p class="client-note" data-testid="client-note">
-		{#if project.studio_note}Note to the client: “{project.studio_note.body}”{:else}No note to the client.{/if}
-		{#if has('studio_note.post') && !data.previewing}
-			<button type="button" class="btn quiet small" aria-label={project.studio_note ? 'Change the note to the client' : 'Write a note to the client'} onclick={() => (note = { id, name: project.name })}>{project.studio_note ? 'Change' : 'Write'}</button>
-		{/if}
-	</p>
 	{#if plan.plan_status === 'confirmed' && plan.snapshot?.on_behalf}
 		<p class="small" data-testid="plan-record-note">Note for the record: “{plan.snapshot.on_behalf.note}”</p>
 	{/if}
@@ -744,15 +744,16 @@
 		font-weight: 400;
 		color: var(--text-2);
 	}
-	/* The client's note stands with the plan it is about, under the plan's own line. */
-	.client-note {
+	/* The client's note stands with the plan it is about: beside the plan's own line when there is
+	   room, under it on a phone (the head wraps). */
+	.plan-head .client-note {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0 var(--space-3);
+		flex: 1.4 1 16rem;
 		margin: 0;
 		padding: var(--space-2) 0;
-		border-bottom: 1px solid var(--border);
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);

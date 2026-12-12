@@ -162,5 +162,10 @@
 		.label {
 			min-height: 28px;
 		}
+		/* The project's name has a line of its own: a name never breaks one letter to a line. */
+		td:last-child {
+			grid-column: 1 / -1;
+			overflow-wrap: break-word;
+		}
 	}
 </style>

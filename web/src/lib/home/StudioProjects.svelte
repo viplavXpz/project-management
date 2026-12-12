@@ -20,7 +20,7 @@
 	};
 </script>
 
-<PageHeader title="Projects">
+<PageHeader title="Projects" meta={`${shown.length} ${shown.length === 1 ? 'project' : 'projects'}`}>
 	{#snippet side()}
 		<input class="input find" type="search" aria-label="Find a project" placeholder="Find a project" autocomplete="off" bind:value={query} />
 	{/snippet}

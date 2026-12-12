@@ -97,6 +97,7 @@
 				<div class="what">
 					<span class="name" id="email-name">Email</span>
 					<span class="detail">{settings.email.address ?? 'No address on your account'}</span>
+					{#if emailOn}<span id="email-note" class="detail why">Sign-in codes and alerts use email, so it cannot be turned off.</span>{/if}
 				</div>
 				<!-- It cannot be switched off here: the words say so, not a switch that does nothing. -->
 				<span class="always" id="email-state" data-testid="email-always">{emailOn ? 'Always on' : 'Not reaching you'}</span>
@@ -118,7 +119,6 @@
 				/>
 			</li>
 		</ul>
-		{#if emailOn}<p id="email-always" class="note">Sign-in codes and alerts use email, so it cannot be turned off.</p>{/if}
 		<!-- Only when something is off: the sentence says what, and why. -->
 		{#if !settings.whatsapp.available || !settings.whatsapp.on || settings.whatsapp.unreachable || settings.whatsapp.opted_out_by_reply}
 			<p id="wa-status" class="note">{whatsappStatus(settings)}</p>
@@ -270,6 +270,9 @@
 		font: var(--t-label);
 		color: var(--text-strong);
 		white-space: nowrap;
+	}
+	.why {
+		flex-basis: 100%;
 	}
 	.detail {
 		color: var(--text-2);

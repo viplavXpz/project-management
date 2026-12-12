@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
 	menuPath,
+	ownPlace,
 	backFromSettings,
 	barItems,
 	brandName,
@@ -106,6 +107,11 @@ describe('the brief', () => {
 		expect(oldSettingsAddress('/sales/settings/day')).toBe('/settings/sales/day');
 		expect(oldSettingsAddress('/sales/settings/email')).toBe('/settings/sales/email');
 		expect(oldSettingsAddress('/sales/today')).toBeNull();
+	});
+	test('a back link names the person\'s own place', () => {
+		expect(ownPlace(admin)).toEqual({ label: 'Home', href: '/' });
+		expect(ownPlace(freelancer)).toEqual({ label: 'My work', href: '/my-work' });
+		expect(ownPlace(rep)).toEqual({ label: 'Today', href: '/sales/today' });
 	});
 	test('back from settings', () => {
 		expect(backFromSettings('/sales/people', rep)).toBe('/sales/people');

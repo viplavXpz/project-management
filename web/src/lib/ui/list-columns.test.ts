@@ -4,6 +4,7 @@ import { columnTemplate, headingCells } from './list-columns';
 describe('list columns', () => {
 	it('template_has_one_track_per_column_in_the_row_order', () => {
 		expect(columnTemplate({})).toBe('minmax(0, 1.3fr)');
+		expect(columnTemplate({ date: true }, '9rem', '11rem')).toBe('minmax(0, 1.3fr) minmax(0, 11rem)');
 		expect(columnTemplate({ detail: true, date: true })).toBe('minmax(0, 1.3fr) minmax(0, 1.6fr) minmax(0, 7.5rem)');
 		expect(columnTemplate({ lead: true, detail: true, date: true, status: true, action: true, menu: true })).toBe(
 			'var(--hit) minmax(0, 1.3fr) minmax(0, 1.6fr) minmax(0, 7.5rem) minmax(0, 9rem) minmax(0, 11rem) var(--hit)'

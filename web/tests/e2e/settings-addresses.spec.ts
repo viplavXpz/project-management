@@ -40,12 +40,12 @@ const MOVES: [old: string, hop: string, lands: string, heading: string][] = [
 	['/admin/roles/new?side=studio', '/settings/roles/new?side=studio', '/settings/roles/new?side=studio', 'New studio role'],
 	['/admin/clients', '/settings/clients', '/settings/clients', 'Clients'],
 	['/admin/calendar', '/settings/calendar', '/settings/calendar', 'Studio calendar'],
-	['/admin/health', '/settings/health', '/settings/health', 'System health'],
+	['/admin/health', '/settings/health', '/settings/health', 'Health'],
 	['/admin/audit?action=user.invited', '/settings/audit?action=user.invited', '/settings/audit?action=user.invited', 'Audit'],
 	// R3: Health is one page; its old parts land on it, at their section.
-	['/admin/jobs', '/settings/health/jobs', '/settings/health#jobs', 'System health'],
-	['/admin/notifications', '/settings/health/notifications', '/settings/health#notifications', 'System health'],
-	['/admin/system', '/settings/health/system', '/settings/health#system', 'System health'],
+	['/admin/jobs', '/settings/health/jobs', '/settings/health#jobs', 'Health'],
+	['/admin/notifications', '/settings/health/notifications', '/settings/health#notifications', 'Health'],
+	['/admin/system', '/settings/health/system', '/settings/health#system', 'Health'],
 	// The invite address opens the dialog over People (which then drops `?invite=1`).
 	['/admin/people/invite', '/settings/people/invite', '/settings/people', 'People'],
 	['/sales/settings', '/settings/sales', '/settings/sales/statuses', 'Statuses'],

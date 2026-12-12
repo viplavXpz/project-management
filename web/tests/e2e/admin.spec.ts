@@ -331,6 +331,19 @@ test('a custom role can be created and deleted; built-in roles cannot be deleted
 	await expect(page.getByTestId('role-row').filter({ hasText: 'Review lead' })).toHaveCount(0);
 });
 
+test('the Admin role reads as fixed: its name too, since the API refuses a new one', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	await open(page, '/settings/roles');
+	await page.getByTestId('role-row').filter({ hasText: 'Admin' }).first().getByRole('link', { name: 'Admin', exact: true }).click();
+	await expect(page.getByLabel('Name', { exact: true })).toBeDisabled();
+	await expect(page.getByTestId('builtin-fixed')).toHaveText('The Admin role cannot be changed.');
+	await expect(page.getByText('Nothing in this role can be changed.')).toBeVisible();
+	// Another built-in role keeps its name editable.
+	await open(page, '/settings/roles');
+	await page.getByRole('link', { name: 'Artist', exact: true }).click();
+	await expect(page.getByLabel('Name', { exact: true })).toBeEnabled();
+});
+
 test('the old addresses land on the right place', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	// Health is one page (R3): its old parts land on it at their section.

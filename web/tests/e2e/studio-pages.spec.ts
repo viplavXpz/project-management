@@ -371,3 +371,30 @@ test('undo_takes_back_a_date_changed_in_the_row', async ({ page }) => {
 	await toast(page, 'Order saved.').getByRole('button', { name: 'Undo' }).click();
 	await expect(page.getByTestId('milestone').first()).toContainText('Modelling');
 });
+
+test('fix_wave_projects_count_note_beside_plan_and_no_sideways_scroll_on_a_phone', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	// The list says how many projects it shows, in words, without a screen reader.
+	await open(page, '/projects');
+	const rows = await page.getByTestId('project-row').count();
+	await expect(page.locator('header.ph .meta')).toHaveText(`${rows} ${rows === 1 ? 'project' : 'projects'}`);
+	// The client's note stands beside the plan's own line when there is room.
+	const base = `/projects/${seed.project_visible}`;
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await open(page, base);
+	const status = (await page.getByTestId('plan-status').boundingBox())!;
+	const note = (await page.getByTestId('client-note').boundingBox())!;
+	expect(Math.abs(note.y - status.y), 'same line').toBeLessThan(30);
+	expect(note.x).toBeGreaterThan(status.x + status.width - 1);
+	// A phone: the note goes under the plan line, and no project tab scrolls the page sideways.
+	await page.setViewportSize({ width: 390, height: 800 });
+	for (const tab of ['', '/versions', '/files', '/history']) {
+		await open(page, base + tab);
+		const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+		expect(wide, `sideways scroll on ${tab || 'overview'}`).toBeLessThanOrEqual(0);
+	}
+	await open(page, base);
+	const s2 = (await page.getByTestId('plan-status').boundingBox())!;
+	const n2 = (await page.getByTestId('client-note').boundingBox())!;
+	expect(n2.y).toBeGreaterThan(s2.y);
+});

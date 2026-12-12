@@ -90,7 +90,22 @@
 		gap: var(--space-2);
 		flex: none;
 	}
+	.status {
+		min-width: 0;
+		max-width: 100%;
+	}
 	@media (max-width: 767px) {
+		/* A long reason ("Modelling is 3 days late") wraps inside the pill instead of widening the page. */
+		.status :global(.ui-pill) {
+			height: auto;
+			min-height: 22px;
+			padding-block: 2px;
+			white-space: normal;
+		}
+		.status :global(.ui-pill > span) {
+			overflow: visible;
+			text-overflow: clip;
+		}
 		.line {
 			flex-wrap: wrap;
 			gap: var(--space-2);

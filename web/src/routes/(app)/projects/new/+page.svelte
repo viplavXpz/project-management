@@ -2,6 +2,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
+	import { ownPlace } from '$lib/shell/items';
 	import { postJson } from '$lib/api/client';
 	import { istToday, rowDay } from '$lib/format';
 	import { acceptFor } from '$lib/upload/plan';
@@ -22,6 +23,7 @@
 	];
 
 	let { data } = $props();
+	const back = $derived(page.data.me ? ownPlace(page.data.me) : { label: 'Home', href: '/' });
 
 	const mutator = createMutator();
 	// Empty by default, always: the wrong client is the worst slip in a confidential product.
@@ -128,7 +130,7 @@
 </svelte:head>
 
 <div class="narrow">
-	<PageHeader title="New project" parent={{ label: 'Home', href: '/' }} />
+	<PageHeader title="New project" parent={back} />
 	<form class="ui-form" onsubmit={create} oninput={() => (message = '')} novalidate>
 		<Field label="Client" width="full" error={tried ? errors.client : ''} hint={client.trim() ? (known ? undefined : `${client.trim()} is a new client`) : undefined}>
 			{#snippet children(a)}

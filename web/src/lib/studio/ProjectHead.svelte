@@ -4,6 +4,8 @@
 	The page says what the buttons do.
 -->
 <script lang="ts">
+	import { page } from '$app/state';
+	import { ownPlace } from '$lib/shell/items';
 	import { rowDay } from '$lib/format';
 	import type { StudioHead } from '$lib/project/head';
 	import ProjectTabs from '$lib/project/ProjectTabs.svelte';
@@ -28,9 +30,11 @@
 
 	const project = $derived(head.project);
 	const today = $derived(head.today);
+	/** Back goes to the person's own place: not "Home" to someone who has none. */
+	const back = $derived(page.data.me ? ownPlace(page.data.me) : { label: 'Home', href: '/' });
 </script>
 
-<PageHeader title={project.name} parent={{ label: 'Home', href: '/' }} {menu}>
+<PageHeader title={project.name} parent={back} {menu}>
 	{#snippet status()}
 		{#if project.archived}<Status kind="not_started" text="Archived" />
 		{:else if project.health !== 'on_track'}<span data-testid="health"><Status kind={project.health} text={healthText(project.health, project.health_reason, today)} /></span>{/if}

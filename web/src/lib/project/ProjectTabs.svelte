@@ -78,4 +78,14 @@
 		text-decoration: none;
 		white-space: nowrap;
 	}
+	/* Five tabs fit a 390 px phone (People was cut off at the edge). */
+	@media (max-width: 767px) {
+		.project-tabs {
+			gap: 0;
+		}
+		.project-tabs a.ui-tabs__tab {
+			padding: 0 var(--space-2);
+			font-size: 0.9rem;
+		}
+	}
 </style>

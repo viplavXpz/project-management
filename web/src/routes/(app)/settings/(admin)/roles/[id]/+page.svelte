@@ -32,6 +32,8 @@
 	/** The Admin role: nothing in it can change, so its Save says why it is grey. */
 	const nothingToSave = $derived(!isNew && (data.role?.caps_fixed ?? false) && (data.role?.scope_fixed ?? false));
 	const capsFixed = $derived(data.role?.caps_fixed ?? false);
+	/** The API refuses a new name for the Admin role (`admin_role_fixed`), so Name is read-only there. */
+	const nameFixed = $derived(!isNew && data.role?.builtin_key === 'admin');
 	const scopeFixed = $derived(data.role?.scope_fixed ?? false);
 	/** Sales rep and Sales lead: listed with the other roles, but fixed (the API refuses changes). */
 	const isSales = $derived(data.role?.area === 'sales');
@@ -91,8 +93,8 @@
 {:else}
 <form onsubmit={save} novalidate>
 	<div class="top ui-form">
-		<Field label="Name" width="full" hint="Up to 80 characters.">
-			{#snippet children(a)}<input class="input" type="text" bind:value={name} maxlength="80" required {...a.input} />{/snippet}
+		<Field label="Name" width="full" hint={nameFixed ? "The Admin role's name can't be changed." : 'Up to 80 characters.'}>
+			{#snippet children(a)}<input class="input" type="text" bind:value={name} maxlength="80" required disabled={nameFixed} {...a.input} />{/snippet}
 		</Field>
 
 		{#if data.side === 'studio'}
@@ -114,7 +116,7 @@
 
 	<h2 class="label">Permissions</h2>
 	{#if capsFixed}
-		<p class="muted" id="fixed-note" data-testid="builtin-fixed">Built-in roles cannot be changed.</p>
+		<p class="muted" id="fixed-note" data-testid="builtin-fixed">The Admin role cannot be changed.</p>
 		<p class="muted">The Admin role always has every studio permission.</p>
 	{:else if data.side === 'client'}
 		<p class="muted">

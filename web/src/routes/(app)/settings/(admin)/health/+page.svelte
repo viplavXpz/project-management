@@ -113,10 +113,10 @@
 </script>
 
 <svelte:head>
-	<title>System health · Settings · Xperienz</title>
+	<title>Health · Settings · Xperienz</title>
 </svelte:head>
 
-<PageHeader title="System health">
+<PageHeader title="Health">
 	{#snippet meta()}<span data-testid="health-verdict">{verdict(problems.length, problems.length - faults(problems))}</span>{#if problems.length === 0 && s}. Checked {s.checks.length > 0 ? formatInstant(s.checks[0].checked_at) : 'just now'}.{/if}{/snippet}
 </PageHeader>
 

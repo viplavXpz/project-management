@@ -216,6 +216,19 @@ function landingAddress(me: Me): string {
 	}
 }
 
+/** The person's own place, for a back link ("Back to Home"): Home, or My work for someone with no
+ *  Home, or Today for someone in sales only. */
+export function ownPlace(me: Me): { label: string; href: string } {
+	switch (landing(me)) {
+		case 'work':
+			return { label: 'My work', href: '/my-work' };
+		case 'sales':
+			return { label: 'Today', href: '/sales/today' };
+		default:
+			return { label: 'Home', href: '/' };
+	}
+}
+
 /** "Back to app": the last page outside Settings, else the landing page. An old settings address
  *  leads back into Settings, so it does not count as outside. */
 export function backFromSettings(lastOutside: string | null, me: Me): string {
