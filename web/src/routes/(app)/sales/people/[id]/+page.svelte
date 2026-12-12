@@ -339,7 +339,7 @@
 	{#snippet meta()}
 		{#each [person.job_title].filter(Boolean) as job (job)}<span>{job}</span>{' · '}{/each}
 		{#if person.company_id && person.company_name}
-			<a href="/sales/companies/{person.company_id}" data-testid="person-company">{person.company_name}</a>
+			<a class="tap" href="/sales/companies/{person.company_id}" data-testid="person-company">{person.company_name}</a>
 		{:else if person.company_name}
 			<span>{person.company_name}</span>
 		{/if}

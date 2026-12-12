@@ -132,7 +132,7 @@
 	const canRecordPlan = $derived(canRecord && (plan.plan_status === 'sent' || has('plan.send')));
 	onMount(() => {
 		ready = true;
-		void Promise.all([loadSending(), has('client.invite') ? loadReach(id) : null]).then(([s, r]) => (told = planTold(s, r, has('client.invite'))));
+		void Promise.all([loadSending(), has('client.invite') && !data.previewing ? loadReach(id) : null]).then(([s, r]) => (told = planTold(s, r, has('client.invite'))));
 		void followHash();
 		const onhash = () => void followHash();
 		window.addEventListener('hashchange', onhash);

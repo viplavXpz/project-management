@@ -45,7 +45,8 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 				release: caps.has('version.share') && !me.access_ends_on,
 				// Plan 4 D23: the release dialog records the client's approval of the final review.
 				record: caps.has('client_decision.record'),
-				people: caps.has('client.invite'),
+				// A preview is read-only: the people list is read by a changing right, so it is not asked for.
+				people: caps.has('client.invite') && !me.preview_of,
 				// Renaming and removing items is `version.upload` in the API (slots routes).
 				manageSlots: caps.has('version.upload'),
 				// Studio downloads: before release with final.upload or files.view_internal; after
