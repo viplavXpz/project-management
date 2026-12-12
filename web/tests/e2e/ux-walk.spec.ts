@@ -32,7 +32,6 @@ import { expect, test, type ConsoleMessage, type Page, type Request, type Respon
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { withoutTopBarOverlap } from './axe-top-bar';
-import { reachable } from './reach';
 import { localOnly, signInAs } from './sales-helpers';
 import { WEB } from './stack';
 import { uxWorld, type UxPersonKey, type UxWorld } from './ux-world';
@@ -102,6 +101,12 @@ const ADMINS: Walker[] = ['admin', 'admin_takes_leads'];
 const CREATES: Walker[] = [...ADMINS, 'lead_artist', 'artist', 'preview_artist'];
 /** Studio roles that see Projects (the Freelancer too). */
 const STUDIO: Walker[] = [...CREATES, 'freelancer'];
+/**
+ * CREATES less the Admin's preview of the Artist: a preview is read-only, so the API refuses
+ * project.create there (it is a mutating right) and the pages that load by it (New project,
+ * Settings > Clients) answer Not found by design. The preview shows no link to them.
+ */
+const CREATES_NOT_PREVIEW: Walker[] = CREATES.filter((p) => p !== 'preview_artist');
 /** sales.use */
 const SALES: Walker[] = [...ADMINS, 'sales_lead', 'rep', 'preview_rep'];
 /** sales.see_all, sales.import, sales.assign, sales.settings, sales.calling_admin */
@@ -150,7 +155,7 @@ export const PAGES: PageRow[] = [
 	{ key: 'home', row: 'Home (studio) / Client: Home', width: 'W', path: at('/'), who: [...ADMINS, 'lead_artist', 'artist', 'preview_artist', 'client'] },
 	// A client has no Projects page (the spec's table has none; /projects sends them Home).
 	{ key: 'projects', row: 'Projects', width: 'W', path: at('/projects'), who: STUDIO },
-	{ key: 'projects-new', row: 'New project', width: 'R', path: at('/projects/new'), who: CREATES },
+	{ key: 'projects-new', row: 'New project', width: 'R', path: at('/projects/new'), who: CREATES_NOT_PREVIEW },
 	{ key: 'schedule', row: 'Schedule', width: 'W', path: at('/schedule'), who: CREATES },
 	{ key: 'my-work', row: 'My work', width: 'W', path: at('/my-work'), who: STUDIO },
 	{ key: 'notifications', row: 'Notifications', width: 'R', path: at('/notifications'), who: SIGNED_IN },
@@ -174,7 +179,7 @@ export const PAGES: PageRow[] = [
 	{ key: 'settings-email', row: 'Settings: Email and calendar', width: 'R', path: at('/settings/email'), who: SALES },
 	{ key: 'settings-people', row: 'Settings: People', width: 'W', path: at('/settings/people'), who: ADMINS },
 	{ key: 'settings-roles', row: 'Settings: Roles, Role', width: 'W', path: at('/settings/roles'), who: ADMINS },
-	{ key: 'settings-clients', row: 'Settings: Clients, Calendar, Audit, Health', width: 'W', path: at('/settings/clients'), who: CREATES },
+	{ key: 'settings-clients', row: 'Settings: Clients, Calendar, Audit, Health', width: 'W', path: at('/settings/clients'), who: CREATES_NOT_PREVIEW },
 	{ key: 'settings-calendar', row: 'Settings: Clients, Calendar, Audit, Health', width: 'W', path: at('/settings/calendar'), who: ADMINS },
 	...(['statuses', 'day', 'team', 'calling', 'whatsapp', 'email', 'board', 'reasons'] as const).map(
 		(s): PageRow => ({
@@ -193,7 +198,7 @@ export const PAGES: PageRow[] = [
 	// Dev pages (they exist with PUBLIC_TEST_HARNESS=1, as in this suite)
 	{ key: 'dev-ui-kit', row: 'Dev pages', width: 'W', path: at('/dev/ui-kit'), who: ['admin'] },
 	{ key: 'dev-media-harness', row: 'Dev pages', width: 'W', path: at('/dev/media-harness'), who: ['admin'] },
-	{ key: 'dev-upload-harness', row: 'Dev pages', width: 'W', path: at('/dev/upload-harness'), who: ['admin'] },
+	{ key: 'dev-upload-harness', row: 'Dev pages', width: 'W', path: (w) => `/dev/upload-harness?project=${w.detail.project}`, who: ['admin'] },
 	// Not found keeps the shell
 	{
 		key: 'not-found',
@@ -348,15 +353,39 @@ function measure(): Measures {
 		}
 		return false;
 	};
+	// Where it sits (its own classes, and its parent's), so a finding can be found in the source.
+	const where = (e: Element) => {
+		const c = (n: Element | null) => (n ? Array.from(n.classList).filter((k) => !k.startsWith('svelte-')).join('.') : '');
+		const own = c(e);
+		const up = c(e.parentElement);
+		return ` <${e.parentElement?.tagName.toLowerCase() ?? ''}${up ? '.' + up : ''}>${own ? ' .' + own : ''}`;
+	};
 	const describe = (e: Element) =>
-		`${e.tagName.toLowerCase()} "${((e as HTMLElement).innerText || e.getAttribute('aria-label') || e.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 40)}"`;
+		`${e.tagName.toLowerCase()} "${((e as HTMLElement).innerText || e.getAttribute('aria-label') || e.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 40)}"${where(e)}`;
 
-	// An inline link inside a sentence is running text (WCAG 2.5.8's inline exception).
+	// An inline link in a line of text is running text (WCAG 2.5.8's inline exception): the parent
+	// holds other text than the link's own, whether beside it or in a sibling span ("Alpha, 3 days late").
 	const inRunningText = (e: Element) => {
 		if (e.tagName !== 'A' || getComputedStyle(e).display !== 'inline') return false;
 		const parent = e.parentElement;
 		if (!parent) return false;
-		return Array.from(parent.childNodes).some((n) => n !== e && n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim().length > 0);
+		const own = (e.textContent ?? '').replace(/\s+/g, ' ').trim();
+		const all = (parent.textContent ?? '').replace(/\s+/g, ' ').trim();
+		return all.length > own.length && all.replace(own, '').replace(/[\s,.;:·()-]/g, '').length > 0;
+	};
+	// A link or button whose ::before or ::after stretches around it (ListRow: "the whole row is the
+	// target"; a small marker given a larger tap area) is hit anywhere on that box: that box is the
+	// target, not the words.
+	const stretched = (e: Element) => {
+		let best: { w: number; h: number } | null = null;
+		for (const pseudo of ['::before', '::after']) {
+			const c = getComputedStyle(e, pseudo);
+			if (c.content === 'none' || c.content === 'normal' || c.position !== 'absolute') continue;
+			const w = parseFloat(c.width);
+			const h = parseFloat(c.height);
+			if (Number.isFinite(w) && Number.isFinite(h) && (!best || w * h > best.w * best.h)) best = { w, h };
+		}
+		return best;
 	};
 
 	const smallTargets: string[] = [];
@@ -368,7 +397,10 @@ function measure(): Measures {
 		// A native control drawn by its label (the label is the target).
 		if (e.tagName === 'INPUT' && parseFloat(getComputedStyle(e).opacity) === 0) continue;
 		const r = e.getBoundingClientRect();
-		if (r.width < 24 || r.height < 24) smallTargets.push(`${describe(e)} ${Math.round(r.width)}x${Math.round(r.height)}`);
+		const st = stretched(e);
+		const w = st ? Math.max(r.width, st.w) : r.width;
+		const h = st ? Math.max(r.height, st.h) : r.height;
+		if (w < 24 || h < 24) smallTargets.push(`${describe(e)} ${Math.round(r.width)}x${Math.round(r.height)}`);
 	}
 
 	const smallText: string[] = [];
@@ -378,6 +410,9 @@ function measure(): Measures {
 		const p = n.parentElement;
 		const text = (n.textContent ?? '').trim();
 		if (!p || !text || hidden(p) || srOnly(p)) continue;
+		// The review room's watermark (aria-hidden, 11% opacity, small on purpose, drawn over the
+		// picture to name who is looking) is not content to read.
+		if (p.closest('[data-testid="watermark"]')) continue;
 		const size = parseFloat(getComputedStyle(p).fontSize);
 		if (size < 12) smallText.push(`${size}px "${text.replace(/\s+/g, ' ').slice(0, 40)}"`);
 	}
@@ -405,39 +440,45 @@ const linksOn = (page: Page) =>
 			.map((u) => u.pathname)
 	);
 
-/** Every visible, enabled button that a tap cannot reach once it is scrolled to the window's middle. */
+/**
+ * Every visible, enabled button that a tap cannot reach once it is scrolled to the window's middle.
+ * One pass inside the page (a page like the Schedule has hundreds of buttons; one round trip per
+ * button, each re-resolving the selector, took longer than the walk's timeout). Same test as
+ * `reachable` (reach.ts): a hit at the start, centre and end of the button's middle line lands on it.
+ */
 async function unreachableButtons(page: Page): Promise<string[]> {
-	const buttons = page.locator('button:visible:not([disabled]), [role="button"]:visible:not([aria-disabled="true"])');
-	const out: string[] = [];
-	const n = await buttons.count();
-	for (let i = 0; i < n; i++) {
-		const b = buttons.nth(i);
-		const ok = await b
-			.evaluate((el) => {
-				const r = el.getBoundingClientRect();
-				if (r.width <= 1 || r.height <= 1) return 'skip';
-				el.scrollIntoView({ block: 'center', inline: 'center' });
-				return 'go';
-			})
-			.catch(() => 'skip');
-		if (ok === 'skip') continue;
-		const tapped = await reachable(b).catch((e: unknown) => {
-			out.push(`could not check button ${i}: ${String(e).slice(0, 100)}`);
-			return null;
-		});
-		if (tapped === false) {
-			const name = ((await b.getAttribute('aria-label')) ?? (await b.innerText().catch(() => ''))).trim().replace(/\s+/g, ' ').slice(0, 50);
-			const covered = await b.evaluate((el) => {
-				const r = el.getBoundingClientRect();
-				const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-				if (!hit) return 'outside the window';
-				const by = hit.closest('[data-bottom-bar], [data-testid], [aria-label], nav, header, aside, dialog, [role="dialog"]') ?? hit;
-				return `${by.tagName.toLowerCase()}${by.getAttribute('data-testid') ? `[data-testid=${by.getAttribute('data-testid')}]` : ''}${by.hasAttribute('data-bottom-bar') ? '[data-bottom-bar]' : ''}`;
+	return page.evaluate(() => {
+		const out: string[] = [];
+		const buttons = Array.from(document.querySelectorAll('button:not([disabled]), [role="button"]:not([aria-disabled="true"])'));
+		// Behind an open modal (a phone's side-panel sheet, a dialog) the page is covered on purpose
+		// (ux-dialogs.spec.ts checks that it cannot be reached); only the modal's own buttons count.
+		const modal = document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], dialog[open]');
+		for (const el of buttons) {
+			if (modal && !modal.contains(el)) continue;
+			const s = getComputedStyle(el);
+			if (s.visibility === 'hidden' || s.display === 'none') continue;
+			let r = el.getBoundingClientRect();
+			if (r.width <= 1 || r.height <= 1) continue;
+			el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+			r = el.getBoundingClientRect();
+			const y = r.top + r.height / 2;
+			const xs = [r.left + Math.min(12, r.width / 2), r.left + r.width / 2, r.right - Math.min(12, r.width / 2)];
+			const ok = xs.every((x) => {
+				const hit = document.elementFromPoint(x, y);
+				return !!hit && (hit === el || el.contains(hit));
 			});
+			if (ok) continue;
+			const name = (el.getAttribute('aria-label') ?? (el as HTMLElement).innerText ?? '').trim().replace(/\s+/g, ' ').slice(0, 50);
+			const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+			let covered = 'outside the window';
+			if (hit) {
+				const by = hit.closest('[data-bottom-bar], [data-testid], [aria-label], nav, header, aside, dialog, [role="dialog"]') ?? hit;
+				covered = `${by.tagName.toLowerCase()}${by.getAttribute('data-testid') ? `[data-testid=${by.getAttribute('data-testid')}]` : ''}${by.hasAttribute('data-bottom-bar') ? '[data-bottom-bar]' : ''}`;
+			}
 			out.push(`"${name}" covered by ${covered}`);
 		}
-	}
-	return out;
+		return out;
+	});
 }
 
 const isExpected = (text: string, status: number | null, list: Expected[]) =>
@@ -493,12 +534,13 @@ async function visit(page: Page, who: Walker, width: number, row: PageRow, addre
 		return null;
 	});
 	if (m?.sideways) findings.push(`sideways scroll: ${m.sideways.scroll}px wide in ${m.sideways.client}px`);
-	if (m?.smallTargets.length) findings.push(`tap targets under 24 px (${m.smallTargets.length}): ${m.smallTargets.slice(0, 8).join('; ')}`);
+	if (m?.smallTargets.length) findings.push(`tap targets under 24 px (${m.smallTargets.length}): ${Array.from(new Set(m.smallTargets)).slice(0, 12).join('; ')}`);
 	if (m?.smallText.length) findings.push(`text under 12 px (${m.smallText.length}): ${m.smallText.slice(0, 5).join('; ')}`);
 	if (m?.oldLinks.length) findings.push(`links to old Settings addresses: ${m.oldLinks.join(', ')}`);
 
 	try {
-		const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+		// The watermark is decorative (aria-hidden, 11% opacity by design): not a reading surface.
+		const result = await new AxeBuilder({ page }).exclude('[data-testid="watermark"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
 		for (const v of await withoutTopBarOverlap(page, result.violations)) {
 			findings.push(`axe ${v.id} (${v.impact}) x${v.nodes.length}: ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(' | ')}`);
 		}
