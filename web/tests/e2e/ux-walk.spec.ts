@@ -459,14 +459,16 @@ async function unreachableButtons(page: Page): Promise<string[]> {
 			if (s.visibility === 'hidden' || s.display === 'none') continue;
 			let r = el.getBoundingClientRect();
 			if (r.width <= 1 || r.height <= 1) continue;
-			el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-			r = el.getBoundingClientRect();
-			const y = r.top + r.height / 2;
-			const xs = [r.left + Math.min(12, r.width / 2), r.left + r.width / 2, r.right - Math.min(12, r.width / 2)];
-			const ok = xs.every((x) => {
-				const hit = document.elementFromPoint(x, y);
+			// Each of the start, centre and end of the middle line is tapped with that part scrolled
+			// into view (a bar wider than the window cannot show all three at once).
+			const at = (inline: 'start' | 'center' | 'end', point: 'start' | 'centre' | 'end') => {
+				el.scrollIntoView({ block: 'center', inline, behavior: 'instant' });
+				r = el.getBoundingClientRect();
+				const x = point === 'start' ? r.left + Math.min(12, r.width / 2) : point === 'centre' ? r.left + r.width / 2 : r.right - Math.min(12, r.width / 2);
+				const hit = document.elementFromPoint(x, r.top + r.height / 2);
 				return !!hit && (hit === el || el.contains(hit));
-			});
+			};
+			const ok = at('start', 'start') && at('center', 'centre') && at('end', 'end');
 			if (ok) continue;
 			const name = (el.getAttribute('aria-label') ?? (el as HTMLElement).innerText ?? '').trim().replace(/\s+/g, ' ').slice(0, 50);
 			const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);

@@ -254,6 +254,10 @@
 <ClientSaid bind:open={said} projectId={saidAbout.projectId} subject={saidAbout.subject} />
 
 <style>
+	/* The project's name in the facts line: a 24 px target that takes no more room (an inline box's padding is not in the line). */
+	.facts .project {
+		padding-block: 4px;
+	}
 	ul {
 		list-style: none;
 		margin: 0;
