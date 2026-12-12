@@ -387,8 +387,12 @@ test("#2: at 390 the call strip gives the name and the state a line of their own
 		expect(Math.abs(strip.y + strip.height - bar.y), `${what}: the strip still sits on the bottom bar`).toBeLessThanOrEqual(1);
 	};
 	// Ringing: "Calling…" beside the name (the name is not said twice).
-	// What is drawn (and read: the long form is display: none here), not the DOM's text.
-	await expect.poll(() => line.innerText()).toBe('Calling…');
+	// What is drawn is the short form (aria-hidden); the long form with the name stays in the live
+	// region, visually hidden (1 px), so a screen reader still hears who is being called.
+	await expect(line.locator('.short')).toHaveText('Calling…');
+	await expect(line.locator('.short')).toHaveAttribute('aria-hidden', 'true');
+	expect(await line.locator('.long').evaluate((e) => e.getBoundingClientRect().width)).toBeLessThanOrEqual(1);
+	await expect(line.locator('.long')).toContainText('Calling');
 	await check('ringing', 1);
 	await who.evaluate((e) => (e.dataset.name = e.textContent ?? ''));
 	await who.evaluate((e) => (e.textContent = 'Priyanka Venkataraman'));

@@ -68,7 +68,7 @@
 	<!-- Ringing, the phone's strip says "Calling…": the name stands right beside it. -->
 	<p class="line">
 		<span role="status" aria-live="polite" data-testid="call-state"
-			>{#if phase === 'ringing'}<span class="long">{line}</span><span class="short">Calling…</span>{:else}{line}{/if}</span
+			>{#if phase === 'ringing'}<span class="long">{line}</span><span class="short" aria-hidden="true">Calling…</span>{:else}{line}{/if}</span
 		>{#if timer}<span data-testid="call-timer">{` · ${timer}`}</span>{/if}
 	</p>
 	{#if phase === 'on_call'}
@@ -187,8 +187,14 @@
 		.line {
 			grid-column: 2;
 		}
+		/* Not display: none: the long text stays in the live region for screen readers. */
 		.long {
-			display: none;
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip: rect(0 0 0 0);
+			white-space: nowrap;
 		}
 		.short {
 			display: inline;

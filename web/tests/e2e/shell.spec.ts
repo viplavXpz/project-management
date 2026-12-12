@@ -879,12 +879,19 @@ test('C: the More sheet has a Close at its top right, at least 44 px, that close
 	await expect(close).toHaveCount(1);
 	// It is the first control: the sheet opens with the focus on it.
 	await expect(close).toBeFocused();
-	// Bits animates the sheet in (a scale): measure once it has settled, in whole CSS pixels.
-	await page.waitForTimeout(300);
-	const c = (await close.boundingBox())!;
+	// Bits animates the sheet in (a scale): measure once two reads agree (it has settled).
+	let c = (await close.boundingBox())!;
+	await expect
+		.poll(async () => {
+			const next = (await close.boundingBox())!;
+			const same = next.x === c.x && next.y === c.y && next.width === c.width && next.height === c.height;
+			c = next;
+			return same;
+		})
+		.toBe(true);
 	const d = (await sheet.boundingBox())!;
-	expect(Math.round(c.width), 'Close is at least 44 px wide').toBeGreaterThanOrEqual(44);
-	expect(Math.round(c.height), 'Close is at least 44 px high').toBeGreaterThanOrEqual(44);
+	expect(c.width, 'Close is at least 44 px wide').toBeGreaterThanOrEqual(44 - 0.01);
+	expect(c.height, 'Close is at least 44 px high').toBeGreaterThanOrEqual(44 - 0.01);
 	expect(d.x + d.width - (c.x + c.width), 'at the right').toBeLessThanOrEqual(24);
 	expect(c.y - d.y, 'at the top').toBeLessThanOrEqual(24);
 	expect(await reachable(close), 'Close can be pressed').toBe(true);

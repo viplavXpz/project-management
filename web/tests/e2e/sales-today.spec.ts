@@ -68,8 +68,10 @@ test('Today on a phone: one compact row per lead with a round 44 px Call, and th
 	const call = row.getByTestId('row-call');
 	await expect(call).toBeVisible();
 	const box = (await call.boundingBox())!;
-	expect(Math.round(box.width)).toBe(44);
-	expect(Math.round(box.height)).toBe(44);
+	expect(box.width).toBeGreaterThanOrEqual(44 - 0.01);
+	expect(box.width).toBeLessThan(44.5);
+	expect(box.height).toBeGreaterThanOrEqual(44 - 0.01);
+	expect(box.height).toBeLessThan(44.5);
 	expect(await call.evaluate((e) => getComputedStyle(e).borderRadius)).toBe('50%');
 	// Its name is still "Call <person>" (the words are not drawn).
 	await expect(call).toHaveAccessibleName(/^Call \S/);

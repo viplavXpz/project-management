@@ -213,7 +213,7 @@ test('R42: at 390 the block is in More, before the groups; it opens Setup and Mo
 	await expectBefore(block(sheet), sheet.getByRole('link', { name: /^Today\b/ }), 'the block before the groups');
 	const box = await block(sheet).boundingBox();
 	// A 44 px row (sub-pixel layout gives 43.999996).
-	expect(Math.round(box?.height ?? 0), 'a 44 px row').toBeGreaterThanOrEqual(44);
+	expect(box?.height ?? 0, 'a 44 px row').toBeGreaterThanOrEqual(44 - 0.01);
 	await block(sheet).click();
 	await page.waitForURL((u) => u.pathname === '/settings/setup');
 	await expect(sheet).toHaveCount(0);

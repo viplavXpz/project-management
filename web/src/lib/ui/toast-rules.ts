@@ -51,15 +51,18 @@ export function toastText(t: ToastLike): string {
  * counts when it touches the bottom edge or the top of a bar that does (the item bar with the
  * review actions stacked on it); bars in the page flow, away from the edge, are ignored. A
  * `floating` bar (fixed, a little above the foot: the call card) counts when it overlaps the
- * stack's `column`.
+ * stack's `column`. `cover` is what the phone's on-screen keyboard covers at the foot (`--keyboard-cover`):
+ * the stack never stands lower than the keyboard's top, with or without a bar.
  */
 export function toastLift(
 	bars: { top: number; bottom: number; left?: number; right?: number; floating?: boolean }[],
 	viewportHeight: number,
 	gap = 8,
-	column?: { left: number; right: number }
+	column?: { left: number; right: number },
+	cover = 0
 ): number {
-	let edge = viewportHeight;
+	const foot = viewportHeight - Math.max(0, cover);
+	let edge = foot;
 	for (const b of [...bars].sort((x, y) => y.bottom - x.bottom)) {
 		if (b.bottom >= edge - 2 && b.top < edge) edge = b.top;
 	}

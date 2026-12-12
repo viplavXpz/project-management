@@ -24,7 +24,9 @@
 			})
 			.filter((r) => r.height > 0);
 		const c = stack?.getBoundingClientRect();
-		lift = toastLift(bars, window.innerHeight, 8, c ? { left: c.left, right: c.right } : undefined);
+		// What the phone's keyboard covers (published on <html> while it is up).
+		const cover = parseFloat(document.documentElement.style.getPropertyValue('--keyboard-cover')) || 0;
+		lift = toastLift(bars, window.innerHeight, 8, c ? { left: c.left, right: c.right } : undefined, cover);
 	}
 	$effect(() => {
 		void toasts.length;
@@ -47,6 +49,15 @@
 			added.disconnect();
 			sizes.disconnect();
 		};
+	});
+	// The keyboard comes and goes with no resize of the window: look again when the visual viewport
+	// changes (after the keyboard flag has published its cover).
+	$effect(() => {
+		const vv = window.visualViewport;
+		if (!vv) return;
+		const again = () => requestAnimationFrame(measure);
+		vv.addEventListener('resize', again);
+		return () => vv.removeEventListener('resize', again);
 	});
 	onNavigate(() => {
 		requestAnimationFrame(measure);
