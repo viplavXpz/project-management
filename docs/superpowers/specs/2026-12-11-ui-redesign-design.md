@@ -130,10 +130,10 @@ the walk-through catalogue, Help. The redirects stay for good.
 | Piece | Rule in the new layout |
 |---|---|
 | Toasts | Bottom centre of the page area, not of the window; above the bottom bar and any action bar on a phone |
-| Dialogs | Centred over the page area; full-screen sheet on a phone, over the bottom bar |
+| Dialogs | Centred over the page area; a bottom sheet on a phone, covering the bottom bar (corrected 12 Dec 2026, R34; Find is a full-height sheet, R40) |
 | Side panel (project details, versions, clients) | From the right; the page narrows; the sidebar folds while it is open under 1,440 px |
 | Action bars (review column, plan table) and settings' Save bar | Stick to the bottom of the page area; on a phone they sit directly above the bottom bar |
-| Call card and incoming-call card | Bottom right of the page area; on a phone a strip above the bottom bar; never over a row's button |
+| Call card and incoming-call card | Bottom right of the page area; in the calling layout with the queue column open, docked at the foot of the queue column (R44); on a phone a strip above the bottom bar; never over a row's button or a dialog's own buttons |
 | Ask panel | Slides over the page from the right, as today; never moves the sidebar |
 | Walk-through overlay | Unchanged; steps that point at a menu item point at the sidebar item, opening More first on a phone |
 | Loading bar | Across the top of the page area |
@@ -170,7 +170,7 @@ W = wide, R = reading. "Lists" means rule 4 above applies.
 | Settings: Notifications | R | the Email switch becomes the words "Always on" |
 | Settings: Email and calendar | R | new page for a person's own Google connection |
 | Settings: People | W | role shown as text with "Change role" in the row menu; "Has not signed in yet"; a search box |
-| Settings: Roles, Role | W | sticky Save bar; built-in roles read as fixed |
+| Settings: Roles, Role | W | sticky Save bar; the Admin role reads as fixed; other built-in roles are marked built-in and stay editable (corrected 12 Dec 2026, R47) |
 | Settings: Clients, Calendar, Audit, Health | W / R | none beyond the shell |
 | Settings: AI helper | R | its own page, same content |
 | Settings: Sales > Statuses, The day, Team | R / W | none (redone on 10 and 11 Dec) |
