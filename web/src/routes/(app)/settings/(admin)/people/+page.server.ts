@@ -17,6 +17,8 @@ export const load: PageServerLoad = async ({ fetch, request }) => {
 		roles: (roles ?? []).filter((r) => r.side === 'studio'),
 		salesRoles: sales?.roles ?? [],
 		// The invite screen needs the roles list (roles.manage): offer it only when it will open.
-		canInvite: roles !== null
+		canInvite: roles !== null,
+		// A settings list is 56 rem wide (the layout's rule), so a row stays readable on a wide monitor.
+		width: 'list' as const
 	};
 };

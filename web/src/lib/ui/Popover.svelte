@@ -34,6 +34,7 @@
 		sideOffset = 8,
 		align = 'center',
 		closable = true,
+		titled = false,
 		keepOpenWithin,
 		class: className = '',
 		onOpenChange,
@@ -52,6 +53,9 @@
 		align?: 'start' | 'center' | 'end';
 		/** Show a Close button (44px, top right). Keep it on: phones have no Escape key. Default true. */
 		closable?: boolean;
+		/** Show `label` as the panel's visible title in its top bar, beside Close (panels that hold
+		 *  a task of their own: a table's Filters, Columns, Views). Default false. */
+		titled?: boolean;
 		/**
 		 * A CSS selector: a click or focus inside a matching element does NOT close the panel and
 		 * focus is not held inside it, so the page can be used beside a half-written form (the
@@ -113,11 +117,14 @@
 			onFocusOutside={keepOpen}
 			onCloseAutoFocus={closeAutoFocus}
 		>
-			{#if closable}
-				<div class="ui-popover__bar">
-					<Popover.Close class="btn icon ui-popover__close" aria-label="Close">
-						<Icon path={CLOSE} size={18} />
-					</Popover.Close>
+			{#if closable || titled}
+				<div class="ui-popover__bar" class:titled>
+					{#if titled}<p class="ui-popover__title" aria-hidden="true">{label}</p>{/if}
+					{#if closable}
+						<Popover.Close class="btn icon ui-popover__close" aria-label="Close">
+							<Icon path={CLOSE} size={18} />
+						</Popover.Close>
+					{/if}
 				</div>
 			{/if}
 			{@render children()}

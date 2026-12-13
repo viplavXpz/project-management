@@ -51,10 +51,11 @@ test('a rep finds Anita under People and Enter opens her; "numbers" opens My num
 	await page.keyboard.type('ani');
 	const anita = findDialog(page).getByRole('group', { name: 'People' }).getByRole('option', { name: /^Anita Rao\b/ });
 	await expect(anita).toBeVisible();
-	// The page Companies has "ani" inside; Enter opens the row that starts with it.
-	await expect(findDialog(page).getByRole('group', { name: 'Pages' }).getByRole('option', { name: /^Companies\b/ })).toBeVisible();
+	// The page Companies has "ani" inside a word: a menu page matches only at the start of a word,
+	// so it is not listed, and Enter opens the person.
+	await expect(findDialog(page).getByRole('option', { name: /^Companies\b/ })).toHaveCount(0);
 	await expect(anita).toHaveAttribute('aria-selected', 'true');
-	await expect(announced(page)).toHaveText('2 results');
+	await expect(announced(page)).toHaveText('1 result');
 	await page.keyboard.press('Enter');
 	await page.waitForURL(/\/sales\/people\/[0-9a-f-]{36}$/);
 	await expect(findDialog(page)).toHaveCount(0);
@@ -73,7 +74,7 @@ test('Enter pressed before the answer is in opens the row the answer makes best'
 	await signInAs(page, world.people.rep.email);
 	await open(page, '/sales/today');
 	await openFind(page);
-	// Only the pages are listed until /api/find answers ("Companies" has "ani" inside): Enter waits.
+	// Nothing is listed until /api/find answers (a page matches only at the start of a word): Enter waits.
 	await page.keyboard.type('ani');
 	await page.keyboard.press('Enter');
 	await page.waitForURL(/\/sales\/people\/[0-9a-f-]{36}$/);
@@ -96,9 +97,11 @@ test('arrows move through the list and Enter opens a project', async ({ page }) 
 	await signInAs(page, world.people.admin.email);
 	await open(page, '/');
 	await openFind(page);
-	// The Admin's two People pages (sales, and Settings) are both listed.
+	// The Admin's two People pages (sales, and Settings) are both listed: the sales one under Pages,
+	// the Settings one in its own Settings group.
 	await page.keyboard.type('people');
-	await expect(findDialog(page).getByRole('group', { name: 'Pages' }).getByRole('option', { name: /^People\b/ })).toHaveCount(2);
+	await expect(findDialog(page).getByRole('group', { name: 'Pages' }).getByRole('option', { name: /^People\b/ })).toHaveCount(1);
+	await expect(findDialog(page).getByRole('group', { name: 'Settings' }).getByRole('option', { name: /^People\b/ })).toHaveCount(1);
 	await field(page).fill('');
 	await page.keyboard.type('lumen');
 	const film = findDialog(page).getByRole('group', { name: 'Projects' }).getByRole('option', { name: /^Lumen film\b/ });
@@ -153,12 +156,12 @@ test('a failed request says Find is not answering', async ({ page }) => {
 	await open(page, '/sales/today');
 	await page.route('**/api/find?**', (route) => route.abort());
 	await openFind(page);
-	await page.keyboard.type('ani');
+	await page.keyboard.type('peo');
 	await expect(findDialog(page).getByTestId('find-failed')).toHaveText('Find is not answering. Try again.');
 	await expect(findDialog(page).getByTestId('find-failed')).toBeVisible();
 	await expect(announced(page)).toHaveText('Find is not answering. Try again.');
 	// The pages are matched in the page and still listed.
-	await expect(findDialog(page).getByRole('option', { name: /^Companies\b/ })).toBeVisible();
+	await expect(findDialog(page).getByRole('option', { name: /^People\b/ })).toBeVisible();
 });
 
 test('at 390 the magnifier opens Find over the bottom bar, and Escape gives the focus back', async ({ page }) => {

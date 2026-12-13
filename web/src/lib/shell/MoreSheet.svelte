@@ -2,7 +2,8 @@
 	/**
 	 * More (spec Part 1, a phone): a full-height sheet that starts with the phone's state (calling
 	 * on) and Ask (the helper on) (ruling R28: a phone has no sidebar foot), then every group of the
-	 * menu, Settings, and the person's Help, Sign out and, in a preview, "Leave the preview". A real dialog
+	 * menu, Settings, and the person's Help, Sign out and, in a preview, "Leave the preview" (see
+ * `MoreBody`: the middle scrolls, the foot is pinned). A real dialog
 	 * (A11Y-3): focus stays inside, Escape and Close close it, focus goes back to More. While it
 	 * is open `html[data-dialog-open]` is set (R8), so the bottom bar behind it hides.
 	 */
@@ -24,6 +25,7 @@
 		problems = 0,
 		mode = 'main',
 		backHref = '/',
+		bar = [],
 		setup,
 		returnFocus
 	}: {
@@ -42,6 +44,8 @@
 		/** In Settings: the settings menu, "Back to app" first. */
 		mode?: 'main' | 'settings';
 		backHref?: string;
+		/** The addresses the bottom bar shows: not repeated in the sheet. */
+		bar?: string[];
 		/** The setup checklist's block (Task F2, R42). */
 		setup?: Snippet<[{ onclose: () => void }]>;
 		/** The More button, should the control that opened it be gone. */
@@ -64,7 +68,7 @@
 		if (!o) close();
 	}}
 >
-	<MoreBody {groups} {settings} {account} {person} {role} {counts} {problems} {mode} {backHref} {setup} onclose={close} />
+	<MoreBody {groups} {settings} {account} {person} {role} {counts} {problems} {mode} {backHref} {bar} {setup} onclose={close} />
 </Dialog>
 
 <style>
@@ -79,7 +83,11 @@
 		max-height: none;
 		margin: 0;
 		border-radius: 0;
-		padding: var(--space-4) var(--space-3) calc(var(--space-4) + env(safe-area-inset-bottom));
+		padding: var(--space-4) var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom));
+		/* The middle of the sheet scrolls; its foot is pinned (MoreBody). */
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
 	}
 	:global(.ui-overlay.more-sheet) {
 		top: var(--banner);

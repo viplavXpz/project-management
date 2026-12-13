@@ -12,6 +12,7 @@ export const load: PageServerLoad = async ({ fetch, request }) => {
 	const res = await api(fetch, '/api/projects?include_archived=true', { cookie: request.headers.get('cookie') });
 	const projects = res.ok ? ((await res.json()) as Project[]) : [];
 	return {
+		width: 'list' as const,
 		companies: companies.map((c) => ({
 			...c,
 			projects: projects

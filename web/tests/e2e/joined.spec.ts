@@ -43,7 +43,7 @@ test('fix_on_the_home_opens_the_double_booking', async ({ page, request }) => {
 	await signInAs(page, s.lead_email);
 	await page.goto('/');
 	await ready(page);
-	await page.locator('[data-kind="double_booking"]').getByRole('link', { name: /^Fix/ }).click();
+	await page.locator('[data-kind="double_booking"]').getByRole('link', { name: /^Give a job to someone else/ }).click();
 	await expect(page).toHaveURL(/\/schedule/);
 	const jobs = page.getByTestId('clash-jobs');
 	await expect(jobs).toBeVisible();

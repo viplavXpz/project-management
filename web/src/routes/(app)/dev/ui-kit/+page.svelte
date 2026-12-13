@@ -20,6 +20,7 @@
 	import Tabs from '$lib/ui/Tabs.svelte';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
 	import Redesign from './Redesign.svelte';
+	import DataTableSample from '$lib/ui/table/Sample.svelte';
 	import Shell from './Shell.svelte';
 	import type { DayRange } from '$lib/ui/types';
 
@@ -225,6 +226,7 @@
 		</List>
 	</section>
 </div>
+<DataTableSample />
 <div class="redesign"><Redesign /></div>
 <Shell />
 

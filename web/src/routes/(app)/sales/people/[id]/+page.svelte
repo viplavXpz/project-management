@@ -24,7 +24,8 @@
 	import { callItem, fromMyPhone, offlineChoice } from '$lib/sales/calls/menu';
 	import { phone } from '$lib/sales/calls/phone.svelte';
 	import PhoneOffline from '$lib/sales/calls/PhoneOffline.svelte';
-	import { callBeside, callDock, dockSlot, roomOf } from '$lib/sales/calls/space';
+	import { callBeside, callDock, callHead, dockSlot, roomOf } from '$lib/sales/calls/space';
+	import { CALL_KEY_TEXT, KEYS_LINE, callKey } from '$lib/sales/calls/keys';
 	import { QUEUE_FOLD_KEY, inQueue, queueFoldKept, queueHref } from '$lib/sales/day/calling-queue';
 	import { QueueFeed } from '$lib/sales/day/queue-feed.svelte';
 	import QueueColumn from '$lib/sales/day/QueueColumn.svelte';
@@ -41,12 +42,14 @@
 	import WhatsAppTab from '$lib/sales/whatsapp/WhatsAppTab.svelte';
 	import CompanyPeople from '$lib/sales/people/CompanyPeople.svelte';
 	import { sdrText } from '$lib/sales/followups';
-	import { callText, callTone, lastNote, nextStep } from '$lib/sales/people/lead';
+	import { callText, callTone, lastNote, nextStep, summaryNext } from '$lib/sales/people/lead';
 	import { localTime } from '$lib/sales/people/local-time';
 	import NoteBox from '$lib/sales/people/NoteBox.svelte';
 	import OutcomeForm from '$lib/sales/people/OutcomeForm.svelte';
 	import PersonHeader from '$lib/sales/people/PersonHeader.svelte';
 	import Timeline from '$lib/sales/people/Timeline.svelte';
+	import { shortWhen } from '$lib/sales/people/timeline-words';
+	import { currentZone } from '$lib/format';
 	import type { TimelinePage } from '$lib/sales/people/types';
 	import { repZone } from '$lib/sales/rep-zone';
 	import { whatsappHref, whatsappItem } from '$lib/sales/whatsapp/menu';
@@ -149,11 +152,32 @@
 		untrack(() => (offlineAsked = false));
 	});
 	// A greyed Call says why beside it (A11Y-5), never in a title only.
+	// WhatsApp says why it is greyed as visible text too (the audit's open point), not in a title only.
+	// With no number at all the Call reason already says so: one reason, not two.
+	const waReason = $derived(!wa ? undefined : wa.disabled ? wa.reason : undefined);
 	const callReason = $derived(!call ? 'No number to call' : call.disabled && !offline ? call.reason : undefined);
 	function pressCall() {
 		cancelAutoCall();
 		if (offline) offlineAsked = true;
 		else call?.run();
+	}
+
+	// Alt+C calls, Alt+O logs an outcome (Alt+H hangs up: the call card listens, on any page).
+	// Always with Alt, never a bare letter, so a note or a remark is never read as a command.
+	function onkey(e: KeyboardEvent) {
+		const k = callKey(e);
+		if (k === 'call') {
+			e.preventDefault();
+			if (call) pressCall();
+		} else if (k === 'outcome') {
+			e.preventDefault();
+			openOutcome();
+		}
+	}
+	/** Open the outcome form, or bring the focus back to it when it is open. */
+	function openOutcome() {
+		if (formOpen) document.getElementById('outcome-h')?.focus();
+		else manual = true;
 	}
 
 	// "Call" on a row of Today (or "Start calling") opens this page with ?call=1: dial once the
@@ -254,6 +278,9 @@
 			{ today: repZone.today(), zone: repZone.zone }
 		)
 	);
+	/** What the next step says, once: never the status the chip beside the name already says. */
+	const nextText = $derived(summaryNext(next, label));
+	const noteWhen = $derived(person.last_note && typeof person.last_note === 'object' && person.last_note.at ? shortWhen(person.last_note.at, currentZone()) : '');
 	const theirTime = $derived(person.time_zone ? localTime(person.time_zone) : '');
 	const showTime = $derived(theirTime !== '' && clockMinutes(theirTime) !== null && showTheirTime(theirTime, localTime(repZone.zone)));
 	const metaParts = $derived(
@@ -308,6 +335,8 @@
 	/>
 {/snippet}
 
+<svelte:window onkeydown={onkey} />
+
 <div class="calling" class:queued={columnShown}>
 {#if columnShown}
 	<div class="queue-side">
@@ -347,32 +376,46 @@
 		{#if metaParts.length}<span> · {metaParts.join(' · ')}</span>{/if}
 	{/snippet}
 	{#snippet side()}
-		{#if callReason}<span class="call-reason" id="call-reason-{person.id}" data-testid="call-reason">{callReason}</span>{/if}
-		<button
-			type="button"
-			class="btn call"
-			class:quiet={callTone(formOpen) === 'quiet'}
-			aria-disabled={callReason ? 'true' : undefined}
-			aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
-			onclick={pressCall}
-			data-testid="call-main"
-		>
-			{callText(call, mainPhone?.e164)}
-		</button>
-		<button
-			type="button"
-			class="btn quiet"
-			aria-disabled={!wa || wa.disabled ? 'true' : undefined}
-			title={wa?.reason}
-			onclick={() => {
-				if (wa && !wa.disabled)
-					void goto(whatsappHref(person.id) + (queued ? '&queue=today' : ''), { shallow: true, replace: true }).then(() =>
-						openTab('whatsapp')
-					);
-			}}
-			data-testid="person-whatsapp">WhatsApp</button
-		>
-		<button type="button" class="btn quiet" onclick={() => void openTab('email')} data-testid="person-email">Email</button>
+		<div class="head-actions">
+			<!-- The call controls live together here (screen review 07, ruling 2): the call card (state,
+			     Mute, Keypad, Hang up) stands in this slot while a call is in hand (wide screens: a phone
+			     keeps the strip at its foot). -->
+			<div class="call-head" use:callHead></div>
+			<div class="buttons">
+				{#if callReason}<span class="call-reason" id="call-reason-{person.id}" data-testid="call-reason">{callReason}</span>{/if}
+				{#if callReason && call?.go}<a class="call-go" href={call.go.href} data-testid="call-go">{call.go.label}</a>{/if}
+				<button
+					type="button"
+					class="btn call"
+					class:quiet={callTone(formOpen) === 'quiet'}
+					aria-disabled={callReason ? 'true' : undefined}
+					aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
+					aria-keyshortcuts="Alt+C"
+					onclick={pressCall}
+					data-testid="call-main"
+				>
+					{callText(call, mainPhone?.e164)} <kbd>{CALL_KEY_TEXT.call}</kbd>
+				</button>
+				<button type="button" class="btn quiet" aria-expanded={formOpen} aria-keyshortcuts="Alt+O" onclick={openOutcome} data-testid="log-outcome">
+					Log an outcome <kbd>{CALL_KEY_TEXT.outcome}</kbd>
+				</button>
+				{#if waReason}<span class="call-reason" id="wa-reason-{person.id}" data-testid="wa-reason">{waReason}</span>{/if}
+				<button
+					type="button"
+					class="btn quiet"
+					aria-disabled={!wa || wa.disabled ? 'true' : undefined}
+					aria-describedby={waReason ? `wa-reason-${person.id}` : callReason ? `call-reason-${person.id}` : undefined}
+					onclick={() => {
+						if (wa && !wa.disabled)
+							void goto(whatsappHref(person.id) + (queued ? '&queue=today' : ''), { shallow: true, replace: true }).then(() =>
+								openTab('whatsapp')
+							);
+					}}
+					data-testid="person-whatsapp">WhatsApp</button
+				>
+				<button type="button" class="btn quiet" onclick={() => void openTab('email')} data-testid="person-email">Email</button>
+			</div>
+		</div>
 	{/snippet}
 </PageHeader>
 
@@ -394,21 +437,22 @@
 <dl class="summary" data-testid="lead-summary">
 	<div>
 		<dt>Next step</dt>
-		<dd data-testid="next-step">{next || 'None set'}</dd>
+		<dd data-testid="next-step">{nextText}</dd>
 	</div>
 	{#if tries}
 		<div>
-			<dt>Tries</dt>
+			<dt>Calls tried</dt>
 			<dd data-testid="tries">{tries}</dd>
 		</div>
 	{/if}
 	{#if note}
 		<div class="note">
-			<dt>Last note</dt>
+			<dt>Last note{noteWhen ? ` · ${noteWhen}` : ''}</dt>
 			<dd data-testid="last-note">{note}</dd>
 		</div>
 	{/if}
 </dl>
+<p class="keys" data-testid="keys-line">{KEYS_LINE}</p>
 <div class="meetings">
 	<MeetingLine
 		personId={person.id}
@@ -417,13 +461,10 @@
 	/>
 </div>
 
-<div class="body">
+<div class="body" class:with-form={formOpen && !narrow}>
 	<section class="history" aria-labelledby="history-h">
 		<h2 id="history-h">History</h2>
 		<!-- Kept while the sheet is open (it lies over it), so Escape gives the focus back to it. -->
-		{#if narrow}
-			<button type="button" class="btn quiet log" onclick={() => (manual = true)} data-testid="log-outcome">Log an outcome</button>
-		{/if}
 		<NoteBox personId={person.id} />
 		<Timeline items={entries} more={before !== null} onmore={showOlder} busy={loadingOlder} />
 	</section>
@@ -431,12 +472,11 @@
 	{#if !narrow}
 		<aside class="outcome" aria-label="Outcome">
 			{#if formOpen}
-				<!-- R44: a floating call card stands left of the form, never over its choices or Save. -->
+				<!-- R44: an incoming call's card stands left of the form, never over its choices or Save
+				     (the call card itself is in the header). -->
 				<div use:callBeside={!docked}>
 					<OutcomeForm {person} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} onclose={() => (manual = false)} />
 				</div>
-			{:else}
-				<button type="button" class="btn quiet" onclick={() => (manual = true)} data-testid="log-outcome">Log an outcome</button>
 			{/if}
 		</aside>
 	{/if}
@@ -452,14 +492,16 @@
 			if (!o && !pendingHere) manual = false;
 		}}
 	>
-		<OutcomeForm {person} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} bind:dirty={formDirty} onclose={() => (manual = false)} />
+		<div class="sheet-form">
+			<OutcomeForm {person} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} bind:dirty={formDirty} bare onclose={() => (manual = false)} />
+		</div>
 		<!-- Last, so the sheet's first field keeps the focus on open and Enter never hangs up. -->
 		<SheetHangUp />
 	</Dialog>
 {/if}
 
 <div class="tabs" bind:this={tabsEl}>
-	<Tabs bind:value={tab} {tabs} label="Person sections">
+	<Tabs bind:value={tab} {tabs} label="Person sections" steady>
 		{#snippet panel(value)}
 			{#if value === 'details'}
 				<PersonHeader bind:this={details} {person} />
@@ -539,6 +581,16 @@
 	:global(html:not([data-call-dock])) .outcome {
 		padding-bottom: var(--call-space, 0px);
 	}
+	/* The way to the lead whose call still waits for its outcome. */
+	.call-go {
+		font: var(--t-label);
+		color: var(--text-strong);
+		text-decoration: underline;
+		text-underline-offset: 3px;
+		min-height: 24px;
+		display: inline-flex;
+		align-items: center;
+	}
 	.call-reason {
 		font: var(--t-label);
 		color: var(--text-2);
@@ -577,41 +629,126 @@
 	.meetings:not(:empty) {
 		margin: 0 0 var(--space-4);
 	}
+	/* In the phone's sheet the panel is as tall as the sheet allows: Save and next stays at its foot. */
+	.sheet-form {
+		--outcome-max: calc(100dvh - 9rem);
+	}
+	.head-actions {
+		display: grid;
+		justify-items: end;
+		gap: var(--space-2);
+		max-width: 34rem;
+	}
+	.buttons {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		align-items: center;
+		gap: var(--space-2);
+	}
+	/* The call card stands here while a call is in hand (callHead; wide screens only): the slot
+	   keeps its room. */
+	.call-head {
+		display: none;
+	}
+	@media (min-width: 768px) {
+		:global(html[data-call-card][data-call-head]) .call-head {
+			display: block;
+			width: 34rem;
+			max-width: 100%;
+			height: var(--call-card-h, 0px);
+		}
+	}
+	kbd {
+		margin-inline-start: var(--space-1);
+		font: var(--t-tiny);
+		padding: 0 var(--space-1);
+		border: 1px solid currentColor;
+		border-radius: var(--radius-input, 4px);
+		/* Full strength: a faded key hint fails the contrast rule on the greyed Call and the quiet buttons. */
+	}
+	@media (hover: none) {
+		kbd {
+			display: none;
+		}
+	}
+	.keys {
+		margin: calc(-1 * var(--space-2)) 0 var(--space-4);
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	@media (hover: none), (max-width: 767px) {
+		.keys {
+			display: none;
+		}
+	}
+	/* A phone: Call across the width, Log an outcome under it, WhatsApp and Email side by side. */
+	@media (max-width: 767px) {
+		.head-actions {
+			width: 100%;
+			max-width: calc(100vw - 6rem);
+			justify-items: stretch;
+		}
+		.buttons {
+			display: grid;
+			grid-template-columns: 1fr 1fr;
+		}
+		.buttons :global(.call-reason),
+		.buttons :global(.call-go) {
+			grid-column: 1 / -1;
+		}
+		.buttons > :global([data-testid='call-main']),
+		.buttons > :global([data-testid='log-outcome']) {
+			grid-column: 1 / -1;
+		}
+	}
+	/* The history takes the width until the outcome panel opens beside it. */
 	.body {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(22rem, 26rem);
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-6);
 		align-items: start;
 		margin-bottom: var(--space-6);
+	}
+	.body.with-form {
+		grid-template-columns: minmax(0, 1fr) minmax(22rem, 26rem);
 	}
 	.history h2 {
 		margin: 0 0 var(--space-3);
 		font: var(--t-strong);
 	}
+	/* The panel fits the window, below the call card while it holds the top of the page. */
 	.outcome {
+		--outcome-top: calc(var(--top) + var(--space-4) + var(--call-pin, 0px));
+		--outcome-max: calc(100dvh - var(--outcome-top) - var(--space-4) - var(--page-bottom, 0px));
 		position: sticky;
-		top: calc(var(--top) + var(--space-4));
+		top: var(--outcome-top);
 		min-width: 0;
 	}
-	.log {
-		margin-bottom: var(--space-3);
+	:global(html[data-call-card][data-call-head]) .outcome {
+		--call-pin: calc(var(--call-card-h) + var(--space-3));
 	}
 	@media (max-width: 1023px) {
-		.calling:not(.queued) .body {
+		.calling:not(.queued) .body.with-form {
 			grid-template-columns: minmax(0, 1fr);
 		}
 		.calling:not(.queued) .outcome {
 			position: static;
+			order: -1;
+			--outcome-max: none;
 		}
 	}
 	/* Beside the queue the lead is narrower than the window says: the outcome form keeps its
 	   column beside the history while the lead has room for both (1,280 px with the column). */
 	@container lead (max-width: 743px) {
-		.body {
+		.body.with-form {
 			grid-template-columns: minmax(0, 1fr);
 		}
 		.outcome {
 			position: static;
+			order: -1;
+			--outcome-max: none;
 		}
 	}
 </style>

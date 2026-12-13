@@ -578,3 +578,51 @@ async fn a_close_saved_on_the_wrap_up_card_counts_with_its_reason(pool: PgPool) 
     assert_eq!(mine["totals"]["not_going_ahead"], 1, "{mine}");
     assert_eq!(mine["reasons"], json!([{ "reason": "Budget", "count": 1 }]));
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_numbers_say_when_the_data_starts_for_the_caller_or_the_rep_asked(pool: PgPool) {
+    // Screen review 09: "No calls before 7 Dec".
+    let h = harness(pool).await;
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let w = fx::world_in(&h.studio, &mut c, h.roles).await.unwrap();
+    let ca = fx::company(&mut c, w.studio, Some(w.rep_a), "Alpha")
+        .await
+        .unwrap();
+    let cb = fx::company(&mut c, w.studio, Some(w.rep_b), "Beta")
+        .await
+        .unwrap();
+    let pa = fx::person(&mut c, ca, "Anu", "UNKNOWN", Some("+919800000001"))
+        .await
+        .unwrap();
+    let pb = fx::person(&mut c, cb, "Bela", "UNKNOWN", Some("+919800000002"))
+        .await
+        .unwrap();
+    fx::call(&mut c, pa, w.rep_a, "answered", at(7, 5, 0))
+        .await
+        .unwrap();
+    fx::call(&mut c, pb, w.rep_b, "answered", at(3, 5, 0))
+        .await
+        .unwrap();
+    drop(c);
+    let (st, b) = get(&h, w.lead, &format!("/api/sales/numbers?by=rep&{RANGE}")).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["first_call_on"], "2026-12-03");
+    let (_, b) = get(
+        &h,
+        w.lead,
+        &format!("/api/sales/numbers?by=rep&{RANGE}&rep_id={}", w.rep_a),
+    )
+    .await;
+    assert_eq!(b["first_call_on"], "2026-12-07");
+    // A rep's is their own: never another rep's earlier day.
+    let (_, b) = get(&h, w.rep_a, &format!("/api/sales/numbers?{RANGE}")).await;
+    assert_eq!(b["first_call_on"], "2026-12-07");
+    // No calls at all: null.
+    let (_, b) = get(
+        &h,
+        w.lead,
+        &format!("/api/sales/numbers?{RANGE}&rep_id={}", w.admin),
+    )
+    .await;
+    assert!(b["first_call_on"].is_null());
+}

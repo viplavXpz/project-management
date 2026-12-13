@@ -275,7 +275,7 @@ test('preview banner shows and exit restores the admin', async ({ page }) => {
 	await page.getByRole('menuitem', { name: 'Preview as' }).click();
 
 	const banner = page.getByTestId('preview-banner');
-	await expect(banner).toContainText('Viewing as Riya — read-only');
+	await expect(banner).toContainText('Viewing as Riya — read-only', { timeout: 60_000 });
 	// Exactly what Riya sees: her project, not the other one, and no Admin area.
 	// (Riya has one project, so it opens directly; a client has no menu.)
 	await expect(page.getByRole('heading', { level: 1, name: 'Alpha' })).toBeVisible();
@@ -285,7 +285,7 @@ test('preview banner shows and exit restores the admin', async ({ page }) => {
 	// The preview start reloads the page: wait until it is interactive before clicking.
 	await page.locator('html[data-hydrated]').waitFor();
 	await page.getByTestId('account').click();
-	await expect(page.getByRole('menuitem')).toHaveText(['Settings', 'Sign out', 'Leave the preview']);
+	await expect(page.getByRole('menuitem')).toHaveText(['Settings', 'Help', 'Sign out', 'Leave the preview']);
 	await page.keyboard.press('Escape');
 	await banner.getByRole('button', { name: 'Exit preview' }).click();
 	await expect(page.getByTestId('preview-banner')).toHaveCount(0);

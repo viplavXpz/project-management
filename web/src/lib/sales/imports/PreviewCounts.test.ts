@@ -39,3 +39,25 @@ describe('what a preview says', () => {
 		expect(undoText(26, 0)).toBe('Removes 26 people nobody has contacted.');
 	});
 });
+
+import type { ImportView } from './types';
+import { addedNobody, finishedLine, nothingAddedReason, undoLabel, undoWhy } from './counts';
+
+describe('an honest result and a reason for no undo (screen review 09, One import and Imports)', () => {
+	const done = { state: 'done' as ImportView['state'], total: 0, created: 0, merged: 0, skipped_no_number: 0, skipped_other: 0 };
+	it('says_why_nothing_was_added', () => {
+		expect(finishedLine({ ...done, total: 4, merged: 4 })).toBe('Finished. 0 added: every row matched a lead you already have.');
+		expect(nothingAddedReason(done)).toContain('no rows we could read');
+		expect(finishedLine({ ...done, total: 5, created: 3, merged: 2 })).toBe('Finished. 3 added, 2 already here and updated.');
+		expect(addedNobody(done)).toBe(true);
+		expect(addedNobody({ ...done, created: 2 })).toBe(false);
+	});
+	it('gives_a_reason_whenever_undo_is_not_offered', () => {
+		expect(undoWhy({ ...done, created: 3, undo: { removable: 3, kept: 0 } })).toBe('');
+		expect(undoWhy({ ...done, undo: { removable: 0, kept: 0 } })).toBe('Nothing to undo: this import added nobody.');
+		expect(undoWhy({ ...done, created: 2, undo: { removable: 0, kept: 2 } })).toContain('contacted');
+		expect(undoWhy({ ...done, state: 'undone' as const })).toBe('This import was already undone.');
+		expect(undoWhy({ ...done, state: 'running' as const })).toContain('finished');
+		expect(undoLabel(1)).toBe('Undo this import: removes 1 person');
+	});
+});

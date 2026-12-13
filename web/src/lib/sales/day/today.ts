@@ -57,6 +57,11 @@ export function progressLine(called: number, target: number): string {
 	return `${called} of ${target} called`;
 }
 
+/** "17 to call today": who is still listed to call (the count that used to sit in the menu). */
+export function toCallLine(waiting: number): string {
+	return `${waiting} to call today`;
+}
+
 /** How full the thin bar is, 0 to 100. */
 export function progressPercent(called: number, target: number): number {
 	if (target <= 0 || called <= 0) return 0;

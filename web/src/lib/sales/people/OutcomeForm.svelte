@@ -8,8 +8,12 @@
 	 *   again, WhatsApp instead and Call back on…
 	 * - Connected (or by hand): a status, the follow-up (Later today, Tomorrow, 3 days, Next week,
 	 *   Pick; a time), the meeting, the reason, a remark, Send brochure, Book meeting.
-	 * - Keys while it has focus: 1 to 6 pick a quick status, T tomorrow, L later today,
-	 *   Ctrl+Enter save and next. Escape is ignored while the outcome is unsaved.
+	 * - Keys while it has focus: 1 to 6 pick a quick status, T tomorrow, L later today, Enter
+	 *   (a status chosen, focus not in the remark or on another button) or Ctrl+Enter (anywhere)
+	 *   save and next. Escape is ignored while the outcome is unsaved.
+	 * - It fits a 1366 x 768 window (screen review 07, ruling 3): the statuses are a 3 x 2 grid, the
+	 *   date step opens inside the panel, the middle scrolls if it must and Save and next stays
+	 *   pinned at the foot.
 	 * - If the status was removed meanwhile the server refuses; the sentence shows and what was
 	 *   typed stays (review focus 2).
 	 */
@@ -18,6 +22,8 @@
 	import { timeOptions } from '$lib/admin/hours';
 	import { api, sendJson } from '$lib/api/client';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { CLOSE } from '$lib/ui/icons';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
@@ -41,7 +47,8 @@
 		saveReady,
 		saveWhy,
 		savePlan,
-		statusKeys
+		statusKeys,
+		statusNote
 	} from './outcome';
 	import { loadStatuses } from './statuses';
 	import {
@@ -57,7 +64,10 @@
 	import type { PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
 	import { comesBackText, formFor, noAnswerHeading } from './wrapup-form';
 
-	let { person, pending = null, onclose, next: queueNext, onsave, dirty: isDirty = $bindable(false) }: {
+	let { person, pending = null, onclose, next: queueNext, onsave, bare = false, dirty: isDirty = $bindable(false) }: {
+		/** Inside a sheet that has its own title (a phone): the heading is kept for screen readers
+		 *  and the focus, not drawn a second time. */
+		bare?: boolean;
 		/** Something is typed or chosen (the phone sheet then ignores Escape). */
 		dirty?: boolean;
 		/** The calling layout: where Save and next goes, asked once the outcome is saved (the
@@ -334,7 +344,12 @@
 			else onclose?.();
 			return;
 		}
-		const a = outcomeKey(e, isText(e.target));
+		// Enter saves when a status is chosen and the focus is on a status button or the form itself:
+		// on any other button Enter presses that button.
+		const t = e.target as HTMLElement;
+		const onOther = t.closest('button, a, [role="combobox"], [role="option"], [role="menuitem"], select, summary') !== null && t.closest('[data-status]') === null;
+		const enterSaves = form === 'connected' && (chosen !== null || laterNow) && !onOther;
+		const a = outcomeKey(e, isText(e.target), enterSaves);
 		if (!a) return;
 		e.preventDefault();
 		if (a.type === 'save') void save();
@@ -354,59 +369,63 @@
 <OnboardFor bind:companyId={onboarding} ondone={() => (chosen = null)} />
 
 <section class="form" bind:this={root} data-toast-clear aria-labelledby="outcome-h" data-testid="outcome-form">
-	<h2 id="outcome-h" tabindex="-1" bind:this={heading}>
-		{#if pending && form === 'no_answer'}
-			{noAnswerHeading(person.name, person.tries + 1)}
-		{:else if pending}
-			Call ended · {person.name}
-		{:else}
-			Log an outcome
+	<div class="top">
+		<h2 id="outcome-h" tabindex="-1" bind:this={heading} class:sr-only={bare}>
+			{#if pending && form === 'no_answer'}
+				{noAnswerHeading(person.name, person.tries + 1)}
+			{:else if pending}
+				Call ended · {person.name}
+			{:else}
+				Log an outcome
+			{/if}
+		</h2>
+		{#if !pending && onclose && !bare}
+			<button type="button" class="btn quiet icon" aria-label="Close" title="Close" onclick={onclose} data-testid="outcome-close"><Icon path={CLOSE} /></button>
 		{/if}
-	</h2>
+	</div>
 
-	{#if pending && kind === 'either'}
-		<div class="toggle" role="group" aria-label="How did the call end?">
-			<button type="button" class="btn quiet" aria-pressed={picked === 'connected'} onclick={() => (picked = 'connected')} data-testid="toggle-connected">Answered</button>
-			<button type="button" class="btn quiet" aria-pressed={picked === 'no_answer'} onclick={() => (picked = 'no_answer')} data-testid="toggle-no-answer">No answer</button>
-		</div>
-	{/if}
-
-	{#if form === 'no_answer'}
-		<p class="line">
-			{person.status !== 'UNKNOWN' && person.status !== 'NR' && person.status !== 'NC' && person.status !== 'FU'
-				? 'The status stays as it is. The try is counted.'
-				: 'Set to No response. The try is counted and the next try is set for you.'}
-		</p>
-		{#if callBackOpen}
-			<div class="chips" data-testid="callback">
-				{#each chips.filter((c) => !c.later) as c (c.id)}
-					<button type="button" class="btn quiet" aria-pressed={callBackDay === c.date} onclick={() => (callBackDay = c.date)}>{c.label}</button>
-				{/each}
-				<DatePicker bind:value={callBackDay} label="Call back on" min={today} {today} placeholder="Pick" />
+	<div class="middle">
+		{#if pending && kind === 'either'}
+			<div class="toggle" role="group" aria-label="How did the call end?">
+				<button type="button" class="btn quiet" aria-pressed={picked === 'connected'} onclick={() => (picked = 'connected')} data-testid="toggle-connected">Answered</button>
+				<button type="button" class="btn quiet" aria-pressed={picked === 'no_answer'} onclick={() => (picked = 'no_answer')} data-testid="toggle-no-answer">No answer</button>
 			</div>
 		{/if}
-		<div class="actions">
-			{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{/if}
-			<button type="button" class="btn" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : undefined} onclick={() => save()} data-testid="wrapup-save">Save and next <kbd>Ctrl+Enter</kbd></button>
-			<button type="button" class="btn quiet" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
-			<button type="button" class="btn quiet" aria-disabled={saving || !wa || wa.disabled} title={wa ? undefined : 'WhatsApp is not set up yet'} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp instead</button>
-			<button type="button" class="btn quiet" aria-pressed={callBackOpen} onclick={() => (callBackOpen = !callBackOpen)} data-testid="call-back-on">Call back on…</button>
-		</div>
-	{:else}
-		<p class="ask" id="what-happened">What happened?</p>
-		<div class="statuses" role="group" aria-labelledby="what-happened" data-testid="status-picker">
-			{#each quick as d, i (d.code)}
-				<button
-					type="button"
-					class="btn quiet status"
-					aria-pressed={chosen?.code === d.code}
-					data-testid="status-{d.code}"
-					onclick={() => pick(d)}
-				>
-					<span class="name">{d.label}</span>
-					{#if keys[i]}<kbd class="hint" aria-hidden="true">{keys[i]}</kbd>{/if}
-				</button>
-			{/each}
+
+		{#if form === 'no_answer'}
+			<p class="line">
+				{person.status !== 'UNKNOWN' && person.status !== 'NR' && person.status !== 'NC' && person.status !== 'FU'
+					? 'The status stays as it is. The try is counted.'
+					: 'Set to No response. The try is counted and the next try is set for you.'}
+			</p>
+			{#if callBackOpen}
+				<div class="chips" data-testid="callback">
+					{#each chips.filter((c) => !c.later) as c (c.id)}
+						<button type="button" class="btn quiet" aria-pressed={callBackDay === c.date} onclick={() => (callBackDay = c.date)}>{c.label}</button>
+					{/each}
+					<DatePicker bind:value={callBackDay} label="Call back on" min={today} {today} placeholder="Pick" />
+				</div>
+			{/if}
+		{:else}
+			<div class="askrow">
+				<p class="ask" id="what-happened">What happened?</p>
+				<span class="press">Press 1 to {Math.max(keys.length, 1)}</span>
+			</div>
+			<div class="statuses" role="group" aria-labelledby="what-happened" data-testid="status-picker">
+				{#each quick as d, i (d.code)}
+					<button
+						type="button"
+						class="btn quiet status"
+						aria-pressed={chosen?.code === d.code}
+						data-testid="status-{d.code}"
+						data-status={d.code}
+						onclick={() => pick(d)}
+					>
+						{#if keys[i]}<kbd class="num" aria-hidden="true">{keys[i]}</kbd>{/if}
+						<span class="name">{d.label}</span>
+					</button>
+				{/each}
+			</div>
 			{#if more.length}
 				<div class="more">
 					<Select
@@ -419,96 +438,117 @@
 					/>
 				</div>
 			{/if}
-		</div>
+			{#if chosen && statusNote(chosen)}
+				<p class="consequence" data-testid="status-note">{statusNote(chosen)}</p>
+			{/if}
 
-		{#if chosen && needsDetail}
-			<div class="detail" data-testid="status-detail">
-				<p class="what">{chosen.label}</p>
-				{#if chosen.needs_follow_up}
-					<div class="row" role="group" aria-label="Follow up">
-						<span class="label">Follow up</span>
-						<div class="chips">
-							{#each chips as c, i (c.id)}
-								<button
-									type="button"
-									class="btn quiet"
-									aria-pressed={c.later ? laterNow : !later && input.followUpOn === c.date}
-									data-testid="chip-{c.label}"
-									onclick={() => chip(c)}
-								>
-									{c.label}
-									{#if i < 2}<kbd class="hint" aria-hidden="true">{i === 0 ? 'L' : 'T'}</kbd>{/if}
-								</button>
-							{/each}
-							<DatePicker value={input.followUpOn} onValueChange={setDay} label="Follow-up day" min={today} {today} placeholder="Pick" />
-							{#if !laterNow}
-								<div class="time">
-									<Select bind:value={input.followUpTime} label="Follow-up time" placeholder="Any time" options={times} testid="follow-up-time" />
-								</div>
-							{/if}
-						</div>
-					</div>
-				{/if}
-				{#if chosen.lane === 'meeting'}
-					<div class="row">
-						<span class="label">Meeting</span>
-						<div class="chips">
-							<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} {today} placeholder="Pick day" />
-							<div class="time">
-								<Select bind:value={input.meetingTime} label="Meeting time" placeholder="Time" options={times} testid="meeting-time" />
+			{#if chosen && needsDetail}
+				<div class="detail" data-testid="status-detail">
+					{#if chosen.needs_follow_up}
+						<div class="row" role="group" aria-label="Follow up">
+							<span class="label">Follow up</span>
+							<div class="chips">
+								{#each chips as c, i (c.id)}
+									<button
+										type="button"
+										class="btn quiet"
+										aria-pressed={c.later ? laterNow : !later && input.followUpOn === c.date}
+										data-testid="chip-{c.label}"
+										onclick={() => chip(c)}
+									>
+										{c.label}
+										{#if i < 2}<kbd class="hint" aria-hidden="true">{i === 0 ? 'L' : 'T'}</kbd>{/if}
+									</button>
+								{/each}
+								<DatePicker value={input.followUpOn} onValueChange={setDay} label="Follow-up day" min={today} {today} placeholder="Pick a date" />
+								{#if !laterNow}
+									<div class="time">
+										<Select bind:value={input.followUpTime} label="Follow-up time" placeholder="Any time" options={times} testid="follow-up-time" />
+									</div>
+								{/if}
 							</div>
-							<input class="input remarks" placeholder="Remarks" aria-label="Meeting remarks" bind:value={input.meetingRemarks} />
 						</div>
-					</div>
-				{/if}
-				{#if chosen.lane === 'closed' && reasonNeeded(person.status, chosen)}
-					<div class="row">
-						<label class="label" for="why-{person.id}">Why not going ahead</label>
-						<div class="time wide">
-							<Select id="why-{person.id}" bind:value={input.reason} placeholder="Choose a reason" options={reasons.map((r) => ({ value: r, label: r }))} testid="lost-reason" />
+					{/if}
+					{#if chosen.lane === 'meeting'}
+						<div class="row">
+							<span class="label">Meeting</span>
+							<div class="chips">
+								<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} {today} placeholder="Pick day" />
+								<div class="time">
+									<Select bind:value={input.meetingTime} label="Meeting time" placeholder="Time" options={times} testid="meeting-time" />
+								</div>
+								<input class="input remarks" placeholder="Remarks" aria-label="Meeting remarks" bind:value={input.meetingRemarks} />
+							</div>
 						</div>
-					</div>
-				{/if}
+					{/if}
+					{#if chosen.lane === 'closed' && reasonNeeded(person.status, chosen)}
+						<div class="row">
+							<label class="label" for="why-{person.id}">Why not going ahead</label>
+							<div class="time wide">
+								<Select id="why-{person.id}" bind:value={input.reason} placeholder="Choose a reason" options={reasons.map((r) => ({ value: r, label: r }))} testid="lost-reason" />
+							</div>
+						</div>
+					{/if}
+				</div>
+			{/if}
+
+			<label class="remark"
+				>Remark
+				<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
+			</label>
+			<div class="extras" role="group" aria-label="Also, if you want">
+				<span class="label">Also</span>
+				<SendBrochure personId={person.id} />
+				<BookMeeting
+					personId={person.id}
+					onbooked={(m) => {
+						const b = bookedMeeting(defs, input, m.at, zone);
+						if (b) {
+							chosen = b.def;
+							input = b.input;
+						}
+					}}
+				/>
 			</div>
 		{/if}
+		{#if error}<FormMessage message={error} />{/if}
+	</div>
 
-		<label class="remark"
-			>Remark
-			<textarea class="input" rows="3" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
-		</label>
-		<div class="extras">
-			<SendBrochure personId={person.id} />
-			<BookMeeting
-				personId={person.id}
-				onbooked={(m) => {
-					const b = bookedMeeting(defs, input, m.at, zone);
-					if (b) {
-						chosen = b.def;
-						input = b.input;
-					}
-				}}
-			/>
-		</div>
+	<div class="foot">
+		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{/if}
 		<div class="actions">
-			{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{/if}
-			<button type="button" class="btn" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : undefined} onclick={() => save()} data-testid="wrapup-save">Save and next <kbd>Ctrl+Enter</kbd></button>
-			{#if !pending && onclose}
+			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : undefined} onclick={() => save()} data-testid="wrapup-save">Save and next <kbd>{form === 'connected' ? 'Enter' : 'Ctrl+Enter'}</kbd></button>
+			{#if form === 'no_answer'}
+				<button type="button" class="btn quiet" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
+				<button type="button" class="btn quiet" aria-disabled={saving || !wa || wa.disabled} title={wa ? undefined : 'WhatsApp is not set up yet'} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp instead</button>
+				<button type="button" class="btn quiet" aria-pressed={callBackOpen} onclick={() => (callBackOpen = !callBackOpen)} data-testid="call-back-on">Call back on…</button>
+			{/if}
+			{#if bare && !pending && onclose}
 				<button type="button" class="btn quiet" onclick={onclose} data-testid="outcome-close">Close</button>
 			{/if}
 		</div>
-	{/if}
-	{#if error}<FormMessage message={error} />{/if}
+	</div>
 </section>
 
 <style>
+	/* The panel fits the window it stands in (1366 x 768 with its Save in view): a heading, a middle
+	   that scrolls only if it must, and a foot with Save and next that never leaves. */
 	.form {
-		display: grid;
-		gap: var(--space-3);
+		display: flex;
+		flex-direction: column;
 		min-width: 0;
-		padding: var(--space-4);
+		max-height: var(--outcome-max, none);
 		border: 1px solid var(--border);
 		border-radius: var(--radius-card);
 		background: var(--surface-1);
+	}
+	.top {
+		flex: none;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+		padding: var(--space-3) var(--space-4) 0;
 	}
 	h2 {
 		margin: 0;
@@ -518,9 +558,42 @@
 	h2:focus {
 		outline: none;
 	}
+	.middle {
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		display: grid;
+		align-content: start;
+		gap: var(--space-3);
+		padding: var(--space-3) var(--space-4);
+	}
+	.foot {
+		flex: none;
+		display: grid;
+		gap: var(--space-2);
+		padding: var(--space-3) var(--space-4);
+		border-top: 1px solid var(--border);
+		background: var(--surface-1);
+		border-radius: 0 0 var(--radius-card) var(--radius-card);
+	}
 	.line,
 	.ask {
 		margin: 0;
+		color: var(--text-2);
+	}
+	.askrow {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: var(--space-2);
+	}
+	.press {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.consequence {
+		margin: 0;
+		font: var(--t-label);
 		color: var(--text-2);
 	}
 	.toggle,
@@ -532,26 +605,35 @@
 		gap: var(--space-2);
 		align-items: center;
 	}
-	/* A name is never cut. Two columns only where each has room for a long name ("Discovery call
-	   done") and its key; a narrower form (the 1280 px side column, a phone) takes one column. */
+	/* Six statuses as 3 x 2 (two columns on a phone). A name is never cut: a long one wraps. */
 	.statuses {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: var(--space-2);
 	}
 	.status {
-		justify-content: space-between;
+		justify-content: flex-start;
 		gap: var(--space-2);
 		min-width: 0;
+		height: auto;
+		padding-block: var(--space-2);
 		text-align: start;
+		line-height: 1.25;
 	}
-	/* A studio's own status longer than the whole column wraps rather than being cut. */
 	.status .name {
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}
-	.status kbd {
+	.status kbd.num {
 		flex: none;
+		display: inline-grid;
+		place-items: center;
+		min-width: 1.5rem;
+		height: 1.5rem;
+		padding: 0;
+		font: var(--t-strong);
+		color: var(--text-strong);
+		border-radius: var(--radius-round);
 	}
 	[aria-pressed='true'] {
 		border-color: var(--text-strong);
@@ -569,8 +651,13 @@
 		border-radius: var(--radius-input, 4px);
 		background: var(--surface-2);
 	}
+	.status kbd.num {
+		display: inline-grid;
+	}
 	@media (hover: none) {
-		kbd {
+		kbd.hint,
+		.save kbd,
+		.press {
 			display: none;
 		}
 	}
@@ -581,10 +668,6 @@
 		border: 1px solid var(--border);
 		border-radius: var(--radius-card);
 		background: var(--surface-2);
-	}
-	.what {
-		margin: 0;
-		font: var(--t-strong);
 	}
 	.row {
 		display: grid;
@@ -611,9 +694,15 @@
 	}
 	.remark textarea {
 		width: 100%;
-		resize: vertical;
+		resize: none;
+	}
+	.save {
+		flex: 1 1 auto;
 	}
 	@media (max-width: 767px) {
+		.statuses {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
 		.actions .btn {
 			flex: 1 1 100%;
 		}

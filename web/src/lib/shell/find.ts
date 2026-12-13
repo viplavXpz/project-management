@@ -32,8 +32,16 @@ const PER_GROUP = 5;
 
 const norm = (s: string) => s.trim().toLowerCase();
 
-/** The person's own menu items (the main menu, then Settings) whose label starts with or contains
- *  `q`; those that start with it first, then menu order; one row per address, five at most. */
+/** Whether `label` starts with `t`, or a word of it does ("an" is in "Email and calendar" by its
+ *  word "and", but not in "Companies"): only these are strong matches (Find review 3, no. 1). */
+function strong(label: string, t: string): boolean {
+	const words = label.toLowerCase().split(/\s+/).filter(Boolean);
+	return words.some((w) => w.startsWith(t));
+}
+
+/** The person's own menu items (the main menu, then Settings) whose label, or a word of it,
+ *  starts with `q` (a match inside a word is a weak one and is left out); those whose whole label
+ *  starts with it first, then menu order; one row per address, five at most. */
 export function places(groups: NavGroup[], settings: NavGroup[], q: string): NavItem[] {
 	const t = norm(q);
 	if (t.length < FIND_MIN) return [];
@@ -46,7 +54,7 @@ export function places(groups: NavGroup[], settings: NavGroup[], q: string): Nav
 			return true;
 		});
 	const starts = all.filter((i) => i.label.toLowerCase().startsWith(t));
-	const inside = all.filter((i) => !i.label.toLowerCase().startsWith(t) && i.label.toLowerCase().includes(t));
+	const inside = all.filter((i) => !i.label.toLowerCase().startsWith(t) && strong(i.label, t));
 	return [...starts, ...inside].slice(0, PER_GROUP);
 }
 
@@ -58,7 +66,7 @@ export interface FindRow {
 	/** Unique with `kind` in one list (a page's is its address). */
 	id: string;
 	/** Its group's heading on screen. */
-	group: 'Pages' | 'Projects' | 'Companies' | 'People' | 'Studio people';
+	group: 'Pages' | 'Settings' | 'Projects' | 'Companies' | 'People' | 'Studio people';
 	name: string;
 	/** What it is, after the name ("" for none). */
 	detail: string;
@@ -70,20 +78,23 @@ export interface FindRow {
 
 const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' · ');
 
-/** The order of the list: Pages, Projects, Companies, People, Studio people; a group with nothing
- *  is left out. */
+/** The order of the list: Pages (the main menu's), Projects, Companies, People, Studio people,
+ *  then Settings pages last (a day-to-day thing outranks a Settings page: Find review 3, no. 1);
+ *  a group with nothing is left out. */
 export function flat(result: FindResults, found: NavItem[]): FindRow[] {
+	const inSettings = (p: NavItem) => p.href.startsWith('/settings');
+	const page = (p: NavItem): FindRow => ({
+		kind: 'place',
+		// Its address: an item's id is unique only within its menu (People is in both).
+		id: p.href,
+		group: inSettings(p) ? 'Settings' : 'Pages',
+		name: p.label,
+		detail: '',
+		icon: p.icon,
+		href: p.href
+	});
 	return [
-		...found.map((p): FindRow => ({
-			kind: 'place',
-			// Its address: an item's id is unique only within its menu (People is in both).
-			id: p.href,
-			group: 'Pages',
-			name: p.label,
-			detail: p.href.startsWith('/settings') ? 'Settings' : '',
-			icon: p.icon,
-			href: p.href
-		})),
+		...found.filter((p) => !inSettings(p)).map(page),
 		...result.projects.map((p): FindRow => ({ kind: 'project', id: p.id, group: 'Projects', name: p.name, detail: p.company, icon: 'folder' })),
 		...result.companies.map((c): FindRow => ({
 			kind: c.kind === 'client' ? 'client-company' : 'sales-company',
@@ -93,8 +104,10 @@ export function flat(result: FindResults, found: NavItem[]): FindRow[] {
 			detail: c.kind === 'client' ? 'Client' : 'Sales company',
 			icon: 'building'
 		})),
-		...result.people.map((p): FindRow => ({ kind: 'person', id: p.id, group: 'People', name: p.name, detail: join(p.company, p.status_label), icon: 'users' })),
-		...result.staff.map((s): FindRow => ({ kind: 'staff', id: s.id, group: 'Studio people', name: s.name, detail: s.role ?? '', icon: 'users-group' }))
+		// A lead is "Lead" and a colleague "Colleague", so the two are told apart (review 3, no. 5).
+		...result.people.map((p): FindRow => ({ kind: 'person', id: p.id, group: 'People', name: p.name, detail: join('Lead', p.company, p.status_label), icon: 'users' })),
+		...result.staff.map((s): FindRow => ({ kind: 'staff', id: s.id, group: 'Studio people', name: s.name, detail: join('Colleague', s.role), icon: 'users-group' })),
+		...found.filter(inSettings).map(page)
 	];
 }
 

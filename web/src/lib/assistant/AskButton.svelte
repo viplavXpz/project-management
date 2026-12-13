@@ -81,16 +81,19 @@
 		{/snippet}
 	</Tooltip>
 {:else if assistant.available}
+	<!-- A quiet link-like button, not an outlined one: it must not compete with the page's orange action. -->
 	<button
 		type="button"
-		class="btn quiet ask"
+		class="btn text ask"
 		data-testid="ask-button"
+		aria-label="Ask the helper"
+		title="Ask the helper"
 		aria-expanded={assistant.shown}
 		aria-controls="ask-panel"
 		aria-keyshortcuts="/"
 		onclick={() => assistant.toggle()}
 	>
-		<span class="icon"><Icon path={ASK} /></span><span class="word">Ask</span>
+		<span class="icon"><Icon path={ASK} /></span><span class="word">Ask the helper</span>
 	</button>
 {/if}
 

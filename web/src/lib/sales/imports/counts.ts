@@ -39,3 +39,39 @@ export function undoText(removable: number, kept: number): string {
 	if (kept === 0) return first;
 	return `${first} ${n(kept)} already contacted ${kept === 1 ? 'stays' : 'stay'}.`;
 }
+
+type Outcome = Pick<ImportView, 'state' | 'total' | 'created' | 'merged' | 'skipped_no_number' | 'skipped_other'>;
+
+/** Why a finished import added nobody, in a few plain words ("every row matched a lead you already have"). */
+export function nothingAddedReason(v: Outcome): string {
+	if (v.total === 0) return 'the file had no rows we could read. Check it has a header row and a phone or email column';
+	if (v.merged > 0 && v.skipped_no_number === 0 && v.skipped_other === 0) return 'every row matched a lead you already have';
+	if (v.skipped_no_number > 0 && v.merged === 0) return 'the rows had no phone number';
+	return 'no row could be added';
+}
+
+/** The result line of a finished import: honest about a zero ("Finished. 0 added: every row matched a lead you already have."). */
+export function finishedLine(v: Outcome): string {
+	if (v.created > 0) return `Finished. ${n(v.created)} added${v.merged ? `, ${n(v.merged)} already here and updated` : ''}.`;
+	return `Finished. 0 added: ${nothingAddedReason(v)}.`;
+}
+
+/** A finished import that added nobody is not a plain success: the list shows it amber with its reason. */
+export function addedNobody(v: Outcome): boolean {
+	return v.state === 'done' && v.created === 0;
+}
+
+/** Why Undo is not offered, or '' when it is (a finished import with people nobody has contacted). */
+export function undoWhy(v: Outcome & { undo?: { removable: number; kept: number } | null }): string {
+	if (v.state === 'running') return 'Undo is offered once the import has finished.';
+	if (v.state === 'undone') return 'This import was already undone.';
+	if (v.state !== 'done') return 'This import did not finish, so there is nothing to undo.';
+	if ((v.undo?.removable ?? 0) > 0) return '';
+	if (v.created === 0) return 'Nothing to undo: this import added nobody.';
+	return 'Nothing to undo: everyone it added has been contacted, so they stay.';
+}
+
+/** The Undo button's words, saying what it does. */
+export function undoLabel(removable: number): string {
+	return `Undo this import: removes ${removable === 1 ? '1 person' : `${n(removable)} people`}`;
+}

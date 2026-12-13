@@ -14,6 +14,8 @@
 	<span><span class="glyph"><Icon path={DIAMOND} size={14} /></span> Client date</span>
 	<span><span class="glyph"><Icon path={HOURGLASS} size={14} /></span> Change waiting for the client</span>
 	<span><span class="swatch off" aria-hidden="true"></span> Non-working day</span>
+	<span><span class="swatch holiday" aria-hidden="true"></span> Holiday (hatched day)</span>
+	<span><span class="swatch late" aria-hidden="true"></span> Runs past a freelancer's access end</span>
 	<span class="muted">Dates are IST.</span>
 	<span class="hint muted">Use arrow keys to move between bars; Enter to change.</span>
 	{#if holidays.length}
@@ -53,6 +55,12 @@
 	.double {
 		border: 2px solid var(--danger);
 		background: repeating-linear-gradient(135deg, rgba(248, 112, 117, 0.3) 0 3px, transparent 3px 6px);
+	}
+	.holiday {
+		background: repeating-linear-gradient(135deg, var(--surface-3) 0 3px, var(--surface-2) 3px 6px);
+	}
+	.late {
+		border: 2px dashed var(--warning);
 	}
 	.off {
 		background: var(--surface-2);

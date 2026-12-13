@@ -1,15 +1,74 @@
 import { checkerWord } from '$lib/review/qc-rules';
 import { daysBetween, formatDay, formatDayWithWeekday } from '$lib/schedule/dates';
 
-/** The group headings, in the order the page shows them (Plan 5 D15). */
+/**
+ * The group headings, in the order the page shows them: what the person must do about it.
+ * Late (past its end), Today (it should be under way: its start has come), Coming up (not yet).
+ * The server's four groups (Overdue, Today, This week, Later) are regrouped here by `groupOf`.
+ */
 export const GROUP_LABEL = {
-	overdue: 'Late',
+	late: 'Late',
 	today: 'Today',
-	this_week: 'This week',
-	later: 'Later'
+	coming: 'Coming up'
 } as const;
 export type GroupKey = keyof typeof GROUP_LABEL;
 export const GROUP_KEYS = Object.keys(GROUP_LABEL) as GroupKey[];
+
+/**
+ * Which of the three groups an item sits in. Late is the server's Overdue. Work whose start has
+ * come (started or not) is Today, so untouched work is never filed under "later"; the row then says
+ * it should have started. Dates not set yet, and work now with the client, wait under Coming up.
+ */
+export function groupOf(
+	server: string,
+	item: { start: string; is_placeholder: boolean; with_client_since?: string | null },
+	today: string
+): GroupKey {
+	if (server === 'overdue') return 'late';
+	if (server === 'today') return 'today';
+	if (item.is_placeholder || item.with_client_since) return 'coming';
+	return item.start <= today ? 'today' : 'coming';
+}
+
+/** "Should have started Mon 7 Dec": untouched work whose planned first day is past (null otherwise). */
+export function lateStartLabel(item: { start: string; end: string }, status: string, today: string): string | null {
+	if (status !== 'not_started' || item.start >= today || item.end < today) return null;
+	return `Should have started ${formatDayWithWeekday(item.start)}`;
+}
+
+/** How urgent the time left is: late (red), soon (amber, 2 working days or fewer), else plain. */
+export function urgency(end: string, today: string, workingDaysLeft: number): 'late' | 'soon' | 'plain' {
+	if (end < today) return 'late';
+	return workingDaysLeft <= 2 ? 'soon' : 'plain';
+}
+
+/** For a job that starts later: "Starts Fri 25 Dec, 7 working days" (one statement, not two). */
+export function laterStartLine(start: string, today: string, workingDays: number): string | null {
+	if (start <= today) return null;
+	return `Starts ${formatDayWithWeekday(start)}, ${workingDays} working ${workingDays === 1 ? 'day' : 'days'}`;
+}
+
+/** A job that runs past a freelancer's last day: the sentence under it (null when it does not). */
+export function pastAccessLine(end: string, accessEndsOn: string | null | undefined, done: boolean): string | null {
+	if (!accessEndsOn || done || end <= accessEndsOn) return null;
+	return `Ends after your access (${formatDayWithWeekday(accessEndsOn)}). Ask the studio.`;
+}
+
+/** The banner for a freelancer whose access ends within a week: null otherwise. */
+export function accessBanner(accessEndsOn: string | null | undefined, today: string): string | null {
+	if (!accessEndsOn || accessEndsOn < today) return null;
+	const n = daysBetween(today, accessEndsOn);
+	if (n > 7) return null;
+	const when = n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+	return `Your access ends ${when}, on ${formatDayWithWeekday(accessEndsOn)}. Hand over or finish what you can.`;
+}
+
+/** Why a status cannot be set here (null when it can): what finishes this kind of job. */
+export function whyNotSettable(kind: 'review' | 'internal' | 'delivery'): string | null {
+	if (kind === 'delivery') return 'Set when the final files are delivered';
+	if (kind === 'review') return 'Set by the client\'s approval';
+	return null;
+}
 
 export const STATUS_OPTIONS = [
 	{ value: 'not_started', label: 'Not started' },

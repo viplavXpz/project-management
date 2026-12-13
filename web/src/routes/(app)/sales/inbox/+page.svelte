@@ -3,8 +3,11 @@
 	 * The Inbox (design §8.6): one place for replies, oldest waiting first. The list is on the left
 	 * and the person on the right; on a phone it is the list or the person, with a way back.
 	 */
-	import { goto } from '$app/navigation';
-	import { api } from '$lib/api/client';
+	import { goto, invalidate } from '$app/navigation';
+	import { api, sendJson } from '$lib/api/client';
+	import { page } from '$app/state';
+	import { toast } from '$lib/ui/toast.svelte';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import BackLink from '$lib/ui/BackLink.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import InboxList from '$lib/sales/whatsapp/InboxList.svelte';
@@ -30,7 +33,31 @@
 	});
 
 	const items = $derived([...data.page.items, ...extra]);
-	const selected = $derived(items.find((i) => i.person_id === data.person) ?? null);
+	// On a wide window the oldest waiting message is open at once, so the reply side is in use; on
+	// a phone it is the list first, then the person.
+	let wide = $state(false);
+	$effect(() => {
+		const q = matchMedia('(min-width: 52.01rem)');
+		wide = q.matches;
+		const on = (e: MediaQueryListEvent) => (wide = e.matches);
+		q.addEventListener('change', on);
+		return () => q.removeEventListener('change', on);
+	});
+	const selected = $derived(items.find((i) => i.person_id === data.person) ?? (wide ? (items[0] ?? null) : null));
+	const meId = $derived<string>(page.data.me?.user_id ?? '');
+
+	// "Take it" on a row: the person becomes the rep's own, without opening the row first.
+	async function claim(personId: string) {
+		try {
+			const res = await sendJson(fetch, 'POST', `/api/sales/inbox/${personId}/claim`);
+			if (res.status === 409) toast('Someone else has just claimed this person.', 'warning');
+			else if (!res.ok) throw new Error('claim');
+			else toast('This person is yours now.');
+			await invalidate('app:sales_inbox');
+		} catch {
+			toast('We could not take that one. Try again.', 'error');
+		}
+	}
 
 	function href(o: { filter?: InboxFilter; channel?: InboxChannel | null; person?: string | null }): string {
 		const filter = o.filter ?? data.filter;
@@ -80,7 +107,7 @@
 
 <div class="inbox" data-view={selected ? 'pane' : 'list'}>
 	<div class="left">
-		<InboxList {items} selected={selected?.person_id ?? null} filter={data.filter} channel={data.channel} canSeeAll={data.canSeeAll} hasMore={cursor !== null} {loadingMore} {href} onmore={more} />
+		<InboxList {items} selected={selected?.person_id ?? null} filter={data.filter} channel={data.channel} canSeeAll={data.canSeeAll} {meId} onclaim={claim} hasMore={cursor !== null} {loadingMore} {href} onmore={more} />
 	</div>
 	<div class="right">
 		{#if selected}
@@ -89,7 +116,7 @@
 				<InboxPane item={selected} onresolved={resolved} />
 			{/key}
 		{:else}
-			<p class="muted hint">Choose a row to read it and reply.</p>
+			<EmptyState line={items.length === 0 ? 'Nothing is waiting, so there is nothing to answer.' : 'Choose a message on the left to read it and reply.'} testid="inbox-pick" />
 		{/if}
 	</div>
 </div>
@@ -103,10 +130,6 @@
 	}
 	.back {
 		display: none;
-	}
-	.hint {
-		margin: 0;
-		padding: var(--space-4);
 	}
 	@media (max-width: 52rem) {
 		.inbox {

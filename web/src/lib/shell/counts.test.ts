@@ -142,13 +142,14 @@ describe('the menu counts', () => {
 });
 
 describe("a count's chip and words", () => {
-	it('numbers only, Today as called of target', () => {
+	it('numbers only; Today shows no progress (ruling 9), only follow-ups due', () => {
 		expect(countView('inbox', { inbox: 2 })).toEqual({ chip: '2', words: '2 waiting', accent: true });
 		expect(countView('home', { home: 5 })).toEqual({ chip: '5', words: '5 need you', accent: false });
 		expect(countView('my_work', { my_work: 3 })).toEqual({ chip: '3', words: '3 open', accent: false });
 		expect(countView('parked', { parked: 1 })).toEqual({ chip: '1', words: '1 waiting', accent: false });
-		expect(countView('today', { today: { called: 18, target: 50 } })).toEqual({ chip: '18/50', words: '18 of 50 called', accent: false });
-		expect(countView('today', { today: { called: 0, target: 50 } })?.chip).toBe('0/50');
+		expect(countView('today', { today: { called: 18, target: 50, due: 0 } })).toBeNull();
+		expect(countView('today', { today: { called: 0, target: 50, due: 0 } })).toBeNull();
+		expect(countView('today', { today: { called: 0, target: 50, due: 3 } as never })).toEqual({ chip: '3', words: '3 due', accent: false });
 		expect(countView('inbox', { inbox: 120 })?.chip).toBe('99+');
 		expect(countView('inbox', { inbox: 120 })?.words).toBe('120 waiting');
 	});
@@ -157,13 +158,14 @@ describe("a count's chip and words", () => {
 		expect(countView('inbox', { inbox: 0 })).toBeNull();
 		expect(countView('inbox', {})).toBeNull();
 		expect(countView('home', { home: null })).toBeNull();
-		expect(countView('today', { today: { called: 3, target: 0 } })).toBeNull();
+		expect(countView('today', { today: { called: 3, target: 0, due: 0 } })).toBeNull();
+		expect(countView('today', { today: { called: 3, target: 5, due: 0 } as never })).toBeNull();
 		expect(countView(undefined, { inbox: 2 })).toBeNull();
 	});
 
 	it('the name starts "{label}, {n}" (R23)', () => {
 		expect(countLabel('Inbox', countView('inbox', { inbox: 2 }))).toBe('Inbox, 2 waiting');
-		expect(countLabel('Today', countView('today', { today: { called: 18, target: 50 } }))).toBe('Today, 18 of 50 called');
+		expect(countLabel('Today', countView('today', { today: { called: 18, target: 50, due: 0 } }))).toBe('Today');
 		expect(countLabel('Projects', null)).toBe('Projects');
 		for (const name of [countLabel('Inbox', countView('inbox', { inbox: 2 })), countLabel('Home', countView('home', { home: 5 }))]) {
 			expect(name).not.toMatch(/\(/);
@@ -173,7 +175,7 @@ describe("a count's chip and words", () => {
 
 describe("the More button's mark (counts that live inside More)", async () => {
 	const { moreMark, countView } = await import('./counts.svelte');
-	const c = { home: 0, my_work: 1, inbox: 2, parked: 2, today: { called: 0, target: 50 } };
+	const c = { home: 0, my_work: 1, inbox: 2, parked: 2, today: { called: 0, target: 50, due: 0 } };
 	it('names each count after its item, and is null when nothing inside has one', () => {
 		expect(moreMark([{ label: 'My work', count: 'my_work' }], c)).toEqual({ words: 'My work 1 open', accent: false });
 		expect(moreMark([{ label: 'Projects' }, { label: 'Home', count: 'home' }], c)).toBeNull();
@@ -184,7 +186,7 @@ describe("the More button's mark (counts that live inside More)", async () => {
 			accent: true
 		});
 	});
-	it("leaves out Today's progress: 0 of 50 called waits for nobody", () => {
+	it("leaves out Today's progress (it is not in the menu at all): 0 of 50 called waits for nobody", () => {
 		expect(moreMark([{ label: 'Today', count: 'today' }], c)).toBeNull();
 	});
 	it('Health shows the problems as the foot does', () => {

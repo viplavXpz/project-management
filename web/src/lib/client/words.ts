@@ -126,6 +126,9 @@ export interface Thing {
 	title: string;
 	/** Project and date. */
 	detail: string;
+	/** The project's name, and the day alone ("by Mon 14 Dec"; empty when the bar carries it): the home groups by project. */
+	project: string;
+	by: string;
 	href: string;
 	button: string;
 	/** The button's full name. */
@@ -156,16 +159,16 @@ export function things(home: ClientHome, projects: readonly { id: string; name: 
 					: more.length > 1
 						? `Confirm the dates, and ${more.length} changes`
 						: 'Confirm the dates';
-			out.push({ key: n.key, title, detail, href: n.href, button: 'Open', name: `Open ${n.project_name}: ${title}`, urgency: n.urgency ?? undefined, due });
+			out.push({ key: n.key, title, detail, project: n.project_name, by, href: n.href, button: 'Open', name: `Open ${n.project_name}: ${title}`, urgency: n.urgency ?? undefined, due });
 		} else if (n.kind === 'decide_date_change') {
 			const plan = home.needs_you.some((p) => p.project_id === n.project_id && p.kind === 'confirm_plan' && p.can_act);
 			if (n.blocked_by_plan && plan) continue;
 			const q = changeQuestion(n, today);
 			const title = q[0].toUpperCase() + q.slice(1);
-			out.push({ key: n.key, title, detail, href: n.href, button: 'Answer', name: `Answer ${n.project_name}: ${title}`, urgency: n.urgency ?? undefined, due });
+			out.push({ key: n.key, title, detail, project: n.project_name, by, href: n.href, button: 'Answer', name: `Answer ${n.project_name}: ${title}`, urgency: n.urgency ?? undefined, due });
 		} else {
 			const title = `Review ${versionName(n)}`;
-			out.push({ key: n.key, title, detail, href: n.href, button: 'Review', name: `Review ${n.project_name}: ${versionName(n)}`, urgency: n.urgency ?? undefined, due });
+			out.push({ key: n.key, title, detail, project: n.project_name, by, href: n.href, button: 'Review', name: `Review ${n.project_name}: ${versionName(n)}`, urgency: n.urgency ?? undefined, due });
 		}
 	}
 	for (const v of home.projects) {
@@ -176,6 +179,8 @@ export function things(home: ClientHome, projects: readonly { id: string; name: 
 			key: `files:${v.project_id}:${v.files_ready_on}`,
 			title: 'Your final files are ready',
 			detail: name,
+			project: name,
+			by: '',
 			href: `/projects/${v.project_id}`,
 			button: 'Open',
 			name: `Open ${name}: Your final files are ready`,
@@ -206,9 +211,10 @@ export function projectStatus(
 	return { kind: 'in_progress', text: 'With the studio' };
 }
 
-/** "We deliver Tue 22 Dec": the project's one delivery fact. */
+/** "We deliver Tue 22 Dec": the project's one delivery fact. A late project says which step was agreed for which day, and the Lead's reason when there is one. */
 export function deliveryLine(p: ClientProject, releasedOn: string | null | undefined, today: string): string {
 	if (releasedOn) return `Delivered ${rowDay(releasedOn, today)}`;
+	if (p.late) return lateLine(p.late, today);
 	return p.delivery_date ? `We deliver ${rowDay(p.delivery_date, today)}` : 'Delivery date to be agreed';
 }
 
@@ -286,6 +292,12 @@ export function roundsLine(p: { rounds_used: number; round_limit: number; extra_
 	return `${used} of ${p.round_limit} feedback ${p.round_limit === 1 ? 'round' : 'rounds'} used${extra}${asked ? `. ${extraAsked(asked)}` : ''}`;
 }
 
+/** "Feedback rounds: 1 of 3 used", for the line beside the Review button. */
+export function roundsNear(p: { rounds_used: number; round_limit: number; extra_rounds: number }): string {
+	const used = Math.min(p.round_limit, Math.max(0, p.rounds_used - p.extra_rounds));
+	return `Feedback rounds: ${used} of ${p.round_limit} used${p.extra_rounds > 0 ? `, and ${p.extra_rounds} extra` : ''}`;
+}
+
 /** An extra round waits for the studio's yes (also before a plan gives the steps their rows). */
 export const extraWaits = (progress: ClientProgress, review: { milestones: { state: string }[] } | null): boolean =>
 	progress.timeline.some((r) => r.version?.state === 'extra_pending') || !!review?.milestones.some((m) => m.state === 'extra_pending');
@@ -316,4 +328,112 @@ export function mailTo(contact: Contact, subject: string): string | null {
 export function withdrawnFinalLine(f: ClientProgress['withdrawn_finals'][number], today: string): string {
 	const name = f.label ? `Final ${f.client_number}: ${f.label}` : `Final ${f.client_number}`;
 	return `${name}, taken back by the studio on ${dayText(f.withdrawn_on, today)}: “${f.reason}”`;
+}
+
+// ---- Review 06 (13 Dec): the date question, the help, the people ----------------------------------
+
+/** What a date question asks, as one sentence for the person who answers it: "Can Final delivery move from Fri 1 Jan to Fri 8 Jan?" */
+export function askSentence(c: Pick<DateChange, 'kind' | 'milestone_name' | 'from_date' | 'to_date'>, today: string): string {
+	if (c.kind === 'remove') return `Can ${c.milestone_name} come off the plan?`;
+	if (c.kind === 'make_internal') return `Can ${c.milestone_name} become a studio step, with no date agreed with you?`;
+	return c.to_date
+		? `Can ${c.milestone_name} move from ${rowDay(c.from_date, today)} to ${rowDay(c.to_date, today)}?`
+		: `Can ${c.milestone_name} move from ${rowDay(c.from_date, today)}?`;
+}
+
+/**
+ * What the confirm button will lock, in the words of the answers given so far. `answers` maps a
+ * date question to the person's choice; a question with no choice yet is `missing`.
+ */
+export function confirmSummary(
+	asks: readonly { id: string; kind: string; milestone_name: string; from_date: string; to_date?: string | null }[],
+	answers: Readonly<Record<string, boolean | undefined>>,
+	today: string
+): { missing: number; lines: string[] } {
+	const missing = asks.filter((a) => answers[a.id] === undefined).length;
+	const lines = asks.flatMap((a) => {
+		const yes = answers[a.id];
+		if (yes === undefined) return [];
+		if (!yes) return [`${a.milestone_name} stays on ${rowDay(a.from_date, today)}`];
+		if (a.kind === 'move' && a.to_date) return [`${a.milestone_name} moves to ${rowDay(a.to_date, today)}`];
+		return [a.kind === 'remove' ? `${a.milestone_name} comes off the plan` : `${a.milestone_name} becomes a studio step`];
+	});
+	return { missing, lines };
+}
+
+/** The tag beside a step's date: agreed, or what it waits for. Nothing for a step that is already done. */
+export function dateTag(row: Pick<Timeline, 'agreed' | 'due_on' | 'state'>, asked: boolean): { kind: StatusKind; text: string } | null {
+	if (row.state === 'approved' || row.state === 'done') return null;
+	if (!row.due_on) return null;
+	if (row.agreed) return { kind: 'done', text: 'Agreed' };
+	return asked ? { kind: 'with_client', text: 'Waiting for your yes' } : { kind: 'not_started', text: 'Not agreed yet' };
+}
+
+/** A month heading for the history: "December 2026". */
+export function monthOf(day: string): string {
+	const [y, m] = day.split('-').map(Number);
+	return new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+/** The client's Help: short answers from what the app really does. Nothing about prices or terms. */
+export interface Answer {
+	id: string;
+	question: string;
+	/** Paragraphs. */
+	text: string[];
+}
+
+export function helpAnswers(rounds?: { limit: number } | null): Answer[] {
+	const limit = rounds?.limit;
+	return [
+		{
+			id: 'round',
+			question: 'What is a feedback round?',
+			text: [
+				'A round is one go at sending your comments on a version. You write your comments, check them, then press Send. The studio makes the changes and shows you a new version.',
+				limit
+					? `Your project has ${limit} feedback ${limit === 1 ? 'round' : 'rounds'}. The project page shows how many you have used, and the Send button says what a send uses before you press it. Comments you send before the studio answers join the same round.`
+					: 'The project page shows how many rounds you have used, and the Send button says what a send uses before you press it. Comments you send before the studio answers join the same round.'
+			]
+		},
+		{
+			id: 'approve',
+			question: 'What does approving do?',
+			text: [
+				'Approving tells the studio you are happy with this version. The studio moves on to the next step. If it is the final review, it is your sign-off for delivery.',
+				'You can only approve when you have no comments waiting. Send them or delete them first.'
+			]
+		},
+		{
+			id: 'dates',
+			question: 'What does confirming the dates lock?',
+			text: [
+				'Confirming says you agree to the dates the studio has planned. After that, the studio asks you before it moves any date, and you answer Yes or No each time.',
+				'If you confirmed by mistake, write to the studio soon after and they can help.'
+			]
+		},
+		{
+			id: 'colleague',
+			question: 'How do I add a colleague?',
+			text: [
+				'Open the project, choose People, then Add a colleague. Give their name and an email or WhatsApp number. They get an invitation that lasts 7 days.',
+				'A new colleague can comment. Tick the box if they may also approve and confirm dates.'
+			]
+		},
+		{
+			id: 'finals',
+			question: 'How do I get my final files?',
+			text: [
+				'When they are ready, they show on your home page and at the top of the project. They are also under Files, in the project. Press Download beside each file.'
+			]
+		},
+		{
+			id: 'late',
+			question: 'What happens if I answer late?',
+			text: [
+				'Every question shows the day the studio needs your answer, in India time. The studio plans its work around those days, so an answer after the day can move your delivery date. The page says so when that is close.',
+				'If you need more time, write to the studio before the day.'
+			]
+		}
+	];
 }

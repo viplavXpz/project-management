@@ -9,6 +9,8 @@
 	import type { Fps } from '$lib/media/frames';
 	import { istToday } from '$lib/format';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
+	import Status from '$lib/ui/Status.svelte';
+	import type { StatusKind } from '$lib/ui/icons';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
 	import { MAX_BODY } from './composer-rules';
@@ -89,6 +91,26 @@
 		if (isStudioComment(c)) return internal ? (c.status === 'resolved' ? 'Team note, resolved' : 'Team note') : unsent ? '' : studioStatusText(c.status);
 		if (c.not_sent) return 'Not sent';
 		return unsent ? '' : clientStatusText(c.status, c.addressed_in_client_number, c.not_changing_reason);
+	});
+	/** The state as a small coloured chip: not started grey, being worked on blue, fixed green. */
+	const chip = $derived.by<StatusKind>(() => {
+		if (internal) return 'neutral';
+		switch (c.status) {
+			case 'in_progress':
+			case 'with_studio':
+			case 'being_changed':
+				return 'in_progress';
+			case 'addressed':
+			case 'verified':
+			case 'changed':
+			case 'confirmed':
+			case 'resolved':
+				return 'done';
+			case 'not_changing':
+				return 'neutral';
+			default:
+				return 'not_started';
+		}
 	});
 	const fixed = $derived(c.status === 'changed' || c.status === 'confirmed' || c.status === 'addressed' || c.status === 'verified');
 
@@ -184,7 +206,9 @@
 		{/if}
 		<p class="meta" data-testid="comment-where">{whereText(c, fps)}</p>
 		{#if status}
-			<p class="meta" class:fixed data-testid="comment-status">{status}{#if isStudioComment(c) && c.done && !fixed}, done{/if}</p>
+			{@const said = `${status}${isStudioComment(c) && c.done && !fixed ? ', done' : ''}`}
+			<!-- A short state is a chip; a long one (a reason) stays a line of words. -->
+			<p class="meta" class:fixed data-testid="comment-status">{#if said.length <= 30}<Status kind={chip} text={said} />{:else}{said}{/if}</p>
 		{/if}
 		{#if isStudioComment(c) && c.not_changing_reason && c.status === 'not_changing'}<p class="meta">{c.not_changing_reason}</p>{/if}
 		{#if held}<p class="meta" data-testid="held-back">Left out by {held}</p>{/if}
@@ -213,7 +237,7 @@
 		{#if isStudioComment(c)}<StudioCardActions comment={c} more={unsent ? [] : menu} />{/if}
 	</div>
 	{#if menu.length > 0 && !editing && (side === 'client' || unsent)}
-		<div class="menu"><OverflowMenu label="More for {what}" items={menu} /></div>
+		<div class="menu"><OverflowMenu label={mayEdit && mayDelete ? `Edit or delete ${what}` : `More for ${what}`} items={menu} /></div>
 	{/if}
 </article>
 
@@ -386,5 +410,12 @@
 	}
 	.menu {
 		margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-3)) 0 0;
+	}
+	/* A finger: the buttons of a comment are 44 px high on a phone. */
+	@media (max-width: 767px) {
+		.comment :global(.btn.small),
+		.comment :global(.btn.icon) {
+			min-height: 44px;
+		}
 	}
 </style>

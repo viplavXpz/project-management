@@ -10,8 +10,9 @@ declare global {
 		}
 		interface PageData {
 			/** The page's width (spec Part 2, rule 1): 'read' for forms, settings sections, Help and
-			 *  notifications (720 px); wide (1,120 px) when absent. */
-			width?: 'read';
+			 *  notifications (720 px); 'table' for People, Companies and Today (1,600 px); wide
+			 *  (1,120 px) when absent. */
+			width?: 'read' | 'table' | 'list';
 			/** A page's own narrow head instead of the sidebar (TopBar.svelte; the review room). */
 			topBar?: {
 				title: string;

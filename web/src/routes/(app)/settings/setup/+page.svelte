@@ -5,14 +5,13 @@
 	 * in this browser). The block takes this page's answer, so the two agree. A preview reads it and
 	 * changes nothing.
 	 */
-	import { onMount, tick } from 'svelte';
+	import { onMount } from 'svelte';
 	import Checklist from '$lib/setup/Checklist.svelte';
 	import { progress } from '$lib/setup/setup';
 	import { setup } from '$lib/setup/store.svelte';
 	import { settingsPlace } from '$lib/shell/items';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
-	import type { MenuEntry } from '$lib/ui/types';
 
 	let { data } = $props();
 
@@ -23,35 +22,29 @@
 	onMount(() => (mounted = true));
 	const counted = $derived(progress(data.items));
 	const offers = $derived(mounted && !data.readOnly && data.items.length > 0);
-	// The menu stays (its button keeps the focus); while hidden, "Show in the sidebar" is also a
-	// button in sight, the way back.
-	const menu = $derived<MenuEntry[]>(
-		offers
-			? [setup.hidden ? { label: 'Show in the sidebar', onselect: () => setup.setHidden(false) } : { label: 'Hide from the sidebar', onselect: () => setup.setHidden(true) }]
-			: []
-	);
-	async function show() {
-		setup.setHidden(false);
-		await tick();
-		// The button is gone: the focus goes to "…", beside where it stood.
-		document.querySelector<HTMLElement>('main [aria-label="More for Setup"]')?.focus();
-	}
+	const admin = $derived(data.me.studio_caps.includes('settings.manage'));
 </script>
 
 <svelte:head>
 	<title>Setup · Settings · Xperienz</title>
 </svelte:head>
 
-<PageHeader title="Setup" meta={data.items.length ? `${counted.done} of ${counted.total} done` : undefined} {menu}>
+<PageHeader
+	title="Setup"
+	meta={counted.total > 0 ? `${counted.done} of ${counted.total} done by you` : data.items.length ? 'Nothing here is yours to do' : undefined}
+>
 	{#snippet side()}
-		{#if offers && setup.hidden}
-			<button type="button" class="btn quiet" onclick={show}>Show in the sidebar</button>
+		{#if offers}
+			<!-- One plain button, named for what it does to the sidebar (not an unlabelled "…"). -->
+			<button type="button" class="btn quiet" onclick={() => setup.setHidden(!setup.hidden)} data-testid="setup-hide">
+				{setup.hidden ? 'Show Setup in the sidebar' : 'Hide Setup from the sidebar'}
+			</button>
 		{/if}
 	{/snippet}
 </PageHeader>
 
 {#if data.items.length}
-	<Checklist items={data.items} reachable={settingsPlace(data.me)} />
+	<Checklist items={data.items} reachable={settingsPlace(data.me)} {admin} />
 {:else}
 	<EmptyState line="Nothing to set up." testid="setup-empty" />
 {/if}

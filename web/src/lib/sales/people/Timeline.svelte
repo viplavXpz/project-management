@@ -1,7 +1,8 @@
 <script lang="ts">
 	/** A person's timeline, newest first: notes, calls, status changes, owner changes. */
-	import { formatInstant } from '$lib/format';
+	import { currentZone, formatInstant } from '$lib/format';
 	import type { TimelineItem } from './types';
+	import { entryLabel, entryLine, shortWhen } from './timeline-words';
 
 	let { items, more, onmore, busy = false }: {
 		items: TimelineItem[];
@@ -11,22 +12,6 @@
 		busy?: boolean;
 	} = $props();
 
-	const KIND: Record<string, string> = {
-		note: 'Note',
-		status: 'Status',
-		owner: 'Moved',
-		import: 'Import',
-		meeting: 'Meeting',
-		whatsapp: 'WhatsApp',
-		email: 'Email',
-		call: 'Call',
-		onboarded: 'Onboarded'
-	};
-
-	function line(i: TimelineItem): string {
-		if (i.kind === 'owner' && !i.summary) return 'Moved to another rep.';
-		return i.summary;
-	}
 </script>
 
 {#if items.length === 0}
@@ -35,9 +20,9 @@
 	<ol class="timeline" data-testid="timeline">
 		{#each items as i (i.id)}
 			<li class="entry" data-kind={i.kind}>
-				<span class="when num">{formatInstant(i.at)}</span>
-				<span class="kind">{KIND[i.kind] ?? i.kind}</span>
-				<span class="text">{line(i)}</span>
+				<span class="when num" title={formatInstant(i.at)}>{shortWhen(i.at, currentZone())}</span>
+				<span class="kind">{entryLabel(i.kind)}</span>
+				<span class="text">{entryLine(i)}</span>
 				{#if i.actor_name}<span class="who">{i.actor_name}</span>{/if}
 			</li>
 		{/each}
@@ -59,7 +44,7 @@
 	}
 	.entry {
 		display: grid;
-		grid-template-columns: 10rem 5.5rem minmax(0, 1fr) auto;
+		grid-template-columns: 9rem 5.5rem minmax(0, 1fr) auto;
 		gap: var(--space-3);
 		padding: var(--space-3) 0;
 		border-bottom: 1px solid var(--border);

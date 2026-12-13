@@ -1,7 +1,6 @@
 <script lang="ts">
 	/** Cover for leave, as it runs now: "Rina covers Ravi · Running now", with End cover. */
 	import { sendJson } from '$lib/api/client';
-	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
@@ -31,8 +30,11 @@
 </script>
 
 <FormMessage {message} {attempt} />
+{#if covers.length === 0}
+	<!-- One quiet line while nothing runs: the button to set it up is on each rep's row above. -->
+	<p class="none" data-testid="day-covers">Cover for leave: nobody is covering for anyone. Use “Set up cover” on a rep's row.</p>
+{:else}
 <List label="Cover for leave" count={covers.length} testid="day-covers">
-	{#snippet empty()}<EmptyState line="Nobody is covering for anyone. Use a rep's menu above to set up cover." />{/snippet}
 	{#each covers as c (c.id)}
 		<ListRow
 			name="{c.covering_name} covers {c.covered_name}"
@@ -43,3 +45,11 @@
 		/>
 	{/each}
 </List>
+{/if}
+
+<style>
+	.none {
+		margin: 0;
+		color: var(--text-2);
+	}
+</style>

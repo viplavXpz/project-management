@@ -109,10 +109,12 @@ export function countView(key: CountKey | undefined, c: NavCounts, problems = 0)
 			return number(c.inbox, 'waiting', true);
 		case 'parked':
 			return number(c.parked, 'waiting');
+		// Ruling 9: Today's "called of target" is progress, not something waiting: it is on the Today
+		// page, never in the menu. The menu shows a plain number only when follow-ups are due
+		// (`today.due`, if the server gives it: asked of Lane LA; absent, nothing shows).
 		case 'today': {
-			const t = c.today;
-			if (!t || t.target <= 0) return null;
-			return { chip: `${t.called}/${t.target}`, words: `${t.called} of ${t.target} called`, accent: false };
+			const due = (c.today as { due?: number | null } | null | undefined)?.due;
+			return number(due, 'due');
 		}
 		default:
 			return null;
@@ -122,14 +124,12 @@ export function countView(key: CountKey | undefined, c: NavCounts, problems = 0)
 /**
  * What the phone's More button says about the counts that live inside More (the items not on the
  * bar, and Settings' problems): a dot, and the words for its name, each count after its item's
- * label ("More, Parked 2 waiting, Settings 1 problem"). Today's progress ("0 of 50 called") is
- * not something waiting for the person: it gives no dot. Null when nothing inside has a count.
+ * label ("More, Parked 2 waiting, Settings 1 problem"). Null when nothing inside has a count.
  */
 export function moreMark(items: { label: string; count?: CountKey }[], c: NavCounts, problems = 0): { words: string; accent: boolean } | null {
 	const parts: string[] = [];
 	let accent = false;
 	for (const item of items) {
-		if (item.count === 'today') continue;
 		const view = countView(item.count, c, problems);
 		if (!view) continue;
 		parts.push(`${item.label} ${view.words}`);

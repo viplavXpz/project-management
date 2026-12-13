@@ -9,32 +9,57 @@
  * never leaves the room unset, whichever of the two goes first.
  */
 const cards = new Map<HTMLElement, number>();
+/** The height of each card that can stand in the lead page's header (the call card). */
+const heads = new Map<HTMLElement, number>();
+const HEAD_ATTR = 'data-call-head';
+const headOn = () => document.documentElement.hasAttribute(HEAD_ATTR);
 
 function write() {
 	const root = document.documentElement;
 	if (cards.size === 0) root.style.removeProperty('--call-space');
 	else root.style.setProperty('--call-space', `${Math.max(...cards.values())}px`);
+	if (heads.size === 0) {
+		root.removeAttribute('data-call-card');
+		root.style.removeProperty('--call-card-h');
+	} else {
+		root.setAttribute('data-call-card', '');
+		root.style.setProperty('--call-card-h', `${Math.max(...heads.values())}px`);
+	}
 }
 
-export function callSpace(node: HTMLElement): { destroy(): void } {
+/**
+ * `head`: the card can stand in the lead page's header (`callHead`, wide screens), where it takes
+ * no room at the page's foot; its own height is written as `--call-card-h` so the header's slot
+ * keeps that room.
+ */
+export function callSpace(node: HTMLElement, opts: { head?: boolean } = {}): { destroy(): void } {
 	const wide = window.matchMedia('(min-width: 768px)');
+	const head = !!opts.head;
 	const measure = () => {
-		cards.set(node, Math.ceil(node.getBoundingClientRect().height) + (wide.matches ? 32 : 0));
+		const h = Math.ceil(node.getBoundingClientRect().height);
+		if (head) heads.set(node, h);
+		cards.set(node, head && wide.matches && headOn() ? 0 : h + (wide.matches ? 32 : 0));
 		write();
 	};
 	const sizes = new ResizeObserver(measure);
 	sizes.observe(node);
 	wide.addEventListener('change', measure);
+	addEventListener(HEAD_EVENT, measure);
 	measure();
 	return {
 		destroy() {
 			sizes.disconnect();
 			wide.removeEventListener('change', measure);
+			removeEventListener(HEAD_EVENT, measure);
 			cards.delete(node);
+			heads.delete(node);
 			write();
 		}
 	};
 }
+
+/** Said on `window` when the header's slot appears or goes, so a card measures again. */
+const HEAD_EVENT = 'xp:call-head';
 
 /** Run `fn` on the next frame, once however often it is asked for meanwhile. */
 function framed(fn: () => void): () => void {
@@ -102,6 +127,64 @@ export function roomOf(node: HTMLElement, variable: string): { destroy(): void }
 		destroy() {
 			sizes.disconnect();
 			root.style.removeProperty(variable);
+		}
+	};
+}
+
+/**
+ * The lead page's header holds the call controls (screen review 07, ruling 2): a slot beside Call
+ * where the call card stands while a call is in hand, with Mute, Keypad and Hang up, so the mouse
+ * stays in one place. The card stays where it is in the page (so the call survives moving from
+ * lead to lead); this writes the slot's place on `<html>` (`data-call-head`, `--call-head-left`,
+ * `-top`, `-width`) and the card follows it. Scrolled out of view, the card holds at the top of the
+ * page area, so Hang up is never lost; the outcome panel keeps below it (`--call-card-h`).
+ * Wide screens only: a phone keeps the strip at its foot.
+ */
+export function callHead(node: HTMLElement): { destroy(): void } {
+	const root = document.documentElement;
+	const wide = window.matchMedia('(min-width: 768px)');
+	const names = ['left', 'top', 'width'].map((k) => `--call-head-${k}`);
+	const clear = () => {
+		root.removeAttribute(HEAD_ATTR);
+		for (const n of names) root.style.removeProperty(n);
+	};
+	const place = () => {
+		if (!wide.matches) {
+			if (headOn()) {
+				clear();
+				dispatchEvent(new Event(HEAD_EVENT));
+			}
+			return;
+		}
+		const r = node.getBoundingClientRect();
+		// The top of the visible page area: under the top bar when there is one (never `#main`'s own
+		// top, which scrolls away with the page and took the card with it).
+		const bar = document.querySelector('[data-testid="top-bar"]')?.getBoundingClientRect();
+		const top = Math.max(0, bar?.bottom ?? 0) + 8;
+		const was = headOn();
+		root.setAttribute(HEAD_ATTR, '');
+		root.style.setProperty('--call-head-left', `${Math.round(r.left)}px`);
+		root.style.setProperty('--call-head-top', `${Math.round(Math.max(r.top, top))}px`);
+		root.style.setProperty('--call-head-width', `${Math.round(r.width)}px`);
+		if (!was) dispatchEvent(new Event(HEAD_EVENT));
+	};
+	const soon = framed(place);
+	place();
+	const sizes = new ResizeObserver(soon);
+	sizes.observe(node);
+	const main = document.getElementById('main');
+	if (main) sizes.observe(main);
+	wide.addEventListener('change', soon);
+	addEventListener('resize', soon);
+	addEventListener('scroll', soon, { passive: true, capture: true });
+	return {
+		destroy() {
+			sizes.disconnect();
+			wide.removeEventListener('change', soon);
+			removeEventListener('resize', soon);
+			removeEventListener('scroll', soon, { capture: true } as EventListenerOptions);
+			clear();
+			dispatchEvent(new Event(HEAD_EVENT));
 		}
 	};
 }

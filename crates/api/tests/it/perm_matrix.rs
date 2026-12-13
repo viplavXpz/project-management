@@ -141,7 +141,10 @@ async fn call(
         .await
         .unwrap()
         .to_bytes();
-    let json_ok = bytes.is_empty() || ct.starts_with("application/json");
+    // A CSV export that succeeds answers CSV; every error is still JSON.
+    let json_ok = bytes.is_empty()
+        || ct.starts_with("application/json")
+        || (status.is_success() && ct.starts_with("text/csv"));
     (
         status,
         json_ok,

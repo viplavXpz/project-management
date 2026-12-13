@@ -9,9 +9,12 @@ import {
 	declinedOf,
 	madeLine,
 	nameList,
+	roundCostSentence,
+	SAID_LABEL,
 	shownNumbers,
 	startTicked,
 	studioBar,
+	studioStateLine,
 	whereText,
 	type Change,
 	type ClientBarInput,
@@ -126,7 +129,14 @@ describe('client bar by state', () => {
 	it('comments waiting: who wrote them and what it costs', () => {
 		const b = bar({ panel: panel({ drafts: ['a', 'b', 'c'], unsent: [mine, { ...dev, done: true }] }), ticked: 3 });
 		expect(b.main).toEqual({ key: 'send', label: 'Send 3 comments' });
-		expect(b.note).toEqual(['2 by Dev, 1 by you. Dev is done', 'Uses round 1 of 3']);
+		expect(b.note).toEqual(['2 by Dev, 1 by you. Dev is done']);
+		// The cost stands over the button in full words, from the real numbers (ruling 6).
+		expect(b.lead).toEqual([
+			'Sending uses 1 of your 3 feedback rounds. 2 left after this.',
+			'To approve this version, send or delete your comments first',
+			// The answer-by date (ruling 5).
+			'Feedback due Fri 4 Dec'
+		]);
 	});
 	it('counts only what starts ticked (M4)', () => {
 		const b = bar({ panel: panel({ drafts: ['a', 'b', 'c'], unsent: [mine, dev] }), ticked: 1 });
@@ -146,7 +156,9 @@ describe('client bar by state', () => {
 		const b = bar({ panel: panel({ drafts: ['a'], unsent: [mine], powers: reviewer, ready: toRiya }), ticked: 1 });
 		expect(b.main?.label).toBe("I'm done, tell Riya");
 		expect(b.second).toEqual({ key: 'send', label: 'Send 1', name: 'Send 1 comment' });
-		expect(b.note[1]).toBe('Riya or you can send. Uses round 1 of 3');
+		expect(b.note[1]).toBe('Riya or you can send.');
+		// A reviewer cannot approve here, so no sentence about approving.
+		expect(b.lead).toEqual(['Sending uses 1 of your 3 feedback rounds. 2 left after this.', 'Feedback due Fri 4 Dec']);
 	});
 	it('a reviewer who said done reads it, and Send stays quiet (S9)', () => {
 		const ready = { ...toRiya, done: true, may_tell: false };
@@ -178,10 +190,17 @@ describe('client bar by state', () => {
 	});
 	it('joining a round, an extra round, and one that waits', () => {
 		const one = { drafts: ['a'], unsent: [mine] };
-		expect(bar({ panel: panel({ ...one, joins_round: 1 }), ticked: 1 }).note[1]).toBe('Joins round 1');
-		expect(bar({ panel: panel({ ...one, round_next: { number: 4, limit: 3, extra: true } }), ticked: 1 }).note[1]).toBe(
-			'Extra round: Lena has to say yes first'
+		expect(bar({ panel: panel({ ...one, joins_round: 1 }), ticked: 1 }).lead?.[0]).toBe('These join round 1, so no new feedback round is used.');
+		expect(bar({ panel: panel({ ...one, round_next: { number: 4, limit: 3, extra: true } }), ticked: 1 }).lead?.[0]).toBe(
+			'This would be an extra feedback round, so Lena has to say yes first.'
 		);
+		// The last round says so; the answer-by date joins the lines over the button.
+		expect(bar({ panel: panel({ ...one, round_next: { number: 3, limit: 3, extra: false } }), ticked: 1, due: 'Feedback due Fri 4 Dec' }).lead).toEqual([
+			'Sending uses 1 of your 3 feedback rounds. None left after this.',
+			'To approve this version, send or delete your comments first',
+			'Feedback due Fri 4 Dec'
+		]);
+		expect(roundCostSentence({ round_next: { number: 1, limit: 1, extra: false } })).toBe('Sending uses 1 of your 1 feedback round. None left after this.');
 		expect(bar({ panel: panel({ ...one, extra_pending: true }) }).main).toBeUndefined();
 	});
 	it('an earlier version leads to the current one', () => {
@@ -268,14 +287,14 @@ describe('studio bar by state', () => {
 			note: ['From Meera, today', '7 of 8 comments fixed'],
 			main: { key: 'share' }
 		});
-		expect(s()).toMatchObject({ note: ['With Kestrel since Tue 1 Dec', 'Feedback due Fri 4 Dec'], second: { label: 'Client said…' } });
+		expect(s()).toMatchObject({ note: ['With Kestrel since Tue 1 Dec', 'Feedback due Fri 4 Dec'], second: { label: SAID_LABEL } });
 		expect(s().main).toBeUndefined();
 		// After sharing: until when the client answers, and who can take it back.
 		expect(s({ dueOn: '2026-12-14' }).note).toEqual([
 			'With Kestrel since Tue 1 Dec',
 			'Kestrel answers by Mon 14 Dec, 18:00 IST. From here only the Lead Artist can take it back.'
 		]);
-		expect(s({ open: 8, unassigned: 8 }).main?.label).toBe('Give all to Meera');
+		expect(s({ open: 8, unassigned: 8 }).main?.label).toBe('Assign all 8 to Meera');
 		expect(s({ open: 12, unassigned: 12 }).main?.key).toBe('choose');
 		expect(s({ open: 8, done: 8 }).main?.label).toBe('New version');
 		expect(s({ open: 2, mine: 2, mayAssign: false }).main?.label).toBe('Upload');
@@ -285,7 +304,7 @@ describe('studio bar by state', () => {
 	});
 	it('leaves disputed comments out and says so (M3)', () => {
 		const b = s({ open: 3, unassigned: 3, disputed: 1 });
-		expect(b.main?.label).toBe('Give 2 to Meera');
+		expect(b.main?.label).toBe('Assign 2 to Meera');
 		expect(b.note[1]).toBe('1 disputed, ask the client first');
 		expect(s({ open: 1, unassigned: 1, disputed: 1 }).main).toBeUndefined();
 	});
@@ -347,7 +366,7 @@ describe('small rules', () => {
 		expect(whereText({ slot_name: 'Hero film', anchor: { kind: 'point', frame: 150 } }, { num: 24, den: 1 })).toBe('Hero film, at 0:06');
 		expect(whereText({ slot_name: 'Bottle', anchor: { kind: 'pin' } })).toBe('Bottle, on the model');
 		expect(whereText({ slot_name: 'Hero', whole_version: true, anchor: { kind: 'whole' } })).toBe('Whole version');
-		expect(whereText({ slot_name: 'Hero', anchor: { kind: 'whole' } })).toBe('Hero, general');
+		expect(whereText({ slot_name: 'Hero', anchor: { kind: 'whole' } })).toBe('Hero, whole picture');
 	});
 	it('joins names', () => expect(nameList(['Riya K', 'Dev P', 'Asha R'])).toBe('Riya, Dev and Asha'));
 });
@@ -356,8 +375,26 @@ describe('the hint over a client\'s comments', () => {
 	it('is_for_a_client_who_may_comment_until_the_first_comment', () => {
 		const words = 'Tap the picture where you want a change, or write a general comment.';
 		expect(commentHint('client', true, 0)).toBe(words);
-		expect(commentHint('client', true, 1)).toBe('');
+		expect(commentHint('client', true, 1)).toBe('Tap the picture to add another comment.');
 		expect(commentHint('client', false, 0)).toBe('');
 		expect(commentHint('studio', true, 0)).toBe('');
+	});
+});
+
+describe("the studio's line over the comment list", () => {
+	const row = (o: Record<string, unknown>) => ({ id: 'x', side: 'client', status: 'open', author: { name: 'Riya' }, assignee: null, done: false, ...o }) as unknown as Comment;
+	const panel = (o: Record<string, unknown> = {}) =>
+		({ state: 'with_studio', round_next: { number: 2, limit: 3, extra: false }, approved: null, client_started: true, ...o }) as never;
+	it('says the round and how far the comments are', () => {
+		const comments = [row({ id: 'a' }), row({ id: 'b', assignee: { name: 'Meera' } }), row({ id: 'c', status: 'addressed', assignee: { name: 'Meera' } })];
+		expect(studioStateLine({ panel: panel(), comments })).toBe('Round 1 of 3. 3 comments: 2 assigned, 1 fixed.');
+	});
+	it('says nothing before the client has sent comments, or once approved', () => {
+		expect(studioStateLine({ panel: panel(), comments: [] })).toBe('');
+		expect(studioStateLine({ panel: panel({ approved: {} }), comments: [row({})] })).toBe('');
+		expect(studioStateLine({ panel: null, comments: [row({})] })).toBe('');
+	});
+	it('leaves out the round of an extra round and counts one comment in the singular', () => {
+		expect(studioStateLine({ panel: panel({ round_next: { number: 4, limit: 3, extra: true } }), comments: [row({})] })).toBe('1 comment: 0 assigned, 0 fixed.');
 	});
 });

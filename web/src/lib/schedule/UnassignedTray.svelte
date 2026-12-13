@@ -31,7 +31,7 @@
 
 {#if count > 0}
 	<section class="tray" class:drop={drag?.target?.kind === 'tray'} aria-labelledby="tray-heading" data-tray-drop>
-		<h2 id="tray-heading">Unassigned <span class="num">{count}</span></h2>
+		<h2 id="tray-heading">Unassigned: {count} {count === 1 ? 'job has' : 'jobs have'} nobody to do {count === 1 ? 'it' : 'them'}</h2>
 		<ul>
 			{#each shown as { item, project } (item.key)}
 				<li>
@@ -49,6 +49,7 @@
 					>
 						<span class="name">{item.name}</span>
 						<span class="meta">{project}, {formatRange(item.start, item.end)}</span>
+						{#if item.canAssign}<span class="assign">Assign</span>{/if}
 					</button>
 				</li>
 			{/each}
@@ -76,9 +77,14 @@
 		font: var(--t-label);
 		color: var(--text-2);
 	}
-	h2 .num {
-		margin-left: var(--space-1);
+	h2 {
+		color: var(--text-strong);
+		font-weight: 600;
+	}
+	.assign {
 		font: var(--t-tiny);
+		color: var(--text-strong);
+		text-decoration: underline;
 	}
 	ul {
 		list-style: none;

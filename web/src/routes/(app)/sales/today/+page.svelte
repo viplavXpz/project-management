@@ -8,14 +8,15 @@
 	import { askedRecently, markAsked, tabStore } from '$lib/sales/quiet-asks';
 	import { repZone } from '$lib/sales/rep-zone';
 	import { wrapUp } from '$lib/sales/wrapup.svelte';
+	import { WRAP_UP_FIRST, waitingElsewhere } from '$lib/sales/calls/menu';
 
 	let { data } = $props();
 
 	const today = $derived(data.today);
 	const first = $derived(firstPerson(today));
-	// Who was called today and what was set (the server's `done_today`, when it sends it).
-	const done = $derived(today.done_today ?? []);
 	const pending = $derived(wrapUp.pending);
+	// Still listed to call: every section's total (the people already called are not in them).
+	const waitingCount = $derived(today.sections.reduce((n, s) => n + s.total, 0));
 
 	const zone = $derived(repZone.zone);
 
@@ -41,7 +42,7 @@
 <svelte:head><title>Today · Sales</title></svelte:head>
 
 <PageHeader title="Today">
-	{#snippet meta()}<TodayHeader called={today.called_today} target={today.target} viewing={data.viewing ? today.rep_name : null} />{/snippet}
+	{#snippet meta()}<TodayHeader called={today.called_today} target={today.target} waiting={waitingCount} viewing={data.viewing ? today.rep_name : null} />{/snippet}
 	{#snippet side()}
 		{#if !data.viewing && pending}
 			<a class="btn" href="/sales/people/{pending.personId}" data-testid="open-outcome">Open the outcome</a>
@@ -52,12 +53,25 @@
 </PageHeader>
 
 {#if !data.viewing && pending}
-	<p class="waiting" role="status" data-testid="outcome-waiting">
-		{pending.name ? `Your call with ${pending.name} has no outcome yet.` : 'A call has no outcome yet.'} Save it before the next call.
+	{@const go = waitingElsewhere({ id: '' } as never)}
+	<p class="waiting" id="outcome-waiting" role="status" data-testid="outcome-waiting">
+		{pending.name ? `Your call with ${pending.name} has no outcome yet.` : 'A call has no outcome yet.'} {WRAP_UP_FIRST}: save it before the next call.
+		{#if go}<a href="{go.href}?queue=today" data-testid="waiting-open">{go.label}</a>{/if}
 	</p>
 {/if}
 
-<TodayQueue sections={today.sections} {zone} {done} readonly={data.viewing} />
+<TodayQueue
+	{today}
+	{zone}
+	readonly={data.viewing}
+	preview={!!data.me?.preview_of}
+	statuses={data.statuses}
+	lostReasons={data.lostReasons}
+	choices={data.choices}
+	views={data.views}
+	me={data.me}
+	canShare={!!data.me?.sales_caps?.includes('sales.settings')}
+/>
 
 <style>
 	.waiting {

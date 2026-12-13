@@ -9,6 +9,7 @@
 	 */
 	import { onDestroy } from 'svelte';
 	import { formatTimer, type Phase } from './phone.svelte';
+	import { CALL_KEY_TEXT, callKey } from './keys';
 	import { callSpace } from './space';
 
 	let {
@@ -60,10 +61,18 @@
 						: 'Call ended'
 	);
 	const timer = $derived(phase === 'on_call' ? formatTimer(connectedAt ? (now - connectedAt) / 1000 : 0) : '');
+	// Alt+H hangs up, from any page while a call can be hung up (never a bare letter).
+	function onkey(e: KeyboardEvent) {
+		if (callKey(e) !== 'hangup' || (phase !== 'starting' && phase !== 'ringing' && phase !== 'on_call')) return;
+		e.preventDefault();
+		onhangup();
+	}
 	const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
 </script>
 
-<section class="card" aria-label="Call" data-testid="call-card" data-phase={phase} data-bottom-bar use:callSpace>
+<svelte:window onkeydown={onkey} />
+
+<section class="card" aria-label="Call" data-testid="call-card" data-phase={phase} data-bottom-bar use:callSpace={{ head: true }}>
 	<p class="who">{name}</p>
 	<!-- Ringing, the phone's strip says "Calling…": the name stands right beside it. -->
 	<p class="line">
@@ -75,7 +84,7 @@
 		<div class="actions">
 			<button type="button" class="btn quiet" aria-pressed={muted} onclick={onmute}>{muted ? 'Unmute' : 'Mute'}</button>
 			<button type="button" class="btn quiet" aria-expanded={keypad} onclick={() => (keypad = !keypad)}>Keypad</button>
-			<button type="button" class="btn danger" onclick={onhangup} data-testid="call-hang-up">Hang up</button>
+			<button type="button" class="btn danger" onclick={onhangup} aria-keyshortcuts="Alt+H" data-testid="call-hang-up">Hang up <kbd>{CALL_KEY_TEXT.hangup}</kbd></button>
 		</div>
 		{#if keypad}
 			<div class="keypad" role="group" aria-label="Keypad">
@@ -86,7 +95,7 @@
 		{/if}
 	{:else if phase === 'starting' || phase === 'ringing'}
 		<div class="actions">
-			<button type="button" class="btn danger" onclick={onhangup} data-testid="call-hang-up">Hang up</button>
+			<button type="button" class="btn danger" onclick={onhangup} aria-keyshortcuts="Alt+H" data-testid="call-hang-up">Hang up <kbd>{CALL_KEY_TEXT.hangup}</kbd></button>
 		</div>
 	{/if}
 </section>
@@ -153,6 +162,58 @@
 		}
 		:global(html[data-call-dock]) .actions > .danger {
 			grid-column: 1 / -1;
+		}
+	}
+	/* The lead page's header holds the card (callHead; screen review 07, ruling 2): one row beside
+	   Call, the state first, then Mute, Keypad and Hang up. It wraps to two rows if the name is long. */
+	@media (min-width: 768px) {
+		:global(html[data-call-head]) .card {
+			left: var(--call-head-left);
+			top: var(--call-head-top);
+			right: auto;
+			bottom: auto;
+			width: var(--call-head-width);
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: var(--space-1) var(--space-3);
+			padding: var(--space-2) var(--space-3);
+			box-shadow: none;
+		}
+		:global(html[data-call-head]) .who {
+			flex: 0 1 auto;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		:global(html[data-call-head]) .line {
+			margin: 0;
+			flex: 1 1 auto;
+		}
+		:global(html[data-call-head]) .actions {
+			display: flex;
+			flex-wrap: nowrap;
+			flex: none;
+		}
+		:global(html[data-call-head]) .actions > .danger {
+			grid-column: auto;
+		}
+		:global(html[data-call-head]) .keypad {
+			flex: 1 1 100%;
+			margin-top: var(--space-1);
+		}
+	}
+	kbd {
+		font: var(--t-tiny);
+		padding: 0 var(--space-1);
+		border: 1px solid currentColor;
+		border-radius: var(--radius-input, 4px);
+		opacity: 0.75;
+	}
+	@media (hover: none), (max-width: 767px) {
+		kbd {
+			display: none;
 		}
 	}
 	/* A phone: a strip right on the bottom bar, the full width, in two rows: who and the state on a

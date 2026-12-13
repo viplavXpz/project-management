@@ -1,4 +1,4 @@
 import type { LayoutLoad } from './$types';
 
-/** Help is read: the reading width (UI redesign Part 2, rule 1). */
-export const load: LayoutLoad = () => ({ width: 'read' as const });
+/** Help starts at the same left edge as the other pages (review 1, "Across" 4): the page has the default (wide) width, its text keeps a reading width. */
+export const load: LayoutLoad = () => ({});

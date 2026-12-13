@@ -237,6 +237,7 @@ test('someone_who_cannot_record_is_not_sent_here', async ({ page, playwright }) 
 	await expect(people.getByTestId('no-confirmer')).toHaveText(
 		'Nobody at the client can confirm in the portal. A studio lead can record their decisions.'
 	);
+	await page.getByTestId('project-tab-overview').click();
 	await planRegion(page).getByRole('button', { name: 'Send plan' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Send plan' }).click();
 	await expect(
@@ -262,11 +263,11 @@ test('a_backdated_record_says_when_it_was_recorded_to_both_audiences', async ({ 
 
 	await expect(page.getByTestId('plan-status')).toContainText('Confirmed in a meeting');
 	await open(page, `/projects/${seed.project_visible}/history`);
-	const studioHistory = page.locator('ol.history > li').first();
+	const studioHistory = page.locator('ol.history > li:not(.month)').first();
 	await expect(studioHistory).toContainText(
 		`Plan confirmed for the client by Lena · agreed in a meeting · recorded ${dayShort(istDay())}`
 	);
-	await expect(studioHistory.locator('time')).toHaveText(dayShort(agreed));
+	await expect(studioHistory.locator('time')).toContainText(dayShort(agreed));
 	// The day is not said twice on a line.
 	await expect(studioHistory.locator('.line')).not.toContainText(`${dayShort(agreed)}`);
 
@@ -292,7 +293,7 @@ test('a_client_decision_is_tagged_client_in_the_studio_history', async ({ page, 
 	expect(confirmed.ok(), await confirmed.text()).toBeTruthy();
 	await riya.dispose();
 	await open(page, `/projects/${seed.project_visible}/history`);
-	await expect(page.locator('ol.history > li').first()).toContainText(
+	await expect(page.locator('ol.history > li:not(.month)').first()).toContainText(
 		'Plan confirmed by Riya (client)'
 	);
 });

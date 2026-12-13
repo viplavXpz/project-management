@@ -20,7 +20,7 @@
 	import SidePanel from '$lib/ui/SidePanel.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
-	import { blankTemplate, FIELD_LABEL, FIELDS, healthLine, healthWarns, languageOptions, rowDetail, templateProblem } from './settings';
+	import { blankTemplate, FIELD_LABEL, FIELDS, healthAdvice, healthLine, healthWarns, previewLine, languageOptions, rowDetail, templateProblem } from './settings';
 	import type { NumberHealth, WaTemplate, WaTemplates } from './types';
 
 	let templates = $state<WaTemplate[]>([]);
@@ -141,18 +141,21 @@
 </script>
 
 <section class="wa-settings" aria-label="WhatsApp" data-testid="wa-settings">
-	<p class="health" class:warn={healthWarns(health)} role="status">{healthLine(health)}</p>
+	<p class="health" class:warn={healthWarns(health)} role="status" data-testid="wa-health">
+		<span class="mark" aria-hidden="true">{healthWarns(health) ? '!' : health.rating === 'GREEN' ? '✓' : '–'}</span>
+		<span>{healthLine(health)}{#if healthAdvice(health)} {healthAdvice(health)}{/if}</span>
+	</p>
 
 	{#if !loaded}
 		<p class="muted" role="status">Loading…</p>
 	{:else if failed}
 		<p class="muted" role="alert">We could not load the templates. <button type="button" class="btn text small" onclick={load}>Try again</button></p>
 	{:else}
-		<p class="muted">Templates are written and approved in WhatsApp first. Add one here with its exact name to let the team send it.</p>
+		<p class="muted">Templates are written and approved in WhatsApp first. Add one here with its name exactly as WhatsApp has it, letter for letter, to let the team send it.</p>
 		<List
 			label="Templates"
 			count={templates.length}
-			columns={{ name: 'What the team sees', detail: 'Language and fields', status: 'Who can send it', menu: true, statusWidth: '12rem' }}
+			columns={{ name: 'What the team sees', detail: 'Language, and what it fills in', status: 'Offered?', menu: true, statusWidth: '9rem' }}
 			testid="wa-templates"
 		>
 			{#snippet side()}<button type="button" class="btn quiet small" onclick={() => openAt(-1)} data-testid="wa-add">Add a template</button>{/snippet}
@@ -162,12 +165,14 @@
 					name={t.label || t.name}
 					onopen={() => openAt(i)}
 					selected={at === i}
-					detail={rowDetail(t)}
-					statusWidth="12rem"
+					statusWidth="9rem"
 					menu={[{ label: 'Edit…', onselect: () => openAt(i) }, { type: 'separator' }, { label: 'Remove…', danger: true, onselect: () => void remove(i) }]}
 					testid="wa-template-row"
 				>
-					{#snippet status()}<Status kind={t.active ? 'done' : 'neutral'} text={t.active ? 'The team can send it' : 'Not offered'} />{/snippet}
+					{#snippet detail()}
+						<span class="two"><span>{rowDetail(t)}</span>{#if previewLine(t.preview)}<span class="says">{previewLine(t.preview)}</span>{/if}</span>
+					{/snippet}
+					{#snippet status()}{#if !t.active}<Status kind="neutral" text="Not offered" />{/if}{/snippet}
 				</ListRow>
 			{/each}
 		</List>
@@ -177,7 +182,7 @@
 <SidePanel key={at === null ? null : String(at)} title={at === -1 ? 'Add a template' : `Edit ${draft.label || draft.name || 'template'}`} onclose={() => void close()} testid="wa-panel">
 	<form id="wa-template-form" class="ui-form panel" onsubmit={saveTemplate} novalidate>
 		<FormMessage {message} {attempt} />
-		<Field label="Name in WhatsApp" hint="The exact name WhatsApp approved: lower-case letters, digits and underscores.">
+		<Field label="Name in WhatsApp" hint="The name WhatsApp approved, exactly as it is there, character for character: lower-case letters, digits and underscores.">
 			{#snippet children(a)}<input class="input" bind:value={draft.name} autocomplete="off" {...a.input} data-testid="wa-name" />{/snippet}
 		</Field>
 		<Field label="Language">
@@ -225,6 +230,25 @@
 	}
 	.muted {
 		color: var(--text-2);
+	}
+	.health {
+		display: flex;
+		gap: var(--space-2);
+		align-items: baseline;
+	}
+	.mark {
+		font-weight: 700;
+	}
+	.two {
+		display: grid;
+		gap: 2px;
+		min-width: 0;
+	}
+	.says {
+		color: var(--text-2);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.warn {
 		color: var(--warning);

@@ -50,13 +50,13 @@ export function talk(minutes: number): string {
 }
 
 /** The number columns, in order: each one's heading and how a row (or the total) shows it. */
-export const COLUMNS: { label: string; value: (r: NumbersRow) => string }[] = [
-	{ label: 'Dials', value: (r) => String(r.dials) },
+export const COLUMNS: { label: string; value: (r: NumbersRow) => string; key?: boolean }[] = [
+	{ label: 'Calls', value: (r) => String(r.dials), key: true },
 	{ label: 'People called', value: (r) => String(r.people_called) },
-	{ label: 'Pick-ups', value: (r) => String(r.pickups) },
-	{ label: 'Pick-up rate', value: rate },
+	{ label: 'Pick-ups', value: (r) => String(r.pickups), key: true },
+	{ label: 'Pick-up rate', value: rate, key: true },
 	{ label: 'Talk time', value: (r) => talk(r.talk_minutes) },
-	{ label: 'Meetings', value: (r) => String(r.meetings) },
+	{ label: 'Meetings', value: (r) => String(r.meetings), key: true },
 	{ label: 'Discovery calls', value: (r) => String(r.discovery_done) },
 	{ label: 'Onboarded', value: (r) => String(r.onboarded) },
 	{ label: 'Not going ahead', value: (r) => String(r.not_going_ahead) }
@@ -64,7 +64,7 @@ export const COLUMNS: { label: string; value: (r: NumbersRow) => string }[] = [
 
 /** What each heading means, said on hover (a tooltip) and read by a screen reader. */
 export const HELP: Record<string, string> = {
-	Dials: 'Every call made, answered or not',
+	Calls: 'Every call made, answered or not',
 	'People called': 'Different people who were called',
 	'Pick-ups': 'Calls somebody answered',
 	'Pick-up rate': 'Answered calls out of people called',
@@ -75,9 +75,52 @@ export const HELP: Record<string, string> = {
 	'Not going ahead': 'Leads closed for a reason other than onboarding'
 };
 
-/** A row's numbers with their labels: a phone shows the label beside each (the total too). */
-export function cells(r: NumbersRow): { label: string; value: string }[] {
-	return COLUMNS.map((c) => ({ label: c.label, value: c.value(r) }));
+/** A row's numbers with their labels: a phone shows the label beside each (the total too). `key`
+ *  marks the columns that judge a rep (calls, pick-ups, the rate, meetings): drawn stronger, and the
+ *  only ones a phone shows until "Show all numbers". */
+export function cells(r: NumbersRow): { label: string; value: string; key: boolean }[] {
+	return COLUMNS.map((c) => ({ label: c.label, value: c.value(r), key: !!c.key }));
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** The Monday of an ISO week ("2026-W50") as `YYYY-MM-DD`; null when `label` is not one. */
+export function isoWeekMonday(label: string): string | null {
+	const m = /^(\d{4})-W(\d{2})$/.exec(label);
+	if (!m) return null;
+	const year = Number(m[1]);
+	const week = Number(m[2]);
+	// 4 January is always in week 1.
+	const jan4 = Date.UTC(year, 0, 4);
+	const dow = new Date(jan4).getUTCDay() || 7;
+	const monday = jan4 - (dow - 1) * 86_400_000 + (week - 1) * 7 * 86_400_000;
+	return new Date(monday).toISOString().slice(0, 10);
+}
+
+/** "7 Dec" from `YYYY-MM-DD`. */
+export function shortDay(day: string): string {
+	const [, m, d] = day.split('-');
+	return `${Number(d)} ${MONTHS[Number(m) - 1]}`;
+}
+
+/** What a row is called: a week as "Week of 7 Dec" (never "2026-W50"), anything else as the server says. */
+export function rowLabel(by: By, row: Pick<NumbersRow, 'label'>): string {
+	if (by !== 'week') return row.label;
+	const monday = isoWeekMonday(row.label);
+	return monday ? `Week of ${shortDay(monday)}` : row.label;
+}
+
+/** Where the first week's numbers start when that is after the first day asked for ("The first calls
+ *  in these days are in the week of 7 Dec."); empty otherwise. */
+export function startsLine(by: By, from: string, rows: Pick<NumbersRow, 'label'>[], firstCallOn?: string | null): string {
+	// The server's own first-call day (when it gives one) is exact: "No calls before 7 Dec."
+	if (firstCallOn && firstCallOn > from) return `No calls before ${shortDay(firstCallOn)}.`;
+	if (by !== 'week' || rows.length === 0) return '';
+	const monday = isoWeekMonday(rows[0].label);
+	// Only when at least one whole week before the first row is empty: a range that starts a few
+	// days before that Monday is simply the same week.
+	if (!monday || Date.parse(`${monday}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`) < 7 * 86_400_000) return '';
+	return `The first calls in these days are in the week of ${shortDay(monday)}.`;
 }
 
 /** Per 100 people, for a list: "5.0 pick-ups, 1.5 meetings". */

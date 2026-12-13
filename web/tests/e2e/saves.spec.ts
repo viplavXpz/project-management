@@ -359,21 +359,26 @@ test('an archived project is never among what waits or runs', async ({ page }) =
 	await expect(page.getByTestId('archived').getByRole('link', { name: 'Alpha' })).toBeVisible();
 });
 
-test('a holiday saves by itself, Enter in its field adds it, and Undo takes it back', async ({ page }) => {
+test('a holiday is added with Enter and kept by Save, and Remove then Save takes it back', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/settings/calendar');
 	await pickDate(page.getByLabel('Holiday date'), '2030-12-25');
 	await page.getByLabel('Holiday name').fill('Christmas');
 	await page.getByLabel('Holiday name').press('Enter');
-	// Saved the moment it is added: no second Save, nothing to forget.
-	await expect(page.getByTestId('toast').filter({ hasText: 'Christmas added' })).toBeVisible();
+	const holidays = async () => ((await (await page.request.get('/api/admin/calendar')).json()) as { holidays: { name: string }[] }).holidays;
+	// Added to the page at once, but kept only by the one Save.
 	await expect(page.getByTestId('holiday-row').filter({ hasText: 'Christmas' })).toBeVisible();
 	await expect(page.getByLabel('Holiday name')).toHaveValue('');
-	await expect(page.getByRole('button', { name: 'Save calendar' })).toHaveCount(0);
-	const holidays = async () => ((await (await page.request.get('/api/admin/calendar')).json()) as { holidays: { name: string }[] }).holidays;
+	await expect(page.getByText('You have unsaved changes')).toBeVisible();
+	expect(await holidays()).toEqual([]);
+	await page.getByTestId('save-bar-button').click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Saved' }).first()).toBeVisible();
 	expect((await holidays()).map((h) => h.name)).toEqual(['Christmas']);
-	await page.getByTestId('toast').filter({ hasText: 'Christmas added' }).getByRole('button', { name: 'Undo' }).click();
+	// Removing is the same: on the page now, saved with Save.
+	await page.getByTestId('holiday-row').filter({ hasText: 'Christmas' }).getByRole('button').click();
+	await page.getByRole('menuitem', { name: 'Remove' }).click();
 	await expect(page.getByTestId('holiday-row')).toHaveCount(0);
+	await page.getByTestId('save-bar-button').click();
 	await expect.poll(async () => (await holidays()).length).toBe(0);
 });
 
@@ -382,6 +387,7 @@ test('two quick calendar changes both arrive', async ({ page }) => {
 	await open(page, '/settings/calendar');
 	await page.getByLabel('Saturday').uncheck();
 	await page.getByLabel('Sunday').check();
+	await page.getByTestId('save-bar-button').click();
 	await expect.poll(async () => ((await (await page.request.get('/api/admin/calendar')).json()) as { weekdays: number[] }).weekdays).toEqual([1, 2, 3, 4, 5, 7]);
 });
 

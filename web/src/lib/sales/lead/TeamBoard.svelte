@@ -10,10 +10,10 @@
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { teamMenu } from '../day/team';
-	import { checkKind, checkText, lateListHref, repColumns, repHref, type BoardRep } from './board';
+	import { calledPercent, checkKind, checkReason, checkText, lastCallText, lateListHref, repColumns, repHref, type BoardRep, type BoardRepExtra } from './board';
 
 	let { reps, oncover, onmove }: {
-		reps: BoardRep[];
+		reps: (BoardRep & BoardRepExtra)[];
 		oncover: (repId: string) => void;
 		onmove: (repId: string) => void;
 	} = $props();
@@ -22,7 +22,7 @@
 <List
 	label="Team today"
 	count={reps.length}
-	columns={{ name: 'Rep', detail: 'Called', next: 'Pick-up', date: 'Meetings', status: 'Check', menu: true, statusWidth: '13rem' }}
+	columns={{ name: 'Rep', detail: 'Called', next: 'Pick-up', date: 'Meetings', status: 'Check', action: '', menu: true, statusWidth: '13rem' }}
 	testid="team-board"
 >
 	{#snippet empty()}
@@ -31,7 +31,13 @@
 	{#each reps as rep (rep.rep_id)}
 		{@const n = repColumns(rep)}
 		<!-- On a phone a row stacks and the heading row is gone: each number says what it is. -->
-		{#snippet detail()}<span class="what">Called </span>{n.called}{/snippet}
+		{#snippet detail()}
+			<span class="called">
+				<span><span class="what">Called </span>{n.called}</span>
+				<span class="bar" aria-hidden="true"><span class="fill" style:width="{calledPercent(rep)}%"></span></span>
+				{#if lastCallText(rep.last_call_at)}<span class="last">Last call {lastCallText(rep.last_call_at)}</span>{/if}
+			</span>
+		{/snippet}
 		{#snippet next()}<span class="ui-cell-text"><span class="what">Pick-up </span>{n.pickup}</span>{/snippet}
 		{#snippet date()}<span class="ui-cell-text"><span class="what">Meetings </span>{n.meetings}</span>{/snippet}
 		<ListRow
@@ -40,6 +46,7 @@
 			{detail}
 			{next}
 			{date}
+			action={{ label: 'Set up cover', name: `Set up cover for ${rep.name}`, onclick: () => oncover(rep.rep_id), testid: 'board-cover' }}
 			menu={teamMenu(rep, { cover: oncover, move: onmove })}
 			statusWidth="13rem"
 			testid="board-row"
@@ -52,6 +59,7 @@
 				{:else}
 					<Status kind={checkKind(rep)} text={checkText(rep)} testid="board-check" />
 				{/if}
+				{#if checkReason(rep)}<span class="why" data-testid="board-check-why">{checkReason(rep)}</span>{/if}
 			{/snippet}
 		</ListRow>
 	{/each}
@@ -68,6 +76,35 @@
 			/* The row is a flex box there, which drops a trailing space: the gap is a margin. */
 			margin-right: 0.4em;
 		}
+	}
+	.called {
+		display: grid;
+		gap: 2px;
+		min-width: 0;
+	}
+	/* A thin bar under the number: how far through the day's target. The words say the same. */
+	.bar {
+		display: block;
+		height: 4px;
+		max-width: 8rem;
+		border-radius: 2px;
+		background: var(--surface-3);
+		overflow: hidden;
+	}
+	.fill {
+		display: block;
+		height: 100%;
+		background: var(--text-2);
+	}
+	.last,
+	.why {
+		font: var(--t-tiny);
+		color: var(--text-2);
+	}
+	.why {
+		display: block;
+		margin-top: 2px;
+		white-space: normal;
 	}
 	.late {
 		color: inherit;

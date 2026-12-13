@@ -5,12 +5,29 @@ export type SignInTab = "client" | "team";
 /** Set to `'team'` when the Google button is pressed, so that browser opens the team tab next time. */
 export const SIGN_IN_TAB_KEY = "xp_signin_tab";
 
-/** The team tab when Google just refused the account or this browser used it before; else the client tab. */
+/** The errors the Google sign-in sends the browser back with (`/sign-in?error=…`). */
+const GOOGLE_ERRORS: Record<string, string> = {
+  not_invited:
+    "That account has no access yet. Ask your contact at the studio to invite you.",
+  google_unavailable:
+    "Google sign-in is not working right now. Try again in a minute.",
+};
+
+/** The team tab when Google just sent the person back with an error (only the Google sign-in
+ *  writes `?error=`, and the team tab is where its reason is shown), or this browser used it
+ *  before; else the client tab. */
 export function initialTab(
   remembered: string | null,
   error: string | null,
 ): SignInTab {
-  return error === "not_invited" || remembered === "team" ? "team" : "client";
+  return googleError(error) !== "" || remembered === "team" ? "team" : "client";
+}
+
+/** The sentence for `/sign-in?error=…`: "" without one, and never silent for a code this page
+ *  does not know (a new server code must not leave the person with no reason). */
+export function googleError(error: string | null): string {
+  if (!error) return "";
+  return GOOGLE_ERRORS[error] ?? "Sign-in did not work. Try again.";
 }
 
 /**

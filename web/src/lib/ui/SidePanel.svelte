@@ -17,9 +17,9 @@
 	import { tick, type Snippet } from 'svelte';
 	import { holdFlag, markDialogOpen, markPanelOpen } from './dialog-flag';
 	import Icon from './Icon.svelte';
-	import { CLOSE } from './icons';
+	import { CHEVRON_LEFT, CLOSE } from './icons';
 
-	let { key, title, onclose, children, footer, testid = 'side-panel' }: {
+	let { key, title, onclose, children, footer, testid = 'side-panel', backLabel }: {
 		/** What is open (its id); null is closed. Another key swaps the content. */
 		key: string | null;
 		title: string;
@@ -28,6 +28,8 @@
 		/** Stays at the foot: the panel's one main button. */
 		footer?: Snippet;
 		testid?: string;
+		/** On a phone, where the panel is a full-screen sheet: a visible way back above the title ("Back to clients"). */
+		backLabel?: string;
 	} = $props();
 
 	const id = $props.id();
@@ -81,6 +83,9 @@
 <svelte:window onkeydown={escape} />
 
 {#snippet body()}
+	{#if backLabel && mode === 'sheet'}
+		<button type="button" class="btn text ui-side__back" onclick={onclose}><Icon path={CHEVRON_LEFT} size={18} />{backLabel}</button>
+	{/if}
 	<div class="ui-side__head">
 		<h2 id="{id}-t" tabindex="-1" bind:this={heading}>{title}</h2>
 		<button type="button" class="btn icon" aria-label="Close {title}" onclick={onclose}><Icon path={CLOSE} /></button>
@@ -117,3 +122,12 @@
 		</Dialog.Portal>
 	</Dialog.Root>
 {/if}
+
+<style>
+	/* A phone's sheet: the way back is a word above the title, not only the X. */
+	.ui-side__back {
+		flex: none;
+		align-self: flex-start;
+		margin: var(--space-2) var(--space-3) 0;
+	}
+</style>

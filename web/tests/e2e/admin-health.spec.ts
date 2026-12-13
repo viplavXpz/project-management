@@ -6,7 +6,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { mainNav, openSettings, settingsItem, settingsNav } from './nav';
+import { hydrated, mainNav, openSettings, settingsItem, settingsNav } from './nav';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
@@ -62,10 +62,13 @@ test('when nothing is wrong the page says All fine and shows no row @ci', async 
 	await expect(page.getByRole('heading', { name: 'Health', level: 1 })).toBeVisible();
 	await expect(page.getByTestId('health-verdict')).toContainText('All fine');
 	await expect(page.getByTestId('problem-row')).toHaveCount(0);
-	// No problem count on the foot's Settings (with problems it is "Settings, 2 problems", below).
-	await expect(settingsItem(page)).toHaveAccessibleName(/^Settings$/);
 	await expect(page.getByRole('link', { name: 'Health' })).toHaveAttribute('aria-current', 'page');
 	await axeClean(page, 'all fine');
+	// No problem count on the foot's Settings (with problems it is "Settings, 2 problems", below).
+	// Inside Settings the foot is the account row alone, so it is read on an app page.
+	await page.goto('/');
+	await hydrated(page);
+	await expect(settingsItem(page)).toHaveAccessibleName(/^Settings$/);
 });
 
 test('a problem is named in plain words, with a dot on the initials and in the menu', async ({ page, request }) => {
@@ -84,10 +87,13 @@ test('a problem is named in plain words, with a dot on the initials and in the m
 	await expect(rows.filter({ hasText: 'Site (API and web) has a problem' })).toContainText('the API does not answer');
 	await expect(rows.filter({ hasText: 'A backup failed' })).toBeVisible();
 
-	// The number on Settings, in the sidebar's foot (it was the dot on the initials and the
-	// account menu's "Admin, 2 problems").
-	await expect(settingsItem(page)).toHaveAccessibleName(/^Settings, 2 problems/);
 	await axeClean(page, 'a problem');
+	// The number on Settings, in the sidebar's foot (it was the dot on the initials and the
+	// account menu's "Admin, 2 problems"). Inside Settings the foot is the account row alone, so
+	// it is read on an app page.
+	await page.goto('/');
+	await hydrated(page);
+	await expect(settingsItem(page)).toHaveAccessibleName(/^Settings, 2 problems/);
 });
 
 test('details are behind a click: checks, disks, backups', async ({ page, request }) => {
@@ -96,18 +102,18 @@ test('details are behind a click: checks, disks, backups', async ({ page, reques
 	await open(page);
 	await expect(page.getByTestId('health-details')).toHaveCount(0);
 	await page.getByRole('button', { name: 'Details' }).click();
-	await expect(page.getByTestId('watchdog')).toContainText('The watchdog checked in');
+	await expect(page.getByTestId('watchdog')).toContainText('The health check last ran');
 	await expect(page.locator('[data-check="site"]')).toContainText('Site (API and web)');
 	await expect(page.locator('[data-check="disk"]')).toContainText('OK since');
 	await expect(page.locator('[data-disk="docker"]')).toContainText('40.0 GiB free of 160.0 GiB (25% free)');
 	await expect(page.locator('[data-backup="dump"]')).toContainText('Nightly dump: good');
 	await expect(page.locator('[data-backup="base"]')).toContainText('none recorded yet');
-	await expect(page.getByTestId('archive')).toContainText('WAL archiving is switched off');
+	await expect(page.getByTestId('archive')).toContainText('Log archiving is switched off');
 	await expect(page.getByTestId('bounce-sentence')).toBeVisible();
 	await expect(page.getByTestId('people-none')).toBeVisible();
 	await expect(page.getByTestId('alerts-none')).toBeVisible();
 	await axeClean(page, 'details');
-	await page.getByRole('button', { name: 'Hide details' }).click();
+	await page.getByRole('button', { name: 'Hide technical details' }).click();
 	await expect(page.getByTestId('health-details')).toHaveCount(0);
 });
 
@@ -186,6 +192,6 @@ test('a lead sees no dot and no Health tab', async ({ page }) => {
 	await expect(settingsItem(page)).toHaveAccessibleName(/^Settings$/);
 	await expect(mainNav(page).getByRole('link', { name: 'Health' })).toHaveCount(0);
 	await openSettings(page);
-	await expect(settingsNav(page).getByRole('link', { name: 'Notifications' })).toBeVisible();
+	await expect(settingsNav(page).getByRole('link', { name: 'Notification settings' })).toBeVisible();
 	await expect(settingsNav(page).getByRole('link', { name: 'Health' })).toHaveCount(0);
 });

@@ -160,7 +160,8 @@ test('a reply appears in the Inbox @integration', async ({ page, request }) => {
 	});
 	await page.goto('/sales/inbox');
 	await hydrated(page);
-	await expect(page.getByText(p.name)).toBeVisible();
+	// The Inbox row, and the open message's heading, both carry the name.
+	await expect(page.getByTestId('inbox-row').filter({ hasText: p.name }).first()).toBeVisible();
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
 	await page.getByRole('tab', { name: 'Email' }).click();
@@ -216,7 +217,7 @@ test('a meeting booked on the wrap-up card shows as MS on the card and is what i
 	// The card now says what will be saved: MS with the meeting, not CB tomorrow.
 	await expect(card.getByTestId('status-MS')).toHaveAttribute('aria-pressed', 'true');
 	await expect(card.getByTestId('status-CB')).toHaveAttribute('aria-pressed', 'false');
-	await expect(card.getByTestId('status-detail')).toContainText('Meeting scheduled');
+	await expect(card.getByTestId('status-detail')).toContainText(/Meeting .*\d{4}/);
 	await card.getByTestId('wrapup-save').click();
 	await expect(card).toHaveCount(0);
 	const after = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as {

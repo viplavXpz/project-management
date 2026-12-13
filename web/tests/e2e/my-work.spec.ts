@@ -48,11 +48,14 @@ test('artist_sees_groups_in_order @ci', async ({ page }) => {
 	const names = headings.map((h) => h.replace(/\s*\d+\s*$/, '').trim());
 	expect(names[0]).toBe('Late');
 	expect(names[1]).toBe('Today');
-	expect(names.at(-1)).toBe('Later');
+	expect(names.at(-1)).toBe('Coming up');
 	// Each heading carries its count.
-	await expect(page.locator('[data-work-group="overdue"] h2')).toHaveText('Late 1');
-	await expect(page.locator('[data-work-group="today"] h2')).toHaveText('Today 1');
-	const overdue = page.locator('[data-work-group="overdue"]');
+	await expect(page.locator('[data-work-group="late"] h2')).toHaveText('Late 1');
+	// Work whose start has come but is untouched sits in Today with "Should have started" (L3 ruling):
+	// Colour pass (due today) and the two schedule jobs already begun.
+	await expect(page.locator('[data-work-group="today"] h2')).toHaveText('Today 3');
+	await expect(page.locator('[data-work-group="today"]')).toContainText('Should have started');
+	const overdue = page.locator('[data-work-group="late"]');
 	await expect(overdue).toContainText('Concept boards');
 	await expect(overdue).toContainText('1 day late');
 	await expect(page.locator('[data-work-group="today"]')).toContainText('Colour pass');
@@ -112,9 +115,9 @@ test('delivery_item_links_to_delivery_page', async ({ page }) => {
 	await signInAs(page, fx.artist_email);
 	await open(page);
 	const card = page.locator(`[data-work-item="${fx.tasks.master_export}"]`);
-	// The links of the row wait in its "⋯" menu.
-	await card.getByRole('button', { name: /^More for/ }).click();
-	const link = page.getByRole('menuitem', { name: 'Add final files' });
+	// The row's one real action is a visible button, with the reason Done is not set by hand.
+	await expect(card.getByTestId('done-hint')).toHaveText('Done when the files are delivered');
+	const link = card.getByRole('link', { name: /^Add final files/ });
 	await expect(link).toHaveAttribute('href', `/projects/${fx.project}/delivery`);
 	await link.click();
 	await expect(page).toHaveURL(new RegExp(`/projects/${fx.project}/files#finals$`));
@@ -122,8 +125,7 @@ test('delivery_item_links_to_delivery_page', async ({ page }) => {
 	await page.goto('/my-work');
 	await page.locator('html[data-hydrated]').waitFor();
 	const review = page.locator('[data-work-item]', { hasText: 'Layout review' });
-	await review.getByRole('button', { name: /^More for/ }).click();
-	await expect(page.getByRole('menuitem', { name: 'Versions' })).toHaveAttribute(
+	await expect(review.getByRole('link', { name: /^Versions/ })).toHaveAttribute(
 		'href',
 		`/projects/${fx.project}/versions`
 	);

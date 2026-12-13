@@ -2,7 +2,6 @@
 	/** The Numbers page's controls: the days, how to cut them, and the CSV of the same cut. */
 	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
 	import Field from '$lib/ui/Field.svelte';
-	import Select from '$lib/ui/Select.svelte';
 	import { CUTS, query, rangeOk, type By } from './numbers';
 
 	let {
@@ -50,21 +49,26 @@
 		</Field>
 	</div>
 	{#if canCut}
-		<div class="cell cut">
-			<Field label="Cut by" width="full">
-				{#snippet children(a)}
-					<Select
-						bind:value={by}
-						options={CUTS}
-						{...a.kit}
-						onValueChange={() => {
+		<!-- The cuts are in plain sight: Week and Rep first, as buttons (nobody has to open a list to
+		     find "by rep"). -->
+		<div class="cell cut" role="group" aria-label="Cut by">
+			<span class="cut-label" aria-hidden="true">Cut by</span>
+			<div class="cuts">
+				{#each CUTS as c (c.value)}
+					<button
+						type="button"
+						class="cut-btn"
+						aria-pressed={by === c.value}
+						onclick={() => {
+							by = c.value;
 							if (valid) onchange();
 						}}
-					/>
-				{/snippet}
-			</Field>
+						data-testid="numbers-cut-{c.value}">{c.label}</button
+					>
+				{/each}
+			</div>
 		</div>
-		<a class="btn quiet" href={csv} download data-testid="numbers-csv">Download CSV</a>
+		<a class="btn text csv" href={csv} download data-testid="numbers-csv">Download CSV</a>
 	{/if}
 </div>
 
@@ -80,7 +84,40 @@
 		flex: 0 1 22rem;
 	}
 	.cut {
-		flex: 0 1 10rem;
+		display: grid;
+		gap: var(--space-1);
+	}
+	.cut-label {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.cuts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+	}
+	.cut-btn {
+		min-height: var(--hit);
+		padding: 0 var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-round);
+		background: none;
+		color: var(--text-2);
+		font: var(--t-label);
+		cursor: pointer;
+	}
+	.cut-btn[aria-pressed='true'] {
+		background: var(--surface-3);
+		border-color: var(--control-line);
+		color: var(--text-strong);
+	}
+	.cut-btn:focus-visible {
+		outline: 2px solid var(--focus);
+		outline-offset: 2px;
+	}
+	/* The CSV is a side task: a quiet text button at the end of the row. */
+	.csv {
+		margin-left: auto;
 	}
 	.cell {
 		min-width: 0;
@@ -89,6 +126,9 @@
 		.days,
 		.cut {
 			flex: 1 1 100%;
+		}
+		.csv {
+			margin-left: 0;
 		}
 	}
 </style>

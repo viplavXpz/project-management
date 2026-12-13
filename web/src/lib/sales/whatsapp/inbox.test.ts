@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { channelsText, filtersFor, listQuery, nextAfter, seenAtFor, waitingText } from './inbox';
+import { channelsText, filtersFor, listQuery, nextAfter, ownerTag, seenAtFor, waitLevel, waitingLine, waitingText } from './inbox';
 import { blankTemplate, healthLine, healthWarns, languageName, languageOptions, rowDetail, templateProblem } from './settings';
 
 const item = (channels: { channel: 'whatsapp' | 'email' | 'call'; at: string; last_at: string }[]) => ({ channels });
@@ -94,5 +94,23 @@ describe('WhatsApp templates as rows (UI review finding 11)', () => {
 		const t = { ...blankTemplate(), name: 'intro', label: 'Intro', language: 'hi', params: ['first_name', 'company'] };
 		expect(rowDetail(t)).toBe('Hindi · fills first name, company');
 		expect(rowDetail({ ...t, params: [] })).toBe('Hindi');
+	});
+});
+
+describe('who a row belongs to and how long it has waited (screen review 09, Inbox 1 and 2)', () => {
+	const now = new Date('2026-12-01T12:00:00Z');
+	it('says_unassigned_yours_or_the_reps_name', () => {
+		expect(ownerTag({ unassigned: true, owner_id: null }, 'me')).toEqual({ text: 'Unassigned', kind: 'open' });
+		expect(ownerTag({ unassigned: false, owner_id: 'me' }, 'me')).toEqual({ text: 'Yours', kind: 'mine' });
+		expect(ownerTag({ unassigned: false, owner_id: 'r1', owner_name: 'Ravi' }, 'me')).toEqual({ text: 'Ravi', kind: 'other' });
+		expect(ownerTag({ unassigned: false, owner_id: 'r1' }, 'me').text).toBe('With another rep');
+	});
+	it('turns_a_wait_late_after_an_hour_and_overdue_after_a_day_and_says_so_in_words', () => {
+		expect(waitLevel('2026-12-01T11:30:00Z', now)).toBe('ok');
+		expect(waitLevel('2026-12-01T10:00:00Z', now)).toBe('late');
+		expect(waitLevel('2026-11-29T10:00:00Z', now)).toBe('overdue');
+		expect(waitingLine('2026-12-01T10:00:00Z', now)).toBe('2 h, waiting');
+		expect(waitingLine('2026-11-29T12:00:00Z', now)).toBe('2 days, overdue');
+		expect(waitingLine('2026-12-01T11:48:00Z', now)).toBe('12 min');
 	});
 });

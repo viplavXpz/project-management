@@ -90,3 +90,23 @@ export function laneChangeAsk(
 		cancelLabel: 'Cancel'
 	};
 }
+
+/** What is switched on for a status, in words, without its code (the code has its own column). */
+export function statusFlags(s: Pick<StatusRow, 'system' | 'needs_follow_up' | 'quick_button' | 'hidden'>): string {
+	return [s.system && 'Built in', s.needs_follow_up && 'Needs a date', s.quick_button && 'Quick button', s.hidden && 'Hidden'].filter(Boolean).join(' · ');
+}
+
+/** The list in two groups: statuses a lead is worked in, and the closed or dead ends. Order inside each is kept. */
+export function groupStatuses<T extends Pick<StatusRow, 'lane'>>(list: T[]): { active: T[]; closed: T[] } {
+	return { active: list.filter((s) => s.lane !== 'closed'), closed: list.filter((s) => s.lane === 'closed') };
+}
+
+/** The six quick buttons in the order a rep sees them (the list's order). */
+export function quickButtons<T extends Pick<StatusRow, 'quick_button'>>(list: T[]): T[] {
+	return list.filter((s) => s.quick_button);
+}
+
+/** Why "Add" is off, or ''. */
+export function quickAddWhy(count: number): string {
+	return count >= MAX_QUICK ? 'All six are chosen. Remove one to add another.' : '';
+}

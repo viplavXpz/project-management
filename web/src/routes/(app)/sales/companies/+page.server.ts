@@ -1,19 +1,31 @@
 import { error, redirect } from '@sveltejs/kit';
 import { api } from '$lib/api/client';
 import { errorText } from '$lib/admin/errors';
-import type { CompanyPage } from '$lib/sales/people/types';
+import { loadViews } from '$lib/sales/companies/table/views-api';
 import type { PageServerLoad } from './$types';
 
-/** Companies: the rep's own (the sales lead's: everyone's), searched by the address. */
-export const load: PageServerLoad = async ({ fetch, request, url, depends }) => {
-	depends('app:sales_today');
-	const q = (url.searchParams.get('q') ?? '').slice(0, 100);
-	const params = new URLSearchParams({ limit: '50' });
-	if (q) params.set('q', q);
-	if (url.searchParams.get('unassigned') === 'true') params.set('unassigned', 'true');
-	const res = await api(fetch, `/api/sales/companies?${params}`, { cookie: request.headers.get('cookie') });
-	if (res.status === 401) redirect(303, `/sign-in?return_to=${encodeURIComponent(url.pathname + url.search)}`);
-	if (res.status === 404) error(404, 'Not found');
-	if (!res.ok) error(500, await errorText(res));
-	return { q, unassigned: url.searchParams.get('unassigned') === 'true', page: (await res.json()) as CompanyPage };
+/**
+ * Companies: a table that reads its own rows, a page at a time, in the browser. The load only
+ * checks the caller may be here (sign-in, Not found), and reads what the page draws before its
+ * first row: the saved views, and the reps for the Owner column (only for who sees every owner).
+ * A server without views (the previous API) answers `views: null` and the page draws no switcher.
+ */
+export const load: PageServerLoad = async ({ fetch, request, url, parent }) => {
+	const cookie = request.headers.get('cookie');
+	const { me } = await parent();
+	const seeAll = (me?.sales_caps ?? []).includes('sales.see_all');
+	const [probe, views, reps] = await Promise.all([
+		api(fetch, '/api/sales/companies?limit=1', { cookie }),
+		loadViews(fetch, cookie).catch((e: unknown) => error(500, e instanceof Error ? e.message : 'The views could not be read. Try again.')),
+		seeAll ? api(fetch, '/api/sales/reps', { cookie }) : Promise.resolve(null)
+	]);
+	if (probe.status === 401) redirect(303, `/sign-in?return_to=${encodeURIComponent(url.pathname + url.search)}`);
+	if (probe.status === 404) error(404, 'Not found');
+	if (!probe.ok) error(500, await errorText(probe));
+	return {
+		// Asks the layout for the table width (1,600 px).
+		width: 'table' as const,
+		views,
+		reps: reps && reps.ok ? ((await reps.json()) as { reps: { user_id: string; name: string }[] }).reps : []
+	};
 };

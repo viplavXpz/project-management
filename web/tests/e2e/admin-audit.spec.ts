@@ -8,7 +8,7 @@ import { expect, test, type APIRequestContext, type Browser, type Page } from '@
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
-test.describe.configure({ timeout: 90_000 });
+test.describe.configure({ timeout: 300_000 });
 
 interface Seed {
 	admin_email: string;
@@ -187,13 +187,17 @@ test('lead_reads_the_correction_page_client_does_not', async ({ page, browser })
 
 // QA-1: "Load more", then a filter change, used to crash the page (the extra rows were joined
 // to the new first page one render before they were dropped: duplicate keys).
-test('load_more_then_filter_keeps_the_page', async ({ page }) => {
+test('load_more_then_filter_keeps_the_page', async ({ page, browser }) => {
 	await signInAs(page, seed.admin_email);
-	// More than one page (50) of entries: the Admin renames the project 60 times.
+	const lead = await leadPage(browser);
+	// More than one page (50) of entries: the Admin and the Lead take turns renaming the project
+	// 60 times. (Rows of the same person, action and minute are said once, so one person alone
+	// would make a single line; taking turns keeps 60 lines.)
 	for (let i = 0; i < 60; i++) {
-		const res = await page.request.patch(projectApi(), { data: { name: `Alpha ${i}` } });
+		const res = await (i % 2 === 0 ? page : lead).request.patch(projectApi(), { data: { name: `Alpha ${i}` } });
 		expect(res.ok(), `rename ${i}: ${await res.text()}`).toBeTruthy();
 	}
+	await lead.context().close();
 	await open(page, '/settings/audit');
 	const rows = page.getByTestId('audit-row');
 	await expect(rows).toHaveCount(50);

@@ -25,6 +25,7 @@
 		tabs,
 		label,
 		panel,
+		steady = false,
 		onValueChange
 	}: {
 		/** The open tab's value. Bind it. Defaults to the first tab. */
@@ -34,6 +35,11 @@
 		label: string;
 		/** Draws one panel, given the tab's value. */
 		panel: Snippet<[string]>;
+		/** Keep the tab row where it is on screen when a shorter panel opens: every panel is at
+		 *  least as tall as the window, so the page never shrinks under a person who has scrolled
+		 *  down to the tabs (a panel that loads after the click is short at first). For tabs low on
+		 *  a long page; leave it off for tabs that are the whole of a short page. */
+		steady?: boolean;
 		onValueChange?: (value: string) => void;
 	} = $props();
 
@@ -42,7 +48,7 @@
 	});
 </script>
 
-<Tabs.Root bind:value={() => value ?? '', (v) => (value = v)} {onValueChange}>
+<Tabs.Root bind:value={() => value ?? '', (v) => (value = v)} {onValueChange} class={steady ? 'ui-tabs--steady' : undefined}>
 	<Tabs.List class="ui-tabs__list" aria-label={label}>
 		{#each tabs as tab (tab.value)}
 			<Tabs.Trigger value={tab.value} disabled={tab.disabled} class="ui-tabs__tab">{tab.label}</Tabs.Trigger>

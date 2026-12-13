@@ -198,7 +198,7 @@ test('text_from_before_and_undo_are_shown_only_when_true', async ({ page, reques
 	await page.getByTestId('comment-whole').click();
 	await expect(page.getByTestId('composer-restored')).toBeVisible();
 	await page.getByTestId('composer-discard').click();
-	await page.getByRole('button', { name: /^More for comment/ }).click();
+	await page.getByRole('button', { name: /^(More for|Edit or delete) comment/ }).click();
 	await page.getByRole('menuitem', { name: 'Delete' }).click();
 	await expect(page.getByTestId('toast')).toContainText('Comment deleted');
 	// Held with the pointer, it would stay: the approval takes it away.

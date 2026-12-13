@@ -7,7 +7,7 @@
 
 use axum::{
     Json, Router,
-    extract::{Path, Query, State, rejection::JsonRejection, rejection::QueryRejection},
+    extract::{Path, Query, RawQuery, State, rejection::JsonRejection, rejection::QueryRejection},
     routing::{get, post, put},
 };
 use chrono::{DateTime, Utc};
@@ -256,6 +256,8 @@ pub struct ParkedItem {
     pub tries: i32,
     pub parked_at: DateTime<Utc>,
     pub last_try_at: Option<DateTime<Utc>>,
+    /// The first line of the newest note or wrap-up remark; null when none.
+    pub last_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -298,11 +300,11 @@ async fn list_parked(
         None | Some("") => None,
         Some(raw) => Some(parse_cursor(raw).ok_or(ApiError::InvalidRequest)?),
     };
-    let (mut rows, names) = with_user_read_only(&state.db, p.user_id, async |c| {
-        Ok::<_, sqlx::Error>((
-            dbretry::parked(c, after, limit + 1).await?,
-            people::status_names(c).await?,
-        ))
+    let (mut rows, names, notes) = with_user_read_only(&state.db, p.user_id, async |c| {
+        let rows = dbretry::parked(c, after, limit + 1).await?;
+        let ids: Vec<Uuid> = rows.iter().map(|r| r.person_id).collect();
+        let notes = db::sales::crm::list::last_notes(c, &ids).await?;
+        Ok::<_, sqlx::Error>((rows, people::status_names(c).await?, notes))
     })
     .await?;
     let keep = usize::try_from(limit).unwrap_or(0);
@@ -328,6 +330,10 @@ async fn list_parked(
                 tries: r.tries,
                 parked_at: r.parked_at,
                 last_try_at: r.last_try_at,
+                last_note: notes
+                    .get(&r.person_id)
+                    .map(|n| one_line(&n.text))
+                    .filter(|t| !t.is_empty()),
             })
             .collect(),
         next_cursor,
@@ -457,9 +463,47 @@ async fn close_parked(
 // ---------------------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[allow(dead_code)]
 pub struct TodayQuery {
     /// Another rep's day (needs `sales.see_all`); the caller's own by default.
     pub rep_id: Option<Uuid>,
+    /// Table filters, `<column>:<condition>[:<values>]`, repeated; applied inside each section
+    /// and to `done_today`, which keep their order. Today takes no `sort`.
+    #[param(style = Form, explode = true)]
+    pub f: Option<Vec<String>>,
+}
+
+/// What the table's columns add to a person on Today (all optional).
+#[derive(Debug, Clone, Default, Serialize, utoipa::ToSchema)]
+pub struct TodayMore {
+    pub company_id: Option<Uuid>,
+    /// `working`, `meeting` or `closed`.
+    pub lane: Option<String>,
+    pub last_note_at: Option<DateTime<Utc>>,
+    pub tries: Option<i32>,
+    pub last_activity_at: Option<DateTime<Utc>>,
+    pub last_call_at: Option<DateTime<Utc>>,
+    /// Only for callers who hold `sales.see_all`.
+    pub owner_id: Option<Uuid>,
+    pub owner_name: Option<String>,
+    pub sdr_id: Option<Uuid>,
+    pub sdr_name: Option<String>,
+    pub country: Option<String>,
+    pub time_zone: Option<String>,
+    pub email: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub location: Option<String>,
+    pub list_id: Option<Uuid>,
+    pub list_name: Option<String>,
+    pub data_source: Option<String>,
+    pub added_at: Option<DateTime<Utc>>,
+    pub parked: Option<bool>,
+    pub parked_at: Option<DateTime<Utc>>,
+    pub do_not_contact: Option<bool>,
+    pub whatsapp_opt_out: Option<bool>,
+    pub email_opt_out: Option<bool>,
+    /// Send back with a save of the person.
+    pub updated_at: Option<DateTime<Utc>>,
 }
 
 /// One person on Today.
@@ -488,6 +532,10 @@ pub struct TodayItem {
     pub main_phone: Option<String>,
     /// A timed call-back's moment (its time on the rep's clock), for the 5-minute reminder.
     pub due_at: Option<DateTime<Utc>>,
+    pub follow_up_on: Option<chrono::NaiveDate>,
+    pub follow_up_time: Option<chrono::NaiveTime>,
+    #[serde(flatten)]
+    pub more: TodayMore,
 }
 
 /// One section of Today: `due`, `timed`, `retry` or `fresh`, at most 100 items and the true
@@ -498,6 +546,8 @@ pub struct TodaySection {
     pub label: String,
     pub total: i64,
     pub items: Vec<TodayItem>,
+    /// People in the section before the filters (only with `f`).
+    pub all: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -516,6 +566,10 @@ pub struct TodayResponse {
     /// up or not: the calls `called_today` counts), newest first, at most 100, as they are now.
     /// People moved to another rep since are left out, so the list can be shorter than the count.
     pub done_today: Vec<DoneTodayItem>,
+    /// True when any `f` was sent.
+    pub filtered: Option<bool>,
+    /// The studio's try limit, for "2 of 5".
+    pub tries_max: Option<u8>,
 }
 
 /// A person the rep called today, to go back to.
@@ -534,17 +588,20 @@ pub struct DoneTodayItem {
     pub follow_up_time: Option<chrono::NaiveTime>,
     /// The last call (or its wrap-up).
     pub at: DateTime<Utc>,
+    pub job_title: Option<String>,
+    pub last_note: Option<String>,
+    pub local_time: Option<String>,
+    pub inside_hours: Option<bool>,
+    pub main_phone: Option<String>,
+    /// "Called 2:10 pm".
+    pub reason: Option<String>,
+    #[serde(flatten)]
+    pub more: TodayMore,
 }
 
 /// The first line of a note, for a one-line row.
 fn one_line(text: &str) -> String {
-    text.lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("")
-        .chars()
-        .take(200)
-        .collect()
+    super::tables::one_line(text)
 }
 
 /// What the rows of Today show beside the day itself.
@@ -552,6 +609,51 @@ struct TodayExtras {
     names: domain::sales::status::StatusNames,
     notes: std::collections::HashMap<Uuid, db::sales::crm::list::LastNote>,
     done: Vec<db::sales::day::today::DoneRow>,
+    /// The table's own fields of each listed person.
+    full: std::collections::HashMap<Uuid, db::sales::table::query::TablePerson>,
+    owners: std::collections::HashMap<Uuid, String>,
+    sdrs: std::collections::HashMap<Uuid, String>,
+    see_all: bool,
+    filtered: bool,
+}
+
+fn more_of(id: Uuid, x: &TodayExtras) -> TodayMore {
+    let Some(r) = x.full.get(&id) else {
+        return TodayMore::default();
+    };
+    TodayMore {
+        company_id: r.company_id,
+        lane: Some(r.lane.clone()),
+        last_note_at: x.notes.get(&id).map(|n| n.at),
+        tries: Some(r.tries),
+        last_activity_at: r.last_activity_at,
+        last_call_at: r.last_call_at,
+        owner_id: x.see_all.then_some(r.owner_id).flatten(),
+        owner_name: x
+            .see_all
+            .then(|| r.owner_id.and_then(|o| x.owners.get(&o).cloned()))
+            .flatten(),
+        sdr_id: x.see_all.then_some(r.sdr_id).flatten(),
+        sdr_name: x
+            .see_all
+            .then(|| r.sdr_id.and_then(|o| x.sdrs.get(&o).cloned()))
+            .flatten(),
+        country: r.country.clone(),
+        time_zone: r.time_zone.clone(),
+        email: r.email.clone(),
+        linkedin_url: r.linkedin_url.clone(),
+        location: r.location.clone(),
+        list_id: r.list_id,
+        list_name: r.list_name.clone(),
+        data_source: r.data_source.clone(),
+        added_at: Some(r.added_at),
+        parked: Some(r.parked),
+        parked_at: r.parked_at,
+        do_not_contact: Some(r.do_not_contact),
+        whatsapp_opt_out: Some(r.whatsapp_opt_out),
+        email_opt_out: Some(r.email_opt_out),
+        updated_at: Some(r.updated_at),
+    }
 }
 
 fn shape_today(
@@ -569,6 +671,10 @@ fn shape_today(
             key: key.as_str().into(),
             label: key.label().into(),
             total,
+            all: data
+                .all_totals
+                .as_ref()
+                .map(|m| m.get(key.as_str()).copied().unwrap_or(0)),
             items: rows
                 .into_iter()
                 .map(|r| {
@@ -612,6 +718,9 @@ fn shape_today(
                             }
                             _ => None,
                         },
+                        follow_up_on: r.follow_up_on,
+                        follow_up_time: r.follow_up_time,
+                        more: more_of(r.person_id, extras),
                     }
                 })
                 .collect(),
@@ -637,8 +746,42 @@ fn shape_today(
                 follow_up_on: d.follow_up_on,
                 follow_up_time: d.follow_up_time,
                 at: d.at,
+                job_title: extras
+                    .full
+                    .get(&d.person_id)
+                    .and_then(|f| f.job_title.clone()),
+                last_note: extras
+                    .notes
+                    .get(&d.person_id)
+                    .map(|n| one_line(&n.text))
+                    .filter(|t| !t.is_empty()),
+                local_time: extras.full.get(&d.person_id).map(|f| {
+                    let zone = domain::sales::day::zone_or_default(
+                        f.time_zone.as_deref(),
+                        f.country.as_deref(),
+                    );
+                    time_text(now.with_timezone(&zone).time())
+                }),
+                inside_hours: extras.full.get(&d.person_id).map(|f| {
+                    let zone = domain::sales::day::zone_or_default(
+                        f.time_zone.as_deref(),
+                        f.country.as_deref(),
+                    );
+                    domain::sales::day::today::inside_hours(now, zone, &data.hours)
+                }),
+                main_phone: extras
+                    .full
+                    .get(&d.person_id)
+                    .and_then(|f| f.main_phone.clone()),
+                reason: Some(format!(
+                    "Called {}",
+                    time_text(d.at.with_timezone(&rep_zone).time())
+                )),
+                more: more_of(d.person_id, extras),
             })
             .collect(),
+        filtered: Some(extras.filtered),
+        tries_max: Some(data.rule.max_tries),
     }
 }
 
@@ -651,14 +794,27 @@ fn shape_today(
 async fn today(
     State(state): State<AppState>,
     SalesUser(p): SalesUser,
-    query: Result<Query<TodayQuery>, QueryRejection>,
-) -> Result<Json<TodayResponse>, ApiError> {
-    let Ok(Query(q)) = query else {
-        return Err(ApiError::InvalidRequest);
+    RawQuery(raw): RawQuery,
+) -> Result<Json<TodayResponse>, super::people::Fail> {
+    // The raw query string: `f` repeats, which `Query<T>` cannot read. A malformed `rep_id` is
+    // still `400 invalid_request`.
+    let params = super::tables::params(raw)?;
+    let q = TodayQuery {
+        rep_id: params.rep_id,
+        f: None,
     };
+    // The table's filters and the refusal of a sort: Today keeps its own order.
+    let see_all = domain::can::can(&p, Cap::SalesSeeAll, None);
+    if params.sort.as_deref().is_some_and(|s| !s.is_empty()) {
+        domain::sales::table::parse_sort(domain::sales::table::Table::Today, see_all, "name:asc")
+            .map_err(super::tables::sort_fail)?;
+    }
+    let filters =
+        domain::sales::table::parse_filters(domain::sales::table::Table::Today, see_all, &params.f)
+            .map_err(super::tables::filter_fail)?;
     let other = q.rep_id.filter(|r| *r != p.user_id.as_uuid());
     if other.is_some() && !domain::can::can(&p, Cap::SalesSeeAll, None) {
-        return Err(ApiError::NotFound);
+        return Err(ApiError::NotFound.into());
     }
     let now = state.clock.now();
     let body = with_user_read_only(&state.db, p.user_id, async |c| {
@@ -676,35 +832,62 @@ async fn today(
                 (p.user_id, name.unwrap_or_default())
             }
         };
-        let data = db::sales::day::today::build(
+        let data = db::sales::day::today::build_with(
             c,
             p.studio_id,
             rep,
             now,
             db::sales::day::today::SECTION_CAP,
+            &filters,
         )
         .await?;
         let zone = domain::sales::day::zone_or_default(Some(&data.rep_day.time_zone), None);
         let (_, day_end) = domain::sales::day::day_bounds(data.today, zone);
-        let listed: Vec<Uuid> = data
+        let names = people::status_names(c).await?;
+        let ctx = db::sales::table::Ctx {
+            today: data.today,
+            zone: zone.name(),
+            statuses: &names,
+        };
+        let done = db::sales::day::today::done_today_filtered(
+            c,
+            p.studio_id,
+            rep,
+            data.day_start,
+            day_end,
+            db::sales::day::today::DONE_CAP,
+            &filters,
+            &ctx,
+        )
+        .await?;
+        let mut listed: Vec<Uuid> = data
             .sections
             .iter()
             .flat_map(|s| s.rows.iter().map(|r| r.person_id))
             .collect();
-        let extras = TodayExtras {
-            names: people::status_names(c).await?,
-            notes: db::sales::crm::list::last_notes(c, &listed).await?,
-            done: db::sales::day::today::done_today(
-                c,
-                p.studio_id,
-                rep,
-                data.day_start,
-                day_end,
-                db::sales::day::today::DONE_CAP,
-            )
-            .await?,
+        listed.extend(done.iter().map(|d| d.person_id));
+        let full: std::collections::HashMap<Uuid, _> =
+            db::sales::table::query::people_by_ids(c, &listed)
+                .await?
+                .into_iter()
+                .map(|r| (r.id, r))
+                .collect();
+        let sdr_ids: Vec<Uuid> = if see_all {
+            full.values().filter_map(|r| r.sdr_id).collect()
+        } else {
+            Vec::new()
         };
-        Ok::<_, ApiError>(shape_today(&data, &extras, name, now))
+        let extras = TodayExtras {
+            notes: db::sales::crm::list::last_notes(c, &listed).await?,
+            names,
+            done,
+            full,
+            owners: super::people::owner_names(c, &p).await?,
+            sdrs: super::people::actor_names(c, &sdr_ids).await?,
+            see_all,
+            filtered: !filters.is_empty(),
+        };
+        Ok::<_, super::people::Fail>(shape_today(&data, &extras, name, now))
     })
     .await?;
     Ok(Json(body))

@@ -14,6 +14,7 @@ import {
 	shouldTopUp,
 	showTheirTime,
 	statusName,
+	toCallLine,
 	triesLine
 } from './today';
 
@@ -205,5 +206,11 @@ describe('a Today row\'s date column', () => {
 		expect(rowDate('2 days late · covering for Asha')).toBe('2 days late');
 		expect(rowDate('new · covering for Asha')).toBe('');
 		expect(rowDate('attempt 3 of 4 · covering for Asha')).toBe('');
+	});
+});
+
+describe('the count of people to call', () => {
+	it('says how many are listed', () => {
+		expect(toCallLine(17)).toBe('17 to call today');
 	});
 });

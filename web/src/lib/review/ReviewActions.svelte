@@ -451,10 +451,14 @@
 	}
 	const action = (b: BarButton | undefined): Action | undefined =>
 		b && { label: b.label, name: b.name, href: href(b.key), onclick: () => run(b.key), busy: mutator.busy && (b.key === 'ready' || b.key === 'give_all' || b.key === 'withdraw' || b.key === 'undo'), testid: TESTID[b.key], guide: b.key === 'share' ? 'share' : undefined };
-	const menu = $derived<MenuEntry[]>((bar?.menu ?? []).map((b) => ({ label: b.label, onselect: () => run(b.key) })));
-	const note = $derived((bar?.note ?? []).join('\n'));
-	// On a phone the bar has no room for a draft's whole state beside two buttons: it stands above the bar.
+	// On a phone the studio's "record a client reply" button goes into "..." beside the main button:
+	// the two buttons would not both fit with names that say what they do.
 	let phone = $state(false);
+	const tuck = $derived(phone && !!studioFacts && !!bar?.main && bar.second?.key === 'said');
+	const menu = $derived<MenuEntry[]>([...(tuck && bar?.second ? [bar.second] : []), ...(bar?.menu ?? [])].map((b) => ({ label: b.label, onselect: () => run(b.key) })));
+	const note = $derived((bar?.note ?? []).join('\n'));
+	const lead = $derived(bar?.lead ?? []);
+	// On a phone the bar has no room for a draft's whole state beside two buttons: it stands above the bar.
 	onMount(() => {
 		const q = matchMedia('(max-width: 767px)');
 		const read = () => (phone = q.matches);
@@ -474,7 +478,12 @@
 {#if message}<div class="message"><FormMessage {message} /></div>{/if}
 {#if bar}
 	{#if above}<p class="message state" data-testid="review-state">{note}</p>{/if}
-	<ActionBar label="Review" note={above ? undefined : note} main={action(bar.main)} second={action(bar.second)} {menu} testid="review-actions" />
+	{#if lead.length > 0}
+		<div class="lead" data-testid="review-lead">
+			{#each lead as line, i (i)}<p class:first={i === 0}>{line}</p>{/each}
+		</div>
+	{/if}
+	<ActionBar label="Review" note={above ? undefined : note} main={action(bar.main)} second={tuck ? undefined : action(bar.second)} {menu} testid="review-actions" />
 {:else}
 	<ActionBar label="Review" note="Loading" testid="review-actions" />
 {/if}
@@ -561,6 +570,23 @@
 		font: var(--t-label);
 		font-weight: 400;
 		white-space: pre-line;
+	}
+	/* What a send costs, why approving waits, by when: full size, over the buttons (owner rulings 5 and 6). */
+	.lead {
+		display: grid;
+		gap: var(--space-1);
+		padding: var(--space-3) var(--space-4) 0;
+		background: var(--bg);
+		border-top: 1px solid var(--border);
+	}
+	.lead p {
+		margin: 0;
+		font: var(--t-body);
+		color: var(--text);
+	}
+	.lead p.first {
+		font: var(--t-strong);
+		color: var(--text-strong);
 	}
 	.ended {
 		margin: 0 0 var(--space-2);

@@ -73,6 +73,7 @@ dependencies = [
  "bytes",
  "calamine",
  "chrono",
+ "chrono-tz",
  "csv",
  "db",
  "domain",

@@ -178,6 +178,8 @@ export interface BarButton {
 export interface Bar {
 	/** Lines of the note, the first one the state itself. */
 	note: string[];
+	/** Full-size lines standing over the buttons: what a send costs, why approving waits, by when. */
+	lead?: string[];
 	/** The one orange button. */
 	main?: BarButton;
 	second?: BarButton;
@@ -227,6 +229,22 @@ export function unsentBy(unsent: { name: string; mine: boolean; count: number }[
 }
 
 type Cost = { joins_round?: number | null; round_next: { number: number; limit: number; extra: boolean } };
+
+/**
+ * What a send costs, as a plain full-size sentence over the client's Send button (owner ruling 6).
+ * From the panel's real numbers: never a price. A round the studio must accept is said so.
+ */
+export function roundCostSentence(p: Cost, studio = 'the studio'): string {
+	if (p.joins_round != null) return `These join round ${p.joins_round}, so no new feedback round is used.`;
+	const { number, limit, extra } = p.round_next;
+	if (extra) return `This would be an extra feedback round, so ${studio} has to say yes first.`;
+	const left = Math.max(0, limit - number);
+	const rounds = `${limit} feedback ${limit === 1 ? 'round' : 'rounds'}`;
+	return `Sending uses 1 of your ${rounds}. ${left === 0 ? 'None left after this.' : `${left} left after this.`}`;
+}
+
+/** Said beside a client's bar while comments wait to be sent and approving is blocked. */
+export const APPROVE_AFTER_SEND = 'To approve this version, send or delete your comments first';
 
 /** What a send costs, in one line. */
 export function roundCost(p: Cost, studio = 'the studio'): string {
@@ -290,16 +308,17 @@ export function clientBar(i: ClientBarInput): Bar {
 			key: 'send',
 			label: i.tickedBack === n ? `Send ${count(n, 'change')} back` : `Send ${count(n, 'comment')}`
 		};
-		const cost = roundCost(p, studio);
+		// What the send costs, why approving waits and by when stand over the buttons, full size.
+		const lead = [roundCostSentence(p, studio), ...(p.powers.approve ? [APPROVE_AFTER_SEND] : []), ...(i.due ? [i.due] : [])];
 		// They handed over to the lead: sending stays possible, never the loud thing (S9).
-		if (!p.powers.approve && p.ready.done && leads.length) return { note: [first, knows], second: send, menu: [] };
+		if (!p.powers.approve && p.ready.done && leads.length) return { note: [first, knows], lead, second: send, menu: [] };
 		// A reviewer's own thing is "I'm done"; Send is beside it (owner: any member may send).
 		if (!p.powers.approve && tell) {
-			return { note: [first, `${nameList(leads)} or you can send. ${cost}`], main: tell, second: { ...send, label: `Send ${n}`, name: send.label }, menu: [] };
+			return { note: [first, `${nameList(leads)} or you can send.`], lead, main: tell, second: { ...send, label: `Send ${n}`, name: send.label }, menu: [] };
 		}
 		// S3: not the loudest thing while only a colleague wrote and not everything was opened.
 		const loud = i.ticked > 0 && (p.unsent.some((u) => u.mine) || i.opened);
-		return { note: [first, cost], main: loud ? send : undefined, second: loud ? undefined : send, menu: [] };
+		return { note: [first], lead, main: loud ? send : undefined, second: loud ? undefined : send, menu: [] };
 	}
 
 	if (i.itemTicks > 0 && i.itemsLeft > 0 && p.powers.send) {
@@ -416,13 +435,16 @@ export interface StudioBarInput {
 	today?: string;
 }
 
+/** The button that writes down what a client said outside the portal (a call, an email, a message). */
+export const SAID_LABEL = 'Record client reply…';
+
 export function studioBar(i: StudioBarInput): Bar {
 	const p = i.panel;
-	const said: BarButton | undefined = p.may_record ? { key: 'said', label: 'Client said…' } : undefined;
+	const said: BarButton | undefined = p.may_record ? { key: 'said', label: SAID_LABEL } : undefined;
 	// The picture takes a comment too, with "The client said this" chosen already.
 	const write: BarButton | undefined = p.may_record ? { key: 'write', label: 'Note their words on the picture' } : undefined;
 	const menu = write ? [write] : [];
-	/** Beside a wide main button "Client said…" stands in "..." (a phone's bar holds two). */
+	/** Beside a wide main button the record button stands in "..." (a phone's bar holds two). */
 	const withSaid = [...(said ? [said] : []), ...menu];
 	if (i.final) return { note: ['Final files'], second: { key: 'delivery', label: 'Open final delivery' }, menu: [] };
 	if (p.approved) {
@@ -492,14 +514,15 @@ export function studioBar(i: StudioBarInput): Bar {
 	if (p.extra_pending) return { note: ['The client asked for an extra round.', 'Work waits for an answer.'], second: said, menu };
 	if (i.unassigned > 0 && i.mayAssign) {
 		const give = i.unassigned - i.disputed;
-		const note = [`${count(i.unassigned, 'comment')} to give out`];
+		const note = [`${count(i.unassigned, 'comment')} to assign`];
 		if (i.disputed) note.push(`${i.disputed} disputed, ask the client first`);
 		const what = i.disputed ? String(give) : 'all';
+		const giveLabel = (n: number, to: string) => `Assign ${what === 'all' && n > 1 ? `all ${n}` : n} ${to ? `to ${to}` : n === 1 ? 'comment…' : 'comments…'}`;
 		const main: BarButton | undefined =
 			give <= 0
 				? undefined
 				: i.unassigned < 10
-					? { key: 'give_all', label: i.person ? `Give ${what} to ${firstName(i.person)}` : `Give ${what} to…` }
+					? { key: 'give_all', label: giveLabel(what === 'all' ? i.unassigned : give, i.person ? firstName(i.person) : '') }
 					: { key: 'choose', label: 'Choose who gets them' };
 		return { note, main, second: said, menu };
 	}
@@ -522,6 +545,28 @@ export function studioBar(i: StudioBarInput): Bar {
 	} else if (i.dueOn) note.push(answersBy(i.company, i.dueOn));
 	else if (i.due) note.push(i.due);
 	return { note, second: said, menu };
+}
+
+/**
+ * The one line at the top of the studio's comment list: which round the client's comments came in,
+ * and how far they are ("Round 1 of 3. 3 comments: 1 assigned, 0 fixed."). Nothing before the
+ * client has sent a round, and nothing once the version is approved (the bar says that).
+ */
+export function studioStateLine(i: {
+	panel: Pick<RoundPanelStudio, 'state' | 'round_next' | 'approved' | 'client_started'> | null;
+	comments: Comment[];
+}): string {
+	const p = i.panel;
+	if (!p || p.approved) return '';
+	const open = i.comments
+		.filter(isStudioComment)
+		.filter((c) => c.side === 'client' && ['open', 'in_progress', 'reopened', 'addressed', 'verified'].includes(c.status));
+	if (open.length === 0) return '';
+	const sent = p.round_next.extra ? 0 : p.round_next.number - 1;
+	const round = sent >= 1 ? `Round ${sent} of ${p.round_next.limit}. ` : '';
+	const assigned = open.filter((c) => !!c.assignee).length;
+	const fixed = open.filter((c) => c.status === 'addressed' || c.status === 'verified' || c.done).length;
+	return `${round}${count(open.length, 'comment')}: ${assigned} assigned, ${fixed} fixed.`;
 }
 
 // ---- Small ones -----------------------------------------------------------------------------
@@ -548,7 +593,7 @@ export function whereText(c: WhereInput, fps?: Fps | null): string {
 	if (a.range?.length === 2 && f) parts.push(`${atTime(a.range[0], f)} to ${atTime(a.range[1], f)}`);
 	else if (a.frame != null && f) parts.push(`at ${atTime(a.frame, f)}`);
 	if (a.kind === 'pin') parts.push('on the model');
-	else if (a.kind === 'whole' && a.frame == null) parts.push('general');
+	else if (a.kind === 'whole' && a.frame == null) parts.push('whole picture');
 	return parts.join(', ');
 }
 
@@ -561,11 +606,12 @@ export function startTicked(
 }
 
 /**
- * The line over a client's comments until their first comment exists (a draft counts): how to make
- * one. Never for the studio's side, never for someone who may not comment, never once there is a
- * comment.
+ * The line over a client's comments: how to make one, and once there are some how to add another.
+ * Never for the studio's side, never for someone who may not comment.
  */
 export function commentHint(side: 'client' | 'studio', mayComment: boolean, comments: number): string {
-	if (side !== 'client' || !mayComment || comments > 0) return '';
+	if (side !== 'client' || !mayComment) return '';
+	// With comments there, a short line stays: a person who wants a third must know the picture is tappable.
+	if (comments > 0) return 'Tap the picture to add another comment.';
 	return 'Tap the picture where you want a change, or write a general comment.';
 }

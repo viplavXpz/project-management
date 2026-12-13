@@ -7,6 +7,7 @@
  */
 import type { components } from '$lib/api/schema';
 import type { Me } from '$lib/nav';
+import { LEVEL_WORD, messageFor, settingNames, withoutNames, WHO, type Level } from '$lib/admin/server-help';
 
 export type SetupItem = Omit<components['schemas']['SetupItem'], 'href'> & { href: string | null };
 
@@ -14,16 +15,19 @@ export type SetupItem = Omit<components['schemas']['SetupItem'], 'href'> & { hre
 export const SETUP_PAGE = '/settings/setup';
 /** Where the person's "Hide from the sidebar" is kept. */
 export const HIDDEN_KEY = 'xp.setup.hidden';
-/** An item only the person who runs the server can fix (spec Part 3; "Calls I made" 2). */
-export const OWNER_ONLY = 'Only the person who runs the server can change this.';
 
 /** The API leaves `href` out or null when there is no page: null either way (Task A3). */
 export function normalize(item: components['schemas']['SetupItem']): SetupItem {
 	return { ...item, href: item.href ?? null };
 }
 
+/** What the person can fix themselves: the server's items are not theirs, so they are not counted
+ *  (ruling 12). They stand in their own group below. */
+export const fixable = (items: SetupItem[]): SetupItem[] => items.filter((i) => !i.owner_only);
+
 export function progress(items: SetupItem[]): { done: number; total: number } {
-	return { done: items.filter((i) => i.done).length, total: items.length };
+	const mine = fixable(items);
+	return { done: mine.filter((i) => i.done).length, total: mine.length };
 }
 
 /** R24: the Setup page is for holders of `sales.settings`, `users.manage` or `settings.manage`
@@ -41,9 +45,9 @@ export function mayOpenSetup(me: Me): boolean {
  */
 export const TITLES: Record<string, { todo: string; done: string }> = {
 	google: { todo: 'Connect your Google account', done: 'Your Google account is connected' },
-	calling_reps: { todo: 'Set up calling for each rep', done: 'Calling is set up for each rep' },
-	calling_server: { todo: 'Set up calling on the server', done: 'Calling is set up on the server' },
-	whatsapp_real: { todo: 'Switch WhatsApp to real messages', done: 'WhatsApp sends real messages' },
+	calling_reps: { todo: 'Give each rep a calling number', done: 'Every rep has a calling number' },
+	calling_server: { todo: 'Connect the calling service', done: 'The calling service is connected' },
+	whatsapp_real: { todo: 'Switch WhatsApp from test mode to real messages', done: 'WhatsApp sends real messages' },
 	email_notices: { todo: 'Turn on email notices', done: 'Email notices are on' },
 	apollo: { todo: 'Connect Apollo', done: 'Apollo is connected' },
 	ai_helper: { todo: 'Give the AI helper its key', done: 'The AI helper is ready' },
@@ -55,6 +59,77 @@ export function title(item: SetupItem): string {
 	return t ? (item.done ? t.done : t.todo) : item.label;
 }
 
+/** What stops working while an item is open, how serious that is, and what to ask the server's owner
+ *  (Setup page, ruling 12). `who` is who can fix it. Never a setting's name: those are only in the
+ *  message to copy, taken from the API's own sentence (`settingNames`). */
+export const INFO: Record<string, { level: Level; effect: string; who: keyof typeof WHO; ask?: string }> = {
+	google: { level: 'soon', effect: 'Your mail and meetings with each lead will not show on the lead.', who: 'you' },
+	calling_reps: { level: 'soon', effect: 'Reps cannot make calls from the portal until each has a calling number.', who: 'you' },
+	calling_server: { level: 'soon', effect: 'Nobody can make or receive calls from the portal.', who: 'server', ask: 'Finish the calling settings on the server.' },
+	whatsapp_real: {
+		level: 'soon',
+		effect: 'WhatsApp messages are not really being sent: the portal is in test mode, so nobody receives them.',
+		who: 'server',
+		ask: 'Switch WhatsApp from test mode to the real provider.'
+	},
+	email_notices: {
+		level: 'now',
+		effect: 'Email notices reach nobody. People only see them inside the portal.',
+		who: 'server',
+		ask: 'Switch email notices on and connect the real email provider.'
+	},
+	apollo: { level: 'fyi', effect: 'Lists cannot be filled from Apollo.', who: 'server', ask: 'Add the Apollo key.' },
+	ai_helper: { level: 'fyi', effect: 'The AI helper cannot answer anyone.', who: 'server', ask: "Add the AI helper's key." },
+	invite_team: { level: 'fyi', effect: 'You are the only person in the studio so far.', who: 'you' }
+};
+
+/** How serious an open item is. */
+export const levelOf = (item: SetupItem): Level => INFO[item.id]?.level ?? 'soon';
+export const levelWord = (item: SetupItem): string => LEVEL_WORD[levelOf(item)];
+
+/** What stops working: our own words for an item the server's owner fixes (the API's sentence
+ *  carries setting names), the API's sentence otherwise. */
+export function effectOf(item: SetupItem): string {
+	return INFO[item.id]?.effect ?? withoutNames(item.detail);
+}
+
+/** Who can fix it, in words. A person who is not the Admin is told to ask the owner. */
+export function whoOf(item: SetupItem, admin: boolean): string {
+	const who = INFO[item.id]?.who ?? (item.owner_only ? 'server' : 'you');
+	if (who === 'server') return admin ? WHO.server : WHO.owner;
+	return WHO.you;
+}
+
+/** The title an open server item has for someone who is not the Admin: they ask, they do not do. */
+export function titleFor(item: SetupItem, admin: boolean): string {
+	if (!item.owner_only || item.done || admin) return title(item);
+	if (item.id === 'apollo') return 'Ask the owner to connect Apollo (needed to fill lists)';
+	return `Ask the owner: ${title(item).replace(/^./, (c) => c.toLowerCase())}`;
+}
+
+/** The message to copy for the person who runs the server (an Admin) or for the owner (anyone else).
+ *  It may name the settings, taken from the API's own sentence. */
+export function copyFor(item: SetupItem, admin: boolean, from?: string): string {
+	const info = INFO[item.id];
+	const msg = messageFor({
+		what: info?.effect ?? withoutNames(item.detail),
+		ask: info?.ask ?? title(item),
+		names: settingNames(item.detail),
+		from
+	});
+	return admin ? msg : msg.replace('A change is needed on the Xperienz server.', 'The Xperienz server needs a change that only you can ask for.');
+}
+
+/** The three groups the Setup page draws: what the person can do now, what is the server's (the owner's
+ *  for a sales lead), and what is done. */
+export function groupItems(items: SetupItem[]): { you: SetupItem[]; server: SetupItem[]; done: SetupItem[] } {
+	return {
+		you: items.filter((i) => !i.done && !i.owner_only),
+		server: items.filter((i) => !i.done && i.owner_only),
+		done: items.filter((i) => i.done)
+	};
+}
+
 /** Done items whose detail adds a fact to the title ("14 people are active in the studio.",
  *  "4 of 4 reps are set up"); the others' done detail only says the title again. */
 const DONE_FACT = new Set(['calling_reps', 'invite_team']);
@@ -64,11 +139,6 @@ const DONE_FACT = new Set(['calling_reps', 'invite_team']);
 export function shownDetail(item: SetupItem): string | null {
 	if (!item.done) return item.detail;
 	return DONE_FACT.has(item.id) ? item.detail : null;
-}
-
-/** "Only the person who runs the server can change this." while such an item is open. */
-export function ownerLine(item: SetupItem): boolean {
-	return item.owner_only && !item.done;
 }
 
 /** Whether the person may open a settings address (its path is in their own Settings menu,
@@ -132,6 +202,11 @@ export function block(items: SetupItem[], hidden: boolean, viewer: Viewer): Bloc
 	if (!visible(items, hidden, viewer)) return null;
 	if (viewer.page) {
 		const { done, total } = progress(items);
+		// Only the server's items are left: the count of what the person can fix is complete, so say what waits.
+		if (total === 0 || done === total) {
+			const waiting = items.filter((i) => !i.done).length;
+			return { text: `Setup: ${waiting} left for your server person`, href: SETUP_PAGE, icon: 'list-check', progress: null };
+		}
 		return { text: `Setup: ${done} of ${total}`, href: SETUP_PAGE, icon: 'list-check', progress: done / total };
 	}
 	const next = items.find((i) => actionable(i, viewer.reachable));

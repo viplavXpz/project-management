@@ -20,10 +20,12 @@ pub enum EntryKind {
     Email,
     Call,
     Onboarded,
+    /// A company, list or follow-up date changed in a table cell.
+    Change,
 }
 
 impl EntryKind {
-    pub const ALL: [EntryKind; 9] = [
+    pub const ALL: [EntryKind; 10] = [
         EntryKind::Note,
         EntryKind::Status,
         EntryKind::Owner,
@@ -33,6 +35,7 @@ impl EntryKind {
         EntryKind::Email,
         EntryKind::Call,
         EntryKind::Onboarded,
+        EntryKind::Change,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -46,6 +49,7 @@ impl EntryKind {
             EntryKind::Email => "email",
             EntryKind::Call => "call",
             EntryKind::Onboarded => "onboarded",
+            EntryKind::Change => "change",
         }
     }
 

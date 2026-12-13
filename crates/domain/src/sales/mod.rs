@@ -8,6 +8,7 @@ pub mod live;
 pub mod phone;
 pub mod settings;
 pub mod status;
+pub mod table;
 pub mod timeline;
 pub mod wrapup;
 

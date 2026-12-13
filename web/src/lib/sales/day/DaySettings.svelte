@@ -13,6 +13,7 @@
 	import { timeOptions } from '$lib/admin/hours';
 	import { isDirty, snapshot } from '../settings/dirty';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { rangeProblem, retryConsequence } from '../settings/words';
 	import RepTable from './RepTable.svelte';
 	import type { DaySettings, RepView } from './types';
 
@@ -62,6 +63,10 @@
 		if (browser && canSettings) void load();
 	});
 
+	const triesProblem = $derived(rangeProblem(maxTries, 1, 10));
+	const gapProblem = $derived(rangeProblem(gap, 1, 10));
+	const consequence = $derived(triesProblem || gapProblem ? '' : retryConsequence(Number(maxTries), Number(gap)));
+
 	const values = () => [Number(maxTries), Number(gap), alternate, start, end];
 	/** Whether the day form differs from what is saved (the page's one Save asks). */
 	export const changed = () => isDirty(values(), baseline);
@@ -69,6 +74,11 @@
 	/** Saves the day form; true when saved. The page's one Save calls it. */
 	export async function save(): Promise<boolean> {
 		message = '';
+		if (triesProblem || gapProblem) {
+			message = 'Check the numbers: tries and days each use 1 to 10.';
+			attempt++;
+			return false;
+		}
 		const body = {
 			retry: { max_tries: Number(maxTries), gap_working_days: Number(gap), alternate_half_day: alternate },
 			hours: { start: `${start}:00`, end: `${end}:00` }
@@ -94,16 +104,22 @@
 		<FormMessage {message} {attempt} />
 
 		<form class="ui-form rule" onsubmit={(e) => { e.preventDefault(); void save(); }} novalidate aria-label="Retry rule and working hours">
-			<Field label="Tries per rep" hint="When they run out, the lead goes to another rep once, then waits in Parked." width="date">
+			<h2 class="h">Tries and retries</h2>
+			<Field label="Tries per rep before the lead moves on" hint="1 to 10. A try is a call that was not answered. When a rep's tries run out, the lead goes to another rep once, then waits in Parked." width="date" error={triesProblem || null}>
 				{#snippet children(a)}<input class="input" type="number" min="1" max="10" bind:value={maxTries} {...a.input} data-testid="day-max-tries" />{/snippet}
 			</Field>
-			<Field label="Working days between tries" width="date">
-				{#snippet children(a)}<input class="input" type="number" min="1" max="10" bind:value={gap} {...a.input} />{/snippet}
+			<Field label="Working days between tries" hint="1 to 10." width="date" error={gapProblem || null}>
+				{#snippet children(a)}<input class="input" type="number" min="1" max="10" bind:value={gap} {...a.input} data-testid="day-gap" />{/snippet}
 			</Field>
-			<label class="check">
-				<input type="checkbox" class="switch" role="switch" bind:checked={alternate} />
-				Alternate morning and afternoon
-			</label>
+			{#if consequence}<p class="sum" data-testid="day-consequence">{consequence}</p>{/if}
+			<div class="alt">
+				<label class="check">
+					<input type="checkbox" class="switch" role="switch" bind:checked={alternate} />
+					Alternate morning and afternoon
+				</label>
+				<p class="note">{alternate ? 'A retry is at the other half of the day from the call before it: a morning call is followed by an afternoon one.' : 'A retry is at the same half of the day as the call before it.'}</p>
+			</div>
+			<h2 class="h">Working hours</h2>
 			<div class="hours">
 				<Field label="Working hours start" width="date">
 					{#snippet children(a)}<Select bind:value={start} options={timeOptions([start])} {...a.kit} testid="day-start" />{/snippet}
@@ -112,9 +128,11 @@
 					{#snippet children(a)}<Select bind:value={end} options={timeOptions([end])} {...a.kit} testid="day-end" />{/snippet}
 				</Field>
 			</div>
-			<p class="hours-note">The hours are each person's own time.</p>
+			<p class="hours-note">The hours are each person's own time, in the time zone set for them under Reps.</p>
 		</form>
 
+		<h2 class="h reps-h">Reps</h2>
+		<p class="note reps-note">Changes to a rep's day (calls a day, working days, time zone) are saved at once from their menu. They do not wait for Save.</p>
 		{#if loaded}
 			<RepTable {reps} onchanged={loadReps} />
 		{/if}
@@ -133,6 +151,23 @@
 	/* The switch's label is as wide as its words, not the form (a click beside it does nothing). */
 	.rule :global(.check) {
 		justify-self: start;
+	}
+	.h {
+		margin: var(--space-2) 0 0;
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.reps-h {
+		margin-top: 0;
+	}
+	.sum,
+	.note {
+		margin: 0;
+		color: var(--text-2);
+		max-width: 36rem;
+	}
+	.reps-note {
+		margin-bottom: var(--space-3);
 	}
 	.hours-note {
 		margin: calc(var(--space-2) * -1) 0 0;

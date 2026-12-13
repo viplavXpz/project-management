@@ -116,8 +116,11 @@
 				</ul>
 			{/each}
 		</nav>
+		<!-- The cue (ruling 8): the fade says "more", these say it in words. "More below" shows whenever the
+		     menu is cut at its foot (a dot in it when an item with a mark is out of view); the arrow at
+		     the top only when an item with a mark is above. Folded, the arrow alone. -->
 		<span class="marked up" aria-hidden="true" data-testid="sidebar-marked-above"><Icon path={CHEVRON_UP} size={14} /></span>
-		<span class="marked down" aria-hidden="true" data-testid="sidebar-marked-below"><Icon path={CHEVRON_DOWN} size={14} /></span>
+		<span class="marked down" aria-hidden="true" data-testid="sidebar-marked-below"><Icon path={CHEVRON_DOWN} size={14} />{#if !folded}<span class="cue-word">More below</span>{/if}</span>
 	</div>
 
 	<SidebarFoot {folded} {setup} {settingsHref} {problems} {person} {role} {account} {readOnly} current={mode === 'settings'} />
@@ -240,36 +243,40 @@
 	.menu[data-more-top][data-more-bottom] {
 		mask-image: linear-gradient(to bottom, transparent, #000 36px, #000 calc(100% - 36px), transparent);
 	}
-	/* An item with a count is past that edge: a chevron with a dot says so. */
+	/* More past an edge, said out loud: a small pill on the line between the menu and the foot. A dot
+	   in it says an item with a mark (a number) is out of view that way. */
 	.marked {
 		position: absolute;
 		left: 50%;
 		display: none;
 		align-items: center;
-		gap: 3px;
-		padding: 1px 6px;
+		gap: 4px;
+		padding: 2px 10px;
 		transform: translateX(-50%);
+		border: 1px solid var(--border);
 		border-radius: var(--radius-round);
 		background: var(--surface-3);
 		color: var(--text-strong);
+		font: var(--t-tiny);
+		white-space: nowrap;
 		pointer-events: none;
 	}
-	.marked::after {
+	.marked.up {
+		top: 2px;
+	}
+	.marked.down {
+		bottom: 2px;
+	}
+	.menu[data-marked-below] ~ .marked.down::after,
+	.menu[data-marked-above] ~ .marked.up::after {
 		content: '';
 		width: 6px;
 		height: 6px;
 		border-radius: 50%;
 		background: var(--text-strong);
 	}
-	.marked.up {
-		top: 2px;
-	}
-	/* On the line between the menu and the foot, clear of the last item's words. */
-	.marked.down {
-		bottom: -11px;
-	}
 	.menu[data-marked-above] ~ .marked.up,
-	.menu[data-marked-below] ~ .marked.down {
+	.menu[data-more-bottom] ~ .marked.down {
 		display: inline-flex;
 	}
 	@media (max-height: 599px) {
@@ -293,11 +300,18 @@
 	.back {
 		margin-bottom: var(--space-2);
 	}
+	/* Group names: 13 px (was 12) and the body's grey, so they read on the dark ground; a line
+	   above each group after the first marks where work ends and the sales group starts. */
 	.grp {
 		margin: 0;
 		padding: 10px 10px var(--space-1);
-		color: var(--text-2);
-		font: var(--t-tiny);
+		color: var(--text);
+		font: var(--t-label);
+	}
+	.menu > ul + .grp {
+		margin-top: var(--space-2);
+		padding-top: var(--space-3);
+		border-top: 1px solid var(--border);
 	}
 	.menu > .grp:first-child,
 	.back + .grp {

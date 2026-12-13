@@ -234,11 +234,11 @@ async fn a_count_is_the_number_its_page_shows(pool: PgPool) {
     );
     assert_eq!(
         counts(&h, w.rep_a).await["today"],
-        json!({ "called": 2, "target": 50 })
+        json!({ "called": 2, "target": 50, "due": 0 })
     );
     assert_eq!(
         counts(&h, w.rep_b).await["today"],
-        json!({ "called": 0, "target": 50 })
+        json!({ "called": 0, "target": 50, "due": 0 })
     );
 
     // Parked: one lead parked; the lead's count is the Parked list's length.

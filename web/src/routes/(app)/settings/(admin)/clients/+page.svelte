@@ -45,6 +45,8 @@
 
 	// ---- the people of the open company: read from each of its projects when it opens ----
 	interface Seen {
+		/** The project's id: two projects of one client may share a name. */
+		id: string;
 		project: string;
 		people: Person[] | null;
 	}
@@ -54,7 +56,7 @@
 		const c = company;
 		if (!c) return;
 		const of = c.id;
-		seen = { of, rows: c.projects.map((p) => ({ project: p.name, people: null })) };
+		seen = { of, rows: c.projects.map((p) => ({ id: p.id, project: p.name, people: null })) };
 		void Promise.all(
 			c.projects.map(async (p, i) => {
 				try {
@@ -68,21 +70,34 @@
 		);
 	});
 
+	/** From 10 clients a search box finds one by name. */
+	let query = $state('');
+	const searching = $derived(data.companies.length > 10);
+	const shown = $derived(searching && query.trim() ? data.companies.filter((c) => c.name.toLowerCase().includes(query.trim().toLowerCase())) : data.companies);
 	const statusWord: Record<string, string> = { active: '', invited: 'invited', expired: 'invitation expired', withdrawn: 'withdrawn' };
 	const projectsText = (n: number) => (n === 0 ? 'No projects yet' : `${n} ${n === 1 ? 'project' : 'projects'}`);
 </script>
 
 <svelte:head>
-	<title>Clients · Xperienz</title>
+	<title>Clients · Settings · Xperienz</title>
 </svelte:head>
 
 <PageHeader title="Clients" meta="Client people are invited from their project.">
 	{#snippet side()}<button type="button" class="btn" onclick={() => (adding = true)}>Add client</button>{/snippet}
 </PageHeader>
 
-<List label="Client companies" count={data.companies.length} hideLabel>
+{#if searching}
+	<div class="search" role="search">
+		<label>
+			<span class="sr-only">Search clients</span>
+			<input class="input" type="search" placeholder="Search clients" autocomplete="off" bind:value={query} />
+		</label>
+	</div>
+{/if}
+
+<List label="Client companies" count={shown.length} hideLabel filtered={searching && query.trim() ? { note: `Showing ${shown.length} of ${data.companies.length}`, onclear: () => (query = '') } : undefined} columns={{ name: 'Client', detail: 'Projects' }}>
 	{#snippet empty()}<EmptyState line="No clients yet." action={{ label: 'Add client', onclick: () => (adding = true) }} />{/snippet}
-	{#each data.companies as c (c.id)}
+	{#each shown as c (c.id)}
 		<ListRow
 			name={c.name}
 			detail={projectsText(c.projects.length)}
@@ -93,7 +108,7 @@
 	{/each}
 </List>
 
-<SidePanel key={company ? panel.id : null} title={company?.name ?? ''} onclose={panel.close}>
+<SidePanel key={company ? panel.id : null} title={company?.name ?? ''} onclose={panel.close} backLabel="Back to clients">
 	{#if company}
 		<div class="panel">
 			<section aria-labelledby="c-projects">
@@ -114,21 +129,32 @@
 			<section aria-labelledby="c-people">
 				<h3 id="c-people" class="label">People</h3>
 				{#if seen?.of === company.id}
-					{#each seen.rows as row (row.project)}
+					{#each seen.rows as row (row.id)}
 						{#if row.people && row.people.length > 0}
-							<p class="project">{row.project}</p>
-							<ul class="plain" data-testid="company-people">
-								{#each row.people as person (person.user_id)}
-									<li>
-										<span>{person.name}</span>
-										<span class="muted">{[person.role_name, statusWord[person.status] ?? person.status].filter(Boolean).join(', ')}</span>
-									</li>
-								{/each}
-							</ul>
+							<p class="project"><a href={`/projects/${row.id}/people`}>{row.project}</a></p>
+							<table class="people" data-testid="company-people">
+								<caption class="sr-only">People on {row.project}</caption>
+								<thead>
+									<tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Role</th></tr>
+								</thead>
+								<tbody>
+									{#each row.people as person (person.user_id)}
+										<tr>
+											<th scope="row">{person.name}{#if statusWord[person.status] ?? person.status}<span class="muted"> ({statusWord[person.status] ?? person.status})</span>{/if}</th>
+											<td class="muted">{person.email ?? ''}</td>
+											<td class="muted">{person.role_name}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
 						{/if}
 					{/each}
 					{#if seen.rows.every((r) => r.people && r.people.length === 0) || seen.rows.length === 0}
 						<p class="muted">No client people yet. Invite them from a project.</p>
+					{/if}
+					{#if company.projects.length > 0}
+						<p class="invite">To invite someone, open the project's People tab:
+							{#each company.projects as p, i (p.id)}{i > 0 ? ', ' : ' '}<a href={`/projects/${p.id}/people`}>{p.name}</a>{/each}.</p>
 					{/if}
 				{/if}
 			</section>
@@ -175,6 +201,33 @@
 		gap: var(--space-3);
 		padding: var(--space-2) 0;
 		border-bottom: 1px solid var(--border);
+	}
+	.search {
+		max-width: 24rem;
+		margin: 0 0 var(--space-4);
+	}
+	.people {
+		width: 100%;
+		border-collapse: collapse;
+	}
+	.people th,
+	.people td {
+		padding: var(--space-2) var(--space-2) var(--space-2) 0;
+		text-align: left;
+		vertical-align: top;
+		border-bottom: 1px solid var(--border);
+		font-weight: 400;
+		overflow-wrap: anywhere;
+	}
+	.people thead th {
+		color: var(--text-2);
+		font: var(--t-label);
+	}
+	.muted {
+		color: var(--text-2);
+	}
+	.invite {
+		margin: var(--space-3) 0 0;
 	}
 	form {
 		display: grid;

@@ -3,6 +3,7 @@
 	import { onLive } from '$lib/live/connection.svelte';
 	import { rowDay } from '$lib/format';
 	import WorkList from '$lib/work/WorkList.svelte';
+	import { accessBanner } from '$lib/work/labels';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
 
@@ -26,9 +27,24 @@
 	const meta = $derived(
 		data.me.access_ends_on ? `Your access runs until ${rowDay(data.me.access_ends_on)}. Dates are IST.` : 'Dates are IST.'
 	);
+	const banner = $derived(accessBanner(data.me.access_ends_on, data.work.today));
 </script>
 
 <svelte:head><title>My work · Xperienz</title></svelte:head>
 
 <PageHeader title="My work" {meta} />
-<WorkList view={data.work} me={data.me?.user_id ?? ''} />
+{#if banner}
+	<p class="banner" role="status" data-testid="access-banner">{banner}</p>
+{/if}
+<WorkList view={data.work} me={data.me?.user_id ?? ''} accessEndsOn={data.me.access_ends_on ?? null} />
+
+<style>
+	.banner {
+		margin: 0 0 var(--space-4);
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--warning);
+		border-radius: var(--radius-card);
+		color: var(--text-strong);
+		font: var(--t-strong);
+	}
+</style>

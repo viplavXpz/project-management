@@ -79,7 +79,8 @@ test("from Today: Call on the second row opens the calling layout; Save and next
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	const todayRows = page.getByTestId(/^today-row/);
+	// Today is a table: a row each (the section headings are group rows, not rows).
+	const todayRows = page.getByTestId('table-row');
 	await expect(todayRows.nth(3)).toBeVisible();
 	await todayRows.nth(1).getByTestId('row-call').click();
 
@@ -163,6 +164,40 @@ test('opened from People (no ?queue): no column and no line', async ({ page }) =
 	await expect(page.getByTestId('queue-rail')).toHaveCount(0);
 	await expect(page.getByTestId('queue-line')).toHaveCount(0);
 	expect(await sidebarFolded(page)).toBe(false);
+});
+
+test('a phone server that cannot be reached: Phone offline with its reason, and no page error', async ({ page, request }) => {
+	await callingOn(request, f.rep_a.id);
+	// The SDK's SIP.js transport rejects a promise nobody holds when the websocket cannot open.
+	await page.addInitScript(() => {
+		const w = window as unknown as Record<string, unknown>;
+		class ExotelWebClient {
+			initWebrtc() {
+				setTimeout(() => void Promise.reject(new Error('WebSocket closed wss://fake-voip.invalid:443/wss (code: 0)')), 50);
+				return true;
+			}
+			DoRegister() {
+				return true;
+			}
+			UnRegister() {}
+			getCall() {
+				return null;
+			}
+		}
+		w.exotelSDK = { ExotelWebClient };
+	});
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	await signInAs(page, f.rep_a.email);
+	const [first] = await todayIds(page);
+	await page.goto(`/sales/people/${first}?queue=today`);
+	await hydrated(page);
+	await expect(page.getByTestId('phone-dock')).toContainText('Phone offline');
+	// The reason is in the phone row's detail: pressing the row opens it.
+	await page.getByTestId('phone-dock').click();
+	await expect(page.getByTestId('phone-problem-text')).toContainText('Phone connection lost');
+	await page.waitForTimeout(1500);
+	expect(errors).toEqual([]);
 });
 
 test('the phone offline: Call says so with Reconnect and Call from my phone; nothing is dialled', async ({ page, request }) => {
@@ -504,8 +539,8 @@ for (const width of [1366, 390]) {
 	});
 }
 
-// R44: while the queue column is open the call card stands at its foot; folded (or without the
-// column) it floats, left of the wide outcome form. Never over an outcome choice or Save.
+// R44 (as moved by screen review 07, ruling 2): the call card stands in the lead's header beside
+// Call, queue open or folded. Never over an outcome choice or Save.
 for (const size of [
 	{ width: 1366, height: 768 },
 	{ width: 1280, height: 720 },
@@ -545,38 +580,34 @@ for (const size of [
 			expect(await reachable(card.getByTestId('call-hang-up')), `${state}: Hang up`).toBe(true);
 		};
 
-		// Queue open: the card at the column's foot, the column's width.
+		// Screen review 07 (ruling 2): the card stands in the lead's header, beside Call, not at the
+		// queue column's foot. The outcome panel pins below it, so it is never over a choice or Save.
+		const inHead = async (state: string) => {
+			const c = (await card.boundingBox())!;
+			const callBtn = (await page.getByTestId('call-main').boundingBox())!;
+			const aside = (await page.getByRole('complementary', { name: 'Outcome' }).boundingBox())!;
+			expect(c.y, `${state}: in the header, above the outcome panel's choices`).toBeLessThan(aside.y + 1);
+			expect(c.y + c.height, `${state}: clear of the outcome panel`).toBeLessThanOrEqual(aside.y + 1);
+			expect(Math.abs(c.y - callBtn.y), `${state}: beside Call`).toBeLessThan(callBtn.height * 3);
+			// Mute, Keypad and Hang up are in one row.
+			const ys = await Promise.all(['Mute', 'Keypad', 'Hang up'].map(async (n) => (await card.getByRole('button', { name: n }).boundingBox())!.y));
+			expect(Math.max(...ys) - Math.min(...ys), `${state}: one row`).toBeLessThan(2);
+		};
+		// Queue open: the card is not in the column.
 		await expect(column(page)).toBeVisible();
-		const col = (await column(page).boundingBox())!;
-		const docked = (await card.boundingBox())!;
-		expect(docked.x).toBeGreaterThanOrEqual(col.x - 1);
-		expect(docked.x + docked.width).toBeLessThanOrEqual(col.x + col.width + 1);
-		expect(docked.y + docked.height).toBeLessThanOrEqual(col.y + col.height + 1);
-		expect(docked.y + docked.height).toBeGreaterThan(col.y + col.height - 40);
-		// Docked: Mute and Keypad in halves on one row, Hang up the whole second row.
-		const mute = (await card.getByRole('button', { name: 'Mute' }).boundingBox())!;
-		const keypad = (await card.getByRole('button', { name: 'Keypad' }).boundingBox())!;
-		const hang = (await card.getByTestId('call-hang-up').boundingBox())!;
-		expect(Math.abs(mute.y - keypad.y)).toBeLessThan(2);
-		expect(Math.abs(mute.width - keypad.width)).toBeLessThan(2);
-		expect(hang.y).toBeGreaterThan(mute.y + mute.height - 1);
-		expect(Math.abs(hang.x - mute.x)).toBeLessThan(2);
-		expect(Math.abs(hang.x + hang.width - (keypad.x + keypad.width))).toBeLessThan(2);
-		// The list scrolls above it: the last row can be brought clear of the card.
+		expect(await card.evaluate((e) => !!e.closest('[data-testid="queue-column"]'))).toBe(false);
+		await inHead('queue open');
+		// The list scrolls: the last row can be brought into reach.
 		const last = rows(page).last();
 		await last.scrollIntoViewIfNeeded();
 		expect(await reachable(last), 'last queue row').toBe(true);
 		await check('queue open');
 
-		// Queue folded: the card floats, left of the outcome form's edge.
+		// Queue folded: the card keeps its place in the header.
 		await page.evaluate(() => window.scrollTo(0, 0));
 		await page.getByTestId('queue-fold').click();
 		await expect(page.getByTestId('queue-rail')).toBeVisible();
-		const aside = (await page.getByRole('complementary', { name: 'Outcome' }).boundingBox())!;
-		await expect.poll(async () => (await card.boundingBox())!.x + (await card.boundingBox())!.width).toBeLessThanOrEqual(aside.x);
-		// Floating: one row, Mute, Keypad, Hang up.
-		const ys = await Promise.all(['Mute', 'Keypad', 'Hang up'].map(async (n) => (await card.getByRole('button', { name: n }).boundingBox())!.y));
-		expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(2);
+		await inHead('queue folded');
 		await check('queue folded');
 		await page.getByTestId('call-hang-up').click();
 	});

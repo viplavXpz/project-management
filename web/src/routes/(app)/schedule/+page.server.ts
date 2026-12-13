@@ -3,7 +3,7 @@ import { api } from '$lib/api/client';
 import { errorText } from '$lib/admin/errors';
 import type { components } from '$lib/api/schema';
 import { istToday } from '$lib/format';
-import { dayFromNumber, dayNumber, weekStart } from '$lib/schedule/dates';
+import { addDays, dayFromNumber, dayNumber, weekStart } from '$lib/schedule/dates';
 import { DAY_WIDTH, ZOOMS, type ProjectInfo, type ScheduleView, type ViewMode, type Zoom } from '$lib/schedule/types';
 import { MAX_WINDOW_DAYS, wantedWindow } from '$lib/schedule/virtual';
 import type { PageServerLoad } from './$types';
@@ -34,11 +34,16 @@ function firstWindow(from: string, zoom: Zoom): { first: number; last: number } 
 	return { first, last };
 }
 
+/** The first day when none is asked: yesterday, so the past is a sliver and the planning weeks fill the screen. */
+function startNear(today: string): string {
+	return addDays(today, -1);
+}
+
 /**
  * The studio schedule (Plan 5 S1): `schedule.view_all` only (anyone else gets the same 404 as
  * the API gives). The first window is fetched here for a fast first paint; the page refetches
  * after that. Query: `view=person|project`, `zoom=week|2w|month|quarter|year`, `from`, `list=1`.
- * Without a `from`, the view starts on the week of the API's `today` (the studio's IST day,
+ * Without a `from`, the view starts the day before the API's `today` (the studio's IST day,
  * gate C-8): the web server's clock is only a first guess, corrected when the API disagrees.
  */
 export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
@@ -53,7 +58,7 @@ export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
 	const asked = q.get('from') ?? '';
 	const given =
 		/^\d{4}-\d{2}-\d{2}$/.test(asked) && !Number.isNaN(dayNumber(asked)) && asked >= '2000-01-01' && asked <= '2100-12-31';
-	const from = given ? asked : weekStart(istToday());
+	const from = given ? asked : startNear(istToday());
 
 	const fetchWindow = (start: string) => {
 		const { first, last } = firstWindow(start, zoom);
@@ -77,8 +82,8 @@ export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
 			let schedule = (await res.json()) as ScheduleView;
 			// The default first day follows the API's today, not this server's clock (gate C-8).
 			let corrected: string | undefined;
-			if (!given && weekStart(schedule.today) !== from) {
-				corrected = weekStart(schedule.today);
+			if (!given && startNear(schedule.today) !== from) {
+				corrected = startNear(schedule.today);
 				res = await fetchWindow(corrected);
 				if (!res.ok) return { ok: false, message: await errorText(res) };
 				schedule = (await res.json()) as ScheduleView;

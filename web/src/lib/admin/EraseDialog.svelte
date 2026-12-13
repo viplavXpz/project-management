@@ -13,7 +13,7 @@
 	 */
 	type Person = components['schemas']['PersonPrivacyView'];
 
-	let { open = $bindable(false), person }: { open?: boolean; person: Person } = $props();
+	let { open = $bindable(false), person, identity }: { open?: boolean; person: Person; identity?: string } = $props();
 
 	const mutator = useMutator();
 	let typed = $state('');
@@ -59,6 +59,7 @@
 			Their name and contact details are removed. Their comments and decisions stay, shown as
 			{anonymousName(person.side)}. Backups keep the old details for about 65 days.
 		</p>
+		<p data-testid="erase-who"><strong>{identity ?? person.display_name}</strong></p>
 		<p class="muted">They are signed out at once and can never sign in with this account again.</p>
 
 		{#if candidates.length > 0}

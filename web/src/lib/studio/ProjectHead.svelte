@@ -1,6 +1,6 @@
 <!--
 	The head of a project for the studio, the same on every tab: name, health, the delivery line,
-	"Record the client's answer", the "..." menu and the tabs (People is a tab, no button of its own).
+	"Record the client's answer", the "..." menu and the tabs (People is a page like the others).
 	The page says what the buttons do.
 -->
 <script lang="ts">
@@ -15,15 +15,13 @@
 	import type { MenuEntry } from '$lib/ui/types';
 	import { healthText } from './things';
 
-	let { id, head, menu = [], peopleOpen = false, onpeople, onsaid }: {
+	let { id, head, menu = [], people = true, onsaid }: {
 		id: string;
 		head: StudioHead;
 		/** The "..." items. */
 		menu?: MenuEntry[];
-		/** The People panel is open. */
-		peopleOpen?: boolean;
-		/** Opens the People panel on this page; without it there is no People tab. */
-		onpeople?: () => void;
+		/** Whether the person may open the People page (the tab). */
+		people?: boolean;
 		/** Opens "Record the client's answer"; without it the button is not offered. */
 		onsaid?: () => void;
 	} = $props();
@@ -46,4 +44,4 @@
 		{#if onsaid}<button type="button" class="btn quiet" data-guide="record-decision" onclick={onsaid}>Record the client's answer</button>{/if}
 	{/snippet}
 </PageHeader>
-<ProjectTabs {id} side="studio" people={!!onpeople} {peopleOpen} {onpeople} />
+<ProjectTabs {id} side="studio" {people} />

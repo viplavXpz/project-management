@@ -5,7 +5,7 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { refusal, undoImport } from './api';
-	import { n, percent, resultLines, undoText } from './counts';
+	import { finishedLine, n, percent, resultLines, undoLabel, undoText, undoWhy } from './counts';
 	import type { ImportView } from './types';
 
 	let { job }: { job: ImportView } = $props();
@@ -51,12 +51,19 @@
 		</p>
 		<progress max="100" value={pct} aria-label="Import progress">{pct}%</progress>
 	{:else if job.state === 'done'}
-		<p class="line">Finished: {n(job.total)} rows read.</p>
+		<p class="line" data-testid="import-finished">{finishedLine(job)}</p>
 	{:else if job.state === 'undone'}
 		<p class="line">This import was undone.</p>
 	{:else}
 		<p class="line err">{job.error ?? 'This import could not be finished.'}</p>
 	{/if}
+
+	<!-- The three numbers that matter, large. -->
+	<dl class="tiles" data-testid="import-tiles">
+		<div class="tile"><dt>Added</dt><dd>{n(job.created)}</dd></div>
+		<div class="tile"><dt>Already here</dt><dd>{n(job.merged)}</dd></div>
+		<div class="tile"><dt>Need a decision</dt><dd>{n(job.review_open)}</dd></div>
+	</dl>
 
 	<ul class="results" data-testid="import-results">
 		{#each resultLines(job) as line (line)}<li>{line}</li>{/each}
@@ -67,12 +74,18 @@
 		{#if job.created + job.merged > 0 && job.state !== 'undone'}
 			<a class="btn quiet" href="#import-people" data-testid="see-people">See the people</a>
 		{/if}
-		{#if job.state === 'done' && job.undo && job.undo.removable + job.undo.kept > 0}
+		{#if job.state === 'done' && job.undo && job.undo.removable > 0}
 			<button type="button" class="btn quiet" aria-disabled={busy ? 'true' : undefined} onclick={undo} data-testid="undo-import">
-				Undo import
+				{undoLabel(job.undo.removable)}
 			</button>
+		{:else if undoWhy(job) && job.state !== 'undone'}
+			<button type="button" class="btn quiet" aria-disabled="true" aria-describedby="undo-why" data-testid="undo-import-off">Undo this import</button>
+		{/if}
+		{#if job.state === 'done' && job.created === 0}
+			<a class="btn quiet" href="/sales/imports" data-testid="try-another">Try another file</a>
 		{/if}
 	</div>
+	{#if undoWhy(job) && job.state !== 'undone'}<p class="why" id="undo-why" data-testid="undo-why">{undoWhy(job)}</p>{/if}
 </section>
 
 <style>
@@ -95,6 +108,35 @@
 	.results {
 		margin: 0;
 		padding-left: var(--space-5);
+		color: var(--text-2);
+	}
+	.tiles {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-3);
+		margin: 0;
+	}
+	.tile {
+		min-width: 8rem;
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		background: var(--surface-1);
+	}
+	.tile dt {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.tile dd {
+		margin: 0;
+		font: var(--t-title, var(--t-strong));
+		font-size: 1.5rem;
+		font-variant-numeric: tabular-nums;
+		color: var(--text-strong);
+	}
+	.why {
+		margin: 0;
+		color: var(--text-2);
 	}
 	.actions {
 		display: flex;

@@ -4,7 +4,11 @@
 	import { api } from '$lib/api/client';
 	import { formatInstant } from '$lib/format';
 	import { setHealthDot } from '$lib/admin/health-dot.svelte';
-	import { faults, healthProblems, jobSentence, verdict, type Problem } from '$lib/admin/health';
+	import { bySeriousness, faults, healthParts, healthProblems, jobSentence, verdict, type Problem } from '$lib/admin/health';
+	import CopyMessage from '$lib/admin/CopyMessage.svelte';
+	import { LEVEL_MEANING, LEVEL_WORD } from '$lib/admin/server-help';
+	import Status from '$lib/ui/Status.svelte';
+	import ActionButton from '$lib/ui/ActionButton.svelte';
 	import { splitJobError, jobKindLabel } from '$lib/project/files';
 	import {
 		bounceSentence,
@@ -29,9 +33,7 @@
 	} from '$lib/admin/system-text';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
-	import List from '$lib/ui/List.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
-	import ListRow from '$lib/ui/ListRow.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
 
@@ -56,6 +58,8 @@
 	const s = $derived(data.system);
 	const n = $derived(data.notify);
 	const problems = $derived(healthProblems({ system: s, jobs: data.jobs, notify: n }));
+	const groups = $derived(bySeriousness(problems));
+	const parts = $derived(healthParts({ system: s, jobs: data.jobs, notify: n }));
 	// The page and the dot on the initials say the same number of faults: the page is the fresh read.
 	$effect(() => {
 		if (s) setHealthDot(faults(problems));
@@ -122,17 +126,55 @@
 
 <FormMessage {message} />
 
-{#if problems.length > 0}
-	<List label="What is wrong" hideLabel count={problems.length} testid="problems">
-		{#each problems as p (p.id)}
-			<ListRow name={p.title} detail={p.sentence} action={actionOf(p) ?? null} testid="problem-row" />
+{#if groups.length > 0}
+	<div class="problems" data-testid="problems">
+		{#each groups as g (g.level)}
+			<section aria-labelledby="lvl-{g.level}" data-level={g.level}>
+				<h2 id="lvl-{g.level}" class="label">{g.level === 'now' ? 'Needs you now' : g.level === 'soon' ? 'Soon' : 'Can wait'}</h2>
+				<p class="meaning">{LEVEL_MEANING[g.level]}</p>
+				<ul class="cards">
+					{#each g.problems as p (p.id)}
+						{@const act = actionOf(p)}
+						<li class="card" data-testid="problem-row">
+							<div class="head">
+								<Status kind={g.level === 'now' ? 'late' : g.level === 'soon' ? 'at_risk' : 'neutral'} text={LEVEL_WORD[g.level]} />
+								<h3>{p.title}</h3>
+							</div>
+							<p class="effect"><strong>What stops working:</strong> {p.effect}</p>
+							<p class="who"><strong>Who can fix it:</strong> {p.who}</p>
+							<p class="said">{p.sentence}</p>
+							{#if act || p.copy}
+								<div class="acts">
+									{#if act}<ActionButton action={act} look="quiet" />{/if}
+									{#if p.copy}<CopyMessage text={p.copy} name={p.title} />{/if}
+								</div>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			</section>
 		{/each}
-	</List>
+	</div>
+{/if}
+
+{#if parts.length > 0}
+	<section class="parts" aria-labelledby="h-parts" data-testid="health-parts">
+		<h2 id="h-parts" class="label">{problems.length > 0 ? 'The parts, at a glance' : 'Everything, at a glance'}</h2>
+		<ul class="plain">
+			{#each parts as part (part.id)}
+				<li data-part={part.id} data-state={part.state}>
+					<Status kind={part.state === 'ok' ? 'done' : part.state === 'bad' ? 'late' : 'neutral'} text={part.state === 'ok' ? 'Fine' : part.state === 'bad' ? 'Problem' : 'Off'} />
+					<strong>{part.label}</strong>
+					<span class="muted">{part.text}</span>
+				</li>
+			{/each}
+		</ul>
+	</section>
 {/if}
 
 <div class="more">
 	<button type="button" class="btn quiet" aria-expanded={details} aria-controls="health-details" onclick={() => (details = !details)}>
-		{details ? 'Hide details' : 'Details'}
+		{details ? 'Hide technical details' : 'Show technical details'}
 	</button>
 </div>
 
@@ -140,7 +182,7 @@
 	<div id="health-details" class="details" data-testid="health-details">
 		{#if s}
 			<section id="system" aria-labelledby="h-checks">
-				<h2 id="h-checks" class="label">What the watchdog checks every minute</h2>
+				<h2 id="h-checks" class="label">What the health check looks at every minute</h2>
 				<p data-testid="watchdog" class:warn={!s.watchdog.alive} role={s.watchdog.alive ? undefined : 'alert'}>
 					{watchdogSentence(s.watchdog)}
 				</p>
@@ -294,6 +336,66 @@
 <style>
 	.more {
 		margin-top: var(--space-5);
+	}
+	.problems {
+		display: grid;
+		gap: var(--space-6);
+		max-width: var(--read);
+	}
+	.meaning {
+		margin: 0 0 var(--space-3);
+		color: var(--text-2);
+	}
+	.cards {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: var(--space-3);
+	}
+	.card {
+		display: grid;
+		gap: var(--space-2);
+		padding: var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		background: var(--surface-1);
+	}
+	.card p {
+		margin: 0;
+	}
+	.card h3 {
+		margin: 0;
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+	}
+	.said {
+		color: var(--text-2);
+	}
+	.acts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		gap: var(--space-2) var(--space-3);
+	}
+	.parts {
+		margin-top: var(--space-6);
+		max-width: var(--read);
+	}
+	.parts .plain li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+	}
+	.muted {
+		color: var(--text-2);
 	}
 	.details {
 		display: grid;

@@ -64,11 +64,11 @@
 
 <section class="start" aria-labelledby="start-h">
 	<h2 id="start-h">Bring in a list</h2>
-	<fieldset class="checks">
-		<legend class="sr-only">Where the list comes from</legend>
-		<label class="check"><input type="radio" bind:group={source} value="file" /> A spreadsheet (.csv or .xlsx)</label>
-		<label class="check"><input type="radio" bind:group={source} value="apollo" /> An Apollo list</label>
-	</fieldset>
+	<!-- Two plain choices, not large discs. -->
+	<div class="source" role="group" aria-label="Where the list comes from">
+		<button type="button" class="src" aria-pressed={source === 'file'} onclick={() => (source = 'file')}>A spreadsheet (.csv or .xlsx)</button>
+		<button type="button" class="src" aria-pressed={source === 'apollo'} onclick={() => (source = 'apollo')}>An Apollo list</button>
+	</div>
 
 	{#if source === 'file'}
 		<div
@@ -89,7 +89,7 @@
 		>
 			<span class="what">
 				{#if file}<strong>{file.name}</strong>{:else}Drop the spreadsheet here{/if}
-				<span class="small">Columns from the old sheet are recognised by themselves.</span>
+				<span class="small">We match the columns for you.</span>
 			</span>
 			<button type="button" class="btn quiet small" onclick={() => picker?.click()} data-testid="import-choose">{file ? 'Choose another' : 'Choose a file'}</button>
 			<input
@@ -131,10 +131,29 @@
 	h2 {
 		margin: 0;
 	}
-	fieldset {
-		border: 0;
-		margin: 0;
-		padding: 0;
+	.source {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.src {
+		min-height: var(--hit);
+		padding: 0 var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-round);
+		background: none;
+		color: var(--text-2);
+		font: var(--t-label);
+		cursor: pointer;
+	}
+	.src[aria-pressed='true'] {
+		background: var(--surface-3);
+		border-color: var(--control-line);
+		color: var(--text-strong);
+	}
+	.src:focus-visible {
+		outline: 2px solid var(--focus);
+		outline-offset: 2px;
 	}
 	.drop {
 		display: flex;

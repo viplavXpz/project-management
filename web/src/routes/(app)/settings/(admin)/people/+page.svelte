@@ -82,7 +82,7 @@
 
 	/** "Last here today", "yesterday", "Tue 22 Dec"; "Has not signed in yet" for someone who has not been. */
 	function lastHere(u: User): string {
-		if (!u.last_active_at) return 'Has not signed in yet';
+		if (!u.last_active_at) return u.pending_invitation_id ? 'Invited, not signed in yet' : '\u2013';
 		const day = instantDay(u.last_active_at);
 		if (day === today) return 'Last here today';
 		const yesterday = new Date(new Date(today).getTime() - 86_400_000).toISOString().slice(0, 10);
@@ -294,7 +294,7 @@
 		if (!isErased(u) && u.status !== 'deactivated') {
 			items.push({ label: 'Clear sign-in lock', onselect: () => void clearLock(u) });
 		}
-		items.push({ label: 'Personal data', href: `/settings/people/${u.id}/data` });
+		items.push({ label: 'Details and personal data', href: `/settings/people/${u.id}/data` });
 		if (u.status === 'deactivated' && !isErased(u)) {
 			items.push({
 				label: 'Reactivate',
@@ -309,17 +309,30 @@
 		return items;
 	}
 
-	/** Above 20 people a search box finds one by name or email. */
-	const SEARCH_FROM = 20;
+	/** From 8 people a search box and two filters find one by name, email, role or whether they have been in. */
+	const SEARCH_FROM = 8;
 	let query = $state('');
-	const searching = $derived(data.users.length > SEARCH_FROM);
-	const found = $derived(searching && query.trim() ? data.users.filter((u) => matches(query, u.display_name, u.email)) : data.users);
+	let seen = $state('');
+	let roleFilter = $state(page.url.searchParams.get('role') ?? '');
+	const searching = $derived(data.users.length > SEARCH_FROM || !!roleFilter);
+	const cut = $derived(searching && (!!query.trim() || !!seen || !!roleFilter));
+	const found = $derived(
+		cut
+			? data.users.filter(
+					(u) =>
+						(!query.trim() || matches(query, u.display_name, u.email)) &&
+						(seen !== 'never' || !u.last_active_at) &&
+						(!roleFilter || u.role_id === roleFilter)
+				)
+			: data.users
+	);
+	const roleFilterOptions = $derived([{ value: '', label: 'Any role' }, ...data.roles.map((r) => ({ value: r.id, label: r.name }))]);
 	const studio = $derived(found.filter((u) => u.side === 'studio'));
 	const clients = $derived(found.filter((u) => u.side !== 'studio'));
 	const filtered = $derived(
-		searching && query.trim() ? { note: `Showing ${found.length} of ${data.users.length}`, onclear: () => (query = '') } : undefined
+		cut ? { note: `Showing ${found.length} of ${data.users.length}`, onclear: () => { query = ''; seen = ''; roleFilter = ''; } } : undefined
 	);
-	const columns = { name: 'Name', detail: 'Contact', date: 'Last here', status: 'Role', menu: true, statusWidth: '12rem', dateWidth: '11rem' };
+	const columns = { name: 'Name', detail: 'Contact', date: 'Last here', status: 'Role', action: '', menu: true, statusWidth: '12rem', dateWidth: '11rem' };
 
 	function accessEnd(u: User): boolean {
 		return u.is_freelancer && !!u.access_ends_on && u.status !== 'deactivated' && manageable(u);
@@ -327,7 +340,7 @@
 </script>
 
 <svelte:head>
-	<title>People · Xperienz</title>
+	<title>People · Settings · Xperienz</title>
 </svelte:head>
 
 <PageHeader title="People">
@@ -346,7 +359,7 @@
 
 {#snippet people(users: User[])}
 	{#each users as u (u.id)}
-		<ListRow name={u.display_name} statusWidth="12rem" dateWidth="11rem" menu={manageable(u) ? menu(u) : []} testid="person-row">
+		<ListRow name={u.display_name} href={`/settings/people/${u.id}/data`} action={u.pending_invitation_id && manageable(u) ? { label: 'Send again', name: `Send the invitation to ${u.display_name} again`, onclick: () => void resend(u) } : null} statusWidth="12rem" dateWidth="11rem" menu={manageable(u) ? menu(u) : []} testid="person-row">
 			{#snippet detail()}
 				<span class="contact">{contact(u)}</span>
 				{#if !manageable(u)}
@@ -367,11 +380,15 @@
 				{:else if u.access_ends_on}
 					<span>Access ended {rowDay(u.access_ends_on)}</span>
 				{:else}
-					<span>{lastHere(u)}</span>
+					<span class:nothing={!u.last_active_at && !u.pending_invitation_id}>{lastHere(u)}</span>
 				{/if}
 			{/snippet}
 			{#snippet status()}
-				<span class="role">{u.role_name ?? (u.side === 'studio' ? '' : 'Per project')}</span>
+				{#if u.role_id && u.role_name && data.roles.length > 0}
+					<a class="role" href={`/settings/roles/${u.role_id}`}>{u.role_name}</a>
+				{:else}
+					<span class="role">{u.role_name ?? (u.side === 'studio' ? '' : 'Per project')}</span>
+				{/if}
 			{/snippet}
 		</ListRow>
 	{/each}
@@ -383,6 +400,8 @@
 			<span class="sr-only">Search people</span>
 			<input class="input" type="search" placeholder="Search by name or email" autocomplete="off" bind:value={query} />
 		</label>
+		<Select label="Show" bind:value={seen} options={[{ value: '', label: 'Everyone' }, { value: 'never', label: 'Has not signed in' }]} />
+		{#if data.roles.length > 0}<Select label="Role" bind:value={roleFilter} options={roleFilterOptions} />{/if}
 	</div>
 {/if}
 
@@ -450,8 +469,13 @@
 		font-weight: 400;
 	}
 	.search {
-		max-width: 24rem;
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2) var(--space-3);
 		margin: 0 0 var(--space-4);
+	}
+	.search label {
+		flex: 1 1 16rem;
 	}
 	/* The role is words, never cut: "Artist (limited)" wraps rather than ending in dots. */
 	.role {
@@ -473,5 +497,11 @@
 	}
 	.ends {
 		color: var(--text-2);
+	}
+	/* A dash for "never": on a phone it would only add an empty line, so every row has the same height. */
+	@media (max-width: 767px) {
+		.nothing {
+			display: none;
+		}
 	}
 </style>

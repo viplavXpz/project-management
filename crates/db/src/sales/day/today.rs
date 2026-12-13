@@ -62,6 +62,8 @@ pub struct TodayData {
     pub sections: Vec<Section>,
     pub rule: RetryRule,
     pub hours: Hours,
+    /// With filters: people in each section before them, by section key. `None` without.
+    pub all_totals: Option<std::collections::HashMap<String, i64>>,
 }
 
 impl TodayData {
@@ -107,6 +109,35 @@ sectioned as (
     };
 }
 
+/// The order of the rows inside a section (the same for every section's own key).
+macro_rules! rank_order {
+    () => {
+        "case when s.section = 'due' then s.follow_up_on end,
+                        case when s.section = 'timed' then s.follow_up_time end,
+                        case when s.section = 'retry' then s.next_try_at end,
+                        case when s.section = 'fresh' then coalesce(s.list_priority, 2147483647) end,
+                        case when s.section = 'fresh' then s.lead_date end nulls last,
+                        s.name, s.id"
+    };
+}
+
+/// The rows of the page: the capped, ranked people with their words.
+macro_rules! final_select {
+    () => {
+        "
+select r.section, r.total, r.id as person_id, r.name, c.name as company_name, r.status,
+       r.follow_up_on, r.follow_up_time, r.next_try_at, r.tries, r.time_zone, r.country,
+       (select ph.e164 from app.sales_phones ph where ph.person_id = r.id and ph.is_main) as main_phone,
+       r.last_try_at, r.covered, u.display_name as owner_name, r.job_title
+from ranked r
+left join app.sales_companies c on c.id = r.company_id
+left join app.users u on u.id = r.owner_id and r.covered
+where r.rn <= $5
+order by case r.section when 'due' then 1 when 'timed' then 2 when 'retry' then 3 else 4 end, r.rn
+"
+    };
+}
+
 /// The sectioned list. `$1` studio, `$2` rep, `$3` the rep's today, `$4` the end of the rep's
 /// day, `$5` the cap per section.
 pub const TODAY_SQL: &str = concat!(
@@ -117,25 +148,21 @@ ranked as (
            count(*) over (partition by s.section) as total,
            row_number() over (
                partition by s.section
-               order by case when s.section = 'due' then s.follow_up_on end,
-                        case when s.section = 'timed' then s.follow_up_time end,
-                        case when s.section = 'retry' then s.next_try_at end,
-                        case when s.section = 'fresh' then coalesce(s.list_priority, 2147483647) end,
-                        case when s.section = 'fresh' then s.lead_date end nulls last,
-                        s.name, s.id
+               order by ",
+    rank_order!(),
+    "
            ) as rn
     from sectioned s
     where s.section is not null
-)
-select r.section, r.total, r.id as person_id, r.name, c.name as company_name, r.status,
-       r.follow_up_on, r.follow_up_time, r.next_try_at, r.tries, r.time_zone, r.country,
-       (select ph.e164 from app.sales_phones ph where ph.person_id = r.id and ph.is_main) as main_phone,
-       r.last_try_at, r.covered, u.display_name as owner_name, r.job_title
-from ranked r
-left join app.sales_companies c on c.id = r.company_id
-left join app.users u on u.id = r.owner_id and r.covered
-where r.rn <= $5
-order by case r.section when 'due' then 1 when 'timed' then 2 when 'retry' then 3 else 4 end, r.rn
+)",
+    final_select!()
+);
+
+/// How many people each section holds before any filter: `$1`..`$4` as for [`TODAY_SQL`].
+const SECTION_ALL_SQL: &str = concat!(
+    today_cte!(),
+    "
+select s.section, count(*) from sectioned s where s.section is not null group by s.section
 "
 );
 
@@ -152,6 +179,37 @@ where s.section is not null
         and k.started_at >= $5 and k.started_at < $4)
 "
 );
+
+/// How many follow-ups on a rep's Today are due now: the `due` section, and the timed call-backs
+/// of today whose time has come. `$1`..`$4` as for [`TODAY_SQL`], `$5` the rep's clock now.
+pub const DUE_NOW_SQL: &str = concat!(
+    today_cte!(),
+    "
+select count(*) from sectioned s
+where s.section = 'due' or (s.section = 'timed' and s.follow_up_time <= $5)
+"
+);
+
+/// The sidebar's Today number (the owner's rule 9, 13 Dec 2026: a number in the menu means
+/// "waiting for you"): follow-ups due now on `rep`'s Today ([`DUE_NOW_SQL`]).
+pub async fn due_now(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    progress: &Progress,
+    now: DateTime<Utc>,
+) -> Result<i64, sqlx::Error> {
+    let zone = zone_or_default(Some(&progress.rep_day.time_zone), None);
+    let clock = now.with_timezone(&zone).time();
+    sqlx::query_scalar(DUE_NOW_SQL)
+        .bind(studio.as_uuid())
+        .bind(rep.as_uuid())
+        .bind(progress.today)
+        .bind(progress.day_end)
+        .bind(clock)
+        .fetch_one(conn)
+        .await
+}
 
 /// Where `rep` is in their day at `now`: their day settings (the target), their calendar day and
 /// its bounds, and how many different people they called in it. Today's "N of M called" and the
@@ -195,6 +253,19 @@ pub async fn build(
     now: DateTime<Utc>,
     cap: i64,
 ) -> Result<TodayData, sqlx::Error> {
+    build_with(conn, studio, rep, now, cap, &[]).await
+}
+
+/// [`build`] with the table filters (`f`) applied inside each section: the sections, their order
+/// and the order inside each are unchanged; `total` is after the filters and `all_totals` before.
+pub async fn build_with(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    now: DateTime<Utc>,
+    cap: i64,
+    filters: &[domain::sales::table::Filter],
+) -> Result<TodayData, sqlx::Error> {
     let Progress {
         rep_day,
         today,
@@ -202,14 +273,68 @@ pub async fn build(
         day_end,
         called_today,
     } = progress(conn, studio, rep, now).await?;
-    let rows: Vec<TodayRow> = sqlx::query_as(TODAY_SQL)
-        .bind(studio.as_uuid())
-        .bind(rep.as_uuid())
-        .bind(today)
-        .bind(day_end)
-        .bind(cap)
-        .fetch_all(&mut *conn)
-        .await?;
+    let zone = zone_or_default(Some(&rep_day.time_zone), None);
+    let mut all_totals = None;
+    let rows: Vec<TodayRow> = if filters.is_empty() {
+        sqlx::query_as(TODAY_SQL)
+            .bind(studio.as_uuid())
+            .bind(rep.as_uuid())
+            .bind(today)
+            .bind(day_end)
+            .bind(cap)
+            .fetch_all(&mut *conn)
+            .await?
+    } else {
+        let statuses = crate::sales::people::status_names(conn).await?;
+        let ctx = crate::sales::table::Ctx {
+            today,
+            zone: zone.name(),
+            statuses: &statuses,
+        };
+        let counts: Vec<(String, i64)> = sqlx::query_as(SECTION_ALL_SQL)
+            .bind(studio.as_uuid())
+            .bind(rep.as_uuid())
+            .bind(today)
+            .bind(day_end)
+            .fetch_all(&mut *conn)
+            .await?;
+        all_totals = Some(counts.into_iter().collect());
+        // The five numbers are bound in a comment so that the statement's own `$1`..`$5` read
+        // them, and the filters' parameters follow as `$6` on.
+        let mut q: sqlx::QueryBuilder<sqlx::Postgres> = sqlx::QueryBuilder::new("/* ");
+        q.push_bind(studio.as_uuid())
+            .push(" ")
+            .push_bind(rep.as_uuid())
+            .push(" ")
+            .push_bind(today)
+            .push(" ")
+            .push_bind(day_end)
+            .push(" ")
+            .push_bind(cap)
+            .push(" */ ");
+        q.push(today_cte!());
+        q.push(
+            ",
+ranked as (
+    select s.*,
+           count(*) over (partition by s.section) as total,
+           row_number() over (
+               partition by s.section
+               order by ",
+        );
+        q.push(rank_order!());
+        q.push(
+            "
+           ) as rn
+    from sectioned s
+    where s.section is not null",
+        );
+        // `partition by` counts rows after the where, so the filter goes in the same where.
+        crate::sales::table::query::push_exists_filters(&mut q, "s.id", filters, &ctx);
+        q.push(")");
+        q.push(final_select!());
+        q.build_query_as().fetch_all(&mut *conn).await?
+    };
     let (rule, hours) = retry::rule_and_hours(conn, studio).await?;
     let mut sections: Vec<Section> = SectionKey::ALL
         .iter()
@@ -234,6 +359,7 @@ pub async fn build(
         sections,
         rule,
         hours,
+        all_totals,
     })
 }
 
@@ -372,4 +498,44 @@ pub async fn done_today(
     .bind(cap)
     .fetch_all(conn)
     .await
+}
+
+/// [`done_today`] with the table filters applied (the filtered view's "Done today").
+#[allow(clippy::too_many_arguments)]
+pub async fn done_today_filtered(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    rep: UserId,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    cap: i64,
+    filters: &[domain::sales::table::Filter],
+    ctx: &crate::sales::table::Ctx<'_>,
+) -> Result<Vec<DoneRow>, sqlx::Error> {
+    if filters.is_empty() {
+        return done_today(conn, studio, rep, from, to, cap).await;
+    }
+    let mut q: sqlx::QueryBuilder<sqlx::Postgres> = sqlx::QueryBuilder::new(
+        "select p.id as person_id, p.name, c.name as company_name, p.status, p.follow_up_on, \
+                p.follow_up_time, k.at \
+         from (select person_id, max(greatest(started_at, coalesce(wrapped_up_at, started_at))) as at \
+               from app.sales_calls \
+               where studio_id = ",
+    );
+    q.push_bind(studio.as_uuid())
+        .push(" and rep_id = ")
+        .push_bind(rep.as_uuid())
+        .push(" and started_at >= ")
+        .push_bind(from)
+        .push(" and started_at < ")
+        .push_bind(to)
+        .push(
+            " and person_id is not null group by person_id) k \
+             join app.sales_people p on p.id = k.person_id \
+             left join app.sales_companies c on c.id = p.company_id \
+             where true",
+        );
+    crate::sales::table::query::push_exists_filters(&mut q, "k.person_id", filters, ctx);
+    q.push(" order by k.at desc, p.id limit ").push_bind(cap);
+    q.build_query_as().fetch_all(conn).await
 }

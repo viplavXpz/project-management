@@ -71,7 +71,7 @@ async function clientSaid(page: Page) {
 	if (await button.isVisible()) await button.click();
 	else {
 		await more.click();
-		await page.getByRole('menuitem', { name: 'Client said…' }).click();
+		await page.getByRole('menuitem', { name: 'Record client reply…' }).click();
 	}
 	const dialog = said(page);
 	await expect(dialog.getByText('What did they say?')).toBeVisible();
@@ -152,7 +152,7 @@ test('colleague_draft_during_send_shows_batch_changed', async ({ page }) => {
 	await expect(page.getByTestId('sent-section')).toContainText('First note');
 	await expect(page.getByTestId('drafts-section')).toContainText('Second note');
 	// What stayed behind can join the round until the studio starts.
-	await expect(actions(page)).toContainText('Joins round 1');
+	await expect(page.getByTestId('review-lead')).toContainText('These join round 1');
 });
 
 test('partial_approval_then_carry_over_stays_approved @ci', async ({ page }) => {
@@ -191,7 +191,7 @@ test('extra_round_at_limit_reviewer_sends_and_lead_accepts', async ({ page }) =>
 	await signInAs(page, f.reviewer!.email);
 	await draft(page, f, 'One more change');
 	await open(page, f);
-	await expect(actions(page)).toContainText('Extra round');
+	await expect(page.getByTestId('review-lead')).toContainText('This would be an extra feedback round');
 	await send(page).click();
 	await expect(sendDialog(page).getByTestId('send-cost')).toContainText(/Extra round: .* has to say yes first/);
 	await sendNow(page);

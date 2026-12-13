@@ -88,7 +88,7 @@ describe('the brief', () => {
 	test('settings groups by person', () => {
 		// R11: a staff Artist holds project.create, which opens Clients today (the brief had ['']).
 		expect(headings(settingsGroups(artist, '/settings/notifications'))).toEqual(['You', 'Studio']);
-		expect(labels(settingsGroups(rep, '/settings/email'))).toEqual(['Notifications', 'Email and calendar']);
+		expect(labels(settingsGroups(rep, '/settings/email'))).toEqual(['Notification settings', 'Email and calendar']);
 		expect(headings(settingsGroups(salesLead, '/settings/sales/statuses'))).toEqual(['You', 'Sales', 'System']); // System: Setup only
 		expect(headings(settingsGroups(admin, '/settings/people'))).toEqual(['You', 'Studio', 'Sales', 'System']);
 	});
@@ -129,7 +129,7 @@ describe('each person', () => {
 		expect(mainGroups(client, '/', true)).toEqual([]);
 		const s = settingsGroups(client, '/settings/notifications');
 		expect(headings(s)).toEqual(['']);
-		expect(labels(s)).toEqual(['Notifications']);
+		expect(labels(s)).toEqual(['Notification settings']);
 		expect(current(s)).toEqual(['/settings/notifications']);
 		expect(mainGroups({ ...client, sales_caps: ['sales.use'] }, '/', true)).toEqual([]);
 	});
@@ -140,18 +140,18 @@ describe('each person', () => {
 		expect(labels(g)).toEqual(['Home', 'Projects', 'Schedule', 'My work']);
 		const s = settingsGroups(leadArtist, '/settings/clients');
 		expect(headings(s)).toEqual(['You', 'Studio']);
-		expect(labels(s)).toEqual(['Notifications', 'Clients']);
+		expect(labels(s)).toEqual(['Notification settings', 'Clients']);
 		expect(brandName(g)).toBe('Xperienz');
 	});
 
 	test('a staff Artist: Settings You (Notifications) and Studio (Clients) (R11)', () => {
-		expect(labels(settingsGroups(artist, '/settings/notifications'))).toEqual(['Notifications', 'Clients']);
+		expect(labels(settingsGroups(artist, '/settings/notifications'))).toEqual(['Notification settings', 'Clients']);
 	});
 
 	test('a Freelancer: Settings is Notifications alone', () => {
 		const s = settingsGroups(freelancer, '/settings/notifications');
 		expect(headings(s)).toEqual(['']);
-		expect(labels(s)).toEqual(['Notifications']);
+		expect(labels(s)).toEqual(['Notification settings']);
 	});
 
 	test('an Admin: every item, in order, with counts and icons', () => {
@@ -182,16 +182,16 @@ describe('each person', () => {
 	test("the Admin's settings: every row of the settings table, in order", () => {
 		const s = settingsGroups(admin, '/settings/people');
 		expect(s.map((x) => [x.heading, x.items.map((i) => [i.label, i.href])])).toEqual([
-			['You', [['Notifications', '/settings/notifications'], ['Email and calendar', '/settings/email']]],
+			['You', [['Notification settings', '/settings/notifications'], ['Email and calendar', '/settings/email']]],
 			['Studio', [
 				['People', '/settings/people'], ['Roles', '/settings/roles'], ['Clients', '/settings/clients'],
-				['Calendar', '/settings/calendar']
+				['Working days and holidays', '/settings/calendar']
 			]],
 			['Sales', [
 				['Statuses', '/settings/sales/statuses'], ['The day', '/settings/sales/day'],
 				['Team', '/settings/sales/team'], ['Calling', '/settings/sales/calling'],
 				['WhatsApp', '/settings/sales/whatsapp'], ['Email templates', '/settings/sales/email'],
-				['Team board', '/settings/sales/board'], ['Reasons', '/settings/sales/reasons']
+				['Team board', '/settings/sales/board'], ['Closing reasons', '/settings/sales/reasons']
 			]],
 			['System', [
 				['Health', '/settings/health'], ['AI helper', '/settings/ai-helper'], ['Audit', '/settings/audit'],
@@ -206,8 +206,8 @@ describe('each person', () => {
 	test("a sales lead's Settings: Email and calendar, Sales without Calling only if not calling admin, System is Setup only", () => {
 		const s = settingsGroups(salesLead, '/settings/sales/statuses');
 		expect(s.map((x) => [x.heading, x.items.map((i) => i.label)])).toEqual([
-			['You', ['Notifications', 'Email and calendar']],
-			['Sales', ['Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email templates', 'Team board', 'Reasons']],
+			['You', ['Notification settings', 'Email and calendar']],
+			['Sales', ['Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email templates', 'Team board', 'Closing reasons']],
 			['System', ['Setup']]
 		]);
 		const noCalling = { ...salesLead, sales_caps: SALES_LEAD.filter((c) => c !== 'sales.calling_admin') };
@@ -237,7 +237,7 @@ describe('each person', () => {
 	test('Sales settings need sales.use too: the sales area is Not found without it', () => {
 		const s = settingsGroups({ side: 'studio', studio_caps: [], sales_caps: ['sales.settings'] }, '/settings');
 		expect(headings(s)).toEqual(['You', 'System']);
-		expect(labels(s)).toEqual(['Notifications', 'Setup']);
+		expect(labels(s)).toEqual(['Notification settings', 'Setup']);
 		expect(labels(s).some((l) => ['Statuses', 'The day', 'Email templates'].includes(l))).toBe(false);
 	});
 
@@ -246,7 +246,7 @@ describe('each person', () => {
 			settingsGroups({ side: 'studio', studio_caps: caps, sales_caps: [] }, '/settings').find((g) => g.items.some((i) => i.label === 'Setup'))?.items.map((i) => i.label) ?? [];
 		expect(sys(['users.manage'])).toEqual(['Health', 'Setup']);
 		expect(sys(['settings.manage'])).toEqual(['Health', 'AI helper', 'Setup']);
-		expect(labels(settingsGroups({ side: 'studio', studio_caps: ['audit.view'], sales_caps: [] }, '/settings'))).toEqual(['Notifications', 'Audit']);
+		expect(labels(settingsGroups({ side: 'studio', studio_caps: ['audit.view'], sales_caps: [] }, '/settings'))).toEqual(['Notification settings', 'Audit']);
 	});
 
 	test('a single person with a studio and a sales group gets both headings', () => {

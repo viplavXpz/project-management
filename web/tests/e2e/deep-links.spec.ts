@@ -9,6 +9,8 @@ import { reviewFixture, seed, signInAs } from './review-helpers';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
+// Each test opens some thirty addresses, signed out and then signed in: more than the default minute.
+test.describe.configure({ timeout: 180_000 });
 
 async function notice(request: APIRequestContext, to: string, project: string, target: string): Promise<string> {
 	const res = await request.post(`${API}/api/test/notify/notice`, {

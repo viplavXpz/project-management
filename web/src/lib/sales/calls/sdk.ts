@@ -89,10 +89,41 @@ export function describeProblem(state: string): string | null {
 	return null;
 }
 
+/**
+ * The SDK's SIP.js transport rejects a promise nobody holds when the phone server cannot be
+ * reached ("WebSocket closed wss://host:443/wss (code: 0)"): it cannot be caught where it is
+ * made. Only that message is taken here, and only for the page's current softphone; any other
+ * rejection still reaches the page as before.
+ */
+export function isPhoneTransportError(reason: unknown): boolean {
+	const m = reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : '';
+	return m.startsWith('WebSocket closed');
+}
+
+let transportHandler: (() => void) | null = null;
+let guarded = false;
+
+function guardTransport(onLost: () => void) {
+	transportHandler = onLost;
+	if (guarded || typeof window === 'undefined') return;
+	guarded = true;
+	window.addEventListener('unhandledrejection', (ev) => {
+		if (!isPhoneTransportError(ev.reason)) return;
+		ev.preventDefault();
+		transportHandler?.();
+	});
+}
+
 /** Load the SDK and register the rep's softphone. */
 export async function startSoftphone(login: SoftphoneLogin, on: SoftphoneEvents): Promise<Softphone> {
 	const sdk = await load();
 	const client = new sdk.ExotelWebClient();
+	// An unreachable phone server ends as offline with a problem, not as a page error.
+	const lost = () => {
+		on.problem(describeProblem('websocket_disconnected'));
+		on.registered(false);
+	};
+	guardTransport(lost);
 	// The account, as Exotel's own CRM SDK builds it (`#getSIPInfo`).
 	const account = {
 		userName: login.user_name,
@@ -105,7 +136,8 @@ export async function startSoftphone(login: SoftphoneLogin, on: SoftphoneEvents)
 		security: login.security,
 		endpoint: 'wss'
 	};
-	await client.initWebrtc(
+	try {
+		await client.initWebrtc(
 		account,
 		(state) => {
 			if (state === 'registered') on.registered(true);
@@ -117,8 +149,12 @@ export async function startSoftphone(login: SoftphoneLogin, on: SoftphoneEvents)
 			else if (event === 'callEnded' || event === 'terminated') on.ended();
 		},
 		(state) => on.problem(describeProblem(state))
-	);
-	client.DoRegister();
+		);
+		client.DoRegister();
+	} catch (e) {
+		if (!isPhoneTransportError(e)) throw e;
+		lost();
+	}
 	return {
 		answer: () => client.getCall()?.Answer(),
 		hangup: () => client.getCall()?.Hangup(),

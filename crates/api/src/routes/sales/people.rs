@@ -13,23 +13,23 @@ use std::collections::HashMap;
 use axum::{
     Json, Router,
     extract::{
-        Path, Query, State,
+        Path, Query, RawQuery, State,
         rejection::{JsonRejection, QueryRejection},
     },
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
-use db::sales::crm::list::{self, Cursor, FollowUp, OwnerFilter, PersonFilter};
+use db::sales::crm::list;
 use db::sales::crm::status::{StatusFail, change_status};
 use db::sales::crm::wrapup::{self as db_wrapup, WrapUpFail};
 use db::sales::crm::write::{
-    self, Actor, CompanyPatch, CompanyRef, CreateError, NewCompany, NewPerson, PatchError,
-    PersonPatch, PhoneError,
+    self, Actor, CompanyChange, CompanyPatch, CompanyRef, CreateError, NewCompany, NewPerson,
+    PatchError, PersonPatch, PhoneError,
 };
 use db::sales::people::{self, CompanyRow, PersonRow, PhoneRow};
+use db::sales::table::{Ctx, TableQuery, query as table_query};
 use db::sales::timeline;
 use db::tx::with_user;
 use domain::can::can;
@@ -39,10 +39,10 @@ use domain::principal::Principal;
 use domain::sales::crm::record::{
     self, Invalid, MAX_PHONES, NOTE_MAX_CHARS, PhoneInput, TEXT_MAX_CHARS,
 };
-use domain::sales::crm::search;
 use domain::sales::ids::{SalesCompanyId, SalesPersonId};
-use domain::sales::settings::{LostReasonsKey, RepDayKey};
+use domain::sales::settings::LostReasonsKey;
 use domain::sales::status::{Lane, SetStatus, StatusError, StatusNames, messages};
+use domain::sales::table::Table;
 use domain::sales::timeline::{EntryKind, named_summary};
 use domain::sales::wrapup::WrapUp;
 use serde::{Deserialize, Serialize};
@@ -120,6 +120,18 @@ pub(super) fn unprocessable(code: &'static str) -> Fail {
     coded(StatusCode::UNPROCESSABLE_ENTITY, code)
 }
 
+/// A refusal with the plain-words sentence the web shows (`message`).
+pub(super) fn coded_msg(status: StatusCode, code: &str, message: &str) -> Fail {
+    Fail::Coded(
+        status,
+        json!({ "error": code, "code": code, "message": message }),
+    )
+}
+
+pub(super) fn unprocessable_msg(code: &str, message: &str) -> Fail {
+    coded_msg(StatusCode::UNPROCESSABLE_ENTITY, code, message)
+}
+
 pub(super) fn not_found() -> Fail {
     Fail::Api(ApiError::NotFound)
 }
@@ -140,6 +152,12 @@ fn patch_fail(e: PatchError) -> Fail {
     match e {
         PatchError::NotFound => not_found(),
         PatchError::Stale => coded(StatusCode::CONFLICT, "stale"),
+        PatchError::CompanyNotFound | PatchError::ListNotFound => not_found(),
+        PatchError::WithSalesTeam => coded(StatusCode::CONFLICT, "with_sales_team"),
+        PatchError::FollowUpRequired => unprocessable_msg(
+            "follow_up_date_required",
+            "This status needs a follow-up date.",
+        ),
         PatchError::Db(d) => d.into(),
     }
 }
@@ -157,12 +175,14 @@ fn phone_fail(e: PhoneError) -> Fail {
     }
 }
 
-fn status_fail(e: StatusFail) -> Fail {
+pub(super) fn status_fail(e: StatusFail) -> Fail {
     match e {
         StatusFail::NotFound => not_found(),
         StatusFail::Status(StatusError::UnknownStatus) => status_gone(),
-        StatusFail::Status(s) => unprocessable(s.code()),
-        StatusFail::ReasonRequired => unprocessable("reason_required"),
+        StatusFail::Status(s) => unprocessable_msg(s.code(), status_sentence(s.code())),
+        StatusFail::ReasonRequired => {
+            unprocessable_msg("reason_required", "Choose why it is not going ahead.")
+        }
         StatusFail::Db(d) => d.into(),
     }
 }
@@ -176,6 +196,15 @@ fn wrap_up_fail(e: WrapUpFail) -> Fail {
         WrapUpFail::CallRequired => unprocessable("call_required"),
         WrapUpFail::NumberRequired => unprocessable("number_required"),
         WrapUpFail::Db(d) => d.into(),
+    }
+}
+
+fn status_sentence(code: &str) -> &'static str {
+    match code {
+        "follow_up_date_required" => "This status needs a follow-up date.",
+        "meeting_time_required" => "A meeting needs a time.",
+        "onboard_instead" => "Company onboarded is set by onboarding the company.",
+        _ => "That change could not be made.",
     }
 }
 
@@ -241,12 +270,39 @@ pub struct PersonListItem {
     pub sdr_id: Option<Uuid>,
     /// Only for callers who hold `sales.see_all`.
     pub sdr_name: Option<String>,
+    // The table's columns (all optional: an older client ignores them).
+    /// Send back with a save of the person.
+    pub updated_at: Option<DateTime<Utc>>,
+    /// The first line of the newest note or wrap-up remark.
+    pub last_note: Option<String>,
+    pub last_note_at: Option<DateTime<Utc>>,
+    pub last_call_at: Option<DateTime<Utc>>,
+    /// The person's own clock now, "11:20 am".
+    pub local_time: Option<String>,
+    pub inside_hours: Option<bool>,
+    pub email: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub location: Option<String>,
+    pub list_id: Option<Uuid>,
+    pub list_name: Option<String>,
+    pub data_source: Option<String>,
+    pub added_at: Option<DateTime<Utc>>,
+    pub parked_at: Option<DateTime<Utc>>,
+    pub do_not_contact: Option<bool>,
+    pub whatsapp_opt_out: Option<bool>,
+    pub email_opt_out: Option<bool>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct PersonPage {
     pub items: Vec<PersonListItem>,
     pub next_cursor: Option<String>,
+    /// Rows the caller may see, no search and no filter. Only on the first page (no cursor).
+    pub total: Option<i64>,
+    /// Rows after the search, `f` and the old parameters. Only on the first page.
+    pub matching: Option<i64>,
+    /// The studio's try limit, for "2 of 5".
+    pub tries_max: Option<u8>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -282,6 +338,8 @@ pub struct ColleagueView {
     /// The status's name.
     pub status_label: String,
     pub main_phone: Option<String>,
+    /// The person's next follow-up day (the company page shows it on each row).
+    pub follow_up_on: Option<NaiveDate>,
 }
 
 fn colleague_of(c: list::Colleague, names: &StatusNames) -> ColleagueView {
@@ -293,6 +351,7 @@ fn colleague_of(c: list::Colleague, names: &StatusNames) -> ColleagueView {
         status_label: names.label(&c.status),
         status: c.status,
         main_phone: c.main_phone,
+        follow_up_on: c.follow_up_on,
     }
 }
 
@@ -358,6 +417,7 @@ pub struct PersonDetail {
     pub lead_date: Option<NaiveDate>,
     pub data_source: Option<String>,
     pub lead_category: Option<String>,
+    pub list_id: Option<Uuid>,
     pub list_name: Option<String>,
     /// Send back with an edit: a changed person answers `409 stale`.
     pub updated_at: DateTime<Utc>,
@@ -372,7 +432,7 @@ pub struct IdResponse {
 }
 
 /// The names of owners, for callers who see every owner.
-async fn owner_names(
+pub(super) async fn owner_names(
     c: &mut sqlx::PgConnection,
     p: &Principal,
 ) -> Result<HashMap<Uuid, String>, sqlx::Error> {
@@ -478,6 +538,7 @@ fn detail_of(
         lead_date: row.lead_date,
         data_source: row.data_source.clone(),
         lead_category: row.lead_category.clone(),
+        list_id: row.list_id,
         list_name,
         updated_at: row.updated_at,
         phones: phones.into_iter().map(Into::into).collect(),
@@ -497,40 +558,20 @@ async fn require_visible(c: &mut sqlx::PgConnection, id: SalesPersonId) -> Resul
 }
 
 // ---------------------------------------------------------------------------------------------
-// Cursors
-// ---------------------------------------------------------------------------------------------
-
-fn encode_cursor(c: &Cursor) -> String {
-    URL_SAFE_NO_PAD.encode(format!("{}|{}", c.id, c.key))
-}
-
-fn decode_cursor(raw: &str) -> Result<Cursor, Fail> {
-    let bad = || Fail::Api(ApiError::InvalidRequest);
-    let bytes = URL_SAFE_NO_PAD.decode(raw).map_err(|_| bad())?;
-    let text = String::from_utf8(bytes).map_err(|_| bad())?;
-    let (id, key) = text.split_once('|').ok_or_else(bad)?;
-    Ok(Cursor {
-        key: key.to_string(),
-        id: Uuid::parse_str(id).map_err(|_| bad())?,
-    })
-}
-
-fn limit_of(raw: Option<i64>) -> Result<i64, Fail> {
-    match raw {
-        None => Ok(50),
-        Some(n) if (1..=list::MAX_LIMIT).contains(&n) => Ok(n),
-        Some(_) => Err(Fail::Api(ApiError::OutOfRange(Some("limit".into())))),
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
 // People
 // ---------------------------------------------------------------------------------------------
 
+/// The People list's query (read from the raw query string: `f` repeats).
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[allow(dead_code)]
 pub struct PeopleQuery {
     /// Search words: name, company, email or part of a number.
     pub q: Option<String>,
+    /// `<column>:<asc|desc>` (default `name:asc`).
+    pub sort: Option<String>,
+    /// `<column>:<condition>[:<values>]`, repeated; ANDed.
+    #[param(style = Form, explode = true)]
+    pub f: Option<Vec<String>>,
     pub status: Option<String>,
     pub lane: Option<String>,
     pub list_id: Option<Uuid>,
@@ -547,98 +588,143 @@ pub struct PeopleQuery {
     pub limit: Option<i64>,
 }
 
+fn person_item(r: table_query::TablePerson, x: &PersonListCtx<'_>) -> PersonListItem {
+    let zone = domain::sales::day::zone_or_default(r.time_zone.as_deref(), r.country.as_deref());
+    let note = x.notes.get(&r.id);
+    PersonListItem {
+        id: r.id,
+        name: r.name,
+        job_title: r.job_title,
+        company_id: r.company_id,
+        company_name: r.company_name,
+        status_code: x.statuses.code(&r.status),
+        status_label: x.statuses.label(&r.status),
+        status: r.status,
+        lane: r.lane,
+        follow_up_on: r.follow_up_on,
+        follow_up_time: r.follow_up_time,
+        main_phone: r.main_phone,
+        country: r.country,
+        time_zone: r.time_zone,
+        tries: r.tries,
+        parked: r.parked,
+        last_activity_at: r.last_activity_at,
+        owner_id: x.see_all.then_some(r.owner_id).flatten(),
+        owner_name: r.owner_id.and_then(|o| x.owners.get(&o).cloned()),
+        sdr_id: x.see_all.then_some(r.sdr_id).flatten(),
+        sdr_name: x
+            .see_all
+            .then(|| r.sdr_id.and_then(|o| x.sdrs.get(&o).cloned()))
+            .flatten(),
+        updated_at: Some(r.updated_at),
+        last_note: note
+            .map(|n| super::tables::one_line(&n.text))
+            .filter(|t| !t.is_empty()),
+        last_note_at: note.map(|n| n.at),
+        last_call_at: r.last_call_at,
+        local_time: Some(domain::sales::day::today::time_text(
+            x.now.with_timezone(&zone).time(),
+        )),
+        inside_hours: Some(domain::sales::day::today::inside_hours(
+            x.now, zone, x.hours,
+        )),
+        email: r.email,
+        linkedin_url: r.linkedin_url,
+        location: r.location,
+        list_id: r.list_id,
+        list_name: r.list_name,
+        data_source: r.data_source,
+        added_at: Some(r.added_at),
+        parked_at: r.parked_at,
+        do_not_contact: Some(r.do_not_contact),
+        whatsapp_opt_out: Some(r.whatsapp_opt_out),
+        email_opt_out: Some(r.email_opt_out),
+    }
+}
+
+struct PersonListCtx<'a> {
+    statuses: &'a StatusNames,
+    owners: &'a HashMap<Uuid, String>,
+    sdrs: &'a HashMap<Uuid, String>,
+    notes: &'a HashMap<Uuid, list::LastNote>,
+    hours: &'a domain::sales::day::settings::Hours,
+    now: DateTime<Utc>,
+    see_all: bool,
+}
+
 #[utoipa::path(
     get, path = "/api/sales/people", tag = "sales",
     security(("session" = [])),
     params(PeopleQuery),
-    responses((status = 200, body = PersonPage), (status = 400), (status = 404))
+    responses((status = 200, body = PersonPage), (status = 400),
+              (status = 404), (status = 422, description = "invalid_filter or invalid_sort"))
 )]
 async fn list_people(
     State(state): State<AppState>,
     SalesUser(p): SalesUser,
-    query: Result<Query<PeopleQuery>, QueryRejection>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Json<PersonPage>, Fail> {
-    let q = query_of(query)?;
-    let limit = limit_of(q.limit)?;
-    let after = q.cursor.as_deref().map(decode_cursor).transpose()?;
-    let follow_up = match q.follow_up.as_deref() {
-        None | Some("") => None,
-        Some("late") => Some(FollowUp::Late),
-        Some("today") => Some(FollowUp::Today),
-        Some("future") => Some(FollowUp::Future),
-        Some("none") => Some(FollowUp::None),
-        Some(_) => return Err(Fail::Api(ApiError::InvalidRequest)),
-    };
+    use super::tables;
+    let q = tables::params(raw)?;
+    let limit = tables::limit_of(q.limit)?;
     let see_all = can(&p, Cap::SalesSeeAll, None);
+    let (sort, f) = tables::sort_and_filters(Table::People, see_all, &q)?;
+    let after = q
+        .cursor
+        .as_deref()
+        .map(|c| tables::decode_cursor(c, &sort, Table::People))
+        .transpose()?;
     let now = state.clock.now();
     let page = with_user(&state.db, p.user_id, async |c| {
-        let rep_day = db::sales::settings::rep_get::<RepDayKey>(c, p.user_id).await?;
-        let owner = if q.unassigned == Some(true) {
-            OwnerFilter::Unassigned
-        } else {
-            q.owner_id.map_or(OwnerFilter::Any, OwnerFilter::Is)
-        };
+        let (today, zone) = tables::caller_day(c, &p, now).await?;
         let statuses = people::status_names(c).await?;
-        // A typed status: its shown code first, then its key (any case); one that names no
-        // status matches nobody.
-        let status = q
-            .status
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| statuses.key_of(s).unwrap_or_else(|| s.to_string()));
-        let filter = PersonFilter {
-            terms: search::terms(q.q.as_deref().unwrap_or("")),
-            status,
-            lane: q.lane.clone().filter(|s| !s.is_empty()),
-            list_id: q.list_id,
-            country: q
-                .country
-                .as_deref()
-                .and_then(|c| record::clean_country(c).ok().flatten()),
-            owner,
-            follow_up,
-            parked: q.parked,
-            today: Some(record::local_today(&rep_day.time_zone, now)),
+        let ctx = Ctx {
+            today,
+            zone: &zone,
+            statuses: &statuses,
         };
-        let (rows, next) = list::people(c, &filter, after.as_ref(), limit).await?;
-        let names = owner_names(c, &p).await?;
-        let sdrs: Vec<Uuid> = if see_all {
+        let mut filters = tables::legacy_people(&q, today)?;
+        filters.extend(f);
+        let tq = TableQuery {
+            terms: tables::terms_of(&q.q),
+            filters,
+            sort,
+        };
+        let (rows, next) = table_query::people_page(c, &tq, &ctx, after.as_ref(), limit)
+            .await
+            .map_err(|e| tables::cursor_fail(e, after.is_some()))?;
+        let (total, matching) = if after.is_none() {
+            let (t, m) = table_query::count_people(c, &tq, &ctx).await?;
+            (Some(t), Some(m))
+        } else {
+            (None, None)
+        };
+        let owners = owner_names(c, &p).await?;
+        let sdr_ids: Vec<Uuid> = if see_all {
             rows.iter().filter_map(|r| r.sdr_id).collect()
         } else {
             Vec::new()
         };
-        let sdr_names = actor_names(c, &sdrs).await?;
-        let items = rows
-            .into_iter()
-            .map(|r| PersonListItem {
-                id: r.id,
-                name: r.name,
-                job_title: r.job_title,
-                company_id: r.company_id,
-                company_name: r.company_name,
-                status_code: statuses.code(&r.status),
-                status_label: statuses.label(&r.status),
-                status: r.status,
-                lane: r.lane,
-                follow_up_on: r.follow_up_on,
-                follow_up_time: r.follow_up_time,
-                main_phone: r.main_phone,
-                country: r.country,
-                time_zone: r.time_zone,
-                tries: r.tries,
-                parked: r.parked,
-                last_activity_at: r.last_activity_at,
-                owner_id: see_all.then_some(r.owner_id).flatten(),
-                owner_name: r.owner_id.and_then(|o| names.get(&o).cloned()),
-                sdr_id: see_all.then_some(r.sdr_id).flatten(),
-                sdr_name: see_all
-                    .then(|| r.sdr_id.and_then(|o| sdr_names.get(&o).cloned()))
-                    .flatten(),
-            })
-            .collect();
+        let sdrs = actor_names(c, &sdr_ids).await?;
+        let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
+        let notes = list::last_notes(c, &ids).await?;
+        let (rule, hours) = db::sales::day::retry::rule_and_hours(c, p.studio_id).await?;
+        let x = PersonListCtx {
+            statuses: &statuses,
+            owners: &owners,
+            sdrs: &sdrs,
+            notes: &notes,
+            hours: &hours,
+            now,
+            see_all,
+        };
+        let items = rows.into_iter().map(|r| person_item(r, &x)).collect();
         Ok::<_, Fail>(PersonPage {
             items,
-            next_cursor: next.as_ref().map(encode_cursor),
+            next_cursor: next.as_ref().map(tables::encode_cursor),
+            total,
+            matching,
+            tries_max: Some(rule.max_tries),
         })
     })
     .await?;
@@ -815,6 +901,26 @@ pub struct PatchPerson {
     pub do_not_contact: Option<bool>,
     pub whatsapp_opt_out: Option<bool>,
     pub email_opt_out: Option<bool>,
+    /// An existing company of the caller's (a rep: one they own); `null` removes the company.
+    /// The sales lead may choose any: the person then goes to that company's owner.
+    #[serde(default, deserialize_with = "crate::routes::milestones::present")]
+    #[schema(value_type = Option<Uuid>)]
+    pub company_id: Option<Option<Uuid>>,
+    /// Or a company by name: the caller's own of that name, else a new one (not with
+    /// `company_id`).
+    pub company_name: Option<String>,
+    /// A list; `null` takes the person off their list.
+    #[serde(default, deserialize_with = "crate::routes::milestones::present")]
+    #[schema(value_type = Option<Uuid>)]
+    pub list_id: Option<Option<Uuid>>,
+    /// `YYYY-MM-DD`; `null` clears it (refused for a status that needs one).
+    #[serde(default, deserialize_with = "crate::routes::milestones::present")]
+    #[schema(value_type = Option<String>, format = Date)]
+    pub follow_up_on: Option<Option<NaiveDate>>,
+    /// `HH:MM`; `null` clears it.
+    #[serde(default, deserialize_with = "crate::routes::milestones::present")]
+    #[schema(value_type = Option<String>)]
+    pub follow_up_time: Option<Option<NaiveTime>>,
 }
 
 fn opt_text(raw: &Option<String>, code: &'static str) -> Result<Option<Option<String>>, Fail> {
@@ -881,8 +987,20 @@ async fn patch_person(
             do_not_contact: b.do_not_contact,
             whatsapp_opt_out: b.whatsapp_opt_out,
             email_opt_out: b.email_opt_out,
+            company: match (&b.company_id, &b.company_name) {
+                (Some(_), Some(_)) => return Err(unprocessable("one_company")),
+                (Some(None), None) => Some(CompanyChange::Clear),
+                (Some(Some(id)), None) => Some(CompanyChange::Existing(SalesCompanyId(*id))),
+                (None, Some(n)) => Some(CompanyChange::Named(
+                    record::clean_name(n).ok_or_else(|| unprocessable("invalid_company_name"))?,
+                )),
+                (None, None) => None,
+            },
+            list_id: b.list_id,
+            follow_up_on: b.follow_up_on,
+            follow_up_time: b.follow_up_time,
         };
-        write::patch_person(c, person, b.updated_at, &patch, now)
+        write::patch_person(c, &actor_of(&p), person, b.updated_at, &patch, now)
             .await
             .map_err(patch_fail)?;
         person_detail(c, &p, person, now)
@@ -1068,7 +1186,7 @@ pub struct TimelineQuery {
     pub limit: Option<i64>,
 }
 
-async fn actor_names(
+pub(super) async fn actor_names(
     c: &mut sqlx::PgConnection,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, String>, sqlx::Error> {
@@ -1297,17 +1415,35 @@ pub struct CompanyListItem {
     /// Only for callers who hold `sales.see_all`.
     pub owner_id: Option<Uuid>,
     pub owner_name: Option<String>,
+    /// People who are not parked and not in the closed stage.
+    pub open_leads: Option<i64>,
+    /// The newest activity of its people.
+    pub last_activity_at: Option<DateTime<Utc>>,
+    pub added_at: Option<DateTime<Utc>>,
+    /// Send back with a save of the company.
+    pub updated_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct CompanyPage {
     pub items: Vec<CompanyListItem>,
     pub next_cursor: Option<String>,
+    /// Companies the caller sees, no search and no filter. Only on the first page.
+    pub total: Option<i64>,
+    /// After the search, `f` and the old parameters. Only on the first page.
+    pub matching: Option<i64>,
 }
 
+/// The Companies list's query (read from the raw query string: `f` repeats).
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[allow(dead_code)]
 pub struct CompaniesQuery {
     pub q: Option<String>,
+    /// `<column>:<asc|desc>` (default `name:asc`).
+    pub sort: Option<String>,
+    /// `<column>:<condition>[:<values>]`, repeated; ANDed.
+    #[param(style = Form, explode = true)]
+    pub f: Option<Vec<String>>,
     pub owner_id: Option<Uuid>,
     pub unassigned: Option<bool>,
     pub cursor: Option<String>,
@@ -1318,25 +1454,49 @@ pub struct CompaniesQuery {
     get, path = "/api/sales/companies", tag = "sales",
     security(("session" = [])),
     params(CompaniesQuery),
-    responses((status = 200, body = CompanyPage), (status = 400), (status = 404))
+    responses((status = 200, body = CompanyPage), (status = 400), (status = 404),
+              (status = 422, description = "invalid_filter or invalid_sort"))
 )]
 async fn list_companies(
     State(state): State<AppState>,
     SalesUser(p): SalesUser,
-    query: Result<Query<CompaniesQuery>, QueryRejection>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Json<CompanyPage>, Fail> {
-    let q = query_of(query)?;
-    let limit = limit_of(q.limit)?;
-    let after = q.cursor.as_deref().map(decode_cursor).transpose()?;
+    use super::tables;
+    let q = tables::params(raw)?;
+    let limit = tables::limit_of(q.limit)?;
     let see_all = can(&p, Cap::SalesSeeAll, None);
+    let (sort, f) = tables::sort_and_filters(Table::Companies, see_all, &q)?;
+    let after = q
+        .cursor
+        .as_deref()
+        .map(|c| tables::decode_cursor(c, &sort, Table::Companies))
+        .transpose()?;
+    let now = state.clock.now();
     let page = with_user(&state.db, p.user_id, async |c| {
-        let owner = if q.unassigned == Some(true) {
-            OwnerFilter::Unassigned
-        } else {
-            q.owner_id.map_or(OwnerFilter::Any, OwnerFilter::Is)
+        let (today, zone) = tables::caller_day(c, &p, now).await?;
+        let statuses = people::status_names(c).await?;
+        let ctx = Ctx {
+            today,
+            zone: &zone,
+            statuses: &statuses,
         };
-        let terms = search::terms(q.q.as_deref().unwrap_or(""));
-        let (rows, next) = list::companies(c, &terms, owner, after.as_ref(), limit).await?;
+        let mut filters = tables::legacy_companies(&q);
+        filters.extend(f);
+        let tq = TableQuery {
+            terms: tables::terms_of(&q.q),
+            filters,
+            sort,
+        };
+        let (rows, next) = table_query::companies_page(c, &tq, &ctx, after.as_ref(), limit)
+            .await
+            .map_err(|e| tables::cursor_fail(e, after.is_some()))?;
+        let (total, matching) = if after.is_none() {
+            let (t, m) = table_query::count_companies(c, &tq, &ctx).await?;
+            (Some(t), Some(m))
+        } else {
+            (None, None)
+        };
         let names = owner_names(c, &p).await?;
         let items = rows
             .into_iter()
@@ -1352,11 +1512,17 @@ async fn list_companies(
                 people_count: r.people_count,
                 owner_id: see_all.then_some(r.owner_id).flatten(),
                 owner_name: r.owner_id.and_then(|o| names.get(&o).cloned()),
+                open_leads: Some(r.open_leads),
+                last_activity_at: r.last_activity_at,
+                added_at: Some(r.added_at),
+                updated_at: Some(r.updated_at),
             })
             .collect();
         Ok::<_, Fail>(CompanyPage {
             items,
-            next_cursor: next.as_ref().map(encode_cursor),
+            next_cursor: next.as_ref().map(tables::encode_cursor),
+            total,
+            matching,
         })
     })
     .await?;
@@ -1428,6 +1594,8 @@ pub struct CompanyDetail {
     pub owner_name: Option<String>,
     pub updated_at: DateTime<Utc>,
     pub people: Vec<ColleagueView>,
+    /// People still to work (not parked, stage not closed), as the Companies list counts them.
+    pub open_leads: i64,
 }
 
 async fn company_detail(
@@ -1436,6 +1604,7 @@ async fn company_detail(
     row: CompanyRow,
 ) -> Result<CompanyDetail, sqlx::Error> {
     let people = list::company_people(c, SalesCompanyId(row.id), None).await?;
+    let open_leads = list::company_open_leads(c, SalesCompanyId(row.id)).await?;
     let statuses = people::status_names(c).await?;
     let names = owner_names(c, p).await?;
     let see_all = can(p, Cap::SalesSeeAll, None);
@@ -1456,6 +1625,7 @@ async fn company_detail(
             .into_iter()
             .map(|x| colleague_of(x, &statuses))
             .collect(),
+        open_leads,
     })
 }
 

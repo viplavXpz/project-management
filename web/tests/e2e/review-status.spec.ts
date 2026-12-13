@@ -112,7 +112,7 @@ test('settings_wording_and_limit_zero_help', async ({ page }) => {
 	await page.keyboard.press('Escape');
 	await expect(panelOf(page)).toContainText('Every feedback round needs your OK');
 	await open(page, '/projects/new');
-	await page.getByRole('button', { name: /^Change template/ }).click();
+	await page.getByRole('button', { name: /^Change the template/ }).click();
 	await page.getByLabel('Review rounds included').fill('0');
 	await expect(page.locator('main')).toContainText('Every feedback round needs your OK');
 });

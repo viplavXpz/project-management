@@ -40,14 +40,23 @@
 
 	function menu(r: Role): MenuEntry[] {
 		// A sales role is fixed: it is not copied, and it cannot be previewed.
-		if (r.area === 'sales') return [];
+		if (r.area === 'sales') return [{ label: 'View', href: `/settings/roles/${r.id}` }];
 		const items: MenuEntry[] = [{ label: 'Copy', href: `/settings/roles/new?side=${r.side}&copy_from=${r.id}` }];
 		if (canPreview && data.side === 'studio') items.push({ label: 'Preview as', onselect: () => void previewAs(r) });
 		if (!r.is_builtin && r.deletable) items.push({ label: 'Delete', danger: true, onselect: () => void askDelete(r) });
 		return items;
 	}
 
-	function detail(r: Role): string {
+	/** One line on what a built-in role is for (a custom role has only what it is given). */
+	const PURPOSE: Record<string, string> = {
+		admin: 'Everything, including people, roles, health and the audit log.',
+		lead: 'Sees every project and the schedule, shares with clients and records their answers.',
+		artist: 'Works on the projects they are assigned to.',
+		freelancer: 'Works on the projects they are given, until their access ends.'
+	};
+	const purpose = (r: Role) => (r.builtin_key ? PURPOSE[r.builtin_key] : undefined);
+
+	function detailText(r: Role): string {
 		const people = `${r.member_count} ${r.member_count === 1 ? 'person' : 'people'}`;
 		if (r.area === 'sales') return `Sales only, ${people}`;
 		const scope = data.side === 'studio' ? `${r.project_scope === 'all' ? 'All projects' : 'Assigned projects only'}, ` : '';
@@ -74,7 +83,7 @@
 </script>
 
 <svelte:head>
-	<title>Roles · Xperienz</title>
+	<title>Roles · Settings · Xperienz</title>
 </svelte:head>
 
 <PageHeader title="Roles">
@@ -93,8 +102,17 @@
 
 <List label={`${data.side === 'client' ? 'Client' : 'Studio'} roles`} count={data.roles.length} hideLabel>
 	{#each data.roles as r (r.id)}
-		<ListRow name={r.name} href={`/settings/roles/${r.id}`} detail={detail(r)} menu={menu(r)} testid="role-row">
-			{#snippet status()}{#if r.is_builtin}<Status kind="neutral" text="Built-in" />{:else}<span class="kind">Custom</span>{/if}{/snippet}
+		<ListRow name={r.name} href={`/settings/roles/${r.id}`} menu={menu(r)} testid="role-row">
+			{#snippet detail()}
+				{#if purpose(r)}<span class="purpose">{purpose(r)}</span>{/if}
+				<span>{detailText(r)}</span>
+				<!-- On a phone the tag sits under the title, in the detail; from 768 px it is its own column. -->
+				<span class="tag-phone">{r.is_builtin ? 'Built-in' : 'Custom'}</span>
+				{#if r.member_count > 0 && data.side === 'studio'}
+					<a class="people-link" href={`/settings/people?role=${r.id}`} aria-label={`See the ${r.member_count} ${r.member_count === 1 ? 'person' : 'people'} with ${r.name}`}>See who</a>
+				{/if}
+			{/snippet}
+			{#snippet status()}<span class="tag-wide">{#if r.is_builtin}<Status kind="neutral" text="Built-in" />{:else}<span class="kind">Custom</span>{/if}</span>{/snippet}
 		</ListRow>
 	{/each}
 </List>
@@ -116,6 +134,28 @@
 	.seg a[aria-current='page'] {
 		color: var(--text-strong);
 		box-shadow: inset 0 -2px var(--text-strong);
+	}
+	.purpose {
+		display: block;
+		color: var(--text);
+	}
+	.people-link {
+		margin-left: var(--space-2);
+	}
+	.tag-phone {
+		display: none;
+	}
+	@media (max-width: 767px) {
+		.tag-phone {
+			display: inline;
+			color: var(--text-2);
+		}
+		.tag-phone::before {
+			content: ' · ';
+		}
+		.tag-wide {
+			display: none;
+		}
 	}
 	.kind {
 		font: var(--t-label);

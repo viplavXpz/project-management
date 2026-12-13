@@ -41,7 +41,7 @@
 				<h1 tabindex="-1">{title}</h1>
 				{#if status}<div class="status">{@render status()}</div>{/if}
 			</div>
-			{#if typeof meta === 'string'}<p class="meta">{meta}</p>{:else if meta}<div class="meta">{@render meta()}</div>{/if}
+			{#if typeof meta === 'string'}<p class="meta" data-testid="page-meta">{meta}</p>{:else if meta}<div class="meta">{@render meta()}</div>{/if}
 		</div>
 		{#if side || menu?.length}
 			<div class="side">

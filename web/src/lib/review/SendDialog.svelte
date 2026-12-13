@@ -141,7 +141,7 @@
 
 <Dialog bind:open {title} size="md" dismissible={!mutator.busy} class="send-dialog">
 	{#if note}<p class="note" role="status">{note}</p>{/if}
-	{#each groups as g (g.name)}
+	{#each groups as g, gi (`${gi}:${g.name}`)}
 		<section>
 			<h3>
 				{g.mine

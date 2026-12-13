@@ -203,9 +203,8 @@
 		if (!o) close();
 	}}
 >
-	<button type="button" class="btn quiet close" onclick={close} data-testid="find-close">
+	<button type="button" class="btn icon close" onclick={close} aria-label="Close" data-testid="find-close">
 		<Icon path={CLOSE} size={18} />
-		Close
 	</button>
 	<div class="field">
 		<span class="lens"><Icon path={SEARCH} size={18} /></span>
@@ -275,6 +274,8 @@
 			<p class="line" data-testid="find-nothing">Nothing matches “{q}”.</p>
 		{/if}
 	</div>
+	<!-- The keys, said quietly under the list (a laptop; a phone has no keys to press). -->
+	<p class="keys" aria-hidden="true" data-testid="find-keys">Up and down to move, Enter to open, Esc to close</p>
 </Dialog>
 
 <style>
@@ -286,25 +287,40 @@
 		flex-direction: column;
 		padding: var(--space-4);
 	}
-	/* The title names the dialog; the field says what it is for. */
+	/* The title names the dialog for a screen reader; the field says what it is for, so no
+	   heading is drawn above it. */
 	:global(.ui-dialog.find-box .ui-dialog__title) {
-		margin: 0 0 var(--space-3);
-		padding-right: calc(var(--hit) + var(--space-7));
-		min-height: var(--hit);
-		display: flex;
-		align-items: center;
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
+	/* A small X at the field's end (a 44 px target), not a second row of chrome. */
 	.close {
 		position: absolute;
 		top: var(--space-4);
 		right: var(--space-4);
-		min-height: var(--hit);
-		min-width: var(--hit);
-		gap: var(--space-1);
+		z-index: 1;
 	}
 	.field {
 		position: relative;
 		flex: none;
+		margin-right: calc(var(--hit) + var(--space-2));
+	}
+	.keys {
+		flex: none;
+		margin: var(--space-2) 0 0;
+		color: var(--text-2);
+		font: var(--t-tiny);
+	}
+	@media (pointer: coarse) {
+		.keys {
+			display: none;
+		}
 	}
 	.lens {
 		position: absolute;
@@ -407,6 +423,9 @@
 		.close {
 			top: var(--space-3);
 			right: var(--space-3);
+		}
+		.keys {
+			display: none;
 		}
 		/* The name, and under it what it is. */
 		.text {

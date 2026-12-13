@@ -125,3 +125,24 @@ async fn get_shows_this_months_tokens(pool: PgPool) {
     let (_, body) = get(&h, Some(&s)).await;
     assert_eq!(body["month_tokens_used"], json!(15));
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_audit_entry_keeps_what_the_settings_were_before(pool: PgPool) {
+    // Screen review 12: the Audit can say "from 100 to 150 messages a day".
+    let h = harness(pool).await;
+    let asha = h.admin_user().await;
+    let s = h.session_for(asha).await;
+    let body = json!({ "enabled": true, "daily_messages": 150, "monthly_tokens": 5_000_000 });
+    assert_eq!(put(&h, &s, body).await, StatusCode::OK);
+    let data: Value = sqlx::query_scalar(
+        "select data from app.audit_events where action = 'assistant.settings_changed' order by at desc, id desc limit 1",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(data["daily_messages"], 150);
+    assert_eq!(
+        data["before"],
+        json!({ "enabled": false, "daily_messages": 100, "monthly_tokens": 20_000_000 })
+    );
+}

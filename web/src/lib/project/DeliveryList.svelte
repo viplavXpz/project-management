@@ -286,6 +286,7 @@
 	}
 </script>
 
+{#snippet startButton()}
 	{#if s.can.upload && !s.archived && !s.readOnly && !open}
 		<div class="start">
 			{#if s.deliveryMilestone}
@@ -296,10 +297,15 @@
 			<FormMessage message={messages.start ?? ''} />
 		</div>
 	{/if}
+{/snippet}
+
+	{#if s.finals.length > 0}{@render startButton()}{/if}
 
 	{#if s.finals.length === 0}
 		<EmptyState testid="no-finals" line={s.can.upload && !s.archived && !s.readOnly && !s.deliveryMilestone ? 'No final files yet. Add a final delivery milestone to the plan first.' : 'No final files yet.'} />
 	{/if}
+	<!-- The same order as the brief: the heading, one empty sentence, the button under it. -->
+	{#if s.finals.length === 0}{@render startButton()}{/if}
 
 	{#each s.finals as v (v.id)}
 		{@const blocker = releaseBlocker(v.items)}

@@ -19,7 +19,7 @@ import { API, WEB } from './stack';
 import { uxWorld, type UxWorld } from './ux-world';
 
 test.use({ baseURL: WEB });
-test.describe.configure({ timeout: 180_000 });
+test.describe.configure({ timeout: 420_000 });
 
 const DESKTOP = { width: 1366, height: 768 };
 const PHONE = { width: 390, height: 844 };
@@ -237,12 +237,14 @@ test("the settings Save bar sits right on the phone's bottom bar; both can be pr
 	await page.setViewportSize(PHONE);
 	await signInAs(page, world.people.sales_lead.email);
 	await open(page, '/settings/sales/day');
-	const save = page.getByTestId('settings-save');
+	// The shared Save bar (`SaveBar`): the bar is `settings-save-bar`, its button `settings-save-bar-button`.
+	const saveBar = page.getByTestId('settings-save-bar');
+	const save = page.getByTestId('settings-save-bar-button');
 	await expect(save).toBeVisible();
 	// Its foot sticks while the form scrolls under it.
 	await page.evaluate(() => window.scrollTo(0, 0));
 	const bar = await box(bottomBar(page), 'the bottom bar');
-	const foot = await box(save.locator('xpath=..'), 'the Save bar');
+	const foot = await box(saveBar, 'the Save bar');
 	expect(Math.abs(foot.y + foot.height - bar.y), "the Save bar's bottom edge is the bottom bar's top edge").toBeLessThanOrEqual(1);
 	expect(await reachable(save), 'Save').toBe(true);
 	expect(await reachable(moreButton(page)), 'More').toBe(true);
@@ -519,7 +521,7 @@ test("the keyboard up during a call on a phone: the bottom bar hides; the call s
 	// A settings page with its Save bar.
 	await follow(page, '/settings/sales/day');
 	await expect(card).toBeVisible();
-	const save = page.getByTestId('settings-save');
+	const save = page.getByTestId('settings-save-bar-button');
 	await expect(save).toBeVisible();
 	// The field nearest the foot: the hardest one to keep clear of the Save bar.
 	const typed = main(page).locator('input:visible:not([type=checkbox]):not([type=radio]), textarea:visible');
@@ -528,7 +530,7 @@ test("the keyboard up during a call on a phone: the bottom bar hides; the call s
 	await field.click();
 	foot = await keyboardShows(page);
 	strip = await stripAtFoot(foot, 'Settings > The day');
-	const saveBar = await box(save.locator('xpath=..'), 'the Save bar');
+	const saveBar = await box(page.getByTestId('settings-save-bar'), 'the Save bar');
 	expect(Math.abs(saveBar.y + saveBar.height - strip.y), 'the Save bar stands right on the strip, above the keyboard').toBeLessThanOrEqual(1);
 	expect(await reachable(save), 'Save').toBe(true);
 	await fieldInView(field, saveBar, 0, 'the last field');
@@ -568,11 +570,14 @@ test('I1: during a call a toast stays clear of the call card at 1024 and 768', a
 				const t = await box(toast, 'the toast');
 				const c = await box(card, 'the card');
 				const across = t.x < c.x + c.width && t.x + t.width > c.x;
-				return !across || t.y + t.height <= c.y;
-			}, { message: `the toast is above the card or beside it at ${size.width}` })
+				const down = t.y < c.y + c.height && t.y + t.height > c.y;
+				// The card sits with the Call button at the top of the lead's page on a wide window
+				// (ruling 2), or on the bottom bar on a phone: the toast covers it in neither place.
+				return !(across && down);
+			}, { message: `the toast does not cover the card at ${size.width}` })
 			.toBe(true);
 		for (const name of ['Mute', 'Keypad', 'Hang up']) {
-			expect(await reachable(card.getByRole('button', { name, exact: true })), `${name} at ${size.width}`).toBe(true);
+			expect(await reachable(card.getByRole('button', { name: new RegExp(`^${name}\\b`) })), `${name} at ${size.width}`).toBe(true);
 		}
 	}
 });

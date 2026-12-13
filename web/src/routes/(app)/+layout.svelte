@@ -55,6 +55,8 @@
 	import { backFromSettings, barItems, brandName, inSettings, mainGroups, menuPath, settingsGroups, settingsPlace } from '$lib/shell/items';
 	import Sidebar from '$lib/shell/Sidebar.svelte';
 	import TopStrip from '$lib/shell/TopStrip.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { CHEVRON_LEFT } from '$lib/ui/icons';
 	import BottomBar from '$lib/shell/BottomBar.svelte';
 	import MoreSheet from '$lib/shell/MoreSheet.svelte';
 	import Find from '$lib/shell/Find.svelte';
@@ -124,7 +126,7 @@
 	});
 
 	// The page area (spec "Floating and fixed pieces"): `--page-left` follows the sidebar's fold
-	// (`html[data-sidebar]`, tokens.css), `--page-width` the page's own width, so toasts and
+	// (`html[data-sidebar]`, tokens.css), `--page-width` the page area's width (the column), so toasts and
 	// dialogs centre on the page and the loading bar starts at its edge.
 	$effect(() => {
 		document.documentElement.dataset.sidebar = fold.folded ? 'folded' : 'open';
@@ -134,9 +136,12 @@
 		const el = mainEl;
 		const root = document.documentElement;
 		if (!el || topShell) return;
-		const write = () => root.style.setProperty('--page-width', `${el.getBoundingClientRect().width}px`);
+		// The page area is the column beside the sidebar, not `main`: a page narrower than the area
+		// is centred in it (margin auto), so its own width is not where the toast or dialog centres.
+		const area = el.parentElement ?? el;
+		const write = () => root.style.setProperty('--page-width', `${area.getBoundingClientRect().width}px`);
 		const sizes = new ResizeObserver(write);
-		sizes.observe(el);
+		sizes.observe(area);
 		write();
 		return () => {
 			sizes.disconnect();
@@ -246,9 +251,9 @@
 	const settingsHref = $derived(
 		access.health && problems > 0 ? '/settings/health' : (settingsMenu[0]?.items[0]?.href ?? '/settings/notifications')
 	);
-	// Help and its walk-throughs are for the studio's people only.
+	// Help: the studio's people get the walk-throughs with it; a client gets the answers and the studio's contact.
 	const help = $derived<MenuEntry[]>(
-		data.me.side === 'studio' ? [{ label: 'Help', href: page.params.id ? `/help?project=${page.params.id}` : '/help' }] : []
+		data.me.side === 'studio' ? [{ label: 'Help', href: page.params.id ? `/help?project=${page.params.id}` : '/help' }] : [{ label: 'Help', href: '/help' }]
 	);
 	const leave = $derived<MenuEntry[]>(preview ? [{ label: 'Leave the preview', onselect: () => void exitPreview() }] : []);
 	// The sidebar's account button (and More): Help, Sign out, and in a preview Leave the preview.
@@ -263,7 +268,10 @@
 		{ label: 'Sign out', onselect: () => void signOut() },
 		...leave
 	]);
-	const width = $derived(page.error ? 'read' : page.data.width === 'read' ? 'read' : 'wide');
+	// A table page (People, Companies, Today) asks for `width: 'table'` from its load: 1,600 px.
+	const width = $derived(
+		page.error ? 'read' : page.data.width === 'read' ? 'read' : page.data.width === 'table' ? 'table' : page.data.width === 'list' ? 'list' : 'wide'
+	);
 
 	let moreOpen = $state(false);
 	// The counts that live inside More (not on the bar), and Settings' problems there: a dot on More.
@@ -346,7 +354,7 @@
 <a class="skip-link" href="#main">Skip to content</a>
 {#if topShell}
 	<div class="app top" class:previewing={preview} data-shell="top">
-		<TopBar person={data.me.display_name} account={topAccount} focused={page.data.topBar} mark={problems > 0 ? settingsName : ''}>
+		<TopBar person={data.me.display_name} account={topAccount} focused={page.data.topBar} mark={problems > 0 ? settingsName : ''} helpHref={data.me.side === 'client' ? '/help' : undefined}>
 			{#snippet phone()}<PhonePill />{/snippet}
 			{#snippet ask()}<AskButton />{/snippet}
 			{#snippet bell()}<NoticeBell readOnly={preview} />{/snippet}
@@ -391,7 +399,16 @@
 			{#if whatsappPhone !== null}
 				<WhatsAppNotice phone={whatsappPhone || undefined} ondone={() => (whatsappPhone = null)} />
 			{/if}
-			<main class="content" class:read={width === 'read'} class:calling={callingLayout.open} id="main" tabindex="-1" bind:this={mainEl}>
+			<main class="content" class:read={width === 'read'} class:table={width === 'table'} class:list={width === 'list'} class:calling={callingLayout.open} id="main" tabindex="-1" bind:this={mainEl}>
+				{#if settingsMode && wide !== true}
+					<!-- A phone has no Settings menu beside the page: this small link opens the grouped list of
+					     every settings page (More, in Settings mode), from any settings page (review 10, menu 5). -->
+					<div class="phone-only">
+						<button type="button" class="settings-back" aria-haspopup="dialog" onclick={() => (moreOpen = true)} data-testid="settings-list-link">
+							<Icon path={CHEVRON_LEFT} size={18} />Settings
+						</button>
+					</div>
+				{/if}
 				{@render children()}
 			</main>
 			{#if wide !== true}
@@ -413,6 +430,7 @@
 			{problems}
 			mode={settingsMode ? 'settings' : 'main'}
 			{backHref}
+			bar={settingsMode ? [] : barItems(groups).map((i) => i.href)}
 			setup={setupBlock ? moreSetup : undefined}
 			returnFocus={() => moreButton}
 		/>
@@ -459,15 +477,25 @@
 		flex: 1;
 		min-width: 0;
 	}
-	/* Spec Part 2, rule 1: two widths, wide (1,120 px) and reading (720 px), both starting 32 px
-	   from the sidebar (16 px on a phone); nothing is centred, so titles line up page to page. */
+	/* Two widths, wide (1,120 px) and reading (720 px), each centred in the page area (the owner,
+	   12 Dec 2026: a wide monitor must not leave all its spare width on the right). With no spare
+	   width a page starts 32 px from the sidebar (16 px on a phone). */
 	:where(.side) .content {
 		max-width: calc(var(--page) + 2 * var(--space-6));
-		margin: 0;
+		margin: 0 auto;
 		padding: var(--space-5) var(--space-6) var(--space-8);
 	}
 	:where(.side) .content.read {
 		max-width: calc(var(--read) + 2 * var(--space-6));
+	}
+	/* A settings list (People, Roles, Clients): 56 rem, so a row's name and its last cells stay
+	   within sight of each other (one rule: a settings form is 720 px, a settings list 56 rem). */
+	:where(.side) .content.list {
+		max-width: calc(56rem + 2 * var(--space-6));
+	}
+	/* A table page: 1,600 px, so more columns fit before the table scrolls sideways. */
+	:where(.side) .content.table {
+		max-width: calc(1600px + 2 * var(--space-6));
 	}
 	/* The calling layout (Part 4): the wide page plus the 280 px queue column and its gap. */
 	:where(.side) .content.calling {
@@ -481,6 +509,28 @@
 		:where(.side) .content.read {
 			max-width: calc(var(--read) + 2 * var(--space-4));
 		}
+		:where(.side) .content.table {
+			max-width: calc(1600px + 2 * var(--space-4));
+		}
+		:where(.side) .content.list {
+			max-width: calc(56rem + 2 * var(--space-4));
+		}
+	}
+	.settings-back {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		min-height: var(--hit);
+		margin: calc(-1 * var(--space-2)) 0 var(--space-1) calc(-1 * var(--space-2));
+		padding: 0 var(--space-2);
+		border: 0;
+		background: none;
+		color: var(--text-2);
+		font: var(--t-label);
+		cursor: pointer;
+	}
+	.settings-back:hover {
+		color: var(--text-strong);
 	}
 	/* Before hydration both are drawn: only the one that fits shows. */
 	.wide-only,

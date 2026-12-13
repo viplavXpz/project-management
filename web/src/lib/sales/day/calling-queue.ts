@@ -20,6 +20,20 @@ export interface QueueRow {
 	section: string;
 	/** Called today (or its outcome saved here). */
 	done: boolean;
+	/** Why this lead is due, short, for the right of the row: "11:30 am" (a timed call-back),
+	 *  "try 2 of 5", "2 days late". Missing for a fresh lead (the heading says so) and a done one. */
+	reason?: string;
+}
+
+/** The server's reason for a row of Today as the rep reads it in a narrow column: "attempt 2 of 5"
+ *  is "try 2 of 5", "today" is "Today"; "new" says nothing (the "Fresh" heading does); who the rep
+ *  covers for is left to the table. */
+export function queueReason(reason: string | null | undefined): string {
+	const bare = (reason ?? '').replace(/\s*·\s*covering for .+$/, '').trim();
+	const attempt = /^attempt (\d+) of (\d+)$/.exec(bare);
+	if (attempt) return `try ${attempt[1]} of ${attempt[2]}`;
+	if (bare === '' || bare === 'new') return '';
+	return bare === 'today' ? 'Today' : bare;
 }
 
 export interface QueuePosition {
@@ -37,7 +51,7 @@ export const QUEUE_TODAY = 'today';
 export const QUEUE_FOLD_KEY = 'xp.queue.folded';
 export const DONE_HEADING = 'Done today';
 
-type Item = { person_id: string; name: string; company_name?: string | null };
+type Item = { person_id: string; name: string; company_name?: string | null; reason?: string | null };
 type Listed = {
 	sections: { key: string; label: string; total: number; items: Item[] }[];
 	done_today?: Item[];
@@ -52,7 +66,8 @@ export function queueOf(today: Listed): QueueRow[] {
 		for (const i of s.items) {
 			if (listed.has(i.person_id)) continue;
 			listed.add(i.person_id);
-			rows.push({ id: i.person_id, name: i.name, company: i.company_name ?? null, section: s.heading, done: called.has(i.person_id) });
+			const why = called.has(i.person_id) ? '' : queueReason(i.reason);
+			rows.push({ id: i.person_id, name: i.name, company: i.company_name ?? null, section: s.heading, done: called.has(i.person_id), ...(why ? { reason: why } : {}) });
 		}
 	}
 	for (const d of today.done_today ?? []) {
@@ -107,7 +122,7 @@ export function mergeQueue(
 	const out: QueueRow[] = [];
 	for (const p of prev) {
 		const f = byId.get(p.id);
-		if (f) out.push({ ...p, name: f.name, company: f.company, done: f.done || saved.has(p.id) });
+		if (f) out.push({ ...p, name: f.name, company: f.company, reason: f.reason, done: f.done || saved.has(p.id) });
 		else if (saved.has(p.id)) out.push({ ...p, done: true });
 		else if (keep.has(p.id)) out.push(p);
 	}

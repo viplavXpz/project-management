@@ -9,7 +9,7 @@
 	import type { ClientProject } from '$lib/project/types';
 	import Status from '$lib/ui/Status.svelte';
 	import type { ReviewStateClient } from './types';
-	import { approvalLine, askWhom, stepStatus, type Timeline } from './words';
+	import { approvalLine, askWhom, dateTag, stepStatus, type Timeline } from './words';
 
 	let { id, progress, project, review }: {
 		id: string;
@@ -24,6 +24,8 @@
 	const reviewOf = (r: Timeline) => review?.milestones.find((m) => m.milestone_id === r.milestone_id);
 	const needOf = (r: Timeline) => progress.needs_you.find((n) => n.kind === 'review' && n.version_id === r.version?.version_id);
 	const asks = $derived(askWhom(progress.contact));
+	/** A date the studio asks to change waits for the person's yes. */
+	const askedAbout = (r: Timeline) => progress.needs_you.some((n) => n.kind === 'decide_date_change' && n.milestone_name === r.name);
 </script>
 
 <!-- svelte-ignore a11y_no_redundant_roles -->
@@ -45,11 +47,14 @@
 					{#if m.approved_how.how === 'recorded' && m.approved_how.note}<span class="how">“{m.approved_how.note}”</span>{/if}
 				{/if}
 			</div>
-			<span class="date num"
-				>{r.due_on ? `${late ? 'Was ' : ''}${rowDay(r.due_on, today)}` : ''}{#if r.due_on && !r.agreed && !['approved', 'done'].includes(r.state)}{' '}<small
-						>not agreed yet</small
-					>{/if}</span
-			>
+			<span class="date num">
+				{#if r.due_on}
+					{late ? 'Was ' : ''}{rowDay(r.due_on, today)}
+					{#if dateTag(r, askedAbout(r))}{@const t = dateTag(r, askedAbout(r))!}<small class="tag" data-testid="date-tag"><Status kind={t.kind} text={t.text} /></small>{/if}
+				{:else}
+					<span class="unset">Date to be set</span>
+				{/if}
+			</span>
 			<span class="state"><Status kind={s.kind} text={s.text} /></span>
 		</li>
 	{/each}
@@ -97,10 +102,19 @@
 	.date {
 		color: var(--text);
 	}
+	.unset {
+		color: var(--text-2);
+	}
 	small {
 		display: block;
+		margin-top: var(--space-1);
 		font: var(--t-label);
 		font-weight: 400;
+	}
+	/* The version's name is a link: it reads as one. */
+	.what a {
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 	@media (max-width: 767px) {
 		li {

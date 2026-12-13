@@ -66,11 +66,13 @@
 		height: 8px;
 		border-radius: 2px;
 		background: var(--surface-3, #3d3d3d);
+		/* An empty day still has an edge, so the bar reads as "three days" on a dark row. */
+		box-shadow: inset 0 0 0 1px var(--control-line);
 	}
 	.mini i {
 		flex: none;
-		width: 10px;
-		height: 6px;
+		width: 12px;
+		height: 8px;
 		border-radius: 1px;
 	}
 	.continuous {
@@ -78,19 +80,22 @@
 		height: 8px;
 		border-radius: 2px;
 		background: var(--surface-3, #3d3d3d);
+		box-shadow: inset 0 0 0 1px var(--control-line);
 		overflow: hidden;
 	}
 	.mini .continuous {
 		width: 60px;
-		height: 6px;
+		height: 8px;
 	}
 	.continuous i {
+		box-shadow: none;
 		position: absolute;
 		inset: 0 auto 0 0;
 		height: auto;
 	}
 	i.fill {
 		background: var(--text-2);
+		box-shadow: none;
 	}
 	.last_day i.fill {
 		background: var(--warning);

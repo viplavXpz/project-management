@@ -23,9 +23,8 @@ async function hydrated(page: Page) {
 	await page.locator('html[data-hydrated]').waitFor();
 }
 
-function section(page: Page, key: 'due' | 'timed' | 'retry' | 'fresh') {
-	return page.getByTestId(`today-${key}`);
-}
+/** Today is one table: its sections are group rows (`.section`) with the rows after them. */
+const headings = (page: Page) => page.locator('[role="grid"] .section');
 
 test('Today is one queue: only the sections with people, a Call button on each row', async ({ page, request }) => {
 	const f = await salesFixture(request);
@@ -38,21 +37,20 @@ test('Today is one queue: only the sections with people, a Call button on each r
 	await expect(page.getByTestId('today-progress')).toHaveText('0 of 50 called');
 	await expect(page.getByTestId('today-bar')).toHaveAttribute('aria-valuenow', '0');
 	// Every person rep A owns is a fresh lead (the top-up may add the unassigned ones). A section
-	// with nobody has no heading and no box.
-	await expect(page.getByRole('heading', { name: /^Fresh/ })).toBeVisible();
-	for (const empty of ['due', 'timed', 'retry'] as const) await expect(section(page, empty)).toHaveCount(0);
-	for (const p of mine) await expect(section(page, 'fresh')).toContainText(p.name);
+	// with nobody has no group row.
+	await expect(headings(page)).toHaveText([/^Fresh \d+$/]);
+	for (const p of mine) await expect(page.getByTestId('today-list')).toContainText(p.name);
 	const others = f.people.filter((p) => p.owner_id === f.rep_b.id);
 	for (const p of others) await expect(page.getByTestId('today-list')).not.toContainText(p.name);
-	// Fresh rows (UI review finding 2): no "new" and no status pill (the Fresh heading says it);
-	// the first line is the company, and never a raw code.
-	const first = section(page, 'fresh').getByTestId(/today-row/).first();
-	await expect(first.locator('.date')).toHaveText('');
+	// Fresh rows: no status pill (the Fresh group row says it); Why now says "New lead" in words, and
+	// the company is a name, never a raw code.
+	const first = page.getByTestId('table-row').first();
 	await expect(first.locator('.ui-pill')).toHaveCount(0);
-	await expect(first).not.toContainText(/Unknown|New lead/);
-	await expect(first.locator('.detail')).not.toHaveText('');
+	await expect(first).not.toContainText(/Unknown/);
+	await expect(first.locator('[data-col="why_now"]')).toHaveText('New lead');
+	await expect(first.locator('[data-col="company"]')).not.toHaveText('');
 	// A Call button per row opens the lead and dials it; pressing the name only opens the lead.
-	await expect(section(page, 'fresh').getByTestId('row-call').first()).toBeVisible();
+	await expect(page.getByTestId('row-call').first()).toBeVisible();
 	await page.getByTestId('start-calling').click();
 	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+\?(call=1&)?queue=today$/);
 	await expect(page.getByTestId('call-main')).toBeVisible();
@@ -64,7 +62,7 @@ test('Today on a phone: one compact row per lead with a round 44 px Call, and th
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	const row = section(page, 'fresh').getByTestId(/today-row/).first();
+	const row = page.getByTestId(/today-row/).first();
 	const call = row.getByTestId('row-call');
 	await expect(call).toBeVisible();
 	const box = (await call.boundingBox())!;
@@ -132,7 +130,7 @@ test("the sales lead sees a rep's day read-only", async ({ page, request }) => {
 	await hydrated(page);
 	await expect(page.getByTestId('today-viewing')).toContainText("You are viewing Ravi's day");
 	await expect(page.getByTestId('start-calling')).toHaveCount(0);
-	await expect(section(page, 'fresh').getByRole('link')).toHaveCount(0);
+	await expect(page.getByTestId('today-list').getByRole('link')).toHaveCount(0);
 	// A rep cannot do the same.
 	await signInAs(page, f.rep_b.email);
 	const res = await page.goto(`/sales/today?rep=${f.rep_a.id}`);
@@ -185,7 +183,7 @@ test('day settings: the lead changes a rep target and the Admin sees the Team se
 	await expect(page.getByTestId('day-settings')).toBeVisible();
 	// One section per page. Team is for everyone with sales settings, the lead too; Calling for
 	// whoever runs calling (the lead does).
-	await expect(settingsNav(page).locator('a[href^="/settings/sales/"]')).toHaveText(['Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email templates', 'Team board', 'Reasons']);
+	await expect(settingsNav(page).locator('a[href^="/settings/sales/"]')).toHaveText(['Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email templates', 'Team board', 'Closing reasons']);
 	const row = page.getByTestId('rep-row').filter({ hasText: 'Ravi' });
 	await row.getByRole('button', { name: /more for/i }).click();
 	await page.getByRole('menuitem', { name: 'Change day…' }).click();
@@ -211,11 +209,11 @@ test('follow-up settings: the lead sets Later today and a closer after the meeti
 	await expect(box.getByTestId('follow-up-template')).toContainText('CGI call follow-up');
 	await expect(box.getByTestId('follow-up-closer')).toContainText('Nobody');
 	await box.getByTestId('later-today-hours').fill('9');
-	await page.getByTestId('settings-save').click();
+	await page.getByTestId('settings-save-bar-button').click();
 	await expect(box.getByText('Use 1 to 8 hours.')).toBeVisible();
 	await box.getByTestId('later-today-hours').fill('2');
 	await pickOption(box.getByTestId('follow-up-closer'), 'Rina Rep');
-	await page.getByTestId('settings-save').click();
+	await page.getByTestId('settings-save-bar-button').click();
 	await expect(page.getByText('Follow-up settings saved')).toBeVisible();
 	await page.reload();
 	await hydrated(page);

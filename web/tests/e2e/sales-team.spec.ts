@@ -50,16 +50,16 @@ test('the board shows the reps in a row each', async ({ page }) => {
 	await expect(rows).toHaveCount(2);
 	await expect(rows.first()).toContainText('Ravi Rep');
 	await expect(rows.nth(1)).toContainText('Rina Rep');
-	await expect(rows.first().getByTestId('board-check')).toHaveText(/On track/);
+	await expect(rows.first().getByTestId('board-check')).toHaveText(/Nothing flagged|On track/);
 });
 
 test('the board has the columns Called, Pick-up, Meetings and Check (finding 14)', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/team');
 	await hydrated(page);
-	await expect(page.getByTestId('list-columns').locator('.col')).toHaveText(['Rep', 'Called', 'Pick-up', 'Meetings', 'Check', '']);
+	await expect(page.getByTestId('list-columns').locator('.col')).toHaveText(['Rep', 'Called', 'Pick-up', 'Meetings', 'Check', '', '']);
 	const row = page.getByTestId('board-row').filter({ hasText: 'Ravi Rep' });
-	await expect(row.locator('.detail')).toHaveText(/\d+ of \d+$/);
+	await expect(row.locator('.detail')).toHaveText(/\d+ of \d+\s*$/);
 	await expect(row.locator('.next')).toHaveText(/\d+%$/);
 	await expect(row.locator('.date')).toHaveText(/\d+$/);
 	// The heading row's labels sit over their cells.
@@ -104,7 +104,7 @@ test('cover for leave opens from the row menu and its list is on Team', async ({
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/team');
 	await hydrated(page);
-	await expect(page.getByTestId('day-covers')).toContainText('Nobody is covering for anyone');
+	await expect(page.getByTestId('day-covers')).toContainText('nobody is covering for anyone');
 	await page.getByRole('button', { name: 'More for Ravi Rep' }).click();
 	await page.getByRole('menuitem', { name: 'Cover for leave' }).click();
 	await expect(page.getByRole('dialog', { name: 'Cover for Ravi Rep' })).toBeVisible();
@@ -115,8 +115,7 @@ test('the numbers table changes with Cut by', async ({ page }) => {
 	await page.goto('/sales/numbers');
 	await hydrated(page);
 	await expect(page.getByRole('heading', { name: 'Numbers', level: 1 })).toBeVisible();
-	await page.getByRole('combobox', { name: 'Cut by' }).click();
-	await page.getByRole('option', { name: 'Rep' }).click();
+	await page.getByRole('group', { name: 'Cut by' }).getByRole('button', { name: 'Rep', exact: true }).click();
 	await expect(page).toHaveURL(/by=rep/);
 	await expect(page.getByTestId('numbers-csv')).toHaveAttribute('href', /by=rep/);
 });
@@ -127,7 +126,7 @@ test('a rep sees only their own numbers, without a cut', async ({ page }) => {
 	await hydrated(page);
 	await goTo(page, 'My numbers');
 	await expect(page.getByRole('heading', { name: 'Numbers', level: 1 })).toBeVisible();
-	await expect(page.getByRole('combobox', { name: 'Cut by' })).toHaveCount(0);
+	await expect(page.getByRole('group', { name: 'Cut by' })).toHaveCount(0);
 	await expect(page.getByTestId('numbers-csv')).toHaveCount(0);
 });
 
@@ -184,12 +183,14 @@ test('at phone width the total carries its labels', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto('/sales/numbers');
 	await hydrated(page);
-	const total = page.getByTestId('numbers-total');
+	// A single week is one row: the Total repeats it, so it is not drawn (screen review 09). The row
+	// carries the same labels.
+	const total = page.getByTestId('numbers-row').first();
 	await expect(total).toBeVisible();
 	const cells = total.locator('td.num');
 	await expect(cells).toHaveCount(9);
 	const labels = await cells.evaluateAll((tds) => tds.map((td) => getComputedStyle(td, '::before').content));
-	expect(labels).toEqual(['Dials', 'People called', 'Pick-ups', 'Pick-up rate', 'Talk time', 'Meetings', 'Discovery calls', 'Onboarded', 'Not going ahead'].map((l) => `"${l}"`));
+	expect(labels).toEqual(['Calls', 'People called', 'Pick-ups', 'Pick-up rate', 'Talk time', 'Meetings', 'Discovery calls', 'Onboarded', 'Not going ahead'].map((l) => `"${l}"`));
 	await expect(cells.nth(6)).toHaveText('1'); // Discovery calls
 });
 

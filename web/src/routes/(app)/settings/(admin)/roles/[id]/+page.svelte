@@ -10,7 +10,8 @@
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import CapabilityGroups from '$lib/components/CapabilityGroups.svelte';
-	import SettingsFoot from '$lib/sales/settings/SettingsFoot.svelte';
+	import SaveBar from '$lib/ui/SaveBar.svelte';
+	import { adminCapsGained, changedCaps } from '$lib/admin/roles';
 
 	let { data } = $props();
 
@@ -28,7 +29,17 @@
 	let ready = $state(false);
 	onMount(() => (ready = true));
 
+	let justSaved = $state(false);
 	const isNew = $derived(data.mode === 'new');
+	/** What differs from the role as loaded: the name, the project access, each box. */
+	const flips = $derived(changedCaps(data.initial.caps, caps));
+	const dirty = $derived(name !== data.initial.name || (data.side === 'studio' && scope !== data.initial.scope) || flips.length > 0);
+	const people = $derived(data.role?.member_count ?? 0);
+	/** Admin-level rights being turned on: asked about before saving. */
+	const gained = $derived(adminCapsGained(data.initial.caps, caps));
+	const WARN = 'Admin-level right: gives access to Settings or to other people';
+	const flagged = $derived(Object.fromEntries(adminCapsGained([], data.groups.flatMap((g) => g.caps.map((c) => c.key))).map((k) => [k, WARN])));
+	const labelOf = (key: string) => data.groups.flatMap((g) => g.caps).find((c) => c.key === key)?.label ?? key;
 	/** The Admin role: nothing in it can change, so its Save says why it is grey. */
 	const nothingToSave = $derived(!isNew && (data.role?.caps_fixed ?? false) && (data.role?.scope_fixed ?? false));
 	const capsFixed = $derived(data.role?.caps_fixed ?? false);
@@ -53,6 +64,14 @@
 			});
 			if (!ok) return;
 		}
+		if (!isNew && gained.length > 0) {
+			const ok = await confirmAction({
+				title: 'Turn on rights that hand over the keys?',
+				body: `${gained.map(labelOf).join(', ')} ${gained.length === 1 ? 'gives' : 'give'} people with this role access to Settings or to other people.${people > 0 ? ` ${people} ${people === 1 ? 'person has' : 'people have'} this role, and it applies at once.` : ''}`,
+				confirmLabel: 'Turn them on'
+			});
+			if (!ok) return;
+		}
 		const body: Record<string, unknown> = { name: name.trim() };
 		if (!capsFixed) body.caps = caps;
 		if (data.side === 'studio' && !scopeFixed) body.project_scope = scope;
@@ -72,11 +91,12 @@
 			}
 		);
 		message = messageOf(result);
+		if (result.status === 'ok') justSaved = true;
 	}
 </script>
 
 <svelte:head>
-	<title>{heading} · Xperienz</title>
+	<title>{heading} · Roles · Settings · Xperienz</title>
 </svelte:head>
 
 <PageHeader title={heading} parent={{ label: 'Roles', href: `/settings/roles?side=${data.side}` }} />
@@ -92,6 +112,9 @@
 	</div>
 {:else}
 <form onsubmit={save} novalidate>
+	{#if !isNew}
+		<p class="reach" data-testid="role-people">{people} {people === 1 ? 'person has' : 'people have'} this role. Changes apply at once.</p>
+	{/if}
 	<div class="top ui-form">
 		<Field label="Name" width="full" hint={nameFixed ? "The Admin role's name can't be changed." : 'Up to 80 characters.'}>
 			{#snippet children(a)}<input class="input" type="text" bind:value={name} maxlength="80" required disabled={nameFixed} {...a.input} />{/snippet}
@@ -131,7 +154,7 @@
 			<a href="/help/sharing-and-qc">What the project setting allows</a>
 		</p>
 	{/if}
-	<CapabilityGroups groups={data.groups} bind:selected={caps} fixed={capsFixed} />
+	<CapabilityGroups groups={data.groups} bind:selected={caps} fixed={capsFixed} {flagged} changed={flips} />
 	{#if !capsFixed && caps.length === 0}
 		<p class="muted" data-testid="no-permissions">No permissions are ticked: people with this role will not be able to do anything.</p>
 	{/if}
@@ -139,20 +162,10 @@
 	{#if message}
 		<FormMessage {message} />
 	{/if}
-	<SettingsFoot>
+	<SaveBar {dirty} busy={mutator.busy} saved={justSaved} label="Save role">
 		<a class="btn quiet" href={`/settings/roles?side=${data.side}`}>Cancel</a>
 		{#if nothingToSave}<span class="reason" id="role-save-why">Nothing in this role can be changed.</span>{/if}
-		<button
-			class="btn"
-			type="submit"
-			disabled={!ready}
-			aria-disabled={mutator.busy || nothingToSave ? 'true' : undefined}
-			aria-describedby={nothingToSave ? 'role-save-why' : undefined}
-			onclick={(e) => {
-				if (nothingToSave) e.preventDefault();
-			}}>Save role</button
-		>
-	</SettingsFoot>
+	</SaveBar>
 </form>
 {/if}
 
@@ -167,6 +180,10 @@
 		margin: 0 0 var(--space-2);
 		font: var(--t-label);
 		color: var(--text-2);
+	}
+	.reach {
+		margin: 0 0 var(--space-4);
+		color: var(--text-strong);
 	}
 	.buttons {
 		display: flex;

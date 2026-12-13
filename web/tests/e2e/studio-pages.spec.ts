@@ -55,14 +55,9 @@ test('three_comments_from_whatsapp_then_assigned_both_from_the_home @ci', async 
 	const clicks = await countClicks(page);
 
 	const row = page.getByTestId('waiting').getByTestId('thing').filter({ hasText: 'review Review fixture' });
-	// "Copy message" waits in the row's "⋯" menu: reached, opened and chosen with the keyboard alone.
+	// Screen review 13 Dec: a waiting row's own button is "Copy a reminder" (the chase); recording their answer waits in "...".
 	await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-	await row.getByRole('button', { name: /^More for/ }).focus();
-	await page.keyboard.press('Enter');
-	// The menu holds "Record the client's answer" first, then "Copy message": both by keyboard.
-	await expect(page.getByRole('menuitem', { name: "Record the client's answer" })).toBeFocused();
-	await page.keyboard.press('ArrowDown');
-	await expect(page.getByRole('menuitem', { name: 'Copy message' })).toBeFocused();
+	await row.getByRole('button', { name: /^Copy a reminder/ }).focus();
 	await page.keyboard.press('Enter');
 	await expect(toast(page, 'Message copied')).toBeVisible();
 	// Recording the client's answer is in the row's "..." too, never a button on every row.
@@ -242,17 +237,13 @@ test('the_project_head_stays_put_on_every_tab_and_people_opens_in_place', async 
 		// The same name, the tabs at the same height and the buttons at the same place: nothing moves.
 		expect(await where(), tab).toEqual(overview);
 	}
-	// "People" is a panel over the page the person is on, never a jump to the overview.
+	// "People" is a page like the others (screen review 13 Dec) with its own tab current; the old panel address lands on it.
 	await page.getByTestId('project-tab-people').click();
-	await expect(page.getByTestId('side-panel').getByRole('heading', { name: 'People', exact: true })).toBeVisible();
-	expect(new URL(page.url()).pathname).toBe(`${base}/history`);
-	await page.keyboard.press('Escape');
-	await expect(page.getByTestId('side-panel')).toBeHidden();
-	// The head has no People button any more (the tab is the one way); a link to the panel opens it on this page.
-	await expect(page.getByRole('button', { name: /^People/ })).toHaveCount(0);
-	await open(page, `${base}/versions?open=people`);
-	await expect(page.getByTestId('side-panel').getByRole('heading', { name: 'People', exact: true })).toBeVisible();
-	await page.keyboard.press('Escape');
+	await expect(page).toHaveURL(new RegExp(`${base}/people$`));
+	await expect(page.getByTestId('project-tab-people')).toHaveAttribute('aria-current', 'page');
+	await open(page, `${base}?open=people`);
+	await expect(page).toHaveURL(new RegExp(`${base}/people$`));
+	await open(page, `${base}/history`);
 	// "Client said…" opens here too; the rare things in "..." open on the overview.
 	await expect(await openSaid(page)).toContainText('Alpha');
 	await page.keyboard.press('Escape');
@@ -378,14 +369,16 @@ test('fix_wave_projects_count_note_beside_plan_and_no_sideways_scroll_on_a_phone
 	await open(page, '/projects');
 	const rows = await page.getByTestId('project-row').count();
 	await expect(page.locator('header.ph .meta')).toHaveText(`${rows} ${rows === 1 ? 'project' : 'projects'}`);
-	// The client's note stands beside the plan's own line when there is room.
+	// The client's note stands with the plan's own line in one quiet block (findings L2, Overview 3):
+	// the plan's state first, the note right under it, lined up on the left.
 	const base = `/projects/${seed.project_visible}`;
 	await page.setViewportSize({ width: 1280, height: 800 });
 	await open(page, base);
 	const status = (await page.getByTestId('plan-status').boundingBox())!;
 	const note = (await page.getByTestId('client-note').boundingBox())!;
-	expect(Math.abs(note.y - status.y), 'same line').toBeLessThan(30);
-	expect(note.x).toBeGreaterThan(status.x + status.width - 1);
+	expect(note.y, 'the note is under the plan line').toBeGreaterThan(status.y);
+	expect(note.y - (status.y + status.height), 'close under it').toBeLessThan(30);
+	expect(Math.abs(note.x - status.x), 'lined up').toBeLessThan(2);
 	// A phone: the note goes under the plan line, and no project tab scrolls the page sideways.
 	await page.setViewportSize({ width: 390, height: 800 });
 	for (const tab of ['', '/versions', '/files', '/history']) {

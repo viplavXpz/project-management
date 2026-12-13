@@ -104,7 +104,7 @@
 </script>
 
 <section aria-labelledby="follow-up-settings-h" class="follow-ups" data-testid="follow-up-settings">
-	<h2 id="follow-up-settings-h" class="title">Follow-ups</h2>
+	<h2 id="follow-up-settings-h" class="title">After a call</h2>
 	{#if failed}
 		<p class="muted">The follow-up settings could not be loaded.</p>
 	{:else if loaded}
@@ -116,10 +116,11 @@
 				<label class="label" for="follow-up-template">WhatsApp sent after the brochure</label>
 				<Select id="follow-up-template" bind:value={template} options={templateOptions(templates, template)} testid="follow-up-template" />
 			</div>
+			<h3 class="sub">After a meeting</h3>
 			<div class="pick">
 				<label class="label" for="follow-up-closer">Closes deals after a meeting</label>
 				<Select id="follow-up-closer" bind:value={closer} options={closerOptions(reps)} testid="follow-up-closer" />
-				<p class="muted">At “Discovery call done”, the lead and their company go to this person. Who booked the meeting stays on the lead and keeps the credit.</p>
+				<p class="muted">At “Discovery call done”, the lead and their company go to this person. Who booked the meeting stays on the lead and keeps the credit. A change applies from the next time a lead reaches “Discovery call done”.</p>
 			</div>
 			<FormMessage {message} {attempt} />
 		</form>
@@ -135,6 +136,11 @@
 	.title {
 		margin: 0 0 var(--space-4);
 		font: var(--t-strong);
+	}
+	.sub {
+		margin: var(--space-3) 0 0;
+		font: var(--t-strong);
+		color: var(--text-strong);
 	}
 	.pick {
 		display: grid;

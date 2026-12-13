@@ -1,0 +1,297 @@
+//! The columns of each table (contract section 1): id, label, kind and who may sort, filter and
+//! see them. Column ids are snake_case and stable.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ColumnKind {
+    Text,
+    Choice,
+    Date,
+    Number,
+    YesNo,
+}
+
+impl ColumnKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ColumnKind::Text => "text",
+            ColumnKind::Choice => "choice",
+            ColumnKind::Date => "date",
+            ColumnKind::Number => "number",
+            ColumnKind::YesNo => "yes_no",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Table {
+    People,
+    Companies,
+    Today,
+}
+
+impl Table {
+    pub fn parse(s: &str) -> Option<Table> {
+        match s {
+            "people" => Some(Table::People),
+            "companies" => Some(Table::Companies),
+            "today" => Some(Table::Today),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Table::People => "people",
+            Table::Companies => "companies",
+            Table::Today => "today",
+        }
+    }
+}
+
+/// One column (or, for `is_column == false`, a filter-only id).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Column {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub kind: ColumnKind,
+    pub sortable: bool,
+    pub filterable: bool,
+    /// Only for callers who hold `sales.see_all`.
+    pub see_all_only: bool,
+    /// May go into the CSV export.
+    pub exportable: bool,
+    /// False for `has_email` and `has_number`: filters only, never in a view's `columns`.
+    pub is_column: bool,
+}
+
+const fn col(id: &'static str, label: &'static str, kind: ColumnKind) -> Column {
+    Column {
+        id,
+        label,
+        kind,
+        sortable: true,
+        filterable: true,
+        see_all_only: false,
+        exportable: true,
+        is_column: true,
+    }
+}
+
+const fn see_all(c: Column) -> Column {
+    Column {
+        see_all_only: true,
+        ..c
+    }
+}
+
+const fn no_sort_filter(c: Column) -> Column {
+    Column {
+        sortable: false,
+        filterable: false,
+        exportable: false,
+        ..c
+    }
+}
+
+use ColumnKind::{Choice, Date, Number, Text, YesNo};
+
+/// The People table's 27 columns, in the contract's order.
+pub const PEOPLE: [Column; 27] = [
+    col("name", "Name", Text),
+    col("company", "Company", Text),
+    col("job_title", "Job title", Text),
+    col("status", "Status", Choice),
+    col("stage", "Stage", Choice),
+    col("follow_up", "Follow-up", Date),
+    col("last_note", "Last note", Text),
+    col("tries", "Tries", Number),
+    col("last_activity", "Last activity", Date),
+    col("last_call", "Last call", Date),
+    see_all(col("owner", "Owner", Choice)),
+    see_all(col("booked_by", "Booked by", Choice)),
+    col("country", "Country", Choice),
+    no_sort_filter(col("their_time", "Their time now", Text)),
+    col("main_number", "Main number", Text),
+    col("email", "Email", Text),
+    col("list", "List", Choice),
+    col("source", "Source", Choice),
+    col("added_on", "Added on", Date),
+    col("parked", "Parked", YesNo),
+    col("parked_on", "Parked on", Date),
+    col("do_not_contact", "Do not contact", YesNo),
+    col("no_whatsapp", "No WhatsApp", YesNo),
+    col("no_email", "No email", YesNo),
+    col("linkedin", "LinkedIn", Text),
+    col("location", "Location", Text),
+    col("time_zone", "Time zone", Text),
+];
+
+/// Filter-only ids of People and Today.
+pub const FILTER_ONLY: [Column; 2] = [
+    Column {
+        is_column: false,
+        sortable: false,
+        exportable: false,
+        ..col("has_email", "Has email", YesNo)
+    },
+    Column {
+        is_column: false,
+        sortable: false,
+        exportable: false,
+        ..col("has_number", "Has number", YesNo)
+    },
+];
+
+pub const COMPANIES: [Column; 10] = [
+    col("name", "Name", Text),
+    col("people", "People", Number),
+    col("open_leads", "Open leads", Number),
+    see_all(col("owner", "Owner", Choice)),
+    col("country", "Country", Choice),
+    col("segment", "Segment", Text),
+    col("website", "Website", Text),
+    col("location", "Location", Text),
+    col("last_activity", "Last activity", Date),
+    col("added_on", "Added on", Date),
+];
+
+const WHY_NOW: Column = Column {
+    id: "why_now",
+    label: "Why now",
+    kind: Text,
+    sortable: false,
+    filterable: false,
+    see_all_only: false,
+    exportable: false,
+    is_column: true,
+};
+
+/// The column or filter-only id `id` of `table`.
+pub fn find(table: Table, id: &str) -> Option<Column> {
+    match table {
+        Table::People => PEOPLE
+            .iter()
+            .chain(FILTER_ONLY.iter())
+            .find(|c| c.id == id)
+            .copied(),
+        Table::Companies => COMPANIES.iter().find(|c| c.id == id).copied(),
+        Table::Today => {
+            if id == "why_now" {
+                return Some(WHY_NOW);
+            }
+            PEOPLE
+                .iter()
+                .chain(FILTER_ONLY.iter())
+                .find(|c| c.id == id)
+                .copied()
+                .map(|c| Column {
+                    // Today has no sort and no export.
+                    sortable: false,
+                    exportable: false,
+                    ..c
+                })
+        }
+    }
+}
+
+/// The shown columns of `table` (not the filter-only ids), in the contract's order.
+pub fn all(table: Table) -> Vec<Column> {
+    match table {
+        Table::People => PEOPLE.to_vec(),
+        Table::Companies => COMPANIES.to_vec(),
+        Table::Today => {
+            let mut v: Vec<Column> = PEOPLE
+                .iter()
+                .map(|c| find(Table::Today, c.id).unwrap_or(*c))
+                .collect();
+            v.push(WHY_NOW);
+            v
+        }
+    }
+}
+
+/// The default columns, in order (`owner` only for see-all).
+pub fn default_columns(table: Table, sees_all: bool) -> Vec<&'static str> {
+    match table {
+        Table::People => {
+            let mut v = vec![
+                "name",
+                "company",
+                "job_title",
+                "status",
+                "follow_up",
+                "last_note",
+            ];
+            if sees_all {
+                v.push("owner");
+            }
+            v
+        }
+        Table::Companies => {
+            let mut v = vec!["name", "people", "open_leads"];
+            if sees_all {
+                v.push("owner");
+            }
+            v.push("country");
+            v
+        }
+        Table::Today => vec![
+            "name",
+            "company",
+            "job_title",
+            "why_now",
+            "last_note",
+            "their_time",
+        ],
+    }
+}
+
+/// May this caller use the column at all?
+pub fn visible(c: &Column, sees_all: bool) -> bool {
+    !c.see_all_only || sees_all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_match_the_contract() {
+        assert_eq!(all(Table::People).len(), 27);
+        assert_eq!(all(Table::Companies).len(), 10);
+        assert_eq!(all(Table::Today).len(), 28);
+    }
+
+    #[test]
+    fn filter_only_ids_are_not_columns() {
+        assert!(!find(Table::People, "has_email").unwrap().is_column);
+        assert!(find(Table::Companies, "has_email").is_none());
+        assert!(!all(Table::People).iter().any(|c| c.id == "has_number"));
+    }
+
+    #[test]
+    fn today_never_sorts_and_why_now_never_filters() {
+        assert!(all(Table::Today).iter().all(|c| !c.sortable));
+        assert!(!find(Table::Today, "why_now").unwrap().filterable);
+        assert!(find(Table::Today, "tries").unwrap().filterable);
+    }
+
+    #[test]
+    fn their_time_is_neither_sorted_nor_filtered() {
+        let c = find(Table::People, "their_time").unwrap();
+        assert!(!c.sortable && !c.filterable && !c.exportable);
+    }
+
+    #[test]
+    fn owner_and_booked_by_are_for_see_all() {
+        assert!(find(Table::People, "owner").unwrap().see_all_only);
+        assert!(find(Table::People, "booked_by").unwrap().see_all_only);
+        assert!(find(Table::Companies, "owner").unwrap().see_all_only);
+        assert!(
+            default_columns(Table::People, false)
+                .iter()
+                .all(|c| *c != "owner")
+        );
+        assert!(default_columns(Table::People, true).contains(&"owner"));
+    }
+}

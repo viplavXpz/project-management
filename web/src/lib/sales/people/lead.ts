@@ -81,3 +81,10 @@ export function lastNote(n: LastNote | null | undefined): string {
 	if (!n) return '';
 	return lastNoteLine(typeof n === 'string' ? n : n.text, 160);
 }
+
+/** The summary's "Next step": what `nextStep` says unless that is only the status again (the chip
+ *  beside the name already says "No response"); then "None set". */
+export function summaryNext(next: string, statusLabel: string): string {
+	if (!next || next.trim().toLowerCase() === statusLabel.trim().toLowerCase()) return 'None set';
+	return next;
+}

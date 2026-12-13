@@ -564,7 +564,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		await hydrated(page);
 		await expect(page.getByTestId('today-viewing')).toContainText("You are viewing Ravi's day");
 		await expect.soft(page.getByTestId('start-calling')).toHaveCount(0);
-		await expect.soft(page.getByTestId('today-due')).toContainText(mine[0].name);
+		await expect.soft(page.getByTestId('today-list')).toContainText(mine[0].name);
 		await rec.shot(page, 'rep-day-readonly');
 		await rec.check(page, "Today, the lead viewing a rep's day");
 	});
@@ -629,7 +629,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		await goTo(page, 'Numbers');
 		await rec.shot(page, 'numbers');
 		await rec.check(page, 'Numbers');
-		await pickOption(page.getByRole('combobox', { name: 'Cut by' }), 'Import list');
+		await page.getByRole('group', { name: 'Cut by' }).getByRole('button', { name: 'Import list', exact: true }).click();
 		await expect(page).toHaveURL(/by=list/);
 		await hydrated(page);
 		rec.note(`numbers rows by list: ${(await page.getByTestId('numbers-row').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')).join(' | ')}`);
@@ -704,7 +704,7 @@ journey('J3', 'leave and cover', async ({ page, rec, browser, f }) => {
 		await hydrated(page);
 		for (const p of due) await expect(page.getByTestId('today-list')).toContainText(p.name);
 		await expect.soft(page.getByTestId('today-list')).toContainText('covering for');
-		rec.note(`rep B due section: ${(await page.getByTestId('today-due').innerText()).replace(/\s+/g, ' ')}`);
+		rec.note(`rep B due section: ${(await page.getByTestId('today-list').innerText()).replace(/\s+/g, ' ')}`);
 		await rec.shot(page, 'repB-today-covering');
 		await rec.check(page, 'Today (covering rep)');
 		// The covering rep can open a covered person.

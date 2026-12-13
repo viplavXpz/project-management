@@ -362,6 +362,38 @@ pub async fn populate_all(
         .execute(&mut *conn)
         .await?;
     }
+    // The sales tables' views and bulk edits (migration 0092): one row each.
+    if sqlx::query_scalar::<_, bool>("select to_regclass('app.sales_views') is not null")
+        .fetch_one(&mut *conn)
+        .await?
+    {
+        let view: Uuid = sqlx::query_scalar(
+            "insert into app.sales_views (studio_id, owner_id, table_name, name, view) \
+             values ($1, $2, 'people', 'Populate', '{}'::jsonb) returning id",
+        )
+        .bind(studio.as_uuid())
+        .bind(user.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+        sqlx::query(
+            "insert into app.sales_view_last (user_id, studio_id, table_name, view_id) \
+             values ($1, $2, 'people', $3)",
+        )
+        .bind(user.as_uuid())
+        .bind(studio.as_uuid())
+        .bind(view)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            "insert into app.sales_bulk_edits \
+               (studio_id, user_id, at, expires_at, kind, requested, changed) \
+             values ($1, $2, now(), now() + interval '1 day', 'list', 1, 1)",
+        )
+        .bind(studio.as_uuid())
+        .bind(user.as_uuid())
+        .execute(&mut *conn)
+        .await?;
+    }
     populate_lanes(conn, studio, user, p, co, c).await
 }
 

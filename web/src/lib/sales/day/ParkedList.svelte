@@ -10,6 +10,7 @@
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import Select from '$lib/ui/Select.svelte';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import OnboardFor from '../lead/OnboardFor.svelte';
 	import { ONBOARD_TEXT, parkedCloseChoice } from '../lead/onboard';
@@ -26,7 +27,8 @@
 
 	let picked = $state<string[]>([]);
 	let to = $state('');
-	let closeAs = $state('NI');
+	// No status is chosen beforehand: closing is permanent for the lead, so it is a choice.
+	let closeAs = $state('');
 	let message = $state('');
 	let attempt = $state(0);
 	const mutator = createMutator();
@@ -85,9 +87,16 @@
 	}
 
 	async function close() {
-		if (none) return;
+		if (none || !closeAs) return;
 		if (parkedCloseChoice(closeAs, picked.length) !== 'close') return onboardPicked();
 		const label = CLOSED_STATUSES.find((s) => s.value === closeAs)?.label ?? closeAs;
+		const ok = await confirmAction({
+			title: `Close ${plural(picked.length)} as ${label}?`,
+			body: 'They leave the calling lists. You can still find them under People.',
+			confirmLabel: `Close ${plural(picked.length)}`,
+			danger: true
+		});
+		if (!ok) return;
 		const result = await mutator.run<{ count: number }>(
 			() => postJson(fetch, '/api/sales/parked/close', { person_ids: picked, status: closeAs }),
 			{
@@ -104,10 +113,12 @@
 		if (result.status === 'error') attempt++;
 	}
 
-	const rowDetail = (i: ParkedItem) =>
-		[i.company_name, (i.owner_name ?? 'Nobody'), i.tries === 1 ? '1 try' : `${i.tries} tries`].filter(Boolean).join(' · ');
+	// The newest note of the lead, when the server gives it (a field added for this page).
+	const noteOf = (i: ParkedItem) => (i as ParkedItem & { last_note?: string | null }).last_note ?? '';
+	const rowDetail = (i: ParkedItem) => [i.company_name, `Rep: ${i.owner_name ?? 'nobody'}`].filter(Boolean).join(' · ');
 	const when = (iso: string) =>
-		new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+		new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+	const closeWhy = $derived(none ? 'Select leads to bring them back or close them.' : !closeAs ? 'Choose a status to close them as.' : '');
 </script>
 
 <FormMessage {message} {attempt} />
@@ -131,29 +142,33 @@
 			</label>
 			{#if !none}<span class="count" aria-live="polite">{plural(picked.length)} selected</span>{/if}
 		</div>
-		<div class="act">
-			<div class="pick">
-				<label for="parked-to">Bring back to</label>
-				<div class="with">
-					<Select id="parked-to" bind:value={to} options={[{ value: '', label: 'Their own rep' }, ...reps.map((r) => ({ value: r.user_id, label: r.name }))]} testid="parked-to" />
-					<button type="button" class="btn quiet" aria-disabled={none ? 'true' : undefined} aria-describedby={none ? 'parked-picked' : undefined} onclick={bringBack} data-testid="parked-bring-back">Bring back</button>
+		<div class="actions">
+			<div class="act" data-none={none ? 'true' : undefined}>
+				<div class="pick">
+					<label for="parked-to">Bring back to</label>
+					<div class="with">
+						<Select id="parked-to" bind:value={to} options={[{ value: '', label: 'Their own rep' }, ...reps.map((r) => ({ value: r.user_id, label: r.name }))]} testid="parked-to" />
+						<button type="button" class="btn" aria-disabled={none ? 'true' : undefined} aria-describedby={none ? 'parked-picked' : undefined} onclick={bringBack} data-testid="parked-bring-back">Bring back</button>
+					</div>
+				</div>
+				<div class="pick">
+					<label for="parked-close-as">Close as</label>
+					<div class="with">
+						<Select id="parked-close-as" bind:value={closeAs} placeholder="Choose a status" options={CLOSED_STATUSES} testid="parked-close-as" />
+						<button type="button" class="btn quiet" aria-disabled={none || !closeAs ? 'true' : undefined} aria-describedby={none || !closeAs ? 'parked-picked' : undefined} onclick={close} data-testid="parked-close">Close</button>
+					</div>
 				</div>
 			</div>
-			<div class="pick">
-				<label for="parked-close-as">Close as</label>
-				<div class="with">
-					<Select id="parked-close-as" bind:value={closeAs} options={CLOSED_STATUSES} testid="parked-close-as" />
-					<button type="button" class="btn quiet" aria-disabled={none ? 'true' : undefined} aria-describedby={none ? 'parked-picked' : undefined} onclick={close} data-testid="parked-close">Close</button>
-				</div>
-			</div>
-			{#if none}<p class="why" id="parked-picked">Select leads to bring them back or close them.</p>{/if}
+			<!-- Right under the two buttons, and always taking its line: the controls must not move when
+			     the first lead is ticked. -->
+			<p class="why" id="parked-picked" aria-hidden={closeWhy ? undefined : 'true'} class:spent={!closeWhy}>{closeWhy || 'Ready.'}</p>
 		</div>
 	</div>
 
 	<List
 		label="Parked leads"
 		count={items.length}
-		columns={{ lead: true, name: 'Lead', detail: 'Company, rep and tries', date: 'Parked on' }}
+		columns={{ lead: true, name: 'Lead', detail: 'Company and rep', next: 'Last outcome and note', status: 'Tries used', date: 'Parked on', statusWidth: '6rem', dateWidth: '9rem' }}
 		testid="parked-table"
 	>
 		{#each items as i (i.person_id)}
@@ -162,8 +177,14 @@
 				href="/sales/people/{i.person_id}"
 				detail={rowDetail(i)}
 				date={when(i.parked_at)}
+				statusWidth="6rem"
+				dateWidth="9rem"
 				testid="parked-row"
 			>
+				{#snippet next()}
+					<span class="last"><strong>{i.status_label}</strong>{#if noteOf(i)}<span class="note"> · {noteOf(i)}</span>{/if}</span>
+				{/snippet}
+				{#snippet status()}<span class="num"><span class="what">Tries used: </span>{i.tries}</span>{/snippet}
 				{#snippet lead()}
 					<input
 						type="checkbox"
@@ -224,11 +245,35 @@
 		white-space: nowrap;
 	}
 	/* Why the buttons are greyed, right under them. */
+	.actions {
+		display: grid;
+		justify-items: end;
+		gap: var(--space-1);
+	}
+	.last {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.note,
+	.what {
+		color: var(--text-2);
+	}
+	@media (min-width: 768px) {
+		.what {
+			display: none;
+		}
+	}
 	.why {
-		flex-basis: 100%;
 		margin: 0;
 		color: var(--text-2);
 		text-align: end;
+	}
+	/* Once a lead is ticked the sentence has done its work: it keeps its line (the list below
+	   does not move up) and is not shown or read. */
+	.why.spent {
+		visibility: hidden;
 	}
 	@media (max-width: 767px) {
 		.bar,
@@ -243,6 +288,22 @@
 		}
 		.why {
 			text-align: start;
+		}
+		.actions {
+			justify-items: stretch;
+		}
+		/* Nothing ticked: the two actions are not drawn (the list comes first); ticked, they stick
+		   to the foot above the bottom bar. */
+		.act[data-none='true'] {
+			display: none;
+		}
+		.act:not([data-none]) {
+			position: sticky;
+			bottom: var(--page-bottom);
+			z-index: var(--z-sticky);
+			padding: var(--space-3) 0;
+			background: var(--bg);
+			border-top: 1px solid var(--border);
 		}
 		.with {
 			flex-wrap: wrap;

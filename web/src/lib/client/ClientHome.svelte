@@ -10,6 +10,8 @@
 	import type { ClientProject } from '$lib/project/types';
 	import DayBar from '$lib/ui/DayBar.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { CHEVRON_RIGHT } from '$lib/ui/icons';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
@@ -58,11 +60,15 @@
 			<section id="needs-you" aria-label="Things for you">
 				<List label="Things for you" hideLabel count={rows.length}>
 					{#each rows as t, i (t.key)}
-						<li class="need" data-testid="need" data-key={t.key}>
+						<!-- Rows of one project stand together: the project is named once, and an answer day the row above already gave is not said again. -->
+						{@const prev = i > 0 ? rows[i - 1] : null}
+						{@const together = !!prev && prev.project === t.project}
+						<li class="need" class:together data-testid="need" data-key={t.key}>
 							<div class="what">
+								{#if !together}<span class="project">{t.project}</span>{/if}
 								<strong>{t.title}</strong>
-								<span>{t.detail}</span>
-								{#if t.urgency}<DayBar urgency={t.urgency} today={home.today} size="mini" due={t.due} />{/if}
+								{#if t.by}<span>{t.by}</span>{/if}
+								{#if t.urgency}<DayBar urgency={t.urgency} today={home.today} size="mini" due={together && prev?.due === t.due ? '' : t.due} />{/if}
 							</div>
 							<a class="btn" class:quiet={i > 0} href={t.href} aria-label={t.name}>{t.button}</a>
 						</li>
@@ -77,11 +83,11 @@
 		{/if}
 
 		<div id="projects-box" bind:this={projectsBox}>
-			<List label="Projects" count={projects.length}>
+			<List label={rows.length > 0 ? 'All your projects' : 'Projects'} count={projects.length}>
 				{#each projects as p (p.id)}
 					{@const s = projectStatus(p, home.needs_you, !!released(p.id))}
 					<ListRow name={p.name} href="/projects/{p.id}" detail={deliveryLine(p, released(p.id), home.today)} testid="project-card">
-						{#snippet status()}<Status kind={s.kind} text={s.text} />{/snippet}
+						{#snippet status()}<span class="go"><Status kind={s.kind} text={s.text} /><span class="arrow" aria-hidden="true"><Icon path={CHEVRON_RIGHT} size={18} /></span></span>{/snippet}
 					</ListRow>
 				{/each}
 			</List>
@@ -125,6 +131,27 @@
 	.what span {
 		color: var(--text);
 		hyphens: auto;
+	}
+	/* The project's name: a small label above the first thing of that project. */
+	.what .project {
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	/* Things of the same project sit closer to the one above, as one group. */
+	.need.together {
+		border-top: 0;
+		margin-top: calc(-1 * var(--space-2));
+	}
+	/* A project row opens: the arrow says so. */
+	.go {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+	.arrow {
+		display: inline-flex;
+		color: var(--text-2);
 	}
 	.need .btn {
 		flex: none;

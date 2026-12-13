@@ -45,6 +45,9 @@ export default defineConfig(({ mode }) => ({
 				: {})
 		})
 	],
+	// The TanStack packages ship Svelte files and rune modules (`.svelte.js`): Vite must compile
+	// them, not leave them to Node (SSR then failed with ERR_MODULE_NOT_FOUND './createTable.svelte').
+	ssr: { noExternal: ['@tanstack/svelte-table', '@tanstack/svelte-virtual', '@tanstack/svelte-store', '@tanstack/table-core'] },
 	server: { proxy: { '/api': api } },
 	preview: { proxy: { '/api': api } }
 }));

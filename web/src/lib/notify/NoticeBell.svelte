@@ -4,9 +4,11 @@
 	polls nothing: a live hint about notices (`onLive(['notices'])`) refetches, and so does coming
 	back to the tab (the fallback when the stream is down).
 
-	Two forms: the bell (the top bar, the phone's top strip) and the row (`row`: the sidebar's
+	Three forms: the bell (the top bar, the phone's top strip), the row (`row`: the sidebar's
 	foot, its panel opening to the right of the sidebar; `folded`: the icon, a dot for unread, the
-	name as tooltip). On a phone the panel is a sheet.
+	name as tooltip) and the icon button (`icon`: one of the two icon buttons on the sidebar's
+	account row, ruling 8; its panel also opens to the right of the sidebar, its name is its
+	tooltip). On a phone the panel is a sheet.
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
@@ -28,8 +30,10 @@
 		readOnly = false,
 		zone,
 		row = false,
+		icon = false,
 		folded = false
-	}: { readOnly?: boolean; zone?: string; row?: boolean; folded?: boolean } = $props();
+	}: { readOnly?: boolean; zone?: string; row?: boolean; icon?: boolean; folded?: boolean } = $props();
+	const beside = $derived(row || icon);
 
 	// A phone: the panel is a sheet (a dialog from the bottom), not a panel hanging off the bell.
 	let narrow = $state(false);
@@ -126,7 +130,7 @@
 			{/if}
 		</button>
 	{:else}
-		<button type="button" class="bell" {...props} aria-label={bellLabel(unread)} data-testid="notice-bell">
+		<button type="button" class="bell" class:small={icon} {...props} aria-label={bellLabel(unread)} data-testid="notice-bell">
 			<Icon path={BELL} size={22} />
 			{#if unread > 0}
 				<span class="dot" aria-hidden="true" data-testid="notice-count"></span>
@@ -163,10 +167,10 @@
 		{@render body(true)}
 	</Dialog>
 {:else}
-	<Popover bind:open label="Notifications" side={row ? 'right' : 'bottom'} sideOffset={row ? BESIDE_SIDEBAR : undefined} align="end" class="flush bell-panel">
+	<Popover bind:open label="Notifications" side={beside ? 'right' : 'bottom'} sideOffset={beside ? BESIDE_SIDEBAR : undefined} align="end" class="flush bell-panel">
 		{#snippet trigger({ props })}
-			{#if row}
-				<Tooltip text={bellLabel(unread)} side="right" delay={200} disabled={!folded} triggerProps={props}>
+			{#if beside}
+				<Tooltip text={bellLabel(unread)} side={icon ? 'top' : 'right'} delay={200} disabled={row && !folded} triggerProps={props}>
 					{#snippet children({ props: merged })}{@render button(merged)}{/snippet}
 				</Tooltip>
 			{:else}
@@ -195,6 +199,24 @@
 	}
 	.bell:hover {
 		color: var(--text-strong);
+	}
+	/* On the sidebar's account row: 36 px, with the row's own hover. */
+	.bell.small {
+		width: 36px;
+		height: 36px;
+	}
+	.bell.small:hover {
+		background: var(--surface-2);
+	}
+	.bell.small .dot {
+		top: 6px;
+		right: 6px;
+	}
+	@media (pointer: coarse) {
+		.bell.small {
+			width: var(--hit);
+			height: var(--hit);
+		}
 	}
 	/* Unread: a white dot, like the mark on the initials; the number is in the bell's name. */
 	.dot {

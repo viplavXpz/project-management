@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COLUMNS, HELP, cells, countLine, cutLabel, groupName, per100, query, rangeOk, rate, talk } from './numbers';
+import { COLUMNS, HELP, cells, countLine, cutLabel, groupName, isoWeekMonday, per100, query, rangeOk, rate, rowLabel, shortDay, startsLine, talk } from './numbers';
 
 const row = (over: Record<string, unknown> = {}) =>
 	({ key: 'k', label: 'K', dials: 10, people_called: 8, pickups: 2, pickup_rate: 0.2, talk_minutes: 5, meetings: 1, discovery_done: 0, onboarded: 0, not_going_ahead: 0, ...over }) as never;
@@ -30,11 +30,11 @@ describe('the numbers page', () => {
 	it('labels every number, in the total as in the rows', () => {
 		// At phone width each row is a card and a number carries its label (QA I6).
 		const labels = COLUMNS.map((c) => c.label);
-		expect(labels).toEqual(['Dials', 'People called', 'Pick-ups', 'Pick-up rate', 'Talk time', 'Meetings', 'Discovery calls', 'Onboarded', 'Not going ahead']);
+		expect(labels).toEqual(['Calls', 'People called', 'Pick-ups', 'Pick-up rate', 'Talk time', 'Meetings', 'Discovery calls', 'Onboarded', 'Not going ahead']);
 		const total = cells(row({ dials: 4, people_called: 1, pickups: 0, pickup_rate: 0, talk_minutes: 0 }));
 		expect(total.map((c) => c.label)).toEqual(labels);
 		expect(total.slice(0, 5).map((c) => c.value)).toEqual(['4', '1', '0', '0%', '0 min']);
-		expect(cells(row({ dials: 0 }))[3]).toEqual({ label: 'Pick-up rate', value: '–' });
+		expect(cells(row({ dials: 0 }))[3]).toEqual({ label: 'Pick-up rate', value: '–', key: true });
 	});
 });
 
@@ -56,5 +56,31 @@ describe('the count over the table', () => {
 	});
 	it('names the table over its count like every list: the plural, first letter up', () => {
 		expect(['week', 'rep', 'list', 'segment', 'country'].map((b) => groupName(b as never))).toEqual(['Weeks', 'Reps', 'Import lists', 'Segments', 'Countries']);
+	});
+});
+
+describe('plain week labels and the key columns (screen review 09, Numbers 2 and 3)', () => {
+	it('turns_an_iso_week_into_week_of_its_monday', () => {
+		expect(isoWeekMonday('2026-W50')).toBe('2026-12-07');
+		expect(isoWeekMonday('2026-W01')).toBe('2025-12-29');
+		expect(isoWeekMonday('2027-W01')).toBe('2027-01-04');
+		expect(isoWeekMonday('Ravi Rep')).toBeNull();
+		expect(rowLabel('week', { label: '2026-W50' })).toBe('Week of 7 Dec');
+		expect(rowLabel('rep', { label: 'Ravi Rep' })).toBe('Ravi Rep');
+		expect(rowLabel('week', { label: 'odd' })).toBe('odd');
+		expect(shortDay('2026-12-07')).toBe('7 Dec');
+	});
+	it('says_when_the_data_starts_after_the_first_day_asked_for', () => {
+		expect(startsLine('week', '2026-11-14', [{ label: '2026-W50' }])).toBe('The first calls in these days are in the week of 7 Dec.');
+		expect(startsLine('week', '2026-12-01', [{ label: '2026-W50' }])).toBe('');
+		expect(startsLine('rep', '2026-11-14', [{ label: '2026-W50' }])).toBe('');
+		expect(startsLine('week', '2026-11-14', [])).toBe('');
+		expect(startsLine('rep', '2026-11-14', [], '2026-12-07')).toBe('No calls before 7 Dec.');
+		expect(startsLine('rep', '2026-12-07', [], '2026-12-07')).toBe('');
+	});
+	it('calls_a_call_a_call_and_marks_four_key_columns', () => {
+		expect(COLUMNS.filter((c) => c.key).map((c) => c.label)).toEqual(['Calls', 'Pick-ups', 'Pick-up rate', 'Meetings']);
+		expect(cells(row()).filter((c) => c.key)).toHaveLength(4);
+		expect(Object.keys(HELP)).not.toContain('Dials');
 	});
 });

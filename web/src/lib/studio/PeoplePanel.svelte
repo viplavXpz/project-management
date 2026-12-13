@@ -1,13 +1,14 @@
 <!--
-	Everyone on the project in one panel: the client's people (role, invitation, remove), who the
-	client sees as their contact, the studio people working on it, and inviting someone. Sections
-	the reader may not see are not there.
+	Everyone on the project, on the People page: the studio people working on it first, then the
+	client's people (role, invitation, remove) with who the client sees as their contact, and
+	inviting someone behind a button. Sections the reader may not see are not there.
 -->
 <script lang="ts">
 	import { sendJson } from '$lib/api/client';
 	import { istToday, rowDay } from '$lib/format';
 	import { contactWarning } from '$lib/project/contact';
 	import type { ContactView, PeopleStudio, ProjectPersonStudio, StudioProjectPerson } from '$lib/project/types';
+	import Dialog from '$lib/ui/Dialog.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import InlineEdit from '$lib/ui/InlineEdit.svelte';
@@ -56,6 +57,16 @@
 	let roleId = $state('');
 	let nameInput = $state<HTMLInputElement>();
 	let reachInput = $state<HTMLInputElement>();
+	let inviting = $state(false);
+	/** "Client lead can confirm and approve; Client viewer can only look" from the roles as they are named. */
+	const roleHelp = $derived.by(() => {
+		const roles = people?.roles ?? [];
+		const can = roles.filter((r) => r.can_confirm).map((r) => r.name);
+		const look = roles.filter((r) => !r.can_confirm).map((r) => r.name);
+		const join = (l: string[]) => (l.length <= 1 ? (l[0] ?? '') : `${l.slice(0, -1).join(', ')} or ${l.at(-1)}`);
+		return [can.length ? `${join(can)} can confirm and approve` : '', look.length ? `${join(look)} can only look` : ''].filter(Boolean).join('; ');
+	});
+
 	$effect(() => {
 		dirty = name.trim() !== '' || reach.trim() !== '';
 	});
@@ -93,6 +104,7 @@
 				onOk: () => {
 					name = '';
 					reach = '';
+					inviting = false;
 				}
 			}
 		);
@@ -191,12 +203,33 @@
 	const contactId = $derived(contact?.contact?.user_id ?? '');
 </script>
 
+{#if studioPeople}
+	<section aria-labelledby="people-studio-h">
+		<h2 id="people-studio-h">Studio people on this project</h2>
+		{#if studioPeople.length === 0}
+			<p class="small">Nobody is assigned work here yet.</p>
+		{:else}
+			<ul>
+				{#each studioPeople as p (p.user_id)}
+					<li data-testid="studio-person">
+						<div class="who"><strong>{p.name}</strong>{#if p.is_freelancer}<span class="small">Freelancer</span>{/if}</div>
+						<OverflowMenu label="More for {p.name}" items={[{ label: 'Remove from project', danger: true, onselect: () => void removeStudio(p) }]} />
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		<p class="small">Their access ends with their last work here.</p>
+	</section>
+{/if}
+
 {#if people}
 	<section aria-labelledby="people-client-h">
-		<h3 id="people-client-h">{client}</h3>
-		{#if !people.has_confirmer}<p class="warn" data-testid="no-confirmer">{NO_CONFIRMER}</p>{/if}
+		<h2 id="people-client-h">{client}</h2>
+		{#if !people.has_confirmer}
+			<p class="warn" data-testid="no-confirmer">{NO_CONFIRMER}</p>
+		{/if}
 		{#if people.people.length === 0}
-			<p class="small">Nobody from the client yet.</p>
+			<p class="small">No client person yet. Invite a client lead so they can approve.</p>
 		{:else}
 			<ul>
 				{#each people.people as p (p.user_id)}
@@ -204,7 +237,7 @@
 						<div class="who">
 							<strong>{p.name}</strong>
 							<span class="small">{p.email ?? p.phone ?? ''}</span>
-							<span class="small" class:warn={p.invitation_delivery_failed || p.status === 'expired'}>{stateText(p)}</span>
+							<span class="small" class:alert={p.invitation_delivery_failed || p.status === 'expired'}>{stateText(p)}</span>
 						</div>
 						<div class="role">
 							{#if p.status !== 'withdrawn' && people.roles.length > 0}
@@ -225,32 +258,18 @@
 				{/each}
 			</ul>
 		{/if}
+		<FormMessage message={listMessage} />
 		{#if people.roles.length > 0}
-			<form onsubmit={invite} oninput={() => (message = '')} aria-label="Invite someone" novalidate>
-				<h3>Invite someone</h3>
-				<Field label="Name" width="full">
-					{#snippet children(a)}<input class="input" type="text" maxlength="200" autocomplete="off" bind:value={name} bind:this={nameInput} {...a.input} />{/snippet}
-				</Field>
-				<Field label="Email or WhatsApp number" width="full">
-					{#snippet children(a)}<input class="input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" bind:value={reach} bind:this={reachInput} {...a.input} />{/snippet}
-				</Field>
-				<Field label="Role" width="full">
-					{#snippet children(a)}
-						<Select bind:value={roleId} options={people.roles.map((r) => ({ value: r.id, label: r.name }))} onValueChange={() => (message = '')} {...a.kit} />
-					{/snippet}
-				</Field>
-				<FormMessage {message} />
-				<p><button class="btn" type="submit" data-guide="invite" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined}>Send invitation</button></p>
-			</form>
+			<p><button type="button" class="btn quiet" data-guide="invite" disabled={!ready} onclick={() => (inviting = true)}>Invite someone</button></p>
 		{/if}
 	</section>
+{:else}
+	<FormMessage message={listMessage} />
 {/if}
-<FormMessage message={listMessage} />
 
 {#if contact}
 	<section aria-labelledby="people-contact-h" data-testid="contact-setting">
-		<h3 id="people-contact-h">Client contact</h3>
-		{#if warning}<p class="warn" data-testid="contact-warning">{warning}</p>{/if}
+		<h2 id="people-contact-h">Who should the client call or email?</h2>
 		{#if contact.can_set && contact.candidates != null}
 			<div class="line">
 				<InlineEdit
@@ -259,7 +278,7 @@
 					required={false}
 					value={contactId}
 					options={contactOptions}
-					placeholder="No contact: choose"
+					placeholder="Choose a person"
 					save={(id) => sendJson(fetch, 'PUT', `/api/projects/${projectId}/contact`, { user_id: id || null })}
 					done={(id) => (id ? 'Client contact saved.' : 'Client contact cleared.')}
 				/>
@@ -267,37 +286,43 @@
 		{:else}
 			<p data-testid="contact-readonly">{contact.contact ? contact.contact.name : 'No contact set.'}</p>
 		{/if}
+		{#if warning}<p class="small" data-testid="contact-warning">{warning}</p>{/if}
 		<p class="small">The client sees this person's name and an email button.</p>
 	</section>
 {/if}
 
-{#if studioPeople}
-	<section aria-labelledby="people-studio-h">
-		<h3 id="people-studio-h">Studio people on this project</h3>
-		{#if studioPeople.length === 0}
-			<p class="small">Nobody is assigned work here yet.</p>
-		{:else}
-			<ul>
-				{#each studioPeople as p (p.user_id)}
-					<li data-testid="studio-person">
-						<div class="who"><strong>{p.name}</strong>{#if p.is_freelancer}<span class="small">Freelancer</span>{/if}</div>
-						<OverflowMenu label="More for {p.name}" items={[{ label: 'Remove from project', danger: true, onselect: () => void removeStudio(p) }]} />
-					</li>
-				{/each}
-			</ul>
-		{/if}
-		<p class="small">Their access ends with their last work here.</p>
-	</section>
+{#if people && people.roles.length > 0}
+	<Dialog bind:open={inviting} title="Invite someone to {client}" size="sm">
+		<form onsubmit={invite} oninput={() => (message = '')} aria-label="Invite someone" novalidate>
+			<Field label="Name" width="full">
+				{#snippet children(a)}<input class="input" type="text" maxlength="200" autocomplete="off" bind:value={name} bind:this={nameInput} {...a.input} />{/snippet}
+			</Field>
+			<Field label="Email or WhatsApp number" width="full">
+				{#snippet children(a)}<input class="input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" bind:value={reach} bind:this={reachInput} {...a.input} />{/snippet}
+			</Field>
+			<Field label="Role" width="full" hint={roleHelp}>
+				{#snippet children(a)}
+					<Select bind:value={roleId} options={people.roles.map((r) => ({ value: r.id, label: r.name }))} onValueChange={() => (message = '')} {...a.kit} />
+				{/snippet}
+			</Field>
+			<FormMessage {message} />
+			<div class="ui-dialog__actions">
+				<button type="button" class="btn quiet" onclick={() => (inviting = false)}>Cancel</button>
+				<button class="btn" type="submit" aria-disabled={mutator.busy ? 'true' : undefined}>Send invitation</button>
+			</div>
+			<p class="small">We will send them a sign-in link, by email or WhatsApp. It lasts 7 days.</p>
+		</form>
+	</Dialog>
 {/if}
 
 <style>
 	section {
 		margin: 0 0 var(--space-6);
 	}
-	h3 {
-		margin: 0 0 var(--space-1);
-		font: var(--t-label);
-		color: var(--text-2);
+	h2 {
+		margin: 0 0 var(--space-2);
+		font: var(--t-head);
+		color: var(--text-strong);
 	}
 	p {
 		margin: var(--space-1) 0;
@@ -333,8 +358,17 @@
 		font-weight: 400;
 		color: var(--text-2);
 	}
+	/* One calm notice for the one real problem (nobody there can confirm); not orange text. */
 	.warn {
-		color: var(--warning);
+		margin: var(--space-2) 0;
+		padding: var(--space-2) var(--space-3);
+		border-left: 3px solid var(--warning);
+		background: var(--surface-2);
+		color: var(--text);
+	}
+	.alert {
+		color: var(--text);
+		font-weight: 600;
 	}
 	.line {
 		color: var(--text-strong);
@@ -342,7 +376,6 @@
 	form {
 		display: grid;
 		gap: var(--space-3);
-		margin-top: var(--space-5);
 	}
 	/* The container owns the gap. */
 	form :global(.fld + .fld) {

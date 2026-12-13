@@ -35,8 +35,9 @@ describe('places: the person’s own menu items, matched in the page', () => {
 	});
 	it('matches inside a label and ignores case, labels that start with it first', () => {
 		expect(placesOf(rep, 'NUMBERS').map((p) => p.label)).toEqual(['My numbers']);
-		// Calendar and Calling start with "ca"; Notifications and "Email and calendar" have it inside.
-		expect(placesOf(admin, 'ca').map((p) => p.label)).toEqual(['Calendar', 'Calling', 'Notifications', 'Email and calendar']);
+		// Calling starts with "ca" (the Calendar page is now "Working days and holidays"); "Email and calendar" has a word that does; "Notification
+		// settings" has "ca" only inside a word, a weak match that is left out.
+		expect(placesOf(admin, 'ca').map((p) => p.label)).toEqual(['Calling', 'Email and calendar']);
 	});
 	it('takes Settings items too', () => {
 		expect(placesOf(admin, 'people').map((p) => p.href)).toEqual(['/sales/people', '/settings/people']);
@@ -61,16 +62,23 @@ const result: FindResults = {
 };
 
 describe('flat: the order of the list', () => {
-	it('is Pages, Projects, Companies, People, Studio people', () => {
-		const rows = flat(result, placesOf(rep, 'pe'));
+	it('is Pages, Projects, Companies, People, Studio people, and Settings pages last', () => {
+		const rows = flat(result, placesOf(admin, 'peo'));
 		expect(rows.map((r) => [r.group, r.name])).toEqual([
 			['Pages', 'People'],
 			['Projects', 'Lumen film'],
 			['Companies', 'Lumen Audio'],
 			['Companies', 'Lumen Studios'],
 			['People', 'Anita Rao'],
-			['Studio people', 'Asha Rao']
+			['Studio people', 'Asha Rao'],
+			['Settings', 'People']
 		]);
+	});
+	it('a Settings page never outranks a project, a company or a person (the review: "an")', () => {
+		const rows = flat(result, placesOf(admin, 'an'));
+		const at = (name: string) => rows.findIndex((r) => r.name === name);
+		expect(at('Email and calendar')).toBeGreaterThan(at('Anita Rao'));
+		expect(rows[bestRow(rows, 'an')].name).toBe('Anita Rao');
 	});
 	it('leaves a group with nothing out', () => {
 		const rows = flat({ ...NO_RESULTS, people: result.people }, []);
@@ -86,12 +94,12 @@ describe('flat: the order of the list', () => {
 		const rows = flat(result, placesOf(admin, 'people'));
 		expect(rows.map((r) => r.detail)).toEqual([
 			'',
-			'Settings',
 			'Lumen Studios',
 			'Sales company',
 			'Client',
-			'Brightleaf Appliances · New lead',
-			'Admin'
+			'Lead · Brightleaf Appliances · New lead',
+			'Colleague · Admin',
+			''
 		]);
 	});
 });
@@ -110,11 +118,11 @@ describe('hrefOf: where each kind opens', () => {
 
 describe('bestRow: the row Enter opens before the arrows move', () => {
 	it('is the first row whose name, or a word of it, starts with what was typed', () => {
-		// A rep typing "ani": the page Companies has it inside, Anita Rao starts with it.
+		// A rep typing "ani": the page Companies has it only inside a word (weak, so not listed).
 		const rows = flat({ ...NO_RESULTS, people: result.people }, placesOf(rep, 'ani'));
-		expect(rows.map((r) => r.name)).toEqual(['Companies', 'Anita Rao']);
-		expect(bestRow(rows, 'ani')).toBe(1);
-		expect(bestRow(rows, 'rao')).toBe(1);
+		expect(rows.map((r) => r.name)).toEqual(['Anita Rao']);
+		expect(bestRow(rows, 'ani')).toBe(0);
+		expect(bestRow(rows, 'rao')).toBe(0);
 	});
 	it('else the first row', () => {
 		expect(bestRow(flat(result, []), 'umen')).toBe(0);

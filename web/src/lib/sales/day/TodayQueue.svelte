@@ -1,76 +1,425 @@
 <script lang="ts">
 	/**
-	 * Today as one queue in call order (sales redesign, Part 3): Late and due, Call back at a set
-	 * time, Try again, Fresh. A heading shows only where there is somebody. Each row (UI review
-	 * finding 2): a follow-up says its company, "try 2 of 5" and the last note; a fresh lead its job
-	 * title, company and their time when it differs from the rep's (`rowDetail`); the date column
-	 * says how late (never "new"); the status pill is left out for a lead nobody has called (the
-	 * Fresh heading says it). A Call button per row (it opens the lead and dials; round 44 px on a
-	 * phone, where a row is two short lines). Pressing the row opens the lead. "Done today" (folded) lists who was called and what was set. Every link
-	 * opens the lead in the calling layout (`?queue=today`, spec Part 4).
+	 * Today as one table (sales tables, Lane E): the rows in Today's own order under group rows
+	 * (Follow-ups due, Timed call-backs, Retries, Fresh, Done today), the People columns and filters,
+	 * and the Call button last, outside the view. There is no sort: the order is what tells a rep who
+	 * to call next. A row whose status or date is changed here stays in place, marked "updated",
+	 * until Today is next read. Every name and Call link opens the lead in the calling layout
+	 * (`?queue=today`), and that layout reads Today again WITHOUT these filters: a filter here never
+	 * changes who "Save and next" goes to.
+	 *
+	 * Phone (under 768 px): the rows of before: two short lines, a round 44 px Call at the right.
 	 */
-	import { formatInstant } from '$lib/format';
-	import List from '$lib/ui/List.svelte';
-	import ListRow from '$lib/ui/ListRow.svelte';
-	import Status from '$lib/ui/Status.svelte';
+	import { untrack } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
+	import { page } from '$app/state';
+	import { replaceState } from '$app/navigation';
+	import { api } from '$lib/api/client';
+	import ActionButton from '$lib/ui/ActionButton.svelte';
+	import { wrapUp } from '$lib/sales/wrapup.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { PHONE } from '$lib/ui/icons';
+	import DataTable, { type CellChange } from '$lib/ui/table/DataTable.svelte';
+	import ViewSwitcher from '$lib/ui/table/ViewSwitcher.svelte';
+	import { Rows, type Page } from '$lib/ui/table/rows.svelte';
+	import { filterToken, type View } from '$lib/ui/table/view';
+	import type { ViewsAnswer } from '$lib/sales/people/table/views-api';
+	import { canAssign } from '$lib/sales/people/assign';
+	import CompanyCell from '$lib/sales/people/table/CompanyCell.svelte';
+	import FollowUpCell from '$lib/sales/people/table/FollowUpCell.svelte';
+	import NumbersCell from '$lib/sales/people/table/NumbersCell.svelte';
+	import OwnerCell from '$lib/sales/people/table/OwnerCell.svelte';
+	import StatusCell from '$lib/sales/people/table/StatusCell.svelte';
+	import { assignPerson, patchPerson, postStatus } from '$lib/sales/people/table/api';
+	import { type Choices, type CompanyValue, type FollowUpValue, type PersonRow, type StatusValue, patchField } from '$lib/sales/people/table/columns';
+	import type { StatusDef } from '$lib/sales/people/types';
+	import type { CellContext, ColumnDef, EditorContext } from '$lib/ui/table/columns';
+	import { repZone } from '$lib/sales/rep-zone';
+	import { localTime } from '$lib/sales/people/local-time';
 	import { queueHref } from './calling-queue';
-	import { callHref, doneLine, queueSections, rowDate, rowDetail } from './today';
-	import type { DoneItem, TodayItem, TodaySection } from './types';
+	import { callHref, rowDate, rowDetail } from './today';
+	import { todayColumns } from './table/columns';
+	import { NOT_YET_LINE, WHOLE_LIST_LINE, filtersTaken, mergeRows, moreNotes, rowsOf, todayQuery, type TodayRow } from './table/rows';
+	import { TodayViews } from './table/views.svelte';
+	import type { Today } from './types';
 
-	let { sections, zone, done = [], readonly = false }: {
-		sections: TodaySection[];
+	let { today, zone, readonly = false, preview = false, statuses = [], lostReasons = [], choices = {}, canShare = false, me, views: saved = null }: {
+		today: Today;
 		/** The rep's time zone, to show another time only when it differs from the rep's clock. */
 		zone: string;
-		done?: DoneItem[];
+		/** The sales lead looking at a rep's day: no links, no Call, no edits, no saved views. */
 		readonly?: boolean;
+		/** A preview of someone: nothing is edited or saved, and the views are not read. */
+		preview?: boolean;
+		statuses?: StatusDef[];
+		lostReasons?: string[];
+		/** The values of the choice columns (owner and booked by only for who sees every owner). */
+		choices?: Choices;
+		/** The person (their rights decide the Owner and Booked by columns and who may move leads). */
+		me: { sales_caps?: string[] } & Record<string, unknown>;
+		/** The saved views, read by the page's load; null: none (a preview, a look at a rep's day, an older API). */
+		views?: ViewsAnswer | null;
+		/** The right to share a view with the team. */
+		canShare?: boolean;
 	} = $props();
 
-	const queue = $derived(queueSections(sections));
-	let folded = $state(true);
+	const repId = $derived(readonly ? today.rep_id : null);
+	const editable = $derived(!readonly && !preview);
+	let triesMax = $state<number | null>(null);
+	let filtered = $state<boolean | null>(null);
+	let notes = $state<string[]>([]);
 
-	/** The default status of a lead nobody has called says nothing the Fresh heading does not. */
-	const pill = (i: TodayItem) => (i.status === 'UNKNOWN' ? '' : i.status_label);
+	const caps = $derived<string[]>(me.sales_caps ?? []);
+	const seeAll = $derived(caps.includes('sales.see_all'));
+	const ctx = $derived({
+		canSeeAll: seeAll,
+		canMove: canAssign(me as never),
+		editable,
+		statuses,
+		choices,
+		triesMax: () => triesMax,
+		today: () => repZone.today()
+	});
+	const plain = untrack(() => todayColumns(ctx, () => localTime(zone)));
+	// The cells People draws for Status, Owner, Company, Numbers and Follow-up.
+	const drawn = $derived<Record<string, Partial<ColumnDef<TodayRow>>>>({
+		status: { cell: statusCell, editor: statusEditor },
+		owner: { editor: ownerEditor },
+		company: { editor: companyEditor },
+		main_number: { editor: numbersEditor },
+		follow_up: { editor: followUpEditor }
+	});
+	const columns = $derived(todayColumns(ctx, () => localTime(zone)).map((c) => ({ ...c, ...(drawn[c.id] ?? {}) })));
+	const repOptions = $derived((choices.owner ?? []).filter((o) => !o.disabled));
+	const views = new TodayViews(plain);
+
+	// ---- The rows: Today's own answer, or the answer to the filters -----------------------------
+	const updated = new SvelteSet<string>();
+	let keepPlaces = false;
+	const sum = (n: (number | undefined)[]) => n.reduce<number>((a, b) => a + (b ?? 0), 0);
+
+	const rows = new Rows<TodayRow>(async (query): Promise<Page<TodayRow>> => {
+		const withFilters = query.includes('f=');
+		let t: Today & { filtered?: boolean | null; tries_max?: number | null };
+		if (!withFilters) t = today;
+		else {
+			const res = await api(fetch, `/api/sales/today?${query}`);
+			if (!res.ok) {
+				let message = 'Today could not be read. Try again.';
+				try {
+					const b = (await res.json()) as { message?: string };
+					if (b.message) message = b.message;
+				} catch {
+					// Keep the plain sentence.
+				}
+				throw Object.assign(new Error(message), { status: res.status });
+			}
+			t = await res.json();
+		}
+		filtered = withFilters ? (t.filtered ?? null) : null;
+		triesMax = t.tries_max ?? null;
+		notes = moreNotes(t.sections);
+		let items = rowsOf(t);
+		if (keepPlaces && rows.items.length) items = mergeRows(rows.items, items, updated);
+		// A person is shown once (in their section), so Done today counts the rows it has.
+		const nDone = items.filter((r) => r.done).length;
+		const known = t.sections.every((s) => (s as { all?: number }).all != null);
+		const total = known ? sum(t.sections.map((s) => (s as { all?: number }).all)) + nDone : null;
+		return { items, next_cursor: null, total, matching: sum(t.sections.map((s) => s.total)) + nDone };
+	});
+
+	const query = $derived(todayQuery(views.view, repId));
+	$effect(() => {
+		const q = query;
+		untrack(() => {
+			updated.clear();
+			void rows.reset(q);
+		});
+	});
+	// Today read again (a live hint, a saved call): rows changed here keep their places.
+	let seen = untrack(() => today);
+	$effect(() => {
+		const t = today;
+		untrack(() => {
+			if (t === seen) return;
+			seen = t;
+			// Read again in place: the rows stay on screen, the changed ones where they were.
+			if (!rows.ready) return void rows.reset(query, true);
+			keepPlaces = updated.size > 0;
+			void rows.refresh().finally(() => (keepPlaces = false));
+		});
+	});
+
+	// The views: a link's filters over the view last used.
+	// Only once, and again only when the saved views themselves change: a live reload of Today never
+	// resets the view the rep is looking at.
+	let openedWith: string | null = null;
+	$effect(() => {
+		const answer = saved;
+		const json = JSON.stringify(answer);
+		untrack(() => {
+			if (openedWith === json) return;
+			openedWith = json;
+			views.open(new URLSearchParams(page.url.search), answer);
+		});
+	});
+
+	function onviewchange(v: View) {
+		views.view = v;
+		writeAddress(v);
+	}
+	function writeAddress(v: View) {
+		const url = new URL(location.href);
+		url.searchParams.delete('f');
+		for (const f of v.filters) url.searchParams.append('f', filterToken(f));
+		replaceState(url, {});
+	}
+
+	// ---- Editing a cell ------------------------------------------------------------------------
+	// The same calls as the People table (a cell can do nothing the lead's page cannot).
+	function statusBody(value: StatusValue, undo: boolean) {
+		if (!undo) return value;
+		const def = statuses.find((s) => s.code === value.code);
+		return def?.needs_follow_up && value.follow_up_on
+			? { code: value.code, follow_up_on: value.follow_up_on, follow_up_time: value.follow_up_time ?? null }
+			: { code: value.code };
+	}
+
+	async function onedit(c: CellChange<TodayRow>): Promise<Partial<TodayRow>> {
+		const row = c.row as unknown as PersonRow;
+		const { column, value } = c;
+		let out: Partial<PersonRow> | void = undefined;
+		switch (column.id) {
+			case 'status':
+				out = await postStatus(row, statusBody(value as StatusValue, c.undo));
+				break;
+			case 'owner':
+				// The row stays where it is (the cell has already shown the new owner), marked "updated".
+				await assignPerson(row, value ? String(value) : null);
+				break;
+			case 'company': {
+				const v = value as CompanyValue;
+				out = await patchPerson(row, v === null ? { company_id: null } : v.id ? { company_id: v.id } : { company_name: v.name });
+				break;
+			}
+			case 'follow_up':
+				out = await patchPerson(row, { follow_up_on: (value as FollowUpValue).follow_up_on, follow_up_time: (value as FollowUpValue).follow_up_time });
+				break;
+			case 'list':
+				out = await patchPerson(row, { list_id: value ? String(value) : null });
+				break;
+			case 'country':
+				out = await patchPerson(row, { country: value ? String(value) : '' });
+				break;
+			default: {
+				const field = patchField(column);
+				if (column.kind === 'yes_no') {
+					if ((row as unknown as Record<string, unknown>)[field] === undefined) throw new Error('This cannot be changed yet: the server has not been updated.');
+					out = await patchPerson(row, { [field]: value === true });
+				} else out = await patchPerson(row, { [field]: value == null ? '' : String(value).trim() });
+			}
+		}
+		updated.add(c.row.id);
+		return (out ?? {}) as Partial<TodayRow>;
+	}
+
+	// ---- Phone rows ----------------------------------------------------------------------------
+	const firstIn = $derived.by(() => {
+		const out = new Set<string>();
+		let last = '';
+		for (const r of rows.items) {
+			if (r.section.key !== last) out.add(r.id);
+			last = r.section.key;
+		}
+		return out;
+	});
+	// The lead "Start calling" opens: the first row not yet done (screen review 07).
+	const nextUp = $derived(readonly ? null : (rows.items.find((r) => !r.done)?.id ?? null));
+	const waiting = $derived(wrapUp.pending);
+	const detailOf = (r: TodayRow) => (r.done ? [r.company_name, r.reason].filter(Boolean).join(' · ') : rowDetail(r, zone));
 </script>
 
-<div class="today" data-testid="today-list">
-	{#each queue as s (s.key)}
-		<List label={s.heading} count={s.total} note={s.more > 0 ? `first ${s.items.length} shown` : undefined} testid="today-{s.key}">
-			{#each s.items as i (i.person_id)}
-				<ListRow
-					name={i.name}
-					href={readonly ? undefined : queueHref(i.person_id)}
-					detail={rowDetail(i, zone)}
-					date={rowDate(i.reason)}
-					compact
-					action={readonly ? null : { label: 'Call', name: `Call ${i.name}`, href: callHref(i.person_id), testid: 'row-call' }}
-					testid={i.inside_hours ? 'today-row' : 'today-row-outside'}
-				>
-					{#snippet status()}{#if pill(i)}<Status kind="neutral" text={pill(i)} />{/if}{/snippet}
-				</ListRow>
-			{/each}
-		</List>
-	{:else}
-		<p class="none" data-testid="today-empty">Nobody is waiting. New leads arrive here as they are given to you.</p>
-	{/each}
+{#snippet statusCell(c: CellContext<TodayRow>)}
+	<StatusCell row={c.row as unknown as PersonRow} {statuses} today={repZone.today()} />
+{/snippet}
+{#snippet statusEditor(c: EditorContext<TodayRow>)}
+	<StatusCell row={c.row as unknown as PersonRow} {statuses} {lostReasons} today={repZone.today()} editor={{ save: c.save, cancel: c.cancel }} />
+{/snippet}
+{#snippet ownerEditor(c: EditorContext<TodayRow>)}
+	<OwnerCell row={c.row as unknown as PersonRow} options={repOptions} editor={{ save: c.save, cancel: c.cancel }} />
+{/snippet}
+{#snippet companyEditor(c: EditorContext<TodayRow>)}
+	<CompanyCell row={c.row as unknown as PersonRow} canSeeAll={seeAll} editor={{ save: c.save, cancel: c.cancel }} />
+{/snippet}
+{#snippet numbersEditor(c: EditorContext<TodayRow>)}
+	<NumbersCell row={c.row as unknown as PersonRow} onchanged={(main) => rows.patch(c.row.id, { main_phone: main } as Partial<TodayRow>)} editor={{ cancel: c.cancel }} />
+{/snippet}
+{#snippet followUpEditor(c: EditorContext<TodayRow>)}
+	<FollowUpCell row={c.row as unknown as PersonRow} today={repZone.today()} editor={{ save: c.save, cancel: c.cancel }} />
+{/snippet}
 
-	{#if done.length > 0}
-		<List label="Done today" count={done.length} foldable bind:folded testid="today-done">
-			{#each done as d (d.person_id + d.at)}
-				<ListRow
-					name={d.name}
-					href={readonly ? undefined : queueHref(d.person_id)}
-					detail={[d.company_name, doneLine(d)].filter(Boolean).join(' · ')}
-					date={formatInstant(d.at)}
-					testid="done-row"
-				/>
-			{/each}
-		</List>
+{#snippet call(r: TodayRow)}
+	{#if !readonly && !r.done && waiting && waiting.personId !== r.id}
+		<!-- One line, one 44 px row: the reason is said once, in the banner above the table. -->
+		<button type="button" class="btn quiet small" aria-disabled="true" aria-describedby="outcome-waiting" aria-label={`Call ${r.name}`} data-testid="row-call">Call</button>
+	{:else if !readonly && !r.done}
+		<a class="btn quiet small" href={callHref(r.id)} aria-label={`Call ${r.name}`} data-testid="row-call">Call</a>
 	{/if}
+{/snippet}
+
+{#snippet phoneRow(r: TodayRow)}
+	{#if firstIn.has(r.id)}<h2 class="heading">{r.section.label}</h2>{/if}
+	<div class="prow" data-testid={r.inside_hours ? 'today-row' : 'today-row-outside'}>
+		<div class="line1">
+			{#if readonly}<span class="who">{r.name}</span>{:else}<a class="who" href={queueHref(r.id)}>{r.name}</a>{/if}
+			{#if !r.done && rowDate(r.reason)}<span class="when">{rowDate(r.reason)}</span>{/if}
+		</div>
+		<div class="line2">{detailOf(r)}</div>
+		{#if !readonly && !r.done && !(waiting && waiting.personId !== r.id)}
+			<a class="round" href={callHref(r.id)} aria-label={`Call ${r.name}`} data-testid="row-call"><Icon path={PHONE} /></a>
+		{/if}
+	</div>
+{/snippet}
+
+<div class="today" data-testid="today-list">
+	<DataTable
+		rowNoun="lead"
+		{columns}
+		view={views.view}
+		{onviewchange}
+		{rows}
+		label="Today"
+		noun="people"
+		rowHref={readonly ? undefined : (r) => queueHref(r.id)}
+		selectable={false}
+		sortable={false}
+		{editable}
+		{onedit}
+		sectionOf={(r) => ({ key: r.section.key, label: `${r.section.label} ${r.section.total ?? ''}`.trim() })}
+		rowNote={(r) => (updated.has(r.id) ? 'updated' : r.id === nextUp ? 'Next up' : null)}
+		rowActions={readonly ? undefined : call}
+		actionsWidth={readonly ? 0 : 88}
+		{phoneRow}
+	>
+		{#snippet empty()}<p class="none" data-testid="today-empty">Nobody is waiting. New leads arrive here as they are given to you.</p>{/snippet}
+		{#snippet toolbar()}
+			{#if saved !== null}
+				<ViewSwitcher
+					views={views.items}
+					currentId={views.currentId}
+					builtInName="Today"
+					changed={views.changed}
+					{canShare}
+					droppedCount={views.droppedCount}
+					busy={views.busy}
+					onpick={async (id) => (await views.pick(id), writeAddress(views.view))}
+					onsave={() => void views.save()}
+					ondiscard={() => (views.discard(), writeAddress(views.view))}
+					onsaveas={async (name) => (await views.saveAs(name), writeAddress(views.view))}
+					onrename={(id, name) => void views.rename(id, name)}
+					ondelete={async (id) => (await views.remove(id), writeAddress(views.view))}
+					onshare={(id, team) => void views.share(id, team)}
+					onstart={(id) => void views.startHere(id)}
+				/>
+			{/if}
+		{/snippet}
+		{#snippet menu()}
+			{#if views.view.filters.length > 0}
+				<p class="whole" role="note" data-testid="whole-list-note">
+					{WHOLE_LIST_LINE}
+					{#if !filtersTaken({ filtered }, views.view.filters.length) && rows.ready}{NOT_YET_LINE}{/if}
+				</p>
+			{/if}
+		{/snippet}
+	</DataTable>
+
+	{#each notes as n (n)}<p class="more">{n}</p>{/each}
 </div>
 
 <style>
-	.none {
-		margin: 0 0 var(--space-6);
+	.whole {
+		flex-basis: 100%;
+		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
 		color: var(--text-2);
+	}
+	.none {
+		margin: 0;
+		color: var(--text-2);
+	}
+	.more {
+		margin: var(--space-2) 0 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	/* The phone's rows: the name and its date, the detail under it, a round 44 px Call at the right. */
+	.heading {
+		margin: var(--space-3) 0 var(--space-1);
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.prow {
+		position: relative;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-areas: 'one call' 'two call';
+		gap: var(--space-1) var(--space-3);
+		align-items: center;
+		min-height: 64px;
+		padding-block: var(--space-2);
+		border-bottom: 1px solid var(--border);
+	}
+	.line1 {
+		grid-area: one;
+		display: flex;
+		justify-content: space-between;
+		gap: var(--space-3);
+		min-width: 0;
+	}
+	.who {
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		font: var(--t-strong);
+		color: var(--text-strong);
+		text-decoration: none;
+	}
+	/* The whole row opens the lead; the Call button lies above it. */
+	a.who::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+	}
+	.when {
+		flex: none;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+		white-space: nowrap;
+	}
+	.line2 {
+		grid-area: two;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	.round {
+		grid-area: call;
+		position: relative;
+		z-index: 1;
+		display: inline-grid;
+		place-items: center;
+		width: var(--hit);
+		height: var(--hit);
+		border: 1px solid var(--control-line);
+		border-radius: 50%;
+		color: var(--text-strong);
 	}
 </style>

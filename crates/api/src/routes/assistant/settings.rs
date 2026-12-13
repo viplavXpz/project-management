@@ -105,6 +105,8 @@ async fn change(
     let now = state.clock.now();
     let today = today_ist(now);
     let (s, used) = with_user(&state.db, p.user_id, async |c| {
+        // What it was, for the Audit's "from ... to ...".
+        let before = db::assistant::settings(c).await?;
         sqlx::query(
             "insert into app.assistant_settings \
                  (studio_id, enabled, daily_messages, monthly_tokens, updated_by, updated_at) \
@@ -133,6 +135,11 @@ async fn change(
                     "enabled": b.enabled,
                     "daily_messages": b.daily_messages,
                     "monthly_tokens": b.monthly_tokens,
+                    "before": {
+                        "enabled": before.enabled,
+                        "daily_messages": before.daily_messages,
+                        "monthly_tokens": before.monthly_tokens,
+                    },
                 }),
                 at: now,
             },

@@ -46,13 +46,17 @@ pub async fn add(
     .bind(e.ref_id)
     .fetch_one(&mut *conn)
     .await?;
-    sqlx::query(
-        "update app.sales_people set last_activity_at = greatest(last_activity_at, $2) where id = $1",
-    )
-    .bind(e.person.as_uuid())
-    .bind(e.at)
-    .execute(conn)
-    .await?;
+    // A company, list or follow-up edited in a table cell is housekeeping, not activity with
+    // the lead: it does not move "Last activity".
+    if e.kind != domain::sales::timeline::EntryKind::Change {
+        sqlx::query(
+            "update app.sales_people set last_activity_at = greatest(last_activity_at, $2) where id = $1",
+        )
+        .bind(e.person.as_uuid())
+        .bind(e.at)
+        .execute(conn)
+        .await?;
+    }
     Ok(id)
 }
 

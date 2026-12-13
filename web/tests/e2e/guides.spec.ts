@@ -200,7 +200,7 @@ test('a_person_without_the_right_sees_the_missing_note', async ({ page }) => {
 	// The Help page does not offer it to an artist.
 	await page.goto(`/help?project=${seed.project_visible}`);
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(page.getByTestId('guide-list')).toBeVisible();
+	await expect(page.getByTestId('guide-list').first()).toBeVisible();
 	await expect(page.getByRole('button', { name: `Show me: ${g.title}`, exact: true })).toHaveCount(0);
 	// Started anyway (the helper may name it), the note says so instead of pointing at nothing.
 	await page.goto(`/projects/${seed.project_visible}`);
@@ -231,17 +231,21 @@ test('help_lists_the_walk_throughs_the_rights_allow_and_the_menu_leads_there', a
 	await expect(list.getByRole('button', { name: 'Show me: Share a version with the client', exact: true })).toHaveCount(0);
 });
 
-test('a_client_is_offered_no_help_item_and_no_walk_throughs', async ({ page }) => {
+test('a_client_is_offered_help_and_no_walk_throughs', async ({ page }) => {
 	await signInAs(page, seed.client_email);
 	await page.goto('/');
 	await page.locator('html[data-hydrated]').waitFor();
+	// Help is in the client's top bar and account menu (ruling 14).
+	await expect(page.getByTestId('top-help')).toBeVisible();
 	await page.getByTestId('account').click();
-	await expect(page.getByRole('menuitem', { name: 'Help' })).toHaveCount(0);
+	await expect(page.getByRole('menuitem', { name: 'Help' })).toHaveCount(1);
 	await page.keyboard.press('Escape');
-	// The page itself, typed in: the articles only, never the walk-throughs.
-	await page.goto('/help');
+	// The page itself: short answers and a way to write to the studio, never the walk-throughs.
+	await page.getByTestId('top-help').click();
+	await page.waitForURL((u) => u.pathname === '/help');
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(page.getByTestId('help')).toBeVisible();
+	await expect(page.getByTestId('client-help')).toBeVisible();
+	await expect(page.getByTestId('write-to-studio')).toBeVisible();
 	await expect(page.getByTestId('guide-list')).toHaveCount(0);
 	await expect(page.getByRole('heading', { name: 'Walk-throughs' })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: /^Show me: / })).toHaveCount(0);

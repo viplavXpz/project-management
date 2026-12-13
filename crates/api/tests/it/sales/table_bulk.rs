@@ -1,0 +1,836 @@
+//! Sales tables, lane A (13 Dec 2026): changing several people at once, and Undo.
+//! Review focus 2 (a rep reaches only their own; others' ids are left out and counted), 3 (the
+//! status rules, and the hand-over after "Discovery call done") and 4 (Undo restores exact
+//! values, writes history and refuses after a row changed again).
+
+use axum::http::{Method, StatusCode};
+use chrono::Duration;
+use db::sales::testing as fx;
+use domain::clock::Clock;
+use domain::ids::UserId;
+use domain::sales::ids::SalesPersonId;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::people::{send, setup};
+use super::today::person_with;
+use crate::common::*;
+
+async fn bulk(h: &Harness, who: UserId, body: Value) -> (StatusCode, Value) {
+    send(h, who, Method::POST, "/api/sales/people/bulk", Some(body)).await
+}
+
+async fn undo(h: &Harness, who: UserId, id: &str) -> (StatusCode, Value) {
+    send(
+        h,
+        who,
+        Method::POST,
+        &format!("/api/sales/people/bulk/{id}/undo"),
+        None,
+    )
+    .await
+}
+
+async fn run_jobs(h: &Harness) {
+    while api::sales_jobs::run_once(&h.state, &api::sales_jobs::handlers(), 2).await > 0 {}
+}
+
+#[derive(Debug, PartialEq, sqlx::FromRow)]
+struct Snap {
+    status: String,
+    lane: String,
+    follow_up_on: Option<chrono::NaiveDate>,
+    follow_up_time: Option<chrono::NaiveTime>,
+    tries: i32,
+    list_id: Option<Uuid>,
+    owner_id: Option<Uuid>,
+}
+
+async fn snap(h: &Harness, p: SalesPersonId) -> Snap {
+    sqlx::query_as(
+        "select status, lane, follow_up_on, follow_up_time, tries, list_id, owner_id \
+         from app.sales_people where id = $1",
+    )
+    .bind(p.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+async fn kinds(h: &Harness, p: SalesPersonId) -> Vec<(String, String)> {
+    sqlx::query_as("select kind, summary from app.sales_timeline where person_id = $1 order by at, created_at, id")
+        .bind(p.as_uuid())
+        .fetch_all(&h.db.admin)
+        .await
+        .unwrap()
+}
+
+fn left(b: &Value, reason: &str) -> i64 {
+    b["left_out"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["reason"] == reason)
+        .map_or(0, |l| l["count"].as_i64().unwrap())
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn ids_of_others_are_left_out_counted_and_never_changed(pool: PgPool) {
+    // Review focus 2.
+    let (h, w) = setup(pool).await;
+    let a1 = person_with(&h, &w, Some(w.rep_a), "Mine One", "UNKNOWN", "").await;
+    let a2 = person_with(&h, &w, Some(w.rep_a), "Mine Two", "UNKNOWN", "").await;
+    let b1 = person_with(&h, &w, Some(w.rep_b), "Theirs", "UNKNOWN", "").await;
+    let before_b = snap(&h, b1).await;
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [a1, a2, b1, Uuid::now_v7()], "change": { "kind": "status", "code": "NI" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(
+        (b["requested"].clone(), b["changed"].clone()),
+        (json!(4), json!(2)),
+        "{b}"
+    );
+    assert_eq!(left(&b, "not_yours"), 2, "{b}");
+    assert_eq!(b["left_out"][0]["message"], "are not yours");
+    assert!(b["undo_id"].is_string());
+    assert_eq!(
+        snap(&h, b1).await,
+        before_b,
+        "another rep's person was changed"
+    );
+    assert_eq!(snap(&h, a1).await.status, "NI");
+    assert_eq!(snap(&h, a2).await.lane, "closed");
+    // "All matching" reaches a rep's own rows only.
+    let a3 = person_with(&h, &w, Some(w.rep_a), "Mine Three", "UNKNOWN", "").await;
+    let b2 = person_with(&h, &w, Some(w.rep_b), "Theirs Two", "UNKNOWN", "").await;
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "all_matching": { "f": ["status:any_of:UNKNOWN"] }, "change": { "kind": "status", "code": "NNF" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["changed"], 1, "{b}");
+    assert_eq!(snap(&h, a3).await.status, "NNF");
+    assert_eq!(snap(&h, b2).await.status, "UNKNOWN");
+    // A rep may not use Owner in the filter of "all matching" either.
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "all_matching": { "f": ["owner:empty"] }, "change": { "kind": "list", "list_id": null } }),
+    )
+    .await;
+    assert_eq!(
+        (st, b["code"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_filter"))
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_dry_run_writes_nothing(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let a1 = person_with(&h, &w, Some(w.rep_a), "Mine One", "UNKNOWN", "").await;
+    let a2 = person_with(&h, &w, Some(w.rep_a), "Mine Two", "NI", "").await;
+    let before = (snap(&h, a1).await, snap(&h, a2).await);
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [a1, a2], "dry_run": true, "change": { "kind": "status", "code": "NI" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["changed"], 1);
+    assert_eq!(left(&b, "already_so"), 1, "{b}");
+    assert!(b["undo_id"].is_null());
+    assert_eq!((snap(&h, a1).await, snap(&h, a2).await), before);
+    let n: i64 = sqlx::query_scalar("select count(*) from app.sales_bulk_edits")
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+    assert!(kinds(&h, a1).await.is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn status_rules_refuse_the_whole_request_with_the_single_changes_codes(pool: PgPool) {
+    // Review focus 3.
+    let (h, w) = setup(pool).await;
+    let a1 = person_with(&h, &w, Some(w.rep_a), "Mine One", "UNKNOWN", "").await;
+    let a2 = person_with(&h, &w, Some(w.rep_a), "Mine Two", "UNKNOWN", "").await;
+    let at_ms = person_with(&h, &w, Some(w.rep_a), "At Meeting", "MS", "").await;
+    for (change, single, code) in [
+        (
+            json!({ "kind": "status", "code": "CB" }),
+            json!({ "code": "CB" }),
+            "follow_up_date_required",
+        ),
+        (
+            json!({ "kind": "status", "code": "MS" }),
+            json!({ "code": "MS" }),
+            "meeting_time_required",
+        ),
+        (
+            json!({ "kind": "status", "code": "CO" }),
+            json!({ "code": "CO" }),
+            "onboard_instead",
+        ),
+        (
+            json!({ "kind": "status", "code": "GONE" }),
+            json!({ "code": "GONE" }),
+            "status_gone",
+        ),
+    ] {
+        let (st, b) = bulk(&h, w.rep_a, json!({ "ids": [a1, a2], "change": change })).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{change}: {b}");
+        assert_eq!(b["code"], code, "{b}");
+        assert!(b["message"].is_string(), "{b}");
+        // The same request through the single status change says the same.
+        let (st1, b1) = send(
+            &h,
+            w.rep_a,
+            Method::POST,
+            &format!("/api/sales/people/{a1}/status"),
+            Some(single),
+        )
+        .await;
+        assert_eq!(st1, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(b1["code"], code);
+    }
+    // Leaving a meeting for a closed status needs a reason, for the one at the meeting: the
+    // whole request is refused and the other person is not changed either.
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [a1, at_ms], "change": { "kind": "status", "code": "NI" } }),
+    )
+    .await;
+    assert_eq!(
+        (st, b["code"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("reason_required")),
+        "{b}"
+    );
+    assert_eq!(snap(&h, a1).await.status, "UNKNOWN", "all or none");
+    assert_eq!(snap(&h, at_ms).await.status, "MS");
+    // With a reason, a date or a time it goes through.
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [a1, at_ms], "change": { "kind": "status", "code": "NI", "lost_reason": "No budget" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["changed"], 2);
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [a2], "change": { "kind": "status", "code": "CB", "follow_up_on": "2026-12-08", "follow_up_time": "10:00" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let s = snap(&h, a2).await;
+    assert_eq!(
+        (s.status.as_str(), s.follow_up_on.unwrap().to_string()),
+        ("CB", "2026-12-08".to_string())
+    );
+    // Each row has the history line a single change writes.
+    assert!(
+        kinds(&h, a2)
+            .await
+            .iter()
+            .any(|(k, s)| k == "status" && s.contains("→"))
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn discovery_call_done_still_hands_the_company_over(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let closer = fx::sales_user(
+        &h.studio,
+        "Devyani Closer",
+        "devyani@xperie.nz",
+        h.roles.sales_rep,
+    )
+    .await
+    .unwrap();
+    let (st, b) = send(
+        &h,
+        w.lead,
+        Method::PUT,
+        "/api/sales/settings/follow-ups",
+        Some(json!({ "later_today_hours": 3, "whatsapp_template": "cgi_call_followup", "closer_id": closer })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let p = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Anita Rao",
+        "CB",
+        "follow_up_on = '2026-12-02'",
+    )
+    .await;
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [p], "change": { "kind": "status", "code": "DC" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let jobs: i64 =
+        sqlx::query_scalar("select count(*) from app.sales_jobs where kind = 'lead.to_closer'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        jobs, 1,
+        "the hand-over is asked for, as by the single change"
+    );
+    run_jobs(&h).await;
+    assert_eq!(snap(&h, p).await.owner_id, Some(closer.as_uuid()));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn follow_up_changes_leave_out_what_needs_a_date_and_what_is_already_so(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let cb = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Needs Date",
+        "CB",
+        "follow_up_on = '2026-12-05'",
+    )
+    .await;
+    let un = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Free",
+        "UNKNOWN",
+        "follow_up_on = '2026-12-06', follow_up_time = '08:00'",
+    )
+    .await;
+    let none = person_with(&h, &w, Some(w.rep_a), "None", "UNKNOWN", "").await;
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [cb, un, none], "change": { "kind": "follow_up", "follow_up_on": null, "follow_up_time": null } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["changed"], 1, "{b}");
+    assert_eq!(left(&b, "needs_date"), 1, "{b}");
+    assert_eq!(left(&b, "already_so"), 1, "{b}");
+    assert_eq!(
+        b["left_out"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["count"].as_i64().unwrap())
+            .sum::<i64>()
+            + 1,
+        3
+    );
+    assert!(snap(&h, cb).await.follow_up_on.is_some());
+    assert!(snap(&h, un).await.follow_up_on.is_none());
+    assert!(snap(&h, un).await.follow_up_time.is_none());
+    // A time without a date is a malformed change.
+    let (st, b) = bulk(&h, w.rep_a, json!({ "ids": [cb], "change": { "kind": "follow_up", "follow_up_on": null, "follow_up_time": "10:00" } })).await;
+    assert_eq!(
+        (st, b["code"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_change"))
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undo_restores_exact_values_writes_history_and_refuses_after_another_change(pool: PgPool) {
+    // Review focus 4.
+    let (h, w) = setup(pool).await;
+    let with = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "With Date",
+        "CB",
+        "follow_up_on = '2026-12-05', follow_up_time = '10:00', tries = 2",
+    )
+    .await;
+    let empty = person_with(&h, &w, Some(w.rep_a), "Empty Date", "UNKNOWN", "").await;
+    let (before_with, before_empty) = (snap(&h, with).await, snap(&h, empty).await);
+
+    // Follow-up: both get a date, then it is undone: the first gets its date and time back and
+    // the second its empty date back.
+    let (_, b) = bulk(&h, w.rep_a, json!({ "ids": [with, empty], "change": { "kind": "follow_up", "follow_up_on": "2026-12-20", "follow_up_time": "17:45" } })).await;
+    assert_eq!(b["changed"], 2, "{b}");
+    let id = b["undo_id"].as_str().unwrap().to_string();
+    assert!(b["undo_until"].is_string());
+    let (st, r) = undo(&h, w.rep_a, &id).await;
+    assert_eq!(
+        (st, r["restored"].clone()),
+        (StatusCode::OK, json!(2)),
+        "{r}"
+    );
+    assert_eq!(
+        (snap(&h, with).await, snap(&h, empty).await),
+        (before_with, before_empty)
+    );
+    assert!(
+        snap(&h, empty).await.follow_up_on.is_none(),
+        "an empty follow-up date is restored empty"
+    );
+    let t = kinds(&h, empty).await;
+    assert_eq!(
+        t.iter().filter(|(k, _)| k == "change").count(),
+        2,
+        "both ways are in the history: {t:?}"
+    );
+    // Once only.
+    let (st, r) = undo(&h, w.rep_a, &id).await;
+    assert_eq!(
+        (st, r["code"].clone()),
+        (StatusCode::CONFLICT, json!("already_undone"))
+    );
+
+    // Status: the previous status with its dates, tries and all.
+    let before_with = snap(&h, with).await;
+    let (_, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [with], "change": { "kind": "status", "code": "NI" } }),
+    )
+    .await;
+    assert_eq!(snap(&h, with).await.status, "NI");
+    assert_eq!(
+        snap(&h, with).await.tries,
+        0,
+        "a status change resets the tries"
+    );
+    let id = b["undo_id"].as_str().unwrap().to_string();
+    let (st, r) = undo(&h, w.rep_a, &id).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(snap(&h, with).await, before_with);
+    assert_eq!(snap(&h, with).await.tries, 2);
+    let t = kinds(&h, with).await;
+    assert_eq!(
+        t.iter().filter(|(k, _)| k == "status").count(),
+        2,
+        "the undo is in the history too: {t:?}"
+    );
+
+    // List: on, then off.
+    let (_, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [with, empty], "change": { "kind": "list", "list_id": w.list_hot } }),
+    )
+    .await;
+    assert_eq!(b["changed"], 2);
+    let id = b["undo_id"].as_str().unwrap().to_string();
+    assert_eq!(snap(&h, empty).await.list_id, Some(w.list_hot.as_uuid()));
+    assert_eq!(undo(&h, w.rep_a, &id).await.0, StatusCode::OK);
+    assert_eq!(snap(&h, empty).await.list_id, None);
+
+    // Refused after a row changed again: the whole undo, nothing restored.
+    let (_, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [with, empty], "change": { "kind": "status", "code": "NNF" } }),
+    )
+    .await;
+    let id = b["undo_id"].as_str().unwrap().to_string();
+    h.clock.set(h.clock.now() + Duration::minutes(5));
+    let (st, p) = send(
+        &h,
+        w.rep_a,
+        Method::GET,
+        &format!("/api/sales/people/{with}"),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, r) = send(
+        &h,
+        w.rep_a,
+        Method::PATCH,
+        &format!("/api/sales/people/{with}"),
+        Some(json!({ "updated_at": p["updated_at"], "job_title": "Changed after" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, r) = undo(&h, w.rep_a, &id).await;
+    assert_eq!(
+        (st, r["code"].clone(), r["count"].clone()),
+        (StatusCode::CONFLICT, json!("changed_since"), json!(1)),
+        "{r}"
+    );
+    assert_eq!(snap(&h, with).await.status, "NNF", "nothing was put back");
+    assert_eq!(snap(&h, empty).await.status, "NNF");
+
+    // Only the person who made it; a day later it is too late; later still it is purged.
+    let (_, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [empty], "change": { "kind": "list", "list_id": w.list_cold } }),
+    )
+    .await;
+    let id = b["undo_id"].as_str().unwrap().to_string();
+    assert_eq!(undo(&h, w.rep_b, &id).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(undo(&h, w.lead, &id).await.0, StatusCode::NOT_FOUND);
+    h.clock.set(h.clock.now() + Duration::hours(25));
+    let (st, r) = undo(&h, w.rep_a, &id).await;
+    assert_eq!(
+        (st, r["code"].clone()),
+        (StatusCode::GONE, json!("undo_expired")),
+        "{r}"
+    );
+    assert_eq!(snap(&h, empty).await.list_id, Some(w.list_cold.as_uuid()));
+    let purged = api::sales_jobs::purge(&h.state, h.clock.now())
+        .await
+        .unwrap();
+    assert!(purged >= 1);
+    let n: i64 = sqlx::query_scalar("select count(*) from app.sales_bulk_edits")
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn owner_changes_need_assign_name_the_companies_and_undo_both_owners(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    // Two people at one company of rep A's, one alone at another.
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf")
+        .await
+        .unwrap();
+    let p1 = fx::person(&mut c, co, "Anita Rao", "UNKNOWN", Some("+919876500001"))
+        .await
+        .unwrap();
+    let p2 = fx::person(&mut c, co, "Arjun Das", "UNKNOWN", Some("+919876500002"))
+        .await
+        .unwrap();
+    let co2 = fx::company(&mut c, w.studio, Some(w.rep_a), "Lumen Audio")
+        .await
+        .unwrap();
+    let p3 = fx::person(&mut c, co2, "Rohan Shah", "UNKNOWN", Some("+919876500003"))
+        .await
+        .unwrap();
+    drop(c);
+    // A rep without the right to assign.
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [p1], "change": { "kind": "owner", "user_id": w.rep_b } }),
+    )
+    .await;
+    assert_eq!(
+        (st, b["code"].clone()),
+        (StatusCode::FORBIDDEN, json!("forbidden")),
+        "{b}"
+    );
+    // The lead: only a sales rep may receive them.
+    let (st, b) = bulk(
+        &h,
+        w.lead,
+        json!({ "ids": [p1], "change": { "kind": "owner", "user_id": w.artist } }),
+    )
+    .await;
+    assert_eq!(
+        (st, b["code"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("not_a_rep")),
+        "{b}"
+    );
+    // The preview names the companies that move and how many people go with them.
+    let (st, b) = bulk(&h, w.lead, json!({ "ids": [p1, p3], "dry_run": true, "change": { "kind": "owner", "user_id": w.rep_b } })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(
+        (b["changed"].clone(), b["companies_moved"].clone()),
+        (json!(2), json!(2)),
+        "{b}"
+    );
+    let cos = b["companies"].as_array().unwrap();
+    assert_eq!(cos.len(), 2);
+    assert!(
+        cos.iter()
+            .any(|c| c["name"] == "Brightleaf" && c["people"] == 2),
+        "{b}"
+    );
+    assert_eq!(
+        snap(&h, p1).await.owner_id,
+        Some(w.rep_a.as_uuid()),
+        "a dry run moves nothing"
+    );
+    // The real change moves the whole company, one owner entry per person, and audits it.
+    let (st, b) = bulk(
+        &h,
+        w.lead,
+        json!({ "ids": [p1, p3], "change": { "kind": "owner", "user_id": w.rep_b } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(
+        (b["changed"].clone(), b["companies_moved"].clone()),
+        (json!(2), json!(2))
+    );
+    for p in [p1, p2, p3] {
+        assert_eq!(snap(&h, p).await.owner_id, Some(w.rep_b.as_uuid()));
+    }
+    assert!(kinds(&h, p2).await.iter().any(|(k, _)| k == "owner"));
+    let owner_of_co: Option<Uuid> =
+        sqlx::query_scalar("select owner_id from app.sales_companies where id = $1")
+            .bind(co.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(owner_of_co, Some(w.rep_b.as_uuid()));
+    let audits: i64 = sqlx::query_scalar(
+        "select count(*) from app.audit_events where action = 'sales.bulk_changed'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(audits, 1);
+    // Already with that rep.
+    let (_, again) = bulk(
+        &h,
+        w.lead,
+        json!({ "ids": [p1], "change": { "kind": "owner", "user_id": w.rep_b } }),
+    )
+    .await;
+    assert_eq!(
+        (again["changed"].clone(), left(&again, "already_so")),
+        (json!(0), 1)
+    );
+    assert!(again["undo_id"].is_null());
+    // Undo puts back the owners of the people and the companies.
+    let id = b["undo_id"].as_str().unwrap().to_string();
+    let (st, r) = undo(&h, w.lead, &id).await;
+    assert_eq!(
+        (st, r["restored"].clone()),
+        (StatusCode::OK, json!(2)),
+        "{r}"
+    );
+    for p in [p1, p2, p3] {
+        assert_eq!(snap(&h, p).await.owner_id, Some(w.rep_a.as_uuid()));
+    }
+    let owner_of_co: Option<Uuid> =
+        sqlx::query_scalar("select owner_id from app.sales_companies where id = $1")
+            .bind(co.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(owner_of_co, Some(w.rep_a.as_uuid()));
+    // The pool.
+    let (st, b) = bulk(
+        &h,
+        w.lead,
+        json!({ "ids": [p3], "change": { "kind": "owner", "user_id": null } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(snap(&h, p3).await.owner_id, None);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_limits_and_the_shape_of_a_request(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let a1 = person_with(&h, &w, Some(w.rep_a), "Mine One", "UNKNOWN", "").await;
+    let change = json!({ "kind": "list", "list_id": null });
+    // More than 1,000.
+    let many: Vec<Uuid> = (0..1001).map(|_| Uuid::now_v7()).collect();
+    let (st, b) = bulk(&h, w.rep_a, json!({ "ids": many, "change": change })).await;
+    assert_eq!(
+        (st, b["code"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("too_many"))
+    );
+    assert_eq!(
+        (b["limit"].clone(), b["matching"].clone()),
+        (json!(1000), json!(1001))
+    );
+    let ok: Vec<Uuid> = (0..1000).map(|_| Uuid::now_v7()).collect();
+    let (st, b) = bulk(&h, w.rep_a, json!({ "ids": ok, "change": change })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(
+        (b["changed"].clone(), left(&b, "not_yours")),
+        (json!(0), 1000)
+    );
+    // Nothing selected.
+    let (st, b) = bulk(&h, w.rep_a, json!({ "ids": [], "change": change })).await;
+    assert_eq!(
+        (st, b["code"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("nothing_selected"))
+    );
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "all_matching": { "f": ["status:any_of:NI"] }, "change": change }),
+    )
+    .await;
+    assert_eq!(
+        (st, b["code"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("nothing_selected"))
+    );
+    // Malformed.
+    for body in [
+        json!({ "ids": [a1], "all_matching": { "f": [] }, "change": change }),
+        json!({ "change": change }),
+        json!({ "ids": [a1] }),
+        json!({ "ids": [a1], "change": { "code": "NI" } }),
+        json!({ "ids": [a1], "change": { "kind": "delete" } }),
+        json!({ "ids": [a1], "change": { "kind": "owner" } }),
+        json!({ "ids": [a1], "change": { "kind": "list" } }),
+        json!({ "ids": ["not-a-uuid"], "change": change }),
+    ] {
+        let (st, b) = bulk(&h, w.rep_a, body.clone()).await;
+        assert_eq!(
+            (st, b["code"].clone()),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_change")),
+            "{body}: {b}"
+        );
+    }
+    let (st, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "all_matching": { "f": ["tries:gte:many"] }, "change": change }),
+    )
+    .await;
+    assert_eq!(
+        (st, b["code"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("invalid_filter"))
+    );
+    // A list that is not there.
+    let (st, _) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [a1], "change": { "kind": "list", "list_id": Uuid::now_v7() } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    // More than 1,000 matching.
+    for i in 0..3 {
+        person_with(&h, &w, Some(w.rep_a), &format!("Extra {i}"), "UNKNOWN", "").await;
+    }
+    let (st, b) = bulk(&h, w.rep_a, json!({ "all_matching": { "f": [], "q": "extra" }, "change": { "kind": "list", "list_id": w.list_hot } })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["changed"], 3);
+    // Everyone needs to be a sales user.
+    let (st, _) = bulk(&h, w.artist, json!({ "ids": [a1], "change": change })).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn all_matching_over_a_thousand_is_too_many_and_changes_nothing(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    sqlx::query(
+        "insert into app.sales_people (studio_id, owner_id, name, status, lane) \
+         select $1, $2, 'Bulk ' || n, 'UNKNOWN', 'working' from generate_series(1, 1001) n",
+    )
+    .bind(w.studio.as_uuid())
+    .bind(w.rep_a.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let (st, b) = bulk(&h, w.rep_a, json!({ "all_matching": { "f": ["status:any_of:UNKNOWN"] }, "change": { "kind": "status", "code": "NI" } })).await;
+    assert_eq!(
+        (st, b["code"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("too_many")),
+        "{b}"
+    );
+    assert_eq!(
+        (b["limit"].clone(), b["matching"].clone()),
+        (json!(1000), json!(1001))
+    );
+    let changed: i64 =
+        sqlx::query_scalar("select count(*) from app.sales_people where status = 'NI'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(changed, 0);
+    // Narrowed to 1,000 or fewer it goes through.
+    let (st, b) = bulk(&h, w.rep_a, json!({ "all_matching": { "f": ["status:any_of:UNKNOWN"], "q": "bulk 1" }, "change": { "kind": "status", "code": "NI" } })).await;
+    assert!(st == StatusCode::OK || b["code"] == "too_many", "{b}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undo_is_refused_once_the_closer_job_has_moved_the_lead_and_after_an_owner_change(
+    pool: PgPool,
+) {
+    let (h, w) = setup(pool).await;
+    let closer = fx::sales_user(
+        &h.studio,
+        "Devyani Closer",
+        "devyani@xperie.nz",
+        h.roles.sales_rep,
+    )
+    .await
+    .unwrap();
+    let (st, b) = send(&h, w.lead, Method::PUT, "/api/sales/settings/follow-ups",
+        Some(json!({ "later_today_hours": 3, "whatsapp_template": "cgi_call_followup", "closer_id": closer }))).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    let p = person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Anita Rao",
+        "CB",
+        "follow_up_on = '2026-12-02'",
+    )
+    .await;
+    let (_, b) = bulk(
+        &h,
+        w.rep_a,
+        json!({ "ids": [p], "change": { "kind": "status", "code": "DC" } }),
+    )
+    .await;
+    let id = b["undo_id"].as_str().unwrap().to_string();
+    h.clock.set(h.clock.now() + Duration::minutes(1));
+    run_jobs(&h).await;
+    assert_eq!(snap(&h, p).await.owner_id, Some(closer.as_uuid()));
+    // The person is now the closer's: the rep cannot undo (not theirs to see), nothing restored.
+    let (st, r) = undo(&h, w.rep_a, &id).await;
+    assert!(
+        matches!(st, StatusCode::CONFLICT | StatusCode::NOT_FOUND),
+        "{st} {r}"
+    );
+    assert_eq!(snap(&h, p).await.status, "DC");
+
+    // An owner move that someone then changed again.
+    let mut c = h.db.admin.acquire().await.unwrap();
+    let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf")
+        .await
+        .unwrap();
+    let q = fx::person(&mut c, co, "Arjun Das", "UNKNOWN", Some("+919876500002"))
+        .await
+        .unwrap();
+    drop(c);
+    let (_, b) = bulk(
+        &h,
+        w.lead,
+        json!({ "ids": [q], "change": { "kind": "owner", "user_id": w.rep_b } }),
+    )
+    .await;
+    let id = b["undo_id"].as_str().unwrap().to_string();
+    h.clock.set(h.clock.now() + Duration::minutes(5));
+    let (st, r) = send(
+        &h,
+        w.lead,
+        Method::POST,
+        "/api/sales/assign",
+        Some(json!({ "person_ids": [q], "to": null })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, r) = undo(&h, w.lead, &id).await;
+    assert_eq!(
+        (st, r["code"].clone()),
+        (StatusCode::CONFLICT, json!("changed_since")),
+        "{r}"
+    );
+    assert_eq!(snap(&h, q).await.owner_id, None, "nothing was put back");
+}

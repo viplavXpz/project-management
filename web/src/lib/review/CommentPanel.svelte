@@ -306,7 +306,7 @@
 		<p class="line" role="status" data-testid="comments-failed">No connection. What you see may be out of date; trying again.</p>
 	{/if}
 	{@render head?.()}
-	{#if hint && all.length === 0}<p class="hint" data-testid="comment-hint">{hint}</p>{/if}
+	{#if hint}<p class="hint" data-testid={all.length === 0 ? 'comment-hint' : 'comment-hint-more'}>{hint}</p>{/if}
 
 	{#if filtering && all.length > 0}
 		<div class="filters" role="group" aria-label="Show">

@@ -79,7 +79,7 @@ test.describe('on a 375 px phone', () => {
 		await page.getByTestId('composer').getByRole('textbox').fill('A toast test');
 		await page.getByTestId('composer-save').click();
 		// Adding says nothing (the comment is there); deleting offers Undo.
-		await page.getByRole('button', { name: 'More for comment 1' }).click();
+		await page.getByRole('button', { name: /^(More for|Edit or delete) comment 1$/ }).click();
 		await page.getByRole('menuitem', { name: 'Delete' }).click();
 		const toast = page.getByTestId('toast').first();
 		await expect(toast).toBeVisible();

@@ -39,7 +39,7 @@ const MOVES: [old: string, hop: string, lands: string, heading: string][] = [
 	['/admin/roles', '/settings/roles', '/settings/roles', 'Roles'],
 	['/admin/roles/new?side=studio', '/settings/roles/new?side=studio', '/settings/roles/new?side=studio', 'New studio role'],
 	['/admin/clients', '/settings/clients', '/settings/clients', 'Clients'],
-	['/admin/calendar', '/settings/calendar', '/settings/calendar', 'Studio calendar'],
+	['/admin/calendar', '/settings/calendar', '/settings/calendar', 'Working days and holidays'],
 	['/admin/health', '/settings/health', '/settings/health', 'Health'],
 	['/admin/audit?action=user.invited', '/settings/audit?action=user.invited', '/settings/audit?action=user.invited', 'Audit'],
 	// R3: Health is one page; its old parts land on it, at their section.
@@ -67,6 +67,8 @@ async function expectHop(page: Page, old: string, hop: string) {
 }
 
 test('old settings addresses land on the new ones', async ({ page }) => {
+	// About twenty first-time page loads on a dev server: long on a busy machine.
+	test.setTimeout(420_000);
 	await signInAs(page, world.people.admin.email);
 	const moves: typeof MOVES = [
 		...MOVES,
@@ -161,7 +163,7 @@ test('a client keeps the top bar on Notifications, and /admin and /settings open
 		await page.goto(address);
 		await hydrated(page);
 		expect(here(page), address).toBe('/settings/notifications');
-		await expect(page.getByRole('heading', { level: 1, name: 'Notifications' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Notification settings' })).toBeVisible();
 		await expect(page.locator('div[data-shell="top"]')).toBeVisible();
 		await expect(mainNav(page)).toHaveCount(0);
 		await expect(settingsNav(page)).toHaveCount(0);

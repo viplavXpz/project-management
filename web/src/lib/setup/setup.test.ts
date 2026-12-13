@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
 	HIDDEN_KEY,
-	OWNER_ONLY,
 	SETUP_PAGE,
 	TITLES,
 	block,
+	copyFor,
+	effectOf,
+	groupItems,
+	levelOf,
+	titleFor,
+	whoOf,
 	hiddenFor,
 	linkName,
 	mayOpenSetup,
 	normalize,
-	ownerLine,
 	progress,
 	rereadAfter,
 	shownDetail,
@@ -42,11 +46,14 @@ const LEAD_VIEW: Viewer = { page: true, admin: false, reachable: ALL };
 const ADMIN_VIEW: Viewer = { page: true, admin: true, reachable: ALL };
 const REP_VIEW: Viewer = { page: false, admin: false, reachable: (h) => h === '/settings/email' };
 
-describe('progress', () => {
-	it('counts the done items of all of them', () => {
-		expect(progress(LEAD)).toEqual({ done: 1, total: 3 });
+describe('progress (ruling 12: only what the person can fix)', () => {
+	it('counts the done items the person can fix; the server\'s items are not counted', () => {
+		// The lead's Apollo is the server\'s: "1 of 2", not "1 of 3".
+		expect(progress(LEAD)).toEqual({ done: 0, total: 2 });
+		expect(progress([GOOGLE(true), CALLING_REPS(false), APOLLO(false)])).toEqual({ done: 1, total: 2 });
 		expect(progress([GOOGLE(true), CALLING_REPS(true)])).toEqual({ done: 2, total: 2 });
 		expect(progress([])).toEqual({ done: 0, total: 0 });
+		expect(progress([SERVER('whatsapp_real', false), SERVER('email_notices', false)])).toEqual({ done: 0, total: 0 });
 	});
 });
 
@@ -73,10 +80,13 @@ describe('visible (R43)', () => {
 });
 
 describe('block', () => {
-	it('"Setup: {done} of {total}" (every item counted), opening the Setup page, with its progress', () => {
-		expect(block(LEAD, false, LEAD_VIEW)).toEqual({ text: 'Setup: 1 of 3', href: SETUP_PAGE, icon: 'list-check', progress: 1 / 3 });
-		const serverOnly = [GOOGLE(true), CALLING_REPS(true), APOLLO(false)];
-		expect(block(serverOnly, false, ADMIN_VIEW)?.text).toBe('Setup: 2 of 3');
+	it('"Setup: {done} of {total}" (what the person can fix), opening the Setup page, with its progress', () => {
+		expect(block(LEAD, false, LEAD_VIEW)).toEqual({ text: 'Setup: 0 of 2', href: SETUP_PAGE, icon: 'list-check', progress: 0 });
+		expect(block([GOOGLE(true), CALLING_REPS(false), APOLLO(false)], false, LEAD_VIEW)?.text).toBe('Setup: 1 of 2');
+	});
+	it('only the server\'s items left (an Admin): says what waits for the server person, not "2 of 2"', () => {
+		const serverOnly = [GOOGLE(true), CALLING_REPS(true), APOLLO(false), SERVER('whatsapp_real', false)];
+		expect(block(serverOnly, false, ADMIN_VIEW)).toEqual({ text: 'Setup: 2 left for your server person', href: SETUP_PAGE, icon: 'list-check', progress: null });
 	});
 	it('none when hidden or when everything is done', () => {
 		expect(block(LEAD, true, LEAD_VIEW)).toBeNull();
@@ -115,7 +125,6 @@ describe('linkName', () => {
 	it('none for what only the server owner can change', () => {
 		for (const id of ['calling_server', 'whatsapp_real', 'email_notices', 'ai_helper']) expect(linkName(SERVER(id, false), ALL), id).toBeNull();
 		expect(linkName(APOLLO(false), ALL)).toBeNull();
-		expect(OWNER_ONLY).toBe('Only the person who runs the server can change this.');
 	});
 	it('I1: none for a page the person may not open (its path is not in their Settings menu)', () => {
 		const people = (h: string) => h.startsWith('/settings/people');
@@ -139,9 +148,11 @@ describe('titles, lines and the owner sentence', () => {
 		expect(title(SERVER('email_notices', true))).toBe('Email notices are on');
 		expect(title(APOLLO(false))).toBe('Connect Apollo');
 		expect(title(APOLLO(true))).toBe('Apollo is connected');
-		expect(title(SERVER('whatsapp_real', false))).toBe('Switch WhatsApp to real messages');
+		expect(title(SERVER('whatsapp_real', false))).toBe('Switch WhatsApp from test mode to real messages');
 		expect(title(SERVER('ai_helper', false))).toBe('Give the AI helper its key');
-		expect(title(SERVER('calling_server', false))).toBe('Set up calling on the server');
+		expect(title(SERVER('calling_server', false))).toBe('Connect the calling service');
+		expect(title(SERVER('calling_server', true))).toBe('The calling service is connected');
+		expect(title(CALLING_REPS(false))).toBe('Give each rep a calling number');
 		expect(title(GOOGLE())).toBe('Connect your Google account');
 		expect(title(item('unknown', false, null))).toBe('unknown');
 	});
@@ -152,10 +163,37 @@ describe('titles, lines and the owner sentence', () => {
 		expect(shownDetail(INVITE(true))).toBe('invite_team detail');
 		expect(shownDetail(CALLING_REPS(true))).toBe('calling_reps detail');
 	});
-	it("the server owner's sentence only while the item is open", () => {
-		expect(ownerLine(APOLLO(false))).toBe(true);
-		expect(ownerLine(APOLLO(true))).toBe(false);
-		expect(ownerLine(GOOGLE(false))).toBe(false);
+	it('a sales lead is told to ask the owner; an Admin is told what to do', () => {
+		expect(titleFor(APOLLO(false), false)).toBe('Ask the owner to connect Apollo (needed to fill lists)');
+		expect(titleFor(APOLLO(false), true)).toBe('Connect Apollo');
+		expect(titleFor(SERVER('email_notices', false), false)).toBe('Ask the owner: turn on email notices');
+		expect(titleFor(GOOGLE(), false)).toBe('Connect your Google account');
+	});
+	it('groups: what you can do, what is the server\'s, what is done', () => {
+		const g = groupItems([GOOGLE(), CALLING_REPS(true), APOLLO(false), SERVER('email_notices', false), INVITE(true)]);
+		expect(g.you.map((i) => i.id)).toEqual(['google']);
+		expect(g.server.map((i) => i.id)).toEqual(['apollo', 'email_notices']);
+		expect(g.done.map((i) => i.id)).toEqual(['calling_reps', 'invite_team']);
+	});
+	it('every item says how serious it is and who fixes it, and the page text never carries a setting name', () => {
+		const detail = 'WhatsApp runs on the stand-in, so no message reaches anyone. Set on the server: WHATSAPP_PROVIDER';
+		const wa = { ...SERVER('whatsapp_real', false), detail };
+		expect(levelOf(wa)).toBe('soon');
+		expect(levelOf(SERVER('email_notices', false))).toBe('now');
+		expect(levelOf(APOLLO(false))).toBe('fyi');
+		expect(effectOf(wa)).toBe('WhatsApp messages are not really being sent: the portal is in test mode, so nobody receives them.');
+		expect(effectOf(wa)).not.toMatch(/WHATSAPP_PROVIDER|stand-in/);
+		expect(whoOf(wa, true)).toBe('Whoever runs your server');
+		expect(whoOf(wa, false)).toBe('The owner');
+		expect(whoOf(GOOGLE(), false)).toBe('You');
+	});
+	it('the message to copy may name the setting, and is plain first', () => {
+		const wa = { ...SERVER('whatsapp_real', false), detail: 'WhatsApp runs on the stand-in. Set on the server: WHATSAPP_PROVIDER' };
+		const text = copyFor(wa, true);
+		expect(text).toContain('Settings concerned: WHATSAPP_PROVIDER');
+		expect(text).toContain('What to do: Switch WhatsApp from test mode to the real provider.');
+		expect(text.indexOf('not really being sent')).toBeLessThan(text.indexOf('WHATSAPP_PROVIDER'));
+		expect(copyFor(wa, false)).toContain('only you can ask for');
 	});
 });
 

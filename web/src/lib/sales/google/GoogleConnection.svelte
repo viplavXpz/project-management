@@ -19,7 +19,9 @@
 	let message = $state('');
 	const mutator = createMutator();
 
-	const outcome = $derived(OUTCOME[page.url.searchParams.get('google') ?? '']);
+	// A code this page has no words for is still a failure to say (never a silent return from Google).
+	const asked = $derived(page.url.searchParams.get('google') ?? '');
+	const outcome = $derived(OUTCOME[asked] ?? (asked ? OUTCOME.failed : undefined));
 
 	async function load() {
 		try {

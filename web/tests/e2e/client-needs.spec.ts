@@ -65,7 +65,7 @@ test('lead_sees_plan_with_the_date_question_then_the_review', async ({ page }) =
 	await expect(plan.getByRole('button', { name: 'Confirm these dates' })).toBeVisible();
 	// One date per step: the one the studio wants to move stands as a question, with equal answers.
 	const change = plan.getByTestId('action-date-change');
-	await expect(change).toContainText(/The studio asks for \w{3} \d{1,2} \w{3}.* instead of \w{3} \d{1,2} \w{3}/);
+	await expect(change).toContainText(/Can Final delivery move from \w{3} \d{1,2} \w{3}.* to \w{3} \d{1,2} \w{3}/);
 	const yes = change.getByRole('button', { name: /^Yes, / });
 	const no = change.getByRole('button', { name: /^No, / });
 	const look = (b: typeof yes) =>
@@ -99,10 +99,10 @@ test('two_taps_confirm_the_plan_and_answer_the_date', async ({ page }) => {
 	page.on('request', (r) => {
 		if (r.url().endsWith('/plan/confirm')) sent += 1;
 	});
-	await box.getByRole('button', { name: 'Confirm these dates' }).click();
-	await expect(box.getByRole('alert')).toContainText('Answer first: move Final delivery to');
+	// The button waits (disabled) until the question has an answer, and says why.
+	await expect(box.getByRole('button', { name: 'Confirm these dates' })).toBeDisabled();
+	await expect(box).toContainText('Choose Yes or No for the question first.');
 	const yes = box.getByRole('button', { name: /^Yes, / });
-	await expect(yes).toBeFocused();
 	expect(sent).toBe(0);
 
 	await yes.click();
@@ -236,7 +236,7 @@ test('hash_link_scrolls_to_the_change', async ({ page }) => {
 	const change = page.locator(`#change-${fx.alpha.change}`);
 	await expect(change).toBeVisible();
 	await expect(change).toBeInViewport();
-	await expect(change).toContainText('The studio asks for');
+	await expect(change).toContainText('Can Final delivery move from');
 	// The other anchors exist for Plan 7's links.
 	await expect(page.locator('#plan')).toHaveCount(1);
 	await expect(page.locator('#needs-you')).toHaveCount(1);
@@ -272,7 +272,8 @@ test('signed_out_deep_link_keeps_its_fragment_through_sign_in', async ({ page, r
 test('next_from_us_and_the_version_stand_once', async ({ page }) => {
 	await signInAs(page, fx.client_lead_email);
 	await open(page, `/projects/${fx.projects.alpha}`);
-	await expect(page.getByTestId('where-things-stand').getByTestId('next-from-us')).toBeVisible();
+	await expect(page.getByTestId('next-from-us')).toHaveCount(1);
+	await expect(page.getByTestId('next-from-us')).toBeVisible();
 	const step = page.getByTestId('step').filter({ hasText: 'Hero film' });
 	await expect(step.getByRole('link', { name: 'Hero film, Version 1' })).toHaveAttribute('href', /\/versions\/[0-9a-f-]{36}$/);
 	await expect(step).toContainText('Waiting for you');

@@ -78,7 +78,7 @@ interface Shell {
 
 /** You: Notifications; Studio: Clients (a person whose only settings right is project.create). */
 const STUDIO_SETTINGS: Groups = [
-	['You', ['Notifications']],
+	['You', ['Notification settings']],
 	['Studio', ['Clients']]
 ];
 
@@ -107,7 +107,7 @@ const SHELLS: Partial<Record<UxPersonKey, Shell>> = {
 		current: 'My work',
 		groups: [['', ['My work', 'Projects']]],
 		brand: 'Xperienz',
-		settings: [['', ['Notifications']]]
+		settings: [['', ['Notification settings']]]
 	},
 	sales_lead: {
 		start: '/sales/today',
@@ -124,7 +124,7 @@ const SHELLS: Partial<Record<UxPersonKey, Shell>> = {
 		current: 'Today',
 		groups: [['', [...SALES, 'My numbers']]],
 		brand: 'Xperienz Sales',
-		settings: [['', ['Notifications', 'Email and calendar']]]
+		settings: [['', ['Notification settings', 'Email and calendar']]]
 	}
 };
 
@@ -241,9 +241,10 @@ async function expectSidebar(page: Page, who: UxPerson, shell: Shell, opts: { cu
 	await expect(open).toHaveCount(1);
 	await expect(open).toHaveAccessibleName(itemName(current));
 	await expect(accountButton(page, who)).toBeVisible();
-	// The foot, in its order: … Notifications, Settings, the account button.
+	// The foot, in its order (ruling 8): one account row, the account button first, then the two
+	// icon buttons beside it: Notifications, then Settings.
+	await expectBefore(accountButton(page, who), notificationsItem(page), 'the account button before Notifications');
 	await expectBefore(notificationsItem(page), settingsItem(page), 'Notifications before Settings');
-	await expectBefore(settingsItem(page), accountButton(page, who), 'Settings before the account button');
 	if (opts.folded) return;
 	const side = sidebar(page);
 	await expect(side.getByText(shell.brand, { exact: true }).first()).toBeVisible();
@@ -259,7 +260,7 @@ async function expectSettingsRoundTrip(page: Page, shell: Shell) {
 	await expect(mainNav(page)).toHaveCount(0);
 	const links = nav.getByRole('link');
 	await expect(links.first()).toHaveAccessibleName('Back to app');
-	await expect(nav.getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
+	await expect(nav.getByRole('link', { name: 'Notification settings', exact: true })).toBeVisible();
 	await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
 	if (shell.settingsHeadings) {
 		await expectHeadings(nav, shell.settingsHeadings, SETTINGS_HEADINGS);
@@ -297,8 +298,14 @@ async function expectPhoneShell(page: Page, shell: Shell) {
 	await expect(moreButton(page)).toBeVisible();
 	await openMore(page);
 	const sheet = moreSheet(page);
-	for (const label of labels) await expect(sheet.getByRole('link', { name: itemName(label) }), label).toBeVisible();
-	await expectGroups(sheet, shell.groups, MAIN_HEADINGS, (l) => sheet.getByRole('link', { name: itemName(l) }).first());
+	// The sheet starts with what the bar does NOT show (ruling R28): the bar's three are not repeated.
+	const rest = labels.filter((l) => !shown.includes(l));
+	for (const label of shown) await expect(sheet.getByRole('link', { name: itemName(label) }), `${label} is on the bar, not in More`).toHaveCount(0);
+	for (const label of rest) await expect(sheet.getByRole('link', { name: itemName(label) }), label).toBeVisible();
+	const sheetGroups = shell.groups
+		.map(([h, ls]): [string, string[]] => [h, ls.filter((l) => rest.includes(l))])
+		.filter(([, ls]) => ls.length > 0);
+	await expectGroups(sheet, sheetGroups, MAIN_HEADINGS, (l) => sheet.getByRole('link', { name: itemName(l) }).first());
 	await expect(sheet.getByRole('link', { name: /^Settings\b/ })).toBeVisible();
 	await expect(control(sheet, 'Help')).toBeVisible();
 	await expect(control(sheet, 'Sign out')).toBeVisible();
@@ -688,9 +695,8 @@ test("Today's count is the page's called of target", async ({ page }) => {
 	const line = await page.getByTestId('today-progress').innerText();
 	const [, called, target] = /(\d+) of (\d+) called/.exec(line) ?? [];
 	expect(Number(called), line).toBe(world.sales.called_today.length);
-	await expect(mainNav(page).getByRole('link', { name: itemName('Today') })).toHaveAccessibleName(
-		new RegExp(`^Today, ${called}(?: of |/)${target}\\b`)
-	);
+	// Ruling 9: the menu carries no progress; Today's row is just "Today" (a number only for follow-ups due).
+	await expect(mainNav(page).getByRole('link', { name: itemName('Today') })).not.toHaveAccessibleName(/ of \d+ called|\d+\/\d+/);
 });
 
 test("the Inbox's count is its waiting threads, and a reply takes one off", async ({ page }) => {
@@ -826,24 +832,26 @@ test('#6, A, B, #7: in Settings Health carries the problems mark, the foot Setti
 	expect(seeded.ok(), await seeded.text()).toBeTruthy();
 	await page.setViewportSize(DESKTOP);
 	await signInAs(page, admin.email);
-	await open(page, '/settings/notifications');
-	const nav = settingsNav(page);
-	// The foot's Settings (the one link named "Settings…": the menu's are its pages).
-	const foot = settingsItem(page);
-	const footName = (await foot.getAttribute('aria-label')) ?? '';
+	// The foot's Settings (the one link named "Settings…": the menu's are its pages), seen from
+	// outside Settings: inside Settings the foot is the account row and the bell only (ruling 8).
+	await open(page, '/');
+	await expect(settingsItem(page)).toHaveAttribute('aria-label', /^Settings, \d+ problems?$/);
+	const footName = (await settingsItem(page).getAttribute('aria-label')) ?? '';
 	const n = /^Settings, (\d+) problems?$/.exec(footName)?.[1];
 	expect(n, `the foot's Settings carries the problems (${footName})`).toBeTruthy();
+	await open(page, '/settings/notifications');
+	const nav = settingsNav(page);
 	// #6: Health, the same number.
 	await expect(nav.getByRole('link', { name: /^Health\b/ })).toHaveAccessibleName(`Health, ${n} ${n === '1' ? 'problem' : 'problems'}`);
-	// A: the foot's Settings is the current place (aria-current="true": it links to /settings…, not
-	// the page shown), with its mark; the page item is the one "page" in the whole document.
-	await expect(foot).toHaveAttribute('aria-current', 'true');
+	// A: inside Settings the foot has no Settings button (the person is there); the page item is the
+	// one "page" in the whole document.
+	await expect(sidebar(page).getByTestId('foot-settings')).toHaveCount(0);
 	await expect(page.locator('[aria-current="page"]')).toHaveCount(1);
 	await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
-	await expect(nav.locator('[aria-current="page"]')).toHaveAccessibleName('Notifications');
-	// B: the menu's Notifications sits in the list named by its "You" heading; the foot's bell is
-	// named "Notifications" with its unread count.
-	await expect(nav.getByRole('list', { name: 'You', exact: true }).getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
+	await expect(nav.locator('[aria-current="page"]')).toHaveAccessibleName('Notification settings');
+	// B (ruling 7): the menu's page is "Notification settings", in the list named by its "You"
+	// heading; the foot's bell stays "Notifications" with its unread count.
+	await expect(nav.getByRole('list', { name: 'You', exact: true }).getByRole('link', { name: 'Notification settings', exact: true })).toBeVisible();
 	await expect(sidebar(page).getByRole('button', { name: /^Notifications, \d+ unread$/ })).toBeVisible();
 	// #7: no page-level "Back to Home" inside Settings; "Back to app" leads the menu.
 	await expect(page.getByTestId('back-link')).toHaveCount(0);
@@ -902,11 +910,14 @@ test('C: the More sheet has a Close at its top right, at least 44 px, that close
 
 test("#9, #13: the bar's count chips stand beside their icons, not on them; More shows a dot and says which counts are inside", async ({ page }) => {
 	await page.setViewportSize(PHONE);
-	// The rep: Today 2/50 and Inbox 2 on the bar; nothing with a count inside More.
+	// The rep: Inbox 2 on the bar (ruling 9: Today's "called of target" is progress, not a mark, so
+	// Today has no chip); nothing with a count inside More.
 	await signInAs(page, world.people.rep.email);
 	await open(page, '/sales/today');
 	const bar = bottomBar(page);
-	await expect(bar.locator('[data-chip]')).toHaveCount(2);
+	await expect(bar.locator('[data-chip]')).toHaveCount(1);
+	await expect(bar.getByRole('link', { name: /^Inbox, 2\b/ }).locator('[data-chip]')).toHaveCount(1);
+	await expect(bar.getByRole('link', { name: /^Today\b/ }).locator('[data-chip]')).toHaveCount(0);
 	const overlaps = await bar.evaluate((nav) => {
 		const hit = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 		const tabs = [...nav.querySelectorAll('.tab')];

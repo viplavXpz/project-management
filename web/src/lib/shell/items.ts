@@ -13,6 +13,17 @@ import { mayOpenSetup } from '$lib/setup/setup';
 
 export type { Me };
 
+/**
+ * THE RULE FOR MARKS IN THE MENU (ruling 9; the sidebar, the phone's bar and the More sheet all
+ * draw from this one rule):
+ *  - A plain number means "waiting for you": things to do now (Home's things that need you, My
+ *    work's open items, Parked leads, a problem on Health, Today's follow-ups that are due).
+ *  - The orange dot beside a number means "a reply is waiting" (the Inbox) and nothing else.
+ *  - Progress is not a mark: Today's "0/50" is not in the menu; the Today page shows it.
+ *  - The white dot on More only says that something inside More has a number; the item that
+ *    carries it shows it.
+ * A mark never appears for a number that is zero or unknown.
+ */
 /** Which of the `/api/me/nav-counts` numbers an item shows. */
 /** `problems` is the Admin's system problems (Health), the same mark the foot's Settings carries. */
 export type CountKey = 'home' | 'my_work' | 'today' | 'inbox' | 'parked' | 'notifications' | 'problems';
@@ -117,6 +128,9 @@ export function mainGroups(me: Me, path: string, hasWork: boolean): NavGroup[] {
 	);
 }
 
+/** Menu labels that differ from a section's short name, so the menu matches the page's title. */
+const MENU_LABEL: Record<string, string> = { reasons: 'Closing reasons' };
+
 /** Icons of the Sales settings sections, by slug. */
 const SECTION_ICON: Record<string, string> = {
 	statuses: 'list',
@@ -131,12 +145,12 @@ const SECTION_ICON: Record<string, string> = {
 
 /**
  * The Settings menu (spec Part 1, "Settings at its own addresses"): You, Studio, Sales, System,
- * each page by today's rights. Everyone, a client too (R14), has Notifications.
+ * each page by today's rights. Everyone, a client too (R14), has Notification settings (the bell's list is "Notifications": ruling 7).
  */
 export function settingsGroups(me: Me, path: string): NavGroup[] {
 	const a = adminAccess(me.studio_caps);
 
-	const you: Draft[] = [{ id: 'notifications', label: 'Notifications', href: '/settings/notifications', icon: 'bell' }];
+	const you: Draft[] = [{ id: 'notifications', label: 'Notification settings', href: '/settings/notifications', icon: 'sliders' }];
 	if (usesSales(me)) you.push({ id: 'email', label: 'Email and calendar', href: '/settings/email', icon: 'mail' });
 
 	const studio: Draft[] = [];
@@ -145,13 +159,14 @@ export function settingsGroups(me: Me, path: string): NavGroup[] {
 	// A preview is read-only and Clients is read by project.create (a changing right), so in a
 	// preview its page would only say Not found.
 	if (a.clients && !me.preview_of) studio.push({ id: 'clients', label: 'Clients', href: '/settings/clients', icon: 'building' });
-	if (a.calendar) studio.push({ id: 'calendar', label: 'Calendar', href: '/settings/calendar', icon: 'calendar' });
+	if (a.calendar) studio.push({ id: 'calendar', label: 'Working days and holidays', href: '/settings/calendar', icon: 'calendar' });
 
 	// Today's /sales/settings pages sit in the sales area (Not found without `sales.use`) and their
 	// APIs need a sales user, so the sections need `sales.use` as well as `sales.settings`.
 	const sales: Draft[] = (usesSales(me) ? settingsSections(me) : []).map((s) => ({
 		id: `sales-${s.slug}`,
-		label: s.label,
+		// The menu says what the page is called ("Reasons" is "Closing reasons" on its page).
+		label: MENU_LABEL[s.slug] ?? s.label,
 		href: `/settings/sales/${s.slug}`,
 		icon: SECTION_ICON[s.slug] ?? 'settings'
 	}));

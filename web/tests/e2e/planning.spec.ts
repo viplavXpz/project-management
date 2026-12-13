@@ -1,6 +1,6 @@
 import { expect, test, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
 import { API, WEB } from './stack';
-import { addMilestone, chooseFrom, openMilestone, openPeople, panelOf, pickPeople, rowOf } from './studio-helpers';
+import { addMilestone, chooseFrom, openInvite, openMilestone, openPeople, panelOf, pickPeople, rowOf } from './studio-helpers';
 import { pickDate, pickOption } from './controls';
 import { findButton, findDialog, goTo } from './nav';
 
@@ -59,9 +59,12 @@ test('lead creates a project in five fields @ci', async ({ page }) => {
 	await page.getByLabel(/Client person/).fill('Maya Shah');
 	await page.getByLabel(/Their email/).fill('maya@kestrel.com');
 	// Everything else is one line of defaults; the code is made by itself and never asked for.
-	await expect(page.getByText('3D product video plan, 3 rounds, anyone at the client can send.')).toBeVisible();
+	const kind = page.getByRole('group', { name: 'Kind of job and feedback rounds' });
+	await expect(kind).toContainText('3D product video plan');
+	await expect(kind).toContainText('Feedback rounds included3');
+	await expect(kind).toContainText('Anyone at the client');
 	await expect(page.getByLabel(/code/i)).toHaveCount(0);
-	await expect(page.getByText('Nothing is sent yet')).toBeVisible();
+	await expect(page.getByText('The client is told nothing until you send the plan.')).toBeVisible();
 	await page.getByRole('button', { name: 'Create' }).click();
 
 	await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/);
@@ -92,9 +95,9 @@ test('a typed name says whether it is a new client', async ({ page }) => {
 	await open(page, '/projects/new');
 	const client = page.getByLabel('Client', { exact: true });
 	await client.fill('Kestrel Films');
-	await expect(page.getByText(/is a new client/)).toHaveCount(0);
+	await expect(page.getByText(/will be created/)).toHaveCount(0);
 	await client.fill('Falcon Films');
-	await expect(page.getByText('Falcon Films is a new client')).toBeVisible();
+	await expect(page.getByText('New client: Falcon Films will be created')).toBeVisible();
 });
 
 test("the home lists what waits on the client; Find (not a box of Home's own) finds a project", async ({ page }) => {
@@ -257,7 +260,7 @@ test('lead raises a date-change request', async ({ page, playwright }) => {
 	await ask.getByRole('button', { name: 'Send request' }).click();
 
 	await expect(ask).toBeHidden();
-	await expect(rowOf(page, 'Layout review')).toContainText('Asked: Mon 18 Mar 2030');
+	await expect(rowOf(page, 'Layout review')).toContainText('Move to Mon 18 Mar 2030: waiting for the client');
 	// The header says why, not only that.
 	await expect(page.getByTestId('health')).toContainText('At risk: the move of Layout review to Mon 18 Mar 2030 is not answered yet');
 });
@@ -350,7 +353,7 @@ test.describe('on a 375px phone', () => {
 		// One tap (owner answer 8).
 		await action.getByRole('button', { name: 'Confirm these dates' }).click();
 		await expect(action).toContainText('Nothing for you right now');
-		await expect(page.getByRole('region', { name: 'Steps' })).toContainText('Agreed date');
+		await expect(page.getByRole('region', { name: 'Steps' })).toContainText('Date');
 	});
 });
 
@@ -424,17 +427,19 @@ test('a client cannot open the admin screens @ci', async ({ page }) => {
 	}
 });
 
-test('admin edits the working calendar and adds a holiday, each change saving by itself', async ({ page }) => {
+test('admin edits the working calendar and adds a holiday, kept until the one Save', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/settings/calendar');
 	await expect(page.getByLabel('Saturday')).toBeChecked();
 	await expect(page.getByLabel('Sunday')).not.toBeChecked();
 	await page.getByLabel('Saturday').uncheck();
-	await expect(page.getByTestId('toast').filter({ hasText: 'Working days saved' })).toBeVisible();
 	await pickDate(page.getByLabel('Holiday date'), '2030-12-25');
 	await page.getByLabel('Holiday name').fill('Christmas');
 	await page.getByRole('button', { name: 'Add holiday' }).click();
-	await expect(page.getByTestId('toast').filter({ hasText: 'Christmas added' })).toBeVisible();
+	await expect(page.getByTestId('holiday-row').filter({ hasText: 'Christmas' })).toBeVisible();
+	// Nothing is kept until Save (one Save on every settings page).
+	await page.getByRole('group', { name: 'Save' }).getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Saved' })).toBeVisible();
 
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
@@ -465,7 +470,7 @@ test('a client row opens its projects and people', async ({ page }) => {
 	await expect(row).toContainText('project');
 	await row.getByRole('button', { name: 'Kestrel Films' }).click();
 	const panel = page.getByTestId('side-panel');
-	await expect(panel.getByRole('link', { name: 'Alpha' })).toHaveAttribute('href', `/projects/${seed.project_visible}`);
+	await expect(panel.getByTestId('company-projects').getByRole('link', { name: 'Alpha' })).toHaveAttribute('href', `/projects/${seed.project_visible}`);
 	await expect(panel.getByTestId('company-people')).toContainText('Riya');
 	await expect(page).toHaveURL(/open=/);
 });
@@ -480,7 +485,7 @@ test('a lead takes a project with no template all the way to the client', async 
 	await page.getByLabel('Client', { exact: true }).fill('Kestrel Films');
 	await page.getByLabel('Project name').fill('Hand-built plan');
 	await pickDate(page.getByLabel('Delivery date'), '2030-04-10');
-	await page.getByRole('button', { name: /^Change template/ }).click();
+	await page.getByRole('button', { name: /^Change the template/ }).click();
 	await pickOption(page.getByLabel('Template'), 'No template');
 	await page.getByRole('button', { name: 'Create' }).click();
 	await expect(page.getByRole('heading', { name: 'Hand-built plan' })).toBeVisible();
@@ -498,20 +503,25 @@ test('a lead takes a project with no template all the way to the client', async 
 	// record the client's confirmation when they agree.
 	const people = await openPeople(page);
 	await expect(people.getByTestId('no-confirmer')).toBeVisible();
+	// People is its own page now: the plan is sent from the overview.
+	await page.getByTestId('project-tab-overview').click();
 	await sendPlan(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 	await expect(page.getByTestId('toast').filter({ hasText: 'Nobody at the client can confirm in the portal' })).toBeVisible();
 
 	// Invite one from the project page.
-	await people.getByLabel('Name').fill('Kim Client');
-	await people.getByLabel('Email or WhatsApp number').fill('kim@kestrel.example');
-	await pickOption(people.getByLabel('Role', { exact: true }), 'Client lead');
-	await people.getByRole('button', { name: 'Send invitation' }).click();
+	await openPeople(page);
+	const invite = await openInvite(page);
+	await invite.getByLabel('Name').fill('Kim Client');
+	await invite.getByLabel('Email or WhatsApp number').fill('kim@kestrel.example');
+	await pickOption(invite.getByLabel('Role', { exact: true }), 'Client lead');
+	await invite.getByRole('button', { name: 'Send invitation' }).click();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Invitation sent to Kim Client' })).toBeVisible();
 	await expect(people.getByTestId('project-person')).toContainText('Kim Client');
 	await expect(people.getByTestId('project-person')).toContainText('Invited');
 	// Someone at the client can now confirm the plan that waits for them.
 	await expect(people.getByTestId('no-confirmer')).toHaveCount(0);
+	await page.getByTestId('project-tab-overview').click();
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 });
 

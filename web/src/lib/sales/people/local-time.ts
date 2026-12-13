@@ -45,3 +45,15 @@ export function insideHours(
 	const at = t.h * 60 + t.m;
 	return at >= minutesOf(from) && at < minutesOf(to);
 }
+
+/** "India" for "IN" (a code is not a name a rep reads); empty for anything that is not a two-letter code. */
+export function countryNameOf(code: string | null | undefined): string {
+	const c = (code ?? '').trim().toUpperCase();
+	if (!/^[A-Z]{2}$/.test(c)) return '';
+	try {
+		const name = new Intl.DisplayNames(['en-GB'], { type: 'region' }).of(c);
+		return name && name !== c ? name : '';
+	} catch {
+		return '';
+	}
+}

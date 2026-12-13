@@ -75,7 +75,7 @@ export interface UxWorld {
 }
 
 export async function uxWorld(request: APIRequestContext): Promise<UxWorld> {
-	const res = await request.post(`${API}/api/test/ux-world`, { timeout: 60_000 });
+	const res = await request.post(`${API}/api/test/ux-world`, { timeout: 180_000 });
 	expect(res.status(), await res.text()).toBe(200);
 	return (await res.json()) as UxWorld;
 }

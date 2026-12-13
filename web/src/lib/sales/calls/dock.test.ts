@@ -179,3 +179,50 @@ describe('a Call refused "not ready" while the phone says Ready', () => {
 	});
 });
 
+
+describe('a phone server that cannot be reached', () => {
+	it('ends offline with a problem and lets nothing reach the page as an unhandled rejection', async () => {
+		const { startSoftphone, isPhoneTransportError } = await import('./sdk');
+		expect(isPhoneTransportError(new Error('WebSocket closed wss://fake-voip.invalid:443/wss (code: 0)'))).toBe(true);
+		expect(isPhoneTransportError(new Error('something else'))).toBe(false);
+		const listeners: Record<string, (ev: unknown) => void> = {};
+		vi.stubGlobal('window', {
+			exotelSDK: {
+				ExotelWebClient: class {
+					async initWebrtc() {
+						throw new Error('WebSocket closed wss://fake-voip.invalid:443/wss (code: 0)');
+					}
+					DoRegister() {
+						return true;
+					}
+					UnRegister() {}
+					getCall() {
+						return null;
+					}
+				}
+			},
+			addEventListener: (n: string, fn: (ev: unknown) => void) => (listeners[n] = fn)
+		});
+		const seen: unknown[] = [];
+		const on = {
+			registered: (v: boolean) => seen.push(['registered', v]),
+			incoming: () => {},
+			connected: () => {},
+			ended: () => {},
+			problem: (m: string | null) => seen.push(['problem', m])
+		};
+		const login = { user_name: 'u', auth_user: 'u', sip_domain: 'd', wss_host: 'fake-voip.invalid', display_name: 'u', secret: 's', port: '443', security: 'wss' };
+		const soft = await startSoftphone(login as never, on);
+		expect(seen).toEqual([['problem', 'Phone connection lost. Reconnecting.'], ['registered', false]]);
+		// A rejection the SDK leaves unhandled later: taken, and said the same way.
+		let prevented = false;
+		listeners.unhandledrejection({ reason: new Error('WebSocket closed wss://x (code: 0)'), preventDefault: () => (prevented = true) });
+		expect(prevented).toBe(true);
+		// Any other rejection is not ours.
+		prevented = false;
+		listeners.unhandledrejection({ reason: new Error('boom'), preventDefault: () => (prevented = true) });
+		expect(prevented).toBe(false);
+		soft.stop();
+		vi.unstubAllGlobals();
+	});
+});

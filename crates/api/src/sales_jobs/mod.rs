@@ -301,8 +301,10 @@ pub async fn purge(state: &AppState, now: DateTime<Utc>) -> Result<i32, sqlx::Er
         now - chrono::Duration::days(30),
     )
     .await?;
+    // The sales tables' bulk edits are kept a day, for Undo.
+    let edits = db::sales::table::bulk::purge_expired(&mut tx, now).await?;
     tx.commit().await?;
-    Ok(n)
+    Ok(n + edits)
 }
 
 async fn claim(state: &AppState, now: DateTime<Utc>) -> Result<Option<ClaimedJob>, sqlx::Error> {

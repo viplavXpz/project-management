@@ -325,9 +325,7 @@
 				></div>
 			{/each}
 			{#if todayN >= canvasStartN && todayN < canvasStartN + canvasDays}
-				<div class="today" style="left:{NAME_W + (todayN - canvasStartN) * dw + dw / 2}px">
-					<span class="today-label">Today</span>
-				</div>
+				<div class="today" style="left:{NAME_W + (todayN - canvasStartN) * dw + dw / 2}px" data-today-line></div>
 			{/if}
 			{#each rendered as i (rows[i].key)}
 				{@const row = rows[i]}
@@ -358,6 +356,11 @@
 							{#if row.isFreelancer}
 								<div class="row-note muted">
 									Freelancer{row.accessEndsOn ? ` until ${formatDay(row.accessEndsOn)}` : ''}
+								</div>
+							{/if}
+							{#if row.pastAccess}
+								<div class="row-note warn" data-testid="past-access">
+									{row.pastAccess} {row.pastAccess === 1 ? 'job runs' : 'jobs run'} past that day
 								</div>
 							{/if}
 							{#if row.overbooked.length}
@@ -438,21 +441,6 @@
 		border-left: 2px solid var(--text-strong);
 		z-index: 3;
 		pointer-events: none;
-	}
-	.today-label {
-		/* Beside the line, on one line, just under the sticky header. */
-		position: sticky;
-		top: var(--header-h);
-		display: block;
-		width: max-content;
-		margin-left: 2px;
-		padding: 0 4px;
-		white-space: nowrap;
-		border-radius: 0 3px 3px 0;
-		background: var(--text-strong);
-		color: var(--bg);
-		font-size: 12px;
-		font-weight: 700;
 	}
 	.row-name {
 		color: var(--text-strong);

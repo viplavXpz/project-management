@@ -13,10 +13,19 @@ const FLAG_WORDS: Record<RepFlag, string> = {
 	behind_on_follow_ups: 'Behind on follow-ups'
 };
 
-/** What the Check column says: "On track", "Away today", or the flags in words. */
-export function checkText(rep: Pick<BoardRep, 'flags' | 'away_today'>): string {
+/** What the server may add to a row (optional: the page degrades quietly without them). */
+export type BoardRepExtra = {
+	/** The rep's newest call. */
+	last_call_at?: string | null;
+	/** How many people they should have called by now, for the hour. */
+	expected_called_by_now?: number | null;
+};
+
+/** What the Check column says: "On track", "Away today", or the flags in words. "On track" is only
+ *  said of a rep who has made calls: with none yet, nothing is flagged, but nothing is known either. */
+export function checkText(rep: Pick<BoardRep, 'flags' | 'away_today'> & { dials_today?: number }): string {
 	if (rep.away_today) return 'Away today';
-	if (rep.flags.length === 0) return 'On track';
+	if (rep.flags.length === 0) return rep.dials_today === 0 ? 'Nothing flagged' : 'On track';
 	return rep.flags
 		.map((f, i) => {
 			const word = FLAG_WORDS[f] ?? f;
@@ -26,9 +35,49 @@ export function checkText(rep: Pick<BoardRep, 'flags' | 'away_today'>): string {
 }
 
 /** The colour of the Check pill: nothing wrong, away, or something to look at. */
-export function checkKind(rep: Pick<BoardRep, 'flags' | 'away_today'>): 'done' | 'neutral' | 'at_risk' {
+export function checkKind(rep: Pick<BoardRep, 'flags' | 'away_today'> & { dials_today?: number }): 'done' | 'neutral' | 'at_risk' {
 	if (rep.away_today) return 'neutral';
-	return rep.flags.length === 0 ? 'done' : 'at_risk';
+	if (rep.flags.length === 0) return rep.dials_today === 0 ? 'neutral' : 'done';
+	return 'at_risk';
+}
+
+/** The reason under a Check pill, in numbers: why a flag is raised, or that nothing has been called yet. */
+export function checkReason(
+	rep: Pick<BoardRep, 'flags' | 'away_today' | 'pickup_rate_3d' | 'team_pickup_rate_3d' | 'late_follow_ups' | 'called_today' | 'target' | 'dials_today'> & BoardRepExtra
+): string {
+	if (rep.away_today) return '';
+	const out: string[] = [];
+	if (rep.flags.includes('pickup_far_below_team')) {
+		out.push(`Pick-up ${percent(rep.pickup_rate_3d)} against the team's ${percent(rep.team_pickup_rate_3d)}`);
+	}
+	if (rep.flags.includes('behind_on_follow_ups')) {
+		out.push(`${rep.late_follow_ups} late follow-up${rep.late_follow_ups === 1 ? '' : 's'}`);
+	}
+	if (rep.flags.length === 0 && rep.dials_today === 0) out.push('No calls yet today');
+	if (rep.expected_called_by_now != null && rep.called_today < rep.expected_called_by_now) {
+		out.push(`${rep.called_today} of ${rep.target} called, ${rep.expected_called_by_now} expected by now`);
+	}
+	return out.join('. ');
+}
+
+/** "12 min ago", "3 h ago", "Yesterday"; empty when the server gave no time. */
+export function lastCallText(at: string | null | undefined, now: Date = new Date()): string {
+	if (!at) return '';
+	const ms = now.getTime() - Date.parse(at);
+	if (Number.isNaN(ms)) return '';
+	const min = Math.floor(ms / 60_000);
+	if (min < 1) return 'just now';
+	if (min < 60) return `${min} min ago`;
+	const h = Math.floor(min / 60);
+	if (h < 24) return `${h} h ago`;
+	const d = Math.floor(h / 24);
+	return d === 1 ? 'yesterday' : `${d} days ago`;
+}
+
+/** How far a rep is through the day's target, 0 to 100 (the bar under "Called"). */
+export function calledPercent(rep: Pick<BoardRep, 'called_today' | 'target'>): number {
+	if (rep.target <= 0) return 0;
+	return Math.min(100, Math.round((rep.called_today / rep.target) * 100));
 }
 
 /** "41 of 50". */

@@ -10854,6 +10854,35 @@
             }
           },
           {
+            "name": "sort",
+            "in": "path",
+            "description": "`<column>:<asc|desc>` (default `name:asc`).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "f",
+            "in": "path",
+            "description": "`<column>:<condition>[:<values>]`, repeated; ANDed.",
+            "required": true,
+            "schema": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
             "name": "owner_id",
             "in": "path",
             "required": true,
@@ -10916,6 +10945,9 @@
           },
           "404": {
             "description": ""
+          },
+          "422": {
+            "description": "invalid_filter or invalid_sort"
           }
         },
         "security": [
@@ -10955,6 +10987,177 @@
           },
           "422": {
             "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/companies/export": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "export_companies",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "path",
+            "description": "`<column>:<asc|desc>`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "f",
+            "in": "path",
+            "description": "`<column>:<condition>[:<values>]`, repeated.",
+            "required": true,
+            "schema": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "columns",
+            "in": "path",
+            "description": "The shown columns in order, comma separated (default: the table's default columns).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "lane",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "list_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "country",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "owner_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "unassigned",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "follow_up",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "parked",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "text/csv",
+            "content": {
+              "text/csv": {}
+            }
+          },
+          "404": {
+            "description": "not_found (needs sales.see_all)"
+          },
+          "422": {
+            "description": "too_many, invalid_columns, invalid_filter or invalid_sort"
           }
         },
         "security": [
@@ -13054,6 +13257,35 @@
             }
           },
           {
+            "name": "sort",
+            "in": "path",
+            "description": "`<column>:<asc|desc>` (default `name:asc`).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "f",
+            "in": "path",
+            "description": "`<column>:<condition>[:<values>]`, repeated; ANDed.",
+            "required": true,
+            "schema": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
             "name": "status",
             "in": "path",
             "required": true,
@@ -13187,6 +13419,9 @@
           },
           "404": {
             "description": ""
+          },
+          "422": {
+            "description": "invalid_filter or invalid_sort"
           }
         },
         "security": [
@@ -13238,6 +13473,146 @@
         ]
       }
     },
+    "/api/sales/people/bulk": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "bulk_change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden (owner needs sales.assign)"
+          },
+          "404": {
+            "description": "not_found (a list that is not there)"
+          },
+          "422": {
+            "description": "too_many (limit, matching), nothing_selected, invalid_change, not_a_rep, invalid_filter, follow_up_date_required, meeting_time_required, reason_required, status_gone, onboard_instead"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/people/bulk/{id}/undo": {
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "undo_bulk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not the caller's bulk edit"
+          },
+          "409": {
+            "description": "changed_since (count) or already_undone"
+          },
+          "410": {
+            "description": "undo_expired"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/people/choices": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "choices",
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "description": "`people` (default) or `companies`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "column",
+            "in": "path",
+            "description": "`owner`, `booked_by`, `list`, `source` or `country` (companies: `owner`, `country`).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChoicesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_filter"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/people/countries": {
       "get": {
         "tags": [
@@ -13257,6 +13632,177 @@
           },
           "404": {
             "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/people/export": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "export_people",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "path",
+            "description": "`<column>:<asc|desc>`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "f",
+            "in": "path",
+            "description": "`<column>:<condition>[:<values>]`, repeated.",
+            "required": true,
+            "schema": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "columns",
+            "in": "path",
+            "description": "The shown columns in order, comma separated (default: the table's default columns).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "lane",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "list_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "country",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "owner_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "unassigned",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "follow_up",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "parked",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "text/csv",
+            "content": {
+              "text/csv": {}
+            }
+          },
+          "404": {
+            "description": "not_found (needs sales.see_all)"
+          },
+          "422": {
+            "description": "too_many, invalid_columns, invalid_filter or invalid_sort"
           }
         },
         "security": [
@@ -14464,6 +15010,23 @@
               ],
               "format": "uuid"
             }
+          },
+          {
+            "name": "f",
+            "in": "path",
+            "description": "Table filters, `<column>:<condition>[:<values>]`, repeated; applied inside each section\nand to `done_today`, which keep their order. Today takes no `sort`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true
           }
         ],
         "responses": {
@@ -14513,6 +15076,212 @@
           },
           "429": {
             "description": "rate_limited: asked less than ten minutes ago"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/views": {
+      "get": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "list_views",
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "description": "`people`, `companies` or `today`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_view"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "create_view",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden"
+          },
+          "409": {
+            "description": "name_taken"
+          },
+          "422": {
+            "description": "invalid_name, invalid_view or too_many_views"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/views/last": {
+      "put": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "put_last",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutLast"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "invalid_view"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/views/{id}": {
+      "delete": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "delete_view",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "forbidden"
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "patch_view",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden"
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "name_taken"
+          },
+          "422": {
+            "description": "invalid_name, invalid_view or too_many_views"
           }
         },
         "security": [
@@ -15582,6 +16351,25 @@
           }
         ],
         "description": "Something for the lead to act on, above the table."
+      },
+      "AllMatching": {
+        "type": "object",
+        "description": "Which people: the same `f` and `q` as the list (the old parameters are not accepted).",
+        "properties": {
+          "f": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "q": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "AnchorBody": {
         "type": "object",
@@ -16663,11 +17451,28 @@
             "format": "int64",
             "description": "Calls made today."
           },
+          "expected_called_by_now": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many different people they should have called by now: the target scaled by the\nshare of their working hours gone. Null on a day off or away.",
+            "minimum": 0
+          },
           "flags": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RepFlag"
             }
+          },
+          "last_call_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The rep's newest call (any day); null when none."
           },
           "late_follow_ups": {
             "type": "integer",
@@ -17025,6 +17830,134 @@
           }
         }
       },
+      "BulkChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Each row through the single status change.",
+            "required": [
+              "code",
+              "kind"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "follow_up_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "follow_up_time": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "status"
+                ]
+              },
+              "lost_reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "meeting_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "meeting_remarks": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Each row's follow-up date (and time); null clears.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "follow_up_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "follow_up_time": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "follow_up"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Each row to a sales rep (the company moves with the person); null: the pool.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "owner"
+                ]
+              },
+              "user_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Each row onto a list; null: off the list.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "list"
+                ]
+              },
+              "list_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            }
+          }
+        ],
+        "description": "The one change."
+      },
       "BulkLoggedBody": {
         "type": "object",
         "required": [
@@ -17077,6 +18010,100 @@
           }
         },
         "additionalProperties": false
+      },
+      "BulkRequest": {
+        "type": "object",
+        "required": [
+          "change"
+        ],
+        "properties": {
+          "all_matching": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AllMatching"
+              }
+            ]
+          },
+          "change": {
+            "$ref": "#/components/schemas/BulkChange"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Nothing is written: says what would change."
+          },
+          "ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "1 to 1,000 ids. Give this or `all_matching`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BulkResponse": {
+        "type": "object",
+        "required": [
+          "changed",
+          "requested",
+          "left_out"
+        ],
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "companies": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/CompanyMoveView"
+            },
+            "description": "Owner changes with `dry_run`: the first 20."
+          },
+          "companies_moved": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Owner changes only.",
+            "minimum": 0
+          },
+          "left_out": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeftOutView"
+            }
+          },
+          "requested": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "undo_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null when nothing changed or `dry_run`."
+          },
+          "undo_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
       },
       "By": {
         "type": "string",
@@ -18406,6 +19433,58 @@
         ],
         "description": "One message of the conversation, as the panel keeps it."
       },
+      "ChoiceOption": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "count",
+          "gone"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "gone": {
+            "type": "boolean",
+            "description": "An owner who is no longer a rep (still shown, so a saved filter reads correctly)."
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "ChoicesResponse": {
+        "type": "object",
+        "required": [
+          "column",
+          "options",
+          "has_empty",
+          "empty_count"
+        ],
+        "properties": {
+          "column": {
+            "type": "string"
+          },
+          "empty_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "has_empty": {
+            "type": "boolean"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChoiceOption"
+            }
+          }
+        }
+      },
       "ClientHome": {
         "type": "object",
         "description": "The client home.",
@@ -18755,6 +19834,14 @@
           "status_label"
         ],
         "properties": {
+          "follow_up_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The person's next follow-up day (the company page shows it on each row)."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -19386,7 +20473,8 @@
           "id",
           "name",
           "updated_at",
-          "people"
+          "people",
+          "open_leads"
         ],
         "properties": {
           "client_company_id": {
@@ -19420,6 +20508,11 @@
               "string",
               "null"
             ]
+          },
+          "open_leads": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People still to work (not parked, stage not closed), as the Companies list counts them."
           },
           "owner_id": {
             "type": [
@@ -19472,6 +20565,13 @@
           "people_count"
         ],
         "properties": {
+          "added_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "client_company_id": {
             "type": [
               "string",
@@ -19489,6 +20589,14 @@
             "type": "string",
             "format": "uuid"
           },
+          "last_activity_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The newest activity of its people."
+          },
           "location": {
             "type": [
               "string",
@@ -19497,6 +20605,14 @@
           },
           "name": {
             "type": "string"
+          },
+          "open_leads": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "People who are not parked and not in the closed stage."
           },
           "owner_id": {
             "type": [
@@ -19528,11 +20644,41 @@
               "null"
             ]
           },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Send back with a save of the company."
+          },
           "website": {
             "type": [
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "CompanyMoveView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "people"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People at it who would change owner."
           }
         }
       },
@@ -19548,11 +20694,27 @@
               "$ref": "#/components/schemas/CompanyListItem"
             }
           },
+          "matching": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "After the search, `f` and the old parameters. Only on the first page."
+          },
           "next_cursor": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Companies the caller sees, no search and no filter. Only on the first page."
           }
         }
       },
@@ -20205,6 +21367,30 @@
           "milestone_id": {
             "type": "string",
             "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateView": {
+        "type": "object",
+        "required": [
+          "table",
+          "name",
+          "view"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          },
+          "team": {
+            "type": "boolean",
+            "description": "Share with the team (needs the sales settings right)."
+          },
+          "view": {
+            "$ref": "#/components/schemas/ViewDoc"
           }
         },
         "additionalProperties": false
@@ -20910,61 +22096,105 @@
         }
       },
       "DoneTodayItem": {
-        "type": "object",
-        "description": "A person the rep called today, to go back to.",
-        "required": [
-          "person_id",
-          "name",
-          "status",
-          "status_code",
-          "status_label",
-          "at"
-        ],
-        "properties": {
-          "at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "The last call (or its wrap-up)."
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TodayMore"
           },
-          "company_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "follow_up_on": {
-            "type": [
-              "string",
-              "null"
+          {
+            "type": "object",
+            "required": [
+              "person_id",
+              "name",
+              "status",
+              "status_code",
+              "status_label",
+              "at"
             ],
-            "format": "date"
-          },
-          "follow_up_time": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "name": {
-            "type": "string"
-          },
-          "person_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "status": {
-            "type": "string",
-            "description": "The status's key."
-          },
-          "status_code": {
-            "type": "string",
-            "description": "The status's shown code."
-          },
-          "status_label": {
-            "type": "string",
-            "description": "The status's name."
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "The last call (or its wrap-up)."
+              },
+              "company_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "follow_up_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "follow_up_time": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "inside_hours": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "job_title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "last_note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "local_time": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "main_phone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "person_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "\"Called 2:10 pm\"."
+              },
+              "status": {
+                "type": "string",
+                "description": "The status's key."
+              },
+              "status_code": {
+                "type": "string",
+                "description": "The status's shown code."
+              },
+              "status_label": {
+                "type": "string",
+                "description": "The status's name."
+              }
+            }
           }
-        }
+        ],
+        "description": "A person the rep called today, to go back to."
       },
       "DownloadLink": {
         "type": "object",
@@ -21005,6 +22235,29 @@
           "who": {
             "type": "string",
             "description": "The downloader's name (studio names need `people.view_artist_names`, otherwise \"Studio\")."
+          }
+        }
+      },
+      "Dropped": {
+        "type": "object",
+        "description": "What a clean-up took out of a view on read.",
+        "required": [
+          "kind",
+          "what",
+          "reason"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`column`, `filter` or `sort`."
+          },
+          "reason": {
+            "type": "string",
+            "description": "`unknown_column`, `unknown_value`, `not_allowed` or `invalid`."
+          },
+          "what": {
+            "type": "string",
+            "description": "The column id or the filter string."
           }
         }
       },
@@ -23357,6 +24610,13 @@
             ],
             "format": "uuid"
           },
+          "owner_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The owner's name; null when unassigned."
+          },
           "person_id": {
             "type": "string",
             "format": "uuid"
@@ -23815,6 +25075,28 @@
               "type": "string"
             },
             "description": "Reasons for \"not going ahead\"."
+          }
+        }
+      },
+      "LeftOutView": {
+        "type": "object",
+        "required": [
+          "reason",
+          "count",
+          "message"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string",
+            "description": "The ending of \"N people ...\": \"are not yours\"."
+          },
+          "reason": {
+            "type": "string",
+            "description": "`not_yours`, `already_so` or `needs_date`."
           }
         }
       },
@@ -26039,6 +27321,14 @@
             "$ref": "#/components/schemas/By",
             "description": "The cut used (a caller without `sales.numbers` always gets `week`)."
           },
+          "first_call_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day of the first call the caller may count (IST; this rep's when `rep_id` is\nasked), so a page can say \"No calls before 7 Dec\". Null when there is none."
+          },
           "from": {
             "type": "string",
             "format": "date"
@@ -26712,6 +28002,13 @@
               "null"
             ]
           },
+          "last_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first line of the newest note or wrap-up remark; null when none."
+          },
           "last_try_at": {
             "type": [
               "string",
@@ -26861,6 +28158,21 @@
           "updated_at"
         ],
         "properties": {
+          "company_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An existing company of the caller's (a rep: one they own); `null` removes the company.\nThe sales lead may choose any: the person then goes to that company's owner."
+          },
+          "company_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Or a company by name: the caller's own of that name, else a new one (not with\n`company_id`)."
+          },
           "country": {
             "type": [
               "string",
@@ -26891,6 +28203,21 @@
               "null"
             ]
           },
+          "follow_up_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "`YYYY-MM-DD`; `null` clears it (refused for a status that needs one)."
+          },
+          "follow_up_time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`HH:MM`; `null` clears it."
+          },
           "job_title": {
             "type": [
               "string",
@@ -26908,6 +28235,14 @@
               "string",
               "null"
             ]
+          },
+          "list_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "A list; `null` takes the person off their list."
           },
           "location": {
             "type": [
@@ -26957,6 +28292,49 @@
               "null"
             ],
             "description": "A new number text."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PatchView": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "starts_here": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Make this team view where people start (needs the sales settings right)."
+          },
+          "team": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Share a personal view with the team, or take a team view back to a personal one of the\nperson who saves it (needs the sales settings right)."
+          },
+          "view": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ViewDoc"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -27249,6 +28627,13 @@
               "null"
             ]
           },
+          "list_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
           "list_name": {
             "type": [
               "string",
@@ -27385,6 +28770,13 @@
           "parked"
         ],
         "properties": {
+          "added_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "company_id": {
             "type": [
               "string",
@@ -27401,6 +28793,30 @@
           "country": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "data_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "do_not_contact": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email_opt_out": {
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -27421,6 +28837,12 @@
             "type": "string",
             "format": "uuid"
           },
+          "inside_hours": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "job_title": {
             "type": [
               "string",
@@ -27436,6 +28858,59 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "last_call_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first line of the newest note or wrap-up remark."
+          },
+          "last_note_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "list_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "list_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "local_time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's own clock now, \"11:20 am\"."
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "main_phone": {
             "type": [
@@ -27463,6 +28938,13 @@
           },
           "parked": {
             "type": "boolean"
+          },
+          "parked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           },
           "sdr_id": {
             "type": [
@@ -27500,6 +28982,20 @@
           "tries": {
             "type": "integer",
             "format": "int32"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Send back with a save of the person."
+          },
+          "whatsapp_opt_out": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },
@@ -27515,11 +29011,36 @@
               "$ref": "#/components/schemas/PersonListItem"
             }
           },
+          "matching": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Rows after the search, `f` and the old parameters. Only on the first page."
+          },
           "next_cursor": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Rows the caller may see, no search and no filter. Only on the first page (no cursor)."
+          },
+          "tries_max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The studio's try limit, for \"2 of 5\".",
+            "minimum": 0
           }
         }
       },
@@ -28852,6 +30373,26 @@
             "type": "boolean"
           }
         }
+      },
+      "PutLast": {
+        "type": "object",
+        "required": [
+          "table"
+        ],
+        "properties": {
+          "table": {
+            "type": "string"
+          },
+          "view_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The view just picked (the caller's own or a team view of that table); null: the\nbuilt-in view."
+          }
+        },
+        "additionalProperties": false
       },
       "QcAnswerBody": {
         "type": "object",
@@ -34030,13 +35571,19 @@
         "description": "Today's progress in the sidebar: \"18/50\".",
         "required": [
           "called",
-          "target"
+          "target",
+          "due"
         ],
         "properties": {
           "called": {
             "type": "integer",
             "format": "int64",
             "description": "Different people the caller called in their day (Today's `called_today`)."
+          },
+          "due": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Follow-ups due now on the caller's Today (the `due` section and timed call-backs whose\ntime has come). The menu shows a number only when this is above 0 (rule 9, 13 Dec 2026)."
           },
           "target": {
             "type": "integer",
@@ -34047,83 +35594,273 @@
         }
       },
       "TodayItem": {
-        "type": "object",
-        "description": "One person on Today.",
-        "required": [
-          "person_id",
-          "name",
-          "status",
-          "status_code",
-          "status_label",
-          "reason",
-          "local_time",
-          "inside_hours"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TodayMore"
+          },
+          {
+            "type": "object",
+            "required": [
+              "person_id",
+              "name",
+              "status",
+              "status_code",
+              "status_label",
+              "reason",
+              "local_time",
+              "inside_hours"
+            ],
+            "properties": {
+              "company_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "due_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "A timed call-back's moment (its time on the rep's clock), for the 5-minute reminder."
+              },
+              "follow_up_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "follow_up_time": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "inside_hours": {
+                "type": "boolean",
+                "description": "Inside working hours in the person's zone."
+              },
+              "job_title": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The person's job title."
+              },
+              "last_note": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The first line of the newest note or wrap-up remark."
+              },
+              "local_time": {
+                "type": "string",
+                "description": "The person's own clock now, \"11:20 am\"."
+              },
+              "main_phone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "person_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "reason": {
+                "type": "string",
+                "description": "\"2 days late\", \"today\", \"3:30 pm\", \"attempt 3 of 4\", \"new\"; \" · covering for <name>\"\nwhen the person belongs to a colleague the rep covers for."
+              },
+              "status": {
+                "type": "string",
+                "description": "The status's key."
+              },
+              "status_code": {
+                "type": "string",
+                "description": "The status's shown code."
+              },
+              "status_label": {
+                "type": "string",
+                "description": "The status's name."
+              }
+            }
+          }
         ],
+        "description": "One person on Today."
+      },
+      "TodayMore": {
+        "type": "object",
+        "description": "What the table's columns add to a person on Today (all optional).",
         "properties": {
-          "company_name": {
+          "added_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "company_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "country": {
             "type": [
               "string",
               "null"
             ]
           },
-          "due_at": {
+          "data_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "do_not_contact": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email_opt_out": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "lane": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`working`, `meeting` or `closed`."
+          },
+          "last_activity_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_call_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_note_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "list_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "list_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Only for callers who hold `sales.see_all`."
+          },
+          "owner_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parked": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "parked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "sdr_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "sdr_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "updated_at": {
             "type": [
               "string",
               "null"
             ],
             "format": "date-time",
-            "description": "A timed call-back's moment (its time on the rep's clock), for the 5-minute reminder."
+            "description": "Send back with a save of the person."
           },
-          "inside_hours": {
-            "type": "boolean",
-            "description": "Inside working hours in the person's zone."
-          },
-          "job_title": {
+          "whatsapp_opt_out": {
             "type": [
-              "string",
-              "null"
-            ],
-            "description": "The person's job title."
-          },
-          "last_note": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The first line of the newest note or wrap-up remark."
-          },
-          "local_time": {
-            "type": "string",
-            "description": "The person's own clock now, \"11:20 am\"."
-          },
-          "main_phone": {
-            "type": [
-              "string",
+              "boolean",
               "null"
             ]
-          },
-          "name": {
-            "type": "string"
-          },
-          "person_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "reason": {
-            "type": "string",
-            "description": "\"2 days late\", \"today\", \"3:30 pm\", \"attempt 3 of 4\", \"new\"; \" · covering for <name>\"\nwhen the person belongs to a colleague the rep covers for."
-          },
-          "status": {
-            "type": "string",
-            "description": "The status's key."
-          },
-          "status_code": {
-            "type": "string",
-            "description": "The status's shown code."
-          },
-          "status_label": {
-            "type": "string",
-            "description": "The status's name."
           }
         }
       },
@@ -34151,6 +35888,13 @@
             },
             "description": "The people the rep had a call with today in the rep's day (outgoing or incoming, wrapped\nup or not: the calls `called_today` counts), newest first, at most 100, as they are now.\nPeople moved to another rep since are left out, so the list can be shorter than the count."
           },
+          "filtered": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True when any `f` was sent."
+          },
           "rep_id": {
             "type": "string",
             "format": "uuid"
@@ -34172,6 +35916,15 @@
           "time_zone": {
             "type": "string",
             "description": "The rep's own day zone (IANA; their `day.rep` setting, the studio's by default): the\nzone their day, follow-up dates and call-back times are read in."
+          },
+          "tries_max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The studio's try limit, for \"2 of 5\".",
+            "minimum": 0
           }
         }
       },
@@ -34185,6 +35938,14 @@
           "items"
         ],
         "properties": {
+          "all": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "People in the section before the filters (only with `f`)."
+          },
           "items": {
             "type": "array",
             "items": {
@@ -34292,6 +36053,18 @@
             "type": "integer",
             "format": "int64",
             "description": "People the import made that nobody has contacted: an undo removes them."
+          }
+        }
+      },
+      "UndoResponse": {
+        "type": "object",
+        "required": [
+          "restored"
+        ],
+        "properties": {
+          "restored": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -35137,6 +36910,149 @@
           "mode": {
             "$ref": "#/components/schemas/WatermarkMode",
             "description": "`inherit` follows the project's setting; `off` switches the overlay off for this version."
+          }
+        }
+      },
+      "ViewColumn": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Whole pixels, 48 to 800; absent: the column's default.",
+            "minimum": 0
+          }
+        }
+      },
+      "ViewDoc": {
+        "type": "object",
+        "properties": {
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ViewColumn"
+            }
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `f` strings, verbatim (not URL-encoded). At most 12."
+          },
+          "sort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `sort` grammar, or null (Today: always null)."
+          }
+        }
+      },
+      "ViewOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "table",
+          "name",
+          "team",
+          "mine",
+          "can_edit",
+          "starts_here",
+          "position",
+          "view",
+          "dropped",
+          "updated_at"
+        ],
+        "properties": {
+          "can_edit": {
+            "type": "boolean",
+            "description": "The caller may save over it (the owner of a personal view; settings for a team view)."
+          },
+          "dropped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Dropped"
+            },
+            "description": "What was left out of the stored document for this read."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "The caller owns it."
+          },
+          "name": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "starts_here": {
+            "type": "boolean",
+            "description": "The team view a person with no saved choice starts on."
+          },
+          "table": {
+            "type": "string",
+            "description": "`people`, `companies` or `today`."
+          },
+          "team": {
+            "type": "boolean",
+            "description": "A view the sales lead shared with the team."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "view": {
+            "$ref": "#/components/schemas/ViewDoc"
+          }
+        }
+      },
+      "ViewsResponse": {
+        "type": "object",
+        "required": [
+          "views",
+          "team"
+        ],
+        "properties": {
+          "last_view_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "team": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ViewOut"
+            }
+          },
+          "team_start_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "views": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ViewOut"
+            }
           }
         }
       },

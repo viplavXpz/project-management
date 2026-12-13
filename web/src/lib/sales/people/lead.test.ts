@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callText, callTone, lastNote, nextStep } from './lead';
+import { callText, callTone, lastNote, nextStep, summaryNext } from './lead';
 
 describe('the Call button of the lead page', () => {
 	it('names the number it dials', () => {
@@ -99,5 +99,15 @@ describe('review focus 5: Back on the lead page from a new tab or a notification
 		// A notification link (/n/<id>) or an outside page is not a place to go back to.
 		expect(backLink({ parent, previous: `${origin}/n/abc`, current: here, origin }).href).toBe('/sales/people');
 		expect(backLink({ parent, previous: 'https://elsewhere.example/x', current: here, origin }).href).toBe('/sales/people');
+	});
+});
+
+describe('the summary\'s next step', () => {
+	it('never repeats the status chip', () => {
+		expect(summaryNext('No response', 'No response')).toBe('None set');
+		expect(summaryNext('', 'No response')).toBe('None set');
+	});
+	it('keeps a real next step', () => {
+		expect(summaryNext('Call back today at 3 pm', 'Call back')).toBe('Call back today at 3 pm');
 	});
 });

@@ -83,3 +83,16 @@ export function rowDetail(t: Pick<WaTemplate, 'language' | 'params'>): string {
 	const fields = t.params.map((p) => (FIELD_LABEL[p] ?? p).toLowerCase());
 	return [languageName(t.language), fields.length ? `fills ${fields.join(', ')}` : ''].filter(Boolean).join(' · ');
 }
+
+/** The first line of what a template says, for the list (cut at 90 characters). */
+export function previewLine(preview: string): string {
+	const first = preview.split('\n').find((l) => l.trim() !== '')?.trim() ?? '';
+	return first.length > 90 ? `${first.slice(0, 89)}…` : first;
+}
+
+/** What to do when the number's quality is not good; '' when it is fine or not known. */
+export function healthAdvice(h: NumberHealth): string {
+	if (h.rating === 'YELLOW') return 'Send fewer first messages and only to people who expect them, until it recovers.';
+	if (h.rating === 'RED') return 'Stop sending first messages for now and ask the person who runs the WhatsApp account to look at it.';
+	return '';
+}

@@ -22,6 +22,8 @@ export interface StudioHead {
 	planStatus: StudioPlan['plan_status'];
 	/** A plan or a date change waits for the client's decision. */
 	decisionWaits: boolean;
+	/** Open comments by milestone (only those that have some), for the Versions page. */
+	openComments?: Record<string, number>;
 }
 
 export function studioHead(p: {
@@ -42,7 +44,8 @@ export function studioHead(p: {
 		studioPeople: p.studioPeople,
 		contact: p.contact,
 		planStatus: p.plan.plan_status,
-		decisionWaits: p.plan.plan_status === 'sent' || p.dateChanges.some((c) => c.status === 'pending')
+		decisionWaits: p.plan.plan_status === 'sent' || p.dateChanges.some((c) => c.status === 'pending'),
+		openComments: Object.fromEntries(p.overview.milestones.filter((m) => (m.comments?.open ?? 0) > 0).map((m) => [m.id, m.comments!.open]))
 	};
 }
 

@@ -20,7 +20,7 @@
 		sales_caps: SALES
 	};
 	const REP = { side: 'studio', studio_caps: [], sales_caps: ['sales.use'] };
-	const counts: NavCounts = { home: 5, my_work: 2, today: { called: 18, target: 50 }, inbox: 2, parked: 1 };
+	const counts: NavCounts = { home: 5, my_work: 2, today: { called: 18, target: 50, due: 0 }, inbox: 2, parked: 1 };
 
 	let last = $state('none');
 	const account: MenuEntry[] = [

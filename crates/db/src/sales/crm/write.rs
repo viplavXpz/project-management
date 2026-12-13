@@ -4,7 +4,7 @@
 //! see is named; one among what they cannot see answers only [`CreateError::WithSalesTeam`], through
 //! the narrow definer functions of migration 0056.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::crm::dupe;
 use domain::sales::crm::record::ParsedPhone;
@@ -167,7 +167,7 @@ pub async fn create_person(
                 if hidden {
                     return Err(CreateError::WithSalesTeam);
                 }
-                Some(insert_company(conn, actor, name, now).await?)
+                Some(insert_company(conn, actor, actor.owns_new(), name, now).await?)
             }
         },
     };
@@ -231,6 +231,7 @@ pub async fn create_person(
 async fn insert_company(
     conn: &mut PgConnection,
     actor: &Actor,
+    owner: Option<Uuid>,
     name: &str,
     now: DateTime<Utc>,
 ) -> Result<Uuid, sqlx::Error> {
@@ -240,7 +241,7 @@ async fn insert_company(
     )
     .bind(actor.studio.as_uuid())
     .bind(name)
-    .bind(actor.owns_new())
+    .bind(owner)
     .bind(now)
     .fetch_one(conn)
     .await
@@ -307,8 +308,32 @@ pub enum PatchError {
     /// Changed by someone since the caller read it (409 `stale`).
     #[error("stale")]
     Stale,
+    /// The company named does not exist or the caller may not use it (404, as on create).
+    #[error("company not found")]
+    CompanyNotFound,
+    /// A company of that name is with someone the caller does not see (409 `with_sales_team`).
+    #[error("with_sales_team")]
+    WithSalesTeam,
+    /// The list does not exist (404).
+    #[error("list not found")]
+    ListNotFound,
+    /// The person's status needs a follow-up date, so it cannot be cleared (422
+    /// `follow_up_date_required`).
+    #[error("follow_up_date_required")]
+    FollowUpRequired,
     #[error(transparent)]
     Db(#[from] sqlx::Error),
+}
+
+/// A person's new company in a [`PersonPatch`].
+#[derive(Debug, Clone)]
+pub enum CompanyChange {
+    /// No company (the company itself stays, even with nobody left at it).
+    Clear,
+    /// A company the caller may use: their own (anyone's for the sales lead).
+    Existing(SalesCompanyId),
+    /// By name: the caller's own company of that name, else a new one.
+    Named(String),
 }
 
 /// Fields of a person a rep may edit. `None`: leave; `Some(None)`: clear.
@@ -326,6 +351,10 @@ pub struct PersonPatch {
     pub do_not_contact: Option<bool>,
     pub whatsapp_opt_out: Option<bool>,
     pub email_opt_out: Option<bool>,
+    pub company: Option<CompanyChange>,
+    pub list_id: Option<Option<Uuid>>,
+    pub follow_up_on: Option<Option<NaiveDate>>,
+    pub follow_up_time: Option<Option<NaiveTime>>,
 }
 
 fn set_text(
@@ -340,15 +369,197 @@ fn set_text(
     }
 }
 
+/// "Mon 14 Dec", or "Mon 14 Dec 15:30" with a time.
+pub fn follow_up_text(on: NaiveDate, time: Option<NaiveTime>) -> String {
+    let day = on.format("%a %-d %b").to_string();
+    match time {
+        Some(t) => format!("{day} {}", t.format("%H:%M")),
+        None => day,
+    }
+}
+
+/// The history line of a follow-up change.
+pub fn follow_up_summary(
+    from: (Option<NaiveDate>, Option<NaiveTime>),
+    to: (Option<NaiveDate>, Option<NaiveTime>),
+) -> String {
+    match (from.0, to.0) {
+        (Some(a), Some(b)) => format!(
+            "Follow-up changed from {} to {}",
+            follow_up_text(a, from.1),
+            follow_up_text(b, to.1)
+        ),
+        (None, Some(b)) => format!("Follow-up set to {}", follow_up_text(b, to.1)),
+        (Some(a), None) => format!("Follow-up cleared (was {})", follow_up_text(a, from.1)),
+        (None, None) => "Follow-up cleared".to_string(),
+    }
+}
+
+/// A "changed in a cell" history entry (`EntryKind::Change`).
+#[allow(clippy::too_many_arguments)]
+async fn change_entry(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    actor: Option<UserId>,
+    person: SalesPersonId,
+    field: &str,
+    summary: String,
+    data: serde_json::Value,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let mut d = data;
+    if let Some(o) = d.as_object_mut() {
+        o.insert("field".into(), json!(field));
+    }
+    timeline::add(
+        conn,
+        studio,
+        &NewEntry {
+            person,
+            at: now,
+            actor,
+            kind: EntryKind::Change,
+            summary,
+            data: d,
+            ref_id: None,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+async fn company_name(
+    conn: &mut PgConnection,
+    id: Option<Uuid>,
+) -> Result<Option<String>, sqlx::Error> {
+    match id {
+        None => Ok(None),
+        Some(id) => {
+            sqlx::query_scalar("select name from app.sales_companies where id = $1")
+                .bind(id)
+                .fetch_optional(conn)
+                .await
+        }
+    }
+}
+
+async fn list_name(
+    conn: &mut PgConnection,
+    id: Option<Uuid>,
+) -> Result<Option<String>, sqlx::Error> {
+    match id {
+        None => Ok(None),
+        Some(id) => {
+            sqlx::query_scalar("select name from app.sales_lists where id = $1")
+                .bind(id)
+                .fetch_optional(conn)
+                .await
+        }
+    }
+}
+
+pub fn list_summary(from: Option<&str>, to: Option<&str>) -> String {
+    match (from, to) {
+        (Some(a), Some(b)) => format!("List changed from {a} to {b}"),
+        (None, Some(b)) => format!("Added to the list {b}"),
+        (Some(a), None) => format!("Taken off the list {a}"),
+        (None, None) => "List cleared".to_string(),
+    }
+}
+
+/// The company a patch moves the person to (checked, made when new), as its id.
+async fn resolve_company(
+    conn: &mut PgConnection,
+    actor: &Actor,
+    change: &CompanyChange,
+    person_owner: Option<Uuid>,
+    now: DateTime<Utc>,
+) -> Result<Option<Uuid>, PatchError> {
+    // A rep may use only a company they own; the sales lead any (the person then goes to that
+    // company's owner, which the database's rule does in the same save).
+    let usable =
+        |c: &people::CompanyRow| actor.sees_all || c.owner_id == Some(actor.user.as_uuid());
+    match change {
+        CompanyChange::Clear => Ok(None),
+        CompanyChange::Existing(id) => {
+            let c = people::company(conn, *id)
+                .await?
+                .ok_or(PatchError::CompanyNotFound)?;
+            if !usable(&c) {
+                return Err(PatchError::CompanyNotFound);
+            }
+            Ok(Some(c.id))
+        }
+        CompanyChange::Named(name) => {
+            lock_keys(conn, actor.studio, &[dupe::company_key(name)]).await?;
+            if let Some(id) = visible_company_named(conn, actor.studio, name).await? {
+                let c = people::company(conn, SalesCompanyId(id))
+                    .await?
+                    .ok_or(PatchError::CompanyNotFound)?;
+                if !usable(&c) {
+                    return Err(PatchError::CompanyNotFound);
+                }
+                return Ok(Some(id));
+            }
+            let hidden: bool = sqlx::query_scalar("select app.sales_company_taken($1)")
+                .bind(name)
+                .fetch_one(&mut *conn)
+                .await?;
+            if hidden {
+                return Err(PatchError::WithSalesTeam);
+            }
+            // A new company takes the lead's current owner (the sales lead's own save never
+            // silently unassigns the lead); a rep owns what they make.
+            let owner = if actor.sees_all {
+                person_owner
+            } else {
+                Some(actor.user.as_uuid())
+            };
+            Ok(Some(insert_company(conn, actor, owner, name, now).await?))
+        }
+    }
+}
+
 /// Edit a person, only when they have not changed since `expected` (their `updated_at` as the
-/// caller read it). Returns the saved row.
+/// caller read it). Returns the saved row. A company, list or follow-up change writes a history
+/// entry (and an Owner entry when the company's owner takes the person over).
 pub async fn patch_person(
     conn: &mut PgConnection,
+    actor: &Actor,
     person: SalesPersonId,
     expected: DateTime<Utc>,
     patch: &PersonPatch,
     now: DateTime<Utc>,
 ) -> Result<PersonRow, PatchError> {
+    let before = people::person(conn, person)
+        .await?
+        .ok_or(PatchError::NotFound)?;
+    if before.updated_at != expected {
+        return Err(PatchError::Stale);
+    }
+    // Clearing the follow-up date of a status that needs one is refused, as on the status form.
+    if matches!(patch.follow_up_on, Some(None)) {
+        let needs = people::status_def(conn, &before.status)
+            .await?
+            .is_some_and(|d| d.needs_follow_up);
+        if needs {
+            return Err(PatchError::FollowUpRequired);
+        }
+    }
+    let new_company: Option<Option<Uuid>> = match &patch.company {
+        None => None,
+        Some(c) => Some(resolve_company(conn, actor, c, before.owner_id, now).await?),
+    };
+    if let Some(Some(list)) = patch.list_id {
+        let there: bool =
+            sqlx::query_scalar("select exists (select 1 from app.sales_lists where id = $1)")
+                .bind(list)
+                .fetch_one(&mut *conn)
+                .await?;
+        if !there {
+            return Err(PatchError::ListNotFound);
+        }
+    }
     let mut q: QueryBuilder<Postgres> =
         QueryBuilder::new("update app.sales_people set updated_at = ");
     q.push_bind(now);
@@ -372,10 +583,43 @@ pub async fn patch_person(
     if let Some(b) = patch.email_opt_out {
         q.push(", email_opt_out = ").push_bind(b);
     }
+    if let Some(c) = new_company {
+        q.push(", company_id = ").push_bind(c);
+    }
+    if let Some(l) = patch.list_id {
+        q.push(", list_id = ").push_bind(l);
+    }
+    // The follow-up: a cleared date clears the time too; a time alone keeps the date.
+    let (new_on, new_time) = match (patch.follow_up_on, patch.follow_up_time) {
+        (None, None) => (before.follow_up_on, before.follow_up_time),
+        (Some(None), _) => (None, None),
+        (on, time) => (
+            on.unwrap_or(before.follow_up_on),
+            time.unwrap_or(before.follow_up_time),
+        ),
+    };
+    let follow_up_touched = patch.follow_up_on.is_some() || patch.follow_up_time.is_some();
+    if follow_up_touched {
+        q.push(", follow_up_on = ").push_bind(new_on);
+        q.push(", follow_up_time = ")
+            .push_bind(if new_on.is_some() { new_time } else { None });
+    }
     q.push(" where id = ").push_bind(person.as_uuid());
     q.push(" and updated_at = ").push_bind(expected);
     q.push(" returning studio_id, owner_id");
-    let row: Option<(Uuid, Option<Uuid>)> = q.build_query_as().fetch_optional(&mut *conn).await?;
+    let row: Option<(Uuid, Option<Uuid>)> = q
+        .build_query_as()
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(|e| {
+            // The database's company rule (a rep placing someone at a company that is not theirs).
+            if e.as_database_error()
+                .is_some_and(|d| d.message() == "sales_not_found")
+            {
+                return PatchError::CompanyNotFound;
+            }
+            PatchError::Db(e)
+        })?;
     let Some((studio, owner)) = row else {
         // Not updated: gone from view (404) or changed under the caller (stale).
         return match people::person(conn, person).await? {
@@ -383,10 +627,199 @@ pub async fn patch_person(
             Some(_) => Err(PatchError::Stale),
         };
     };
-    people::hint_person(conn, StudioId(studio), owner.map(UserId), person).await?;
+    let studio = StudioId(studio);
+    let who = Some(actor.user);
+    if let Some(now_company) = new_company
+        && now_company != before.company_id
+    {
+        let from = company_name(conn, before.company_id).await?;
+        let to = company_name(conn, now_company).await?;
+        let summary = match (&from, &to) {
+            (Some(a), Some(b)) => format!("Company changed from {a} to {b}"),
+            (None, Some(b)) => format!("Company set to {b}"),
+            (Some(a), None) => format!("Company removed (was {a})"),
+            (None, None) => "Company changed".to_string(),
+        };
+        change_entry(
+            conn,
+            studio,
+            who,
+            person,
+            "company",
+            summary,
+            json!({ "from": { "id": before.company_id, "name": from },
+                    "to": { "id": now_company, "name": to } }),
+            now,
+        )
+        .await?;
+    }
+    if owner != before.owner_id {
+        timeline::add(
+            conn,
+            studio,
+            &NewEntry {
+                person,
+                at: now,
+                actor: who,
+                kind: EntryKind::Owner,
+                summary: String::new(),
+                data: json!({ "from": before.owner_id, "to": owner, "company_id": new_company.flatten() }),
+                ref_id: new_company.flatten(),
+            },
+        )
+        .await?;
+        crate::audit::record(
+            conn,
+            crate::audit::AuditEntry {
+                actor: Some(actor.user),
+                preview_of: None,
+                action: "sales.owner_changed",
+                target_type: "sales_person",
+                target_id: Some(person.as_uuid()),
+                data: json!({ "from": before.owner_id, "to": owner, "with_company": true }),
+                at: now,
+            },
+        )
+        .await?;
+        if let Some(old) = before.owner_id {
+            people::hint_person(conn, studio, Some(UserId(old)), person).await?;
+        }
+    }
+    if let Some(l) = patch.list_id
+        && l != before.list_id
+    {
+        let from = list_name(conn, before.list_id).await?;
+        let to = list_name(conn, l).await?;
+        change_entry(
+            conn,
+            studio,
+            who,
+            person,
+            "list",
+            list_summary(from.as_deref(), to.as_deref()),
+            json!({ "from": { "id": before.list_id, "name": from }, "to": { "id": l, "name": to } }),
+            now,
+        )
+        .await?;
+    }
+    let after_time = if new_on.is_some() { new_time } else { None };
+    if follow_up_touched && (new_on, after_time) != (before.follow_up_on, before.follow_up_time) {
+        change_entry(
+            conn,
+            studio,
+            who,
+            person,
+            "follow_up",
+            follow_up_summary(
+                (before.follow_up_on, before.follow_up_time),
+                (new_on, after_time),
+            ),
+            json!({ "from": { "on": before.follow_up_on, "time": before.follow_up_time },
+                    "to": { "on": new_on, "time": after_time } }),
+            now,
+        )
+        .await?;
+    }
+    people::hint_person(conn, studio, owner.map(UserId), person).await?;
     people::person(conn, person)
         .await?
         .ok_or(PatchError::NotFound)
+}
+
+/// A person's studio, owner and follow-up as `set_follow_up` reads them.
+type FollowUpRow = (Uuid, Option<Uuid>, Option<NaiveDate>, Option<NaiveTime>);
+
+/// Set a person's follow-up date and time on their own (the table's bulk change): the same
+/// update and history line as a single edit. `Ok(false)` when it was already so.
+pub async fn set_follow_up(
+    conn: &mut PgConnection,
+    actor: UserId,
+    person: SalesPersonId,
+    on: Option<NaiveDate>,
+    time: Option<NaiveTime>,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let row: Option<FollowUpRow> = sqlx::query_as(
+        "select studio_id, owner_id, follow_up_on, follow_up_time from app.sales_people \
+         where id = $1 for update",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((studio, owner, was_on, was_time)) = row else {
+        return Err(sqlx::Error::RowNotFound);
+    };
+    let time = if on.is_some() { time } else { None };
+    if (was_on, was_time) == (on, time) {
+        return Ok(false);
+    }
+    sqlx::query(
+        "update app.sales_people set follow_up_on = $2, follow_up_time = $3, updated_at = $4 where id = $1",
+    )
+    .bind(person.as_uuid())
+    .bind(on)
+    .bind(time)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    let studio = StudioId(studio);
+    change_entry(
+        conn,
+        studio,
+        Some(actor),
+        person,
+        "follow_up",
+        follow_up_summary((was_on, was_time), (on, time)),
+        json!({ "from": { "on": was_on, "time": was_time }, "to": { "on": on, "time": time } }),
+        now,
+    )
+    .await?;
+    people::hint_person(conn, studio, owner.map(UserId), person).await?;
+    Ok(true)
+}
+
+/// Put a person on a list (or off), with the history line. `Ok(false)` when it was already so.
+pub async fn set_list(
+    conn: &mut PgConnection,
+    actor: UserId,
+    person: SalesPersonId,
+    list: Option<Uuid>,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let row: Option<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "select studio_id, owner_id, list_id from app.sales_people where id = $1 for update",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((studio, owner, was)) = row else {
+        return Err(sqlx::Error::RowNotFound);
+    };
+    if was == list {
+        return Ok(false);
+    }
+    sqlx::query("update app.sales_people set list_id = $2, updated_at = $3 where id = $1")
+        .bind(person.as_uuid())
+        .bind(list)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    let studio = StudioId(studio);
+    let from = list_name(conn, was).await?;
+    let to = list_name(conn, list).await?;
+    change_entry(
+        conn,
+        studio,
+        Some(actor),
+        person,
+        "list",
+        list_summary(from.as_deref(), to.as_deref()),
+        json!({ "from": { "id": was, "name": from }, "to": { "id": list, "name": to } }),
+        now,
+    )
+    .await?;
+    people::hint_person(conn, studio, owner.map(UserId), person).await?;
+    Ok(true)
 }
 
 /// Fields of a company a rep may edit.

@@ -2,10 +2,35 @@
 	/** The numbers of one cut, a total at the foot, and the reasons for "not going ahead". */
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
-	import { COLUMNS, HELP, cells, cutLabel, groupName, per100, type NumbersResponse } from './numbers';
+	import { COLUMNS, HELP, cells, cutLabel, groupName, per100, rowLabel, startsLine, type NumbersResponse } from './numbers';
 
 	let { numbers }: { numbers: NumbersResponse } = $props();
 	const withList = $derived(numbers.by === 'list');
+	// With one row the Total would repeat it: it is not drawn.
+	const showTotal = $derived(numbers.rows.length > 1);
+	const starts = $derived(startsLine(numbers.by, numbers.from, numbers.rows, (numbers as { first_call_on?: string | null }).first_call_on));
+
+	// A phone shows the four numbers that judge a rep; the rest come with "Show all numbers".
+	let showAll = $state(false);
+
+	// The explanations are open the first time, then stay as the person leaves them.
+	const SEEN = 'numbers-means-seen';
+	let meansOpen = $state(true);
+	$effect(() => {
+		try {
+			if (localStorage.getItem(SEEN) === '1') meansOpen = false;
+		} catch {
+			/* private mode: stay open */
+		}
+	});
+	function meansToggled(e: Event) {
+		meansOpen = (e.currentTarget as HTMLDetailsElement).open;
+		try {
+			if (!meansOpen) localStorage.setItem(SEEN, '1');
+		} catch {
+			/* nothing to keep it in */
+		}
+	}
 </script>
 
 {#if numbers.rows.length === 0}
@@ -13,7 +38,8 @@
 {:else}
 	<!-- The same heading as every list: its name and its count in a grey pill. -->
 	<h2 class="heading" data-testid="numbers-count">{groupName(numbers.by)} <span class="pill">{numbers.rows.length}</span></h2>
-	<table class="data numbers" aria-label="Numbers by {cutLabel(numbers.by).toLowerCase()}">
+	{#if starts}<p class="starts" data-testid="numbers-starts">{starts}</p>{/if}
+	<table class="data numbers" class:all={showAll} aria-label="Numbers by {cutLabel(numbers.by).toLowerCase()}">
 		<thead>
 			<tr>
 				<th scope="col">{cutLabel(numbers.by)}</th>
@@ -34,22 +60,25 @@
 		<tbody>
 			{#each numbers.rows as r (r.key)}
 				<tr data-testid="numbers-row">
-					<th scope="row" data-label={cutLabel(numbers.by)}>{r.label}</th>
-					{#each cells(r) as c (c.label)}<td class="num" data-label={c.label}>{c.value}</td>{/each}
+					<th scope="row" data-label={cutLabel(numbers.by)}>{rowLabel(numbers.by, r)}</th>
+					{#each cells(r) as c (c.label)}<td class="num" class:key={c.key} data-label={c.label}>{c.value}</td>{/each}
 					{#if withList}<td class="num" data-label="Per 100 people">{per100(r)}</td>{/if}
 				</tr>
 			{/each}
 		</tbody>
-		<tfoot>
-			<tr data-testid="numbers-total">
-				<th scope="row">Total</th>
-				{#each cells(numbers.totals) as c (c.label)}<td class="num" data-label={c.label}>{c.value}</td>{/each}
-				{#if withList}<td></td>{/if}
-			</tr>
-		</tfoot>
+		{#if showTotal}
+			<tfoot>
+				<tr data-testid="numbers-total">
+					<th scope="row">Total</th>
+					{#each cells(numbers.totals) as c (c.label)}<td class="num" class:key={c.key} data-label={c.label}>{c.value}</td>{/each}
+					{#if withList}<td></td>{/if}
+				</tr>
+			</tfoot>
+		{/if}
 	</table>
+	<p class="all-toggle"><button type="button" class="btn text" aria-pressed={showAll} onclick={() => (showAll = !showAll)} data-testid="numbers-show-all">{showAll ? 'Show fewer numbers' : 'Show all numbers'}</button></p>
 	<!-- The column words are on hover for a mouse; this is the same for a finger. -->
-	<details class="means" data-testid="numbers-means">
+	<details class="means" data-testid="numbers-means" open={meansOpen} ontoggle={meansToggled}>
 		<summary>What these columns mean</summary>
 		<dl>
 			{#each COLUMNS as c (c.label)}
@@ -125,6 +154,22 @@
 	.num {
 		font-variant-numeric: tabular-nums;
 	}
+	/* The four columns that judge a rep are stronger; the rest are lighter. */
+	td.num {
+		color: var(--text-2);
+	}
+	td.num.key {
+		color: var(--text-strong);
+		font-weight: 600;
+	}
+	.starts {
+		margin: 0 0 var(--space-2);
+		color: var(--text-2);
+	}
+	.all-toggle {
+		display: none;
+		margin: calc(var(--space-3) * -1) 0 var(--space-4);
+	}
 	/* A heading word that has a hover explanation: it looks like the heading, with a dotted line. */
 	.hdr {
 		padding: 3px 0;
@@ -152,6 +197,12 @@
 		color: var(--text-2);
 	}
 	@media (max-width: 899px) {
+		.all-toggle {
+			display: block;
+		}
+		.numbers:not(.all) td.num:not(.key) {
+			display: none;
+		}
 		.numbers,
 		.numbers tbody,
 		.numbers tfoot {

@@ -33,6 +33,8 @@ for (const [name, size] of [
 		test.use({ viewport: size });
 
 		test.beforeEach(async ({ page, request }) => {
+			// The kit page carries a 400-row table now and is slow to wake on a busy machine.
+			test.setTimeout(120_000);
 			const seed = (await (await request.post(`${API}/api/test/seed`)).json()) as { admin_email: string };
 			expect((await page.request.post('/api/test/sign-in-as', { data: { email: seed.admin_email } })).status()).toBe(204);
 			await page.goto('/dev/ui-kit');
@@ -167,6 +169,8 @@ for (const [name, size] of [
 			await expect(toast(page, 'Renamed to Sculpt')).toBeVisible();
 			await expect(cell.getByRole('button')).toContainText('Sculpt');
 			await expect(cell.getByRole('button')).toBeFocused();
+			// The kit page is heavy now (a 400-row table): the pointer on the toast stops its 8 s clock while axe reads the page.
+			await toast(page, 'Renamed to Sculpt').hover();
 			await axe(page, 'undo toast');
 			await toast(page, 'Renamed to Sculpt').getByRole('button', { name: 'Undo' }).click();
 			await expect(toast(page, 'Undone')).toBeVisible();

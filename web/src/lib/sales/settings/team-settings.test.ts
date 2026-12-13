@@ -11,3 +11,18 @@ describe('team settings words', () => {
 		expect(takesLeadsError('other')).toBe('Not saved. Try again.');
 	});
 });
+
+import { closerLine, splitTeam, takesLine } from './team-settings';
+describe('the sales team and the others (screen review 11, Team)', () => {
+	it('puts_sales_roles_and_leads_taking_admins_in_the_sales_team', () => {
+		const a = { role_area: 'sales' };
+		const b = { role_area: 'studio', takes_leads: true };
+		const c = { role_area: 'studio', takes_leads: false };
+		const d = { role_area: 'studio' };
+		expect(splitTeam([a, b, c, d])).toEqual({ sales: [a, b], others: [c, d] });
+		expect(takesLine(a)).toBe('Takes leads (by role)');
+		expect(takesLine(b)).toBe('');
+		expect(closerLine(null)).toBe('Closer after a meeting: nobody.');
+		expect(closerLine('Devyani')).toBe('Closer after a meeting: Devyani.');
+	});
+});

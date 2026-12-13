@@ -191,7 +191,6 @@ test('whatsapp_can_be_switched_off_while_email_is_muted', async ({ page, request
 	await signInAs(page, client.email);
 	await open(page, '/settings/notifications');
 	// The switches per topic are behind one press.
-	await page.getByRole('button', { name: 'Choose topics' }).click();
 	const mail = page.getByRole('switch', { name: 'Email for Decisions recorded for you' });
 	await mail.click();
 	await expect(mail).not.toBeChecked();

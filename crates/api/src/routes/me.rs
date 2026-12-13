@@ -159,6 +159,9 @@ pub struct TodayCount {
     pub called: i64,
     /// The caller's day target (Today's `target`).
     pub target: u32,
+    /// Follow-ups due now on the caller's Today (the `due` section and timed call-backs whose
+    /// time has come). The menu shows a number only when this is above 0 (rule 9, 13 Dec 2026).
+    pub due: i64,
 }
 
 /// The sidebar's counts. A field is present only when the person has that sidebar item.
@@ -241,9 +244,11 @@ async fn nav_counts(
         }
         if sales {
             let day = db::sales::day::today::progress(c, p.studio_id, p.user_id, now).await?;
+            let due = db::sales::day::today::due_now(c, p.studio_id, p.user_id, &day, now).await?;
             n.today = Some(TodayCount {
                 called: day.called_today,
                 target: day.rep_day.target,
+                due,
             });
             n.inbox = Some(
                 db::sales::chat::inbox::count(c, domain::sales::chat::InboxFilter::Usual).await?,

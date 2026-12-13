@@ -8,6 +8,8 @@ import { API, WEB } from './stack';
 import { openReview, reviewFixture, seed, signInAs } from './review-helpers';
 
 test.use({ baseURL: WEB, channel: 'chrome' });
+// A cold dev server loads a page in about a minute on a busy machine; the tests run on a stream, not on speed.
+test.describe.configure({ timeout: 180_000 });
 
 test.beforeEach(async ({ request }) => {
 	await seed(request);
@@ -30,9 +32,10 @@ async function notReloaded(page: Page) {
 	expect(await page.evaluate(() => (window as unknown as { __live?: number }).__live)).toBe(1);
 }
 
-/** Wait until the tab's live stream said hello (its request answered 200). */
+/** Wait until the tab's live stream said hello (its request answered 200). It is started before the page opens, so the limit also covers a
+ * cold dev server compiling the page. */
 async function liveOpen(page: Page) {
-	await page.waitForResponse((r) => r.url().includes('/api/live') && r.status() === 200, { timeout: 10_000 });
+	await page.waitForResponse((r) => r.url().includes('/api/live') && r.status() === 200, { timeout: 60_000 });
 }
 
 test('client_sees_new_version_without_reload', async ({ page, browser, request }) => {

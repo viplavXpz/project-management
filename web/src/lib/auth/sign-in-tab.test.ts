@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialTab, isTeamAddress } from "./sign-in-tab";
+import { googleError, initialTab, isTeamAddress } from "./sign-in-tab";
 
 describe("initialTab", () => {
   it("opens the client tab by default", () => {
@@ -11,9 +11,39 @@ describe("initialTab", () => {
   it("opens the team tab when Google refused the account", () => {
     expect(initialTab(null, "not_invited")).toBe("team");
   });
-  it("ignores any other remembered value or error", () => {
+  it("opens the team tab when Google sign-in could not be reached", () => {
+    expect(initialTab(null, "google_unavailable")).toBe("team");
+    expect(initialTab("client", "google_unavailable")).toBe("team");
+  });
+  it("ignores any other remembered value", () => {
     expect(initialTab("client", null)).toBe("client");
-    expect(initialTab("nonsense", "google_unavailable")).toBe("client");
+    expect(initialTab("nonsense", null)).toBe("client");
+    expect(initialTab(null, "")).toBe("client");
+  });
+  it("opens the team tab for an error it has no words for, where the reason is shown", () => {
+    expect(initialTab(null, "something_else")).toBe("team");
+  });
+});
+
+describe("googleError", () => {
+  it("says nothing without an error", () => {
+    expect(googleError(null)).toBe("");
+    expect(googleError("")).toBe("");
+  });
+  it("explains an account with no access", () => {
+    expect(googleError("not_invited")).toBe(
+      "That account has no access yet. Ask your contact at the studio to invite you.",
+    );
+  });
+  it("explains that Google sign-in could not be reached", () => {
+    expect(googleError("google_unavailable")).toBe(
+      "Google sign-in is not working right now. Try again in a minute.",
+    );
+  });
+  it("never leaves an unknown error silent", () => {
+    expect(googleError("something_else")).toBe(
+      "Sign-in did not work. Try again.",
+    );
   });
 });
 

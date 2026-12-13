@@ -53,14 +53,14 @@
 <PageHeader title={company.name} {meta} parent={{ label: 'Companies', href: '/sales/companies' }} menu={[{ label: 'Rename company…', onselect: startRename }, ...(onboardEntry ? [onboardEntry] : [])]}>
 	{#snippet side()}
 		{#if canMove}
-			<button type="button" class="btn quiet" onclick={() => (moving = true)} data-testid="company-move">Move to…</button>
+			<button type="button" class="btn quiet" onclick={() => (moving = true)} data-testid="company-move">Change owner</button>
 		{/if}
 		<OnboardButton companyId={company.id} onentry={(e) => (onboardEntry = e)} />
 	{/snippet}
 </PageHeader>
 
 {#if canMove}
-	<MoveDialog bind:open={moving} title="Move {company.name}" companyIds={[company.id]} />
+	<MoveDialog bind:open={moving} title="Change owner of {company.name}" companyIds={[company.id]} />
 {/if}
 
 <Dialog bind:open={renaming} title="Rename company" size="sm" dismissible={!mutator.busy}>
@@ -80,7 +80,7 @@
 	<div><dt>Website</dt><dd><InlineEdit as="text" label="Website" value={company.website ?? ''} required={false} placeholder="Add website" save={field('website')} messages={PEOPLE_MESSAGES} /></dd></div>
 	<div><dt>Location</dt><dd><InlineEdit as="text" label="Location" value={company.location ?? ''} required={false} placeholder="Add location" save={field('location')} messages={PEOPLE_MESSAGES} /></dd></div>
 	<div><dt>Segment</dt><dd><InlineEdit as="text" label="Segment" value={company.segment ?? ''} required={false} placeholder="Add segment" save={field('segment')} messages={PEOPLE_MESSAGES} /></dd></div>
-	<div><dt>Notes</dt><dd><InlineEdit as="text" label="Notes" value={company.notes ?? ''} required={false} placeholder="Add note" save={field('notes')} messages={PEOPLE_MESSAGES} /></dd></div>
+	<div class="wide"><dt>Notes</dt><dd><InlineEdit as="text" label="Notes" value={company.notes ?? ''} required={false} placeholder="Add note" save={field('notes')} messages={PEOPLE_MESSAGES} /></dd></div>
 </dl>
 
 <CompanyPeople people={company.people} companyId={company.id} companyName={company.name} />
@@ -88,22 +88,40 @@
 <style>
 	.fields {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
-		gap: var(--space-3) var(--space-6);
+		grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+		gap: var(--space-3) var(--space-4);
 		margin: 0 0 var(--space-6);
 	}
+	.wide {
+		grid-column: 1 / -1;
+	}
 	dt {
+		margin-bottom: var(--space-1);
 		font: var(--t-label);
 		color: var(--text-2);
 	}
+	/* Each detail is a quiet field: a box that shows it can be written in, and a "+" while it is empty. */
 	dd {
 		margin: 0;
+		padding: 0 var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-s);
 		overflow-wrap: anywhere;
 	}
-	/* An empty field reads as a link: "Add website" is underlined and as strong as the page's links. */
+	dd:hover,
+	dd:focus-within {
+		border-color: var(--control-line);
+	}
 	dd :global(.rest.none > span) {
-		color: var(--text-strong);
-		text-decoration: underline;
-		text-underline-offset: 3px;
+		text-decoration: none;
+	}
+	dd :global(.rest.none > span::before) {
+		content: '+ ';
+	}
+	@media (max-width: 767px) {
+		/* On a phone the empty details are one row, not four stacked prompts. */
+		.fields {
+			grid-template-columns: 1fr;
+		}
 	}
 </style>

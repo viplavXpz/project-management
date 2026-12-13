@@ -12,7 +12,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { timeOptions } from '$lib/admin/hours';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import { createQueue } from '$lib/ui/queue';
+	import SaveBar from '$lib/ui/SaveBar.svelte';
 
 	let { data } = $props();
 
@@ -33,8 +33,8 @@
 		holidays: { date: string; name: string }[];
 	}
 
-	// Every change is saved by itself, one after another. The page keeps its own copy: it is what
-	// the person sees, and each save sends the copy as it is when its turn comes.
+	// Changes are kept on the page until the person presses Save (one Save on every settings page);
+	// the bar says "Nothing has changed" until something has.
 	let weekdays = $state<number[]>(untrack(() => [...data.calendar.weekdays]));
 	let dayStart = $state(untrack(() => data.calendar.day_start.slice(0, 5)));
 	let dayEnd = $state(untrack(() => data.calendar.day_end.slice(0, 5)));
@@ -43,8 +43,8 @@
 	let newName = $state('');
 	let message = $state('');
 	let attempt = $state(0);
+	let justSaved = $state(false);
 	const mutator = createMutator();
-	const queue = createQueue();
 
 	const snapshot = (): Calendar => ({
 		weekdays: [...weekdays].sort(),
@@ -52,126 +52,177 @@
 		day_end: dayEnd,
 		holidays: holidays.map((h) => ({ ...h }))
 	});
-	function apply(c: Calendar) {
-		weekdays = [...c.weekdays];
-		dayStart = c.day_start;
-		dayEnd = c.day_end;
-		holidays = c.holidays.map((h) => ({ ...h }));
+	/** What is saved, to tell what has changed. */
+	let saved = $state<string>(untrack(() => JSON.stringify(calendarOf(data.calendar))));
+	function calendarOf(c: Calendar): Calendar {
+		return { weekdays: [...c.weekdays].sort(), day_start: c.day_start.slice(0, 5), day_end: c.day_end.slice(0, 5), holidays: c.holidays.map((h) => ({ ...h })) };
 	}
+	const dirty = $derived(JSON.stringify(snapshot()) !== saved);
 	const put = (c: Calendar) => sendJson(fetch, 'PUT', '/api/admin/calendar', c);
 
-	/** Save what is on screen; Undo puts back what was there before this change. */
-	function save(before: Calendar, done: string, onOk?: () => void) {
-		return queue(async () => {
-			message = '';
-			const result = await mutator.run(() => put(snapshot()), {
-				done,
-				onOk,
-				invalidate: false,
-				undo: async () => {
-					const res = await put(before);
-					if (res.ok) apply(before);
-					return res;
-				}
-			});
-			message = messageOf(result);
-			if (result.status === 'error') {
-				apply(before);
-				attempt++;
+	async function save(event: SubmitEvent) {
+		event.preventDefault();
+		if (!dirty) return;
+		message = '';
+		const now = snapshot();
+		justSaved = false;
+		const result = await mutator.run(() => put(now), {
+			done: 'Saved',
+			invalidate: false,
+			onOk: () => {
+				saved = JSON.stringify(now);
+				justSaved = true;
 			}
 		});
+		message = messageOf(result);
+		if (result.status === 'error') attempt++;
 	}
 
 	function toggle(day: number, on: boolean) {
-		const before = snapshot();
 		weekdays = on ? [...weekdays, day].sort() : weekdays.filter((d) => d !== day);
-		void save(before, 'Working days saved');
 	}
 
 	const times = $derived(timeOptions([dayStart, dayEnd]));
 	function setHours(which: 'start' | 'end', value: string) {
 		if (!value || value === (which === 'start' ? dayStart : dayEnd)) return;
-		const before = snapshot();
 		if (which === 'start') dayStart = value;
 		else dayEnd = value;
-		void save(before, 'Working hours saved');
 	}
 
-	function addHoliday(event: SubmitEvent) {
-		event.preventDefault();
+	/** The year is said only when it is not this year. */
+	const thisYear = istToday().slice(0, 4);
+	const holidayDay = (d: string) => (d.slice(0, 4) === thisYear ? rowDay(d) : `${rowDay(d)} ${d.slice(0, 4)}`);
+
+	function addHoliday() {
 		if (!newDate || !newName.trim()) return;
-		const before = snapshot();
 		const added = { date: newDate, name: newName.trim() };
 		holidays = [...holidays.filter((h) => h.date !== added.date), added].sort((a, b) => a.date.localeCompare(b.date));
-		void save(before, `${added.name} added`, () => {
-			newDate = '';
-			newName = '';
-		});
+		newDate = '';
+		newName = '';
 	}
 
 	function removeHoliday(h: { date: string; name: string }) {
-		const before = snapshot();
 		holidays = holidays.filter((x) => x.date !== h.date);
-		void save(before, `${h.name} removed`);
 	}
 </script>
 
 <svelte:head>
-	<title>Studio calendar · Xperienz</title>
+	<title>Working days and holidays · Settings · Xperienz</title>
 </svelte:head>
 
-<PageHeader title="Studio calendar" meta="Used to warn about dates on a day off. Times are studio time (IST). A date a client agreed never moves." />
+<PageHeader title="Working days and holidays" meta="Times are studio time (IST)." />
 
 <FormMessage {message} {attempt} />
 
-<section class="block" aria-labelledby="days">
-	<h2 id="days" class="label">Working days</h2>
-	<div class="checks">
-		{#each DAYS as [n, label] (n)}
-			<label class="check">
-				<input type="checkbox" checked={weekdays.includes(n)} onchange={(e) => toggle(n, e.currentTarget.checked)} />
-				{label}
-			</label>
+<form class="page" onsubmit={save} novalidate aria-label="Working days and holidays">
+	<section class="block" aria-labelledby="days">
+		<h2 id="days" class="label">Working days</h2>
+		<div class="checks days">
+			{#each DAYS as [n, label] (n)}
+				<label class="check day">
+					<input type="checkbox" checked={weekdays.includes(n)} onchange={(e) => toggle(n, e.currentTarget.checked)} />
+					<span class="long">{label}</span><span class="short" aria-hidden="true">{label[0]}</span>
+				</label>
+			{/each}
+		</div>
+		<p class="rule" data-testid="calendar-rule">
+			Used to warn about dates on a day off. Changing working days or hours moves the deadlines that are not yet agreed. A date a client agreed never moves.
+		</p>
+	</section>
+
+	<section class="block hours" aria-label="Working hours">
+		<Field label="Day starts" width="date">
+			{#snippet children(a)}
+				<Select value={dayStart} options={times} onValueChange={(v) => setHours('start', v)} {...a.kit} />
+			{/snippet}
+		</Field>
+		<Field label="Day ends" width="date">
+			{#snippet children(a)}
+				<Select value={dayEnd} options={times} onValueChange={(v) => setHours('end', v)} {...a.kit} />
+			{/snippet}
+		</Field>
+	</section>
+
+	<List label="Holidays" count={holidays.length}>
+		{#snippet empty()}<EmptyState line="No holidays yet." />{/snippet}
+		{#each holidays as h (h.date)}
+			<ListRow
+				name={h.name}
+				date={holidayDay(h.date)}
+				menu={[{ label: 'Remove', danger: true, onselect: () => removeHoliday(h) }]}
+				testid="holiday-row"
+			/>
 		{/each}
+	</List>
+
+	<div class="add ui-form" role="group" aria-label="Add a holiday">
+		<Field label="Holiday date" width="full">
+			{#snippet children(a)}<DatePicker bind:value={newDate} label="Holiday date" {...a.kit} />{/snippet}
+		</Field>
+		<Field label="Holiday name" width="full">
+			{#snippet children(a)}<input
+				class="input"
+				type="text"
+				bind:value={newName}
+				{...a.input}
+				onkeydown={(e) => {
+					// Enter here adds the holiday; it must not submit (save) the whole page.
+					if (e.key === 'Enter') {
+						e.preventDefault();
+						addHoliday();
+					}
+				}}
+			/>{/snippet}
+		</Field>
+		<button type="button" class="btn quiet" aria-disabled={!newDate || !newName.trim() ? 'true' : undefined} aria-describedby="add-why" onclick={addHoliday}>Add holiday</button>
+		{#if !newDate || !newName.trim()}<p class="why" id="add-why">Choose a date and a name.</p>{/if}
 	</div>
-</section>
 
-<section class="block hours" aria-label="Working hours">
-	<Field label="Day starts" width="date">
-		{#snippet children(a)}
-			<Select value={dayStart} options={times} onValueChange={(v) => setHours('start', v)} {...a.kit} />
-		{/snippet}
-	</Field>
-	<Field label="Day ends" width="date">
-		{#snippet children(a)}
-			<Select value={dayEnd} options={times} onValueChange={(v) => setHours('end', v)} {...a.kit} />
-		{/snippet}
-	</Field>
-</section>
-
-<List label="Holidays" count={holidays.length}>
-	{#snippet empty()}<EmptyState line="No holidays yet." />{/snippet}
-	{#each holidays as h (h.date)}
-		<ListRow
-			name={h.name}
-			date={rowDay(h.date)}
-			menu={[{ label: 'Remove', danger: true, onselect: () => removeHoliday(h) }]}
-			testid="holiday-row"
-		/>
-	{/each}
-</List>
-
-<form class="add ui-form" onsubmit={addHoliday} novalidate aria-label="Add a holiday">
-	<Field label="Holiday date" width="full">
-		{#snippet children(a)}<DatePicker bind:value={newDate} label="Holiday date" {...a.kit} />{/snippet}
-	</Field>
-	<Field label="Holiday name" width="full">
-		{#snippet children(a)}<input class="input" type="text" bind:value={newName} {...a.input} />{/snippet}
-	</Field>
-	<button type="submit" class="btn quiet" aria-disabled={!newDate || !newName.trim() ? 'true' : undefined}>Add holiday</button>
+	<SaveBar {dirty} busy={mutator.busy} saved={justSaved} />
 </form>
 
 <style>
+	.page {
+		max-width: var(--read);
+	}
+	.rule {
+		margin: var(--space-3) 0 0;
+		color: var(--text);
+	}
+	.why {
+		margin: 0;
+		color: var(--text-2);
+	}
+	.short {
+		display: none;
+	}
+	@media (max-width: 767px) {
+		/* Seven small pills in a row (M T W T F S S). */
+		.days {
+			display: flex;
+			gap: var(--space-2);
+		}
+		.day {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			gap: var(--space-1);
+			min-width: var(--hit);
+			min-height: var(--hit);
+			border: 1px solid var(--border);
+			border-radius: var(--radius-input);
+		}
+		.long {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+		.short {
+			display: inline;
+		}
+	}
 	.block {
 		margin-bottom: var(--space-6);
 	}

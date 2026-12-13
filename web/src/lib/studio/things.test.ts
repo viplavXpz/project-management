@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { messageFor } from './message';
-import { actionLabel, ago, dueText, healthText, lateText, matches, rowActions, subjectOf, thingFacts, thingSentence, thingToneWord, type Thing } from './things';
+import { actionLabel, ago, dueText, healthText, kindHeading, lateText, matches, rowActions, subjectOf, thingFacts, thingSentence, thingTitle, thingToneWord, withHeadings, type Thing } from './things';
 
 const today = '2026-12-02';
 const thing = (over: object): Thing =>
@@ -27,7 +27,7 @@ describe('the words of the rows', () => {
 		expect(line({ kind: 'plan_not_sent', dates_to_set: 2 })).toBe('The plan was not sent yet | 2 milestones still have template dates | ');
 		expect(line({ kind: 'plan_question', asked_by_name: 'Riya', question: 'Can Friday move?' })).toBe('Riya has a question about the plan | “Can Friday move?” | ');
 		expect(line({ kind: 'double_booking', person_name: 'Arjun', from: '2026-12-07', to: '2026-12-09', booked: [{ name: 'Light', project_name: 'A' }, { name: 'Grade', project_name: 'B' }], booked_count: 2 })).toBe(
-			'Arjun is double-booked | Mon 7 Dec to Wed 9 Dec, Light (A) and Grade (B) | '
+			'Arjun is double-booked, Mon 7 Dec to Wed 9 Dec | Light (A) and Grade (B) overlap | '
 		);
 		expect(line({ kind: 'delivered_archive', since_on: '2026-11-20' })).toBe('Delivered 12 days ago |  | ');
 		expect(line({ kind: 'client_not_signed_in', invited: [{ name: 'Maya', expired: false }], since_on: '2026-12-01', due_on: '2026-12-03' })).toBe('Maya has not signed in yet | invited yesterday, due tomorrow | ');
@@ -114,5 +114,36 @@ describe('copy message', () => {
 		const text = messageFor(t, origin, today, [thing({ kind: 'confirm_plan' })]);
 		expect(text).toContain('Hi Maya. The plan for Juniper is ready.');
 		expect(text).toContain('You get a code, no password.');
+	});
+});
+
+describe('screen review 13 Dec: Home rows', () => {
+	it('the_project_leads_the_title_and_the_names_keep_their_capitals', () => {
+		expect(thingTitle(thing({ kind: 'plan_not_sent' }), today, true)).toBe('Juniper: the plan was not sent yet');
+		expect(thingTitle(thing({ kind: 'extra_round' }), today, true)).toBe('Juniper: Kestrel asks for an extra round');
+		expect(thingTitle(thing({ kind: 'late_work', overdue_days: 2 }), today, true)).toBe('Juniper: Hero film is 2 days late');
+		expect(thingTitle(thing({ kind: 'plan_not_sent' }), today, false)).toBe('The plan was not sent yet');
+		expect(thingTitle(thing({ kind: 'double_booking', person_name: 'Arjun', from: '2026-12-07', to: '2026-12-07' }), today, true)).toBe('Arjun is double-booked, Mon 7 Dec');
+	});
+	it('a_double_booking_names_two_jobs_and_counts_the_rest', () => {
+		const booked = [{ name: 'Light', project_name: 'A' }, { name: 'Grade', project_name: 'B' }, { name: 'Mix', project_name: 'C' }];
+		expect(thingFacts(thing({ kind: 'double_booking', booked, booked_count: 4, from: today, to: today }), today)).toEqual(['Light (A), Grade (B) and 2 more overlap']);
+	});
+	it('the_late_chip_on_a_comment_row_says_it_is_the_review_that_is_late', () => {
+		expect(lateText(thing({ kind: 'unassigned_feedback', overdue_days: 7 }))).toBe('review 7 days late');
+		expect(lateText(thing({ kind: 'review', overdue_days: 1 }))).toBe('1 day late');
+	});
+	it('fix_says_what_it_does', () => {
+		expect(actionLabel('fix_double_booking', thing({}))).toBe('Give a job to someone else');
+	});
+	it('headings_go_where_the_kind_changes_and_only_over_a_long_mixed_list', () => {
+		const rows = ['late_work', 'plan_not_sent', 'plan_not_sent', 'plan_not_sent'].map((kind) => ({ kind })) as Thing[];
+		const out = withHeadings(rows);
+		expect(out.filter((o) => 'heading' in o)).toEqual([
+			{ heading: kindHeading(rows[0]), count: 1 },
+			{ heading: 'Plans to send', count: 3 }
+		]);
+		expect(withHeadings(rows.slice(0, 3)).some((o) => 'heading' in o)).toBe(false);
+		expect(withHeadings(rows.slice(1)).some((o) => 'heading' in o)).toBe(false);
 	});
 });

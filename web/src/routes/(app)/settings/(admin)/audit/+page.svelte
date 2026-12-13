@@ -2,6 +2,8 @@
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api/client';
 	import AuditTable from '$lib/audit/AuditTable.svelte';
+	import { searchText } from '$lib/audit/group';
+	import { actionLabel } from '$lib/audit/labels';
 	import { GROUPS, NO_FILTERS, SOURCES, filtersToParams, isFiltered, toggleGroup } from '$lib/audit/filters';
 	import type { AuditFilters, AuditPage, AuditRowView } from '$lib/audit/types';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -27,7 +29,14 @@
 	const more = $derived(current?.rows ?? []);
 	const cursor = $derived(current ? current.next : (data.page.next ?? null));
 	const loadError = $derived(failedOn === data.page ? 'Could not load more entries. Try again.' : '');
-	const rows = $derived([...(data.page.rows as AuditRowView[]), ...more]);
+	const loaded = $derived([...(data.page.rows as AuditRowView[]), ...more]);
+	/** The words typed in the search box: it looks in the entries on the page (the line, the person, the project, the note). */
+	let q = $state('');
+	const rows = $derived(
+		q.trim() ? loaded.filter((r) => searchText(actionLabel(r.action, (r.data ?? {}) as Record<string, unknown>), r).includes(q.trim().toLowerCase())) : loaded
+	);
+	/** User id to name, so a line can say who received the leads or whose calling changed. */
+	const names = $derived(new Map((data.people ?? []).map((p) => [p.id, p.name] as [string, string])));
 
 	/** The rarer filters stay folded away unless one of them is set (a link from an alert sets them). */
 	const moreSet = $derived(!!filters.source || filters.recorded || filters.groups.length > 0);
@@ -70,9 +79,24 @@
 	<title>Audit · Settings · Xperienz</title>
 </svelte:head>
 
-<PageHeader title="Audit" meta="Everything people did in the portal, newest first. Studio people only." />
+<PageHeader title="Audit" meta="Changes to people, plans, files, reviews and settings, and decisions recorded for clients. Newest first. Only people with audit rights can open it." />
 
 <form class="bar" aria-label="Filters" onsubmit={(e) => e.preventDefault()}>
+	<Field label="Search" width="text" hint="Looks in the entries below.">
+		{#snippet children(a)}
+			<input class="input" type="search" placeholder="A name, a project, a word" autocomplete="off" bind:value={q} {...a.input} />
+		{/snippet}
+	</Field>
+	<Field label="Kind of action" width="text">
+		{#snippet children(a)}
+			<Select
+				value={filters.groups.length === 1 ? filters.groups[0] : ''}
+				options={[{ value: '', label: filters.groups.length > 1 ? 'Several kinds' : 'Any kind' }, ...GROUPS.map((g) => ({ value: g.key, label: g.label }))]}
+				onValueChange={(v) => apply({ ...filters, groups: v ? [v] : [] })}
+				{...a.kit}
+			/>
+		{/snippet}
+	</Field>
 	{#if data.people}
 		<Field label="Person" width="text">
 			{#snippet children(a)}
@@ -154,11 +178,11 @@
 {:else if rows.length === 0}
 	<EmptyState
 		testid="audit-empty"
-		line={isFiltered(filters) ? 'Nothing matches these filters.' : 'Nothing has been recorded in this period.'}
-		action={isFiltered(filters) ? { label: 'Clear filters', onclick: () => apply(NO_FILTERS) } : undefined}
+		line={q.trim() ? 'Nothing on this page matches those words.' : isFiltered(filters) ? 'Nothing matches these filters.' : 'Nothing has been recorded in this period.'}
+		action={q.trim() ? { label: 'Clear the search', onclick: () => (q = '') } : isFiltered(filters) ? { label: 'Clear filters', onclick: () => apply(NO_FILTERS) } : undefined}
 	/>
 {:else}
-	<AuditTable {rows} />
+	<AuditTable {rows} {names} />
 	<div class="more-rows">
 		{#if cursor}
 			<button class="btn quiet" type="button" aria-disabled={loading ? 'true' : undefined} onclick={loadMore}>

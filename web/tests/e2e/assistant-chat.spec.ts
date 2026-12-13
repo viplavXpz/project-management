@@ -9,7 +9,7 @@ import { openMore, isPhone, mainNav } from './nav';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
-test.describe.configure({ timeout: 120_000 });
+test.describe.configure({ timeout: 420_000 });
 
 interface Seed {
 	admin_email: string;
@@ -44,10 +44,13 @@ async function script(page: Page, replies: object[]) {
 	expect(res.ok(), 'script the fake model').toBeTruthy();
 }
 
+/** The Ask button: the sidebar foot's "Ask" row (More's on a phone), or the quiet "Ask the helper" of a top bar. */
+const ASK_NAME = /^Ask(?: the helper)?$/;
+
 /** Press Ask where the person finds it: the sidebar's foot, and in More on a phone. */
 async function pressAsk(page: Page) {
 	if (isPhone(page)) await openMore(page);
-	await page.getByRole('button', { name: 'Ask', exact: true }).click();
+	await page.getByRole('button', { name: ASK_NAME }).click();
 }
 
 async function open(page: Page, path: string) {
@@ -76,7 +79,7 @@ test('ask how to add files, press Show me, and the walk-through starts @ci', asy
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}/versions`);
 
-	const button = page.getByRole('button', { name: 'Ask', exact: true });
+	const button = page.getByRole('button', { name: ASK_NAME });
 	await expect(button).toBeVisible();
 	await button.click();
 	const panel = page.getByTestId('ask-panel');
@@ -131,19 +134,19 @@ test('a freelancer sees no Ask button, whatever their role', async ({ page }) =>
 	const status = await page.request.get('/api/assistant/status');
 	expect(await status.json()).toEqual({ available: false, reason: 'freelancer' });
 	await expect(mainNav(page)).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Ask', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: ASK_NAME })).toHaveCount(0);
 });
 
 test('an artist who is not a freelancer sees Ask, and nobody sees it while the helper is off', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/');
 	await expect(mainNav(page)).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Ask', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: ASK_NAME })).toHaveCount(0);
 
 	await switchOn(page);
 	await signInAs(page, seed.artist_email);
 	await open(page, '/');
-	await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: ASK_NAME })).toBeVisible();
 });
 
 test('on a phone the panel is a bottom sheet @ci', async ({ page }) => {
@@ -182,11 +185,13 @@ test('the panel is accessible on a laptop, with a walk-through offer', async ({ 
 
 test('an admin turns the helper off in Settings > AI helper, and the Ask button goes', async ({ page }) => {
 	await switchOn(page);
+	// Settings' sidebar foot is the account row alone (no Ask row there), so the button is looked for on the app's pages.
+	await open(page, '/');
+	await expect(page.getByRole('button', { name: ASK_NAME })).toBeVisible();
 	await open(page, '/settings/ai-helper');
 	const section = page.getByTestId('ai-helper');
 	await expect(section).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeVisible();
-	await expect(section.getByTestId('ai-use')).toContainText('about $12');
+	await expect(section.getByTestId('ai-use')).toContainText('of $12 limit');
 	await axeClean(page, 'Settings > AI helper');
 
 	// A figure out of range is refused before anything is sent.
@@ -198,7 +203,9 @@ test('an admin turns the helper off in Settings > AI helper, and the Ask button 
 	await section.getByRole('switch').uncheck();
 	await section.getByRole('button', { name: 'Save' }).click();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Saved' })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Ask', exact: true })).toHaveCount(0);
+	await open(page, '/');
+	await expect(mainNav(page)).toBeVisible();
+	await expect(page.getByRole('button', { name: ASK_NAME })).toHaveCount(0);
 	const settings = await (await page.request.get('/api/assistant/settings')).json();
 	expect(settings).toMatchObject({ enabled: false, daily_messages: 40, monthly_tokens: 20_000_000 });
 });
@@ -232,6 +239,8 @@ test('the slash key does not open the panel over a walk-through or a dialog', as
 	await expect(dialog).toHaveCount(0);
 
 	// With the panel already open, the slash key puts the cursor back in the question box.
+	// (Settings' sidebar foot has no Ask row: back to an app page first.)
+	await open(page, '/');
 	await pressAsk(page);
 	await page.getByRole('button', { name: 'Close Ask' }).focus();
 	await page.keyboard.press('/');

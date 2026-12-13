@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { insideHours, localTime } from './local-time';
+import { insideHours, localTime, countryNameOf } from './local-time';
 
 // 09:56 UTC is 15:26 in Kolkata, 04:56 in New York (winter), 09:56 in London.
 const now = new Date('2026-12-01T09:56:00Z');
@@ -31,5 +31,17 @@ describe('insideHours', () => {
 	});
 	it('is false for an unknown zone', () => {
 		expect(insideHours('Mars/Base', now, '09:00', '18:00')).toBe(false);
+	});
+});
+
+describe('a country code as a name', () => {
+	it('writes the name', () => {
+		expect(countryNameOf('IN')).toBe('India');
+		expect(countryNameOf('gb')).toBe('United Kingdom');
+	});
+	it('says nothing for what is not a code', () => {
+		expect(countryNameOf('')).toBe('');
+		expect(countryNameOf(null)).toBe('');
+		expect(countryNameOf('India')).toBe('');
 	});
 });

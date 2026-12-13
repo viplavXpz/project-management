@@ -4,10 +4,12 @@
 	 * a box with a small mark that is a shape, not a bare "!".
 	 */
 	import Icon from '$lib/ui/Icon.svelte';
-	import { alertHref, alertText } from './alerts';
+	import { alertHref, alertLabel, alertText, alertTone } from './alerts';
 	import type { Alert } from './board';
 
 	let { alerts }: { alerts: Alert[] } = $props();
+	// The serious one first.
+	const ordered = $derived([...alerts].sort((a, b) => Number(alertTone(b) === 'warn') - Number(alertTone(a) === 'warn')));
 
 	// An outlined circle with a bar and a dot: "worth a look".
 	const MARK = 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8v5M12 16h.01';
@@ -15,12 +17,12 @@
 
 {#if alerts.length > 0}
 	<ul class="alerts" aria-label="Needs your attention" data-testid="board-alerts">
-		{#each alerts as a (a.kind)}
+		{#each ordered as a (a.kind)}
 			{@const href = alertHref(a)}
-			<li class="notice">
+			<li class="notice" class:warn={alertTone(a) === 'warn'} data-tone={alertTone(a)}>
 				<Icon path={MARK} size={18} />
 				<span class="said">{alertText(a)}</span>
-				{#if href}<a class="btn text small" {href}>Open<span class="sr-only"> {alertText(a)}</span></a>{/if}
+				{#if href}<a class={alertTone(a) === 'warn' ? 'btn quiet small' : 'btn text small'} {href}>{alertLabel(a)}<span class="sr-only">: {alertText(a)}</span></a>{/if}
 			</li>
 		{/each}
 	</ul>
@@ -48,6 +50,18 @@
 	.notice :global(svg) {
 		flex: none;
 		color: var(--text-2);
+	}
+	/* The serious one (nothing left to call tomorrow): a warning edge and mark, then the quieter lines. */
+	.notice.warn {
+		border-color: var(--warning);
+	}
+	.notice.warn :global(svg) {
+		color: var(--warning);
+	}
+	.notice:not(.warn) {
+		min-height: 0;
+		background: none;
+		color: var(--text);
 	}
 	.said {
 		flex: 1;

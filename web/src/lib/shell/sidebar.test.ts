@@ -50,12 +50,11 @@ const MAIN: [string, string, string][] = [
 	['Sales team', 'Imports', '/sales/imports'],
 	['Sales team', 'Parked', '/sales/parked']
 ];
-const COUNTS = { home: 5, my_work: 2, inbox: 2, parked: 1, today: { called: 18, target: 50 } };
+const COUNTS = { home: 5, my_work: 2, inbox: 2, parked: 1, today: { called: 18, target: 50, due: 0 } };
 /** The names the counts give their items (R23: "{label}, {n}" and a word). */
 const NAMED: Record<string, string> = {
 	Home: 'Home, 5 need you',
 	'My work': 'My work, 2 open',
-	Today: 'Today, 18 of 50 called',
 	Inbox: 'Inbox, 2 waiting',
 	Parked: 'Parked, 1 waiting'
 };
@@ -127,7 +126,7 @@ describe('the sidebar (the Admin)', () => {
 			expect(byRole(doc, 'button', folded ? 'Fold the sidebar' : 'Open the sidebar')).toHaveLength(0);
 		});
 
-		it(`${how}: the foot in its order: setup, phone, Ask, Notifications, Settings, the account`, () => {
+		it(`${how}: the foot in its order: setup, phone, Ask, then one row: the account, Notifications, Settings`, () => {
 			const doc = sidebar({ folded, calling: true, ask: true });
 			const setupBlock = all(doc, (e) => e.attrs['data-testid'] === 'setup-block')[0];
 			const ph = byRole(doc, 'button', /^Phone ready\b/)[0];
@@ -138,9 +137,11 @@ describe('the sidebar (the Admin)', () => {
 			for (const [what, el] of Object.entries({ setupBlock, ph, ask, bell, settings, account })) expect(el, what).toBeDefined();
 			expect(before(doc, setupBlock, ph)).toBe(true);
 			expect(before(doc, ph, ask)).toBe(true);
-			expect(before(doc, ask, bell)).toBe(true);
+			expect(before(doc, ask, account)).toBe(true);
+			expect(before(doc, account, bell)).toBe(true);
 			expect(before(doc, bell, settings)).toBe(true);
-			expect(before(doc, settings, account)).toBe(true);
+			// Ruling 8: one account row; Notifications and Settings are icon buttons, no longer rows.
+			expect(all(doc, (e) => hasClass(e, 'ui-navrow') && /^Notifications|^Settings/.test(name(e, doc)))).toHaveLength(0);
 			// The foot is not part of the menu's nav.
 			const nav = byRole(doc, 'navigation')[0];
 			expect(linksIn(nav).some((l) => l.attrs.href === '/settings')).toBe(false);
@@ -163,6 +164,15 @@ describe('the sidebar (the Admin)', () => {
 			expect(find[0].attrs['aria-keyshortcuts']).toBe('Control+K');
 		});
 
+		it(`${how}: Settings mode: the foot is the account row and the bell, no Settings button, no setup block or Ask`, () => {
+			const doc = sidebar({ folded, mode: 'settings', ask: true });
+			expect(byRole(doc, 'button', /^Notifications\b/)).toHaveLength(1);
+			expect(byRole(doc, 'button', 'Asha Rao, Admin')).toHaveLength(1);
+			expect(all(doc, (e) => e.tag === 'a' && e.attrs.href === '/settings')).toHaveLength(0);
+			expect(all(doc, (e) => e.attrs['data-testid'] === 'setup-block')).toHaveLength(0);
+			expect(byRole(doc, 'button', 'Ask')).toHaveLength(0);
+		});
+
 		it(`${how}: Settings mode starts with Back to app`, () => {
 			const doc = sidebar({ folded, mode: 'settings' });
 			const navs = byRole(doc, 'navigation');
@@ -175,17 +185,14 @@ describe('the sidebar (the Admin)', () => {
 				settingsGroups(admin, '/settings/people').flatMap((g) => g.items.map((i) => (i.id === 'health' ? 'Health, 2 problems' : i.label)))
 			);
 			expect(all(navs[0], (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['People']);
-			// The foot's Settings is the current place (aria-current="true": its link is not the page
-			// shown), its mark kept; outside the Settings nav. The page item stays the one "page".
-			const foot = all(doc, (e) => e.tag === 'a' && e.attrs.href === '/settings');
-			expect(foot.map((e) => [name(e, doc), e.attrs['aria-current']])).toEqual([['Settings, 2 problems', 'true']]);
+			// Inside Settings the foot has no Settings button (ruling 8); the page item is the one "page".
 			expect(all(doc, (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['People']);
 		});
 
-		it(`${how}: outside Settings the foot's Settings is not current`, () => {
+		it(`${how}: outside Settings the foot's Settings is an icon button named with its problems`, () => {
 			const doc = sidebar({ folded });
 			const foot = all(doc, (e) => e.tag === 'a' && e.attrs.href === '/settings');
-			expect(foot.map((e) => e.attrs['aria-current'])).toEqual([undefined]);
+			expect(foot.map((e) => [name(e, doc), e.attrs['aria-current']])).toEqual([['Settings, 2 problems', undefined]]);
 		});
 	}
 
@@ -208,7 +215,8 @@ describe('the sidebar (the Admin)', () => {
 		const doc = sidebar();
 		// The number is drawn from data-chip (label in name: the item's visible text is its label).
 		const chips = all(doc, (e) => hasClass(e, 'ui-navrow__chip')).map((e) => (e.attrs['data-chip'] ?? '').trim());
-		expect(chips).toEqual(['5', '2', '18/50', '2', '1', '2']);
+		// Today's 18/50 is progress, on the Today page; Settings' problems are a dot on its icon.
+		expect(chips).toEqual(['5', '2', '2', '1']);
 		expect(chips.join(' ')).not.toMatch(/\(/);
 	});
 
@@ -219,7 +227,7 @@ describe('the sidebar (the Admin)', () => {
 		expect(all(nav, (e) => hasClass(e, 'grp')).every((h) => hasClass(h, 'sr-only'))).toBe(true);
 		expect(all(nav, (e) => hasClass(e, 'sep'))).toHaveLength(2);
 		expect(all(doc, (e) => hasClass(e, 'ui-navrow__chip'))).toHaveLength(0);
-		expect(all(nav, (e) => hasClass(e, 'ui-navrow__dot'))).toHaveLength(5);
+		expect(all(nav, (e) => hasClass(e, 'ui-navrow__dot'))).toHaveLength(4);
 		expect(all(doc, (e) => hasClass(e, 'brand-name'))).toHaveLength(0);
 		expect(all(doc, (e) => e.tag === 'img' && e.attrs.src === '/brand/logo.png')).toHaveLength(1);
 	});
@@ -306,16 +314,16 @@ describe('the More sheet (R28)', () => {
 	}
 	const controls = (doc: El) => all(doc, (e) => e.tag === 'button' || (e.tag === 'a' && 'href' in e.attrs)).map((e) => name(e, doc));
 
-	it('starts with Close (top right), the phone and Ask, then the groups, Settings, Help, Sign out, Leave the preview', () => {
+	it('starts with Close (top right), then the groups, the status block, and the pinned foot: Ask, Settings, Help, Sign out, Leave the preview', () => {
 		expect(controls(more({ calling: true, ask: true }))).toEqual([
 			'Close',
-			'Phone offline, there is a problem',
-			'Ask',
-			'Today, 18 of 50 called',
+			'Today',
 			'Inbox, 2 waiting',
 			'People',
 			'Companies',
 			'My numbers',
+			'Phone offline, there is a problem',
+			'Ask',
 			'Settings',
 			'Help',
 			'Sign out',
@@ -323,21 +331,34 @@ describe('the More sheet (R28)', () => {
 		]);
 	});
 
-	it('R42: the setup block comes after the phone and Ask, before the groups', () => {
-		expect(controls(more({ calling: true, ask: true, setup: true })).slice(0, 5)).toEqual([
-			'Close',
-			'Phone offline, there is a problem',
-			'Ask',
-			'Connect your Google account',
-			'Today, 18 of 50 called'
-		]);
+	it('the status block (phone, setup) is a box of its own after the groups, before the pinned foot', () => {
+		const doc = more({ calling: true, ask: true, setup: true });
+		expect(controls(doc).slice(5, 9)).toEqual(['My numbers', 'Phone offline, there is a problem', 'Connect your Google account', 'Ask']);
+		expect(all(doc, (e) => e.attrs['data-testid'] === 'more-status')).toHaveLength(1);
+		expect(all(doc, (e) => e.attrs['data-testid'] === 'more-foot')).toHaveLength(1);
 	});
 
-	it('has no phone without calling and no Ask without the helper', () => {
+	it('has no status block without calling or setup, and no Ask without the helper', () => {
 		const none = more({});
-		expect(controls(none)[1]).toBe('Today, 18 of 50 called');
-		expect(all(none, (e) => hasClass(e, 'tools'))).toHaveLength(0);
-		expect(controls(more({ ask: true })).slice(1, 3)).toEqual(['Ask', 'Today, 18 of 50 called']);
+		expect(controls(none)[1]).toBe('Today');
+		expect(all(none, (e) => e.attrs['data-testid'] === 'more-status')).toHaveLength(0);
+		expect(controls(more({ ask: true })).slice(-5)).toEqual(['Ask', 'Settings', 'Help', 'Sign out', 'Leave the preview']);
+	});
+
+	it('does not repeat what the bottom bar shows (review 1, no. 2)', () => {
+		const { body } = render(MoreBody, {
+			props: {
+				groups: mainGroups(rep, '/sales/today', false),
+				settings: '/settings/notifications',
+				account,
+				person: 'Ravi Kumar',
+				role: 'Sales rep',
+				counts: COUNTS,
+				bar: ['/sales/today', '/sales/inbox', '/sales/people'],
+				onclose: () => {}
+			}
+		});
+		expect(controls(parse(body)).slice(0, 3)).toEqual(['Close', 'Companies', 'My numbers']);
 	});
 
 	it('in Settings: Close, then "Back to app", the settings menu with Health marked, Settings current', () => {

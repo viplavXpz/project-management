@@ -4,7 +4,7 @@
 	 * header, "4 of 14 · Next: Pooja Reddy". The same sentences as the column when the open lead
 	 * left the list or was the last one. Draws what it is given, like `QueueColumn`.
 	 */
-	import { finished, position, queueLine, type QueueRow } from './calling-queue';
+	import { finished, position, queueHref, queueLine, type QueueRow } from './calling-queue';
 
 	let { rows, current, ready = true, backHref = '/sales/today' }: {
 		rows: QueueRow[];
@@ -21,7 +21,7 @@
 
 {#if ready}
 	<div class="queue-line" data-testid="queue-line-box">
-		{#if line}<p class="line" data-testid="queue-line">{line}</p>{/if}
+		{#if line}<p class="line" data-testid="queue-line">{line}{#if at.next}{' · '}<a class="skip" href={queueHref(at.next.id)} aria-label="Skip to {at.next.name}" data-testid="queue-skip">Skip</a>{/if}</p>{/if}
 		{#if gone}<p data-testid="queue-gone">This lead is no longer in today's list.</p>{/if}
 		{#if over}
 			<p data-testid="queue-last">That was the last one for today. <a href={backHref}>Back to Today</a></p>
@@ -40,5 +40,12 @@
 	}
 	.line {
 		color: var(--text-strong);
+	}
+	.skip {
+		color: var(--text-strong);
+		text-decoration: underline;
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--hit);
 	}
 </style>

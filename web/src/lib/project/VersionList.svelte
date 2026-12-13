@@ -42,7 +42,8 @@
 		company,
 		sharing = null,
 		me = '',
-		readOnly = false
+		readOnly = false,
+		openComments = {}
 	}: {
 		projectId: string;
 		groups: { milestone: StudioMilestone; versions: VersionStudio[] }[];
@@ -58,6 +59,8 @@
 		me?: string;
 		/** A preview-as session: viewing only (P-15). */
 		readOnly?: boolean;
+		/** Open comments by milestone id: the Overview knows them, and this page's question is "has it comments?". */
+		openComments?: Record<string, number>;
 	} = $props();
 
 	const mutator = useMutator();
@@ -112,11 +115,22 @@
 		return versionStanding(v);
 	}
 
-	function detail(v: VersionStudio): string {
-		const n = v.items.length;
-		const items = n === 0 ? 'No items yet' : `${n} ${n === 1 ? 'item' : 'items'}`;
-		return `${items}, by ${v.created_by}`;
+	/** The version the client has now in this milestone (the newest shared one): where the open comments belong. */
+	function clientsVersion(g: { versions: VersionStudio[] }): VersionStudio | undefined {
+		return g.versions.filter((v) => v.visibility === 'shared' && v.kind === 'review').sort((a, b) => (b.client_number ?? 0) - (a.client_number ?? 0))[0];
 	}
+
+	function detail(v: VersionStudio, g: { milestone: StudioMilestone; versions: VersionStudio[] }): string {
+		const n = v.items.length;
+		const files = n === 0 ? 'No files yet' : `${n} ${n === 1 ? 'file' : 'files'}`;
+		const open = clientsVersion(g)?.id === v.id ? (openComments[g.milestone.id] ?? 0) : 0;
+		return `${files}, by ${v.created_by}${open > 0 ? `, ${open} open ${open === 1 ? 'comment' : 'comments'}` : ''}`;
+	}
+
+	// What the client has, and what has comments, comes first; milestones with nothing are one line at the end.
+	const full = $derived(groups.filter((g) => g.versions.length > 0));
+	const empty = $derived(groups.filter((g) => g.versions.length === 0 && g.milestone.kind !== 'delivery'));
+	const delivery = $derived(groups.filter((g) => g.versions.length === 0 && g.milestone.kind === 'delivery'));
 
 	function replaceItem(g: { milestone: StudioMilestone }, item: ItemStudio) {
 		adders[g.milestone.id]?.choose({ id: item.slot_id, name: item.slot_name });
@@ -124,7 +138,7 @@
 </script>
 
 
-{#each groups as g (g.milestone.id)}
+{#snippet section(g: { milestone: StudioMilestone; versions: VersionStudio[] })}
 	{@const m = g.milestone}
 	{@const mKind = m.kind as MilestoneKind}
 	{@const msSlots = slots[m.id] ?? []}
@@ -132,7 +146,7 @@
 		<div class="ms-head">
 			<div class="ms-title">
 				<h2 id="ms-{m.id}">{m.name}</h2>
-				{#if mKind === 'internal'}<p class="meta">Internal, never shown to the client</p>{:else if mKind === 'review'}<p class="meta">Shared with the client for review</p>{/if}
+				{#if mKind === 'internal'}<p class="meta"><Status kind="neutral" text="Internal" /> Never shown to the client</p>{:else if mKind === 'review'}<p class="meta"><Status kind="with_client" text="Shared with client" /> The client reviews these versions</p>{/if}
 			</div>
 			{#if canCreate && mKind !== 'delivery'}
 				<!-- Also while a share waits: new files then start the next draft (pickDraft). -->
@@ -141,21 +155,17 @@
 					project={projectId}
 					milestoneId={m.id}
 					milestoneName={m.name}
-					label="Add files"
+					label="Add a version"
 				/>
 			{/if}
 		</div>
 		{#if mKind === 'delivery'}
 			<!-- P-15: always point to where finals are made, not only once one exists. -->
-			<p class="meta">
-				The final files are added, checked and delivered under
-				<a href="/projects/{projectId}/files#finals" data-testid="delivery-link">Files</a>.
-			</p>
+			<p class="meta">The final files are added, checked and delivered under Files.</p>
+			<p><a class="btn quiet small" href="/projects/{projectId}/files#finals" data-testid="delivery-link">Go to Files</a></p>
 		{/if}
 
-		{#if g.versions.length === 0}
-			<p class="meta quiet">No versions yet.</p>
-		{:else}
+		{#if g.versions.length > 0}
 		<List label={`Versions of ${m.name}`} hideLabel count={g.versions.length}>
 			{#each g.versions as v (v.id)}
 				{@const st = standing(v)}
@@ -164,12 +174,12 @@
 					href={v.items.length > 0 ? `/projects/${projectId}/versions/${v.id}` : undefined}
 					onopen={v.items.length > 0 ? undefined : () => panel.open(v.id)}
 					selected={panel.id === v.id}
-					detail={detail(v)}
+					detail={detail(v, g)}
+					action={v.items.length > 0 ? { label: 'Open the review', name: `Open the review of ${listTitle(v)}`, href: `/projects/${projectId}/versions/${v.id}` } : null}
 					date={shortDay(v.shared_at ?? v.created_at)}
 					testid="version-row"
 					guide={v.visibility === 'shared' ? undefined : 'draft-row'}
 					menu={[
-						...(v.items.length > 0 ? [{ label: 'Open the review', href: `/projects/${projectId}/versions/${v.id}` }] : []),
 						{ label: 'Files and sharing', onselect: () => panel.open(v.id) }
 					]}
 				>
@@ -182,7 +192,7 @@
 		{#if canManageSlots && msSlots.length > 0}
 			{@const held = holders(g)}
 			<details class="slots" data-testid="milestone-items">
-				<summary>Items of {m.name} ({msSlots.length})</summary>
+				<summary>Files of {m.name} ({msSlots.length})</summary>
 				<ul>
 					{#each msSlots as s (s.id)}
 						{@const users = held.get(s.id) ?? []}
@@ -201,7 +211,28 @@
 			</details>
 		{/if}
 	</section>
-{/each}
+{/snippet}
+
+{#each full as g (g.milestone.id)}{@render section(g)}{/each}
+
+{#if empty.length > 0}
+	<section class="milestone empties" aria-labelledby="no-versions-h" data-testid="no-versions">
+		<h2 id="no-versions-h">No versions yet</h2>
+		<ul>
+			{#each empty as g (g.milestone.id)}
+				{@const m = g.milestone}
+				<li data-testid="milestone-versions">
+					<span class="empty-name">{m.name}{#if m.kind === 'internal'}<span class="meta"> (internal)</span>{/if}</span>
+					{#if canCreate}
+						<AddFiles bind:this={adders[m.id]} project={projectId} milestoneId={m.id} milestoneName={m.name} label="Add a version" small />
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	</section>
+{/if}
+
+{#each delivery as g (g.milestone.id)}{@render section(g)}{/each}
 
 <SidePanel key={openVersion && openGroup ? panel.id : null} title={openVersion ? listTitle(openVersion) : ''} onclose={panel.close}>
 	{#if openVersion && openGroup}
@@ -252,6 +283,28 @@
 		margin: 0;
 		font: var(--t-head);
 		color: var(--text-strong);
+	}
+	.empties ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.empties li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+		min-height: var(--hit);
+		border-bottom: 1px solid var(--border);
+	}
+	.empties h2 {
+		margin: 0;
+		font: var(--t-head);
+		color: var(--text-strong);
+	}
+	.empty-name {
+		color: var(--text);
 	}
 	.meta {
 		margin: 0;

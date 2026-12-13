@@ -9,7 +9,8 @@ import {
 	saveReady,
 	saveWhy,
 	savePlan,
-	statusKeys
+	statusKeys,
+	statusNote
 } from './outcome';
 
 const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => ({
@@ -37,6 +38,13 @@ describe('the keys of the outcome form', () => {
 		expect(outcomeKey(key('Enter', { ctrlKey: true }), true)).toEqual({ type: 'save' });
 		expect(outcomeKey(key('Enter', { metaKey: true }), false)).toEqual({ type: 'save' });
 		expect(outcomeKey(key('Enter'), false)).toBeNull();
+	});
+	it('plain Enter saves only when it is said to (a status chosen, focus not in a text box)', () => {
+		expect(outcomeKey(key('Enter'), false, true)).toEqual({ type: 'save' });
+		expect(outcomeKey(key('Enter'), true, true)).toBeNull();
+		expect(outcomeKey(key('Enter'), false, false)).toBeNull();
+		expect(outcomeKey(key('Enter', { shiftKey: true }), false, true)).toBeNull();
+		expect(outcomeKey(key('Enter', { altKey: true }), false, true)).toBeNull();
 	});
 	it('letters and digits typed into a text field are the field\'s own', () => {
 		expect(outcomeKey(key('1'), true)).toBeNull();
@@ -213,5 +221,14 @@ describe('Save and next says why it is grey (A11Y-5)', () => {
 		expect(saveWhy({ form: 'connected', ready: true, saving: false, missing: null })).toBe('');
 		expect(saveWhy({ form: 'connected', ready: false, saving: true, missing: null })).toBe('');
 		expect(saveWhy({ form: 'no_answer', ready: false, saving: false, missing: null })).toBe('');
+	});
+});
+
+describe('the line under a chosen status', () => {
+	it('says what saving will do', () => {
+		expect(statusNote({ needs_follow_up: true, lane: 'working' })).toBe('You will be asked for a day to call back.');
+		expect(statusNote({ needs_follow_up: false, lane: 'meeting' })).toBe('You will be asked for the meeting day.');
+		expect(statusNote({ needs_follow_up: false, lane: 'closed' })).toContain('takes it out of your queue');
+		expect(statusNote({ needs_follow_up: false, lane: 'working' })).toBe('');
 	});
 });

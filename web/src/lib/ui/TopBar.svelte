@@ -16,7 +16,7 @@
 	import { BACK, CHEVRON_DOWN } from './icons';
 	import type { MenuEntry } from './types';
 
-	let { person, account, phone, ask, bell, focused, mark = '' }: {
+	let { person, account, phone, ask, bell, focused, mark = '', helpHref }: {
 		/** The signed-in person's name. */
 		person: string;
 		/** The account menu's items. */
@@ -31,6 +31,8 @@
 		/** Something needs this person in the account menu (Settings, 2 problems): a dot on the initials,
 		 *  and these words added to the menu's name. */
 		mark?: string;
+		/** A client's top bar: the way to Help, as a word beside the bell. */
+		helpHref?: string;
 	} = $props();
 
 	const initials = $derived(
@@ -68,6 +70,7 @@
 	<div class="end">
 		{@render phone?.()}
 		{@render ask?.()}
+		{#if helpHref}<a class="help" href={helpHref} data-testid="top-help">Help</a>{/if}
 		{@render bell?.()}
 		<Menu label="{initials}, account of {person}{mark ? `, ${mark}` : ''}" items={account} align="end">
 			{#snippet trigger({ props })}
@@ -111,6 +114,11 @@
 	}
 	a:hover {
 		color: var(--text-strong);
+	}
+	.help {
+		justify-content: center;
+		padding: 0 var(--space-3);
+		color: var(--text);
 	}
 	.brand {
 		font: var(--t-strong);

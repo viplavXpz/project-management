@@ -97,6 +97,8 @@ export const HISTORY = 'M12 8v4l2 2M3.05 11a9 9 0 1 1 .5 4M3 20v-5h5';
 export const LIST_CHECK = 'M3.5 5.5L5 7l2.5-2.5M3.5 11.5L5 13l2.5-2.5M3.5 17.5L5 19l2.5-2.5M11 6h9M11 12h9M11 18h9';
 export const SETTINGS =
 	'M10.3 4.3c.4-1.8 2.9-1.8 3.4 0a1.7 1.7 0 0 0 2.6 1.1c1.5-.9 3.3.8 2.4 2.4a1.7 1.7 0 0 0 1 2.5c1.8.4 1.8 2.9 0 3.4a1.7 1.7 0 0 0-1 2.6c.9 1.5-.8 3.3-2.4 2.4a1.7 1.7 0 0 0-2.6 1c-.4 1.8-2.9 1.8-3.4 0a1.7 1.7 0 0 0-2.6-1c-1.5.9-3.3-.8-2.4-2.4a1.7 1.7 0 0 0-1-2.6c-1.8-.4-1.8-2.9 0-3.4a1.7 1.7 0 0 0 1-2.6c-.9-1.5.8-3.3 2.4-2.4 1 .6 2.3.1 2.6-1.1zM9 12a3 3 0 1 0 6 0 3 3 0 0 0-6 0';
+/** Three sliders: "how I'm told" (Settings > Notification settings), not the bell (the alerts list). */
+export const SLIDERS = 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6';
 export const MENU = 'M4 6h16M4 12h16M4 18h16';
 /** The fold button: the sidebar's edge, an arrow pointing the way it goes. */
 export const SIDEBAR_FOLD = 'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM9 4v16M16 10l-2 2 2 2';
@@ -117,6 +119,7 @@ export const NAV_ICONS: Record<string, string> = {
 	upload: UPLOAD,
 	'player-pause': PLAYER_PAUSE,
 	bell: BELL,
+	sliders: SLIDERS,
 	mail: MAIL,
 	shield: SHIELD,
 	list: LIST,

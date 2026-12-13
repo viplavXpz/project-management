@@ -140,6 +140,8 @@ export const LABELS: Record<string, string> = {
 
 	// Sales CRM
 	'sales.owner_changed': 'Moved sales leads to another rep',
+	'sales.bulk_changed': 'Changed several sales leads at once',
+	'sales.bulk_undone': 'Undid a change to several sales leads',
 	'sales.settings_changed': 'Changed a sales setting',
 	'sales.role_changed': "Changed someone's sales role",
 	'sales.takes_leads_changed': 'Changed whether an Admin takes sales leads',

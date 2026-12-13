@@ -1,8 +1,10 @@
 <script lang="ts">
 	import AuditRow from './AuditRow.svelte';
+	import { groupRows } from './group';
 	import type { AuditRowView } from './types';
 
-	let { rows }: { rows: AuditRowView[] } = $props();
+	let { rows, names = new Map() }: { rows: AuditRowView[]; names?: Map<string, string> } = $props();
+	const groups = $derived(groupRows(rows));
 </script>
 
 <!-- A table from 900 px; below that every row is a card (AuditRow's own styles). -->
@@ -16,8 +18,8 @@
 		</tr>
 	</thead>
 	<tbody>
-		{#each rows as row (row.id)}
-			<AuditRow {row} />
+		{#each groups as group (group.rows[0].id)}
+			<AuditRow {group} {names} />
 		{/each}
 	</tbody>
 </table>

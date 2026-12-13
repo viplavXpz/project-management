@@ -38,3 +38,19 @@ export function raiseSentence(person: string, to: RoleLike): string {
 		? `${person} will get access to more of Settings (people, roles, health or the audit log).`
 		: `${person} will see every project.`;
 }
+
+/** The rights a role has when it has any of these ticked that open the Admin area (the same list as above). */
+export const ADMIN_LEVEL: readonly string[] = ADMIN_CAPS;
+
+/** The Admin-level rights in `now` that were not in `before`. */
+export function adminCapsGained(before: readonly string[], now: readonly string[]): string[] {
+	const had = new Set(before);
+	return now.filter((c) => ADMIN_CAPS.includes(c) && !had.has(c));
+}
+
+/** The keys whose box is different from `before` (turned on or off). */
+export function changedCaps(before: readonly string[], now: readonly string[]): string[] {
+	const a = new Set(before);
+	const b = new Set(now);
+	return [...new Set([...before, ...now])].filter((c) => a.has(c) !== b.has(c));
+}

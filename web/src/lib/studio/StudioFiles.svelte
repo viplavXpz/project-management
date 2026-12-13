@@ -48,8 +48,10 @@
 	{#if data.previewing}
 		<p data-testid="preview-note">You're previewing, so files can be viewed but not uploaded, delivered, downloaded or removed.</p>
 	{/if}
+	<BriefFiles id={data.id} files={data.brief} studio canUpload={data.can.uploadBrief} editAnyNote={data.can.editAnyNote} archived={data.archived} readOnly={data.previewing} />
 	<section id="finals" aria-labelledby="finals-h" data-guide="final-files">
 		<h2 id="finals-h" tabindex="-1">Final files</h2>
+		<p class="steps" data-testid="delivery-steps">Add the files, check them, then deliver them to the client. Nothing is sent until you press Deliver.</p>
 		{#if !data.previewing && data.can.upload && !data.archived}
 			<UnfinishedUploads project={data.id} purposes={['final']} describe={describeUpload} />
 		{/if}
@@ -64,7 +66,6 @@
 			can={data.can}
 		/>
 	</section>
-	<BriefFiles id={data.id} files={data.brief} studio canUpload={data.can.uploadBrief} editAnyNote={data.can.editAnyNote} archived={data.archived} readOnly={data.previewing} />
 </div>
 
 <style>
@@ -72,15 +73,21 @@
 	.page :global(p) {
 		max-width: var(--read);
 	}
+	.page :global(#brief) {
+		margin-bottom: var(--space-7);
+	}
 	section {
 		margin: 0 0 var(--space-7);
 		scroll-margin-top: calc(var(--top) + var(--space-4));
 	}
 	h2 {
-		margin: 0 0 var(--space-4);
+		margin: 0 0 var(--space-3);
 		padding-bottom: var(--space-2);
 		border-bottom: 1px solid var(--border);
-		font: var(--t-label);
+		font: var(--t-head);
+		color: var(--text-strong);
+	}
+	.steps {
 		color: var(--text-2);
 	}
 </style>

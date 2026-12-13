@@ -369,6 +369,12 @@ input.ui-field {
 .ui-tabs__panel {
 	padding-top: var(--space-4);
 }
+/* Tabs low on a long page (Tabs `steady`): each open panel is at least a window tall, so opening
+   a shorter one (or one that loads after the click) never shrinks the page under a person who
+   scrolled down to the tabs. The tab row stays where it was and the panel fills below it. */
+.ui-tabs--steady > .ui-tabs__panel[data-state='active'] {
+	min-height: calc(100dvh - var(--top, 0px) - var(--hit) - var(--page-bottom, 0px));
+}
 
 /* ---- Calendar ------------------------------------------------------------------------------ */
 .ui-cal {
@@ -469,6 +475,17 @@ input.ui-field {
 	display: flex;
 	justify-content: flex-end;
 	margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-2)) var(--space-1) 0;
+}
+/* A titled panel (Popover `titled`): the name at the left, Close at the right. */
+.ui-popover__bar.titled {
+	justify-content: space-between;
+	align-items: center;
+	gap: var(--space-3);
+}
+.ui-popover__title {
+	margin: 0;
+	font: var(--t-strong);
+	color: var(--text-strong);
 }
 .ui-item {
 	text-decoration: none;

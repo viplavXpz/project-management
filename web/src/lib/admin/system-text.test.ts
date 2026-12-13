@@ -24,6 +24,7 @@ describe('System page sentences', () => {
 	it('names every check and disk, and falls back to the key', () => {
 		expect(checkLabel('site')).toBe('Site (API and web)');
 		expect(checkLabel('notifier')).toBe('Alert delivery');
+		expect(checkLabel('watchdog')).toBe('Health check');
 		expect(checkLabel('something_new')).toBe('something_new');
 		expect(diskLabel('docker')).toBe('Server disk (Docker)');
 		expect(diskLabel('scratch:video')).toBe('Video worker scratch space');
@@ -40,12 +41,14 @@ describe('System page sentences', () => {
 		expect(text).toContain('the API does not answer');
 	});
 
-	it('says how fresh the watchdog is', () => {
-		expect(watchdogSentence({ alive: true, last_seen: '2026-12-02T06:00:00Z' })).toMatch(/^The watchdog checked in/);
-		expect(watchdogSentence({ alive: false, last_seen: '2026-12-02T06:00:00Z' })).toMatch(/has not checked in/);
-		expect(watchdogSentence({ alive: false, last_seen: null })).toBe(
-			'The watchdog has not reported yet. Check that its service is running.'
-		);
+	it('says how fresh the health check is, and how long ago (L8: no "watchdog" on the page)', () => {
+		const now = new Date('2026-12-03T06:00:00Z');
+		expect(watchdogSentence({ alive: true, last_seen: '2026-12-03T05:59:00Z' }, now)).toMatch(/^The health check last ran just now/);
+		const late = watchdogSentence({ alive: false, last_seen: '2026-12-02T06:00:00Z' }, now);
+		expect(late).toMatch(/^The health check last ran 1 day ago \(/);
+		expect(late).toContain('Nothing is being monitored since.');
+		expect(watchdogSentence({ alive: false, last_seen: null })).toBe('The health check has not reported yet.');
+		expect(late.toLowerCase()).not.toContain('watchdog');
 	});
 
 	it('describes backups', () => {
@@ -75,11 +78,11 @@ describe('System page sentences', () => {
 		);
 	});
 
-	it('describes the WAL archive', () => {
+	it('describes the log archive', () => {
 		expect(archiveSentence(null)).toBe('');
 		expect(
 			archiveSentence({ enabled: false, archived_count: 0, failed_count: 0, last_archived_at: null, last_failed_at: null })
-		).toBe('WAL archiving is switched off on this database.');
+		).toBe('Log archiving is switched off on this database.');
 		const on = archiveSentence({
 			enabled: true,
 			archived_count: 120,

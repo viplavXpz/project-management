@@ -82,7 +82,7 @@ test('a_late_comment_joins_the_round_until_the_studio_starts', async ({ page, re
 	await expect(page.getByTestId('composer')).toContainText('Joins round 1');
 	await page.getByTestId('composer').getByRole('textbox').fill('Forgot one');
 	await page.getByTestId('composer-save').click();
-	await expect(actions(page)).toContainText('Joins round 1');
+	await expect(page.getByTestId('review-lead')).toContainText('These join round 1');
 	await page.getByTestId('send-feedback').click();
 	await expect(sendDialog(page).getByTestId('send-cost')).toContainText('Joins round 1');
 	// The studio gives the first one out while the dialog is open: nothing is sent, and it says what it would use.
@@ -432,13 +432,16 @@ test('a_file_being_prepared_and_one_that_cannot_load_say_so', async ({ page, req
 	await signInAs(page, f.lead.email);
 	let ready = false;
 	await page.route('**/api/projects/*/files/*/media', async (r) => {
-		const res = await r.fetch();
+		const res = await r.fetch().catch(() => null);
+		if (!res) return r.abort().catch(() => {});
 		const m = await res.json();
-		await r.fulfill({ response: res, json: ready ? m : { ...m, status: 'processing', sources: [] } });
+		// A request still in flight when the route is taken off (or the page leaves) is already handled: not a failure.
+		await r.fulfill({ status: res.status(), contentType: 'application/json', body: JSON.stringify(ready ? m : { ...m, status: 'processing', sources: [] }) }).catch(() => {});
 	});
 	await page.clock.install();
 	await page.goto(`/projects/${f.project_id}/versions/${f.version_id}`);
-	await expect(page.getByText('This file is being prepared. It appears here when it is ready.')).toBeVisible();
+	// The first visit of the room's page can wait on the dev server compiling it.
+	await expect(page.getByText('This file is being prepared. It appears here when it is ready.')).toBeVisible({ timeout: 45_000 });
 	ready = true;
 	await page.clock.fastForward(11_000);
 	await expect(page.getByTestId('image-viewer')).toBeVisible();
@@ -505,7 +508,7 @@ test('eight_changes_on_a_laptop_and_switching_versions_in_the_room', async ({ pa
 	await expect(page.getByTestId('send-feedback')).toHaveText('Send 1 comment');
 	await expect(page.getByTestId('not-made').getByRole('button', { name: 'Still want it' })).toHaveAttribute('aria-pressed', 'true');
 	// Deleted again, with Undo: "fine without it", and the button says what it does.
-	await page.getByRole('button', { name: /^More for comment 1\d$/ }).click();
+	await page.getByRole('button', { name: /^(More for|Edit or delete) comment 1\d$/ }).click();
 	await page.getByRole('menuitem', { name: 'Delete' }).click();
 	await page.getByTestId('not-made').getByRole('button', { name: 'Fine without it' }).click();
 	await expect(page.getByTestId('approve')).toHaveText('Approve without 1 change');

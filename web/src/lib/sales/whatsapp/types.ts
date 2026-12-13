@@ -54,6 +54,8 @@ export type InboxItem = {
 	name: string;
 	company_name: string | null;
 	owner_id: string | null;
+	/** The owner's name, when the server gives it (optional: the row says "With another rep" without it). */
+	owner_name?: string | null;
 	unassigned: boolean;
 	channels: { channel: InboxChannel; at: string; last_at: string }[];
 	waiting_since: string;

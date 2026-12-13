@@ -29,6 +29,7 @@ pub mod followups;
 pub mod google;
 pub mod imports;
 pub mod lead;
+pub mod table;
 
 use domain::ids::StudioId;
 use sqlx::{PgConnection, PgPool};

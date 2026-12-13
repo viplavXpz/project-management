@@ -96,6 +96,18 @@ describe('the Call entry of a phone menu', () => {
 		const item = callItem(anita, main);
 		expect(item.disabled).toBe(true);
 		expect(item.reason).toBe('Wrap up the last call first');
+		// The reason never leaves the rep without a way there: a link to the lead whose call waits.
+		expect(item.go).toEqual({ href: '/sales/people/p2', label: 'Open that lead' });
+		wrapUp.close();
+		wrapUp.open({ personId: 'p2', source: 'phone', name: 'Arjun Das' });
+		expect(callItem(anita, main).go).toEqual({ href: '/sales/people/p2', label: 'Open Arjun Das' });
+		expect(fromMyPhone(anita, main).go).toEqual({ href: '/sales/people/p2', label: 'Open Arjun Das' });
+		// Any other reason has nowhere to send them.
+		wrapUp.close();
+		phone.set({ busy: true });
+		expect(callItem(anita, main).go).toBeUndefined();
+		phone.set({ busy: false });
+		wrapUp.open({ personId: 'p2', source: 'browser' });
 		// "Call again" to the same person is allowed.
 		wrapUp.close();
 		wrapUp.open({ personId: 'p1', source: 'browser' });

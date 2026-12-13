@@ -1,12 +1,13 @@
 <script lang="ts">
 	/** The line under Today's title: "18 of 50 called" with a thin progress bar, and the banner
 	 *  when the sales lead is looking at a rep's day. */
-	import { progressLine, progressPercent, viewingLine } from './today';
+	import { progressLine, progressPercent, toCallLine, viewingLine } from './today';
 
-	let { called, target, viewing = null }: { called: number; target: number; viewing?: string | null } = $props();
+	let { called, target, waiting = null, viewing = null }: { called: number; target: number; waiting?: number | null; viewing?: string | null } = $props();
 </script>
 
 <span class="line">
+	{#if waiting !== null}<span class="words strong" data-testid="today-waiting">{toCallLine(waiting)}</span>{/if}
 	<span class="words" data-testid="today-progress">{progressLine(called, target)}</span>
 	<span
 		class="bar"
@@ -38,7 +39,7 @@
 		display: block;
 		flex: 0 1 8rem;
 		min-width: 3rem;
-		height: 4px;
+		height: 8px;
 		border-radius: var(--radius-round);
 		background: var(--surface-3);
 		overflow: hidden;
@@ -46,7 +47,12 @@
 	.fill {
 		display: block;
 		height: 100%;
+		/* Not the accent: orange is only the page's main button (Start calling). */
 		background: var(--text-strong);
+	}
+	.strong {
+		color: var(--text-strong);
+		font: var(--t-strong);
 	}
 	.viewing {
 		display: block;

@@ -70,6 +70,18 @@
 		target.focus();
 	});
 
+	// The open lead is scrolled to the middle of the list (inside the list only, never the page).
+	let listEl: HTMLElement | undefined = $state();
+	$effect(() => {
+		void current;
+		if (!ready || !listEl) return;
+		const row = listEl.querySelector<HTMLElement>('[aria-current="true"]');
+		if (!row) return;
+		const l = listEl.getBoundingClientRect();
+		const r = row.getBoundingClientRect();
+		listEl.scrollTop += r.top - l.top - (l.height - r.height) / 2;
+	});
+
 	/** Consecutive rows under one heading. */
 	const groups = $derived.by(() => {
 		const out: { section: string; rows: QueueRow[] }[] = [];
@@ -113,7 +125,7 @@
 			</div>
 		{/if}
 		{#if failed}<p class="note" data-testid="queue-failed">Today's list could not be read again. It is as it was.</p>{/if}
-		<div class="list">
+		<div class="list" bind:this={listEl}>
 		{#if !ready}
 			<p class="note">Reading today's list…</p>
 		{:else}
@@ -248,7 +260,19 @@
 	}
 	.text {
 		display: grid;
+		flex: 1 1 auto;
 		min-width: 0;
+	}
+	/* Why the lead is due and when ("11:30 am", "try 2 of 5"), at the right of the row. */
+	.reason {
+		flex: none;
+		max-width: 6.5rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
 	}
 	.name,
 	.company {

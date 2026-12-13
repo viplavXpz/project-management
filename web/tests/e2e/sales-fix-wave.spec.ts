@@ -85,7 +85,8 @@ test('Numbers: heading with a count pill, and the column words are on the page f
 	await expect(head).toBeVisible();
 	await expect(head.locator('.pill')).toHaveText(/^\d+$/);
 	const means = page.getByTestId('numbers-means');
-	await means.locator('summary').click();
+	// Open at the first visit (screen review 09, Numbers 4): open it only when it is shut.
+	if (!(await means.evaluate((d) => (d as HTMLDetailsElement).open))) await means.locator('summary').click();
 	await expect(means.getByText('Calls somebody answered')).toBeVisible();
 });
 
@@ -114,10 +115,10 @@ test('the People search placeholder fits its box for a lead at 1280', async ({ p
 	expect(fits.ok, JSON.stringify(fits)).toBe(true);
 });
 
-test('the WhatsApp list names its second column Language and fields', async ({ page }) => {
+test('the WhatsApp list names its second column Language, and what it fills in', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await open(page, '/settings/sales/whatsapp');
-	await expect(page.getByTestId('list-columns').locator('.col').nth(1)).toHaveText('Language and fields');
+	await expect(page.getByTestId('list-columns').locator('.col').nth(1)).toHaveText('Language, and what it fills in');
 });
 
 test('a fresh lead on Today says the job title the server now sends', async ({ page }) => {

@@ -25,9 +25,13 @@ interface KeyLike {
 export const NUMBERED = 6;
 
 /** The keys of the form: 1 to 6 pick a quick status, T is tomorrow, L is later today, Ctrl+Enter
- *  saves. In a text field only Ctrl+Enter counts, so typing a remark is never read as a command. */
-export function outcomeKey(e: KeyLike, inText: boolean): OutcomeAction | null {
+ *  saves anywhere. In a text field only Ctrl+Enter counts, so typing a remark is never read as a
+ *  command. Plain Enter saves too (screen review 07, ruling 3) when `enterSaves` is said: a status
+ *  is chosen, and the focus is on a status button or on the form itself, not in the remark box and
+ *  not on another button (Enter then presses that button). */
+export function outcomeKey(e: KeyLike, inText: boolean, enterSaves = false): OutcomeAction | null {
 	if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.altKey) return { type: 'save' };
+	if (e.key === 'Enter' && enterSaves && !inText && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) return { type: 'save' };
 	if (inText || e.ctrlKey || e.metaKey || e.altKey) return null;
 	if (/^[1-6]$/.test(e.key)) return { type: 'status', index: Number(e.key) - 1 };
 	const k = e.key.toLowerCase();
@@ -130,4 +134,13 @@ export function restoreTarget(pending: { personId: string } | null, path: string
 	const to = `/sales/people/${pending.personId}`;
 	if (path === to || path.startsWith('/sign-in') || path.startsWith('/settings/sales') || path.startsWith('/settings/email')) return null;
 	return to;
+}
+
+/** One grey line under the chosen status, so a wrong tap is not a surprise (screen review 07):
+ *  what saving it will do. Nothing for a status that only sets itself. */
+export function statusNote(def: { needs_follow_up: boolean; lane: 'working' | 'meeting' | 'closed' }): string {
+	if (def.lane === 'closed') return 'Saving closes this lead and takes it out of your queue.';
+	if (def.lane === 'meeting') return 'You will be asked for the meeting day.';
+	if (def.needs_follow_up) return 'You will be asked for a day to call back.';
+	return '';
 }

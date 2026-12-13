@@ -28,6 +28,8 @@ test('Settings > Team: an Admin takes leads on and off; roles are not changed he
 	const team = page.getByTestId('team-settings');
 	await expect(team).toBeVisible();
 	await expect(team.getByRole('combobox')).toHaveCount(0);
+	// An Admin who does not take leads is under "Others in the studio", folded away.
+	await team.getByRole('button', { name: /Others in the studio/ }).click();
 	const row = team.getByTestId('team-row').filter({ hasText: 'Asha' });
 	const takes = row.getByTestId('takes-leads');
 	await expect(takes).not.toBeChecked();
@@ -89,10 +91,10 @@ test('The day has one Save for both forms', async ({ page, request }) => {
 	await signInAs(page, f.lead.email);
 	await page.goto('/settings/sales/day');
 	await hydrated(page);
-	await expect(page.getByTestId('settings-save')).toHaveCount(1);
+	await expect(page.getByTestId('settings-save-bar-button')).toHaveCount(1);
 	await page.getByTestId('later-today-hours').fill('2');
 	await page.getByTestId('day-max-tries').fill('4');
-	await page.getByTestId('settings-save').click();
+	await page.getByTestId('settings-save-bar-button').click();
 	await expect(page.getByText('Day settings saved')).toBeVisible();
 	await expect(page.getByText('Follow-up settings saved')).toBeVisible();
 });
@@ -101,6 +103,8 @@ test('The day has one Save for both forms', async ({ page, request }) => {
 // templates as rows (UI review findings 10-13) ----
 
 test('each Sales settings page names itself in its h1', async ({ page, request }) => {
+	// Eight pages in a row, each compiled on first visit by the dev server: more than the usual minute.
+	test.setTimeout(240_000);
 	const f = await salesFixture(request);
 	await signInAs(page, f.lead.email);
 	for (const [slug, title] of [
@@ -111,7 +115,7 @@ test('each Sales settings page names itself in its h1', async ({ page, request }
 		['whatsapp', 'WhatsApp'],
 		['email', 'Email templates'],
 		['board', 'Team board'],
-		['reasons', 'Reasons']
+		['reasons', 'Closing reasons']
 	] as const) {
 		await page.goto(`/settings/sales/${slug}`);
 		await hydrated(page);
@@ -127,10 +131,10 @@ test('Team board: each rule is a sentence with its numbers inside, and the saved
 	await page.goto('/settings/sales/board');
 	await hydrated(page);
 	const pickup = page.getByTestId('rule-pickup');
-	await expect(pickup).toContainText('Flag a rep whose pick-up rate is under');
-	await expect(pickup).toContainText("% of the team's over the last");
-	await expect(pickup).toContainText('working days, once they have made');
-	await expect(pickup).toContainText('dials.');
+	await expect(pickup).toContainText('Flag a rep whose answer rate is below');
+	await expect(pickup).toContainText('% of the team average, measured over the last');
+	await expect(pickup).toContainText('working days, once they have made at least');
+	await expect(pickup).toContainText('calls in that time.');
 	await expect(page.getByTestId('rule-late')).toContainText('Flag a rep with more than');
 	await expect(page.getByTestId('rule-late')).toContainText('late follow-ups.');
 	await expect(page.getByTestId('rule-fresh')).toContainText('Warn when fresh leads cover fewer than');
@@ -166,7 +170,7 @@ test('Calling: the units are inside the boxes and the saved numbers are the same
 	await expect(box('calling-retention')).toContainText(/months?/);
 	await expect(box('calling-ring-others')).toContainText(/reps?/);
 	// The labels no longer carry the unit.
-	await expect(page.getByLabel("The owner's browser rings for", { exact: true })).toHaveCount(1);
+	await expect(page.getByLabel("The lead's owner rings for", { exact: true })).toHaveCount(1);
 	// The unit sits inside the box's edge, after its number.
 	const outer = (await box('calling-ring-owner').boundingBox())!;
 	const input = (await page.getByTestId('calling-ring-owner').boundingBox())!;
@@ -177,8 +181,8 @@ test('Calling: the units are inside the boxes and the saved numbers are the same
 	await page.getByTestId('calling-ring-other').fill('15');
 	await page.getByTestId('calling-ring-others').fill('2');
 	await page.getByTestId('calling-retention').fill('18');
-	await page.getByRole('button', { name: 'Save' }).click();
-	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	await page.getByTestId('settings-save-bar-button').click();
+	await expect(page.getByTestId('settings-save-bar-line')).toHaveText('Saved');
 	const saved = (await (await page.request.get('/api/sales/settings/calling')).json()) as { retention_months: number; ring: { owner_seconds: number; other_seconds: number; others: number } };
 	expect(saved.ring).toMatchObject({ owner_seconds: 20, other_seconds: 15, others: 2 });
 	expect(saved.retention_months).toBe(18);
@@ -214,7 +218,8 @@ test('WhatsApp: a template is a row with its language by name, and its edit pane
 	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 	const row = page.getByTestId('wa-template-row').filter({ hasText: 'Intro in Hindi' });
 	await expect(row).toContainText('Hindi');
-	await expect(row).toContainText('The team can send it');
+	// An offered template carries no tag: only the exception ("Not offered") is marked.
+	await expect(row).not.toContainText('Not offered');
 	const saved = (await (await page.request.get('/api/sales/whatsapp/templates')).json()) as { templates: { name: string; language: string; label: string; params: string[]; active: boolean }[] };
 	expect(saved.templates.find((t) => t.name === 'intro_hindi')).toMatchObject({ language: 'hi', label: 'Intro in Hindi', params: ['first_name'], active: true });
 	// Turning "The team can send it" off in the panel changes the row.
@@ -251,7 +256,7 @@ test('Email templates: Insert writes the codes at the cursor and the preview is 
 	await expect(preview).toContainText('Preview for Anita at Brightleaf Appliances, from');
 	await expect(preview).toContainText('Films for Brightleaf Appliances');
 	await expect(preview).toContainText('Hi Anita,');
-	await page.getByTestId('templates-save').click();
+	await page.getByTestId('templates-save-button').click();
 	await expect(page.getByText('Templates saved')).toBeVisible();
 	const saved = (await (await page.request.get('/api/sales/email/templates')).json()) as { name: string; subject: string; body: string }[];
 	expect(saved.find((t) => t.name === 'Hello film')).toMatchObject({ subject: 'Films for {{company}}', body: 'Hi {{first_name|there}},{{rep_name}}' });
