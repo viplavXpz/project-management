@@ -52,7 +52,7 @@
 	import Timeline from '$lib/sales/people/Timeline.svelte';
 	import { shortWhen } from '$lib/sales/people/timeline-words';
 	import { currentZone } from '$lib/format';
-	import type { TimelinePage } from '$lib/sales/people/types';
+	import type { TimelineItem, TimelinePage } from '$lib/sales/people/types';
 	import { repZone } from '$lib/sales/rep-zone';
 	import { whatsappHref, whatsappItem } from '$lib/sales/whatsapp/menu';
 	import { wrapUp } from '$lib/sales/wrapup.svelte';
@@ -223,11 +223,23 @@
 	const pendingHere = $derived(pending && pending.personId === person.id ? pending : null);
 	let manual = $state(false);
 	let formDirty = $state(false);
-	const formOpen = $derived(pendingHere !== null || manual);
+	// "Change" on your latest outcome in the history (CRM feedback, 14 Dec).
+	let changing = $state<TimelineItem | null>(null);
+	const editing = $derived(
+		changing
+			? { entryId: changing.id, kind: changing.kind === 'call' ? ('call' as const) : ('status' as const), connected: changing.data?.connected === true }
+			: null
+	);
+	const formOpen = $derived(pendingHere !== null || manual || changing !== null);
 	$effect(() => {
 		void personId;
 		manual = false;
+		changing = null;
 	});
+	function closeForm() {
+		manual = false;
+		changing = null;
+	}
 	let narrow = $state(false);
 
 	// ---- The calling layout (opened from Today) ----
@@ -492,25 +504,31 @@
 	/>
 </div>
 
-<div class="body" class:with-form={formOpen && !narrow}>
+<div class="body">
 	<section class="history" aria-labelledby="history-h">
 		<h2 id="history-h">History</h2>
-		<!-- Kept while the sheet is open (it lies over it), so Escape gives the focus back to it. -->
-		<NoteBox personId={person.id} />
-		<Timeline items={entries} more={before !== null} onmore={showOlder} busy={loadingOlder} />
+		{#if formOpen && !narrow}
+			<!-- One card for the call (CRM feedback, 14 Dec): the result, the outcome, the next action
+			     and the note, where the note box stands; the note box comes back once it is saved.
+			     R44: an incoming call's card stands beside it, never over its choices or Save. -->
+			<div class="outcome" use:callBeside={!docked}>
+				<OutcomeForm {person} {editing} onwhatsapp={openWhatsApp} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} onclose={closeForm} />
+			</div>
+		{:else}
+			<!-- Kept while the sheet is open (it lies over it), so Escape gives the focus back to it. -->
+			<NoteBox personId={person.id} />
+		{/if}
+		<Timeline
+			items={entries}
+			more={before !== null}
+			onmore={showOlder}
+			busy={loadingOlder}
+			onchanged={() => void invalidate(`app:sales_person:${person.id}`)}
+			onchange={(i) => {
+				changing = i;
+			}}
+		/>
 	</section>
-
-	{#if !narrow}
-		<aside class="outcome" aria-label="Outcome">
-			{#if formOpen}
-				<!-- R44: an incoming call's card stands left of the form, never over its choices or Save
-				     (the call card itself is in the header). -->
-				<div use:callBeside={!docked}>
-					<OutcomeForm {person} onwhatsapp={openWhatsApp} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} onclose={() => (manual = false)} />
-				</div>
-			{/if}
-		</aside>
-	{/if}
 </div>
 
 {#if narrow}
@@ -520,11 +538,11 @@
 		title="Outcome for {person.name}"
 		dismissible={pendingHere === null && !formDirty}
 		onOpenChange={(o) => {
-			if (!o && !pendingHere) manual = false;
+			if (!o && !pendingHere) closeForm();
 		}}
 	>
 		<div class="sheet-form">
-			<OutcomeForm {person} onwhatsapp={openWhatsApp} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} bind:dirty={formDirty} bare onclose={() => (manual = false)} />
+			<OutcomeForm {person} {editing} onwhatsapp={openWhatsApp} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} bind:dirty={formDirty} bare onclose={closeForm} />
 		</div>
 		<!-- Last, so the sheet's first field keeps the focus on open and Enter never hangs up. -->
 		<SheetHangUp />
@@ -746,44 +764,22 @@
 		align-items: start;
 		margin-bottom: var(--space-6);
 	}
-	.body.with-form {
-		grid-template-columns: minmax(0, 1fr) minmax(22rem, 26rem);
-	}
+
 	.history h2 {
 		margin: 0 0 var(--space-3);
 		font: var(--t-strong);
 	}
-	/* The panel fits the window, below the call card while it holds the top of the page. */
+	/* The card fits the window (1366 x 768 with Save and next in view), below the call card while
+	   it holds the top of the page. It stands at the top of History, in the page's flow. */
 	.outcome {
 		--outcome-top: calc(var(--top) + var(--space-4) + var(--call-pin, 0px));
 		--outcome-max: calc(100dvh - var(--outcome-top) - var(--space-4) - var(--page-bottom, 0px));
-		position: sticky;
-		top: var(--outcome-top);
 		min-width: 0;
+		max-width: 52rem;
+		margin-bottom: var(--space-4);
 	}
 	:global(html[data-call-card][data-call-head]) .outcome {
 		--call-pin: calc(var(--call-card-h) + var(--space-3));
 	}
-	@media (max-width: 1023px) {
-		.calling:not(.queued) .body.with-form {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.calling:not(.queued) .outcome {
-			position: static;
-			order: -1;
-			--outcome-max: none;
-		}
-	}
-	/* Beside the queue the lead is narrower than the window says: the outcome form keeps its
-	   column beside the history while the lead has room for both (1,280 px with the column). */
-	@container lead (max-width: 743px) {
-		.body.with-form {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.outcome {
-			position: static;
-			order: -1;
-			--outcome-max: none;
-		}
-	}
+
 </style>

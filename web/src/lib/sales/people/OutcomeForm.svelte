@@ -67,7 +67,10 @@
 	import type { PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
 	import { comesBackText, formFor, noAnswerHeading } from './wrapup-form';
 
-	let { person, pending = null, onclose, next: queueNext, onsave, onwhatsapp, bare = false, dirty: isDirty = $bindable(false) }: {
+	let { person, pending = null, onclose, next: queueNext, onsave, onwhatsapp, editing = null, bare = false, dirty: isDirty = $bindable(false) }: {
+		/** "Change" on your latest outcome (CRM feedback, 14 Dec): the form changes that entry in
+		 *  place instead of saving a new outcome. */
+		editing?: { entryId: string; kind: 'call' | 'status'; connected: boolean } | null;
 		/** "WhatsApp instead": the page opens its WhatsApp tab in place (no reload), in view, with
 		 *  the box ready. Without it, the WhatsApp entry's own address. */
 		onwhatsapp?: () => void;
@@ -92,9 +95,12 @@
 	const mutator = useMutator();
 	// Whoever can fix a brochure with no file gets the reason as a link to it.
 	const canEditBrochure = $derived((page.data.me?.sales_caps ?? []).includes('sales.settings'));
-	const kind = $derived(formFor(pending?.connected));
+	const kind = $derived(editing ? (editing.kind === 'call' ? 'either' : 'connected') : formFor(pending?.connected));
 	let picked = $state<'no_answer' | 'connected'>('no_answer');
-	const form = $derived<'no_answer' | 'connected'>(!pending ? 'connected' : kind === 'either' ? picked : kind);
+	$effect(() => {
+		if (editing) picked = editing.connected ? 'connected' : 'no_answer';
+	});
+	const form = $derived<'no_answer' | 'connected'>(!pending && !editing ? 'connected' : kind === 'either' ? picked : kind);
 
 	let defs = $state<StatusDef[]>([]);
 	let reasons = $state<string[]>([]);
@@ -250,6 +256,23 @@
 			return;
 		}
 		saving = true;
+		if (editing) {
+			// Change your latest outcome in place (the server puts the lead back, then applies this).
+			const body: Record<string, unknown> = {};
+			if (editing.kind === 'call') body.connected = form === 'connected';
+			if (statusBody) body.status = statusBody;
+			if (remark.trim()) body.text = remark.trim();
+			const r = await mutator.run(() => sendJson(fetch, 'PATCH', `/api/sales/timeline/${editing.entryId}`, body), {
+				done: 'Outcome changed',
+				messages: { ...PEOPLE_MESSAGES, cannot_edit: 'This can no longer be changed: something happened on this lead since.' }
+			});
+			saving = false;
+			if (r.status === 'ok') {
+				onclose?.();
+				void invalidateAll();
+			} else if (r.status === 'error') error = r.message;
+			return;
+		}
 		onsave?.(person.id);
 		const plan = savePlan({
 			pending,
@@ -397,7 +420,9 @@
 <section class="form" bind:this={root} data-toast-clear aria-labelledby="outcome-h" data-testid="outcome-form">
 	<div class="top">
 		<h2 id="outcome-h" tabindex="-1" bind:this={heading} class:sr-only={bare}>
-			{#if pending && form === 'no_answer'}
+			{#if editing}
+				Change this outcome
+			{:else if pending && form === 'no_answer'}
 				{noAnswerHeading(person.name, person.tries + 1)}
 			{:else if pending}
 				Call ended · {person.name}
@@ -411,7 +436,7 @@
 	</div>
 
 	<div class="middle">
-		{#if pending && kind === 'either'}
+		{#if (pending || editing) && kind === 'either'}
 			<div class="toggle" role="group" aria-label="How did the call end?">
 				<button type="button" class="btn quiet" aria-pressed={picked === 'connected'} onclick={() => (picked = 'connected')} data-testid="toggle-connected">Answered</button>
 				<button type="button" class="btn quiet" aria-pressed={picked === 'no_answer'} onclick={() => (picked = 'no_answer')} data-testid="toggle-no-answer">No answer</button>
@@ -432,6 +457,11 @@
 					<DatePicker bind:value={callBackDay} label="Call back on" min={today} {today} placeholder="Pick" />
 				</div>
 			{/if}
+			<!-- The note goes with a no-answer too: one card for the call (CRM feedback, 14 Dec). -->
+			<label class="remark"
+				>Note
+				<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
+			</label>
 		{:else}
 			<div class="askrow">
 				<p class="ask" id="what-happened">What happened?</p>
@@ -523,7 +553,7 @@
 			{/if}
 
 			<label class="remark"
-				>Remark
+				>Note
 				<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
 			</label>
 			<div class="extras" role="group" aria-label="Also, if you want">
@@ -548,7 +578,7 @@
 		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{/if}
 		<div class="actions">
 			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : undefined} onclick={() => save()} data-testid="wrapup-save">Save and next <kbd>{form === 'connected' ? 'Enter' : 'Ctrl+Enter'}</kbd></button>
-			{#if form === 'no_answer'}
+			{#if form === 'no_answer' && !editing}
 				<button type="button" class="btn quiet" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
 				<button type="button" class="btn quiet" aria-disabled={saving || !wa || wa.disabled} title={wa ? undefined : 'WhatsApp is not set up yet'} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp instead</button>
 				<button type="button" class="btn quiet" aria-pressed={callBackOpen} onclick={() => (callBackOpen = !callBackOpen)} data-testid="call-back-on">Call back on…</button>

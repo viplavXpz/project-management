@@ -585,7 +585,8 @@ for (const size of [
 		const inHead = async (state: string) => {
 			const c = (await card.boundingBox())!;
 			const callBtn = (await page.getByTestId('call-main').boundingBox())!;
-			const aside = (await page.getByRole('complementary', { name: 'Outcome' }).boundingBox())!;
+			// The outcome card stands at the top of History (CRM feedback, 14 Dec).
+			const aside = (await page.getByTestId('outcome-form').boundingBox())!;
 			expect(c.y, `${state}: in the header, above the outcome panel's choices`).toBeLessThan(aside.y + 1);
 			expect(c.y + c.height, `${state}: clear of the outcome panel`).toBeLessThanOrEqual(aside.y + 1);
 			expect(Math.abs(c.y - callBtn.y), `${state}: beside Call`).toBeLessThan(callBtn.height * 3);

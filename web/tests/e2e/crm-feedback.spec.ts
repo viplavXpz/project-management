@@ -129,3 +129,62 @@ test('an email action due today opens on the Email tab and never dials', async (
 	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 	expect(page.url()).not.toContain('call=1');
 });
+
+test('edit and delete your own note', async ({ page, request }) => {
+	const f = await salesFixture(request);
+	await onLead(page, f);
+	await page.getByTestId('note-text').fill('Called, busy');
+	await page.getByTestId('note-add').click();
+	const entry = page.getByTestId('timeline-entry').filter({ hasText: 'Called, busy' });
+	await expect(entry).toBeVisible();
+	await entry.getByTestId('entry-more').click();
+	await entry.getByTestId('entry-edit').click();
+	await entry.getByTestId('entry-edit-text').fill('Called, in a meeting');
+	await entry.getByTestId('entry-edit-save').click();
+	const edited = page.getByTestId('timeline-entry').filter({ hasText: 'Called, in a meeting' });
+	await expect(edited).toContainText('(edited)');
+	await edited.getByTestId('entry-more').click();
+	await edited.getByTestId('entry-delete').click();
+	await expect(edited).toContainText('Delete this note?');
+	await edited.getByTestId('entry-delete-yes').click();
+	await expect(page.getByTestId('timeline-entry').filter({ hasText: 'Called, in a meeting' })).toHaveCount(0);
+});
+
+test('delete your latest outcome and the lead goes back', async ({ page, request }) => {
+	const f = await salesFixture(request);
+	await onLead(page, f);
+	const tries = await page.getByTestId('lead-summary').textContent();
+	await page.getByTestId('call-main').click();
+	const card = page.getByTestId('outcome-form');
+	await card.getByTestId('toggle-no-answer').click();
+	await card.getByTestId('wrapup-save').click();
+	await page.goto(page.url().split('?')[0]);
+	await hydrated(page);
+	const outcome = page.getByTestId('timeline-entry').filter({ hasText: /No answer/ }).first();
+	await outcome.getByTestId('entry-more').click();
+	await outcome.getByTestId('entry-delete').click();
+	await expect(outcome).toContainText('Delete this outcome? The lead goes back to how it was before it.');
+	await outcome.getByTestId('entry-delete-yes').click();
+	await expect(page.getByTestId('timeline-entry').filter({ hasText: /No answer/ })).toHaveCount(0);
+	await expect(page.getByTestId('lead-summary')).toHaveText(tries ?? '');
+});
+
+test('the call card stands at the top of History and the note box hides while it is open', async ({ page, request }) => {
+	const f = await salesFixture(request);
+	await onLead(page, f);
+	await page.getByTestId('call-main').click();
+	const card = page.locator('section.history').getByTestId('outcome-form');
+	await expect(card).toBeVisible();
+	await expect(page.getByTestId('note-text')).toHaveCount(0);
+	for (const id of ['toggle-connected', 'toggle-no-answer', 'didnt-call']) await expect(card.getByTestId(id)).toBeVisible();
+	await card.getByTestId('toggle-no-answer').click();
+	await expect(card.getByLabel('Note')).toBeVisible();
+	await card.getByTestId('toggle-connected').click();
+	await expect(card.getByLabel('Note')).toBeVisible();
+	// The card is above the history list.
+	const top = (await card.boundingBox())!.y;
+	const list = page.getByTestId('timeline').or(page.getByTestId('timeline-empty'));
+	expect(top).toBeLessThan((await list.first().boundingBox())!.y);
+	await card.getByTestId('didnt-call').click();
+	await expect(page.getByTestId('note-text')).toBeVisible();
+});

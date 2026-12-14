@@ -105,10 +105,16 @@ export interface TimelineItem {
 	at: string;
 	actor_id: string | null;
 	actor_name: string | null;
-	kind: 'note' | 'status' | 'owner' | 'import' | 'meeting' | 'whatsapp' | 'email' | 'call' | 'onboarded';
+	kind: 'note' | 'status' | 'owner' | 'import' | 'meeting' | 'whatsapp' | 'email' | 'call' | 'onboarded' | 'change' | 'next_action';
 	summary: string;
 	data: Record<string, unknown>;
 	ref_id: string | null;
+	/** The caller wrote it, so they may edit it (CRM feedback, 14 Dec). */
+	mine?: boolean;
+	/** Edited by its author: "(edited)". */
+	edited?: boolean;
+	/** The caller's latest outcome, which can still be changed or deleted. */
+	can_undo?: boolean;
 }
 
 export interface TimelinePage {
