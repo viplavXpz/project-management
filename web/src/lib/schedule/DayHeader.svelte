@@ -75,7 +75,7 @@
 						data-holiday={c.day}
 						aria-label={`Holiday: ${c.holiday}, ${formatDay(c.day)}`}
 						style="left:{nameWidth + c.i * dayWidth}px;width:{dayWidth}px"
-						>{showNumbers ? Number(c.day.slice(8)) : ''}</button
+						data-text={showNumbers ? `${showWeekday ? shortWeekday(c.day).slice(0, 2) + ' ' : ''}${Number(c.day.slice(8))}` : undefined}></button
 					>
 				{/snippet}
 			</Tooltip>
@@ -137,14 +137,21 @@
 	.day.off {
 		background: var(--surface-2);
 	}
+	/* The day's letters and number are drawn from data-text: the button's text is its label (label in name). */
+	.day.holiday::after {
+		content: attr(data-text);
+	}
 	.day.holiday {
 		background: repeating-linear-gradient(135deg, var(--surface-3) 0 3px, var(--surface-2) 3px 6px);
 		color: var(--warning);
 		cursor: help;
 	}
+	/* Today is marked here, in the header, so no label covers the first row. */
 	.day.today {
-		color: var(--text-strong);
+		background: var(--text-strong);
+		color: var(--bg);
 		font-weight: 700;
+		border-radius: 4px;
 	}
 	.wk {
 		position: absolute;

@@ -38,13 +38,22 @@
 	   height, so a long dialog never hides its fields behind its own buttons; on a tall one it
 	   hangs lower, at most 7.5rem down. */
 	--ui-dialog-top: clamp(var(--space-4), calc(50vh - 22rem), 7.5rem);
-	inset: var(--ui-dialog-top) 0 auto;
-	margin: 0 auto;
+	--ui-dialog-w: min(var(--ui-dialog-width, 520px), calc(100% - 2 * var(--space-4)));
+	/* Centred over the page area (beside the sidebar: `--page-left`, `--page-width`; the window
+	   under today's top bar), never past the window's edges. */
+	inset: var(--ui-dialog-top) auto auto
+		clamp(
+			var(--space-4),
+			calc(var(--page-left) + (var(--page-width, calc(100% - var(--page-left))) - var(--ui-dialog-w)) / 2),
+			calc(100% - var(--ui-dialog-w) - var(--space-4))
+		);
+	margin: 0;
 	height: fit-content;
 	z-index: var(--z-dialog);
-	width: min(var(--ui-dialog-width, 520px), calc(100vw - 2 * var(--space-4)));
-	max-height: calc(100vh - var(--ui-dialog-top) - var(--space-4));
-	max-height: calc(100dvh - var(--ui-dialog-top) - var(--space-4));
+	width: var(--ui-dialog-w);
+	/* It ends above the call card (`--call-space`, 0 without a call), whose buttons stay on top. */
+	max-height: calc(100vh - var(--ui-dialog-top) - var(--space-4) - var(--call-space));
+	max-height: calc(100dvh - var(--ui-dialog-top) - var(--space-4) - var(--call-space));
 	overflow-y: auto;
 	background: var(--surface-1);
 	color: var(--text);
@@ -85,13 +94,15 @@
 	background: var(--surface-1);
 }
 /* Phone: a bottom sheet, buttons full width with the main one on top (the last in the markup). */
+/* It covers the bottom bar (which hides: `html[data-dialog-open]`) and stands on the call strip
+   while there is one (`--call-space`). */
 @media (max-width: 767px) {
 	.ui-dialog {
-		inset: auto 0 0;
+		inset: auto 0 var(--call-space);
 		margin: 0;
 		width: 100%;
-		max-height: calc(100vh - var(--space-7));
-		max-height: calc(100dvh - var(--space-7));
+		max-height: calc(100vh - var(--space-7) - var(--call-space));
+		max-height: calc(100dvh - var(--space-7) - var(--call-space));
 		border-radius: var(--radius-card) var(--radius-card) 0 0;
 		padding: var(--space-5) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
 	}
@@ -358,6 +369,12 @@ input.ui-field {
 .ui-tabs__panel {
 	padding-top: var(--space-4);
 }
+/* Tabs low on a long page (Tabs `steady`): each open panel is at least a window tall, so opening
+   a shorter one (or one that loads after the click) never shrinks the page under a person who
+   scrolled down to the tabs. The tab row stays where it was and the panel fills below it. */
+.ui-tabs--steady > .ui-tabs__panel[data-state='active'] {
+	min-height: calc(100dvh - var(--top, 0px) - var(--hit) - var(--page-bottom, 0px));
+}
 
 /* ---- Calendar ------------------------------------------------------------------------------ */
 .ui-cal {
@@ -458,6 +475,17 @@ input.ui-field {
 	display: flex;
 	justify-content: flex-end;
 	margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-2)) var(--space-1) 0;
+}
+/* A titled panel (Popover `titled`): the name at the left, Close at the right. */
+.ui-popover__bar.titled {
+	justify-content: space-between;
+	align-items: center;
+	gap: var(--space-3);
+}
+.ui-popover__title {
+	margin: 0;
+	font: var(--t-strong);
+	color: var(--text-strong);
 }
 .ui-item {
 	text-decoration: none;
@@ -591,6 +619,8 @@ button.ui-pill:disabled {
 }
 .ui-side.sheet {
 	width: 100%;
+	/* A call strip stays under it on a phone (`--call-space`). */
+	bottom: var(--call-space);
 	border: 0;
 }
 @keyframes ui-slide-in {
@@ -794,4 +824,124 @@ details > summary::before {
 }
 details[open] > summary::before {
 	transform: rotate(45deg);
+}
+
+/* ---- Sidebar rows (lib/shell; the row forms of PhonePill, AskButton and NoticeBell) ----------
+   One look for every row of the sidebar and the More sheet: an icon, the words, a count chip at
+   the end (numbers only). Folded (`.folded`): the icon alone and a dot for a count; the words
+   stay for screen readers and show as a tooltip. */
+.ui-navrow {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	min-height: 36px;
+	padding: 6px 10px;
+	border: 0;
+	border-radius: var(--radius-input);
+	background: transparent;
+	color: var(--text);
+	font: var(--t-body);
+	text-align: left;
+	text-decoration: none;
+	cursor: pointer;
+}
+.ui-navrow:hover {
+	background: var(--surface-2);
+	color: var(--text-strong);
+}
+/* The open page's item, or the place the person is in (`true`: Settings' row while in Settings). */
+.ui-navrow[aria-current='page'],
+.ui-navrow[aria-current='true'],
+.ui-navrow[aria-expanded='true'] {
+	background: var(--surface-3);
+	color: var(--text-strong);
+}
+.ui-navrow[aria-current='page'],
+.ui-navrow[aria-current='true'] {
+	font-weight: 600;
+}
+.ui-navrow:focus-visible {
+	outline-offset: -2px;
+}
+.ui-navrow__icon {
+	display: inline-flex;
+	flex: none;
+	color: var(--text-2);
+}
+.ui-navrow:hover .ui-navrow__icon,
+.ui-navrow[aria-current='page'] .ui-navrow__icon,
+.ui-navrow[aria-current='true'] .ui-navrow__icon {
+	color: var(--text-strong);
+}
+.ui-navrow__label {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ui-navrow__chip {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	flex: none;
+	margin-left: auto;
+	padding: 1px 7px;
+	border-radius: var(--radius-round);
+	background: var(--surface-3);
+	color: var(--text-strong);
+	font: var(--t-tiny);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+/* The number, from `data-chip` (a drawn count, not part of the item's label). */
+.ui-navrow__chip[data-chip]::after {
+	content: attr(data-chip);
+}
+.ui-navrow[aria-current='page'] .ui-navrow__chip,
+.ui-navrow[aria-current='true'] .ui-navrow__chip {
+	background: var(--surface-2);
+}
+/* Waiting for the person's reply (the Inbox): the "your move" mark before the number. */
+.ui-navrow__chip.accent::before {
+	content: '';
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--tone-orange);
+}
+.ui-navrow__dot {
+	position: absolute;
+	top: 5px;
+	left: calc(50% + 5px);
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	background: var(--text-strong);
+	border: 2px solid var(--surface-1);
+}
+.ui-navrow__dot.accent {
+	background: var(--tone-orange);
+}
+.ui-navrow.folded {
+	justify-content: center;
+	padding-inline: 0;
+}
+.ui-navrow.folded .ui-navrow__label {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+.ui-navrow.folded .ui-navrow__chip {
+	display: none;
+}
+@media (pointer: coarse) {
+	.ui-navrow {
+		min-height: var(--hit);
+	}
 }

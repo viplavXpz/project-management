@@ -1,0 +1,202 @@
+<script lang="ts" module>
+	import type { Snippet } from 'svelte';
+	import type { Option } from '../types';
+
+	/** One thing the bar can change on every ticked row. */
+	export interface BulkField {
+		id: string;
+		/** "Status", "Follow-up", "Owner", "List" */
+		label: string;
+		/** The button on the bar, in the words of what it does ("Change status", "Set follow-up", "Change owner", "Move to a list"). Default "Change {label}". */
+		actionLabel?: string;
+		kind: 'choice' | 'date';
+		options?: Option[];
+		/** Offer "No owner" and the like; picks the empty value ''. */
+		emptyLabel?: string;
+		/** Draws the field's own picker (Status asks for a date or a reason there). Call `done` with the value to apply. */
+		editor?: Snippet<[{ done: (value: unknown) => void; cancel: () => void }]>;
+		/** The chosen value in words ("Not interested"). */
+		describe?: (value: unknown) => string;
+		/** The sentence for the confirmation; the page can ask the server first (Owner: "Moves 4 people at Brightleaf to Rina"). */
+		confirmText?: (count: number, value: unknown) => string | Promise<string>;
+	}
+
+	export interface BulkResult {
+		changed: number;
+		requested: number;
+		left_out?: { reason: string; count: number; message: string }[];
+		undo_id?: string | null;
+	}
+</script>
+
+<script lang="ts">
+	/**
+	 * What appears when rows are ticked: "N selected", "Select all 312 matching", one button for each
+	 * thing that can be changed ("Change status", "Set follow-up", "Change owner", "Move to a list";
+	 * the same pickers as a cell) and Clear. It sits in one place at
+	 * the foot of the table and never moves when the count changes: the count has a fixed width,
+	 * and the buttons stand in the same order whatever is shown after them.
+	 */
+	import ActionButton from '../ActionButton.svelte';
+	import { bulkWords } from './bulk';
+	import { confirmAction } from '../confirm.svelte';
+	import DatePicker from '../DatePicker.svelte';
+	import Popover from '../Popover.svelte';
+	import Select from '../Select.svelte';
+	import { toast } from '../toast.svelte';
+
+	let {
+		count,
+		matching = null,
+		allMatching = false,
+		fields,
+		noun = 'people',
+		limit = 1000,
+		onselectall,
+		onclear,
+		onapply,
+		onundo
+	}: {
+		/** Rows ticked (or, with `allMatching`, the matching rows). */
+		count: number;
+		matching?: number | null;
+		allMatching?: boolean;
+		fields: BulkField[];
+		noun?: string;
+		limit?: number;
+		onselectall: () => void;
+		onclear: () => void;
+		/** Sends the one change; throws Error(sentence) when refused. */
+		onapply: (field: BulkField, value: unknown) => Promise<BulkResult>;
+		/** Puts every row of that change back. */
+		onundo?: (result: BulkResult) => Promise<void> | void;
+	} = $props();
+
+	const n = (v: number) => v.toLocaleString('en-GB');
+	/** The field whose panel is open ('' none). */
+	let openId = $state('');
+	let value = $state<string>('');
+	let busy = $state(false);
+	let error = $state('');
+
+	const tooMany = $derived(count > limit);
+	const canSelectAll = $derived(!allMatching && matching !== null && matching > count);
+
+	const words = bulkWords;
+	function toggle(id: string, on: boolean) {
+		if (on) (openId = id), (value = ''), (error = '');
+		else if (openId === id) openId = '';
+	}
+
+	async function apply(field: BulkField, v: unknown) {
+		if (busy) return;
+		error = '';
+		busy = true;
+		try {
+			const text = field.confirmText
+				? await field.confirmText(count, v)
+				: `Change the ${field.label.toLowerCase()} of ${n(count)} ${noun} to ${field.describe ? field.describe(v) : String(v === '' || v == null ? 'empty' : v)}?`;
+			const ok = await confirmAction({ title: text, confirmLabel: 'Change', body: 'You can undo it for a day.' });
+			if (!ok) return;
+			const r = await onapply(field, v);
+			openId = '';
+			value = '';
+			const out = (r.left_out ?? []).filter((l) => l.count > 0);
+			const left = out.map((l) => `${n(l.count)} of ${n(r.requested)} ${l.message} and ${l.count === 1 ? 'was' : 'were'} left as ${l.count === 1 ? 'it is' : 'they are'}`).join('. ');
+			const said = `${field.label} changed for ${n(r.changed)} ${noun}.${left ? ` ${left}.` : ''}`;
+			toast(said, r.undo_id && onundo ? { undo: () => void onundo(r) } : 'ok');
+		} catch (e) {
+			error = e instanceof Error && e.message ? e.message : 'That could not be changed. Try again.';
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+{#if count > 0}
+<div class="anchor">
+	<div class="bulk" role="region" aria-label="Selected rows" data-testid="bulk-bar">
+		<p class="count" role="status" aria-live="polite" data-testid="bulk-count">{n(count)} selected</p>
+		{#each fields as field (field.id)}
+			<Popover open={openId === field.id} onOpenChange={(o) => toggle(field.id, o)} label={words(field)} align="start" side="top">
+				{#snippet trigger({ props })}
+					<button {...props} type="button" class="btn" data-testid={`bulk-${field.id}`}>{words(field)}</button>
+				{/snippet}
+				<div class="panel">
+					{#if tooMany}
+						<p class="warn">That is more than {n(limit)} at once. Narrow the filter first, then select again.</p>
+					{:else}
+						{#if field.editor}
+							{@render field.editor({ done: (v) => void apply(field, v), cancel: () => (openId = '') })}
+						{:else if field.kind === 'choice'}
+							<Select id={`bulk-value-${field.id}`} label={`New ${field.label.toLowerCase()}`} {value} options={[...(field.emptyLabel ? [{ value: '', label: field.emptyLabel }] : []), ...(field.options ?? [])]} placeholder="Choose…" onValueChange={(v) => (value = v)} />
+							<ActionButton action={{ label: 'Apply', onclick: () => void apply(field, value), busy, reason: value === '' && !field.emptyLabel ? 'Choose a value first.' : undefined, testid: 'bulk-apply' }} />
+						{:else}
+							<DatePicker bind:value label={`New ${field.label.toLowerCase()}`} clearable />
+							<ActionButton action={{ label: 'Apply', onclick: () => void apply(field, value === '' ? null : value), busy, testid: 'bulk-apply' }} />
+						{/if}
+						{#if error}<p class="warn" role="alert">{error}</p>{/if}
+					{/if}
+				</div>
+			</Popover>
+		{/each}
+		{#if canSelectAll}
+			<button type="button" class="btn text" onclick={onselectall} data-testid="bulk-all">Select all {n(matching ?? 0)} matching</button>
+		{/if}
+		{#if allMatching}<span class="note" data-testid="bulk-all-note">All {n(count)} matching are selected.</span>{/if}
+		<button type="button" class="btn text clear" onclick={onclear} data-testid="bulk-clear">Clear selection</button>
+	</div>
+</div>
+{/if}
+
+<style>
+	/* A line of no height at the table's foot: the bar floats over the grid's last rows, so it
+	   adds no height to the page (no page scroll when it appears) and never moves. */
+	.anchor {
+		position: relative;
+		height: 0;
+	}
+	.bulk {
+		position: absolute;
+		inset-inline: var(--space-3);
+		bottom: var(--space-4);
+		z-index: var(--z-sticky);
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		min-height: 56px;
+		flex-wrap: wrap;
+		padding: var(--space-2) var(--space-4);
+		background: var(--surface-2);
+		border: 1px solid var(--control-line);
+		border-radius: var(--radius-card);
+		box-shadow: var(--shadow-float);
+		overflow: hidden;
+	}
+	.count {
+		flex: none;
+		width: 16ch;
+		margin: 0;
+		font: var(--t-strong);
+		color: var(--text-strong);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	.clear {
+		margin-inline-start: auto;
+	}
+	.note {
+		font: var(--t-strong);
+		color: var(--text-strong);
+		white-space: nowrap;
+	}
+	.panel {
+		display: grid;
+		gap: var(--space-3);
+		width: min(340px, 80vw);
+	}
+	.warn {
+		margin: 0;
+		color: var(--text);
+	}
+</style>

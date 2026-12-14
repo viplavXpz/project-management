@@ -259,7 +259,7 @@ pub mod messages {
     pub const CODE_TAKEN: &str = "Another status already has that code.";
     pub const INVALID_STATUS: &str = "Give the status a name of up to 40 characters.";
     pub const TOO_MANY_QUICK: &str = "Six quick buttons at most. Turn one off first.";
-    pub const LANE_FIXED: &str = "The tool sets this status itself. Its lane stays.";
+    pub const LANE_FIXED: &str = "The tool sets this status itself. Its stage stays.";
     pub const SYSTEM_STATUS: &str = "The tool sets this status itself. Hide it instead.";
     pub const INVALID_MOVE_TO: &str = "Pick another status that is not hidden. People are not moved to a meeting, a discovery call or onboarded this way.";
     pub const STATUS_GONE: &str = "That status was removed. Pick another.";

@@ -82,7 +82,7 @@
 	{#if showing}
 		<!-- A press on a name must not take the focus from the field first (that would close the list). -->
 		<ul class="ui-panel ui-list" role="listbox" id="{uid}-list" aria-label={label ?? 'Known names'} data-state="open">
-			{#each shown as name, i (name)}
+			{#each shown as name, i (`${i}:${name}`)}
 				<!-- svelte-ignore a11y_click_events_have_key_events -->
 				<li
 					class="ui-item"

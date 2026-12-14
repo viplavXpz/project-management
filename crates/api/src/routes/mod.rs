@@ -21,6 +21,8 @@ pub mod delay_flags;
 pub mod downloads;
 pub mod feedback;
 pub mod finals;
+// UI redesign: Find.
+pub mod find;
 pub mod fixes;
 pub mod google;
 pub mod hand_over;
@@ -55,6 +57,8 @@ pub mod rounds;
 // Sales CRM: one module per lane (contract C5.2).
 pub mod sales;
 pub mod schedule;
+// UI redesign: the setup checklist.
+pub mod setup;
 pub mod sharing;
 pub mod slots;
 pub mod snapshots;

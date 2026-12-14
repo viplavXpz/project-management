@@ -40,8 +40,8 @@
 		align-items: center;
 		gap: var(--space-1);
 		min-height: var(--hit);
-		font: var(--t-label);
-		color: var(--text-2);
+		font: var(--t-body);
+		color: var(--text);
 		text-decoration: none;
 	}
 	.back-link:hover {

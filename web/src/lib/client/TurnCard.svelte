@@ -18,7 +18,7 @@
 	import type { PlanQuestion, ReviewStateClient } from './types';
 	import { answerDay, askWhom, cannotFinish, extraAsked, extraWaits, reviewDue, turnSentence, unsentLine, versionName, waitingLine } from './words';
 
-	let { id, userId, progress, plan, milestones, dateChanges, questions, review, main, readOnly = false }: {
+	let { id, userId, progress, plan, milestones, dateChanges, questions, review, main, readOnly = false, rounds = '' }: {
 		id: string;
 		userId: string;
 		progress: ClientProgress;
@@ -30,6 +30,8 @@
 		/** The orange button may be in this card. */
 		main: boolean;
 		readOnly?: boolean;
+		/** "Feedback rounds: 0 of 3 used": said next to the Review button, where it is a limit to watch. */
+		rounds?: string;
 	} = $props();
 
 	let ready = $state(false);
@@ -236,6 +238,7 @@
 						{@render again(n)}
 						{#if reviewDue(n, today)}<p>{reviewDue(n, today)}</p>{/if}
 						{#if unsentLine(n)}<p class="unsent" data-testid="action-drafts">{unsentLine(n)}</p>{/if}
+						{#if rounds}<p class="rounds" data-testid="rounds-near-review">{rounds}</p>{/if}
 						{#if !n.can_finish}<p data-testid="cannot-finish">{cannotFinish(n, progress.contact)}</p>{/if}
 					</div>
 					{#if n.can_open}
@@ -275,21 +278,28 @@
 		margin: 0 0 var(--space-5);
 		scroll-margin-top: calc(var(--top) + var(--space-4));
 	}
-	.card {
+	/* Each thing to do is a card of its own: the review is never inside the dates' card. */
+	.item {
+		scroll-margin-top: calc(var(--top) + var(--space-4));
+	}
+	.card .item {
 		background: var(--surface-1);
 		border-radius: var(--radius-card);
 		padding: var(--space-5);
-	}
-	.item {
-		scroll-margin-top: calc(var(--top) + var(--space-4));
 	}
 	.bar {
 		margin: var(--space-2) 0 var(--space-3);
 	}
 	.item + .item {
-		margin-top: var(--space-4);
-		padding-top: var(--space-4);
-		border-top: 1px solid var(--border);
+		margin-top: var(--space-3);
+	}
+	/* "2 comments not sent yet" is something to act on: it stands out. */
+	.unsent {
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.rounds {
+		color: var(--text);
 	}
 	h2,
 	h3 {
@@ -328,10 +338,10 @@
 		min-height: var(--hit);
 	}
 	@media (max-width: 767px) {
-		.card {
+		.card .item {
 			padding: var(--space-4);
 		}
-		.review .btn {
+		.review > .btn {
 			width: 100%;
 		}
 	}

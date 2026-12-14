@@ -53,7 +53,7 @@ async function recordedNoteNamingRiya(page: Page): Promise<void> {
 }
 
 async function riyaRow(page: Page) {
-	await open(page, '/admin/people');
+	await open(page, '/settings/people');
 	return page.getByTestId('person-row').filter({ hasText: 'riya@kestrel.com' });
 }
 
@@ -112,7 +112,7 @@ test('admin_erases_with_chosen_note_redacted', async ({ page }) => {
 	await expect(page.getByText(/Removed at the person's request on/).first()).toBeVisible();
 	await expect(page.getByText('Riya agreed on the Monday call.')).toHaveCount(0);
 	// The people list says so, and offers no reactivation.
-	await open(page, '/admin/people');
+	await open(page, '/settings/people');
 	const after = page.getByTestId('person-row').filter({ hasText: 'Former client member' });
 	await expect(after).toContainText(/data erased/i);
 	await after.getByRole('button', { name: /More for/ }).click();
@@ -163,7 +163,7 @@ test('admin_removes_one_note_after_erasure', async ({ page }) => {
 	});
 	expect(erased.status()).toBe(204);
 
-	await open(page, `/admin/people/${riyaId}/data`);
+	await open(page, `/settings/people/${riyaId}/data`);
 	const notes = page.getByTestId('all-notes');
 	await expect(notes).toContainText('Riya agreed on the Monday call.');
 	await notes.getByTestId('remove-note').first().click();
@@ -192,6 +192,6 @@ test('lead_has_no_privacy_or_media_admin', async ({ page }) => {
 	expect(
 		(await page.request.post(`/api/admin/projects/${seed.project_visible}/media/delete`, { data: { confirm_code: 'x' } })).status()
 	).toBe(404);
-	const res = await page.goto(`/admin/people/${any}/data`);
+	const res = await page.goto(`/settings/people/${any}/data`);
 	expect(res?.status()).toBe(404);
 });

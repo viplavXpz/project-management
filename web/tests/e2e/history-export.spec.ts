@@ -153,7 +153,8 @@ test('client_gets_404 @ci', async ({ page }) => {
 	const res = await page.goto(historyPage());
 	expect(res?.status()).toBe(200);
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
+	// The client's page is titled "What was agreed" (history report, L4).
+	await expect(page.getByRole('heading', { name: 'What was agreed', exact: true })).toBeVisible();
 	await expect(page.getByRole('region', { name: 'Export' })).toHaveCount(0);
 	// The client's head has no "..." at all.
 	await expect(page.locator('header.ph').getByRole('button', { name: /^More for / })).toHaveCount(0);

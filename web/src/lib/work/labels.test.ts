@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { draftLine, GROUP_LABEL, STATUS_OPTIONS, clientDateLabel, doneHint, dueLabel, fixPlaceLabel, fixSourceLabel, placeholderLabel, startLabel } from './labels';
+import { accessBanner, groupOf, laterStartLine, lateStartLabel, pastAccessLine, urgency, whyNotSettable, draftLine, GROUP_LABEL, STATUS_OPTIONS, clientDateLabel, doneHint, dueLabel, fixPlaceLabel, fixSourceLabel, placeholderLabel, startLabel } from './labels';
 
 describe('startLabel', () => {
 	it('says nothing for a planned start before today', () => {
@@ -14,9 +14,9 @@ describe('startLabel', () => {
 });
 
 describe('dueLabel', () => {
-	it('counts calendar days overdue', () => {
-		expect(dueLabel('2026-12-04', '2026-12-05', 0)).toBe('1 day overdue');
-		expect(dueLabel('2026-12-03', '2026-12-05', 0)).toBe('2 days overdue');
+	it('counts calendar days late', () => {
+		expect(dueLabel('2026-12-04', '2026-12-05', 0)).toBe('1 day late');
+		expect(dueLabel('2026-12-03', '2026-12-05', 0)).toBe('2 days late');
 	});
 	it('says due today on the day', () => {
 		expect(dueLabel('2026-12-05', '2026-12-05', 1)).toBe('due today');
@@ -35,8 +35,8 @@ describe('clientDateLabel', () => {
 });
 
 describe('labels', () => {
-	it('names the four groups in order and the three statuses', () => {
-		expect(Object.values(GROUP_LABEL)).toEqual(['Overdue', 'Today', 'This week', 'Later']);
+	it('names the three groups in order and the three statuses', () => {
+		expect(Object.values(GROUP_LABEL)).toEqual(['Late', 'Today', 'Coming up']);
 		expect(STATUS_OPTIONS.map((s) => s.label)).toEqual(['Not started', 'In progress', 'Done']);
 	});
 });
@@ -106,5 +106,75 @@ describe('draftLine: what came back from QC', () => {
 		expect(draftLine({ ...d, state: 'passed' })).toBe('QC passed by Meera. Ready to share with the client.');
 		expect(draftLine({ ...d, state: 'passed', may_share: false })).toBe('QC passed by Meera. A colleague shares it.');
 		expect(draftLine({ ...d, checker: 'Studio' })).toBe('Needs work, says a colleague');
+	});
+});
+
+describe('groupOf (late / today / coming up)', () => {
+	const today = '2026-12-13';
+	const item = (start: string, extra = {}) => ({ start, is_placeholder: false, ...extra });
+	it('keeps the server\'s overdue as Late and its today as Today', () => {
+		expect(groupOf('overdue', item('2026-12-01'), today)).toBe('late');
+		expect(groupOf('today', item('2026-12-13'), today)).toBe('today');
+	});
+	it('files work whose start has passed under Today, never later', () => {
+		expect(groupOf('this_week', item('2026-12-07'), today)).toBe('today');
+		expect(groupOf('later', item('2026-12-13'), today)).toBe('today');
+	});
+	it('files work that starts later, dates not set yet, and work with the client under Coming up', () => {
+		expect(groupOf('this_week', item('2026-12-14'), today)).toBe('coming');
+		expect(groupOf('later', item('2026-12-01', { is_placeholder: true }), today)).toBe('coming');
+		expect(groupOf('later', item('2026-12-01', { with_client_since: '2026-12-10' }), today)).toBe('coming');
+	});
+});
+
+describe('lateStartLabel', () => {
+	it('flags untouched work whose start has passed', () => {
+		expect(lateStartLabel({ start: '2026-12-07', end: '2026-12-16' }, 'not_started', '2026-12-13')).toBe('Should have started Mon 7 Dec');
+	});
+	it('says nothing once started, before the start, or when it is late already', () => {
+		expect(lateStartLabel({ start: '2026-12-07', end: '2026-12-16' }, 'in_progress', '2026-12-13')).toBeNull();
+		expect(lateStartLabel({ start: '2026-12-14', end: '2026-12-16' }, 'not_started', '2026-12-13')).toBeNull();
+		expect(lateStartLabel({ start: '2026-12-01', end: '2026-12-10' }, 'not_started', '2026-12-13')).toBeNull();
+	});
+});
+
+describe('urgency', () => {
+	it('is red when late, amber at 2 working days or fewer, else plain', () => {
+		expect(urgency('2026-12-10', '2026-12-13', 0)).toBe('late');
+		expect(urgency('2026-12-15', '2026-12-13', 2)).toBe('soon');
+		expect(urgency('2026-12-20', '2026-12-13', 5)).toBe('plain');
+	});
+});
+
+describe('laterStartLine', () => {
+	it('says the start once, with the working days', () => {
+		expect(laterStartLine('2026-12-25', '2026-12-13', 7)).toBe('Starts Fri 25 Dec, 7 working days');
+		expect(laterStartLine('2026-12-25', '2026-12-13', 1)).toBe('Starts Fri 25 Dec, 1 working day');
+	});
+	it('is null for work that has started', () => {
+		expect(laterStartLine('2026-12-13', '2026-12-13', 3)).toBeNull();
+	});
+});
+
+describe('freelancer access', () => {
+	it('flags a job that ends after the access end', () => {
+		expect(pastAccessLine('2027-01-01', '2026-12-22', false)).toBe('Ends after your access (Tue 22 Dec). Ask the studio.');
+		expect(pastAccessLine('2026-12-22', '2026-12-22', false)).toBeNull();
+		expect(pastAccessLine('2027-01-01', null, false)).toBeNull();
+		expect(pastAccessLine('2027-01-01', '2026-12-22', true)).toBeNull();
+	});
+	it('shows a banner only in the last week', () => {
+		expect(accessBanner('2026-12-22', '2026-12-13')).toBeNull();
+		expect(accessBanner('2026-12-16', '2026-12-13')).toBe('Your access ends in 3 days, on Wed 16 Dec. Hand over or finish what you can.');
+		expect(accessBanner('2026-12-14', '2026-12-13')).toContain('tomorrow');
+		expect(accessBanner('2026-12-12', '2026-12-13')).toBeNull();
+	});
+});
+
+describe('whyNotSettable', () => {
+	it('names what sets a delivery or review item', () => {
+		expect(whyNotSettable('delivery')).toBe('Set when the final files are delivered');
+		expect(whyNotSettable('review')).toBe("Set by the client's approval");
+		expect(whyNotSettable('internal')).toBeNull();
 	});
 });

@@ -539,3 +539,27 @@ async fn today_names_the_reps_own_time_zone(pool: PgPool) {
     .await;
     assert_eq!(body["time_zone"], "Europe/London");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_fresh_row_carries_the_job_title(pool: PgPool) {
+    let h = harness(pool).await;
+    let w = world(&h).await;
+    h.clock.set(ist(TUE, 10, 0));
+    person_with(
+        &h,
+        &w,
+        Some(w.rep_a),
+        "Anita Rao",
+        "UNKNOWN",
+        "job_title = 'Head of Marketing'",
+    )
+    .await;
+    person_with(&h, &w, Some(w.rep_a), "No Title", "UNKNOWN", "").await;
+    let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        item(&body, "Anita Rao")["job_title"],
+        json!("Head of Marketing")
+    );
+    assert_eq!(item(&body, "No Title")["job_title"], Value::Null);
+}

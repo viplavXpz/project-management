@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
 	import UnfinishedUploads from '$lib/upload/UnfinishedUploads.svelte';
 	import Uploader from '$lib/upload/Uploader.svelte';
@@ -13,7 +14,7 @@
 </svelte:head>
 
 <div class="harness">
-	<h1>Upload harness</h1>
+	<PageHeader title="Upload harness" />
 	<UnfinishedUploads project={data.project} purposes={[data.purpose]} />
 	<Uploader
 		project={data.project}

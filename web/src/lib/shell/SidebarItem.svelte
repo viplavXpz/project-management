@@ -1,0 +1,62 @@
+<script lang="ts">
+	/**
+	 * One item of the sidebar (and of the More sheet): a real link with its icon, its words and its
+	 * count. Its accessible name is the label, then the count's words ("Inbox, 2 waiting": R23),
+	 * folded or open. Folded: the icon alone, the count a dot, the name as a tooltip on hover and on
+	 * keyboard focus (A11Y-2).
+	 */
+	import Icon from '$lib/ui/Icon.svelte';
+	import Tooltip from '$lib/ui/Tooltip.svelte';
+	import { navIcon } from '$lib/ui/icons';
+	import { countLabel, type CountView } from './counts.svelte';
+	import type { NavItem } from './items';
+
+	let {
+		item,
+		view = null,
+		folded = false,
+		currentAs = 'page',
+		onclick
+	}: {
+		/** With its `id`, a walk-through step can point at it (`data-guide="nav-<id>"`). */
+		item: Pick<NavItem, 'label' | 'href' | 'icon' | 'current'> & { id?: string };
+		/** Its count, if it has one now. */
+		view?: CountView | null;
+		folded?: boolean;
+		/** What `current` says: `page` (this link is the page shown) or `true` (the place the
+		 *  person is in, its link going elsewhere: Settings' row while in Settings). */
+		currentAs?: 'page' | 'true';
+		/** Followed (the More sheet closes). */
+		onclick?: () => void;
+	} = $props();
+
+	const label = $derived(countLabel(item.label, view));
+</script>
+
+<Tooltip text={label} side="right" delay={200} disabled={!folded} triggerProps={onclick ? { onclick } : {}}>
+	{#snippet children({ props })}
+		<a
+			{...props}
+			href={item.href}
+			class="ui-navrow"
+			class:folded
+			aria-current={item.current ? currentAs : undefined}
+			aria-label={label}
+			data-nav-item
+			data-marked={view ? '' : undefined}
+			data-guide={item.id ? `nav-${item.id}` : undefined}
+		>
+			<span class="ui-navrow__icon"><Icon path={navIcon(item.icon)} size={folded ? 20 : 19} /></span>
+			<span class="ui-navrow__label">{item.label}</span>
+			{#if view}
+				{#if folded}
+					<span class="ui-navrow__dot" class:accent={view.accent} aria-hidden="true"></span>
+				{:else}
+					<!-- The number is drawn from data-chip (CSS), so the item's visible text is its label and
+					     its name starts with it ("Today, 18 of 50 called": label in name, WCAG 2.5.3). -->
+					<span class="ui-navrow__chip" class:accent={view.accent} aria-hidden="true" data-chip={view.chip}></span>
+				{/if}
+			{/if}
+		</a>
+	{/snippet}
+</Tooltip>

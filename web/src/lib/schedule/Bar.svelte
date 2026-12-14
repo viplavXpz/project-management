@@ -74,6 +74,7 @@
 	class="bar {bar.kind}"
 	class:done={bar.done}
 	class:double={bar.doubleBooked}
+	class:past-access={bar.pastAccess}
 	class:clip-start={clippedStart}
 	class:clip-end={clippedEnd}
 	class:draggable={!!onpress && bar.editable}
@@ -98,7 +99,7 @@
 		aria-hidden="true"
 		style="left:{left}px;width:{width}px;top:{top}px;--bar-text:{colour.text};{dy ? `transform:translateY(${dy}px);` : ''}"
 	>
-		<span class="inner" style:max-width={labelMax !== undefined ? `${labelMax}px` : undefined} style:display={labelMax !== undefined && labelMax < 28 ? 'none' : undefined}>{#if saving}<span class="tag">Saving…</span>{/if}{#if bar.done}<span class="tag">Done</span>{/if}{#if bar.pendingChange}<span class="tag"><Icon path={HOURGLASS} size={12} /></span>{/if}{text}</span>
+		<span class="inner" style:max-width={labelMax !== undefined ? `${labelMax}px` : undefined} style:display={labelMax !== undefined && labelMax < 28 ? 'none' : undefined}>{#if saving}<span class="tag">Saving…</span>{/if}{#if bar.done}<span class="tag">Done</span>{/if}{#if bar.pastAccess}<span class="tag">Past access</span>{/if}{#if bar.pendingChange}<span class="tag"><Icon path={HOURGLASS} size={12} /></span>{/if}{text}</span>
 	</span>
 {/if}
 
@@ -155,6 +156,10 @@
 	}
 	.bar.double {
 		box-shadow: inset 0 -4px 0 0 var(--danger);
+	}
+	/* A freelancer's job that runs past their access end: an amber edge, never colour alone (the row says it too). */
+	.bar.past-access {
+		border: 2px dashed var(--warning);
 	}
 	.bar:focus-visible {
 		outline: 3px solid var(--text-strong);

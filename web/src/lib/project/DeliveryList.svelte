@@ -130,7 +130,7 @@
 	type FinalReviewRef = { milestone_id: string; milestone_name: string; version_id: string; client_number: number };
 	let gate = $state<Record<string, FinalReviewRef | null>>({});
 
-	/** "Client said…" about the review the gate names; once the approval is recorded the files go. */
+	/** "Record the client's answer" about the review the gate names; once the approval is recorded the files go. */
 	let said = $state(false);
 	let saidFor = $state<{ v: FinalVersionStudio; key: string; versionId: string } | null>(null);
 	function recordThenRelease(v: FinalVersionStudio, key: string) {
@@ -286,6 +286,7 @@
 	}
 </script>
 
+{#snippet startButton()}
 	{#if s.can.upload && !s.archived && !s.readOnly && !open}
 		<div class="start">
 			{#if s.deliveryMilestone}
@@ -296,10 +297,15 @@
 			<FormMessage message={messages.start ?? ''} />
 		</div>
 	{/if}
+{/snippet}
+
+	{#if s.finals.length > 0}{@render startButton()}{/if}
 
 	{#if s.finals.length === 0}
 		<EmptyState testid="no-finals" line={s.can.upload && !s.archived && !s.readOnly && !s.deliveryMilestone ? 'No final files yet. Add a final delivery milestone to the plan first.' : 'No final files yet.'} />
 	{/if}
+	<!-- The same order as the brief: the heading, one empty sentence, the button under it. -->
+	{#if s.finals.length === 0}{@render startButton()}{/if}
 
 	{#each s.finals as v (v.id)}
 		{@const blocker = releaseBlocker(v.items)}
@@ -444,7 +450,7 @@
 						<div class="gate" data-testid="release-gate">
 							{#if s.can.record}
 								<button type="button" class="btn quiet" aria-disabled={busy} onclick={() => recordThenRelease(v, `release-${v.id}`)}>
-									Client said…
+									Record the client's answer
 								</button>
 								<p class="hint">If they approved outside the portal, record it with how and when; then the files are delivered.</p>
 							{:else}

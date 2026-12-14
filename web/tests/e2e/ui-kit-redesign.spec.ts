@@ -18,8 +18,8 @@ async function axe(page: Page, what: string, within = 'html') {
 async function big(locator: Locator, what: string) {
 	const box = await locator.boundingBox();
 	expect(box, what).not.toBeNull();
-	expect(Math.round(box!.height * 100) / 100, `${what} height`).toBeGreaterThanOrEqual(44);
-	expect(Math.round(box!.width * 100) / 100, `${what} width`).toBeGreaterThanOrEqual(44);
+	expect(box!.height, `${what} height`).toBeGreaterThanOrEqual(44 - 0.01);
+	expect(box!.width, `${what} width`).toBeGreaterThanOrEqual(44 - 0.01);
 }
 
 const toast = (page: Page, text: string) => page.getByTestId('toast').filter({ hasText: text });
@@ -33,24 +33,28 @@ for (const [name, size] of [
 		test.use({ viewport: size });
 
 		test.beforeEach(async ({ page, request }) => {
+			// The kit page carries a 400-row table now and is slow to wake on a busy machine.
+			test.setTimeout(120_000);
 			const seed = (await (await request.post(`${API}/api/test/seed`)).json()) as { admin_email: string };
 			expect((await page.request.post('/api/test/sign-in-as', { data: { email: seed.admin_email } })).status()).toBe(204);
 			await page.goto('/dev/ui-kit');
 			await page.locator('html[data-hydrated]').waitFor();
 		});
 
-		test(`${name}: top_bar_is_one_row_and_the_account_menu_signs_out`, async ({ page }) => {
-			const bar = page.getByTestId('top-bar').first();
+		// The page itself has the sidebar shell now (no top bar on a desktop page); the kit shows the top
+		// bar that is kept for a client and the review room, in its focused form.
+		test(`${name}: top_bar_is_one_row_and_the_account_menu_opens`, async ({ page }) => {
+			const bar = page.getByTestId('kit-topbar').getByTestId('top-bar');
 			expect((await bar.boundingBox())!.height).toBeLessThanOrEqual(56);
 			await big(bar.getByTestId('account'), 'account');
-			await big(bar.getByTestId('notice-bell'), 'bell');
-			for (const link of await bar.getByRole('navigation', { name: 'Main' }).getByRole('link').all()) await big(link, 'menu link');
+			await big(bar.getByRole('link', { name: 'Back to Alpha' }), 'back');
 			await bar.getByTestId('account').click();
 			const menu = page.getByRole('menu');
-			await expect(menu.getByRole('menuitem')).toHaveText(['Settings', 'Help', /^Admin/, 'Sign out']);
+			await expect(menu.getByRole('menuitem')).toHaveText(['Sign out']);
 			await axe(page, 'account menu');
 			await menu.getByRole('menuitem', { name: 'Sign out' }).click();
-			await expect(page).toHaveURL(/\/sign-in/);
+			await expect(menu).toBeHidden();
+			await expect(page.getByTestId('r-last')).toHaveText('sign out');
 		});
 
 		test(`${name}: page_header_has_one_title_and_a_menu_with_danger_last`, async ({ page }) => {
@@ -165,6 +169,8 @@ for (const [name, size] of [
 			await expect(toast(page, 'Renamed to Sculpt')).toBeVisible();
 			await expect(cell.getByRole('button')).toContainText('Sculpt');
 			await expect(cell.getByRole('button')).toBeFocused();
+			// The kit page is heavy now (a 400-row table): the pointer on the toast stops its 8 s clock while axe reads the page.
+			await toast(page, 'Renamed to Sculpt').hover();
 			await axe(page, 'undo toast');
 			await toast(page, 'Renamed to Sculpt').getByRole('button', { name: 'Undo' }).click();
 			await expect(toast(page, 'Undone')).toBeVisible();
@@ -318,11 +324,14 @@ test('old_addresses_and_landing_pages_per_role', async ({ page, request }) => {
 	await expect(page).toHaveURL(new RegExp(`/projects/${fx.project_id}$`));
 	await expect(page.getByRole('navigation', { name: 'Main' })).toHaveCount(0);
 	await expect(page.getByRole('link', { name: /All projects/ })).toHaveCount(0);
-	// A Lead: the home; /projects still leads there.
+	// A Lead lands on the home, and the sidebar's Projects opens a real list for them too (no hop back to Home).
 	await as(fx.lead.email);
-	await page.goto('/projects?archived=1');
-	await expect(page).toHaveURL(`${WEB}/?archived=1`);
+	await page.goto('/');
 	await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link').first()).toHaveText('Home');
+	await page.goto('/projects?archived=1');
+	await expect(page).toHaveURL(`${WEB}/projects?archived=1`);
+	await expect(page.getByRole('heading', { name: 'Projects', level: 1 })).toBeVisible();
+	await expect(page.getByTestId('list-columns')).toContainText('Delivery');
 });
 
 test('an_artist_lands_on_my_work_and_has_projects', async ({ page, request }) => {

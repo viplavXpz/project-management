@@ -252,7 +252,7 @@ describe('the card', () => {
 	it('a_switched_off_helper_says_so_and_the_card_stays_open', async () => {
 		const { run } = setup([json({ error: 'assistant_off', message: 'x' }, 409), ran('open')]);
 		await run.confirm();
-		expect(run.message).toBe('The helper is switched off. An admin can turn it on in Admin, System.');
+		expect(run.message).toBe('The helper is switched off. An admin can turn it on in Settings > AI helper.');
 		expect(run.state).toBe('open');
 	});
 });

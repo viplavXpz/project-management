@@ -11,7 +11,7 @@ pub const CHAT: &str = "/api/assistant/chat";
 pub const STATUS: &str = "/api/assistant/status";
 
 /// The sentence of a switched-off helper (controller ruling 6).
-pub const OFF: &str = "The helper is switched off. An admin can turn it on in Admin, System.";
+pub const OFF: &str = "The helper is switched off. An admin can turn it on in Settings, AI helper.";
 
 /// Turn the helper on for the studio with these limits (Task 2.3 adds the admin route).
 pub async fn switch_on(h: &Harness, daily_messages: i32, monthly_tokens: i64) {

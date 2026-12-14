@@ -45,3 +45,54 @@ export function templateProblem(t: WaTemplate, all: WaTemplate[]): string | null
 	if (t.param_names.some((n) => !/^[a-z0-9_]{1,100}$/.test(n))) return 'Meta names use lower-case letters, digits and underscores.';
 	return null;
 }
+
+const LANGUAGES: { value: string; label: string }[] = [
+	{ value: 'en', label: 'English' },
+	{ value: 'en_US', label: 'English (US)' },
+	{ value: 'en_GB', label: 'English (UK)' },
+	{ value: 'hi', label: 'Hindi' },
+	{ value: 'bn', label: 'Bengali' },
+	{ value: 'gu', label: 'Gujarati' },
+	{ value: 'kn', label: 'Kannada' },
+	{ value: 'ml', label: 'Malayalam' },
+	{ value: 'mr', label: 'Marathi' },
+	{ value: 'pa', label: 'Punjabi' },
+	{ value: 'ta', label: 'Tamil' },
+	{ value: 'te', label: 'Telugu' },
+	{ value: 'ur', label: 'Urdu' },
+	{ value: 'ar', label: 'Arabic' },
+	{ value: 'fr', label: 'French' },
+	{ value: 'de', label: 'German' },
+	{ value: 'es', label: 'Spanish' },
+	{ value: 'pt_BR', label: 'Portuguese (Brazil)' }
+];
+
+/** A language by its name ("Hindi" for `hi`); a code that is not in the list stays as it is. */
+export function languageName(code: string): string {
+	return LANGUAGES.find((l) => l.value === code)?.label ?? code;
+}
+
+/** The languages to choose from, by name; a code the list does not know is kept at the end, so a
+ *  template saved with it is never silently changed. */
+export function languageOptions(current: string): { value: string; label: string }[] {
+	return LANGUAGES.some((l) => l.value === current) || !current ? LANGUAGES : [...LANGUAGES, { value: current, label: current }];
+}
+
+/** What a template's row says under its name: the language, and the fields it fills. */
+export function rowDetail(t: Pick<WaTemplate, 'language' | 'params'>): string {
+	const fields = t.params.map((p) => (FIELD_LABEL[p] ?? p).toLowerCase());
+	return [languageName(t.language), fields.length ? `fills ${fields.join(', ')}` : ''].filter(Boolean).join(' · ');
+}
+
+/** The first line of what a template says, for the list (cut at 90 characters). */
+export function previewLine(preview: string): string {
+	const first = preview.split('\n').find((l) => l.trim() !== '')?.trim() ?? '';
+	return first.length > 90 ? `${first.slice(0, 89)}…` : first;
+}
+
+/** What to do when the number's quality is not good; '' when it is fine or not known. */
+export function healthAdvice(h: NumberHealth): string {
+	if (h.rating === 'YELLOW') return 'Send fewer first messages and only to people who expect them, until it recovers.';
+	if (h.rating === 'RED') return 'Stop sending first messages for now and ask the person who runs the WhatsApp account to look at it.';
+	return '';
+}

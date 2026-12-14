@@ -2,8 +2,8 @@
 	Notification settings (Plan 7 D5, D6, D9): which categories reach the person by email and
 	WhatsApp (switches; Email for Reviews, and so on), the WhatsApp master switch, the time zone,
 	what happens at night, and a test message. Every switch saves at once. Admin alerts are listed
-	without switches: they cannot be turned off. "Choose topics" opens the table; at phone width
-	it becomes one block per topic.
+	without switches: they cannot be turned off. The topics stand on the page ("What to tell me
+	about"), not behind a button; at phone width they become one block per topic.
 -->
 <script lang="ts">
 	import { sendJson } from '$lib/api/client';
@@ -24,12 +24,16 @@
 	import { canonicalZone, detectTimeZone, zoneOptions } from './timezone';
 	import type { CategoryRow, ChannelKey, NotifySettings } from './types';
 
-	let { settings, readOnly = false }: { settings: NotifySettings; readOnly?: boolean } = $props();
+	let { settings, readOnly = false, client = false }: {
+		settings: NotifySettings;
+		readOnly?: boolean;
+		/** A client has no Admin: the missing-number sentence points to their contact at the studio. */
+		client?: boolean;
+	} = $props();
 
 	const m = useMutator();
 	let message = $state('');
 	let attempt = $state(0);
-	let topics = $state(false);
 
 	const detected = detectTimeZone();
 	const zone = $derived(canonicalZone(settings.time_zone.tz));
@@ -37,6 +41,8 @@
 	/** Email reaches this person: an address, and mail to it has not stopped (bounces). */
 	const emailOn = $derived(!!settings.email.address && !settings.email.suppressed);
 	const channels: ChannelKey[] = ['email', 'whatsapp'];
+	/** Only when something is off: the sentence says what, and why. */
+	const waWhy = $derived(!settings.whatsapp.available || !settings.whatsapp.on || settings.whatsapp.unreachable || settings.whatsapp.opted_out_by_reply);
 
 	// One at a time, in order: a second switch clicked while the first is still saving waits its
 	// turn instead of being dropped.
@@ -95,17 +101,23 @@
 		<ul class="ways">
 			<li>
 				<div class="what">
-					<label for="email-switch" class="name">Email</label>
+					<span class="name" id="email-name">Email</span>
 					<span class="detail">{settings.email.address ?? 'No address on your account'}</span>
+					{#if emailOn}<span id="email-note" class="detail why">Sign-in codes and alerts use email, so it cannot be turned off.</span>{/if}
 				</div>
-				<!-- On only when there is an address that mail reaches; it cannot be switched off here. -->
-				<input id="email-switch" type="checkbox" role="switch" class="switch" checked={emailOn} disabled aria-describedby={emailOn ? 'email-always' : settings.email.suppressed ? 'email-stopped' : undefined} />
+				<!-- It cannot be switched off here: the words say so, not a switch that does nothing. -->
+				<span class="always" id="email-state" data-testid="email-always">{emailOn ? 'Always on' : 'Not reaching you'}</span>
 			</li>
 			<li>
 				<div class="what">
 					<label for="wa-switch" class="name">WhatsApp</label>
 					<span class="detail">{settings.whatsapp.phone ? `ends in ${settings.whatsapp.phone.slice(-4)}` : ''}</span>
+					<!-- The reason stands right under the switch it explains. -->
+					{#if waWhy}
+						<span id="wa-status" class="detail why" data-testid="wa-status">{whatsappStatus(settings)}{#if !settings.whatsapp.phone} {client ? 'Ask your contact at the studio to add your phone number.' : 'Ask an Admin to add your phone number.'}{/if}</span>
+					{/if}
 				</div>
+				<span class="state" id="wa-state" aria-hidden="true">{settings.whatsapp.on && settings.whatsapp.available ? 'On' : 'Off'}</span>
 				<input
 					id="wa-switch"
 					type="checkbox"
@@ -114,15 +126,10 @@
 					checked={settings.whatsapp.on && settings.whatsapp.available}
 					disabled={!settings.whatsapp.available || readOnly}
 					onchange={(e) => setWhatsapp(e.currentTarget)}
-					aria-describedby={!settings.whatsapp.available || !settings.whatsapp.on || settings.whatsapp.unreachable || settings.whatsapp.opted_out_by_reply ? 'wa-status' : undefined}
+					aria-describedby={waWhy ? 'wa-status' : undefined}
 				/>
 			</li>
 		</ul>
-		{#if emailOn}<p id="email-always" class="note">Email is always on: sign-in codes and alerts use it.</p>{/if}
-		<!-- Only when something is off: the sentence says what, and why. -->
-		{#if !settings.whatsapp.available || !settings.whatsapp.on || settings.whatsapp.unreachable || settings.whatsapp.opted_out_by_reply}
-			<p id="wa-status" class="note">{whatsappStatus(settings)}</p>
-		{/if}
 		{#if settings.email.suppressed}<p id="email-stopped" class="note warn">{emailStatus(settings)}</p>{/if}
 		{#if outsideSentence(settings)}
 			<p class="note" role="status" data-testid="sending-off">{outsideSentence(settings)}</p>
@@ -132,16 +139,10 @@
 			</p>
 		{/if}
 		<FormMessage {message} {attempt} />
-		<p class="topics">
-			<button type="button" class="btn quiet" aria-expanded={topics} aria-controls="topics" onclick={() => (topics = !topics)}>
-				{topics ? 'Hide topics' : 'Choose topics'}
-			</button>
-		</p>
 	</section>
 
-	{#if topics}
-		<section id="topics" aria-labelledby="what">
-			<h2 id="what" class="label">What you hear about</h2>
+	<section id="topics" aria-labelledby="what">
+			<h2 id="what" class="label">What to tell me about</h2>
 			<p class="note first">Everything is on until you turn it off. Notifications in the portal are always kept.</p>
 			<table class="prefs data">
 				<caption class="sr-only">Which notifications reach you by email and by WhatsApp</caption>
@@ -192,7 +193,6 @@
 				</tbody>
 			</table>
 		</section>
-	{/if}
 
 	<section aria-labelledby="when">
 		<h2 id="when" class="label">When we send</h2>
@@ -204,7 +204,7 @@
 			{/snippet}
 		</Field>
 		<p class="note" data-testid="quiet-hours">
-			Quiet hours: 9 pm – 9 am (your time). Messages created then wait until 9 am. Sign-in codes and system alerts are never held.
+			Quiet hours are fixed: 9 pm to 9 am, your time. Messages created then wait until 9 am. Sign-in codes and system alerts are never held.
 		</p>
 	</section>
 
@@ -212,7 +212,7 @@
 		<h2 id="test" class="label">Try it</h2>
 		<p class="note first" data-testid="test-intro">{testIntro(settings)}</p>
 		<button type="button" class="btn quiet" aria-disabled={m.busy || readOnly} onclick={() => !readOnly && sendTest()}>
-			Send me a test message
+			Send a test to my email
 		</button>
 	</section>
 </div>
@@ -266,12 +266,22 @@
 		font: var(--t-strong);
 		color: var(--text-strong);
 	}
+	.always {
+		font: var(--t-label);
+		color: var(--text-strong);
+		white-space: nowrap;
+	}
+	.why {
+		flex-basis: 100%;
+	}
+	.state {
+		margin-inline-start: auto;
+		font: var(--t-label);
+		color: var(--text-strong);
+	}
 	.detail {
 		color: var(--text-2);
 		overflow-wrap: anywhere;
-	}
-	.topics {
-		margin: var(--space-3) 0 0;
 	}
 	.prefs th,
 	.prefs td {
@@ -306,8 +316,14 @@
 	.always {
 		color: var(--text-2);
 	}
-	/* Phone width: one block per topic, switches beside their channel names. */
+	/* Phone width: "Always on" goes under the email line, not beside it; one block per topic. */
 	@media (max-width: 767px) {
+		.ways li:has(#email-state) {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: var(--space-1);
+			padding: var(--space-2) 0;
+		}
 		.prefs,
 		.prefs tbody,
 		.prefs tr,

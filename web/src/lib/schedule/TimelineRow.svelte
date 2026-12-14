@@ -213,6 +213,13 @@
 		min-width: 16px;
 		height: 16px;
 		text-align: left;
+		overflow: visible;
+	}
+	/* A 24 px target around the 16 px strip, in the free space above and below it. */
+	.double-text.hit::after {
+		content: '';
+		position: absolute;
+		inset: -4px 0;
 	}
 	.double-text {
 		position: absolute;

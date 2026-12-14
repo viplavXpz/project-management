@@ -237,6 +237,19 @@ mod tests {
     }
 
     #[test]
+    fn the_setup_checklist_knows_every_required_name() {
+        // `domain::setup` writes a setting's name into a detail only if it is one of its own
+        // `SETTING_NAMES`: a required name missing there would be dropped from "Missing on the
+        // server".
+        for name in REQUIRED {
+            assert!(
+                domain::setup::SETTING_NAMES.contains(&name),
+                "{name} is required by calling but not in domain::setup::SETTING_NAMES"
+            );
+        }
+    }
+
+    #[test]
     fn the_missing_variables_are_named_never_valued() {
         assert_eq!(missing_settings(|_| None), REQUIRED.to_vec());
         let some = |k: &str| match k {

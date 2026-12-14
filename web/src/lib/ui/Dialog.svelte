@@ -1,3 +1,8 @@
+<script lang="ts" module>
+	/** Each open dialog's opener, by the dialog's id (`data-dialog-id`). */
+	const openers = new Map<string, () => HTMLElement | null>();
+</script>
+
 <script lang="ts">
 	/**
 	 * Dialog: the one modal window of the app (Bits UI Dialog underneath).
@@ -27,6 +32,7 @@
 	import { Dialog } from 'bits-ui';
 	import type { Snippet } from 'svelte';
 	import { guides } from '$lib/guides/run.svelte';
+	import { markDialogOpen } from './dialog-flag';
 
 	let {
 		open = $bindable(false),
@@ -64,9 +70,36 @@
 
 	// The focused control at the moment it opens: where focus returns on close. Captured before
 	// the DOM updates (`$effect.pre`), because Bits moves focus into the dialog as it mounts.
+	// A dialog opened by another one as that one closes (the consent asked after a change) finds
+	// the focus still on the first one's button, which is gone by the time this one closes: then
+	// the focus goes where the first one's would have gone (FIND-1).
+	const uid = $props.id();
 	let returnTo: HTMLElement | null = null;
+	let chained: HTMLElement | null = null;
 	$effect.pre(() => {
-		if (open && typeof document !== 'undefined') returnTo = document.activeElement as HTMLElement | null;
+		if (!open || typeof document === 'undefined') return;
+		returnTo = document.activeElement as HTMLElement | null;
+		const host = returnTo?.closest?.('[data-dialog-id]')?.getAttribute('data-dialog-id');
+		chained = host && host !== uid ? (openers.get(host)?.() ?? null) : null;
+	});
+	$effect(() => {
+		openers.set(uid, () => returnTo);
+		return () => openers.delete(uid);
+	});
+
+	// `html[data-dialog-open]` while it is open (R8): the phone's bottom bar hides behind it. Cleared
+	// as soon as it starts closing, so the control focus goes back to is drawn again by then.
+	let release: (() => void) | null = null;
+	$effect.pre(() => {
+		if (open && !release) release = markDialogOpen();
+		if (!open && release) {
+			release();
+			release = null;
+		}
+	});
+	$effect(() => () => {
+		release?.();
+		release = null;
 	});
 
 	function openAutoFocus(event: Event) {
@@ -78,12 +111,13 @@
 	}
 
 	function closeAutoFocus(event: Event) {
-		const target = returnTo?.isConnected ? returnTo : returnFocus?.();
+		const target = returnTo?.isConnected ? returnTo : chained?.isConnected ? chained : returnFocus?.();
 		if (target) {
 			event.preventDefault();
 			target.focus();
 		}
 		returnTo = null;
+		chained = null;
 	}
 </script>
 
@@ -91,6 +125,7 @@
 	<Dialog.Portal>
 		<Dialog.Overlay class="ui-overlay {className}" />
 		<Dialog.Content
+			data-dialog-id={uid}
 			class="ui-dialog {size} {className}"
 			escapeKeydownBehavior={dismissible ? 'close' : 'ignore'}
 			interactOutsideBehavior="ignore"

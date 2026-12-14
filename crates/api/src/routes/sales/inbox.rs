@@ -69,6 +69,8 @@ pub struct InboxItem {
     pub name: String,
     pub company_name: Option<String>,
     pub owner_id: Option<Uuid>,
+    /// The owner's name; null when unassigned.
+    pub owner_name: Option<String>,
     /// No rep yet: press Claim before replying.
     pub unassigned: bool,
     pub channels: Vec<InboxChannelWait>,
@@ -158,8 +160,23 @@ async fn list(
         Some(c) => Some(decode_cursor(c).ok_or_else(|| ApiError::BadBody(Some("cursor".into())))?),
     };
     let limit = q.limit.unwrap_or(30).clamp(1, 100);
-    let mut rows = with_user(&state.db, user.0.user_id, async |c| {
-        store::list(c, filter, channel, after, limit + 1).await
+    let (mut rows, owners) = with_user(&state.db, user.0.user_id, async |c| {
+        let rows = store::list(c, filter, channel, after, limit + 1).await?;
+        let ids: Vec<Uuid> = rows.iter().filter_map(|r| r.owner_id).collect();
+        let names: Vec<(Uuid, String)> = if ids.is_empty() {
+            Vec::new()
+        } else {
+            sqlx::query_as("select id, display_name from app.users where id = any($1)")
+                .bind(&ids)
+                .fetch_all(&mut *c)
+                .await?
+        };
+        Ok::<_, sqlx::Error>((
+            rows,
+            names
+                .into_iter()
+                .collect::<std::collections::HashMap<_, _>>(),
+        ))
     })
     .await?;
     let more = rows.len() as i64 > limit;
@@ -186,6 +203,7 @@ async fn list(
             person_id: r.person_id,
             name: r.name,
             company_name: r.company_name,
+            owner_name: r.owner_id.and_then(|o| owners.get(&o).cloned()),
             owner_id: r.owner_id,
             waiting_since: r.waiting_since,
             preview: r.needs_preview,

@@ -12,6 +12,7 @@ import { createHmac } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { pickDate, pickOption } from './controls';
+import { countName, goTo, itemName, mainNav } from './nav';
 import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -306,7 +307,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 
 	await test.step('setup: the lead adds the brochure file', async () => {
 		await signInAs(page, f.lead.email);
-		await page.goto('/sales/settings/email');
+		await page.goto('/settings/sales/email');
 		await hydrated(page);
 		await page
 			.getByTestId('brochure-file')
@@ -484,7 +485,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		if (!broken) {
 			const row = page.getByTestId('inbox-row').filter({ hasText: sp.name });
 			await expect(row).toBeVisible();
-			await expect.soft(page.getByTestId('inbox-count')).toHaveText('1');
+			await expect.soft(mainNav(page).getByRole('link', { name: itemName('Inbox') })).toHaveAccessibleName(countName('Inbox', 1));
 			rec.note(`inbox row text: ${(await row.innerText()).replace(/\s+/g, ' ')}`);
 			await rec.check(page, 'Inbox list');
 			await row.click();
@@ -493,7 +494,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 			await rec.check(page, 'Inbox, a row open');
 		} else {
 			// The rep works round it: the person's WhatsApp tab.
-			const badge = await page.getByTestId('inbox-count').innerText().catch(() => '(none)');
+			const badge = await mainNav(page).getByRole('link', { name: itemName('Inbox') }).getAttribute('aria-label').catch(() => '(none)');
 			rec.note(`Inbox tab count while the page is broken: ${badge}`);
 			await page.goto(`/sales/people/${second}?tab=whatsapp`);
 			await hydrated(page);
@@ -513,8 +514,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 	});
 
 	await test.step('the target counter moved', async () => {
-		await page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Today' }).click();
-		await hydrated(page);
+		await goTo(page, 'Today');
 		await expect(page.getByTestId('today-progress')).toHaveText('2 of 50 called');
 		await rec.shot(page, 'today-after');
 	});
@@ -564,14 +564,13 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		await hydrated(page);
 		await expect(page.getByTestId('today-viewing')).toContainText("You are viewing Ravi's day");
 		await expect.soft(page.getByTestId('start-calling')).toHaveCount(0);
-		await expect.soft(page.getByTestId('today-due')).toContainText(mine[0].name);
+		await expect.soft(page.getByTestId('today-list')).toContainText(mine[0].name);
 		await rec.shot(page, 'rep-day-readonly');
 		await rec.check(page, "Today, the lead viewing a rep's day");
 	});
 
 	await test.step('Parked: bring back', async () => {
-		await page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Parked' }).click();
-		await hydrated(page);
+		await goTo(page, 'Parked');
 		await expect(page.getByTestId('parked-row')).toHaveCount(1);
 		await expect(page.getByTestId('parked-row')).toContainText(parkedPerson.name);
 		await rec.shot(page, 'parked');
@@ -584,8 +583,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 
 	let importUrl = '';
 	await test.step('Imports: the spreadsheet', async () => {
-		await page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Imports' }).click();
-		await hydrated(page);
+		await goTo(page, 'Imports');
 		await rec.shot(page, 'imports');
 		await rec.check(page, 'Imports');
 		await page.getByTestId('import-file').setInputFiles(SHEET);
@@ -628,11 +626,10 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 	});
 
 	await test.step('Numbers by import list and the CSV', async () => {
-		await page.getByRole('navigation', { name: 'Sales' }).getByRole('link', { name: 'Numbers' }).click();
-		await hydrated(page);
+		await goTo(page, 'Numbers');
 		await rec.shot(page, 'numbers');
 		await rec.check(page, 'Numbers');
-		await pickOption(page.getByRole('combobox', { name: 'Cut by' }), 'Import list');
+		await page.getByRole('group', { name: 'Cut by' }).getByRole('button', { name: 'Import list', exact: true }).click();
 		await expect(page).toHaveURL(/by=list/);
 		await hydrated(page);
 		rec.note(`numbers rows by list: ${(await page.getByTestId('numbers-row').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')).join(' | ')}`);
@@ -677,9 +674,8 @@ journey('J3', 'leave and cover', async ({ page, rec, browser, f }) => {
 
 	await test.step('the lead sets rep A away with rep B covering', async () => {
 		await signInAs(page, f.lead.email);
-		await page.goto('/sales/settings');
-		await hydrated(page);
-		await expect(page).toHaveURL(/\/sales\/settings\/statuses$/);
+		await goTo(page, 'Statuses', { area: 'Settings' });
+		await expect(page).toHaveURL(/\/settings\/sales\/statuses$/);
 		await rec.shot(page, 'settings');
 		await rec.check(page, 'Sales settings (lead)');
 		// Cover for leave is on the Team page, in the row menu.
@@ -708,7 +704,7 @@ journey('J3', 'leave and cover', async ({ page, rec, browser, f }) => {
 		await hydrated(page);
 		for (const p of due) await expect(page.getByTestId('today-list')).toContainText(p.name);
 		await expect.soft(page.getByTestId('today-list')).toContainText('covering for');
-		rec.note(`rep B due section: ${(await page.getByTestId('today-due').innerText()).replace(/\s+/g, ' ')}`);
+		rec.note(`rep B due section: ${(await page.getByTestId('today-list').innerText()).replace(/\s+/g, ' ')}`);
 		await rec.shot(page, 'repB-today-covering');
 		await rec.check(page, 'Today (covering rep)');
 		// The covering rep can open a covered person.
@@ -855,7 +851,7 @@ const SALES_PATHS = (f: SalesFixture) => [
 	'/sales/numbers',
 	'/sales/imports',
 	'/sales/parked',
-	'/sales/settings'
+	'/settings/sales'
 ];
 
 journey('J5', 'outsiders', async ({ page, rec, seed, f }) => {

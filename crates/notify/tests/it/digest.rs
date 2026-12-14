@@ -152,7 +152,7 @@ async fn digest_sections_on_fixture(pool: PgPool) {
     assert_eq!(
         texts(&s.waiting),
         vec![
-            "Kestrel film: feedback on Lighting V3, with the client 7 days (since Tue 1 Dec), due Fri 4 Dec, overdue by 4 days"
+            "Kestrel film: feedback on Lighting V3, with the client 7 days (since Tue 1 Dec), due Fri 4 Dec, late by 4 days"
         ]
     );
     assert_eq!(
@@ -185,7 +185,7 @@ async fn digest_sections_on_fixture(pool: PgPool) {
     );
     assert!(text.contains("\nWaiting on the client\n- Kestrel film: feedback on Lighting V3"));
     for heading in [
-        "Overdue",
+        "Late",
         "At risk",
         "Due this week",
         "Decisions recorded since the last summary",

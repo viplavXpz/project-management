@@ -86,7 +86,7 @@ const STATE_MAX_AGE_SECS: i64 = 600;
 const STATE_MAC_LABEL: &[u8] = b"xp-sales-google-v1";
 const MAX_AUTH_CODE_CHARS: usize = 2048;
 /// Where the browser lands after the consent, with `?google=<outcome>`.
-const SETTINGS_PAGE: &str = "/sales/settings";
+const SETTINGS_PAGE: &str = "/settings/email";
 
 /// The connection as the rep sees it. Never a token.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -108,13 +108,16 @@ struct Attempt {
     r: String,
 }
 
-/// A same-origin page of the sales area to come back to; anything else is the settings page.
+/// A same-origin page to come back to: a page of the sales area (a lead's page, or the retired
+/// `/sales/settings/email` of a person who left for Google before the release, which the web
+/// sends on), or the Email settings page itself; anything else is the Email settings page.
 fn sales_return_to(raw: Option<&str>) -> String {
     let path = auth::google::sanitize_return_to(raw);
-    if path.starts_with("/sales/") || path == "/sales" {
+    let bare = path.split(['?', '#']).next().unwrap_or("");
+    if path.starts_with("/sales/") || path == "/sales" || bare == SETTINGS_PAGE {
         path
     } else {
-        format!("{SETTINGS_PAGE}#email")
+        SETTINGS_PAGE.to_string()
     }
 }
 
@@ -175,10 +178,7 @@ fn found(location: &str, set_cookies: Vec<HeaderValue>) -> Result<Response, ApiE
 }
 
 fn back_to_settings(outcome: &str, set_cookies: Vec<HeaderValue>) -> Result<Response, ApiError> {
-    found(
-        &with_outcome(&format!("{SETTINGS_PAGE}#email"), outcome),
-        set_cookies,
-    )
+    found(&with_outcome(SETTINGS_PAGE, outcome), set_cookies)
 }
 
 fn clear_state_cookie(state: &AppState) -> Result<HeaderValue, ApiError> {
@@ -238,15 +238,15 @@ struct ConnectQuery {
     return_to: Option<String>,
 }
 
-/// `GET /api/sales/google/connect?return_to=/sales/…`: `302` to Google's consent page (offline
+/// `GET /api/sales/google/connect?return_to=/sales/…` (or `/settings/email`): `302` to Google's consent page (offline
 /// access, a fresh consent, exactly the three scopes, the rep's own address as the hint), with a
-/// signed state cookie bound to the rep. The rep comes back to `return_to` (a sales page; default
-/// the settings page's Email section) with `?google=<outcome>`. Without email set up: straight
+/// signed state cookie bound to the rep. The rep comes back to `return_to` (a sales page or
+/// `/settings/email`; default `/settings/email`, the Email settings page) with `?google=<outcome>`. Without email set up: straight
 /// back with `google=not_set_up`.
 #[utoipa::path(
     get, path = "/api/sales/google/connect", tag = "sales",
     security(("session" = [])),
-    params(("return_to" = Option<String>, Query, description = "A sales page to come back to")),
+    params(("return_to" = Option<String>, Query, description = "A sales page, or /settings/email, to come back to")),
     responses((status = 302, description = "To Google, or back to the page"), (status = 404))
 )]
 async fn connect(
@@ -297,7 +297,7 @@ struct CallbackQuery {
 
 /// `GET /api/sales/google/callback`: Google sends the rep back here. On success the tokens are
 /// sealed and stored, the first mailbox check is queued, and the browser goes to
-/// `/sales/settings?google=connected#email`. Otherwise nothing is stored and the outcome is one
+/// `/settings/email?google=connected`. Otherwise nothing is stored and the outcome is one
 /// of `declined`, `wrong_account`, `missing_access`, `not_set_up`, `failed`.
 #[utoipa::path(
     get, path = "/api/sales/google/callback", tag = "sales",

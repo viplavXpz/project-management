@@ -11,6 +11,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import InlineEdit from '$lib/ui/InlineEdit.svelte';
 	import Select from '$lib/ui/Select.svelte';
+	import { countryNameOf } from './local-time';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { personPatcher } from './api';
 	import { PEOPLE_MESSAGES, PHONE_MESSAGES } from './messages';
@@ -19,6 +20,7 @@
 	import type { PersonDetail } from './types';
 
 	let { person }: { person: PersonDetail } = $props();
+	const countryName = $derived(countryNameOf(person.country));
 
 	const patcher = $derived(personPatcher(person.id, () => person.updated_at));
 	const ref = $derived({
@@ -184,6 +186,7 @@
 			<dt>Country</dt>
 			<dd>
 				<InlineEdit as="text" label="Country code" value={person.country ?? ''} required={false} placeholder="IN" maxlength={2} save={field('country')} messages={PEOPLE_MESSAGES} />
+				{#if countryName}<span class="country-name" data-testid="country-name">{countryName}</span>{/if}
 			</dd>
 		</div>
 	</dl>
@@ -200,6 +203,7 @@
 				data-testid="opt-dnc"
 			/> Do not contact</label
 		>
+		{#if person.do_not_contact}<p class="dnc-note" data-testid="dnc-note">This lead will not appear in Today.</p>{/if}
 		<label class="check"
 			><input
 				type="checkbox"
@@ -249,6 +253,13 @@
 </Dialog>
 
 <style>
+	.country-name,
+	.dnc-note {
+		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
 	.head {
 		display: grid;
 		gap: var(--space-4);

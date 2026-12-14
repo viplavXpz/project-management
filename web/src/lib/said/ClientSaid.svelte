@@ -445,7 +445,7 @@
 				{/if}
 				{#if c.kind === 'plan' && c.problem}<p class="warn">{c.problem}</p>{/if}
 				{#if c.kind === 'approve'}
-					{#each unsent as u (u.name)}
+					{#each unsent as u, ui (`${ui}:${u.name}`)}
 						<p class="warn" data-testid="not-sent">{u.count} unsent {u.count === 1 ? 'comment' : 'comments'} by {u.name} will not be sent.</p>
 					{/each}
 					{#if forApproval?.panel.logged.length}
@@ -518,7 +518,7 @@
 	{/if}
 {/snippet}
 
-<Dialog {open} title="Client said…" class="said" dismissible={false}>
+<Dialog {open} title="Record the client's answer" class="said" dismissible={false}>
 	{#if overview}<p class="project">{overview.project.name}, {client}</p>{/if}
 	{#if failed}
 		<FormMessage message={NETWORK_ERROR} />

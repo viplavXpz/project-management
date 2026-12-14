@@ -28,3 +28,11 @@ export function aboutUsd(usd: number): string {
 	const rounded = usd >= 100 ? Math.round(usd) : Math.round(usd * 100) / 100;
 	return `about $${rounded.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 }
+
+/** "$0", "$0.45", "$12": a figure to read next to a limit, never "nothing" or "about". */
+export function moneyText(usd: number): string {
+	if (usd <= 0) return '$0';
+	if (usd < 0.01) return 'under $0.01';
+	const rounded = usd >= 100 ? Math.round(usd) : Math.round(usd * 100) / 100;
+	return `$${rounded.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+}

@@ -500,6 +500,15 @@ pub async fn get_role(
     row.map(role_from_row).transpose()
 }
 
+/// The name of one role of the studio (`None` when unknown, in another studio, or not readable
+/// in the context: a client reads client roles only).
+pub async fn name_of(conn: &mut PgConnection, id: RoleId) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("select name from app.roles where id = $1")
+        .bind(id.as_uuid())
+        .fetch_optional(conn)
+        .await
+}
+
 /// Serialise every change that can alter who the active Admins are, per studio: a transaction-
 /// scoped advisory lock, released at commit or rollback. Take it BEFORE reading anything the
 /// last-admin guard depends on, so a second concurrent change re-reads the committed result of

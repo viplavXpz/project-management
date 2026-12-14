@@ -35,7 +35,7 @@
 {#if review && (review.nobody_can_send || review.nobody_can_approve)}
 	<p class="warn" data-testid="nobody-can-note">
 		Nobody at the client can {review.nobody_can_send && review.nobody_can_approve ? 'send feedback or approve' : review.nobody_can_send ? 'send feedback' : 'approve'} in
-		the portal. Record what they tell you with Client said…
+		the portal. Record what they tell you with "Record the client's answer".
 	</p>
 {/if}
 {#if shown.length > 0}

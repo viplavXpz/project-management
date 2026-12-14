@@ -1,0 +1,982 @@
+<script lang="ts" module>
+	import {
+		columnFilteringFeature,
+		columnOrderingFeature,
+		columnSizingFeature,
+		columnVisibilityFeature,
+		rowSortingFeature,
+		tableFeatures
+	} from '@tanstack/svelte-table';
+
+	/** TanStack Table keeps the columns' state (shown, order, widths, sort, filters); the server
+	 *  does the sorting and filtering, so both are manual and no row model is registered. */
+	const features = tableFeatures({
+		columnVisibilityFeature,
+		columnOrderingFeature,
+		columnSizingFeature,
+		rowSortingFeature,
+		columnFilteringFeature
+	});
+
+	/** A change of a cell, handed to the page to send. `undo` is true when it puts a value back. */
+	export interface CellChange<Row> {
+		row: Row;
+		column: import('./columns').ColumnDef<Row>;
+		value: unknown;
+		undo: boolean;
+	}
+</script>
+
+<script lang="ts" generics="Row extends { id: string }">
+	/**
+	 * DataTable: a server-driven table. Rows come from a `Rows` store (pages of 100 as the person
+	 * scrolls), the sort and filters from the `view`; every change goes up through `onviewchange`
+	 * and the page decides what to read. Only the rows on screen exist (TanStack Virtual, 44 px
+	 * each); the heading row and the Name column stay in view; under 768 px each row is the page's
+	 * `phoneRow` and there is no grid.
+	 *
+	 * Keyboard: Tab enters the grid at one cell (the rest are not tab stops); arrows move, Enter, F2,
+	 * a double click or typing edits, Space ticks the row, Ctrl+Enter opens it. On a cell that cannot
+	 * be edited Enter opens the lead too (the same on every table; said in the grid's description).
+	 *
+	 * Screen readers: `role="grid"`, `aria-rowcount`, `aria-rowindex`, `aria-colcount`, `aria-sort`;
+	 * the count and "N filters on" are announced (FilterBar); a saved or refused cell is toasted.
+	 */
+	import { createTable } from '@tanstack/svelte-table';
+	import { createVirtualizer, defaultRangeExtractor } from '@tanstack/svelte-virtual';
+	import { get } from 'svelte/store';
+	import { tick, untrack, type Snippet } from 'svelte';
+	import { goto } from '$app/navigation';
+	import EmptyState from '../EmptyState.svelte';
+	import Popover from '../Popover.svelte';
+	import {
+		DEFAULT_ROW_HEIGHT as ROW,
+		MAX_WIDTH,
+		TICK_WIDTH,
+		type ColumnDef,
+		before,
+		byId,
+		describeValue,
+		dropOn,
+		patchFor,
+		shownIds,
+		textOf,
+		valueOf
+	} from './columns';
+	import CellEditor from './edit/CellEditor.svelte';
+	import { CellSelection } from './edit/selection.svelte';
+	import { Saves } from './edit/saves.svelte';
+	import ColumnsPanel from './ColumnsPanel.svelte';
+	import FilterBar from './FilterBar.svelte';
+	import FilterEditor from './FilterEditor.svelte';
+	import HeadCell from './HeadCell.svelte';
+	import { fitWidths, headerMin } from './fit';
+	import { gridKey, keysLine } from './keys';
+	import KeysHint from './KeysHint.svelte';
+	import Menu from '../Menu.svelte';
+	import type { Rows } from './rows.svelte';
+	import {
+		type View,
+		type ViewFilter,
+		clearFilters,
+		filterCount,
+		hideColumn,
+		nextSort,
+		putFilter,
+		removeFilter,
+		reorder,
+		resize,
+		setSort,
+		widthsOf
+	} from './view';
+
+	type Section = { key: string; label: string };
+	type Item = { kind: 'section'; key: string; label: string } | { kind: 'row'; row: Row; index: number };
+
+	let {
+		columns: columnsIn,
+		view,
+		onviewchange,
+		rows,
+		label,
+		noun = 'people',
+		singular = noun,
+		rowHref,
+		selectable = true,
+		selected = $bindable([]),
+		allMatching = $bindable(false),
+		sortable = true,
+		editable = true,
+		rowNoun = 'row',
+		onedit,
+		sectionOf,
+		rowNote,
+		viewbar,
+		rowActions,
+		actionsWidth = 0,
+		phoneRow,
+		toolbar,
+		menu,
+		emptyLine,
+		empty
+	}: {
+		/** Every column this person may use (a rep's list has no Owner). */
+		columns: ColumnDef<Row>[];
+		/** The view being looked at: columns, widths, sort, filters. */
+		view: View;
+		onviewchange: (view: View) => void;
+		rows: Rows<Row>;
+		/** The grid's name for screen readers ("People"). */
+		label: string;
+		/** What the rows are called in counts ("people", "companies"). */
+		noun?: string;
+		/** One of them ("person"), for "1 person". */
+		singular?: string;
+		/** Where a row's name opens (the lead's page). */
+		rowHref?: (row: Row) => string;
+		selectable?: boolean;
+		/** The ticked rows' ids. */
+		selected?: string[];
+		/** "Select all 312 matching": the ticks stand for every matching row. */
+		allMatching?: boolean;
+		/** The headings sort (Today does not). */
+		sortable?: boolean;
+		/** Cells may be edited at all (a preview edits nothing). */
+		editable?: boolean;
+		/** What a row is, for the keys line read to screen readers ("lead", "company"). */
+		rowNoun?: string;
+		/** Sends a saved cell; throws Error(sentence) when the server refuses; may return fields to put in the row (the new updated_at). */
+		onedit?: (change: CellChange<Row>) => Promise<Partial<Row> | void>;
+		/** Today: a heading row where the section changes. Rows must already come in section order. */
+		sectionOf?: (row: Row) => Section | null;
+		/** A few words beside the name ("updated"). */
+		rowNote?: (row: Row) => string | null | undefined;
+		/** At the right of the chips: "Save changes / Discard" of a changed view. Pass it only while the view is changed. */
+		viewbar?: Snippet;
+		/** The last cell of each row, outside the view (Today's Call button). Give its width. */
+		rowActions?: Snippet<[Row]>;
+		actionsWidth?: number;
+		/** Under 768 px: the whole row. */
+		phoneRow?: Snippet<[Row]>;
+		/** The toolbar's first part: the search box, the view switcher. */
+		toolbar?: Snippet;
+		/** The toolbar's last part: the "..." menu. */
+		menu?: Snippet;
+		/** Said when nothing matches and no filter is on. */
+		emptyLine?: string;
+		/** The page's own empty state (an "Add person" button) when nothing is on and nothing is filtered. */
+		empty?: Snippet;
+	} = $props();
+
+	// ---- Columns, through TanStack Table -------------------------------------------------------
+	// A heading never loses a word of its label: no column is narrower than its longest word needs.
+	const columns = $derived(columnsIn.map((c) => ({ ...c, minWidth: Math.max(c.minWidth, headerMin(c.label)) })));
+	let live = $state<Record<string, number>>({});
+	const baseWidths = $derived(widthsOf(view, columns));
+	const order = $derived(shownIds(columns, view.columns.map((c) => c.id)));
+	const tanColumns = $derived(
+		columns.map((c) => ({
+			id: c.id,
+			accessorFn: (r: Row) => valueOf(c, r),
+			header: c.label,
+			size: c.width,
+			minSize: c.minWidth,
+			maxSize: MAX_WIDTH,
+			enableSorting: c.sortable,
+			enableColumnFilter: c.filterable,
+			enableHiding: !c.alwaysShown
+		}))
+	);
+
+	const table = createTable({
+		features,
+		get columns() {
+			return tanColumns;
+		},
+		get data() {
+			return rows.items;
+		},
+		getRowId: (r: Row) => r.id,
+		manualSorting: true,
+		manualFiltering: true,
+		state: {
+			get columnVisibility() {
+				const shown = new Set(order);
+				return Object.fromEntries(columns.map((c) => [c.id, shown.has(c.id)]));
+			},
+			get columnOrder() {
+				return order;
+			},
+			get columnSizing() {
+				return Object.fromEntries(order.map((id) => [id, live[id] ?? baseWidths[id] ?? byId(columns, id)?.width ?? 160]));
+			},
+			get sorting() {
+				return view.sort ? [{ id: view.sort.column, desc: view.sort.dir === 'desc' }] : [];
+			},
+			get columnFilters() {
+				return view.filters.map((f) => ({ id: f.column, value: f }));
+			}
+		}
+	} as never) as unknown as {
+		getVisibleLeafColumns: () => { id: string; getSize: () => number; getIsSorted: () => false | 'asc' | 'desc' }[];
+	};
+
+	const leaf = $derived(table.getVisibleLeafColumns());
+	const baseShown = $derived(leaf.map((l) => ({ def: byId(columns, l.id)!, width: l.getSize() })).filter((s) => s.def).map((s) => ({ ...s, width: Math.max(s.width, s.def.minWidth) })));
+	// The table fills its box. Wider than the box: columns whose width the person did not set shrink
+	// toward their minimum first, and only then does it scroll sideways. Narrower: the spare goes to
+	// the text columns (Name counts double), else to the last column. A width the person set is kept.
+	let boxW = $state(0);
+	// The last column exists only for a page's own buttons (Today's Call): the name is the link, so no "Open" on every row.
+	const hasAct = $derived(actionsWidth > 0);
+	const fixedW = $derived((selectable ? TICK_WIDTH : 0) + (hasAct ? actionsWidth : 0));
+	const shown = $derived.by(() => {
+		const set = new Set([...view.columns.filter((c) => c.width !== undefined).map((c) => c.id), ...Object.keys(live)]);
+		const widths = fitWidths(
+			baseShown.map((s) => ({ kind: s.def.kind, width: s.width, minWidth: s.def.minWidth, set: set.has(s.def.id) })),
+			boxW,
+			fixedW
+		);
+		return baseShown.map((s, i) => ({ def: s.def, base: s.width, width: widths[i] }));
+	});
+	// One scroll: the grid runs from under the toolbar to the foot of the window (never under five
+	// rows), so the page itself does not scroll on a table page.
+	let gridH = $state(520);
+	let root = $state<HTMLElement>();
+	function fit() {
+		if (!scroller) return;
+		const top = scroller.getBoundingClientRect().top + window.scrollY;
+		gridH = Math.max(6 * ROW, Math.floor(window.innerHeight - top - 56));
+	}
+	$effect(() => {
+		void scroller;
+		void view.filters.length;
+		void phone;
+		fit();
+		if (!root) return;
+		const ro = new ResizeObserver(fit);
+		ro.observe(root);
+		window.addEventListener('resize', fit);
+		return () => {
+			ro.disconnect();
+			window.removeEventListener('resize', fit);
+		};
+	});
+	const nameSticky = $derived(shown.length > 0 && !!shown[0].def.alwaysShown);
+	const template = $derived(
+		[selectable ? `${TICK_WIDTH}px` : '', ...shown.map((s) => `${s.width}px`), hasAct ? `${actionsWidth}px` : '']
+			.filter(Boolean)
+			.join(' ')
+	);
+	const totalWidth = $derived(fixedW + shown.reduce((a, s) => a + s.width, 0));
+	const colCount = $derived(shown.length + (selectable ? 1 : 0) + (hasAct ? 1 : 0));
+	const stickyLeft = $derived(selectable ? TICK_WIDTH : 0);
+
+	// ---- Rows, sections, ticks -----------------------------------------------------------------
+	const layout = $derived.by(() => {
+		if (!sectionOf) return null;
+		const items: Item[] = [];
+		const at: number[] = [];
+		let last: string | null = null;
+		rows.items.forEach((row, index) => {
+			const s = sectionOf(row);
+			if (s && s.key !== last) (items.push({ kind: 'section', ...s }), (last = s.key));
+			at[index] = items.length;
+			items.push({ kind: 'row', row, index });
+		});
+		return { items, at };
+	});
+	const count = $derived(layout ? layout.items.length : rows.items.length);
+	const itemAt = (i: number): Item | undefined => (layout ? layout.items[i] : rows.items[i] ? { kind: 'row', row: rows.items[i], index: i } : undefined);
+	const flatOf = (rowIndex: number) => (layout ? (layout.at[rowIndex] ?? rowIndex) : rowIndex);
+	const sectionRows = $derived(layout ? layout.items.length - rows.items.length : 0);
+	const rowCount = $derived(rows.hasMore ? (rows.matching !== null ? rows.matching + sectionRows + 1 : -1) : count + 1);
+
+	const picked = $derived(new Set(selected));
+	const allLoaded = $derived(rows.items.length > 0 && rows.items.every((r) => picked.has(r.id)));
+	const someLoaded = $derived(!allLoaded && rows.items.some((r) => picked.has(r.id)));
+
+	function toggleRow(id: string) {
+		selected = picked.has(id) ? selected.filter((x) => x !== id) : [...selected, id];
+		allMatching = false;
+	}
+	function toggleAll(on: boolean) {
+		selected = on ? rows.items.map((r) => r.id) : [];
+		allMatching = false;
+	}
+	// A new query starts with nothing ticked.
+	$effect(() => {
+		void rows.query;
+		untrack(() => {
+			if (selected.length || allMatching) {
+				selected = [];
+				allMatching = false;
+			}
+		});
+	});
+
+	// ---- Phone ---------------------------------------------------------------------------------
+	let phone = $state(false);
+	$effect(() => {
+		const mq = window.matchMedia('(max-width: 767px)');
+		phone = mq.matches;
+		const on = () => (phone = mq.matches);
+		mq.addEventListener('change', on);
+		return () => mq.removeEventListener('change', on);
+	});
+	let sentinel = $state<HTMLElement>();
+	$effect(() => {
+		if (!phone || !sentinel) return;
+		void rows.items.length; // a new observer after each page: it reports a sentinel that is still in view
+		void rows.loading;
+		const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && void rows.loadMore(), { rootMargin: '400px' });
+		io.observe(sentinel);
+		return () => io.disconnect();
+	});
+
+	// ---- Virtual rows --------------------------------------------------------------------------
+	let scroller = $state<HTMLDivElement>();
+	const keyAt = (i: number): string | number => {
+		const it = itemAt(i);
+		return it ? (it.kind === 'section' ? `s:${it.key}` : it.row.id) : i;
+	};
+	const vopts = () => ({
+		count,
+		getScrollElement: () => scroller ?? null,
+		estimateSize: () => ROW,
+		overscan: 8,
+		scrollMargin: ROW,
+		scrollPaddingStart: ROW,
+		getItemKey: keyAt,
+		// The selected row is always drawn, so it keeps its place in the tab order and its focus.
+		rangeExtractor: (range: Parameters<typeof defaultRangeExtractor>[0]) => {
+			const base = defaultRangeExtractor(range);
+			const a = sel.active ? flatOf(sel.active.row) : -1;
+			return a >= 0 && a < count && !base.includes(a) ? [...base, a].sort((x, y) => x - y) : base;
+		}
+	});
+	const virt = createVirtualizer<HTMLDivElement, HTMLDivElement>(vopts());
+	// The store adapter does not track getter options: push the reactive ones.
+	$effect(() => {
+		void scroller;
+		void sel.active?.row;
+		get(virt).setOptions(vopts());
+	});
+	$effect(() => {
+		if (phone) return;
+		void rows.loading;
+		void rows.nextCursor;
+		const items = $virt.getVirtualItems();
+		const last = items[items.length - 1];
+		if (last && last.index >= count - 30) untrack(() => void rows.loadMore());
+	});
+
+	// ---- Cells: selection, editing, saving -----------------------------------------------------
+	const saves = new Saves();
+	const keysId = $props.id();
+	const sel = new CellSelection((cell) => canEdit(cell.row, cell.col));
+	function canEdit(r: number, c: number): boolean {
+		return editable && !!onedit && !!shown[c]?.def.editable && !!rows.items[r];
+	}
+	// Before the DOM updates, so an open editor never lands on another lead when rows shift.
+	// Reads the rows and columns only: the selection it moves is written untracked, so selecting a
+	// cell never re-runs this (a loop that once took the page down on any click).
+	$effect.pre(() => {
+		const ids = rows.items.map((r) => r.id);
+		const n = shown.length;
+		untrack(() => sel.setRows(ids, n));
+	});
+
+	async function focusActive() {
+		await tick();
+		for (let i = 0; i < 3; i++) {
+			const a = sel.active;
+			if (!a || !scroller) return;
+			const el = scroller.querySelector<HTMLElement>(`[data-r="${a.row}"][data-c="${a.col}"]`);
+			if (el) {
+				el.focus({ preventScroll: false });
+				return;
+			}
+			get(virt).scrollToIndex(flatOf(a.row), { align: 'auto' });
+			await new Promise((res) => requestAnimationFrame(res));
+		}
+	}
+
+	function onkeydown(e: KeyboardEvent) {
+		if (sel.editing) {
+			// A picker that closed gave the focus back to the cell itself: Escape there ends the edit.
+			if (e.key === 'Escape' && (e.target as HTMLElement).getAttribute('role') === 'gridcell') {
+				e.preventDefault();
+				finishEdit('stay');
+			}
+			return;
+		}
+		const el = e.target as HTMLElement;
+		if (el.getAttribute('role') !== 'gridcell' || el.dataset.r === undefined) return;
+		if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+			e.preventDefault();
+			openActive();
+			return;
+		}
+		const action = gridKey(e, { editing: false, editable: sel.editable });
+		if (!action) return;
+		if (action.type === 'edit' && action.typed !== '' && shown[sel.active?.col ?? 0]?.def.kind === 'yes_no') return;
+		const effect = sel.apply(action);
+		if (!effect) return;
+		e.preventDefault();
+		if (effect.type === 'moved') void focusActive();
+		else if (effect.type === 'tick' && sel.active) toggleRow(rows.items[sel.active.row].id);
+		else if (effect.type === 'open') openActive();
+	}
+
+	function openActive() {
+		const a = sel.active;
+		const row = a ? rows.items[a.row] : undefined;
+		if (row && rowHref) void goto(rowHref(row));
+	}
+
+	function finishEdit(move: 'down' | 'up' | 'left' | 'right' | 'stay') {
+		sel.finish(move);
+		void focusActive();
+	}
+
+	// The row is found by its id, never by where it was: a refresh may have moved it.
+	async function commit(rowId: string, column: ColumnDef<Row>, value: unknown, move: 'down' | 'up' | 'left' | 'right' | 'stay') {
+		const row = rows.get(rowId);
+		finishEdit(move);
+		if (!row || !column || !onedit) return;
+		const patch = patchFor(column, value, row);
+		const old = { value: valueOf(column, row), patch: before(patch, row) };
+		const now = { value, patch };
+		type V = typeof now;
+		// What the server last said about this row (its `updated_at`): Undo sends THAT, so a newer
+		// edit of the row, by anyone, makes the server refuse the Undo instead of overwriting it.
+		let savedRow: Row = { ...row, ...patch };
+		await saves.save<V>({
+			key: `${row.id}:${column.id}`,
+			label: column.label,
+			before: old,
+			after: now,
+			show: describeValue(column, value, row),
+			showBefore: describeValue(column, old.value, row),
+			apply: (v) => {
+				rows.patch(row.id, v.patch);
+				rows.pin(row.id, v.patch);
+			},
+			write: async (v) => {
+				const undo = v === old;
+				const extra = await onedit({ row: undo ? savedRow : (rows.get(row.id) ?? row), column, value: v.value, undo });
+				if (extra) {
+					rows.patch(row.id, extra);
+					savedRow = { ...savedRow, ...extra };
+				}
+			}
+		});
+		rows.unpin(row.id);
+	}
+
+	// ---- The view ------------------------------------------------------------------------------
+	const sort = $derived(view.sort);
+	const sortItems = $derived.by<import('../types').MenuEntry[]>(() => {
+		const shownNow = shownIds(columns, view.columns.map((x) => x.id));
+		const out: import('../types').MenuEntry[] = columns
+			.filter((c) => c.sortable && shownNow.includes(c.id))
+			.map((c) => ({ label: view.sort?.column === c.id ? `${c.label} (${view.sort.dir === 'asc' ? 'sorted up' : 'sorted down'})` : c.label, onselect: () => sortBy(c, 'cycle') }));
+		if (view.sort) out.push({ type: 'separator' }, { label: 'Remove the sort', onselect: () => onviewchange(setSort(view, null)) });
+		return out;
+	});
+	function sortBy(c: ColumnDef<Row>, d: 'asc' | 'desc' | null | 'cycle') {
+		const next = d === 'cycle' ? nextSort(view.sort, c.id) : d ? { column: c.id, dir: d } : null;
+		onviewchange(setSort(view, next));
+	}
+	function resizeTo(c: ColumnDef<Row>, w: number, final: boolean) {
+		if (!final) return void (live = { ...live, [c.id]: w });
+		const { [c.id]: _gone, ...rest } = live;
+		live = rest;
+		onviewchange(resize(view, c.id, w, columns));
+	}
+
+	let filterOpen = $state(false);
+	let filterIndex = $state<number | null>(null);
+	let filterColumn = $state<string | undefined>(undefined);
+	let filterSeed = $state(0);
+	function openFilter(column?: string, index: number | null = null) {
+		filterColumn = column;
+		filterIndex = index;
+		filterSeed++;
+		filterOpen = true;
+	}
+	// A chip that was removed takes its button with it: focus goes to the Filters button, on purpose.
+	let filtersBtn = $state<HTMLElement>();
+	const focusFilters = () => void tick().then(() => filtersBtn?.focus());
+	function closeFilter() {
+		filterOpen = false;
+		filterIndex = null;
+		filterColumn = undefined;
+		filterSeed++;
+	}
+	function applyFilter(f: ViewFilter) {
+		onviewchange(putFilter(view, f, filterIndex ?? undefined));
+		closeFilter();
+	}
+	const nFilters = $derived(filterCount(view));
+</script>
+
+<div class="table" bind:this={root} data-testid="data-table">
+	<div class="bar">
+		{@render toolbar?.()}
+		<Popover bind:open={filterOpen} label={filterIndex !== null ? 'Change filter' : 'Add a filter'} titled align="start" onOpenChange={(o) => !o && closeFilter()}>
+			{#snippet trigger({ props })}
+				<button {...props} bind:this={filtersBtn} type="button" class="btn quiet" data-testid="filters-button">
+					Filters{#if nFilters} <span class="badge">{nFilters}</span><span class="sr-only"> on</span>{/if}
+				</button>
+			{/snippet}
+			{#key filterSeed}
+				<FilterEditor
+					{columns}
+					initial={filterIndex !== null ? view.filters[filterIndex] : null}
+					column={filterColumn}
+					onapply={applyFilter}
+					oncancel={closeFilter}
+				/>
+			{/key}
+		</Popover>
+		{#if phone && sortable}
+		<Menu label="Sort the {noun}" items={sortItems} align="start">
+			{#snippet trigger({ props })}
+				<button {...props} type="button" class="btn quiet" data-testid="phone-sort">Sort{#if sort}: {byId(columns, sort.column)?.label ?? ''}{/if}</button>
+			{/snippet}
+		</Menu>
+		{/if}
+		{#if !phone}
+		<Popover label="Columns" titled align="start">
+				{#snippet trigger({ props })}
+					<button {...props} type="button" class="btn quiet" data-testid="columns-button">Columns</button>
+				{/snippet}
+				<ColumnsPanel {columns} {view} onchange={onviewchange} />
+			</Popover>
+		{/if}
+		{@render menu?.()}
+	</div>
+
+	{#if !phone && rows.items.length > 0}
+		<KeysHint text={keysLine({ editable: editable && !!onedit, selectable, rowNoun })} />
+	{/if}
+
+	<FilterBar
+	filters={view.filters}
+	{columns}
+	sort={sortable ? view.sort : null}
+	onsort={(n) => onviewchange(setSort(view, n === null || !view.sort ? null : { ...view.sort, dir: view.sort.dir === 'asc' ? 'desc' : 'asc' }))}
+	{viewbar}
+		matching={rows.matching}
+		total={rows.total}
+		{noun}
+		{singular}
+		loaded={rows.items.length}
+		complete={rows.ready && !rows.hasMore && !rows.error}
+		loading={rows.loading}
+		onremove={(i) => (onviewchange(removeFilter(view, i)), focusFilters())}
+		onedit={(i) => openFilter(view.filters[i].column, i)}
+		onclear={() => (onviewchange(clearFilters(view)), focusFilters())}
+	/>
+
+	{#if phone}
+		<ul class="phone" aria-label={label} data-testid="phone-rows">
+			{#each rows.items as row (row.id)}
+				<li class="prow">
+					{#if phoneRow}{@render phoneRow(row)}{:else}{textOf(columns[0], row)}{/if}
+				</li>
+			{/each}
+		</ul>
+		<div bind:this={sentinel} class="sentinel"></div>
+	{:else if rows.items.length > 0}
+		<span id={keysId} class="sr-only">{editable ? `Arrows move. Enter edits the cell, or opens the ${rowNoun} when the cell cannot be edited. Ctrl+Enter opens the ${rowNoun}. Space ticks the row.` : `Arrows move. Enter or Ctrl+Enter opens the ${rowNoun}. Space ticks the row.`}</span>
+		<!-- svelte-ignore a11y_interactive_supports_focus -->
+		<div
+			bind:this={scroller}
+			bind:clientWidth={boxW}
+			class="scroller"
+			role="grid"
+			aria-label={label}
+			aria-describedby={keysId}
+			aria-rowcount={rowCount}
+			aria-colcount={colCount}
+			aria-multiselectable={selectable ? 'true' : undefined}
+			class:stale={rows.loading && !rows.ready}
+			aria-busy={rows.loading}
+			style:height={`${gridH}px`}
+			style:--sticky-left={`${stickyLeft + (shown[0]?.width ?? 0)}px`}
+			{onkeydown}
+		>
+			<div class="headrow" role="row" aria-rowindex="1" style:grid-template-columns={template} style:width={`${totalWidth}px`}>
+				{#if selectable}
+					<div class="tickhead" role="columnheader">
+						<input
+							type="checkbox"
+							aria-label="Select the rows that are loaded"
+							checked={allLoaded}
+							indeterminate={someLoaded}
+							onchange={(e) => toggleAll(e.currentTarget.checked)}
+							data-testid="pick-all-loaded"
+						/>
+					</div>
+				{/if}
+				{#each shown as s, i (s.def.id)}
+					<HeadCell
+						column={s.def}
+						width={s.width}
+						base={s.base}
+						{sort}
+						sortEnabled={sortable}
+						canHide={!s.def.alwaysShown}
+						sticky={i === 0 && nameSticky ? stickyLeft : null}
+						onsort={(d) => sortBy(s.def, d)}
+						onfilter={() => openFilter(s.def.id)}
+						onhide={() => onviewchange(hideColumn(view, s.def.id, columns))}
+						onresize={(w, final) => resizeTo(s.def, w, final)}
+						onreorder={(from) => onviewchange(reorder(view, dropOn(shown.map((x) => x.def.id), from, s.def.id)))}
+					/>
+				{/each}
+				{#if hasAct}<div role="columnheader" class="actionhead"><span class="sr-only">Actions</span></div>{/if}
+			</div>
+
+			<!-- The bulk bar floats over the foot of the grid: with rows ticked the list ends a bar's height later, so the last row is never under it. -->
+			<div class="body" style:height={`${$virt.getTotalSize() + (selected.length > 0 || allMatching ? 80 : 0)}px`} style:width={`${totalWidth}px`}>
+				<!-- Keyed by the row now at that place, not the virtualizer's own (older) key: a row that moves down one place keeps its element, so an open editor stays on its lead. -->
+				{#each $virt.getVirtualItems() as vi (keyAt(vi.index))}
+					{@const item = itemAt(vi.index)}
+					{#if item?.kind === 'section'}
+						<div class="srow" role="row" aria-rowindex={vi.index + 2} style:top={`${vi.start - ROW}px`} style:height={`${ROW}px`}>
+							<div role="gridcell" aria-colspan={colCount} class="section">{item.label}</div>
+						</div>
+					{:else if item}
+						{@const row = item.row}
+						{@const r = item.index}
+						<div
+							class="row"
+							class:picked={picked.has(row.id)}
+							role="row"
+							aria-rowindex={vi.index + 2}
+							aria-selected={selectable ? picked.has(row.id) : undefined}
+							style:top={`${vi.start - ROW}px`}
+							style:height={`${ROW}px`}
+							style:grid-template-columns={template}
+							data-testid="table-row"
+						>
+							{#if selectable}
+								<div class="tick" role="gridcell">
+									<input type="checkbox" tabindex="-1" aria-label={`Select ${textOf(shown[0].def, row)}`} checked={picked.has(row.id)} onchange={() => toggleRow(row.id)} data-testid="pick-row" />
+								</div>
+							{/if}
+							{#each shown as s, c (s.def.id)}
+								{@const active = sel.activeId === row.id && sel.active?.col === c}
+								{@const key = `${row.id}:${s.def.id}`}
+								<!-- svelte-ignore a11y_click_events_have_key_events -->
+								<div
+									class="cell"
+									class:end={s.def.align === 'end'}
+									class:sticky={c === 0 && nameSticky}
+									class:active
+									class:editable={canEdit(r, c)}
+									class:late={s.def.tone?.(row) === 'late'}
+									class:editing={active && sel.editing}
+									style:left={c === 0 && nameSticky ? `${stickyLeft}px` : undefined}
+									role="gridcell"
+									tabindex={active || (!sel.active && r === 0 && c === 0) ? 0 : -1}
+									aria-colindex={c + (selectable ? 2 : 1)}
+									aria-busy={saves.isPending(key) || undefined}
+									aria-invalid={saves.errors[key] ? 'true' : undefined}
+									aria-readonly={!canEdit(r, c) || undefined}
+									data-r={r}
+									data-c={c}
+									data-col={s.def.id}
+									onfocus={() => sel.select(r, c)}
+									onclick={() => sel.select(r, c)}
+									ondblclick={() => (sel.select(r, c), sel.edit())}
+								>
+									{#if active && sel.editing}
+										<CellEditor column={s.def} {row} typed={sel.typed} onsave={(v, move) => void commit(row.id, s.def, v, move)} oncancel={() => finishEdit('stay')} />
+									{:else}
+										{@const col = s.def}
+										{#if col.cell}
+											{@render col.cell({ row, column: col, value: valueOf(col, row) })}
+										{:else if c === 0 && rowHref}
+											<a class="name" href={rowHref(row)} tabindex="-1">{textOf(col, row)}</a>
+										{:else}
+											{@const t = textOf(col, row)}
+											{#if t === ''}
+												<span class="none" aria-hidden="true">–</span><span class="sr-only">{col.emptyWord ?? 'Empty'}</span>
+											{:else}
+												{#if col.tone?.(row) === 'late'}<span class="sr-only">Late: </span>{/if}
+												<span class="txt" title={t}>{t}</span>
+											{/if}
+										{/if}
+										{#if c === 0 && rowNote?.(row)}<span class="mark">{rowNote(row)}</span>{/if}
+										{#if saves.errors[key]}<span class="sr-only">{saves.errors[key]}</span>{/if}
+									{/if}
+								</div>
+							{/each}
+							{#if hasAct}
+								<div class="cell act" role="gridcell">
+									{#if rowActions}{@render rowActions(row)}{/if}
+								</div>
+							{/if}
+						</div>
+					{/if}
+				{/each}
+			</div>
+		</div>
+	{/if}
+
+	{#if rows.error}
+		<p class="state" role="alert" data-testid="table-error">
+			{rows.error}
+			<button type="button" class="btn text" onclick={() => void rows.retry()} data-testid="table-retry">Try again</button>
+		</p>
+	{:else if !rows.ready && rows.items.length === 0}
+		<p class="state" role="status" data-testid="table-loading">Loading {noun}…</p>
+	{:else if rows.ready && rows.items.length === 0}
+		<div class="empty" data-testid="table-empty">
+			{#if nFilters}
+				<EmptyState line="Nothing matches these filters." action={{ label: 'Clear filters', onclick: () => (onviewchange(clearFilters(view)), focusFilters()) }} />
+			{:else if empty}
+				{@render empty()}
+			{:else}
+				<EmptyState line={emptyLine ?? `No ${noun} yet.`} />
+			{/if}
+		</div>
+	{:else if rows.loading}
+		<p class="state" role="status">Loading more…</p>
+	{/if}
+</div>
+
+<style>
+	.table {
+		display: grid;
+		gap: var(--space-3);
+		min-width: 0;
+	}
+	.bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+	}
+	.badge {
+		display: inline-block;
+		min-width: 20px;
+		padding: 0 6px;
+		border-radius: var(--radius-round);
+		background: var(--surface-3);
+		font: var(--t-tiny);
+		text-align: center;
+	}
+	.scroller {
+		position: relative;
+		overflow: auto;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		scroll-padding-left: var(--sticky-left);
+		scroll-padding-right: 80px;
+		scroll-padding-top: 44px;
+		overscroll-behavior: contain;
+	}
+	.scroller.stale {
+		opacity: 0.55;
+	}
+	.headrow {
+		position: sticky;
+		top: 0;
+		z-index: 4;
+		display: grid;
+		height: 44px;
+		background: var(--bg);
+	}
+	.tickhead,
+	.tick {
+		position: sticky;
+		left: 0;
+		z-index: 3;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background: var(--bg);
+		border-bottom: 1px solid var(--border);
+	}
+	.tickhead {
+		z-index: 5;
+	}
+	.actionhead {
+		position: sticky;
+		right: 0;
+		z-index: 5;
+		background: var(--bg);
+		border-bottom: 1px solid var(--border);
+	}
+	.body {
+		position: relative;
+	}
+	.row,
+	.srow {
+		position: absolute;
+		inset-inline-start: 0;
+		width: 100%;
+	}
+	.row {
+		display: grid;
+		background: var(--bg);
+	}
+	.row:hover,
+	.row:hover .cell.act,
+	.row:hover .cell.sticky,
+	.row:hover .tick {
+		background: var(--surface-1);
+	}
+	.row.picked,
+	.row.picked .cell.act,
+	.row.picked .cell.sticky,
+	.row.picked .tick {
+		background: var(--surface-2);
+	}
+	.cell {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+		padding: 0 var(--space-3);
+		border-bottom: 1px solid var(--border);
+		color: var(--text);
+		font: var(--t-body);
+		background: inherit;
+	}
+	.cell.end {
+		justify-content: flex-end;
+		font-variant-numeric: tabular-nums;
+	}
+	.cell.sticky {
+		position: sticky;
+		z-index: 2;
+		font: var(--t-strong);
+		color: var(--text-strong);
+		background: var(--bg);
+	}
+	.cell:focus {
+		outline: none;
+	}
+	/* A cell that can be changed shows it: an outline under the pointer and a small corner mark
+	   (stronger on the row's hover and on the selected cell). The selected cell is outlined and tinted. */
+	.cell.editable {
+		position: relative;
+	}
+	.cell.sticky.editable {
+		position: sticky;
+	}
+	.cell.editable::after {
+		content: '';
+		position: absolute;
+		inset-block-start: 3px;
+		inset-inline-end: 3px;
+		width: 0;
+		height: 0;
+		border-block-start: 7px solid var(--control-line);
+		border-inline-start: 7px solid transparent;
+		opacity: 0;
+		pointer-events: none;
+	}
+	.row:hover .cell.editable::after,
+	.cell.editable.active::after {
+		opacity: 1;
+	}
+	.cell.editable:hover {
+		outline: 1px solid var(--control-line);
+		outline-offset: -1px;
+	}
+	.cell.editable:hover::after {
+		border-block-start-color: var(--text-strong);
+	}
+	.cell.active {
+		outline: 2px solid var(--focus);
+		outline-offset: -2px;
+		background: var(--surface-2);
+	}
+	.cell.editing::after {
+		display: none;
+	}
+	.cell.late .txt {
+		color: var(--warning);
+	}
+	.none {
+		color: var(--text-2);
+	}
+	.cell[aria-invalid='true'] {
+		box-shadow: inset 0 0 0 2px var(--danger);
+	}
+	.cell.editing {
+		overflow: visible;
+		z-index: 6;
+	}
+	.cell.act {
+		position: sticky;
+		right: 0;
+		z-index: 2;
+		background: var(--bg);
+		justify-content: flex-end;
+		padding-inline: var(--space-3);
+	}
+	.txt,
+	.name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.name {
+		color: var(--text-strong);
+		text-decoration: none;
+	}
+	.name:hover {
+		text-decoration: underline;
+	}
+	.mark {
+		flex: none;
+		font: var(--t-tiny);
+		color: var(--text-2);
+	}
+	.section {
+		grid-column: 1 / -1;
+		position: sticky;
+		left: 0;
+		display: flex;
+		align-items: center;
+		height: 100%;
+		padding: 0 var(--space-4);
+		font: var(--t-label);
+		color: var(--text-2);
+		background: var(--surface-1);
+		border-bottom: 1px solid var(--border);
+	}
+	.srow {
+		display: block;
+	}
+	.state {
+		margin: 0;
+		color: var(--text-2);
+	}
+	.empty {
+		padding: var(--space-5) 0;
+	}
+	.phone {
+		display: grid;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.prow {
+		content-visibility: auto;
+		contain-intrinsic-size: auto 72px;
+		border-bottom: 1px solid var(--border);
+	}
+	.sentinel {
+		height: 1px;
+	}
+</style>

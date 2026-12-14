@@ -16,10 +16,12 @@
 	import OverflowMenu from './OverflowMenu.svelte';
 	import type { MenuEntry } from './types';
 
-	let { title, parent, meta, menu, status, side }: {
+	let { title, parent, exact = false, meta, menu, status, side }: {
 		title: string;
 		/** The page this one belongs to; `label` is its name, as in "Back to People". */
 		parent?: { label: string; href: string };
+		/** The back link always goes to `parent`, never to the page before (BackLink's `exact`). */
+		exact?: boolean;
 		/** One short line: text, or a snippet when it holds links. */
 		meta?: string | Snippet;
 		/** The "..." items; the menu is named "More for {title}". */
@@ -32,14 +34,14 @@
 </script>
 
 <header class="ph">
-	{#if parent}<BackLink {parent} />{/if}
+	{#if parent}<BackLink {parent} {exact} />{/if}
 	<div class="line">
 		<div class="text">
 			<div class="title">
 				<h1 tabindex="-1">{title}</h1>
 				{#if status}<div class="status">{@render status()}</div>{/if}
 			</div>
-			{#if typeof meta === 'string'}<p class="meta">{meta}</p>{:else if meta}<div class="meta">{@render meta()}</div>{/if}
+			{#if typeof meta === 'string'}<p class="meta" data-testid="page-meta">{meta}</p>{:else if meta}<div class="meta">{@render meta()}</div>{/if}
 		</div>
 		{#if side || menu?.length}
 			<div class="side">
@@ -88,7 +90,22 @@
 		gap: var(--space-2);
 		flex: none;
 	}
+	.status {
+		min-width: 0;
+		max-width: 100%;
+	}
 	@media (max-width: 767px) {
+		/* A long reason ("Modelling is 3 days late") wraps inside the pill instead of widening the page. */
+		.status :global(.ui-pill) {
+			height: auto;
+			min-height: 22px;
+			padding-block: 2px;
+			white-space: normal;
+		}
+		.status :global(.ui-pill > span) {
+			overflow: visible;
+			text-overflow: clip;
+		}
 		.line {
 			flex-wrap: wrap;
 			gap: var(--space-2);

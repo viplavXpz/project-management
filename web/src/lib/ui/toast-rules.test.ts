@@ -23,6 +23,20 @@ describe('toast_rules', () => {
 		// A bar scrolled into the middle of the page does not count; neither does one below the fold.
 		expect(toastLift([{ top: 300, bottom: 400 }, { top: 900, bottom: 960 }], 812)).toBe(0);
 		expect(toastLift([], 812)).toBe(0);
+		// The phone's keyboard: the stack rises by what it covers, with or without a bar on it.
+		expect(toastLift([], 812, 8, undefined, 300)).toBe(308);
+		expect(toastLift([{ top: 436, bottom: 512 }], 812, 8, undefined, 300)).toBe(384);
+		expect(toastLift([], 812, 8, undefined, 0)).toBe(0);
+	});
+	it('goes above the call card floating at the bottom right when the card stands in its column', () => {
+		const card = { top: 600, bottom: 752, left: 437, right: 737, floating: true };
+		// The stack spans 208 to 608 (a folded sidebar at 768 px): above the card.
+		expect(toastLift([card], 768, 8, { left: 208, right: 608 })).toBe(176);
+		// Clear of it (a wide window): no lift.
+		expect(toastLift([card], 768, 8, { left: 100, right: 400 })).toBe(0);
+		// Without a column (an older caller) or a card that is not floating: as before.
+		expect(toastLift([card], 768)).toBe(0);
+		expect(toastLift([{ ...card, floating: false }], 768, 8, { left: 208, right: 608 })).toBe(0);
 	});
 });
 

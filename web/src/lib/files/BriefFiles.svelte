@@ -17,7 +17,7 @@
 	import { finalStatusText, kindLabel, thumbnailSource } from '$lib/project/files';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
-	import { DOWNLOAD, UPLOAD } from '$lib/ui/icons';
+	import { DOWNLOAD, INFO, UPLOAD } from '$lib/ui/icons';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { createUploader } from '$lib/upload/client.svelte';
@@ -181,7 +181,14 @@
 		void picked(e.dataTransfer?.files);
 	}}
 >
-	<h2 id="brief-h" tabindex="-1">Brief</h2>
+	<h2 id="brief-h" tabindex="-1" class:big={studio}>{studio ? 'Brief (the client sees these)' : 'Brief'}</h2>
+	{#if studio}
+		<!-- S-2: a brief file keeps its own name, for the client too. Said first, before anything is added. -->
+		<p class="warn" data-testid="brief-names-hint">
+			<Icon path={INFO} size={18} />
+			<span>Everyone on this project, the client included, sees these files under their own file names. Rename a file first if its name shouldn't be seen.</span>
+		</p>
+	{/if}
 	{#if files.length === 0}
 		<p class="empty" data-testid="brief-empty">{canUpload ? (studio ? 'No files yet. Add the brief, logos and references.' : 'No files yet. Add your brief, logos and references.') : 'No files yet.'}</p>
 	{:else}
@@ -247,6 +254,10 @@
 		</ul>
 	{/if}
 
+	{#if !studio}
+		<p class="who">Everyone on this project can see and download these.</p>
+	{/if}
+
 	{#if canUpload}
 		<UnfinishedUploads project={id} purposes={['brief']} level={2} onuploaded={() => void invalidateAll()} />
 		{#if staged.length > 0}
@@ -272,22 +283,13 @@
 				</div>
 			</form>
 		{:else}
-			<button type="button" class="btn quiet add" bind:this={choose} onclick={() => input?.click()}><Icon path={UPLOAD} />Add files</button>
+			<button type="button" class="btn quiet add" bind:this={choose} onclick={() => input?.click()}><Icon path={UPLOAD} />{studio ? 'Add brief files' : 'Add files'}</button>
 		{/if}
 		<input bind:this={input} type="file" multiple accept={acceptFor('brief')} hidden data-testid="upload-input" onchange={(e) => picked(e.currentTarget.files)} />
 		<UploadList bind:this={list} {uploader} level={3} fallback={() => choose} />
 		<p class="sr-only" role="status" data-testid="upload-announcer">{uploader.announcement}</p>
 	{:else if archived}
 		<p>This project is archived, so no new files can be added.</p>
-	{/if}
-	{#if studio}
-		<!-- S-2: a brief file keeps its own name, for the client too. -->
-		<p class="who" data-testid="brief-names-hint">
-			Everyone on this project, the client included, sees these files under their own file names. Rename a file first if its name
-			shouldn't be seen.
-		</p>
-	{:else}
-		<p class="who">Everyone on this project can see and download these.</p>
 	{/if}
 </section>
 
@@ -307,8 +309,23 @@
 		font: var(--t-label);
 		color: var(--text-2);
 	}
+	h2.big {
+		font: var(--t-head);
+		color: var(--text-strong);
+	}
 	p {
 		margin: var(--space-3) 0;
+	}
+	/* The one thing to know before adding: normal size, with a mark. */
+	.warn {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-2);
+		color: var(--text);
+	}
+	.warn :global(svg) {
+		flex: none;
+		margin-top: 2px;
 	}
 	ul {
 		list-style: none;

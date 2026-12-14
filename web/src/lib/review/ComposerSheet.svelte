@@ -8,6 +8,7 @@
 	import { tick, type Snippet } from 'svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CLOSE } from '$lib/ui/icons';
+	import { markDialogOpen } from '$lib/ui/dialog-flag';
 	import { scrollToRevealPoint } from './review-rules';
 
 	let {
@@ -29,6 +30,9 @@
 	let sheet: HTMLElement | undefined = $state();
 	/** What the keyboard covers at the bottom. */
 	let covered = $state(0);
+
+	// A sheet over the foot of the screen (R8): `html[data-dialog-open]` while it shows.
+	$effect(() => markDialogOpen());
 
 	$effect(() => {
 		const vv = window.visualViewport;

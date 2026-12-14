@@ -43,7 +43,6 @@
 	import NewDateDialog, { type NewDate } from './NewDateDialog.svelte';
 	import NoteDialog from './NoteDialog.svelte';
 	import PeopleCell from './PeopleCell.svelte';
-	import PeoplePanel from './PeoplePanel.svelte';
 	import PlanTable from './PlanTable.svelte';
 	import ProjectHead from './ProjectHead.svelte';
 	import RoundsPanel from './RoundsPanel.svelte';
@@ -81,7 +80,6 @@
 	const FORM = 'panel-form';
 	const open = $derived(milestones.find((m) => m.id === panel.id) ?? null);
 	const titles: Record<string, string> = {
-		people: 'People',
 		details: 'Project details',
 		media: 'Watermark',
 		sharing: 'Sharing and QC',
@@ -90,7 +88,6 @@
 		new: 'New milestone'
 	};
 	const allowed = $derived<Record<string, boolean>>({
-		people: !!(data.projectPeople || data.studioPeople || data.contact),
 		details: has('project.edit'),
 		media: has('watermark.manage'),
 		sharing: has('version.share'),
@@ -104,15 +101,22 @@
 		// Nothing typed survives a closed panel.
 		if (!key) panelDirty = false;
 	});
+	// People is a page now: an old address (`?open=people`) goes to it.
+	$effect(() => {
+		if (panel.id === 'people') void goto(`/projects/${encodeURIComponent(id)}/people`, { replaceState: true });
+	});
 
 	// ---- "Now"
+	// What puts the delivery at risk (an unanswered date move) comes first and carries the one main button.
+	const waitingRows = $derived<Thing[]>(overview.waiting.map((t) => ({ ...t, actions: canRecord ? t.actions : t.actions.filter((a) => a !== 'record_answer') })));
+	const risky = $derived(project.health !== 'on_track' && project.health_reason?.code === 'date_change_waiting' ? waitingRows.find((t) => t.kind === 'decide_date_change') : undefined);
 	const now = $derived<Thing[]>([
+		...(risky ? [risky] : []),
 		// Sending the plan is the button under the plan itself.
 		...overview.needs_you.filter((t) => t.kind !== 'plan_not_sent'),
-		// "Client said…" is in the header: a waiting row offers the message to copy.
-		...overview.waiting.map((t) => ({ ...t, actions: t.actions.filter((a) => a !== 'record_answer') }))
+		...waitingRows.filter((t) => t !== risky)
 	]);
-	const toDo = $derived(overview.needs_you.filter((t) => t.kind !== 'plan_not_sent').length);
+	const toDo = $derived(overview.needs_you.filter((t) => t.kind !== 'plan_not_sent').length + (risky ? 1 : 0));
 	const nextDate = $derived(milestones.find((m) => m.status !== 'done'));
 
 	let said = $state(false);
@@ -132,7 +136,7 @@
 	const canRecordPlan = $derived(canRecord && (plan.plan_status === 'sent' || has('plan.send')));
 	onMount(() => {
 		ready = true;
-		void Promise.all([loadSending(), has('client.invite') ? loadReach(id) : null]).then(([s, r]) => (told = planTold(s, r, has('client.invite'))));
+		void Promise.all([loadSending(), has('client.invite') && !data.previewing ? loadReach(id) : null]).then(([s, r]) => (told = planTold(s, r, has('client.invite'))));
 		void followHash();
 		const onhash = () => void followHash();
 		window.addEventListener('hashchange', onhash);
@@ -294,7 +298,7 @@
 					]
 				: []),
 			...(m.agreed_date && canRequest && !pending && plan.plan_status !== 'sent' ? [{ label: 'Ask for a new date', onselect: () => request(m) }] : []),
-			...(pending && canRecord ? [{ label: 'Client said…', onselect: () => clientSaid({ kind: 'date', id: pending.id }) }] : []),
+			...(pending && canRecord ? [{ label: "Record the client's answer", onselect: () => clientSaid({ kind: 'date', id: pending.id }) }] : []),
 			...(pending && canRequest ? [{ label: 'Withdraw request', onselect: () => void withdraw(pending) }] : []),
 			...(canReopen(m) ? [{ label: 'Reopen review', onselect: () => reopen(m) }] : []),
 			...(canEdit && m.kind !== 'delivery' && !m.agreed_date ? [{ label: 'Remove', danger: true, onselect: () => void remove(m) }] : [])
@@ -405,9 +409,7 @@
 	{id}
 	{head}
 	menu={data.previewing ? [] : menu}
-	peopleOpen={key === 'people'}
-	onpeople={allowed.people ? () => panel.open('people') : undefined}
-	onsaid={canRecord && !data.previewing ? () => clientSaid() : undefined}
+	onsaid={canRecord && !data.previewing && !risky?.actions.includes('record_answer') ? () => clientSaid() : undefined}
 />
 
 {#if project.archived}
@@ -422,7 +424,7 @@
 {#if now.length > 0}
 	<section class="now" data-testid="now">
 		<List label="Now" count={now.length}>
-			<Things label="Now" rows={now} {today} inList showProject={false} limit={3} waiting={overview.waiting} readOnly={data.previewing} lead={toDo > 0 && !(unsent && maySend)} />
+			<Things label="Now" rows={now} {today} inList showProject={false} limit={3} waiting={overview.waiting} waitingButton="record" readOnly={data.previewing} lead={toDo > 0 && !(unsent && maySend)} />
 		</List>
 	</section>
 {:else if !project.archived && !unsent}
@@ -434,10 +436,19 @@
 <section id="plan" aria-label="Plan">
 	<div class="plan-head">
 		<h2 tabindex="-1">Milestones</h2>
-		<p data-testid="plan-status">{planLine}</p>
+		<span class="gap"></span>
 		{#if canEdit && !project.archived && !editing && milestones.length > 0}
 			<button type="button" class="btn quiet small" disabled={!ready} onclick={() => ((editing = true), panel.close())}>Edit the plan</button>
 		{/if}
+	</div>
+	<div class="plan-notes">
+		<p data-testid="plan-status">{planLine}</p>
+		<p class="client-note" data-testid="client-note">
+			{#if project.studio_note}Note to the client: “{project.studio_note.body}”{:else}No note to the client.{/if}
+			{#if has('studio_note.post') && !data.previewing}
+				<button type="button" class="btn text small" aria-label={project.studio_note ? 'Change the note to the client' : 'Write a note to the client'} onclick={() => (note = { id, name: project.name })}>{project.studio_note ? 'Change the note' : 'Write a note to the client'}</button>
+			{/if}
+		</p>
 	</div>
 	{#if plan.plan_status === 'confirmed' && plan.snapshot?.on_behalf}
 		<p class="small" data-testid="plan-record-note">Note for the record: “{plan.snapshot.on_behalf.note}”</p>
@@ -471,8 +482,8 @@
 						<DatesCell milestone={m} projectId={id} planStatus={plan.plan_status} canEdit={canEdit && !project.archived} onlater={(to) => request(m, 'move', to)} />
 						{#if m.dates_placeholder}<span class="warn">Template dates</span>{/if}
 						<!-- The same day as the end beside it is not written out twice. -->
-						{#if m.agreed_date}<span class="agreed">Agreed <span class:sr-only={m.agreed_date === m.planned_end}>{rowDay(m.agreed_date, today)}</span></span>{/if}
-						{#if pending}<span class="asked" id="change-{pending.id}">{pending.kind === 'move' ? `Asked: ${rowDay(pending.to_date, today)}` : pending.kind === 'remove' ? 'Asked: take it off' : 'Asked: internal'}</span>{/if}
+						{#if m.agreed_date}<span class="agreed">Agreed with the client <span class:sr-only={m.agreed_date === m.planned_end}>{rowDay(m.agreed_date, today)}</span></span>{/if}
+						{#if pending}<span class="asked" id="change-{pending.id}">{pending.kind === 'move' ? `Move to ${rowDay(pending.to_date, today)}: waiting for the client` : pending.kind === 'remove' ? 'Take it off: waiting for the client' : 'Make it internal: waiting for the client'}</span>{/if}
 					{/snippet}
 					{#snippet status()}<StatusCell milestone={m} row={r} projectId={id} canEdit={has('task.edit') && !project.archived} />{/snippet}
 				</ListRow>
@@ -488,9 +499,8 @@
 							{#if m.kind === 'delivery'}
 								<a href="/projects/{id}/files#finals">Final files</a>
 							{:else}
-								{#if r.latest_version}<a href="/projects/{id}/versions/{r.latest_version.id}" aria-label="Open {m.name}">Open</a>{/if}
-								
-								{#if has('version.upload') && !project.archived && !data.previewing}<AddFiles project={id} milestoneId={m.id} milestoneName={m.name} label="Add files" small />{/if}
+								{#if r.latest_version}<a class="btn quiet small" href="/projects/{id}/versions/{r.latest_version.id}" aria-label="Open {m.name}">{(r.comments?.open ?? 0) > 0 ? 'Open the comments' : 'Open'}</a>{/if}
+								{#if has('version.upload') && !project.archived && !data.previewing}<span class="add-link"><AddFiles project={id} milestoneId={m.id} milestoneName={m.name} label="Add a version" small /></span>{/if}
 							{/if}
 						</div>
 					</li>
@@ -525,20 +535,11 @@
 			{/if}
 			<FormMessage message={planMessage} />
 			{#if noConfirmer && canRecordPlan && milestones.length > 0}
-				<p class="small" data-testid="record-nudge">Nobody at {client} can sign in to confirm. Use Client said… when they agree, or invite someone under People.</p>
+				<p class="small" data-testid="record-nudge">Nobody at {client} can sign in to confirm. Use "Record the client's answer" when they agree, or invite someone under People.</p>
 			{/if}
 		</div>
 	{/if}
 </section>
-
-<footer>
-	<p>
-		{#if project.studio_note}Note to the client: “{project.studio_note.body}”{:else}No note to the client.{/if}
-		{#if has('studio_note.post') && !data.previewing}
-			<button type="button" class="btn quiet small" aria-label={project.studio_note ? 'Change the note to the client' : 'Write a note to the client'} onclick={() => (note = { id, name: project.name })}>{project.studio_note ? 'Change' : 'Write'}</button>
-		{/if}
-	</p>
-</footer>
 
 <SidePanel {key} title={panelTitle} onclose={panel.close} footer={foot}>
 	{#if open}
@@ -563,18 +564,6 @@
 			/>
 		{/key}
 		<FormMessage message={rowMessage} />
-	{:else if key === 'people'}
-		<PeoplePanel
-			projectId={id}
-			{client}
-			people={data.projectPeople}
-			studioPeople={data.studioPeople}
-			contact={data.contact}
-			decisionWaits={plan.plan_status === 'sent' || data.dateChanges.some((c) => c.status === 'pending')}
-			canRecord={canRecordPlan}
-			{ready}
-			bind:dirty={panelDirty}
-		/>
 	{:else if key === 'details'}
 		<DetailsPanel {project} formId={FORM} offerCompany={!plan.ever_sent} bind:dirty={panelDirty} onsaved={panel.close} />
 	{:else if key === 'sharing'}
@@ -666,13 +655,18 @@
 		min-height: var(--hit);
 		border-bottom: 1px solid var(--border);
 	}
-	.plan-head p {
+	.plan-head .gap {
 		flex: 1;
-		min-width: 12rem;
-		margin: 0;
+	}
+	/* One quiet block under the heading: the plan's state, then the note to the client. */
+	.plan-notes {
+		padding: var(--space-2) 0;
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);
+	}
+	.plan-notes p {
+		margin: 0;
 	}
 	.plan-head h2:focus {
 		outline: none;
@@ -747,18 +741,20 @@
 		font-weight: 400;
 		color: var(--text-2);
 	}
-	footer {
+	/* The client's note stands with the plan it is about: beside the plan's own line when there is
+	   room, under it on a phone (the head wraps). */
+	.plan-notes .client-note {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		justify-content: space-between;
-		gap: 0 var(--space-5);
-		margin-top: var(--space-7);
-		padding-top: var(--space-3);
-		border-top: 1px solid var(--border);
+		gap: 0 var(--space-3);
 	}
-	footer p {
-		margin: 0;
+	/* "Add a version" is a small quiet link beside the row's files, not a second outlined button on every row. */
+	.add-link :global(.btn) {
+		border-color: transparent;
+		background: none;
+		color: var(--text-2);
+		text-decoration: underline;
 	}
 	.new {
 		display: grid;
@@ -803,6 +799,19 @@
 	@media (max-width: 767px) {
 		.more {
 			padding: 0 var(--space-3) var(--space-3);
+		}
+		/* A milestone is name and state, who and when, then its files: about a third less height. */
+		#plan :global(li.row) {
+			row-gap: 2px;
+			padding-block: var(--space-2);
+		}
+		#plan :global(li.row .date) {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 0 var(--space-2);
+		}
+		#plan :global(li.row .date > span) {
+			display: inline;
 		}
 	}
 </style>

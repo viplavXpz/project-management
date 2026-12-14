@@ -39,9 +39,9 @@ test("admin_sees_paused_email_and_resumes", async ({ page, request }) => {
   expect(paused.ok()).toBeTruthy();
 
   await signInAs(page, seed.admin_email);
-  // The old address lands on Health.
+  // The old address lands on Health, at its messages part (R3).
   await page.goto("/admin/notifications");
-  await expect(page).toHaveURL(/\/admin\/health$/);
+  await expect(page).toHaveURL(/\/settings\/health#notifications$/);
   await page.locator("html[data-hydrated]").waitFor();
   const banner = page
     .getByTestId("problem-row")
@@ -59,7 +59,8 @@ test("admin_sees_paused_email_and_resumes", async ({ page, request }) => {
   await expect(
     page.getByTestId("problem-row").filter({ hasText: "Notification email is paused" }),
   ).toBeHidden();
-  await page.getByRole("button", { name: "Details" }).click();
+  // The old address opened the details at the messages part (R3): they are open already.
+  await expect(page.getByTestId("health-details")).toBeVisible();
   await expect(page.getByTestId("bounce-sentence")).toBeVisible();
   // The page keeps showing the people list to an Admin (users.manage).
   await expect(page.getByTestId("people-none")).toBeVisible();
@@ -67,7 +68,7 @@ test("admin_sees_paused_email_and_resumes", async ({ page, request }) => {
 
 test("lead_cannot_open_the_notification_admin_page", async ({ page }) => {
   await signInAs(page, seed.lead_email);
-  const res = await page.goto("/admin/notifications");
+  const res = await page.goto("/settings/health/notifications");
   expect(res?.status()).toBe(404);
 });
 

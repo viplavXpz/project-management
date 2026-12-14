@@ -14,6 +14,7 @@ export const load: PageServerLoad = async ({ fetch, request, locals }) => {
 	return {
 		companies: companies ?? [],
 		templates: templates ?? [],
-		canInvite: !!locals.me?.studio_caps.includes('client.invite')
+		canInvite: !!locals.me?.studio_caps.includes('client.invite'),
+		width: 'read' as const
 	};
 };

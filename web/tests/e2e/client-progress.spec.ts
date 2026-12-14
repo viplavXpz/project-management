@@ -61,8 +61,8 @@ test.describe('small world', () => {
 		await expect(page.getByTestId('next-from-us')).toHaveText(/^Next from us: Extra review, \w{3} \d{1,2} \w{3}( \d{4})?$/);
 		const steps = page.getByTestId('step');
 		await expect(steps).toHaveCount(4);
-		await expect(steps.filter({ hasText: 'Extra review' })).toContainText('not agreed yet');
-		await expect(steps.filter({ hasText: 'Final delivery' })).not.toContainText('not agreed yet');
+		await expect(steps.filter({ hasText: 'Extra review' })).toContainText('Not agreed yet');
+		await expect(steps.filter({ hasText: 'Final delivery' })).not.toContainText('Not agreed yet');
 		// An internal step has a name and a state, never a date.
 		await expect(steps.filter({ hasText: 'Modelling' })).not.toContainText(/\d/);
 		await expect(page.locator('main')).not.toContainText(/overdue|\blate\b|at risk/i);
@@ -196,7 +196,7 @@ test.describe('big world', () => {
 		await open(page, '/');
 		const card = page.getByTestId('project-card').filter({ hasText: 'Long run' });
 		await expect(card).toBeVisible();
-		await expect(card).toContainText(/We deliver|Delivery date/);
+		await expect(card).toContainText(/We deliver|Delivery date|was agreed for/);
 		expect(await noHorizontalScroll(page)).toBe(true);
 	});
 

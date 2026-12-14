@@ -154,7 +154,7 @@ test('an_empty_plan_or_a_missing_delivery_is_said_before_any_dialog', async ({ p
 	await open(page, `/projects/${id}`);
 	// Nothing to send or to record yet.
 	await expect(page.getByRole('button', { name: /^Send/ })).toHaveCount(0);
-	await page.locator('header').getByRole('button', { name: 'Client said…' }).click();
+	await page.locator('header').getByRole('button', { name: "Record the client's answer" }).click();
 	await expect(said(page)).toContainText('Nothing waits for an answer');
 	await page.keyboard.press('Escape');
 
@@ -179,7 +179,7 @@ test('recording_from_draft_needs_the_right_to_send_too', async ({ page, playwrig
 	await open(page);
 	await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible();
 	// A Draft: nothing to send (no right) and nothing to record (needs the right to send as well).
-	await page.locator('header').getByRole('button', { name: 'Client said…' }).click();
+	await page.locator('header').getByRole('button', { name: "Record the client's answer" }).click();
 	await expect(said(page)).toContainText('Nothing waits for an answer');
 	await page.keyboard.press('Escape');
 	await expect(page.getByRole('button', { name: /^Send/ })).toHaveCount(0);
@@ -232,11 +232,12 @@ test('someone_who_cannot_record_is_not_sent_here', async ({ page, playwright }) 
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'draft_no_client');
 	await open(page);
-	await expect(page.getByRole('button', { name: /Client said/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Record the client's answer/ })).toHaveCount(0);
 	const people = await openPeople(page);
 	await expect(people.getByTestId('no-confirmer')).toHaveText(
 		'Nobody at the client can confirm in the portal. A studio lead can record their decisions.'
 	);
+	await page.getByTestId('project-tab-overview').click();
 	await planRegion(page).getByRole('button', { name: 'Send plan' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Send plan' }).click();
 	await expect(
@@ -262,11 +263,11 @@ test('a_backdated_record_says_when_it_was_recorded_to_both_audiences', async ({ 
 
 	await expect(page.getByTestId('plan-status')).toContainText('Confirmed in a meeting');
 	await open(page, `/projects/${seed.project_visible}/history`);
-	const studioHistory = page.locator('ol.history > li').first();
+	const studioHistory = page.locator('ol.history > li:not(.month)').first();
 	await expect(studioHistory).toContainText(
 		`Plan confirmed for the client by Lena · agreed in a meeting · recorded ${dayShort(istDay())}`
 	);
-	await expect(studioHistory.locator('time')).toHaveText(dayShort(agreed));
+	await expect(studioHistory.locator('time')).toContainText(dayShort(agreed));
 	// The day is not said twice on a line.
 	await expect(studioHistory.locator('.line')).not.toContainText(`${dayShort(agreed)}`);
 
@@ -292,7 +293,7 @@ test('a_client_decision_is_tagged_client_in_the_studio_history', async ({ page, 
 	expect(confirmed.ok(), await confirmed.text()).toBeTruthy();
 	await riya.dispose();
 	await open(page, `/projects/${seed.project_visible}/history`);
-	await expect(page.locator('ol.history > li').first()).toContainText(
+	await expect(page.locator('ol.history > li:not(.month)').first()).toContainText(
 		'Plan confirmed by Riya (client)'
 	);
 });
@@ -338,7 +339,7 @@ test('a_decision_that_waits_for_the_plan_says_why_approve_is_missing', async ({ 
 	await open(page);
 	const panel = await openMilestone(page, 'Final delivery');
 	await expect(panel.getByTestId('pending-request')).toContainText('Waiting for the client');
-	await panel.getByRole('button', { name: 'Client said…' }).click();
+	await panel.getByRole('button', { name: "Record the client's answer" }).click();
 	const dialog = said(page);
 	// Yes alone waits for the plan; no can be recorded now.
 	await dialog.getByRole('radio', { name: 'Call' }).check();
@@ -366,7 +367,7 @@ test('the_client_reads_refusals_in_the_clients_words', async ({ page }) => {
 
 test('admin_people_says_which_projects_were_left_without_a_decider', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/people');
+	await open(page, '/settings/people');
 	// The API reports what a change left behind; here it is the answer to the deactivation.
 	await page.route('**/api/admin/users/*', (route) => {
 		if (route.request().method() !== 'PATCH') return route.continue();

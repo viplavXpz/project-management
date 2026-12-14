@@ -2,6 +2,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
+	import { ownPlace } from '$lib/shell/items';
 	import { postJson } from '$lib/api/client';
 	import { istToday, rowDay } from '$lib/format';
 	import { acceptFor } from '$lib/upload/plan';
@@ -22,6 +23,7 @@
 	];
 
 	let { data } = $props();
+	const back = $derived(page.data.me ? ownPlace(page.data.me) : { label: 'Home', href: '/' });
 
 	const mutator = createMutator();
 	// Empty by default, always: the wrong client is the worst slip in a confidential product.
@@ -43,6 +45,8 @@
 	let picker = $state<HTMLInputElement>();
 	let over = $state(false);
 	let tried = $state(false);
+	/** The contact field was left with something in it: say at once if it cannot be reached. */
+	let contactSeen = $state(false);
 	let message = $state('');
 	// Disabled until interactive: a native submit would put what was typed into the URL.
 	let ready = $state(false);
@@ -64,8 +68,10 @@
 		contact: withPerson && !contactOk ? 'Enter an email address, or a real WhatsApp number with the country code.' : '',
 		rounds: roundsOk ? '' : 'Enter a whole number from 0 to 20.'
 	});
-	const defaults = $derived(
-		`${template ? `${template.name} plan` : 'No template'}, ${rounds ?? 0} ${rounds === 1 ? 'round' : 'rounds'}, ${sendMode === 'any_member' ? 'anyone at the client can send' : 'only client leads send'}.`
+	const sendText = $derived(sendMode === 'any_member' ? 'Anyone at the client' : 'Only client leads');
+	/** What is still missing, said before the button is pressed. */
+	const missing = $derived(
+		[client.trim() ? '' : 'a client', name.trim() ? '' : 'a project name', delivery ? '' : 'a delivery date'].filter(Boolean)
 	);
 
 	function take(list: FileList | null | undefined) {
@@ -128,11 +134,11 @@
 </svelte:head>
 
 <div class="narrow">
-	<PageHeader title="New project" parent={{ label: 'Home', href: '/' }} />
+	<PageHeader title="New project" parent={back} />
 	<form class="ui-form" onsubmit={create} oninput={() => (message = '')} novalidate>
-		<Field label="Client" width="full" error={tried ? errors.client : ''} hint={client.trim() ? (known ? undefined : `${client.trim()} is a new client`) : undefined}>
+		<Field label="Client" width="full" error={tried ? errors.client : ''} hint={client.trim() ? (known ? `Existing client: ${known.name}` : `New client: ${client.trim()} will be created`) : 'Pick a company from the list, or type a new name to add one.'}>
 			{#snippet children(a)}
-				<SuggestInput bind:value={client} options={data.companies.map((c) => c.name)} maxlength={120} {...a.input} />
+				<SuggestInput bind:value={client} options={data.companies.map((c) => c.name)} maxlength={120} placeholder="Search or add a company" {...a.input} />
 			{/snippet}
 		</Field>
 		<Field label="Project name" width="full" error={tried ? errors.name : ''}>
@@ -145,8 +151,14 @@
 			<Field label="Client person's name" optional width="full" error={tried ? errors.person : ''}>
 				{#snippet children(a)}<input class="input" type="text" maxlength="200" autocomplete="off" bind:value={person} {...a.input} />{/snippet}
 			</Field>
-			<Field label="Their email or WhatsApp number" optional width="full" error={tried ? errors.contact : ''}>
-				{#snippet children(a)}<input class="input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" bind:value={contact} {...a.input} />{/snippet}
+			<Field
+				label="Their email or WhatsApp number"
+				optional
+				width="full"
+				error={tried || contactSeen ? errors.contact : ''}
+				hint={contact.trim() && contactOk ? (contact.includes('@') ? 'We will email this person when you send the plan.' : 'We will message this number on WhatsApp when you send the plan.') : 'An email address, or a WhatsApp number with the country code.'}
+			>
+				{#snippet children(a)}<input class="input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" bind:value={contact} onblur={() => (contactSeen = contact.trim() !== '')} {...a.input} />{/snippet}
 			</Field>
 		{/if}
 
@@ -175,10 +187,17 @@
 				{#snippet children(a)}<input class="input" type="text" maxlength="60" autocomplete="off" bind:value={jobType} {...a.input} />{/snippet}
 			</Field>
 		{:else}
-			<p class="defaults">
-				{defaults}
-				<button type="button" class="btn quiet small" aria-label="Change template, rounds and who can send" onclick={() => (more = true)}>Change</button>
-			</p>
+			<div class="defaults" role="group" aria-labelledby="defaults-h">
+				<div class="defaults-head">
+					<h2 id="defaults-h">Kind of job and feedback rounds</h2>
+					<button type="button" class="btn quiet small" aria-label="Change the template, feedback rounds and who can send" onclick={() => (more = true)}>Change these</button>
+				</div>
+				<dl>
+					<div><dt>Plan</dt><dd>{template ? `${template.name} plan` : 'No template'}</dd></div>
+					<div><dt>Feedback rounds included</dt><dd>{rounds ?? 0}</dd></div>
+					<div><dt>Who can send feedback</dt><dd>{sendText}</dd></div>
+				</dl>
+			</div>
 		{/if}
 
 		<div
@@ -197,8 +216,8 @@
 				take(e.dataTransfer?.files);
 			}}
 		>
-			<span>Drop the brief here</span>
-			<button type="button" class="btn quiet small" disabled={!ready} onclick={() => picker?.click()}>Choose files</button>
+			<span class="drop-hint">Drop the brief files here, or</span>
+			<button type="button" class="btn quiet small" disabled={!ready} onclick={() => picker?.click()}>Add brief files</button>
 			<input bind:this={picker} type="file" multiple hidden accept={acceptFor('brief')} data-testid="brief-files" onchange={(e) => take(e.currentTarget.files)} />
 		</div>
 		{#if files.length > 0}
@@ -216,7 +235,9 @@
 		<FormMessage {message} />
 		<p class="actions end">
 			<button class="btn" type="submit" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined}>{mutator.busy ? 'Creating' : 'Create'}</button>
-			<span>Nothing is sent yet</span>
+			<span class="note" data-testid="create-note">
+				{#if missing.length > 0}Still needed: {missing.join(', ')}.{:else}The client is told nothing until you send the plan.{/if}
+			</span>
 		</p>
 	</form>
 </div>
@@ -225,11 +246,12 @@
 	.narrow {
 		max-width: 32rem;
 		margin: 0 auto;
+		/* On a phone the bottom bar never covers Create. */
+		padding-bottom: var(--bottom-bar-space, 0px);
 	}
 	form :global(.fld + .fld) {
 		margin: 0;
 	}
-	.defaults,
 	.end {
 		display: flex;
 		flex-wrap: wrap;
@@ -239,6 +261,58 @@
 	}
 	.end {
 		gap: var(--space-3);
+	}
+	.note {
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	/* The job's kind, rounds and who can send are decisions: a labelled block of their own, not a note between fields. */
+	.defaults {
+		display: grid;
+		gap: var(--space-2);
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-input);
+	}
+	.defaults-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+	}
+	.defaults h2 {
+		margin: 0;
+		font: var(--t-label);
+		color: var(--text-strong);
+	}
+	dl {
+		display: grid;
+		gap: var(--space-1);
+		margin: 0;
+	}
+	dl > div {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 0 var(--space-3);
+	}
+	dt {
+		color: var(--text-2);
+	}
+	dd {
+		margin: 0;
+		color: var(--text-strong);
+	}
+	/* "Drop here" means nothing on a phone. */
+	@media (max-width: 767px) {
+		.drop-hint {
+			display: none;
+		}
+		.drop {
+			justify-content: flex-start;
+		}
 	}
 	.drop {
 		display: flex;

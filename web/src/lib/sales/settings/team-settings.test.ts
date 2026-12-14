@@ -7,7 +7,22 @@ describe('team settings words', () => {
 		expect(roleLine({ role_name: null })).toBe('No role');
 	});
 	it('says_where_to_move_leads_first', () => {
-		expect(takesLeadsError('move_leads_first')).toBe('Move their leads first, on Sales > Team (the row menu, Move their leads to…).');
+		expect(takesLeadsError('move_leads_first')).toBe('Move their leads first, on the Team page (the row menu, Move their leads to…).');
 		expect(takesLeadsError('other')).toBe('Not saved. Try again.');
+	});
+});
+
+import { closerLine, splitTeam, takesLine } from './team-settings';
+describe('the sales team and the others (screen review 11, Team)', () => {
+	it('puts_sales_roles_and_leads_taking_admins_in_the_sales_team', () => {
+		const a = { role_area: 'sales' };
+		const b = { role_area: 'studio', takes_leads: true };
+		const c = { role_area: 'studio', takes_leads: false };
+		const d = { role_area: 'studio' };
+		expect(splitTeam([a, b, c, d])).toEqual({ sales: [a, b], others: [c, d] });
+		expect(takesLine(a)).toBe('Takes leads (by role)');
+		expect(takesLine(b)).toBe('');
+		expect(closerLine(null)).toBe('Closer after a meeting: nobody.');
+		expect(closerLine('Devyani')).toBe('Closer after a meeting: Devyani.');
 	});
 });

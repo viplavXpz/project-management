@@ -1,30 +1,115 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import { capHelp } from '$lib/admin/cap-help';
 	import type { components } from '$lib/api/schema';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { CHEVRON_DOWN, CHEVRON_RIGHT } from '$lib/ui/icons';
 
 	type Group = components['schemas']['CapGroup'];
 
 	let {
 		groups,
 		selected = $bindable([]),
-		disabled = false
-	}: { groups: Group[]; selected: string[]; disabled?: boolean } = $props();
+		fixed = false,
+		flagged = {},
+		changed = []
+	}: {
+		groups: Group[];
+		selected: string[];
+		/** A built-in role's boxes: shown as they are, in the tab order, and refuse a change
+		 *  (`aria-disabled`, not `disabled`, so they are read out and reached). */
+		fixed?: boolean;
+		/** A permission that hands over the keys (key to a short warning, said under its label). */
+		flagged?: Record<string, string>;
+		/** Keys whose box differs from what was saved: marked "changed". */
+		changed?: string[];
+	} = $props();
+
+	// On a phone each group folds under its name (with "3 of 7 on"), so the page is not one long
+	// column of ticks; a wide screen shows every group, as before.
+	let phone = $state(false);
+	let opened = $state<Record<string, boolean>>({});
+	onMount(() => {
+		const q = matchMedia('(max-width: 767px)');
+		const sync = () => (phone = q.matches);
+		sync();
+		q.addEventListener('change', sync);
+		return () => q.removeEventListener('change', sync);
+	});
+	const isOpen = (g: Group) => !phone || !!opened[g.group] || g.caps.some((c) => changed.includes(c.key));
+	const on = (g: Group) => g.caps.filter((c) => selected.includes(c.key)).length;
 </script>
 
 <div class="groups">
 	{#each groups as group (group.group)}
 		<fieldset>
-			<legend>{group.group}</legend>
+			<legend>
+				{#if phone}
+					<button type="button" class="fold" aria-expanded={isOpen(group)} onclick={() => (opened[group.group] = !isOpen(group))}>
+						<Icon path={isOpen(group) ? CHEVRON_DOWN : CHEVRON_RIGHT} size={16} />{group.group}
+						<span class="count">{on(group)} of {group.caps.length} on</span>
+					</button>
+				{:else}{group.group}{/if}
+			</legend>
+			<div class="caps" hidden={!isOpen(group)}>
 			{#each group.caps as cap (cap.key)}
 				<label class="cap">
-					<input type="checkbox" value={cap.key} bind:group={selected} {disabled} />
-					<span>{cap.label}</span>
+					<input
+						type="checkbox"
+						value={cap.key}
+						bind:group={selected}
+						aria-disabled={fixed ? 'true' : undefined}
+						onclick={(e) => {
+							if (fixed) e.preventDefault();
+						}}
+					/>
+					<span>{cap.label}{#if changed.includes(cap.key)} <em class="chg">changed</em>{/if}{#if capHelp(cap.key)}<small class="help">{capHelp(cap.key)}</small>{/if}{#if flagged[cap.key]}<small class="flag">{flagged[cap.key]}</small>{/if}</span>
 				</label>
 			{/each}
+			</div>
 		</fieldset>
 	{/each}
 </div>
 
 <style>
+	.chg {
+		font-style: normal;
+		font-size: 0.85em;
+		color: var(--text-2);
+	}
+	.help {
+		display: block;
+		color: var(--text-2);
+		font: var(--t-label);
+		font-weight: 400;
+	}
+	.fold {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		min-height: var(--hit);
+		padding: 0 var(--space-1);
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+	}
+	.count {
+		margin-inline-start: var(--space-2);
+		color: var(--text-2);
+		font: var(--t-label);
+		font-weight: 400;
+	}
+	.caps[hidden] {
+		display: none;
+	}
+	.flag {
+		display: block;
+		color: var(--warning);
+		font: var(--t-label);
+		font-weight: 400;
+	}
 	.groups {
 		display: grid;
 		gap: var(--space-4);
@@ -49,9 +134,13 @@
 		padding: var(--space-1) 0;
 		cursor: pointer;
 	}
+	.cap:has(input[aria-disabled='true']) {
+		cursor: default;
+		color: var(--text-2);
+	}
+	/* The box is the kit's 24 px (tokens.css); 44 px row, box at the first line. */
 	.cap input {
-		width: 18px;
-		height: 18px;
-		margin-top: 3px;
+		flex: none;
+		margin: var(--space-1) 0 0;
 	}
 </style>

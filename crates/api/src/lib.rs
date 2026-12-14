@@ -48,6 +48,8 @@ pub mod test_support_notify;
 pub mod test_support_sales;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support_schedule;
+#[cfg(feature = "test-endpoints")]
+pub mod test_support_ux_world;
 pub mod watchdog;
 
 pub use config::{Config, ConfigError};
@@ -66,6 +68,8 @@ pub fn build_app(state: AppState) -> axum::Router {
     let app = routes::health::router()
         .merge(routes::auth::router())
         .merge(routes::me::router())
+        .merge(routes::find::router())
+        .merge(routes::setup::router())
         .merge(routes::projects::router())
         .merge(routes::companies::router())
         .merge(routes::templates::router())
@@ -144,7 +148,8 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(test_support_notify::router())
         .merge(test_support_hooks::router())
         .merge(test_support_sales::router())
-        .merge(test_support_assistant::router());
+        .merge(test_support_assistant::router())
+        .merge(test_support_ux_world::router());
     // AI helper: a request replayed for a confirmed card line marks its audit entries "via the
     // helper" (innermost: inside the idempotency layer's own task, around every handler).
     let app = app.layer(axum::middleware::from_fn(

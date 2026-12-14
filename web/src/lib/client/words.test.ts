@@ -5,6 +5,12 @@ import { finalStarted, releaseSeen, startedFinals, type SmallStore } from './fin
 import {
 	approvalLine,
 	answerDay,
+	askSentence,
+	confirmSummary,
+	dateTag,
+	helpAnswers,
+	monthOf,
+	roundsNear,
 	byDay,
 	cannotFinish,
 	lateLine,
@@ -243,5 +249,44 @@ describe('final files already fetched on this device', () => {
 		map.set('xp:finals:dev:p1', 'not json');
 		expect(startedFinals('dev', 'p1', s)).toEqual({});
 		expect(startedFinals('riya', 'p1', null)).toEqual({});
+	});
+});
+
+describe('the date question (review 06, 13 Dec)', () => {
+	const move = { kind: 'move' as const, milestone_name: 'Final delivery', from_date: '2027-01-01', to_date: '2027-01-08' };
+	it('asks one plain question', () => {
+		expect(askSentence(move, '2026-12-02')).toBe('Can Final delivery move from Fri 1 Jan 2027 to Fri 8 Jan 2027?');
+		expect(askSentence({ ...move, kind: 'remove' as const, to_date: null }, '2026-12-02')).toBe('Can Final delivery come off the plan?');
+	});
+	it('says what Confirm will lock, and what is still to choose', () => {
+		const asks = [{ id: 'a', ...move }];
+		expect(confirmSummary(asks, {}, '2026-12-02')).toEqual({ missing: 1, lines: [] });
+		expect(confirmSummary(asks, { a: true }, '2026-12-02').lines).toEqual(['Final delivery moves to Fri 8 Jan 2027']);
+		expect(confirmSummary(asks, { a: false }, '2026-12-02').lines).toEqual(['Final delivery stays on Fri 1 Jan 2027']);
+	});
+	it('tags a date as agreed, waiting for a yes, or not agreed', () => {
+		expect(dateTag({ agreed: true, due_on: '2026-12-14', state: 'with_studio' } as never, false)?.text).toBe('Agreed');
+		expect(dateTag({ agreed: false, due_on: '2026-12-14', state: 'not_started' } as never, true)?.text).toBe('Waiting for your yes');
+		expect(dateTag({ agreed: false, due_on: '2026-12-14', state: 'not_started' } as never, false)?.text).toBe('Not agreed yet');
+		expect(dateTag({ agreed: true, due_on: null, state: 'not_started' } as never, false)).toBeNull();
+		expect(dateTag({ agreed: true, due_on: '2026-12-14', state: 'done' } as never, false)).toBeNull();
+	});
+	it('names the rounds beside the Review button and the month of a history entry', () => {
+		expect(roundsNear({ rounds_used: 0, round_limit: 3, extra_rounds: 0 })).toBe('Feedback rounds: 0 of 3 used');
+		expect(monthOf('2026-12-07')).toBe('December 2026');
+	});
+});
+
+describe("the client's help", () => {
+	it('has six short answers, the real round count, and nothing about prices or terms', () => {
+		const answers = helpAnswers({ limit: 3 });
+		expect(answers).toHaveLength(6);
+		const all = JSON.stringify(answers).toLowerCase();
+		expect(all).toContain('3 feedback rounds');
+		// Whole words: 'fee' sits inside 'feedback', 'pay' would sit inside 'repay'.
+		for (const word of ['price', 'prices', 'cost', 'costs', 'pay', 'paid', 'fee', 'fees', 'charge', 'contract', 'terms']) {
+			expect(all).not.toMatch(new RegExp(`\\b${word}\\b`));
+		}
+		for (const sign of ['₹', '$']) expect(all).not.toContain(sign);
 	});
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { channelsText, filtersFor, listQuery, nextAfter, seenAtFor, waitingText } from './inbox';
-import { blankTemplate, healthLine, healthWarns, templateProblem } from './settings';
+import { channelsText, filtersFor, listQuery, nextAfter, ownerTag, seenAtFor, waitLevel, waitingLine, waitingText } from './inbox';
+import { blankTemplate, healthLine, healthWarns, languageName, languageOptions, rowDetail, templateProblem } from './settings';
 
 const item = (channels: { channel: 'whatsapp' | 'email' | 'call'; at: string; last_at: string }[]) => ({ channels });
 
@@ -72,5 +72,45 @@ describe('the whatsapp settings', () => {
 		expect(templateProblem({ ...ok, label: ' ' }, [ok])).toContain('name your team');
 		expect(templateProblem(ok, [ok, { ...ok }])).toContain('Another template');
 		expect(templateProblem({ ...ok, param_names: ['a', 'b'] }, [ok])).toContain('every field');
+	});
+});
+
+describe('WhatsApp templates as rows (UI review finding 11)', () => {
+	it('names_a_language_not_its_code', () => {
+		expect(languageName('en')).toBe('English');
+		expect(languageName('en_US')).toBe('English (US)');
+		expect(languageName('hi')).toBe('Hindi');
+		expect(languageName('xx_YY')).toBe('xx_YY');
+	});
+
+	it('offers_languages_by_name_and_keeps_a_code_it_does_not_know', () => {
+		const o = languageOptions('en');
+		expect(o.find((x) => x.value === 'hi')).toEqual({ value: 'hi', label: 'Hindi' });
+		expect(o.some((x) => x.value === 'xx_YY')).toBe(false);
+		expect(languageOptions('xx_YY').at(-1)).toEqual({ value: 'xx_YY', label: 'xx_YY' });
+	});
+
+	it('a_row_says_the_language_and_the_fields_it_fills', () => {
+		const t = { ...blankTemplate(), name: 'intro', label: 'Intro', language: 'hi', params: ['first_name', 'company'] };
+		expect(rowDetail(t)).toBe('Hindi · fills first name, company');
+		expect(rowDetail({ ...t, params: [] })).toBe('Hindi');
+	});
+});
+
+describe('who a row belongs to and how long it has waited (screen review 09, Inbox 1 and 2)', () => {
+	const now = new Date('2026-12-01T12:00:00Z');
+	it('says_unassigned_yours_or_the_reps_name', () => {
+		expect(ownerTag({ unassigned: true, owner_id: null }, 'me')).toEqual({ text: 'Unassigned', kind: 'open' });
+		expect(ownerTag({ unassigned: false, owner_id: 'me' }, 'me')).toEqual({ text: 'Yours', kind: 'mine' });
+		expect(ownerTag({ unassigned: false, owner_id: 'r1', owner_name: 'Ravi' }, 'me')).toEqual({ text: 'Ravi', kind: 'other' });
+		expect(ownerTag({ unassigned: false, owner_id: 'r1' }, 'me').text).toBe('With another rep');
+	});
+	it('turns_a_wait_late_after_an_hour_and_overdue_after_a_day_and_says_so_in_words', () => {
+		expect(waitLevel('2026-12-01T11:30:00Z', now)).toBe('ok');
+		expect(waitLevel('2026-12-01T10:00:00Z', now)).toBe('late');
+		expect(waitLevel('2026-11-29T10:00:00Z', now)).toBe('overdue');
+		expect(waitingLine('2026-12-01T10:00:00Z', now)).toBe('2 h, waiting');
+		expect(waitingLine('2026-11-29T12:00:00Z', now)).toBe('2 days, overdue');
+		expect(waitingLine('2026-12-01T11:48:00Z', now)).toBe('12 min');
 	});
 });

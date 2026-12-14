@@ -8,9 +8,13 @@ import {
 	progressLine,
 	progressPercent,
 	queueSections,
+	rowDate,
+	rowDetail,
 	shouldAutoCall,
+	shouldTopUp,
 	showTheirTime,
 	statusName,
+	toCallLine,
 	triesLine
 } from './today';
 
@@ -58,7 +62,7 @@ describe('the progress header', () => {
 
 describe('calling from a row', () => {
 	it('opens the lead and asks for the call', () => {
-		expect(callHref('p1')).toBe('/sales/people/p1?call=1');
+		expect(callHref('p1')).toBe('/sales/people/p1?call=1&queue=today');
 	});
 	it('the lead page dials only when asked to, once', () => {
 		expect(shouldAutoCall(new URLSearchParams('call=1'))).toBe(true);
@@ -70,7 +74,7 @@ describe('calling from a row', () => {
 describe('a status is shown by its name', () => {
 	const defs = [
 		{ code: 'CB', label: 'Call back' },
-		{ code: 'UNKNOWN', label: 'Unknown' }
+		{ code: 'UNKNOWN', label: 'New lead' }
 	];
 	it('finds the name', () => {
 		expect(statusName(defs, 'CB')).toBe('Call back');
@@ -78,7 +82,7 @@ describe('a status is shown by its name', () => {
 	it('never shows a raw code or UNKNOWN when the name is not known yet', () => {
 		expect(statusName(defs, 'XX')).toBe('');
 		expect(statusName([], 'CB')).toBe('');
-		expect(statusName(defs, 'UNKNOWN')).toBe('Unknown');
+		expect(statusName(defs, 'UNKNOWN')).toBe('New lead');
 	});
 });
 
@@ -133,5 +137,80 @@ describe('the next lead after a hand-logged outcome', () => {
 	});
 	it('is nobody when this lead was the last', () => {
 		expect(nextAfter({ sections: [section('fresh', 1)] }, 'fresh0')).toBeNull();
+	});
+});
+
+describe('asking for fresh leads (FIND-2)', () => {
+	const ok = { takesLeads: true, viewing: false, preview: false, short: true };
+	it('asks when the rep takes leads and the day is short', () => {
+		expect(shouldTopUp(ok)).toBe(true);
+	});
+	it('never asks in a preview (the API refuses a write there with 403) nor when viewing a rep\'s day', () => {
+		expect(shouldTopUp({ ...ok, preview: true })).toBe(false);
+		expect(shouldTopUp({ ...ok, viewing: true })).toBe(false);
+	});
+	it('does not ask for the lead or Admin, nor when the day is full', () => {
+		expect(shouldTopUp({ ...ok, takesLeads: false })).toBe(false);
+		expect(shouldTopUp({ ...ok, short: false })).toBe(false);
+	});
+});
+
+describe('a Today row (UI review finding 2)', () => {
+	// The rep is in India (UTC+5:30); 06:00 UTC is 11:30 am for them. A person in London is at 6:00 am.
+	const now = new Date('2026-12-11T06:00:00Z');
+	const row = (over: Record<string, unknown> = {}) => ({
+		company_name: 'Lumen Audio',
+		job_title: null as string | null,
+		last_note: null as string | null,
+		reason: 'today',
+		local_time: '11:30 am',
+		inside_hours: true,
+		status: 'CB',
+		...over
+	});
+
+	it('a follow-up says the company, the try and the last note, no time when it is the rep\'s own', () => {
+		expect(rowDetail(row({ reason: 'attempt 2 of 5', last_note: 'Liked the mixer film.' }), 'Asia/Kolkata', now)).toBe(
+			'Lumen Audio · try 2 of 5 · “Liked the mixer film.”'
+		);
+	});
+	it('a fresh lead says the job title, the company and their time when it differs', () => {
+		expect(
+			rowDetail(row({ reason: 'new', status: 'UNKNOWN', job_title: 'Head of Marketing', company_name: 'Brightleaf Appliances', local_time: '2:40 pm' }), 'Asia/Kolkata', now)
+		).toBe('Head of Marketing · Brightleaf Appliances · 2:40 pm their time');
+	});
+	it('leaves out what is not known, and never a raw "new"', () => {
+		expect(rowDetail(row({ reason: 'new', company_name: null }), 'Asia/Kolkata', now)).toBe('');
+		expect(rowDetail(row({ reason: 'new', company_name: null, job_title: 'CEO' }), 'Asia/Kolkata', now)).toBe('CEO');
+	});
+	it('says when their time is outside working hours', () => {
+		expect(rowDetail(row({ local_time: '2:40 am', inside_hours: false }), 'Asia/Kolkata', now)).toBe('Lumen Audio · 2:40 am their time, outside working hours');
+	});
+	it('ends with the colleague the rep covers for', () => {
+		expect(rowDetail(row({ reason: 'attempt 3 of 4 · covering for Asha' }), 'Asia/Kolkata', now)).toBe('Lumen Audio · try 3 of 4 · covering for Asha');
+		expect(rowDetail(row({ reason: 'new · covering for Asha' }), 'Asia/Kolkata', now)).toBe('Lumen Audio · covering for Asha');
+	});
+});
+
+describe('a Today row\'s date column', () => {
+	it('is the reason in words: how late, today, the time', () => {
+		expect(rowDate('2 days late')).toBe('2 days late');
+		expect(rowDate('today')).toBe('Today');
+		expect(rowDate('3:30 pm')).toBe('3:30 pm');
+	});
+	it('is empty for a fresh lead ("new") and for a try, which the detail says', () => {
+		expect(rowDate('new')).toBe('');
+		expect(rowDate('attempt 3 of 4')).toBe('');
+	});
+	it('leaves who the rep covers for to the detail', () => {
+		expect(rowDate('2 days late · covering for Asha')).toBe('2 days late');
+		expect(rowDate('new · covering for Asha')).toBe('');
+		expect(rowDate('attempt 3 of 4 · covering for Asha')).toBe('');
+	});
+});
+
+describe('the count of people to call', () => {
+	it('says how many are listed', () => {
+		expect(toCallLine(17)).toBe('17 to call today');
 	});
 });

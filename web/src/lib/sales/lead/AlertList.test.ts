@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alertHref, alertText } from './alerts';
+import { alertHref, alertLabel, alertText, alertTone } from './alerts';
 
 describe('the alert sentences', () => {
 	it('says how long fresh leads last', () => {
@@ -23,5 +23,16 @@ describe('the alert sentences', () => {
 		expect(alertHref({ kind: 'parked_waiting', count: 2 })).toBe('/sales/parked');
 		expect(alertHref({ kind: 'fresh_leads_low', days_left: 1, left: 1 })).toBe('/sales/imports');
 		expect(alertHref({ kind: 'number_rating_dropped', rating: 'RED' })).toBeNull();
+	});
+});
+
+describe('the alert buttons and tone (screen review 09, Team 2)', () => {
+	it('says_where_each_button_goes', () => {
+		expect(alertLabel({ kind: 'fresh_leads_low', days_left: 1, left: 1 })).toBe('Add leads');
+		expect(alertLabel({ kind: 'parked_waiting', count: 2 })).toBe('Review parked leads');
+	});
+	it('makes_running_out_of_leads_the_loud_one', () => {
+		expect(alertTone({ kind: 'fresh_leads_low', days_left: 1, left: 1 })).toBe('warn');
+		expect(alertTone({ kind: 'parked_waiting', count: 2 })).toBe('quiet');
 	});
 });

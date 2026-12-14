@@ -24,9 +24,9 @@
 	import NoteDialog from './NoteDialog.svelte';
 	import { messageFor } from './message';
 	import { sendPlan } from './send-plan';
-	import { actionLabel, lateText, orderActions, splitActions, subjectOf, thingFacts, thingSentence, thingTone, type HomeAction, type Thing } from './things';
+	import { actionLabel, lateText, rowActions, subjectOf, thingFacts, thingSentence, thingTitle, thingTone, thingToneWord, withHeadings, type HomeAction, type Thing } from './things';
 
-	let { label, rows, today, inList = false, showProject = true, limit, waiting = [], planHere, readOnly = false, lead = false, testid }: {
+	let { label, rows, today, inList = false, showProject = true, limit, waiting = [], planHere, readOnly = false, lead = false, headings = false, waitingButton = 'reminder', testid }: {
 		/** Names the list. */
 		label: string;
 		rows: Thing[];
@@ -45,12 +45,17 @@
 		readOnly?: boolean;
 		/** The first row is what to do now: its button is the page's main one. */
 		lead?: boolean;
+		/** A short heading over each run of rows of one kind ("Plans to send"), when the list is long and mixed. */
+		headings?: boolean;
+		/** What a row that waits on the client offers as its button: a reminder to copy (the home), or recording their answer (the project). */
+		waitingButton?: 'reminder' | 'record';
 		testid?: string;
 	} = $props();
 
 	const mutator = useMutator();
 	let all = $state(false);
 	const shown = $derived(limit && !all ? rows.slice(0, limit) : rows);
+	const laid = $derived(withHeadings(shown, headings ? 4 : Infinity));
 	const waitingKeys = $derived(new Set(waiting.map((w) => w.key)));
 
 	let assigning = $state<Thing | null>(null);
@@ -103,6 +108,14 @@
 		} catch {
 			problems[t.key] = 'This browser does not allow copying. Open the thing and copy its address.';
 		}
+	}
+
+	/** A waiting row's button when it has no work of its own: chase the client, or add the person who can answer. */
+	function waitingPrimary(t: Thing, split: { shown: HomeAction | null; more: HomeAction[] }): { label: string; action?: HomeAction; href?: string } | null {
+		if (readOnly || split.shown || !waitingKeys.has(t.key)) return null;
+		if (waitingButton === 'record') return t.actions.includes('record_answer') ? { label: actionLabel('record_answer', t), action: 'record_answer' } : null;
+		if (t.client_can_answer === false && t.project_id && has(t.project_id, 'client.invite')) return { label: 'Add a client contact', href: `/projects/${t.project_id}/people` };
+		return t.actions.includes('copy_message') ? { label: 'Copy a reminder', action: 'copy_message' } : null;
 	}
 
 	async function act(a: HomeAction, t: Thing) {
@@ -184,53 +197,60 @@
 </script>
 
 {#snippet items()}
-	{#each shown as t, i (t.key)}
-		{@const facts = thingFacts(t, today)}
-		{@const late = lateText(t)}
-		{@const sentence = thingSentence(t, today)}
-		{@const split = splitActions(readOnly ? [] : orderActions(t.actions))}
-		{@const more = split.more}
-		<li class="row" class:has-menu={more.length > 0} data-testid="thing" data-kind={t.kind}>
-			<div class="name">
-				<span class="dot {thingTone(t, waitingKeys)}" aria-hidden="true"></span>
-				<a class="what" href={hrefOf(t)}>{sentence}</a>
-			</div>
-			<div class="detail">
-				<p class="facts">
-					{#if showProject && t.project_id}<a class="project" href="/projects/{t.project_id}">{t.project_name}</a>{facts.length > 0 ? ', ' : late ? ' ' : ''}{/if}<span
-						>{showProject ? facts.join(', ') : capital(facts.join(', '))}</span
-					>
-					{#if late}<Status kind="late" text={late} />{/if}
-				</p>
-				{#if t.urgency}<div class="bar"><DayBar urgency={t.urgency} {today} size="mini" cost={false} /></div>{/if}
-			</div>
-			{#if split.shown}
-				{@const a = split.shown}
-				{@const href = linkOf(a, t)}
-				<div class="action">
-					<ActionButton
-						look={lead && i === 0 ? 'main' : 'quiet'}
-						class="small"
-						action={{
-							label: actionLabel(a, t),
-							name: `${actionLabel(a, t)}${t.project_name ? `, ${t.project_name}` : ''}`,
-							href,
-							onclick: () => void act(a, t),
-							busy: href ? false : mutator.busy
-						}}
-					/>
+	{#each laid as entry, i (('heading' in entry ? 'h:' + entry.heading + i : 'r:' + entry.row.key))}
+		{#if 'heading' in entry}
+			<li class="kind" data-testid="kind-heading"><h3>{entry.heading}</h3><span class="kind-count">{entry.count}</span></li>
+		{:else}
+			{@const t = entry.row}
+			{@const facts = thingFacts(t, today)}
+			{@const late = lateText(t)}
+			{@const sentence = thingSentence(t, today)}
+			{@const title = thingTitle(t, today, showProject)}
+			{@const split0 = rowActions(readOnly ? [] : t.actions)}
+			{@const primary = waitingPrimary(t, split0)}
+			{@const split = primary?.action ? { shown: null, more: split0.more.filter((x) => x !== primary.action) } : split0}
+			{@const more = split.more}
+			<li class="row" class:has-menu={more.length > 0} data-testid="thing" data-kind={t.kind}>
+				<div class="name">
+					<span class="dot {thingTone(t, waitingKeys)}" title={thingToneWord(t, waitingKeys)}></span><span class="sr-only">{thingToneWord(t, waitingKeys)}: </span>
+					<a class="what" href={hrefOf(t)}>{title}</a>
 				</div>
-			{/if}
-			{#if more.length > 0}
-				<div class="menu">
-					<OverflowMenu
-						label="More for {sentence}"
-						items={more.map((a) => ({ label: actionLabel(a, t), href: linkOf(a, t), onselect: () => void act(a, t), disabled: mutator.busy }))}
-					/>
+				<div class="detail">
+					<p class="facts">
+						<span>{capital(facts.join(', '))}</span>
+						{#if late}<Status kind="late" text={late} />{/if}
+					</p>
+					{#if t.urgency}<div class="bar"><DayBar urgency={t.urgency} {today} size="mini" cost={false} /></div>{/if}
 				</div>
-			{/if}
-			{#if problems[t.key]}<div class="problem"><FormMessage message={problems[t.key]} /></div>{/if}
-		</li>
+				{#if split.shown || primary}
+					{@const a = split.shown}
+					{@const href = a ? linkOf(a, t) : primary?.href}
+					{@const text = a ? actionLabel(a, t) : primary!.label}
+					<div class="action">
+						<ActionButton
+							look={lead && i === 0 ? 'main' : 'quiet'}
+							class="small"
+							action={{
+								label: text,
+								name: `${text}${t.project_name ? `, ${t.project_name}` : ''}`,
+								href,
+								onclick: () => void act((a ?? primary!.action)!, t),
+								busy: href ? false : mutator.busy
+							}}
+						/>
+					</div>
+				{/if}
+				{#if more.length > 0}
+					<div class="menu">
+						<OverflowMenu
+							label="More for {sentence}"
+							items={more.map((x) => ({ label: actionLabel(x, t), href: linkOf(x, t), onselect: () => void act(x, t), disabled: mutator.busy }))}
+						/>
+					</div>
+				{/if}
+				{#if problems[t.key]}<div class="problem"><FormMessage message={problems[t.key]} /></div>{/if}
+			</li>
+		{/if}
 	{/each}
 	{#if shown.length < rows.length}
 		<li class="more-row"><button type="button" class="btn text more" onclick={() => (all = true)}>Show {rows.length - shown.length} more</button></li>
@@ -254,6 +274,25 @@
 <ClientSaid bind:open={said} projectId={saidAbout.projectId} subject={saidAbout.subject} />
 
 <style>
+	/* A heading over a run of rows of one kind. */
+	.kind {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-height: 32px;
+		padding: var(--space-1) var(--space-4);
+		background: var(--surface-2);
+		border-bottom: 1px solid var(--border);
+	}
+	.kind h3 {
+		margin: 0;
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.kind-count {
+		font: var(--t-tiny);
+		color: var(--text-2);
+	}
 	ul {
 		list-style: none;
 		margin: 0;
@@ -331,11 +370,6 @@
 	.bar {
 		margin: var(--space-1) 0 0;
 	}
-	.project {
-		position: relative;
-		z-index: 1;
-		color: var(--text);
-	}
 	.action,
 	.menu {
 		position: relative;
@@ -385,10 +419,6 @@
 		}
 		.menu {
 			grid-area: menu;
-		}
-		.project {
-			display: inline-block;
-			padding: 2px 0;
 		}
 	}
 </style>

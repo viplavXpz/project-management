@@ -26,7 +26,7 @@ pub fn router() -> Router<AppState> {
 }
 
 #[derive(Deserialize)]
-struct Body {
+pub(crate) struct Body {
     size: String,
     state: Option<String>,
 }
@@ -36,7 +36,7 @@ fn failed(e: String) -> ApiError {
     ApiError::Unprocessable("fixture_failed")
 }
 
-async fn client_home_fixture(
+pub(crate) async fn client_home_fixture(
     State(state): State<AppState>,
     Json(body): Json<Body>,
 ) -> Result<Json<Value>, ApiError> {

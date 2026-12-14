@@ -81,3 +81,16 @@ describe('laneChangeAsk', () => {
 		expect(laneChangeAsk({ lane: 'working', people: 3 }, 'closed')!.body).toBe('3 people are on this status. They move to Closed with it. Their follow-up dates are cleared.');
 	});
 });
+
+import { groupStatuses, quickAddWhy, quickButtons, statusFlags } from './status-settings-delete';
+describe('the statuses page shows its sets (screen review 11, Statuses)', () => {
+	it('tags_built_in_and_hidden_rows_and_groups_them', () => {
+		expect(statusFlags({ system: true, needs_follow_up: true, quick_button: false, hidden: true })).toBe('Built in · Needs a date · Hidden');
+		const list = [{ lane: 'working' as const, quick_button: true }, { lane: 'closed' as const, quick_button: false }, { lane: 'meeting' as const, quick_button: true }];
+		expect(groupStatuses(list).closed).toHaveLength(1);
+		expect(groupStatuses(list).active).toHaveLength(2);
+		expect(quickButtons(list)).toHaveLength(2);
+		expect(quickAddWhy(6)).toContain('All six');
+		expect(quickAddWhy(5)).toBe('');
+	});
+});

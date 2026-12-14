@@ -26,7 +26,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 			get<StudioMilestone[]>('/milestones').then((x) => x ?? []),
 			get<VersionStudio[]>('/versions', true).then((x) => x ?? []),
 			get<MediaSettings>('/media-settings', true),
-			loadStudioHead(get, caps)
+			loadStudioHead(get, caps, !!locals.me?.preview_of)
 		]);
 		// Each milestone's items, for adding a file to an item the milestone already has.
 		const slots: Record<string, SlotView[]> = {};

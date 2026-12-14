@@ -64,11 +64,11 @@
 
 <section class="start" aria-labelledby="start-h">
 	<h2 id="start-h">Bring in a list</h2>
-	<fieldset class="checks">
-		<legend class="sr-only">Where the list comes from</legend>
-		<label class="check"><input type="radio" bind:group={source} value="file" /> A spreadsheet (.csv or .xlsx)</label>
-		<label class="check"><input type="radio" bind:group={source} value="apollo" /> An Apollo list</label>
-	</fieldset>
+	<!-- Two plain choices, not large discs. -->
+	<div class="source" role="group" aria-label="Where the list comes from">
+		<button type="button" class="src" aria-pressed={source === 'file'} onclick={() => (source = 'file')}>A spreadsheet (.csv or .xlsx)</button>
+		<button type="button" class="src" aria-pressed={source === 'apollo'} onclick={() => (source = 'apollo')}>An Apollo list</button>
+	</div>
 
 	{#if source === 'file'}
 		<div
@@ -89,7 +89,7 @@
 		>
 			<span class="what">
 				{#if file}<strong>{file.name}</strong>{:else}Drop the spreadsheet here{/if}
-				<span class="small">Columns from the old sheet are recognised by themselves.</span>
+				<span class="small">We match the columns for you.</span>
 			</span>
 			<button type="button" class="btn quiet small" onclick={() => picker?.click()} data-testid="import-choose">{file ? 'Choose another' : 'Choose a file'}</button>
 			<input
@@ -115,9 +115,10 @@
 
 	<FormMessage {message} />
 	<div class="actions">
-		<button type="button" class="btn" aria-disabled={busy || !ready ? 'true' : undefined} onclick={check} data-testid="import-check">
+		<button type="button" class="btn" aria-disabled={busy || !ready ? 'true' : undefined} aria-describedby={!ready ? 'import-check-why' : undefined} onclick={check} data-testid="import-check">
 			{busy ? 'Reading' : source === 'file' ? 'Check the file' : 'Check the list'}
 		</button>
+		{#if !ready}<span class="note" id="import-check-why" data-testid="import-check-why">{source === 'file' ? 'Choose a file first.' : 'Choose a list first.'}</span>{/if}
 	</div>
 </section>
 
@@ -130,10 +131,29 @@
 	h2 {
 		margin: 0;
 	}
-	fieldset {
-		border: 0;
-		margin: 0;
-		padding: 0;
+	.source {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.src {
+		min-height: var(--hit);
+		padding: 0 var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-round);
+		background: none;
+		color: var(--text-2);
+		font: var(--t-label);
+		cursor: pointer;
+	}
+	.src[aria-pressed='true'] {
+		background: var(--surface-3);
+		border-color: var(--control-line);
+		color: var(--text-strong);
+	}
+	.src:focus-visible {
+		outline: 2px solid var(--focus);
+		outline-offset: 2px;
 	}
 	.drop {
 		display: flex;
@@ -165,6 +185,8 @@
 	}
 	.actions {
 		display: flex;
-		gap: var(--space-2);
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
 	}
 </style>

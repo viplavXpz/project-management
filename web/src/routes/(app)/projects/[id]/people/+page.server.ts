@@ -3,20 +3,34 @@ import type { ClientProgress } from '$lib/home/types';
 import type { ClientProject, PeopleClient } from '$lib/project/types';
 import { projectCaps } from '$lib/project/versions';
 import { projectGetter } from '$lib/project/versions-load';
-import { loadClientHead } from '$lib/server/project-head';
+import { loadClientHead, loadStudioHead } from '$lib/server/project-head';
 import type { PageServerLoad } from './$types';
 
-/** The client's people on one project, for those who may invite (the API answers 404 to the
- *  rest). The studio's people are in the side panel of its project page: this address (the
- *  "People" tab) opens that panel. */
+/** Who is on one project: the studio's page (studio people, the client's people and contact, and the
+ *  invitation behind a button), and the client's people for those who may invite (the API answers
+ *  404 to the rest). */
 export const load: PageServerLoad = async ({ fetch, request, params, locals }) => {
 	const me = locals.me!;
 	const get = projectGetter(fetch, request, params.id, `/projects/${params.id}/people`);
-	if (me.side === 'studio') redirect(307, `/projects/${params.id}?open=people`);
+	if (me.side === 'studio') {
+		const caps = projectCaps(me, params.id);
+		const project = (await get<ClientProject>(''))!;
+		const head = await loadStudioHead(get, caps, !!me.preview_of);
+		// Nobody is shown a page of people they may not see: back to the overview.
+		if (!head.projectPeople && !head.studioPeople && !head.contact) redirect(307, `/projects/${params.id}`);
+		return {
+			side: 'studio' as const,
+			id: params.id,
+			head,
+			name: project.name,
+			previewing: !!me.preview_of
+		};
+	}
 	if (!projectCaps(me, params.id).has('client.invite')) redirect(307, `/projects/${params.id}`);
 	const project = (await get<ClientProject>(''))!;
 	const [people, progress] = await Promise.all([get<PeopleClient>('/people'), get<ClientProgress>('/progress')]);
 	return {
+		side: 'client' as const,
 		id: params.id,
 		head: await loadClientHead(get, fetch, request, me, params.id, { project, progress: progress! }),
 		name: project.name,

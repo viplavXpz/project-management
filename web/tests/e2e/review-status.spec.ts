@@ -112,7 +112,7 @@ test('settings_wording_and_limit_zero_help', async ({ page }) => {
 	await page.keyboard.press('Escape');
 	await expect(panelOf(page)).toContainText('Every feedback round needs your OK');
 	await open(page, '/projects/new');
-	await page.getByRole('button', { name: /^Change template/ }).click();
+	await page.getByRole('button', { name: /^Change the template/ }).click();
 	await page.getByLabel('Review rounds included').fill('0');
 	await expect(page.locator('main')).toContainText('Every feedback round needs your OK');
 });
@@ -161,7 +161,7 @@ test('release_gate_and_recorded_approval', async ({ page }) => {
 	await expect(page.getByText(`The client has not approved Version ${f.client_number} of Review fixture in the portal.`)).toBeVisible();
 	// No override: the only way on is recording the client's approval.
 	await expect(page.getByRole('button', { name: /override/i })).toHaveCount(0);
-	await gate.getByRole('button', { name: 'Client said…' }).click();
+	await gate.getByRole('button', { name: "Record the client's answer" }).click();
 	// It is about that review and starts on the approval; how they told you is still asked.
 	const record = said(page);
 	await expect(record.getByRole('checkbox', { name: /^Approved Review fixture/ })).toBeChecked();

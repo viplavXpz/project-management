@@ -294,7 +294,7 @@ pub fn burst_alert(b: &Burst, app_origin: &str, now: DateTime<Utc>) -> AdminAler
         .with_timezone(&domain::clock::studio_tz())
         .date_naive();
     let link = format!(
-        "{}/admin/audit?recorded=1&actor={}&from={}",
+        "{}/settings/audit?recorded=1&actor={}&from={}",
         app_origin.trim_end_matches('/'),
         b.recorded_by,
         from.format("%Y-%m-%d")
@@ -436,7 +436,7 @@ pub fn sign_in_alert(
         count: failures,
         title: "Many wrong sign-in codes for one person".to_string(),
         detail: format!(
-            "Someone entered {failures} wrong sign-in codes for one person's email or phone today,              so new browsers cannot sign in with it until tomorrow. A browser they signed in with              before still can. If they are locked out, use \"Clear sign-in lock\" on their page:              {}/admin/people/{user}/data",
+            "Someone entered {failures} wrong sign-in codes for one person's email or phone today,              so new browsers cannot sign in with it until tomorrow. A browser they signed in with              before still can. If they are locked out, use \"Clear sign-in lock\" on their page:              {}/settings/people/{user}/data",
             app_origin.trim_end_matches('/')
         ),
     }
@@ -458,7 +458,7 @@ pub fn sign_in_send_alert(
         count: requests,
         title: "Sign-in codes held back for one person".to_string(),
         detail: format!(
-            "Sign-in codes were asked for one person's email or phone {requests} times within an              hour, from several browsers, so new browsers get no code for now. A browser they              signed in with before still gets one. If they cannot sign in, use \"Clear sign-in              lock\" on their page: {}/admin/people/{user}/data",
+            "Sign-in codes were asked for one person's email or phone {requests} times within an              hour, from several browsers, so new browsers get no code for now. A browser they              signed in with before still gets one. If they cannot sign in, use \"Clear sign-in              lock\" on their page: {}/settings/people/{user}/data",
             app_origin.trim_end_matches('/')
         ),
     }
@@ -514,7 +514,7 @@ mod tests {
         assert_eq!(a.count, 20);
         assert!(!a.detail.contains('@'));
         assert!(a.detail.contains(&format!(
-            "https://portal.example.com/admin/people/{user}/data"
+            "https://portal.example.com/settings/people/{user}/data"
         )));
     }
 
@@ -584,7 +584,7 @@ mod tests {
         assert_eq!(
             a.detail,
             format!(
-                "Lena recorded 12 client decisions in 15 minutes (LUM, NOV). Check them in the audit log: https://portal.example.com/admin/audit?recorded=1&actor={}&from=2026-12-03",
+                "Lena recorded 12 client decisions in 15 minutes (LUM, NOV). Check them in the audit log: https://portal.example.com/settings/audit?recorded=1&actor={}&from=2026-12-03",
                 b.recorded_by
             )
         );

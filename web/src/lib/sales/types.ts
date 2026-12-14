@@ -10,6 +10,8 @@ export type MenuItem = {
 	hint?: string;
 	disabled?: boolean;
 	reason?: string;
+	/** Where the reason can be dealt with, when it names a place (the lead whose call waits). */
+	go?: { href: string; label: string };
 	run: () => void;
 };
 

@@ -27,3 +27,27 @@ describe('centred', () => {
 		expect(centred(300, 60, 200)).toBe(230);
 	});
 });
+
+describe('a list that scrolls up and down (the sidebar menu)', async () => {
+	const { edgesY, orphaned, place } = await import('./scroll-hint');
+	it('says which ends have more', () => {
+		expect(edgesY({ scrollTop: 0, scrollHeight: 500, clientHeight: 500 })).toEqual({ top: false, bottom: false });
+		expect(edgesY({ scrollTop: 0, scrollHeight: 560, clientHeight: 500 })).toEqual({ top: false, bottom: true });
+		expect(edgesY({ scrollTop: 60, scrollHeight: 560, clientHeight: 500 })).toEqual({ top: true, bottom: false });
+	});
+	it('tells an item in view from one cut off above or below', () => {
+		const view = { top: 100, bottom: 600 };
+		expect(place({ top: 120, bottom: 154 }, view)).toBe('in');
+		expect(place({ top: 580, bottom: 614 }, view)).toBe('below');
+		expect(place({ top: 80, bottom: 114 }, view)).toBe('above');
+	});
+	it('hides a heading shown at the cut edge without its first item', () => {
+		const view = { top: 100, bottom: 600 };
+		// "System" in view, Health cut off below it.
+		expect(orphaned({ top: 570, bottom: 594 }, { top: 596, bottom: 630 }, view)).toBe(true);
+		// Both in view: the heading shows.
+		expect(orphaned({ top: 520, bottom: 544 }, { top: 546, bottom: 580 }, view)).toBe(false);
+		// The heading itself is below the edge: nothing to hide.
+		expect(orphaned({ top: 610, bottom: 634 }, { top: 636, bottom: 670 }, view)).toBe(false);
+	});
+});

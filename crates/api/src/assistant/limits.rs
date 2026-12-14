@@ -22,7 +22,7 @@ pub enum LimitHit {
 }
 
 /// The sentence a switched-off helper answers.
-pub const OFF: &str = "The helper is switched off. An admin can turn it on in Admin, System.";
+pub const OFF: &str = "The helper is switched off. An admin can turn it on in Settings, AI helper.";
 
 impl LimitHit {
     /// What the panel says, in the portal's words.
@@ -38,7 +38,7 @@ impl LimitHit {
                 )
             }
             LimitHit::Monthly => "The helper has used this month's allowance. An admin can \
-                                  raise it in Admin, System. The walk-throughs in Help still work."
+                                  raise it in Settings, AI helper. The walk-throughs in Help still work."
                 .to_string(),
         }
     }
@@ -129,7 +129,7 @@ pub async fn record_tokens(
         title: BUDGET_TITLE.to_string(),
         detail: format!(
             "When it reaches the allowance, the helper stops answering until next month; the \
-             walk-throughs still work. You can change the allowance in Admin, System: {}/admin/system",
+             walk-throughs still work. You can change the allowance in Settings, AI helper: {}/settings/ai-helper",
             app_origin.trim_end_matches('/')
         ),
     };

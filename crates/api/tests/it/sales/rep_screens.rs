@@ -51,7 +51,7 @@ async fn the_lead_page_has_the_last_note_the_try_limit_the_status_by_name_and_th
     assert!(b["last_note"].is_null(), "{b}");
     assert_eq!(b["status"], "UNKNOWN");
     assert_eq!(b["status_code"], "UNKNOWN");
-    assert_eq!(b["status_label"], "Unknown");
+    assert_eq!(b["status_label"], "New lead");
     // The studio's retry rule: five tries by default.
     assert_eq!(b["tries_max"], 5);
     assert!(b["meeting_id"].is_null());
@@ -397,8 +397,8 @@ async fn the_timeline_gives_status_changes_by_name_and_keeps_the_words_they_were
             ),
             (
                 "status",
-                "Unknown → Future prospect",
-                "Unknown",
+                "New lead → Future prospect",
+                "New lead",
                 "Future prospect"
             ),
             // Codes only: today's names, "a removed status" for one that is gone.
@@ -414,7 +414,7 @@ async fn the_timeline_gives_status_changes_by_name_and_keeps_the_words_they_were
                 "Ring back",
                 "No response"
             ),
-            ("status", "Unknown → Ring back", "Unknown", "Ring back"),
+            ("status", "New lead → Ring back", "New lead", "Ring back"),
         ],
         "{items:?}"
     );

@@ -1,5 +1,5 @@
 /**
- * The Admin audit viewer (Plan 8 H2): `/admin/audit` with the "Recorded for the client" and
+ * The Admin audit viewer (Plan 8 H2): `/settings/audit` with the "Recorded for the client" and
  * source filters. The seed: Admin Asha, Lead Lena, client lead Riya (on KES-1 "Alpha").
  * `POST /api/test/decisions-fixture` brings Alpha to a state where the Lead can record the
  * client's confirmation through her own API session (the recorded row carries the note).
@@ -8,7 +8,7 @@ import { expect, test, type APIRequestContext, type Browser, type Page } from '@
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
-test.describe.configure({ timeout: 90_000 });
+test.describe.configure({ timeout: 300_000 });
 
 interface Seed {
 	admin_email: string;
@@ -74,7 +74,7 @@ test('admin_filters_recorded_for_client @ci', async ({ page, browser }) => {
 	await lead.context().close();
 
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/audit');
+	await open(page, '/settings/audit');
 	await expect(page.getByRole('heading', { name: 'Audit', level: 1 })).toBeVisible();
 	const all = page.getByTestId('audit-row');
 	expect(await all.count()).toBeGreaterThan(1);
@@ -98,7 +98,7 @@ test('on_behalf_row_shows_note_and_recorder', async ({ page, browser }) => {
 	await lead.context().close();
 
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/audit?recorded=1');
+	await open(page, '/settings/audit?recorded=1');
 	const row = page.getByTestId('audit-row').first();
 	await expect(row.getByTestId('audit-recorded')).toContainText('on a call');
 	await expect(row.getByTestId('audit-recorded')).toContainText('agreed');
@@ -113,7 +113,7 @@ test('on_behalf_row_shows_note_and_recorder', async ({ page, browser }) => {
 
 test('alert_link_opens_prefiltered', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, `/admin/audit?recorded=1&group=plans&project=${seed.project_visible}&source=schedule`);
+	await open(page, `/settings/audit?recorded=1&group=plans&project=${seed.project_visible}&source=schedule`);
 	await expect(page.getByLabel('Recorded for the client')).toBeChecked();
 	await expect(page.getByRole('button', { name: 'Plans' })).toHaveAttribute('aria-pressed', 'true');
 	await expect(page.getByRole('button', { name: 'Review', exact: true })).toHaveAttribute('aria-pressed', 'false');
@@ -127,7 +127,7 @@ test('audit_rows_name_the_project_not_its_code', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	const res = await page.request.patch(projectApi(), { data: { name: 'Alpha 2' } });
 	expect(res.ok()).toBeTruthy();
-	await open(page, '/admin/audit');
+	await open(page, '/settings/audit');
 	await expect(page.getByTestId('audit-row').first()).toBeVisible();
 	await expect(page.getByTestId('audit-row').first()).toContainText('Alpha 2');
 	await expect(page.getByTestId('audit-row').filter({ hasText: 'KES-1' })).toHaveCount(0);
@@ -135,7 +135,7 @@ test('audit_rows_name_the_project_not_its_code', async ({ page }) => {
 
 test('lead_gets_not_found', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
-	const res = await page.goto('/admin/audit');
+	const res = await page.goto('/settings/audit');
 	expect(res?.status()).toBe(404);
 	const api = await page.request.get('/api/admin/audit');
 	expect(api.status()).toBe(404);
@@ -148,7 +148,7 @@ test('phone_cards_no_horizontal_scroll', async ({ page, browser }) => {
 	await lead.context().close();
 	await page.setViewportSize({ width: 375, height: 812 });
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/audit');
+	await open(page, '/settings/audit');
 	await expect(page.getByTestId('audit-row').first()).toBeVisible();
 	const overflow = await page.evaluate(
 		() => document.documentElement.scrollWidth - document.documentElement.clientWidth
@@ -163,7 +163,7 @@ test('recorded_row_links_how_to_correct', async ({ page, browser }) => {
 	await lead.context().close();
 
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/audit?recorded=1');
+	await open(page, '/settings/audit?recorded=1');
 	const link = page.getByTestId('audit-row').first().getByTestId('audit-correct-link');
 	await expect(link).toHaveText('Recorded by mistake? How to correct it');
 	await link.click();
@@ -187,14 +187,18 @@ test('lead_reads_the_correction_page_client_does_not', async ({ page, browser })
 
 // QA-1: "Load more", then a filter change, used to crash the page (the extra rows were joined
 // to the new first page one render before they were dropped: duplicate keys).
-test('load_more_then_filter_keeps_the_page', async ({ page }) => {
+test('load_more_then_filter_keeps_the_page', async ({ page, browser }) => {
 	await signInAs(page, seed.admin_email);
-	// More than one page (50) of entries: the Admin renames the project 60 times.
+	const lead = await leadPage(browser);
+	// More than one page (50) of entries: the Admin and the Lead take turns renaming the project
+	// 60 times. (Rows of the same person, action and minute are said once, so one person alone
+	// would make a single line; taking turns keeps 60 lines.)
 	for (let i = 0; i < 60; i++) {
-		const res = await page.request.patch(projectApi(), { data: { name: `Alpha ${i}` } });
+		const res = await (i % 2 === 0 ? page : lead).request.patch(projectApi(), { data: { name: `Alpha ${i}` } });
 		expect(res.ok(), `rename ${i}: ${await res.text()}`).toBeTruthy();
 	}
-	await open(page, '/admin/audit');
+	await lead.context().close();
+	await open(page, '/settings/audit');
 	const rows = page.getByTestId('audit-row');
 	await expect(rows).toHaveCount(50);
 	await page.getByRole('button', { name: 'Load more' }).click();

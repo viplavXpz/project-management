@@ -68,7 +68,14 @@
 	--panel: 420px;
 	--comments: 360px;
 	--page: 1120px;
-	--read: 640px;
+	--read: 720px;
+	/* The preview banner's height while it shows (the layout measures it), else 0. */
+	--banner: 0px;
+	/* The shell (UI redesign Part 1): the sidebar open and folded, the phone's strip and bar. */
+	--side: 236px;
+	--side-folded: 64px;
+	--strip: 52px;
+	--bottom-bar: 56px;
 
 	--fast: 120ms cubic-bezier(0.2, 0, 0, 1);
 	--slide: 200ms cubic-bezier(0.2, 0, 0, 1);
@@ -95,6 +102,81 @@
 		--t-label: 500 14px/20px var(--font);
 		--row: 64px;
 		--top: 52px;
+	}
+}
+
+/* The sidebar shell (UI redesign Part 1; Part 2 rule 3): nothing above the page beside the
+   sidebar, the 52 px top strip on a phone (it scrolls away on a short window), and the preview
+   banner above either. Today's top bar (a client, the review room) keeps --top as it is. */
+@media (min-width: 768px) {
+	[data-shell='sidebar'] {
+		--top: var(--banner);
+	}
+}
+@media (max-width: 767px) {
+	[data-shell='sidebar'] {
+		--top: calc(var(--strip) + var(--banner));
+	}
+}
+@media (max-width: 767px) and (max-height: 479px) {
+	[data-shell='sidebar'] {
+		--top: var(--banner);
+	}
+}
+/* The page area (UI redesign Part 2, "Floating and fixed pieces"): what floats or sticks lines up
+   with it, not with the window's edges.
+   - `--page-left`: the sidebar's width now (236 px, folded 64 px; 0 on a phone and under today's
+     top bar). The layout marks `html[data-sidebar]`.
+   - `--page-width`: the page's own width (`main#main`), written by the layout beside the sidebar;
+     unset under the top bar, where pieces fall back to the window.
+   - `--bottom-bar-space`: the phone's bottom bar, fixed at the window's foot (0 elsewhere, and on a
+     short window, where it scrolls with the page).
+   - `--call-space`: the call card's room at the foot of the page while a call shows (the card
+     writes it), so nothing sticks or scrolls under the card.
+   - `--page-bottom`: both: where an action bar, a Save bar or a toast stands on.
+   - `--call-dock-*` and `--offline-dock-*`: where the queue column's foot is (left, width, distance
+     from the window's foot) while the calling layout docks the call card and the phone-offline
+     choice there (`html[data-call-dock]`); `--offline-space` is the room the offline choice takes
+     in the page. The calling layout writes them; they are 0 otherwise. */
+:root {
+	--page-left: 0px;
+	--bottom-bar-space: 0px;
+	--call-space: 0px;
+	--call-dock-left: 0px;
+	--call-dock-width: 0px;
+	--call-dock-bottom: 0px;
+	--offline-space: 0px;
+	--offline-dock-left: 0px;
+	--offline-dock-width: 0px;
+	--offline-dock-bottom: 0px;
+	--page-bottom: calc(var(--bottom-bar-space) + var(--call-space));
+	/* A place scrolled to (a focused field, a row) stops above what is fixed at the foot. */
+	scroll-padding-bottom: var(--page-bottom);
+}
+@media (min-width: 768px) {
+	html[data-shell='sidebar'] {
+		--page-left: var(--side);
+	}
+	html[data-shell='sidebar'][data-sidebar='folded'] {
+		--page-left: var(--side-folded);
+	}
+}
+/* The phone's bottom bar is fixed over the page's foot: a place scrolled to stops above it. */
+@media (max-width: 767px) and (min-height: 480px) {
+	html[data-shell='sidebar'] {
+		--bottom-bar-space: calc(var(--bottom-bar) + env(safe-area-inset-bottom));
+	}
+	/* A dialog or sheet is open: the bar is hidden (BottomBar), so its room goes too; a call strip
+	   then sits at the window's foot and the sheet stands on it, never under it. */
+	html[data-shell='sidebar'][data-dialog-open] {
+		--bottom-bar-space: 0px;
+	}
+	/* The on-screen keyboard is up (`html[data-keyboard]`, keyboard.ts): the bar is hidden, and the
+	   room at the foot is what the keyboard covers of the window (`--keyboard-cover`: the browser
+	   shrinks only the visual viewport, so a fixed piece at bottom 0 would sit behind it). The call
+	   strip, the Save bar and a toast stand right on the keyboard, at the visible foot. */
+	html[data-shell='sidebar'][data-keyboard] {
+		--bottom-bar-space: var(--keyboard-cover, 0px);
 	}
 }
 
@@ -165,6 +247,14 @@ a:hover {
 	text-decoration-color: currentColor;
 }
 
+/* A link or text button that stands alone on its line (not inside a sentence) keeps a 24 px target
+   (WCAG 2.5.8); its words do not move. */
+.tap {
+	display: inline-flex;
+	align-items: center;
+	min-height: 24px;
+}
+
 :focus-visible {
 	outline: 2px solid var(--focus);
 	outline-offset: 2px;
@@ -205,12 +295,12 @@ textarea {
 	transition: background-color var(--fast);
 }
 
-.btn:hover:not(:disabled) {
+.btn:hover:not(:disabled):not([aria-disabled='true']) {
 	background: var(--accent-hover);
 	color: var(--on-accent);
 }
 
-.btn:active:not(:disabled) {
+.btn:active:not(:disabled):not([aria-disabled='true']) {
 	background: var(--accent-press);
 }
 
@@ -264,11 +354,34 @@ textarea {
 	color: var(--on-accent);
 }
 
-/* Inactive, but still readable: the button keeps its own look (orange stays orange, outlined stays
-   outlined) at half strength. No grey fill. `aria-disabled` is used while a save runs: it keeps focus. */
+/* Inactive. The quiet, text, icon and danger looks stay as they are at half strength. */
 .btn:disabled,
 .btn[aria-disabled='true'] {
 	opacity: 0.5;
+}
+/* The main button greyed (UI review finding 24, A11Y-5): a grey fill and grey words, not dim
+   orange (orange at half strength read about 2.3:1). --text-2 on --surface-3 is above 4.5:1. It
+   never says why by itself: put the reason beside it as visible text and link it with
+   `aria-describedby` (`.reason`; ActionButton does it for `action.reason`). Never a `title`. */
+.btn:is(:disabled, [aria-disabled='true']):not(.quiet, .text, .icon, .danger) {
+	opacity: 1;
+	background: var(--surface-3);
+	color: var(--text-2);
+	border-color: var(--border);
+}
+/* A button and the words that say why it is greyed, side by side; under the button when narrow. */
+.with-reason {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1) var(--space-3);
+	max-width: 100%;
+}
+.reason {
+	min-width: 0;
+	font: var(--t-label);
+	font-weight: 400;
+	color: var(--text-2);
 }
 .btn:disabled {
 	cursor: not-allowed;
@@ -324,10 +437,11 @@ input[type='time'].input::-webkit-datetime-edit {
 	padding: 0;
 }
 
+/* 24 px everywhere, a pointer or a finger alike (UI review finding 26). */
 input[type='checkbox'],
 input[type='radio'] {
-	width: 18px;
-	height: 18px;
+	width: 24px;
+	height: 24px;
 }
 
 .muted {
@@ -369,15 +483,6 @@ th,
 article,
 section {
 	min-width: 0;
-}
-
-/* Comfortable touch targets (WCAG 2.5.8; the studio's own aim is 44px). */
-@media (max-width: 767px), (pointer: coarse) {
-	input[type='checkbox'],
-	input[type='radio'] {
-		width: 22px;
-		height: 22px;
-	}
 }
 
 /* iOS zooms the page into any field under 16px. */

@@ -43,6 +43,7 @@
 		mayAssign = false,
 		choosing = $bindable(false),
 		head,
+		hint = '',
 		onopen,
 		onnotyet,
 		onfine,
@@ -72,6 +73,8 @@
 		choosing?: boolean;
 		/** What stands above the list: a request to answer, "General comment". */
 		head?: Snippet;
+		/** The line over the comments until the first exists (the client's how-to; empty for none). */
+		hint?: string;
 		/** Show a comment: its item, then its frame. */
 		onopen: (c: Comment) => void;
 		onnotyet?: (id: string) => void;
@@ -303,6 +306,7 @@
 		<p class="line" role="status" data-testid="comments-failed">No connection. What you see may be out of date; trying again.</p>
 	{/if}
 	{@render head?.()}
+	{#if hint}<p class="hint" data-testid={all.length === 0 ? 'comment-hint' : 'comment-hint-more'}>{hint}</p>{/if}
 
 	{#if filtering && all.length > 0}
 		<div class="filters" role="group" aria-label="Show">
@@ -417,6 +421,14 @@
 </div>
 
 <style>
+	.hint {
+		margin: 0;
+		padding: var(--space-3) var(--space-4);
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+		border-bottom: 1px solid var(--border);
+	}
 	.panel {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);

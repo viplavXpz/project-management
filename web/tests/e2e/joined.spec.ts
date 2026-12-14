@@ -43,7 +43,7 @@ test('fix_on_the_home_opens_the_double_booking', async ({ page, request }) => {
 	await signInAs(page, s.lead_email);
 	await page.goto('/');
 	await ready(page);
-	await page.locator('[data-kind="double_booking"]').getByRole('link', { name: /^Fix/ }).click();
+	await page.locator('[data-kind="double_booking"]').getByRole('link', { name: /^Give a job to someone else/ }).click();
 	await expect(page).toHaveURL(/\/schedule/);
 	const jobs = page.getByTestId('clash-jobs');
 	await expect(jobs).toBeVisible();
@@ -128,13 +128,22 @@ test('visible_words_are_in_the_names_and_nobody_asks_without_the_right', async (
 	await signInAs(page, fx.lead_email);
 	await page.goto(`/projects/${fx.projects.alpha}`);
 	await ready(page);
-	await expect(page.getByRole('button', { name: /^People: / })).toBeVisible();
+	await expect(page.getByTestId('project-tab-people')).toBeVisible();
+	await expect(page.getByRole('button', { name: /^People: / })).toHaveCount(0);
 	await names('studio project');
 	await signInAs(page, f.client_lead!.email);
 	await page.goto(`/projects/${f.project_id}`);
-	await expect(page.getByTestId('project-still')).toBeVisible();
+	// The still is a picture the browser loads: the in-memory store's `memory://` links never load
+	// (Still then shows nothing and the page keeps the plain link to the version), so that store
+	// checks the link and only the Garage store checks the picture. Still.svelte and the client
+	// page are unchanged by the redesign; this test never ran on the in-memory store before.
+	const version = await (await page.request.get(`/api/projects/${f.project_id}/versions/${f.version_id}`)).json();
+	const manifest = await (await page.request.get(`/api/projects/${f.project_id}/files/${version.items[0].file.id}/media`)).json();
+	const loads = /^https?:/.test(manifest.sources[0].url);
+	const open = loads ? page.getByTestId('project-still') : page.getByRole('link', { name: /^Review fixture, Version \d+/ });
+	await expect(open).toBeVisible();
 	await names('client project');
-	await page.getByTestId('project-still').click();
+	await open.click();
 	await expect(page).toHaveURL(/[/]versions[/]/);
 
 	// An artist may not read the client's people: the pages do not ask for them.

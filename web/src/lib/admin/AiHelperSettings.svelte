@@ -1,13 +1,16 @@
 <script lang="ts">
 	/**
-	 * Admin > System > AI helper: the studio's on/off switch, how many messages one person may
+	 * Settings > AI helper (its own page, under the page's heading): the studio's on/off switch, how many messages one person may
 	 * send a day, and the monthly allowance, shown as approximate money with this month's use.
 	 */
 	import { untrack } from 'svelte';
 	import { sendJson } from '$lib/api/client';
 	import { assistant } from '$lib/assistant/instance';
-	import { aboutUsd, tokensToUsd, usdToTokens } from '$lib/assistant/price';
+	import { moneyText, tokensToUsd, usdToTokens } from '$lib/assistant/price';
+	import SaveBar from '$lib/ui/SaveBar.svelte';
 	import Field from '$lib/ui/Field.svelte';
+	import CopyMessage from './CopyMessage.svelte';
+	import { messageFor } from './server-help';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 
@@ -26,18 +29,34 @@
 	let enabled = $state(untrack(() => settings.enabled));
 	// A number input binds a number, or null while it is empty.
 	let daily = $state<number | null>(untrack(() => settings.daily_messages));
-	let usd = $state<number | null>(startUsd);
+	let usd = $state<number | null>(untrack(() => startUsd));
 	let message = $state('');
 	let attempt = $state(0);
 	let touched = $state(false);
+	/** What is saved, to tell what has changed (the switch, the day's limit, the allowance). */
+	let savedOn = $state(untrack(() => settings.enabled));
+	let savedDaily = $state<number | null>(untrack(() => settings.daily_messages));
+	let justSaved = $state(false);
+	const dirty = $derived(enabled !== savedOn || daily !== savedDaily || usd !== startUsd);
+	$effect(() => {
+		if (dirty) justSaved = false;
+	});
 
 	const dailyOk = $derived(typeof daily === 'number' && Number.isInteger(daily) && daily >= 1 && daily <= 1000);
 	const usdOk = $derived(typeof usd === 'number' && Number.isFinite(usd) && usd >= 0 && usd <= 600);
-	const used = $derived(aboutUsd(tokensToUsd(settings.month_tokens_used)));
-	const cap = $derived(aboutUsd(tokensToUsd(settings.monthly_tokens)));
+	const used = $derived(moneyText(tokensToUsd(settings.month_tokens_used)));
+	const cap = $derived(moneyText(tokensToUsd(settings.monthly_tokens)));
+	/** How much of the allowance is used, 0 to 1 (a thin bar, so the owner can judge the figure). */
+	const share = $derived(settings.monthly_tokens > 0 ? Math.min(1, settings.month_tokens_used / settings.monthly_tokens) : 0);
+	const keyMessage = messageFor({
+		what: 'The AI helper is switched on in the portal, but the server has no key for it, so nobody can use it.',
+		ask: "Add the AI helper's key to the server's settings file and restart the server.",
+		names: ['GEMINI_API_KEY']
+	});
 
 	async function save(e: SubmitEvent) {
 		e.preventDefault();
+		if (!dirty && !touched) return;
 		touched = true;
 		message = '';
 		if (!dailyOk || !usdOk || daily === null || usd === null) return;
@@ -50,6 +69,9 @@
 				done: 'Saved',
 				trigger: e.submitter as HTMLElement | null,
 				onOk: async () => {
+					savedOn = enabled;
+					savedDaily = dailyN;
+					justSaved = true;
 					startUsd = usdN;
 					startTokens = tokens;
 					// The Ask button shows or hides at once for this admin too.
@@ -62,27 +84,24 @@
 	}
 </script>
 
-<section aria-labelledby="h-ai" class="ai" data-testid="ai-helper">
-	<h2 id="h-ai">AI helper</h2>
-	<p class="what">
-		When it is on, the studio's people get an <strong>Ask</strong> button at the top of every page (or press <kbd>/</kbd>). It answers questions about the portal,
-		shows where things are with steps drawn on the screen, and prepares changes such as a new project for the person to confirm. Clients never see it. More under
-		<a href="/help">Help</a>.
-	</p>
+<section aria-label="AI helper" class="ai" data-testid="ai-helper">
 	{#if settings.enabled && assistant.reason === 'not_configured'}
-		<p class="warn" role="status" data-testid="ai-no-key">
-			It is switched on, but the server has no Gemini key yet, so the Ask button stays hidden. Whoever runs the server adds <code>GEMINI_API_KEY</code> to its settings file
-			and restarts it.
-		</p>
-	{:else if settings.enabled && assistant.available}
-		<p class="use" role="status">It is on: the Ask button is at the top right, beside the bell.</p>
+		<div class="warn" role="status" data-testid="ai-no-key">
+			<p>It is switched on, but the server has no key for it yet, so the Ask button stays hidden. Whoever runs your server can add it.</p>
+			<CopyMessage text={keyMessage} />
+		</div>
 	{/if}
 	<form onsubmit={save} novalidate>
-		<p class="toggle">
-			<input id="ai-on" type="checkbox" role="switch" class="switch" bind:checked={enabled} disabled={readOnly} />
+		<div class="toggle">
+			<input id="ai-on" type="checkbox" role="switch" class="switch" bind:checked={enabled} disabled={readOnly} aria-describedby="ai-on-why" />
 			<label for="ai-on">The AI helper is {enabled ? 'on' : 'off'}</label>
+		</div>
+		<p class="hint" id="ai-on-why">Changes apply when you press Save.</p>
+		<p class="what">
+			Your team gets an <strong>Ask</strong> button (or the <kbd>/</kbd> key) to ask how things work and to prepare changes for them to confirm. Clients never see it.
+			<a href="/help">More in Help</a>.
 		</p>
-		<Field label="Messages per person per day" error={touched && !dailyOk ? 'Enter a whole number from 1 to 1,000.' : null}>
+		<Field label="Messages per person per day" error={touched && !dailyOk ? 'Enter a whole number from 1 to 1,000.' : null} hint="After this, that person must wait until tomorrow.">
 			{#snippet children(a)}
 				<input class="input" type="number" inputmode="numeric" min="1" max="1000" step="1" bind:value={daily} disabled={readOnly} {...a.input} />
 			{/snippet}
@@ -96,10 +115,15 @@
 				<input class="input" type="number" inputmode="decimal" min="0" max="600" step="0.5" bind:value={usd} disabled={readOnly} {...a.input} />
 			{/snippet}
 		</Field>
-		<p class="use" data-testid="ai-use">This month the studio has used {used} of {cap}.</p>
+		<div class="meter" data-testid="ai-use">
+			<p>Used this month: {used} of {cap} limit (an estimate).</p>
+			<div class="bar" role="meter" aria-label="Used this month" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(share * 100)} aria-valuetext="{Math.round(share * 100)}% of the limit used">
+				<span class="fill" class:full={share >= 1} style:width="{Math.round(share * 100)}%"></span>
+			</div>
+		</div>
 		<FormMessage {message} {attempt} />
 		{#if !readOnly}
-			<p><button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined}>Save</button></p>
+			<SaveBar {dirty} busy={mutator.busy} saved={justSaved} />
 		{:else}
 			<p class="use">Not available while you are viewing the portal as someone else.</p>
 		{/if}
@@ -111,23 +135,44 @@
 		display: grid;
 		gap: var(--space-3);
 		max-width: var(--read);
-		margin-top: var(--space-7);
-	}
-	h2 {
-		margin: 0;
 	}
 	.what {
 		margin: 0;
 		color: var(--text-2);
 	}
 	.warn {
-		margin: 0;
+		display: grid;
+		gap: var(--space-2);
 		padding: var(--space-3) var(--space-4);
 		border: 1px solid var(--warning);
 		border-radius: var(--radius-input);
 	}
-	kbd,
-	code {
+	.warn p {
+		margin: 0;
+	}
+	.hint {
+		margin: calc(-1 * var(--space-2)) 0 0;
+		color: var(--text-2);
+	}
+	.meter {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.bar {
+		height: 6px;
+		border-radius: 3px;
+		background: var(--surface-2);
+		overflow: hidden;
+	}
+	.fill {
+		display: block;
+		height: 100%;
+		background: var(--text-strong);
+	}
+	.fill.full {
+		background: var(--danger);
+	}
+	kbd {
 		padding: 0 var(--space-1);
 		border-radius: var(--radius-s);
 		background: var(--surface-2);

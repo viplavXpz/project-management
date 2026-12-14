@@ -793,8 +793,10 @@ impl CallProvider for FakeCalls {
         Ok(SoftphoneLogin {
             user_name: user.clone(),
             auth_user: user.clone(),
-            sip_domain: "fake.voip.exotel.com".into(),
-            wss_host: DEFAULT_WSS_HOST.into(),
+            // Points nowhere (`.invalid` never resolves): a browser given the fake login must
+            // never reach the real Exotel.
+            sip_domain: "fake-voip.invalid".into(),
+            wss_host: "fake-voip.invalid:443".into(),
             display_name: rep_user.to_string(),
             secret: "fake-secret".into(),
             port: "443".into(),
@@ -1273,5 +1275,18 @@ mod tests {
         ));
         let login = fake.softphone_login("ravi@xperie.nz").await.unwrap();
         assert_eq!(login.sip_id, "sip:ravi");
+    }
+
+    #[tokio::test]
+    async fn the_fakes_login_never_points_at_exotel() {
+        let login = FakeCalls::new()
+            .softphone_login("ravi@xperie.nz")
+            .await
+            .unwrap();
+        for v in [&login.sip_domain, &login.wss_host, &login.sip_id] {
+            assert!(!v.contains("exotel.com"), "{v}");
+        }
+        assert_eq!(login.wss_host, "fake-voip.invalid:443");
+        assert_eq!(login.sip_domain, "fake-voip.invalid");
     }
 }

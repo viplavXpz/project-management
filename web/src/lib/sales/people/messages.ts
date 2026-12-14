@@ -31,7 +31,7 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
 	too_many_quick_buttons: 'Only six statuses can be quick buttons.',
 	builtin_cannot_be_deleted: 'The built-in statuses cannot be deleted, only hidden.',
 	status_in_use: 'People are still on that status. Move them first.',
-	invalid_status: 'A status needs a code in capitals, a name, and for a new one a lane.'
+	invalid_status: 'A status needs a code in capitals, a name, and for a new one a stage.'
 };
 
 /** The people messages, with the two duplicate refusals worded for a number being added or

@@ -4,8 +4,25 @@
 	import { goto } from '$app/navigation';
 	import { qcWatch } from '$lib/review/qc-watch';
 	import { ROOM_ENDED, whenRoomGone } from '$lib/review/qc-rules';
+	import { landing } from '$lib/nav';
+	import { trail } from '$lib/ui/back-history.svelte';
 
 	const client = $derived(page.data.me?.side === 'client');
+	// The way out (spec, "Not found, error"): Back to the page before, when it was one of ours,
+	// and the person's landing page by its name.
+	const home = $derived.by(() => {
+		const me = page.data.me;
+		if (!me) return { label: 'Back to your projects', href: '/' };
+		switch (landing(me)) {
+			case 'work':
+				return { label: 'Go to My work', href: '/my-work' };
+			case 'sales':
+				return { label: 'Go to Today', href: '/sales/today' };
+			default:
+				return { label: 'Go to Home', href: '/' };
+		}
+	});
+	const canGoBack = $derived(!!trail.previous);
 	// A checker's room that stopped answering: their words stay; with none typed they go to My work.
 	const gone = $derived(page.status === 404 ? whenRoomGone(qcWatch, page.url.pathname, page.data.me?.user_id ?? '') : 'plain');
 	const kept = $derived(gone === 'keep' ? (qcWatch?.text ?? '') : '');
@@ -23,8 +40,8 @@
 	});
 </script>
 
-<!-- Errors inside the signed-in area keep the header (and the preview banner, so an Admin can
-     always exit a preview). -->
+<!-- Errors inside the signed-in area keep the shell, the sidebar or the top bar (and the
+     preview banner, so an Admin can always exit a preview). -->
 <svelte:head>
 	<title>{page.status === 404 ? 'Not found' : 'Something went wrong'} · Xperienz</title>
 </svelte:head>
@@ -51,12 +68,26 @@
 		<p class="muted">Please try again in a moment. Check your connection if it keeps happening.</p>
 		<p><a class="btn" href={page.url.pathname + page.url.search} data-sveltekit-reload>Try again</a></p>
 	{/if}
-	<p><a class="btn quiet" href="/">Back to your projects</a></p>
+	{#if client}
+		<!-- A client's page stays as it was (R31). -->
+		<p><a class="btn quiet" href="/">Back to your projects</a></p>
+	{:else}
+		<p class="ways">
+			{#if canGoBack}<button type="button" class="btn quiet" onclick={() => history.back()} data-testid="error-back">Back</button>{/if}
+			<a class="btn quiet" href={home.href} data-testid="error-home">{home.label}</a>
+		</p>
+	{/if}
 </div>
 
 <style>
-	.box {
+	/* Under today's top bar (a client, the review room) the box stays narrow and centred. */
+	:global([data-shell='top']) .box {
 		max-width: 28rem;
 		margin: var(--space-6) auto;
+	}
+	.ways {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-3);
 	}
 </style>

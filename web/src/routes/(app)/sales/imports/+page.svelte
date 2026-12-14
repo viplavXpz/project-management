@@ -97,10 +97,12 @@
 				<input class="input" type="text" maxlength="120" bind:value={listName} {...a.input} data-testid="import-list-name" />
 			{/snippet}
 		</Field>
-		{#each mappingProblems as p (p)}<p class="err" role="alert">{p}</p>{/each}
+		<div id="import-why">
+			{#each mappingProblems as p (p)}<p class="err" role="alert">{p}</p>{/each}
+		</div>
 		<FormMessage {message} />
 		<div class="actions">
-			<button type="button" class="btn" aria-disabled={ready ? undefined : 'true'} onclick={start} data-testid="import-start">
+			<button type="button" class="btn" aria-disabled={ready ? undefined : 'true'} aria-describedby={!ready && mappingProblems.length ? 'import-why' : undefined} onclick={start} data-testid="import-start">
 				{busy ? 'Starting' : 'Start import'}
 			</button>
 			<button type="button" class="btn quiet" onclick={cancel}>Choose another</button>

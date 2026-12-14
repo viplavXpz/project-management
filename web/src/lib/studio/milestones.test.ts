@@ -10,7 +10,7 @@ describe('a milestone row', () => {
 		expect(stateOf(row({ review: { state: 'with_client' } }))).toEqual({ kind: 'with_client' });
 		expect(stateOf(row({ review: { state: 'with_client', client_overdue_days: 1 } }))).toEqual({ kind: 'late', text: 'Client 1 day late' });
 		expect(stateOf(row({ review: { state: 'extra_pending' } })).text).toBe('Extra round to answer');
-		expect(stateOf(row({ kind: 'internal', overdue_days: 3 }))).toEqual({ kind: 'late', text: '3 days over' });
+		expect(stateOf(row({ kind: 'internal', overdue_days: 3 }))).toEqual({ kind: 'late', text: '3 days late' });
 		expect(stateOf(row({ status: 'not_started' }))).toEqual({ kind: 'not_started' });
 	});
 	it('finished_rows_stay_closed', () => {

@@ -107,6 +107,25 @@
 			? `${people[0]} is double-booked ${formatRange(clashes[0].start, clashes[0].end)}`
 			: `${people.length} people are double-booked`;
 	});
+	/** Up to four job names of a clash, so the row says which jobs it means. */
+	function jobNames(c: Clash): string {
+		const names = [...new Set(c.jobs.map((j) => j.name))];
+		return names.length <= 4 ? names.join(', ') : `${names.slice(0, 4).join(', ')} and ${names.length - 4} more`;
+	}
+	/** The row's button: show the clash on the timeline (it may be off screen), then open its jobs. */
+	function resolveClash(c: Clash) {
+		if (!listForced && !narrow) timeline?.scrollToDay(dayNumber(c.start));
+		openClash(c);
+	}
+	// By person: everyone, only people with work, or only people with nothing to do (who can take a job).
+	type Who = 'all' | 'work' | 'free';
+	let who = $state<Who>('all');
+	const WHO_LABEL: Record<Who, string> = { all: 'Everyone', work: 'People with work', free: 'Free people' };
+	const shownRows = $derived.by(() => {
+		if (effectiveMode !== 'person' || who === 'all') return layout.rows;
+		const busy = (r: (typeof layout.rows)[number]) => r.bars.some((b) => !b.done);
+		return layout.rows.filter((r) => (who === 'work' ? busy(r) : !busy(r)));
+	});
 	let clashOpen = $state(false);
 	let clashShown = $state<Clash | null>(null);
 	function openClash(c: Clash) {
@@ -256,17 +275,29 @@
 			/>
 		</div>
 	</div>
+	{#if effectiveMode === 'person'}
+		<div class="zoom">
+			<span aria-hidden="true">Show</span>
+			<div class="zoom-select">
+				<Select
+					id="who-select"
+					label="Show people"
+					value={who}
+					onValueChange={(v) => (who = v as Who)}
+					options={(Object.keys(WHO_LABEL) as Who[]).map((w) => ({ value: w, label: WHO_LABEL[w] }))}
+				/>
+			</div>
+		</div>
+	{/if}
 	<label class="check">
 		<input type="checkbox" checked={hideFinished} onchange={(e) => setHideFinished(e.currentTarget.checked)} />
 		Hide finished
 	</label>
-	<button
-		type="button"
-		class="btn quiet list-toggle"
-		aria-pressed={listForced}
-		onclick={() => (listForced = !listForced)}><Icon path={LIST} size={18} /> List</button
-	>
-	<button type="button" class="btn quiet icon" aria-label="Legend" aria-expanded={legendOpen} aria-controls="schedule-legend" onclick={() => (legendOpen = !legendOpen)} data-testid="legend-toggle"><Icon path={INFO} /></button>
+	<div class="seg list-toggle" role="group" aria-label="Show the schedule as">
+		<button type="button" class="btn quiet" aria-pressed={!listForced} onclick={() => (listForced = false)}>Timeline</button>
+		<button type="button" class="btn quiet" aria-pressed={listForced} onclick={() => (listForced = true)}><Icon path={LIST} size={18} /> List</button>
+	</div>
+	<button type="button" class="btn quiet" aria-label="Legend" aria-expanded={legendOpen} aria-controls="schedule-legend" onclick={() => (legendOpen = !legendOpen)} data-testid="legend-toggle"><Icon path={INFO} /> Legend</button>
 	{#if store.loading}<span class="muted small" role="status">Loading…</span>{/if}
 </div>
 {#if store.error}<p class="error" role="alert">{store.error}</p>{/if}
@@ -283,8 +314,8 @@
 		{#each showAllClashes ? clashes : clashes.slice(0, 3) as c (c.key)}
 			<li class="clash" data-testid="clash-row">
 				<span class="who">{c.person}</span>
-				<span class="what">{c.jobs.length} jobs, {formatRange(c.start, c.end)}</span>
-				<button type="button" class="btn quiet small" aria-label="Fix {c.person}, {c.jobs.length} jobs, {formatRange(c.start, c.end)}" onclick={() => openClash(c)}>Fix</button>
+				<span class="what">{c.jobs.length} jobs, {formatRange(c.start, c.end)}<span class="jobs">{jobNames(c)}</span></span>
+				<button type="button" class="btn quiet small" aria-label="Give a job away: {c.person}, {c.jobs.length} jobs, {formatRange(c.start, c.end)}" onclick={() => resolveClash(c)}>Give a job away</button>
 			</li>
 		{/each}
 		{#if clashes.length > 3 && !showAllClashes}
@@ -310,7 +341,7 @@
 				<Timeline
 					bind:this={timeline}
 					data={schedule}
-					rows={layout.rows}
+					rows={shownRows}
 					{zoom}
 					{canvasStartN}
 					{canvasDays}
@@ -332,7 +363,7 @@
 		{#if listForced || narrow}
 			<div class="list-only" class:forced={listForced}>
 				<ScheduleList
-					rows={layout.rows}
+					rows={shownRows}
 					tray={layout.tray}
 					from={listFrom}
 					weekdays={schedule.weekdays}
@@ -416,6 +447,28 @@
 		border-bottom: 1px solid var(--border);
 		color: var(--text);
 		font: var(--t-body);
+	}
+	.clash .jobs {
+		display: block;
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.seg {
+		display: inline-flex;
+	}
+	.seg .btn:first-child {
+		border-top-right-radius: 0;
+		border-bottom-right-radius: 0;
+	}
+	.seg .btn:last-child {
+		border-top-left-radius: 0;
+		border-bottom-left-radius: 0;
+		margin-left: -1px;
+	}
+	.seg .btn[aria-pressed='true'] {
+		background: var(--surface-3);
+		color: var(--text-strong);
+		border-color: var(--text-2);
 	}
 	.clash .who {
 		color: var(--text-strong);

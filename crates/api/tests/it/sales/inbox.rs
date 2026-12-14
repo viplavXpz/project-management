@@ -782,3 +782,37 @@ async fn a_rep_cannot_claim_a_pool_lead(pool: PgPool) {
     let (st, b) = post(&h, &rep, &format!("/api/sales/inbox/{caller}/claim"), None).await;
     assert_eq!(st, StatusCode::OK, "{b}");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_inbox_row_names_its_owner_and_an_unassigned_one_has_none(pool: PgPool) {
+    // Screen review 09: "Asha's" or "Unassigned" on the row.
+    let W { h, w } = world(pool).await;
+    let mine = person(&h, &w, Some(w.rep_a), "Anita", "+919876500001").await;
+    let free = person(&h, &w, None, "Bhaskar", "+919876500002").await;
+    for p in [mine, free] {
+        flag(
+            &h,
+            p,
+            "whatsapp",
+            minutes_ago(&h, 30),
+            minutes_ago(&h, 30),
+            "hi",
+        )
+        .await;
+    }
+    // The sales lead sees every row (a rep sees an unassigned row only for an unknown caller).
+    let s = h.session_for(w.lead).await;
+    let (st, page) = get(&h, &s, "/api/sales/inbox?filter=all").await;
+    assert_eq!(st, StatusCode::OK, "{page}");
+    let row = |id: SalesPersonId| {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["person_id"] == id.to_string())
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(row(mine)["owner_name"], "Ravi Rep");
+    assert!(row(free)["owner_name"].is_null() && row(free)["unassigned"] == true);
+}

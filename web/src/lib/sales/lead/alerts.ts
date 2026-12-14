@@ -30,3 +30,20 @@ export function alertHref(a: Alert): string | null {
 			return null;
 	}
 }
+
+/** The button's words: it says where it goes, not just "Open". */
+export function alertLabel(a: Alert): string {
+	switch (a.kind) {
+		case 'fresh_leads_low':
+			return 'Add leads';
+		case 'parked_waiting':
+			return 'Review parked leads';
+		default:
+			return 'Open';
+	}
+}
+
+/** How loud the alert is: running out of leads stops the team's work tomorrow; the rest can wait. */
+export function alertTone(a: Alert): 'warn' | 'quiet' {
+	return a.kind === 'fresh_leads_low' || a.kind === 'number_rating_dropped' ? 'warn' : 'quiet';
+}

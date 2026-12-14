@@ -3,7 +3,8 @@
 	 * ActionBar: the foot of a view where something is decided (the review's comment column, a plan
 	 * table). One line of state, one main button chosen by that state, at most one quiet button,
 	 * the rest in "...". On a desktop it sticks to the bottom of its own column; on a phone it is
-	 * fixed to the screen's edge, at most 72 px plus the safe area.
+	 * fixed to the screen's foot, right on the bottom bar when there is one, at most 72 px plus the
+	 * safe area.
 	 *
 	 * ```svelte
 	 * <ActionBar label="Review" note="Uses round 1 of 3"
@@ -17,6 +18,7 @@
 	 */
 	import ActionButton from './ActionButton.svelte';
 	import OverflowMenu from './OverflowMenu.svelte';
+	import { watchKeyboard } from './keyboard';
 	import type { Action, MenuEntry } from './types';
 
 	let { label, note, main, second, menu, testid = 'action-bar' }: {
@@ -33,19 +35,12 @@
 	let height = $state(0);
 	let keyboard = $state(false);
 
-	// A phone's keyboard shrinks the visual viewport, not the layout one.
-	$effect(() => {
-		const vv = window.visualViewport;
-		if (!vv) return;
-		const check = () => {
-			keyboard = vv.scale < 1.1 && window.innerHeight - vv.height > 150;
-		};
-		vv.addEventListener('resize', check);
-		return () => vv.removeEventListener('resize', check);
-	});
+	// A phone's keyboard shrinks the visual viewport, not the layout one (shared with the bottom bar).
+	$effect(() => watchKeyboard((up) => (keyboard = up)));
 	$effect(() => {
 		const root = document.documentElement;
-		root.style.scrollPaddingBottom = `${height + 8}px`;
+		// Above what is fixed under it too: the phone's bottom bar, the call strip (`--page-bottom`).
+		root.style.scrollPaddingBottom = `calc(${height + 8}px + var(--page-bottom))`;
 		return () => {
 			root.style.scrollPaddingBottom = '';
 		};
@@ -66,9 +61,11 @@
 	.space {
 		display: none;
 	}
+	/* It stands on what is fixed at the window's foot (`--page-bottom`: the phone's bottom bar, the
+	   call strip), never under it (spec "Floating and fixed pieces"; Calls I made 8: they stack). */
 	.bar {
 		position: sticky;
-		bottom: 0;
+		bottom: var(--page-bottom);
 		z-index: var(--z-sticky);
 		display: grid;
 		gap: var(--space-2);
@@ -101,7 +98,7 @@
 		}
 		.bar {
 			position: fixed;
-			inset: auto 0 0;
+			inset: auto 0 var(--page-bottom);
 			display: flex;
 			align-items: center;
 			min-height: 60px;

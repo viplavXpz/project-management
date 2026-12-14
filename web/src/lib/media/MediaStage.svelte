@@ -13,6 +13,7 @@
 	import { onMount, type Snippet } from 'svelte';
 	import type { ContentBox } from '$lib/review/anchors';
 	import { failureSentence } from '$lib/admin/errors';
+	import { markDialogOpen } from '$lib/ui/dialog-flag';
 	import type { Marking } from './gestures';
 	import ImageViewer from './ImageViewer.svelte';
 	import ModelViewer from './ModelViewer.svelte';
@@ -141,6 +142,8 @@
 	// reader (`inert` on everything outside the stage, F-9), and Escape leaves it.
 	$effect(() => {
 		if (!pseudo || !stage) return;
+		// It covers the sidebar and the phone's bottom bar too (`html[data-dialog-open]`, R8).
+		const released = markDialogOpen();
 		const before = document.documentElement.style.overflow;
 		document.documentElement.style.overflow = 'hidden';
 		const madeInert: HTMLElement[] = [];
@@ -158,6 +161,7 @@
 		};
 		window.addEventListener('keydown', onkey);
 		return () => {
+			released();
 			document.documentElement.style.overflow = before;
 			for (const el of madeInert) el.inert = false;
 			window.removeEventListener('keydown', onkey);
@@ -283,10 +287,12 @@
 		height: 100vh;
 	}
 	/* Full viewport without the Fullscreen API (iOS), keeping the watermark. */
+	/* Over everything of the page, the call card too (as the Fullscreen API's top layer would be;
+	   the page behind is inert meanwhile); under tooltips and toasts. */
 	.stage.pseudo {
 		position: fixed;
 		inset: 0;
-		z-index: 1000;
+		z-index: calc(var(--z-popover) + 50);
 		width: 100vw;
 		height: 100dvh;
 		padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)

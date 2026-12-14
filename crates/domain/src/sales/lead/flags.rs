@@ -100,6 +100,25 @@ pub fn alerts(
     out
 }
 
+/// How many different people a rep should have called by now: their daily `target` scaled by
+/// the share of the working hours `start..end` gone at `local` (their own clock). `None` on a
+/// day off or away, or with no working hours to scale by.
+pub fn expected_by_now(
+    target: u32,
+    working_day: bool,
+    away: bool,
+    local: chrono::NaiveTime,
+    start: chrono::NaiveTime,
+    end: chrono::NaiveTime,
+) -> Option<u32> {
+    if !working_day || away || end <= start {
+        return None;
+    }
+    let total = (end - start).num_seconds() as f64;
+    let gone = (local - start).num_seconds().clamp(0, total as i64) as f64;
+    Some((f64::from(target) * gone / total).round() as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +268,29 @@ mod tests {
         assert!(alerts(5000, 80, 0, &with("GREEN"), &rules()).is_empty());
         let parked = alerts(5000, 80, 46, &with("GREEN"), &rules());
         assert_eq!(parked, vec![Alert::ParkedWaiting { count: 46 }]);
+    }
+
+    #[test]
+    fn expected_by_now_follows_the_working_day() {
+        use chrono::NaiveTime;
+        let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        let e = |local| expected_by_now(50, true, false, local, t(9, 0), t(18, 0));
+        assert_eq!(e(t(8, 0)), Some(0));
+        assert_eq!(e(t(9, 0)), Some(0));
+        assert_eq!(e(t(13, 30)), Some(25));
+        assert_eq!(e(t(18, 0)), Some(50));
+        assert_eq!(e(t(22, 0)), Some(50));
+        assert_eq!(
+            expected_by_now(50, false, false, t(13, 30), t(9, 0), t(18, 0)),
+            None
+        );
+        assert_eq!(
+            expected_by_now(50, true, true, t(13, 30), t(9, 0), t(18, 0)),
+            None
+        );
+        assert_eq!(
+            expected_by_now(50, true, false, t(13, 30), t(9, 0), t(9, 0)),
+            None
+        );
     }
 }

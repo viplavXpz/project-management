@@ -31,8 +31,10 @@ export type PlayerAction =
 	| { type: 'home' }
 	| { type: 'end' };
 
-/** The video player's shortcuts: Space/K, ← →, Shift+← →, Home, End. */
-export function playerKey(e: { key: string; shiftKey: boolean }): PlayerAction | null {
+/** The video player's shortcuts: Space/K, ← →, Shift+← →, Home, End. Never with Ctrl or Cmd held:
+ *  those are the browser's and the app's (Ctrl K opens Find). */
+export function playerKey(e: { key: string; shiftKey: boolean; ctrlKey?: boolean; metaKey?: boolean }): PlayerAction | null {
+	if (e.ctrlKey || e.metaKey) return null;
 	switch (e.key) {
 		case ' ':
 		case 'k':

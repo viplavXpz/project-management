@@ -36,6 +36,8 @@ pub mod delay_flags;
 pub mod deliveries;
 pub mod files;
 pub mod finals;
+// UI redesign: Find.
+pub mod find;
 pub mod hand_over;
 pub mod history;
 pub mod invitations;

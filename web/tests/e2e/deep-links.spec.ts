@@ -9,6 +9,8 @@ import { reviewFixture, seed, signInAs } from './review-helpers';
 import { API, WEB } from './stack';
 
 test.use({ baseURL: WEB });
+// Each test opens some thirty addresses, signed out and then signed in: more than the default minute.
+test.describe.configure({ timeout: 180_000 });
 
 async function notice(request: APIRequestContext, to: string, project: string, target: string): Promise<string> {
 	const res = await request.post(`${API}/api/test/notify/notice`, {
@@ -77,7 +79,8 @@ test('links_of_messages_and_old_addresses_land_for_the_studio', async ({ page, r
 	await lands(page, f.lead.email, [
 		[`/n/${n}`, new RegExp(`${p}/versions/${f.version_id}$`)],
 		['/n/home', new RegExp(`^${WEB}/$`)],
-		['/projects', new RegExp(`^${WEB}/$`)],
+		// The sidebar's Projects opens a real list for everyone who has the item (a Lead too).
+		['/projects', new RegExp(`^${WEB}/projects$`)],
 		['/?filter=waiting', /[?]filter=waiting$/],
 		[`${p}#plan`, new RegExp(`${p}#plan$`)],
 		[`${p}#milestone-${f.milestone_id}`, new RegExp(`${p}[?]open=${f.milestone_id}`)],
@@ -93,12 +96,13 @@ test('links_of_messages_and_old_addresses_land_for_the_studio', async ({ page, r
 		['/my-work', /\/my-work$/]
 	]);
 	await lands(page, s.admin_email, [
-		['/admin', /\/admin\/people$/],
-		['/admin/jobs', /\/admin\/health$/],
-		['/admin/notifications', /\/admin\/health$/],
-		['/admin/system', /\/admin\/health$/],
-		['/admin/roles', /\/admin\/roles$/],
-		['/admin/people/invite', /\/admin\/people/]
+		// The old addresses land on Settings (an Admin's first page there is People).
+		['/admin', /\/settings\/people$/],
+		['/admin/jobs', /\/settings\/health(#jobs)?$/],
+		['/admin/notifications', /\/settings\/health(#notifications)?$/],
+		['/admin/system', /\/settings\/health(#system)?$/],
+		['/admin/roles', /\/settings\/roles$/],
+		['/admin/people/invite', /\/settings\/people/]
 	]);
 	await lands(page, s.artist_email, [
 		['/n/my-work', /\/my-work$/],

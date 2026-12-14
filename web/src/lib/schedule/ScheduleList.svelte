@@ -6,6 +6,8 @@
 	 * working days) · ◆ client date 12 Dec · Double-booked" and opens the same details as a bar.
 	 * No dragging here.
 	 */
+	import Icon from '$lib/ui/Icon.svelte';
+	import { CHEVRON_RIGHT } from '$lib/ui/icons';
 	import { addDays, dayNumber, formatDay, formatRange, weekStart, workingDays } from './dates';
 	import type { BarModel, RowModel, TrayGroup } from './layout';
 
@@ -74,6 +76,8 @@
 		return out;
 	});
 
+	const trayCount = $derived(tray.reduce((n, g) => n + g.items.length, 0));
+
 	function line(b: BarModel): string {
 		const days = workingDays(b.start, b.end, weekdays, holidayDays);
 		const parts = [
@@ -101,11 +105,14 @@
 			Holidays: {#each inRange as h, i (h.date)}{i ? ', ' : ''}{formatDay(h.date)} {h.name}{/each}
 		</p>
 	{/if}
+	{#if trayCount > 0}
+		<p class="to-unassigned"><a href="#list-unassigned" data-testid="to-unassigned">Unassigned ({trayCount}): jobs nobody owns</a></p>
+	{/if}
 	{#if groups.length === 0}
 		<p class="muted">Nothing planned in these weeks.</p>
 	{/if}
 	{#each groups as g (g.key)}
-		<section class="group" aria-label={g.label}>
+		<section class="group" aria-label={g.label} id={g.key === 'tray' ? 'list-unassigned' : undefined}>
 			<h3>{g.label}</h3>
 			{#each g.weeks as w (w.monday)}
 				<h4>Week of {formatDay(w.monday)}</h4>
@@ -120,7 +127,8 @@
 								data-list-item={b.id}
 								onclick={(e) => onopen(b, e.currentTarget)}
 							>
-								{line(b)}
+								<span class="txt">{line(b)}</span>
+								<span class="chev" aria-hidden="true"><Icon path={CHEVRON_RIGHT} size={16} /></span>
 							</button>
 						</li>
 					{/each}
@@ -183,6 +191,20 @@
 		text-align: left;
 		overflow-wrap: anywhere;
 		cursor: pointer;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+	}
+	.chev {
+		flex: none;
+		color: var(--text-2);
+	}
+	.to-unassigned {
+		margin: var(--space-2) 0 0;
+		min-height: var(--hit);
+		display: flex;
+		align-items: center;
 	}
 	.item.double {
 		border-color: var(--danger);

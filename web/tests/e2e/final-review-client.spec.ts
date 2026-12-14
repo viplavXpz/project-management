@@ -166,7 +166,7 @@ test('typed_words_then_one_click_on_a_channel_counts', async ({ page, request })
 	await signInAs(page, f.lead.email);
 	await openReview(page, f);
 	await page.getByTestId('client-said').click();
-	const dialog = page.getByRole('dialog', { name: 'Client said…' });
+	const dialog = page.getByRole('dialog', { name: "Record the client's answer" });
 	await dialog.getByRole('checkbox', { name: /^Changes to/ }).click();
 	// Nothing to click first: the box has the focus.
 	await expect(dialog.getByTestId('said-paste')).toBeFocused();
@@ -198,7 +198,7 @@ test('text_from_before_and_undo_are_shown_only_when_true', async ({ page, reques
 	await page.getByTestId('comment-whole').click();
 	await expect(page.getByTestId('composer-restored')).toBeVisible();
 	await page.getByTestId('composer-discard').click();
-	await page.getByRole('button', { name: /^More for comment/ }).click();
+	await page.getByRole('button', { name: /^(More for|Edit or delete) comment/ }).click();
 	await page.getByRole('menuitem', { name: 'Delete' }).click();
 	await expect(page.getByTestId('toast')).toContainText('Comment deleted');
 	// Held with the pointer, it would stay: the approval takes it away.

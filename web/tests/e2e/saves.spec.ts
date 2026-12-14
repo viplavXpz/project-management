@@ -279,14 +279,17 @@ test('a project goes to the client that is typed, never to one that was there be
 	await expect(page.locator('header').getByText('Falcon Films')).toBeVisible();
 });
 
-test('the admin role list saves only when an option is picked, never while arrowing', async ({ page }) => {
+test('the role dialog saves only when its button is pressed, never while arrowing', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/people');
+	await open(page, '/settings/people');
 	let patches = 0;
 	page.on('request', (r) => {
 		if (r.method() === 'PATCH' && r.url().includes('/api/admin/users/')) patches += 1;
 	});
-	const role = page.getByRole('combobox', { name: 'Role for Arjun' });
+	await page.getByRole('button', { name: 'More for Arjun' }).click();
+	await page.getByRole('menuitem', { name: 'Change role…' }).click();
+	const change = page.getByRole('dialog', { name: 'Change role of Arjun' });
+	const role = change.getByRole('combobox', { name: 'Role for Arjun' });
 	// Arrowing through the open list grants nothing: it only moves the highlight.
 	await role.focus();
 	await page.keyboard.press('Enter');
@@ -295,11 +298,12 @@ test('the admin role list saves only when an option is picked, never while arrow
 	await page.waitForTimeout(300);
 	expect(patches, 'moving in the list saves nothing').toBe(0);
 	await page.keyboard.press('Escape');
-	await expect(page.getByRole('dialog')).toHaveCount(0);
 	expect(patches).toBe(0);
-	// Picking Lead Artist (a raise) asks first; nothing is sent until it is confirmed.
+	// Picking Lead Artist (a raise) only chooses; the dialog's button asks, and nothing is sent before it is confirmed.
 	await role.click();
 	await page.getByRole('option', { name: 'Lead Artist', exact: true }).click();
+	expect(patches, 'picking in the list saves nothing').toBe(0);
+	await change.getByRole('button', { name: 'Change role' }).click();
 	await expect(page.getByRole('dialog')).toContainText('Make Arjun a Lead Artist?');
 	expect(patches).toBe(0);
 	await page.getByRole('dialog').getByRole('button', { name: 'Make Lead Artist' }).click();
@@ -319,7 +323,7 @@ test('the people screen only offers what this admin can do', async ({ page, play
 	await admin.dispose();
 
 	await signInAs(page, seed.lead_email);
-	await open(page, '/admin/people');
+	await open(page, '/settings/people');
 	await expect(page.getByRole('heading', { name: 'People' })).toBeVisible();
 	await expect(page.getByRole('button', { name: /^Preview as/ })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Invite', exact: true })).toHaveCount(0);
@@ -355,35 +359,41 @@ test('an archived project is never among what waits or runs', async ({ page }) =
 	await expect(page.getByTestId('archived').getByRole('link', { name: 'Alpha' })).toBeVisible();
 });
 
-test('a holiday saves by itself, Enter in its field adds it, and Undo takes it back', async ({ page }) => {
+test('a holiday is added with Enter and kept by Save, and Remove then Save takes it back', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/calendar');
+	await open(page, '/settings/calendar');
 	await pickDate(page.getByLabel('Holiday date'), '2030-12-25');
 	await page.getByLabel('Holiday name').fill('Christmas');
 	await page.getByLabel('Holiday name').press('Enter');
-	// Saved the moment it is added: no second Save, nothing to forget.
-	await expect(page.getByTestId('toast').filter({ hasText: 'Christmas added' })).toBeVisible();
+	const holidays = async () => ((await (await page.request.get('/api/admin/calendar')).json()) as { holidays: { name: string }[] }).holidays;
+	// Added to the page at once, but kept only by the one Save.
 	await expect(page.getByTestId('holiday-row').filter({ hasText: 'Christmas' })).toBeVisible();
 	await expect(page.getByLabel('Holiday name')).toHaveValue('');
-	await expect(page.getByRole('button', { name: 'Save calendar' })).toHaveCount(0);
-	const holidays = async () => ((await (await page.request.get('/api/admin/calendar')).json()) as { holidays: { name: string }[] }).holidays;
+	await expect(page.getByText('You have unsaved changes')).toBeVisible();
+	expect(await holidays()).toEqual([]);
+	await page.getByTestId('save-bar-button').click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Saved' }).first()).toBeVisible();
 	expect((await holidays()).map((h) => h.name)).toEqual(['Christmas']);
-	await page.getByTestId('toast').filter({ hasText: 'Christmas added' }).getByRole('button', { name: 'Undo' }).click();
+	// Removing is the same: on the page now, saved with Save.
+	await page.getByTestId('holiday-row').filter({ hasText: 'Christmas' }).getByRole('button').click();
+	await page.getByRole('menuitem', { name: 'Remove' }).click();
 	await expect(page.getByTestId('holiday-row')).toHaveCount(0);
+	await page.getByTestId('save-bar-button').click();
 	await expect.poll(async () => (await holidays()).length).toBe(0);
 });
 
 test('two quick calendar changes both arrive', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/calendar');
+	await open(page, '/settings/calendar');
 	await page.getByLabel('Saturday').uncheck();
 	await page.getByLabel('Sunday').check();
+	await page.getByTestId('save-bar-button').click();
 	await expect.poll(async () => ((await (await page.request.get('/api/admin/calendar')).json()) as { weekdays: number[] }).weekdays).toEqual([1, 2, 3, 4, 5, 7]);
 });
 
 test('the same error twice is announced twice', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/clients');
+	await open(page, '/settings/clients');
 	await page.getByRole('button', { name: 'Add client' }).click();
 	const dialog = page.getByRole('dialog');
 	await dialog.getByLabel('Company name').fill('kestrel films');
@@ -399,7 +409,7 @@ test('the same error twice is announced twice', async ({ page }) => {
 
 test('the role type switch is plain links, and status shapes are not read aloud', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/roles');
+	await open(page, '/settings/roles');
 	await expect(page.getByRole('tablist')).toHaveCount(0);
 	const nav = page.getByRole('navigation', { name: 'Role type' });
 	await expect(nav.getByRole('link', { name: 'Studio' })).toHaveAttribute('aria-current', 'page');

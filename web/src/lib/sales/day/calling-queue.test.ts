@@ -1,0 +1,191 @@
+import { describe, expect, it } from 'vitest';
+import {
+	countLine,
+	finished,
+	inCallingLayout,
+	inQueue,
+	mergeQueue,
+	position,
+	queueHref,
+	queueLine,
+	queueOf,
+	type QueueRow
+} from './calling-queue';
+
+const row = (n: number, done = false, section = 'Fresh'): QueueRow => ({
+	id: `p${n}`,
+	name: `Person ${n}`,
+	company: `Company ${n}`,
+	section,
+	done
+});
+
+// Fourteen leads: the first three called already, the rest open.
+const q14 = Array.from({ length: 14 }, (_, i) => row(i + 1, i < 3));
+// Everyone called but the last.
+const lastOpenOnly = Array.from({ length: 5 }, (_, i) => row(i + 1, i < 4));
+
+describe('where the open lead is in the queue', () => {
+	it('counts from 1 and offers the next one not done after it', () => {
+		expect(position(q14, q14[3].id)).toMatchObject({ index: 4, total: 14, next: q14[4] });
+	});
+	it('has no next when every other lead is done', () => {
+		expect(position(lastOpenOnly, lastOpenOnly.at(-1)!.id).next).toBeNull();
+	});
+	it('a lead no longer in the queue: index 0, the next is the first not done', () => {
+		expect(position(q14, 'gone')).toMatchObject({ index: 0, total: 14, next: q14.find((r) => !r.done) });
+	});
+	it('skips the done ones after it', () => {
+		const q = [row(1), row(2), row(3, true), row(4, true), row(5)];
+		expect(position(q, 'p2').next?.id).toBe('p5');
+	});
+	it('goes back to the first not done before it when none is left after it', () => {
+		const q = [row(1, true), row(2), row(3), row(4, true)];
+		expect(position(q, 'p3')).toMatchObject({ index: 3, total: 4, next: q[1] });
+	});
+	it('never offers the open lead itself', () => {
+		expect(position([row(1)], 'p1').next).toBeNull();
+	});
+	it('all done: no next, whether the lead is in it or not', () => {
+		const all = [row(1, true), row(2, true)];
+		expect(position(all, 'p2').next).toBeNull();
+		expect(position(all, 'gone')).toMatchObject({ index: 0, total: 2, next: null });
+	});
+	it('an empty queue', () => {
+		expect(position([], 'p1')).toEqual({ index: 0, total: 0, next: null });
+	});
+});
+
+describe('the line under the header on a phone', () => {
+	it('says where the rep is and who is next', () => {
+		expect(queueLine({ index: 4, total: 14, next: { name: 'Pooja Reddy' } as QueueRow })).toBe('4 of 14 · Next: Pooja Reddy');
+	});
+	it('says when this is the last one', () => {
+		expect(queueLine({ index: 14, total: 14, next: null })).toBe('14 of 14 · Last one');
+	});
+	it('a lead no longer in the list: only who is next', () => {
+		expect(queueLine({ index: 0, total: 14, next: { name: 'Pooja Reddy' } as QueueRow })).toBe('Next: Pooja Reddy');
+		expect(queueLine({ index: 0, total: 14, next: null })).toBe('');
+	});
+	it('the column count', () => {
+		expect(countLine({ index: 4, total: 14, next: null })).toBe('4 of 14');
+		expect(countLine({ index: 0, total: 14, next: null })).toBe('');
+	});
+});
+
+describe('the last one for today', () => {
+	it('is over when the open lead is done (or gone) and nobody else waits', () => {
+		expect(finished([row(1, true), row(2, true)], 'p2')).toBe(true);
+		expect(finished([row(1, true)], 'gone')).toBe(true);
+		expect(finished([], 'gone')).toBe(true);
+	});
+	it('is not over while the open lead is still to be called, or another waits', () => {
+		expect(finished(lastOpenOnly, 'p5')).toBe(false);
+		expect(finished([row(1, true), row(2)], 'p1')).toBe(false);
+	});
+});
+
+const item = (id: string, name = id) => ({ person_id: id, name, company_name: `${name} Co` });
+const today = (
+	sections: { key: string; items: ReturnType<typeof item>[] }[],
+	done: ReturnType<typeof item>[] = []
+) => ({
+	sections: sections.map((s) => ({ ...s, label: s.key, total: s.items.length })),
+	done_today: done
+});
+
+describe("Today's list as one queue", () => {
+	it("keeps Today's order and its headings, leaving out an empty section", () => {
+		const q = queueOf(today([
+			{ key: 'due', items: [item('a')] },
+			{ key: 'timed', items: [] },
+			{ key: 'retry', items: [item('b')] },
+			{ key: 'fresh', items: [item('c'), item('d')] }
+		]));
+		expect(q.map((r) => [r.id, r.section])).toEqual([
+			['a', 'Late and due'],
+			['b', 'Try again'],
+			['c', 'Fresh'],
+			['d', 'Fresh']
+		]);
+		expect(q[0]).toEqual({ id: 'a', name: 'a', company: 'a Co', section: 'Late and due', done: false });
+	});
+	it("ticks the people called today, and lists the ones no longer in a section under Done today, last, as Today does", () => {
+		const q = queueOf(today([{ key: 'retry', items: [item('b')] }, { key: 'fresh', items: [item('c')] }], [item('b'), item('x')]));
+		expect(q.map((r) => [r.id, r.section, r.done])).toEqual([
+			['b', 'Try again', true],
+			['c', 'Fresh', false],
+			['x', 'Done today', true]
+		]);
+	});
+	it('works without done_today', () => {
+		expect(queueOf({ sections: [] })).toEqual([]);
+	});
+});
+
+describe('the column follows the list without reshuffling under the rep', () => {
+	const fresh = (...rows: QueueRow[]) => rows;
+	it('the first read is the list as it is', () => {
+		const f = fresh(row(1), row(2));
+		expect(mergeQueue([], f)).toEqual(f);
+	});
+	it('a lead called now keeps its place, ticked, even when Today moves it to another section', () => {
+		const prev = [row(1), row(2), row(3)];
+		const next = mergeQueue(prev, fresh(row(1), row(3), row(2, true, 'Try again')));
+		expect(next.map((r) => [r.id, r.done, r.section])).toEqual([
+			['p1', false, 'Fresh'],
+			['p2', true, 'Fresh'],
+			['p3', false, 'Fresh']
+		]);
+	});
+	it('drops a lead that left the list (moved to another rep, parked, called by a colleague covering)', () => {
+		const next = mergeQueue([row(1), row(2), row(3), row(4)], fresh(row(1), row(2), row(3)));
+		expect(next.map((r) => r.id)).toEqual(['p1', 'p2', 'p3']);
+	});
+	it('keeps a lead saved here even when Today no longer lists it', () => {
+		const next = mergeQueue([row(1), row(2)], fresh(row(2)), new Set(['p1']));
+		expect(next.map((r) => [r.id, r.done])).toEqual([
+			['p1', true],
+			['p2', false]
+		]);
+	});
+	it('ticks a lead saved here before the server says so', () => {
+		expect(mergeQueue([row(1)], fresh(row(1)), new Set(['p1']))[0].done).toBe(true);
+	});
+	it("puts a new lead where Today puts it", () => {
+		const next = mergeQueue([row(1), row(3)], fresh(row(9), row(1), row(5), row(3), row(7)));
+		expect(next.map((r) => r.id)).toEqual(['p9', 'p1', 'p5', 'p3', 'p7']);
+	});
+	it('keeps the leads asked for (`keep`) where they were, as they were, when Today no longer lists them', () => {
+		const next = mergeQueue([row(1), row(2), row(3)], fresh(row(1), row(3)), new Set(), new Set(['p2']));
+		expect(next.map((r) => [r.id, r.done])).toEqual([
+			['p1', false],
+			['p2', false],
+			['p3', false]
+		]);
+	});
+	it("takes a lead's new name and company", () => {
+		const next = mergeQueue([row(1)], fresh({ ...row(1), name: 'Renamed', company: 'Other' }));
+		expect(next[0]).toMatchObject({ name: 'Renamed', company: 'Other' });
+	});
+});
+
+describe('the queue in the address', () => {
+	it('a lead opened from Today carries ?queue=today', () => {
+		expect(queueHref('p1')).toBe('/sales/people/p1?queue=today');
+		expect(inQueue(new URLSearchParams('queue=today'))).toBe(true);
+		expect(inQueue(new URLSearchParams('call=1&queue=today'))).toBe(true);
+	});
+	it('the calling layout is a lead page with ?queue=today, nothing else', () => {
+		const at = (href: string) => new URL(href, 'https://portal.example');
+		expect(inCallingLayout(at('/sales/people/p1?queue=today'))).toBe(true);
+		expect(inCallingLayout(at('/sales/people/p1'))).toBe(false);
+		expect(inCallingLayout(at('/sales/people?queue=today'))).toBe(false);
+		expect(inCallingLayout(at('/sales/people/p1/x?queue=today'))).toBe(false);
+	});
+	it('a lead opened from anywhere else has no queue', () => {
+		expect(inQueue(new URLSearchParams(''))).toBe(false);
+		expect(inQueue(new URLSearchParams('queue=other'))).toBe(false);
+		expect(inQueue(new URLSearchParams('tab=email'))).toBe(false);
+	});
+});

@@ -1,8 +1,19 @@
 <script lang="ts">
-	let { name, role = null, onexit }: { name: string; role?: string | null; onexit: () => void } = $props();
+	let {
+		name,
+		role = null,
+		onexit,
+		height = $bindable(0)
+	}: {
+		name: string;
+		role?: string | null;
+		onexit: () => void;
+		/** Its drawn height: the shell's sticky pieces stand under it. */
+		height?: number;
+	} = $props();
 </script>
 
-<div class="banner" role="status" data-testid="preview-banner">
+<div class="banner" role="status" data-testid="preview-banner" bind:offsetHeight={height}>
 	<span>{role ? `Viewing as the ${role} role` : `Viewing as ${name}`} — read-only</span>
 	<button type="button" class="btn quiet" onclick={onexit}>Exit preview</button>
 </div>

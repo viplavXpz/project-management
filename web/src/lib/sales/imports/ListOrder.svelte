@@ -60,8 +60,8 @@
 </script>
 
 <section class="lists" aria-labelledby="lists-h" data-testid="list-order">
-	<h2 id="lists-h">Lists</h2>
-	<p class="hint">Fresh people are taken from the top list first. Change the order from the row's menu.</p>
+	<h2 id="lists-h">Calling order of lists</h2>
+	<p class="hint">Each import makes one list. Fresh people are taken from the top list first. Move a list up or down from its menu.</p>
 	<FormMessage {message} />
 	<p class="sr-only" role="status">{announce}</p>
 	<List label="Lists in order" count={shown.length} hideLabel>
@@ -88,7 +88,7 @@
 	}
 	.hint {
 		margin: 0 0 var(--space-3);
-		color: var(--text-2);
+		color: var(--text);
 	}
 	.rank {
 		color: var(--text-2);

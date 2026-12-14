@@ -116,6 +116,7 @@
 			}}
 			readOnly={data.previewing}
 			me={data.me.display_name}
+			openComments={data.head.openComments ?? {}}
 		/>
 	{:else}
 		<div class="client">

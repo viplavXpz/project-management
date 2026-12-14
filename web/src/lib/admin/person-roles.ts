@@ -1,5 +1,5 @@
 /**
- * The Role list of Admin > People and the invite dialog. A person holds one role: a studio role
+ * The Role list of Settings > People and the invite dialog. A person holds one role: a studio role
  * or a sales role (Sales rep, Sales lead), changed in the same dropdown.
  */
 type RoleLike = { id: string; name: string; side: string; area?: string | null };

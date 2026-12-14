@@ -5,6 +5,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { itemName, mainNav, settingsItem } from './nav';
 import { localOnly, salesFixture, signInAs } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -26,16 +27,22 @@ async function hydrated(page: Page) {
 	await page.locator('html[data-hydrated]').waitFor();
 }
 
+/** The sidebar's items (UI redesign Part 1: the Sales and Sales team groups replace the tab row). */
+async function expectItems(page: Page, labels: string[]) {
+	const items = mainNav(page).getByRole('link');
+	await expect(items).toHaveCount(labels.length);
+	for (const [i, label] of labels.entries()) await expect(items.nth(i)).toHaveAccessibleName(itemName(label));
+}
+
 test('a rep signs in and lands on Today with the five tabs', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/');
 	await expect(page).toHaveURL(/\/sales\/today$/);
 	await hydrated(page);
-	const tabs = page.getByRole('navigation', { name: 'Sales' }).getByRole('link');
-	// Numbers is there for a rep too: they see their own (fix round P9).
-	await expect(tabs).toHaveText(['Today', 'Inbox', 'People', 'Companies', 'Numbers']);
-	await expect(page.getByRole('link', { name: 'Today' })).toHaveAttribute('aria-current', 'page');
+	// Numbers is there for a rep too: they see their own (fix round P9), as "My numbers".
+	await expectItems(page, ['Today', 'Inbox', 'People', 'Companies', 'My numbers']);
+	await expect(mainNav(page).getByRole('link', { name: itemName('Today') })).toHaveAttribute('aria-current', 'page');
 	await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
 });
 
@@ -44,17 +51,9 @@ test('the sales lead sees every tab', async ({ page, request }) => {
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	await expect(page.getByRole('navigation', { name: 'Sales' }).getByRole('link')).toHaveText([
-		'Today',
-		'Inbox',
-		'People',
-		'Companies',
-		'Team',
-		'Numbers',
-		'Imports',
-		'Parked',
-		'Settings'
-	]);
+	await expectItems(page, ['Today', 'Inbox', 'People', 'Companies', 'Team', 'Numbers', 'Imports', 'Parked']);
+	// Settings is the sidebar foot's, no longer a sales tab.
+	await expect(settingsItem(page)).toBeVisible();
 });
 
 test('a rep gets the not-found page on the studio side', async ({ page, request }) => {

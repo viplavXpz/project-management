@@ -108,7 +108,7 @@ async fn the_list_gives_key_shown_code_name_and_what_may_be_done(pool: PgPool) {
         (Some(false), Some(true))
     );
     let unknown = find(&l, "UNKNOWN").unwrap();
-    assert_eq!(unknown["label"], "Unknown");
+    assert_eq!(unknown["label"], "New lead");
     assert_eq!(unknown["system"], true);
     assert_eq!(unknown["deletable"], false);
     assert_eq!(find(&l, "DC_IRRELEVANT").unwrap()["short_code"], "DC_IRREL");
@@ -576,7 +576,7 @@ async fn every_status_shown_comes_with_its_code_and_name(pool: PgPool) {
         .iter()
         .find(|i| i["name"] == "Bala")
         .unwrap();
-    assert_eq!(bala["status_label"], "Unknown");
+    assert_eq!(bala["status_label"], "New lead");
     // The company page's people and a colleague on the person page.
     let co: uuid::Uuid =
         sqlx::query_scalar("select company_id from app.sales_people where id = $1")

@@ -36,6 +36,12 @@ export function dueText(day: string | null | undefined, today: string): string {
 export const versionName = (t: Pick<Thing, 'client_number' | 'version_number'>): string =>
 	t.client_number ? `Version ${t.client_number}` : t.version_number ? `Draft ${t.version_number}` : 'the version';
 
+/** "Mon 7 Dec" or "Mon 7 Dec to Wed 9 Dec". */
+export function rangeText(from: string | null | undefined, to: string | null | undefined, today: string): string {
+	if (!from) return '';
+	return !to || from === to ? rowDay(from, today) : `${rowDay(from, today)} to ${rowDay(to, today)}`;
+}
+
 const names = (list: string[]) => (list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 
 /** What it is, in one sentence. */
@@ -65,7 +71,8 @@ export function thingSentence(t: Thing, today: string): string {
 			return `${who} ${people.length === 1 ? 'has' : 'have'} not signed in yet`;
 		}
 		case 'double_booking':
-			return `${t.person_name ?? 'Someone'} is double-booked`;
+			// The days are in the title: two rows for one person read apart at once.
+			return `${t.person_name ?? 'Someone'} is double-booked, ${rangeText(t.from, t.to, today)}`;
 		case 'delivered_archive':
 			return t.since_on ? `Delivered ${ago(t.since_on, today)}` : 'Delivered';
 		case 'confirm_plan':
@@ -105,10 +112,11 @@ export function thingFacts(t: Thing, today: string): string[] {
 			out.push(`invited ${ago(t.since_on, today)}`, due);
 			break;
 		case 'double_booking': {
-			const more = (t.booked_count ?? t.booked?.length ?? 0) - (t.booked?.length ?? 0);
-			const booked = (t.booked ?? []).map((b) => `${b.name} (${b.project_name})`);
-			out.push(t.from === t.to ? rowDay(t.from, today) : `${rowDay(t.from, today)} to ${rowDay(t.to, today)}`);
-			out.push(more > 0 ? `${booked.join(', ')} and ${more} more` : names(booked));
+			// Two names and "and 2 more": the whole list is on the Schedule.
+			const total = t.booked_count ?? t.booked?.length ?? 0;
+			const booked = (t.booked ?? []).slice(0, 2).map((b) => `${b.name} (${b.project_name})`);
+			const more = total - booked.length;
+			out.push(more > 0 ? `${booked.join(', ')} and ${more} more overlap` : total > 1 ? `${names(booked)} overlap` : names(booked));
 			break;
 		}
 		case 'delivered_archive':
@@ -136,7 +144,67 @@ export function thingFacts(t: Thing, today: string): string[] {
 /** "2 days late", for the things that were due; its own word so it can carry a shape and colour. */
 export function lateText(t: Thing): string {
 	if (t.urgency || !t.overdue_days || t.kind === 'late_work' || t.kind === 'client_late') return '';
+	// Beside a comment count "7 days late" read as the comments being late: it is the review.
+	if (t.kind === 'unassigned_feedback' || t.kind === 'extra_round') return `review ${n(t.overdue_days, 'day')} late`;
 	return `${n(t.overdue_days, 'day')} late`;
+}
+
+/** A row's sentence with its project in front ("Alpha: the plan was not sent yet") for lists of many projects. */
+export function thingTitle(t: Thing, today: string, withProject: boolean): string {
+	const sentence = thingSentence(t, today);
+	if (!withProject || !t.project_name || t.kind === 'double_booking') return sentence;
+	// Only the app's own opening words lose their capital; a client's, person's or milestone's name keeps it.
+	const rest = /^(The|Feedback|Draft|Delivered|Version) /.test(sentence) ? sentence.charAt(0).toLowerCase() + sentence.slice(1) : sentence;
+	return `${t.project_name}: ${rest}`;
+}
+
+/** The name of the kind of thing, for the heading over a run of rows ("Plans to send"). */
+export function kindHeading(t: Pick<Thing, 'kind'>): string {
+	switch (t.kind) {
+		case 'late_work':
+			return 'Late work';
+		case 'client_late':
+			return 'Feedback that came late';
+		case 'plan_question':
+			return 'Questions about the plan';
+		case 'extra_round':
+			return 'Extra rounds to answer';
+		case 'unassigned_feedback':
+			return 'Comments to assign';
+		case 'version_ready_to_share':
+			return 'Ready to share';
+		case 'plan_not_sent':
+			return 'Plans to send';
+		case 'client_not_signed_in':
+			return 'Clients who have not signed in';
+		case 'double_booking':
+			return 'Double-booked';
+		case 'delivered_archive':
+			return 'Delivered, to archive';
+		case 'confirm_plan':
+			return 'Plans to confirm';
+		case 'decide_date_change':
+			return 'New dates to answer';
+		case 'review':
+			return 'Versions to review';
+	}
+}
+
+/** The rows in the server's order with a heading wherever the kind changes; none when the list is short or all one kind. */
+export function withHeadings<T extends Pick<Thing, 'kind'>>(rows: T[], minRows = 4): ({ heading: string; count: number } | { row: T })[] {
+	const kinds = new Set(rows.map((r) => kindHeading(r)));
+	if (rows.length < minRows || kinds.size < 2) return rows.map((row) => ({ row }));
+	const out: ({ heading: string; count: number } | { row: T })[] = [];
+	for (let i = 0; i < rows.length; i++) {
+		const h = kindHeading(rows[i]);
+		if (i === 0 || kindHeading(rows[i - 1]) !== h) {
+			let count = 0;
+			while (i + count < rows.length && kindHeading(rows[i + count]) === h) count++;
+			out.push({ heading: h, count });
+		}
+		out.push({ row: rows[i] });
+	}
+	return out;
 }
 
 /** The button of each action, named by what it does. */
@@ -166,15 +234,16 @@ export function actionLabel(a: HomeAction, t: Thing): string {
 		case 'resend_invitation':
 			return 'Invite again';
 		case 'fix_double_booking':
-			return 'Fix';
+			// The Schedule opens on this clash: its dialog gives one of the jobs to someone who is free.
+			return 'Give a job to someone else';
 		case 'archive_project':
 			return 'Archive';
 		case 'record_answer':
-			return 'Client said…';
+			return "Record the client's answer";
 	}
 }
 
-/** What "Client said…" is about when it is pressed on this row. */
+/** What "Record the client's answer" is about when it is pressed on this row. */
 export function subjectOf(t: Thing): Subject | null {
 	if (t.kind === 'confirm_plan') return { kind: 'plan' };
 	if (t.kind === 'decide_date_change' && t.request_id) return { kind: 'date', id: t.request_id };
@@ -197,7 +266,7 @@ export function healthText(health: S['Health'], r: S['HealthReasonView'] | null 
 		case 'version_after_agreed':
 			return `${word}: the next version of ${m} is planned for ${rowDay(r.expected_on, today)}, agreed ${rowDay(r.due_on, today)}`;
 		case 'milestone_overrun':
-			return `${word}: ${m} is ${n(r.overdue_days ?? 0, 'day')} over`;
+			return `${word}: ${m} is ${n(r.overdue_days ?? 0, 'day')} late`;
 		default:
 			return word;
 	}
@@ -223,4 +292,21 @@ export function orderActions(actions: HomeAction[]): HomeAction[] {
 export function thingTone(t: Pick<Thing, 'kind' | 'key'>, waitingKeys: ReadonlySet<string>): 'red' | 'orange' | 'blue' {
 	if (t.kind === 'late_work' || t.kind === 'client_late' || t.kind === 'double_booking') return 'red';
 	return waitingKeys.has(t.key) ? 'blue' : 'orange';
+}
+
+/** The dot's word, for hover and screen readers (the colour alone says nothing). */
+export function thingToneWord(t: Pick<Thing, 'kind' | 'key'>, waitingKeys: ReadonlySet<string>): string {
+	if (t.kind === 'double_booking') return 'Double-booked';
+	const tone = thingTone(t, waitingKeys);
+	return tone === 'red' ? 'Late' : tone === 'blue' ? 'Waiting on the client' : 'Your move';
+}
+
+/**
+ * A row's button and its "…": the button is the row's own work; recording the client's answer and
+ * copying the message are always in "…" (a row may have no button at all).
+ */
+export function rowActions(actions: HomeAction[]): { shown: HomeAction | null; more: HomeAction[] } {
+	const ordered = orderActions(actions);
+	const shown = ordered.find((a) => a !== 'record_answer' && a !== 'copy_message') ?? null;
+	return { shown, more: ordered.filter((a) => a !== shown) };
 }

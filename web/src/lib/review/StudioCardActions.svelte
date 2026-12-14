@@ -263,4 +263,11 @@
 	.steps button:focus-visible {
 		outline-offset: -2px;
 	}
+	/* A finger: Assign, Pass on and the small buttons are 44 px high on a phone (review of 13 Dec). */
+	@media (max-width: 767px) {
+		.studio :global(.btn.small),
+		.studio :global(.btn.icon) {
+			min-height: 44px;
+		}
+	}
 </style>

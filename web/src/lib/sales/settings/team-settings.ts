@@ -3,6 +3,25 @@ export const roleLine = (p: { role_name?: string | null }): string => p.role_nam
 
 export function takesLeadsError(code: string): string {
 	return code === 'move_leads_first'
-		? 'Move their leads first, on Sales > Team (the row menu, Move their leads to…).'
+		? 'Move their leads first, on the Team page (the row menu, Move their leads to…).'
 		: 'Not saved. Try again.';
+}
+
+type Who = { role_area?: string | null; takes_leads?: boolean | null };
+
+/** The sales team (people with a sales role, and Admins who take leads) and everyone else in the studio. */
+export function splitTeam<T extends Who>(people: T[]): { sales: T[]; others: T[] } {
+	const sales = people.filter((p) => p.role_area === 'sales' || p.takes_leads === true);
+	return { sales, others: people.filter((p) => !sales.includes(p)) };
+}
+
+/** What a row of the sales team says about taking leads: a sales role takes them by role; an Admin has a switch. */
+export function takesLine(p: Who): string {
+	if (p.takes_leads !== undefined && p.takes_leads !== null) return '';
+	return p.role_area === 'sales' ? 'Takes leads (by role)' : '';
+}
+
+/** The closer line under the team: "Closer after a meeting: Nobody." */
+export function closerLine(name: string | null): string {
+	return `Closer after a meeting: ${name ?? 'nobody'}.`;
 }

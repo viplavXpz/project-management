@@ -31,6 +31,8 @@
 		triggerText = 'Actions',
 		open = $bindable(false),
 		align = 'start',
+		side = 'bottom',
+		sideOffset = 4,
 		disabled = false,
 		trigger
 	}: {
@@ -42,6 +44,10 @@
 		open?: boolean;
 		/** Which edge of the button the list lines up with. */
 		align?: 'start' | 'center' | 'end';
+		/** Which side of the button the list opens on (the sidebar's menus open to its right). */
+		side?: 'top' | 'right' | 'bottom' | 'left';
+		/** The gap between the button and the list, in px (the sidebar's menus clear its edge). */
+		sideOffset?: number;
 		disabled?: boolean;
 		/** Draws the button yourself: spread `props` onto a `<button>`. */
 		trigger?: Snippet<[{ props: Record<string, unknown> }]>;
@@ -62,7 +68,7 @@
 		</DropdownMenu.Trigger>
 	{/if}
 	<DropdownMenu.Portal>
-		<DropdownMenu.Content class="ui-panel ui-menu" sideOffset={4} {align} collisionPadding={8}>
+		<DropdownMenu.Content class="ui-panel ui-menu" {sideOffset} {side} {align} collisionPadding={8}>
 			{#each items as entry, i (i)}
 				{#if entry.type === 'separator'}
 					<DropdownMenu.Separator class="ui-sep" />

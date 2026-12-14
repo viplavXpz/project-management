@@ -30,6 +30,8 @@ export async function loadStudioHome(
 		showArchived,
 		archived: projects.filter((p) => p.archived),
 		canCreate: me.studio_caps.includes('project.create') && !me.preview_of,
-		previewing: !!me.preview_of
+		previewing: !!me.preview_of,
+		/** Every project of the studio (the right to view projects studio-wide), not only the ones this person runs. */
+		seesAll: me.studio_caps.includes('project.view')
 	};
 }

@@ -10,7 +10,11 @@
 	import OnboardDialog from './OnboardDialog.svelte';
 	import { readyToOnboard, type OnboardCheck } from './onboard';
 
-	let { companyId }: { companyId: string } = $props();
+	let { companyId, onentry }: {
+		companyId: string;
+		/** The page's own "..." menu takes "Mark onboarded…" (told here) instead of a second "..." of this button's. */
+		onentry?: (entry: { label: string; onselect: () => void } | null) => void;
+	} = $props();
 
 	let check = $state<OnboardCheck | null>(null);
 	let open = $state(false);
@@ -34,6 +38,12 @@
 		})();
 	});
 
+	// Only while the plain button is not shown (no one is at DC or MS yet).
+	$effect(() => {
+		const inMenu = !!check && !check.already_onboarded && !readyToOnboard(check.people);
+		onentry?.(inMenu ? { label: 'Mark onboarded…', onselect: () => (open = true) } : null);
+	});
+
 	function done(project: string) {
 		projectId = project;
 		if (check) check = { ...check, already_onboarded: true, project_id: project };
@@ -47,7 +57,7 @@
 		</span>
 	{:else if readyToOnboard(check.people)}
 		<button type="button" class="btn" data-testid="onboard-button" onclick={() => (open = true)}>Mark onboarded</button>
-	{:else}
+	{:else if !onentry}
 		<OverflowMenu label="More for this company" items={[{ label: 'Mark onboarded…', onselect: () => (open = true) }]} />
 	{/if}
 	<OnboardDialog bind:open {companyId} {check} ondone={done} />

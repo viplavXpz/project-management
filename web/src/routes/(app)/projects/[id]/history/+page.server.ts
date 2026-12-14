@@ -29,7 +29,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 	const headGet = projectGetter(fetch, request, params.id, `/projects/${params.id}/history`);
 	const [entries, studioHead, clientHead] = await Promise.all([
 		get<(HistoryEntryClient | HistoryEntryStudio)[]>('/history'),
-		studio ? loadStudioHead(headGet, projectCaps(locals.me, params.id)) : null,
+		studio ? loadStudioHead(headGet, projectCaps(locals.me, params.id), !!locals.me?.preview_of) : null,
 		studio ? null : loadClientHead(headGet, fetch, request, locals.me ?? {}, params.id)
 	]);
 	return {

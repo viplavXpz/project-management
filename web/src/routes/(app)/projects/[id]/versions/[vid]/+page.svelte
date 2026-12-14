@@ -53,7 +53,7 @@
 	import { isStudioPanel, type ListedComment, type RoundPanel } from '$lib/review/dialogs';
 	import { keepDraft, keepOpened, keepRoom, openedItems, readDraft, readOpened, readRoom, type RoomMemory } from '$lib/review/draft-store';
 	import type { LookSetting, PinData, PinMarker } from '$lib/review/pins';
-	import { changesOf, declinedOf, roundCost, shownNumbers, whereText, type Change, type NotMade } from '$lib/review/room-rules';
+	import { changesOf, commentHint, declinedOf, roundCost, shownNumbers, studioStateLine, whereText, type Change, type NotMade } from '$lib/review/room-rules';
 	import { createCommentStore } from '$lib/review/store.svelte';
 	import { setStudioContext } from '$lib/review/studio-context';
 	import { authorName, isStudioComment, isUnsent, type AnchorBody, type Comment } from '$lib/review/types';
@@ -888,6 +888,8 @@
 
 	// ---- The studio's facts -----------------------------------------------------------------
 
+	/** The studio's one line over the list: which round, how many comments, how far they are. */
+	const stateLine = $derived(data.side === 'studio' && panel && isStudioPanel(panel) ? studioStateLine({ panel, comments: rows }) : '');
 	const studioMilestone = $derived(data.side === 'studio' ? (data.milestone as StudioMilestone | null) : null);
 	/** The one person the milestone is with (its people and its tasks' people together). */
 	const person = $derived.by(() => {
@@ -1164,7 +1166,7 @@
 			<div class="scroll" data-comments-scroll>
 				<div class="head">
 					{#if mayWrite && shown}
-						<button type="button" class="btn text" data-testid="comment-whole" onclick={(e) => commentWhole(e.currentTarget)}>General comment</button>
+						<button type="button" class="btn quiet small add-general" data-testid="comment-whole" onclick={(e) => commentWhole(e.currentTarget)}>+ Add a general comment</button>
 						{#if kind === 'video'}<span class="sr-only" data-testid="exact-readout">{exact ? 'Exact frame' : 'Frame from the player'}</span>{/if}
 					{:else if closedWhy}
 						<p data-testid="composer-closed">{closedWhy}</p>
@@ -1176,6 +1178,7 @@
 					{/if}
 					<OverflowMenu label="More for {label}" items={menu} testid="room-menu" />
 				</div>
+				{#if stateLine}<p class="line" data-testid="studio-state">{stateLine}</p>{/if}
 				{#if data.side === 'studio' && data.previewing}<p class="line" data-testid="preview-note">You're previewing, so comments can be read but not changed.</p>{/if}
 				{#each board ? board.requests : requests as r (r.id)}
 					<RequestCard projectId={data.id} requestId={r.id} label={r.label} canDecide={writable && can.has('extra_round.decide')} ondecided={() => {
@@ -1211,6 +1214,7 @@
 						{numbers}
 						{changes}
 						{mayAnswer}
+						hint={commentHint(data.side, !!clientPanel?.powers.comment, store.comments.length)}
 						rows={board?.comments}
 						rounds={board?.rounds ?? [...waitingRounds].map((id) => ({ id, number: 0, milestone_name: '', extra_status: 'pending' }))}
 						people={data.side === 'studio' ? data.people : null}
@@ -1535,6 +1539,9 @@
 	.head .btn.text {
 		flex: none;
 		padding-left: 0;
+	}
+	.head .add-general {
+		flex: none;
 	}
 	.head p,
 	.scope,

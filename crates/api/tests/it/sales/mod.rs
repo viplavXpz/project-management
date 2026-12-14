@@ -44,6 +44,12 @@ mod one_role;
 mod rep_screens;
 mod settings_needs;
 mod statuses;
+// UI redesign A3: the setup checklist (uses the lanes' helpers above).
+mod setup;
+// The sales tables (13 Dec 2026), lane A.
+mod table_bulk;
+mod table_views;
+mod tables;
 
 pub mod routes_a;
 pub mod routes_b;

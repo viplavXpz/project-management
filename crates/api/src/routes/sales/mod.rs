@@ -4,6 +4,7 @@
 //! Owners: `people`, `settings` A · `day` B · `calls` C · `whatsapp`, `inbox` D · `google` E ·
 //! `imports` F · `lead` H.
 
+pub mod bulk;
 pub mod calls;
 pub mod day;
 pub mod google;
@@ -12,6 +13,8 @@ pub mod inbox;
 pub mod lead;
 pub mod people;
 pub mod settings;
+pub mod tables;
+pub mod views;
 pub mod whatsapp;
 
 use axum::{Router, extract::FromRequestParts, http::request::Parts};
@@ -54,6 +57,9 @@ impl SalesUser {
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(people::router())
+        .merge(tables::router())
+        .merge(views::router())
+        .merge(bulk::router())
         .merge(settings::router())
         .merge(day::router())
         .merge(calls::router())
@@ -69,6 +75,9 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     let mut doc = people::Doc::openapi();
     for part in [
         settings::Doc::openapi(),
+        tables::Doc::openapi(),
+        views::Doc::openapi(),
+        bulk::Doc::openapi(),
         day::Doc::openapi(),
         calls::Doc::openapi(),
         whatsapp::Doc::openapi(),

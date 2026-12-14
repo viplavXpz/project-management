@@ -54,9 +54,14 @@
 	<section id="finals" aria-labelledby="finals-h" data-guide="final-files">
 		<h2 id="finals-h" tabindex="-1">Final files</h2>
 		{#if finals.length === 0}
-			<p data-testid="finals-empty">
-				{data.deliveryDate && data.deliveryDate >= istToday() ? `They come here on ${rowDay(data.deliveryDate)}.` : 'They come here when the project is delivered.'}
-			</p>
+			<div class="empty" data-testid="finals-empty">
+				<strong>Not ready yet.</strong>
+				<p>
+					{data.deliveryDate && data.deliveryDate >= istToday()
+						? `They come here on ${rowDay(data.deliveryDate)}, as planned. The date can change; we email you when they are ready.`
+						: 'They come here when the project is delivered. We email you when they are ready.'}
+				</p>
+			</div>
 		{/if}
 		{#each finals as v (v.id)}
 			<div data-testid="final-version">
@@ -109,8 +114,21 @@
 		margin: 0;
 		padding-bottom: var(--space-2);
 		border-bottom: 1px solid var(--border);
-		font: var(--t-label);
-		color: var(--text-2);
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.empty {
+		margin: var(--space-3) 0;
+		padding: var(--space-4);
+		background: var(--surface-1);
+		border-radius: var(--radius-card);
+	}
+	.empty strong {
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.empty p {
+		margin: var(--space-1) 0 0;
 	}
 	h3 {
 		margin: var(--space-3) 0 0;

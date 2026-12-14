@@ -8,7 +8,9 @@
 	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import ActionButton from '$lib/ui/ActionButton.svelte';
 	import List from '$lib/ui/List.svelte';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import type { StatusKind } from '$lib/ui/icons';
@@ -18,6 +20,8 @@
 	import Tabs from '$lib/ui/Tabs.svelte';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
 	import Redesign from './Redesign.svelte';
+	import DataTableSample from '$lib/ui/table/Sample.svelte';
+	import Shell from './Shell.svelte';
 	import type { DayRange } from '$lib/ui/types';
 
 	const roles = [
@@ -64,8 +68,8 @@
 <svelte:head><title>UI kit · Xperienz</title></svelte:head>
 
 <div class="kit">
-	<h1>UI kit</h1>
-	<p class="muted">Every wrapper in <code>src/lib/ui</code>. Last menu action: <span data-testid="last-action">{last}</span></p>
+	<PageHeader title="UI kit" meta="Every wrapper in src/lib/ui." />
+	<p class="muted">Last menu action: <span data-testid="last-action">{last}</span></p>
 
 	<section aria-labelledby="k-dialog" data-testid="kit-dialog">
 		<h2 id="k-dialog">Dialog</h2>
@@ -178,6 +182,12 @@
 		</div>
 	</section>
 
+	<section aria-labelledby="k-greyed" data-testid="kit-greyed">
+		<h2 id="k-greyed">Greyed main button and checkbox</h2>
+		<ActionButton action={{ label: 'Save', reason: 'Nothing has changed yet.', testid: 'greyed-save' }} />
+		<label class="check"><input type="checkbox" data-testid="kit-check" /> Send me a copy</label>
+	</section>
+
 	<section aria-labelledby="k-pills" data-testid="kit-pills">
 		<h2 id="k-pills">Status pills</h2>
 		<p class="pills">
@@ -197,16 +207,32 @@
 			</ListRow>
 			<ListRow name="Plain row without a dot" detail="no tone" href="#plain" />
 		</List>
+		<List
+			label="People"
+			count={2}
+			testid="kit-columns"
+			columns={{ name: 'Person', detail: 'Next step', date: 'Due', status: 'Status', action: '', menu: true }}
+			filtered={{ note: 'Showing 2 of 41', onclear: () => (last = 'clear filters') }}
+		>
+			<ListRow name="Asha Rao" detail="Send the plan" date="Sun 29 Nov" action={{ label: 'Send', onclick: () => (last = 'send') }} menu={[{ label: 'Copy message', onselect: () => (last = 'copy') }]}>
+				{#snippet status()}<Status kind="late" text="3 days late" />{/snippet}
+			</ListRow>
+			<ListRow name="Ben Mathew" detail="Call back" date="Mon 30 Nov" action={null} menu={[]}>
+				{#snippet status()}<Status kind="done" />{/snippet}
+			</ListRow>
+		</List>
 		<List label="Finished" count={0}>
 			{#snippet empty()}<EmptyState line="Nothing finished yet." />{/snippet}
 		</List>
 	</section>
 </div>
+<DataTableSample />
 <div class="redesign"><Redesign /></div>
+<Shell />
 
 <style>
 	.kit {
-		max-width: 40rem;
+		max-width: 60rem;
 		margin: 0 auto;
 		padding: var(--space-4);
 		display: grid;
@@ -216,6 +242,9 @@
 		display: grid;
 		gap: var(--space-2);
 		justify-items: start;
+	}
+	[data-testid='kit-lists'] {
+		justify-items: stretch;
 	}
 	section > :global(*) {
 		max-width: 100%;

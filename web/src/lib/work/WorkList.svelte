@@ -3,7 +3,7 @@
 	/**
 	 * My work. First "From the client": the comments the person has to fix, grouped by milestone
 	 * with one Upload per group (not per card), each with the same status strip as a task. Then
-	 * the work by date: Overdue, Today, This week, Later. The page does not reload after a change,
+	 * the work by what to do: Late, Today (its start has come), Coming up. The page does not reload after a change,
 	 * so finished work stays in place until the person leaves (a slip is undone from the toast or
 	 * by choosing another status). "Hide finished" hides the folded ones (remembered per browser).
 	 */
@@ -21,6 +21,7 @@
 		fixesHeading,
 		GROUP_KEYS,
 		GROUP_LABEL,
+		groupOf,
 		nextVersionLabel,
 		versionOfLink,
 		type FixState,
@@ -32,7 +33,17 @@
 	import PassOnDialog from './PassOnDialog.svelte';
 	import WorkRow from './WorkRow.svelte';
 
-	let { view, me }: { view: WorkView; /** The signed-in person: where Undo sends passed work back. */ me: string } = $props();
+	let {
+		view,
+		me,
+		accessEndsOn = null
+	}: {
+		view: WorkView;
+		/** The signed-in person: where Undo sends passed work back. */
+		me: string;
+		/** A freelancer's last day: a job ending after it is flagged. */
+		accessEndsOn?: string | null;
+	} = $props();
 
 	const mutator = useMutator();
 
@@ -70,15 +81,23 @@
 		return fixState(fixSet[f.comment_id] ?? f);
 	}
 
+	// Every item the server sent, regrouped by what the person must do (see `groupOf`).
+	const everyItem = $derived.by(() => {
+		const buckets: Record<GroupKey, WorkItemData[]> = { late: [], today: [], coming: [] };
+		const have = new Set<string>();
+		for (const g of view.groups) {
+			for (const item of g.items) {
+				have.add(item.id);
+				buckets[groupOf(g.group, item, view.today)].push(item);
+			}
+		}
+		for (const k of Object.values(kept)) if (!have.has(k.item.id)) buckets[k.group].push(k.item);
+		return buckets;
+	});
 	const groups = $derived.by(() => {
 		const out: { key: GroupKey; items: WorkItemData[] }[] = [];
 		for (const key of GROUP_KEYS) {
-			const fromServer = view.groups.find((g) => g.group === key)?.items ?? [];
-			const have = new Set(fromServer.map((i) => i.id));
-			const extra = Object.values(kept)
-				.filter((k) => k.group === key && !have.has(k.item.id))
-				.map((k) => k.item);
-			const all = [...fromServer, ...extra].sort(
+			const all = [...everyItem[key]].sort(
 				(a, b) =>
 					a.end.localeCompare(b.end) ||
 					a.start.localeCompare(b.start) ||
@@ -88,7 +107,6 @@
 		}
 		return out;
 	});
-
 	// The client's comments, in groups by milestone (one Upload each), the nearest date first.
 	interface FixGroup {
 		key: string;
@@ -149,6 +167,11 @@
 		fixGroups.reduce((n, g) => n + g.fixes.filter((f) => !f.in_draft && stateOfFix(f) !== 'done').length, 0)
 	);
 	const finishedFix = (f: WorkFixData) => !!f.in_draft || stateOfFix(f) === 'done';
+	// "Hide finished" is offered only when something is finished.
+	const hasFinished = $derived(
+		GROUP_KEYS.some((k) => everyItem[k].some((i) => statusOf(i) === 'done')) ||
+			fixGroups.some((g) => g.fixes.some((f) => finishedFix(f)))
+	);
 	const toDo = (g: FixGroup) => g.fixes.some((f) => !f.in_draft);
 	const mainGroup = $derived(fixGroups.findIndex(toDo));
 	// Drafts a colleague waits for the person to check (QC), oldest first.
@@ -248,6 +271,14 @@
 				{/if}
 			{/snippet}
 		</List>
+	</div>
+{/if}
+{#if hasFinished || hideFinished}
+	<div class="tools">
+		<label class="check hide">
+			<input type="checkbox" checked={hideFinished} onchange={(e) => setHide(e.currentTarget.checked)} />
+			Hide finished
+		</label>
 	</div>
 {/if}
 {#if view.truncated}
@@ -354,6 +385,7 @@
 						moved={item.moved_from ? `Moved from ${formatRange(item.moved_from.start, item.moved_from.end)}` : null}
 						error={errors[item.id] ?? ''}
 						busy={busyId === item.id || mutator.busy}
+						{accessEndsOn}
 						onstatus={(s) => change(g.key, item, s)}
 					/>
 				{/each}
@@ -363,10 +395,7 @@
 {/each}
 
 {#if total > 0}
-	<label class="hide">
-		<input type="checkbox" checked={hideFinished} onchange={(e) => setHide(e.currentTarget.checked)} />
-		Hide finished
-	</label>
+	<p class="end muted" data-testid="work-end">That is everything assigned to you for now.</p>
 {/if}
 
 <style>
@@ -421,6 +450,11 @@
 	.pass-all {
 		margin-top: var(--space-2);
 	}
+	.tools {
+		display: flex;
+		justify-content: flex-end;
+		margin: 0 0 var(--space-2);
+	}
 	.hide {
 		display: inline-flex;
 		align-items: center;
@@ -428,5 +462,8 @@
 		min-height: var(--hit);
 		font: var(--t-label);
 		color: var(--text-2);
+	}
+	.end {
+		margin: var(--space-4) 0 0;
 	}
 </style>

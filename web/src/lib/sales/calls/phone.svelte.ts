@@ -171,10 +171,23 @@ export interface PhoneState {
 	busy: boolean;
 	/** The call in hand is connected (the pill says On call). */
 	onCall: boolean;
+	/** When the call in hand connected (ms since the epoch), for the sidebar's "On a call 02:14". */
+	onCallSince: number | null;
 	/** Plain words for the last problem (microphone, connection, a refused call). */
 	problem: string | null;
 	/** Start a call (set by the dock once the phone is loaded). */
 	dial: (person: PersonRef, phone: PhoneRef) => void;
+	/** Hang up the call in hand: set by the phone tab's dock while there is one to hang up (it
+	 *  is dialling, ringing or on), else null. A sheet that holds the focus offers it too, so the
+	 *  call can be ended from the keyboard while the sheet is open. */
+	hangup: (() => void) | null;
+	/** Reconnect the browser phone (the lead page's "Reconnect" while it is offline: it reloads the
+	 *  page, R46): set by the phone tab's dock, else null. */
+	reconnect: (() => void) | null;
+	/** A registration of the browser phone is under way ("Reconnecting…"). */
+	reconnecting: boolean;
+	/** The last registration got no answer in time. */
+	timedOut: boolean;
 }
 
 const initial = (): PhoneState => ({
@@ -185,8 +198,13 @@ const initial = (): PhoneState => ({
 	narrow: false,
 	busy: false,
 	onCall: false,
+	onCallSince: null,
 	problem: null,
-	dial: () => {}
+	dial: () => {},
+	hangup: null,
+	reconnect: null,
+	reconnecting: false,
+	timedOut: false
 });
 
 let state: PhoneState = initial();

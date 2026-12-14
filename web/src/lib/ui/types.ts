@@ -52,6 +52,10 @@ export interface Action {
 	busy?: boolean;
 	/** "Sending". Default: the label stays. */
 	busyLabel?: string;
+	/** Why the button cannot be pressed now ("Pick a time first."). Gives the button the greyed look,
+	 *  shows the words beside it and links them with `aria-describedby`; a press does nothing.
+	 *  Never a `title`. */
+	reason?: string;
 	/** Says more than the visible label where the page repeats it ("Assign 9 comments, Alpha").
 	 *  It must begin with the label. */
 	name?: string;

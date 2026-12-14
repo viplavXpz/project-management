@@ -1,0 +1,140 @@
+<script lang="ts">
+	/**
+	 * SaveBar: the one Save for a settings page (ruling 11). One behaviour everywhere:
+	 *   1. nothing has changed: the button is greyed and the line says "Nothing has changed";
+	 *   2. something has changed: the button is orange and the line says "You have unsaved changes";
+	 *   3. while it saves: "Saving";
+	 *   4. once saved: "Saved" (until the next change).
+	 *
+	 * USAGE. Put it as the last thing inside the page's <form>, and pass what the page already
+	 * knows. The page keeps its own submit handler; the bar only draws the state.
+	 *
+	 * ```svelte
+	 * <form onsubmit={save}>
+	 *   ...fields...
+	 *   <SaveBar dirty={changed} busy={m.busy} saved={justSaved} />
+	 * </form>
+	 * ```
+	 * - `dirty`  (required): true while the form differs from what is stored.
+	 * - `busy`   true while the save is going on.
+	 * - `saved`  true after a save has worked; the bar turns it off itself at the next change, but
+	 *            the page should set it false when it starts a save and true when it succeeds.
+	 * - `onsave` give it only when there is no <form> (then the button is type="button");
+	 *            with a <form> leave it out and the button submits the form.
+	 * - `label`  the button's word, "Save" by default ("Save changes", "Save and close").
+	 * - `ondiscard` shows a quiet "Undo changes" while something has changed.
+	 * - children: any extra buttons for the foot (they sit before the Save button).
+	 *
+	 * A greyed Save is `aria-disabled` (still focusable, so a person who tabs to it hears why); a
+	 * press does nothing then. The bar sticks to the foot of the page, standing on what is fixed at
+	 * the window's foot (`--page-bottom`: the phone's bottom bar, the call strip). It sits in the
+	 * page's flow, so it reserves its own height: it never covers the last field, and it tells the
+	 * browser how much room it takes (`scroll-padding-bottom`), so a focused field stops above it.
+	 * Toasts lift over it (`data-bottom-bar`).
+	 */
+	import type { Snippet } from 'svelte';
+
+	let {
+		dirty,
+		busy = false,
+		saved = false,
+		onsave,
+		label = 'Save',
+		ondiscard,
+		children,
+		testid = 'save-bar'
+	}: {
+		dirty: boolean;
+		busy?: boolean;
+		saved?: boolean;
+		onsave?: () => void;
+		label?: string;
+		ondiscard?: () => void;
+		children?: Snippet;
+		testid?: string;
+	} = $props();
+
+	const phase = $derived<'saving' | 'dirty' | 'saved' | 'clean'>(busy ? 'saving' : dirty ? 'dirty' : saved ? 'saved' : 'clean');
+	const line = $derived(
+		{ saving: 'Saving', dirty: 'You have unsaved changes', saved: 'Saved', clean: 'Nothing has changed' }[phase]
+	);
+	const greyed = $derived(phase === 'clean' || phase === 'saved' || phase === 'saving');
+
+	let height = $state(0);
+	$effect(() => {
+		const root = document.documentElement;
+		root.style.scrollPaddingBottom = `calc(${height + 8}px + var(--page-bottom))`;
+		return () => {
+			root.style.scrollPaddingBottom = '';
+		};
+	});
+</script>
+
+<div class="save-bar" role="group" aria-label="Save" data-bottom-bar data-state={phase} data-testid={testid} bind:offsetHeight={height}>
+	<p class="line" role="status" aria-live="polite" data-testid="{testid}-line">{line}</p>
+	<div class="buttons">
+		{@render children?.()}
+		{#if ondiscard && phase === 'dirty'}
+			<button type="button" class="btn quiet" onclick={() => ondiscard?.()}>Undo changes</button>
+		{/if}
+		<button
+			type={onsave ? 'button' : 'submit'}
+			class="btn"
+			aria-disabled={greyed ? 'true' : undefined}
+			data-testid="{testid}-button"
+			onclick={(e) => {
+				if (greyed) e.preventDefault();
+				else onsave?.();
+			}}>{busy ? 'Saving' : label}</button
+		>
+	</div>
+</div>
+
+<style>
+	.save-bar {
+		position: sticky;
+		bottom: var(--page-bottom);
+		z-index: var(--z-sticky);
+		display: flex;
+		flex: 1 1 100%;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2) var(--space-3);
+		margin-top: var(--space-6);
+		padding: var(--space-3) 0;
+		border-top: 1px solid var(--border);
+		background: var(--bg);
+	}
+	.line {
+		margin: 0;
+		min-width: 0;
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.save-bar[data-state='dirty'] .line {
+		color: var(--text-strong);
+	}
+	.buttons {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		margin-left: auto;
+	}
+	@media (max-width: 767px) {
+		/* The main button takes the width: a thumb's target, above the bottom bar. */
+		.buttons {
+			flex: 1 1 100%;
+		}
+		.buttons > :global(.btn:not(.icon)) {
+			flex: 1 1 auto;
+		}
+	}
+	/* 400% zoom or a laptop's short window: a stuck bar would eat the page (as ActionBar). */
+	@media (max-height: 479px) {
+		.save-bar {
+			position: static;
+		}
+	}
+</style>

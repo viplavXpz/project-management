@@ -187,6 +187,11 @@ async fn preview_shows_target_caps_and_me_names_the_admin(pool: PgPool) {
     assert_eq!(me["user_id"], json!(w.riya.to_string()));
     assert_eq!(me["preview_of"]["admin_user_id"], json!(w.asha.to_string()));
     assert_eq!(me["studio_caps"], json!([]), "a client has no studio caps");
+    assert_eq!(
+        me["role_name"],
+        Value::Null,
+        "a client holds a role per project"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -722,6 +727,11 @@ async fn preview_as_a_role_reads_the_app_with_that_roles_caps_read_only(pool: Pg
     assert_eq!(me["preview_of"]["admin_user_id"], json!(w.asha.to_string()));
     // The world's artist role is "Artist (limited)" (`StudioFixture::limited_artist`).
     assert_eq!(me["preview_of"]["role_name"], json!("Artist (limited)"));
+    assert_eq!(
+        me["role_name"],
+        json!("Artist (limited)"),
+        "the previewed role's"
+    );
     let caps = me["studio_caps"].as_array().unwrap();
     assert!(
         !caps.iter().any(|c| c == "users.manage"),

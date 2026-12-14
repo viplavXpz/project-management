@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JobView } from '$lib/media/types';
-import { adminMenuLabel, faults, healthProblems, jobSentence, systemProblemCount, verdict } from './health';
+import { bySeriousness, faults, healthProblems, jobSentence, systemProblemCount, verdict } from './health';
 
 const system = (over: Record<string, unknown> = {}) =>
 	({
@@ -95,10 +95,31 @@ describe('health', () => {
 		expect(healthProblems({ system: s, jobs: [], notify: null })).toHaveLength(1);
 	});
 
-	it('the_menu_says_how_many_problems', () => {
-		expect(adminMenuLabel(null)).toBe('Admin');
-		expect(adminMenuLabel(0)).toBe('Admin');
-		expect(adminMenuLabel(1)).toBe('Admin, 1 problem');
-		expect(adminMenuLabel(2)).toBe('Admin, 2 problems');
+	it('every_problem_says_what_stops_how_serious_and_who_fixes_it_and_never_shows_a_setting_name', () => {
+		const s = system({ watchdog: { alive: false, last_seen: '2026-12-01T09:00:00Z' }, checks: [{ kind: 'disk', ok: false, detail: 'full', since: '2026-12-02T08:00:00Z', checked_at: '2026-12-02T09:00:00Z' }] });
+		const n = notify({ email: { paused: { since: '2026-12-02T08:00:00Z', reason: null } } });
+		const ps = healthProblems({ system: s, jobs: [job()], notify: n });
+		for (const p of ps) {
+			expect(['now', 'soon', 'fyi']).toContain(p.level);
+			expect(p.effect.length, p.id).toBeGreaterThan(20);
+			expect(p.who.length, p.id).toBeGreaterThan(2);
+			expect(`${p.title} ${p.sentence} ${p.effect} ${p.who}`, p.id).not.toMatch(/[A-Z]+_[A-Z_]+|watchdog/i);
+		}
+		const watchdog = ps.find((p) => p.id === 'watchdog')!;
+		expect(watchdog.level).toBe('soon');
+		expect(watchdog.who).toBe('Whoever runs your server');
+		// The copy is for the person who runs the server: it may name the service.
+		expect(watchdog.copy).toContain('watchdog');
+		expect(ps.find((p) => p.id === 'check-disk')!.level).toBe('now');
+		// Something you can do yourself has no message to hand on.
+		expect(ps.find((p) => p.id === 'email-paused')!.copy).toBeUndefined();
+	});
+
+	it('problems_are_grouped_most_serious_first', () => {
+		const s = system({ watchdog: { alive: false, last_seen: null }, checks: [{ kind: 'disk', ok: false, detail: 'full', since: '2026-12-02T08:00:00Z', checked_at: '2026-12-02T09:00:00Z' }] });
+		const groups = bySeriousness(healthProblems({ system: s, jobs: [], notify: null }));
+		expect(groups.map((g) => g.level)).toEqual(['now', 'soon']);
+		expect(groups[0].problems.map((p) => p.id)).toEqual(['check-disk']);
+		expect(bySeriousness([])).toEqual([]);
 	});
 });

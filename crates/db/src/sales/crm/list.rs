@@ -240,6 +240,8 @@ pub struct Colleague {
     pub job_title: Option<String>,
     pub status: String,
     pub main_phone: Option<String>,
+    /// The person's next follow-up day.
+    pub follow_up_on: Option<chrono::NaiveDate>,
 }
 
 /// The other people at a company (at most 200, by name), optionally leaving `except` out.
@@ -249,7 +251,7 @@ pub async fn company_people(
     except: Option<SalesPersonId>,
 ) -> Result<Vec<Colleague>, sqlx::Error> {
     sqlx::query_as(
-        "select p.id, p.name, p.job_title, p.status, \
+        "select p.id, p.name, p.job_title, p.status, p.follow_up_on, \
            (select ph.e164 from app.sales_phones ph where ph.person_id = p.id and ph.is_main limit 1) as main_phone \
          from app.sales_people p \
          where p.company_id = $1 and ($2::uuid is null or p.id <> $2) \
@@ -258,6 +260,21 @@ pub async fn company_people(
     .bind(company.as_uuid())
     .bind(except.map(|p| p.as_uuid()))
     .fetch_all(conn)
+    .await
+}
+
+/// A company's people still to work, as the Companies list counts them (not parked, stage not
+/// closed), among the people the caller may see.
+pub async fn company_open_leads(
+    conn: &mut PgConnection,
+    company: SalesCompanyId,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "select count(*) from app.sales_people p \
+         where p.company_id = $1 and p.parked_at is null and p.lane <> 'closed'",
+    )
+    .bind(company.as_uuid())
+    .fetch_one(conn)
     .await
 }
 

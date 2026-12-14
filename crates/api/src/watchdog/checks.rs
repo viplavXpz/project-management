@@ -61,7 +61,7 @@ impl Verdict {
 }
 
 fn link(origin: &str) -> String {
-    format!("{}/admin/system", origin.trim_end_matches('/'))
+    format!("{}/settings/health/system", origin.trim_end_matches('/'))
 }
 
 fn draft(
@@ -403,7 +403,7 @@ pub fn dead_jobs(n: i64, now: DateTime<Utc>, app_origin: &str) -> Verdict {
             format!("jobs_dead:{}", ist_day(now)),
             "Background jobs failed for good",
             format!(
-                "{n} background {} went to the dead letter in the last 24 hours. Look at the jobs page: {}/admin/jobs",
+                "{n} background {} went to the dead letter in the last 24 hours. Look at the jobs page: {}/settings/health/jobs",
                 if n == 1 { "job" } else { "jobs" },
                 app_origin.trim_end_matches('/')
             ),

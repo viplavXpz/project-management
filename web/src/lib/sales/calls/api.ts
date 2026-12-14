@@ -130,7 +130,7 @@ export async function setReady(ready: boolean): Promise<boolean> {
 export async function startCall(
 	personId: string,
 	phoneId: string
-): Promise<{ ok: true; callId: string; providerCallId: string | null } | { ok: false; message: string }> {
+): Promise<{ ok: true; callId: string; providerCallId: string | null } | { ok: false; message: string; code?: string }> {
 	try {
 		const res = await sendJson(fetch, 'POST', '/api/sales/calls', { person_id: personId, phone_id: phoneId });
 		if (res.status === 201) {
@@ -139,7 +139,7 @@ export async function startCall(
 		}
 		if (res.status === 409 || res.status === 502) {
 			const b = await json<Refusal>(res);
-			return { ok: false, message: b.message };
+			return { ok: false, message: b.message, code: b.code };
 		}
 		return { ok: false, message: 'The call could not start. Try again.' };
 	} catch {

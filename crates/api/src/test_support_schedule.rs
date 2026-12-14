@@ -132,7 +132,7 @@ async fn member(s: &StudioFixture, project: ProjectId, user: UserId) -> Result<(
     Ok(())
 }
 
-async fn small(state: &AppState, with_planner: bool) -> Result<Json<Value>, ApiError> {
+pub(crate) async fn small(state: &AppState, with_planner: bool) -> Result<Json<Value>, ApiError> {
     let admin = owner_pool(state).await?;
     let (studio, roles) = studio_and_roles(&admin).await?;
     let s = StudioFixture {

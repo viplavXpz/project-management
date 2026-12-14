@@ -3,7 +3,7 @@
 	 * The dates to confirm, in one card with every date question that is open: each step has one
 	 * line and one date. Where the studio asks for another one, Yes and No stand in that line with
 	 * equal weight; the confirm button then sends the plan and those answers together.
-	 * "Something doesn't work" sends the studio a question; the plan stays as it was sent.
+	 * "Ask for other dates" sends the studio a question; the plan stays as it was sent.
 	 */
 	import { rowDay } from '$lib/format';
 	import type { NeedItem } from '$lib/home/types';
@@ -11,7 +11,7 @@
 	import { keepDraft, readDraft } from '$lib/review/draft-store';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { onMount } from 'svelte';
-	import { changeQuestion } from './words';
+	import { askSentence, changeQuestion, confirmSummary } from './words';
 	import type { PlanQuestion } from './types';
 
 	type Row = NonNullable<ClientPlan['snapshot']>['milestones'][number];
@@ -47,6 +47,16 @@
 		asks.find((a) => a.change.milestone_name === row.name);
 	const loose = $derived(asks.filter((a) => !rows.some((r) => askOf(r) === a)));
 
+	const summary = $derived(
+		confirmSummary(
+			asks.map((a) => a.change),
+			answers,
+			today
+		)
+	);
+	/** Rows with no question: they do not change. */
+	const others = $derived(rows.filter((r) => !askOf(r)));
+
 	function confirm() {
 		if (busy) return;
 		const open = asks.find((a) => answers[a.change.id] === undefined);
@@ -60,7 +70,7 @@
 		onconfirm(asks.map((a) => ({ id: a.change.id, approve: answers[a.change.id] })));
 	}
 
-	// "Something doesn't work": the text survives a reload and a sign-in, like a comment does.
+	// "Ask for other dates": the text survives a reload and a sign-in, like a comment does.
 	const draftKey = $derived(`plan-${id}`);
 	let asking = $state(false);
 	let text = $state('');
@@ -94,12 +104,8 @@
 {#snippet question(a: Ask)}
 	{@const c = a.change}
 	<div class="ask" id="change-{c.id}" data-testid="action-date-change" data-key={a.need.key} role="group" aria-labelledby="{uid}-{c.id}-q">
-		<p id="{uid}-{c.id}-q" class="q">
-			{c.kind === 'move' && c.to_date
-				? `The studio asks for ${rowDay(c.to_date, today)} instead of ${rowDay(c.from_date, today)}`
-				: `The studio asks to ${changeQuestion(a.need, today).replace(/\?$/, '')}`}
-		</p>
-		<p>“{c.reason}”</p>
+		<p id="{uid}-{c.id}-q" class="q">{askSentence(c, today)}</p>
+		<p class="why">The studio's reason: “{c.reason}”</p>
 		<div class="two">
 			{#each [true, false] as yes (yes)}
 				<button
@@ -119,26 +125,47 @@
 	</div>
 {/snippet}
 
-<!-- svelte-ignore a11y_no_redundant_roles -->
-<ul role="list" class="dates" aria-label="The dates">
-	{#each rows as row (row.position)}
-		{@const a = askOf(row)}
-		<li>
-			<div class="line">
-				<span class="name">{row.name}{#if newNames.includes(row.name)}<span class="new">New</span>{/if}</span>
-				{#if !a}<strong class="num">{rowDay(row.due_date, today)}</strong>{/if}
-			</div>
-			{#if a}{@render question(a)}{/if}
-		</li>
-	{/each}
-</ul>
-{#each loose as a (a.change.id)}
-	<div class="loose"><p class="name">{a.change.milestone_name}</p>{@render question(a)}</div>
+<!-- The question first, in one sentence; the dates that do not change come after, in a small list. -->
+{#each rows as row (row.position)}
+	{@const a = askOf(row)}
+	{#if a}<div class="lead">{@render question(a)}</div>{/if}
 {/each}
+{#each loose as a (a.change.id)}
+	<div class="lead">{@render question(a)}</div>
+{/each}
+{#if others.length > 0}
+	<h3 class="rest">{asks.length > 0 ? 'Other dates (no change)' : 'The dates'}</h3>
+	<!-- svelte-ignore a11y_no_redundant_roles -->
+	<ul role="list" class="dates" aria-label={asks.length > 0 ? 'Other dates, no change' : 'The dates'}>
+		{#each others as row (row.position)}
+			<li>
+				<div class="line">
+					<span class="name">{row.name}{#if newNames.includes(row.name)}<span class="new">New</span>{/if}</span>
+					<strong class="num">{rowDay(row.due_date, today)}</strong>
+				</div>
+			</li>
+		{/each}
+	</ul>
+{/if}
 
 <div class="go">
-	<button type="button" class="btn" class:quiet={!main} disabled={!ready} aria-disabled={busy ? 'true' : undefined} data-testid="confirm-plan" onclick={confirm}
-		>{confirming ? 'Confirming' : 'Confirm these dates'}</button
+	{#if asks.length > 0}
+		<p class="locks" data-testid="confirm-locks">
+			{#if summary.missing > 0}
+				Choose Yes or No for {summary.missing === 1 ? 'the question' : `each of the ${summary.missing} questions`} first.
+			{:else}
+				Confirming locks the plan{summary.lines.length ? `: ${summary.lines.join('; ')}` : ''}.
+			{/if}
+		</p>
+	{/if}
+	<button
+		type="button"
+		class="btn"
+		class:quiet={!main}
+		disabled={!ready}
+		aria-disabled={busy || summary.missing > 0 ? 'true' : undefined}
+		data-testid="confirm-plan"
+		onclick={confirm}>{confirming ? 'Confirming' : 'Confirm these dates'}</button
 	>
 	<FormMessage message={missing} {attempt} />
 	<p>After this, we ask you before moving a date.</p>
@@ -177,7 +204,7 @@
 		</div>
 	</form>
 {:else}
-	<button type="button" class="btn text other" disabled={!ready} onclick={openQuestion}>Something doesn't work</button>
+	<button type="button" class="btn text other" disabled={!ready} onclick={openQuestion}>Ask for other dates</button>
 {/if}
 
 <style>
@@ -186,11 +213,10 @@
 	}
 	.dates {
 		list-style: none;
-		margin: var(--space-3) 0 var(--space-4);
+		margin: var(--space-2) 0 var(--space-4);
 		padding: 0;
 	}
-	.dates li,
-	.loose {
+	.dates li {
 		padding: var(--space-3) 0;
 		border-top: 1px solid var(--border);
 	}
@@ -223,6 +249,22 @@
 		scroll-margin-top: calc(var(--top) + var(--space-4));
 	}
 	.q {
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.why {
+		margin-top: var(--space-1);
+		color: var(--text);
+	}
+	.lead {
+		margin: var(--space-3) 0;
+	}
+	.rest {
+		margin: var(--space-4) 0 0;
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.locks {
 		color: var(--text-strong);
 	}
 	.two {

@@ -34,11 +34,11 @@
 </script>
 
 {#if tasks.length > 0}
-	<span>{fromTasks.join(', ') || (canAssign ? 'Nobody on its tasks yet' : '')}</span>
+	<span>{fromTasks.join(', ') || (canAssign ? 'Not assigned' : '')}</span>
 {:else if canAssign}
-	<!-- Nobody yet: a quiet link-like button (one line); its outline shows on hover and focus. -->
+	<!-- Nobody yet: a quiet outlined button (one line) that says what it does. -->
 	<span class="assign" class:empty={mine.length === 0} data-guide="assign">
-		<InlineEdit as="people" label="People on {milestone.name}" value={mine.map((a) => a.user_id)} {options} placeholder="Nobody: assign" {save} done="People saved" />
+		<InlineEdit as="people" label="People on {milestone.name}" value={mine.map((a) => a.user_id)} {options} placeholder="Not assigned · Assign" {save} done="People saved" />
 	</span>
 {:else}
 	<span>{mine.map((a) => a.name).join(', ')}</span>
@@ -49,15 +49,15 @@
 		min-height: 32px;
 		min-width: 0;
 		padding: 0 var(--space-3);
-		border: 1px solid transparent;
+		border: 1px solid var(--control-line);
 		border-radius: var(--radius-input);
-		color: var(--text-2);
+		color: var(--text);
 		font: var(--t-label);
 		white-space: nowrap;
 	}
 	.assign.empty :global(.ui-inline:hover),
 	.assign.empty :global(.ui-inline:focus-visible) {
-		border-color: var(--control-line);
+		border-color: var(--text-2);
 		color: var(--text-strong);
 	}
 	.assign.empty :global(.ui-inline > span) {

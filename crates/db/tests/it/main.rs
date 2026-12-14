@@ -63,3 +63,5 @@ mod security_checklist;
 // E2E fix round FX1:
 mod pool_release;
 mod write_policies_fx1;
+// UI redesign A2: Find and "New lead" (0091).
+mod find;

@@ -1,6 +1,7 @@
 /** Plain sentences for the Admin System page (Plan 8 H7). */
 import type { components } from '$lib/api/schema';
 import { formatInstant } from '$lib/format';
+import { ago } from './server-help';
 
 type Check = components['schemas']['SystemCheckView'];
 type Backup = components['schemas']['BackupView'];
@@ -27,11 +28,11 @@ const CHECKS: Record<string, string> = {
 	database: 'Database',
 	disk: 'Disk space',
 	backups: 'Backups',
-	archive: 'WAL archive (point-in-time recovery)',
+	archive: 'Log archive (restore to any minute)',
 	jobs: 'Background jobs',
 	tls: 'Certificate',
 	notifier: 'Alert delivery',
-	watchdog: 'Watchdog'
+	watchdog: 'Health check'
 };
 
 export function checkLabel(kind: string): string {
@@ -55,10 +56,12 @@ export function checkSentence(c: Check): string {
 	return `${head} since ${formatInstant(c.since)}${detail}`;
 }
 
-export function watchdogSentence(w: Watchdog): string {
-	if (!w.last_seen) return 'The watchdog has not reported yet. Check that its service is running.';
-	if (w.alive) return `The watchdog checked in at ${formatInstant(w.last_seen)}.`;
-	return `The watchdog has not checked in since ${formatInstant(w.last_seen)}. Nothing is being monitored: check that its service is running.`;
+/** What the health check (the "watchdog" service) last did, and how long ago. `now` is for tests. */
+export function watchdogSentence(w: Watchdog, now: Date = new Date()): string {
+	if (!w.last_seen) return 'The health check has not reported yet.';
+	const when = `${ago(new Date(w.last_seen), now)} (${formatInstant(w.last_seen)})`;
+	if (w.alive) return `The health check last ran ${when}.`;
+	return `The health check last ran ${when}. Nothing is being monitored since.`;
 }
 
 const BACKUPS: Record<string, string> = {
@@ -80,7 +83,7 @@ export function backupSentence(b: Backup): string {
 
 export function archiveSentence(a: Archive | null | undefined): string {
 	if (!a) return '';
-	if (!a.enabled) return 'WAL archiving is switched off on this database.';
+	if (!a.enabled) return 'Log archiving is switched off on this database.';
 	const last = a.last_archived_at ? `, the last at ${formatInstant(a.last_archived_at)}` : '';
 	const failed = a.failed_count === 0 ? 'none failed' : `${a.failed_count} failed`;
 	return `${a.archived_count} segments archived${last}; ${failed}.`;

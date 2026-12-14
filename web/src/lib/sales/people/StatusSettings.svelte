@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Sales settings: the statuses and the six quick buttons (design §6.2, Part 2). A list saved in
-	 * place: each change is its own request. Name, code, lane, "Needs a date", "Quick button" and
+	 * place: each change is its own request. Name, code, stage, "Needs a date", "Quick button" and
 	 * "Hidden" are in a small edit panel, the order and Delete are in the "…" menu. The server says
 	 * which statuses are the tool's own (never deleted) and how many people are on each.
 	 */
@@ -25,7 +25,10 @@
 		deletePlan,
 		laneChangeAsk,
 		patchBody,
-		statusDetail,
+		groupStatuses,
+		quickAddWhy,
+		quickButtons,
+		statusFlags,
 		type StatusDraft,
 		type StatusRow
 	} from './status-settings-delete';
@@ -66,7 +69,18 @@
 	}
 	onMount(load);
 
-	const quick = $derived(list.filter((s) => s.quick_button).length);
+	const quickList = $derived(quickButtons(list));
+	const quick = $derived(quickList.length);
+	const groups = $derived(groupStatuses(list));
+	const addable = $derived(list.filter((s) => !s.quick_button && !s.hidden).map((s) => ({ value: s.code, label: s.label })));
+	let addQuick = $state('');
+
+	/** Turns a quick button on or off from the block at the top (its own request, as everything here). */
+	async function setQuick(s: StatusRow, on: boolean) {
+		error = '';
+		const r = await write(() => sendJson(fetch, 'PATCH', `/api/sales/settings/statuses/${s.code}`, { quick_button: on }), on ? `${s.label} is a quick button` : `${s.label} is no longer a quick button`, () => {});
+		if (r.status === 'error') error = r.message;
+	}
 	const isNew = $derived(editing === null);
 	const others = $derived(list.filter((s) => s !== editing).map((s) => s.short_code));
 	const plan = $derived(removing ? deletePlan(list, removing.code) : null);
@@ -181,18 +195,40 @@
 	}
 </script>
 
-<section class="statuses" aria-labelledby="statuses-h" data-testid="status-settings">
-	<h2 id="statuses-h">Statuses</h2>
-	<p class="help">Up to six statuses are quick buttons ({quick} of {MAX_QUICK} chosen). Every change is saved at once. The statuses the tool sets itself can be renamed, re-coded and hidden, not deleted.</p>
+<section class="statuses" aria-label="Statuses" data-testid="status-settings">
+	<p class="help">Every change here is saved at once, and says so when it is. Names and short codes are your team's own words: change them freely. The short code is the status's tag in tables. The statuses the tool sets itself are marked “Built in”: they can be renamed, re-coded and hidden, not deleted.</p>
 	{#if failed}
 		<p class="help">The statuses could not be loaded. Reload the page.</p>
 	{:else if loaded}
-		<List label="Statuses" count={list.length} hideLabel testid="status-list">
-			{#snippet side()}<button type="button" class="btn quiet small" onclick={openNew} data-testid="new-status-add">Add a status</button>{/snippet}
-			{#each list as s, i (s.code)}
-				<ListRow name={s.label} detail={statusDetail(s)} menu={menu(s, i)} onopen={() => openEdit(s)} dense testid="status-row-{s.code}" />
-			{/each}
-		</List>
+		<section class="quick" aria-labelledby="quick-h" data-testid="quick-buttons">
+			<h2 id="quick-h" class="h">Quick buttons after a call <span class="count">{quick} of {MAX_QUICK}</span></h2>
+			<p class="help">The six buttons a rep sees after a call, in this order. The order follows the list below.</p>
+			<ol class="chips" aria-label="Quick buttons in order">
+				{#each quickList as s, k (s.code)}
+					<li class="chip"><span class="num">{k + 1}</span> {s.label}<button type="button" class="x" aria-label="Remove {s.label} from the quick buttons" onclick={() => void setQuick(s, false)}>×</button></li>
+				{:else}
+					<li class="help">No quick buttons yet.</li>
+				{/each}
+			</ol>
+			<div class="add">
+				<div class="addpick">
+					<Select label="Add a quick button" value={addQuick} placeholder="Add a quick button…" options={addable} onValueChange={(v) => { addQuick = ''; const s = list.find((x) => x.code === v); if (s) void setQuick(s, true); }} testid="quick-add" />
+				</div>
+				{#if quickAddWhy(quick)}<span class="help" id="quick-why">{quickAddWhy(quick)}</span>{/if}
+			</div>
+		</section>
+		{#snippet block(label: string, group: StatusRow[])}
+			<List label={label} count={group.length} columns={{ name: 'Name', detail: 'Set for this status', date: 'Short code', menu: true, dateWidth: '7rem' }} testid="status-list-{label === 'Active' ? 'active' : 'closed'}">
+				{#snippet side()}{#if label === 'Active'}<button type="button" class="btn quiet small" onclick={openNew} data-testid="new-status-add">Add a status</button>{/if}{/snippet}
+				{#each group as s (s.code)}
+					<div class="dim" class:hiddenrow={s.hidden}>
+						<ListRow name={s.label} detail={statusFlags(s)} date={s.short_code} dateWidth="7rem" menu={menu(s, list.indexOf(s))} onopen={() => openEdit(s)} dense testid="status-row-{s.code}" />
+					</div>
+				{/each}
+			</List>
+		{/snippet}
+		{@render block('Active', groups.active)}
+		{@render block('Closed or dead ends', groups.closed)}
 		{#if error}<FormMessage message={error} />{/if}
 	{/if}
 </section>
@@ -211,7 +247,7 @@
 			{#snippet children(a)}<input class="input" value={draft.short_code} oninput={(e) => typeCode(e.currentTarget.value)} {...a.input} data-testid="status-code" />{/snippet}
 		</Field>
 		{#if isNew || (editing && !editing.system)}
-			<Field label="Lane" width="date">
+			<Field label="Stage" width="date">
 				{#snippet children(a)}
 					<Select
 						value={draft.lane}
@@ -250,13 +286,75 @@
 </Dialog>
 
 <style>
-	h2 {
-		margin: 0 0 var(--space-2);
-		font: var(--t-head);
-	}
 	.help {
 		margin: 0 0 var(--space-4);
 		color: var(--text-2);
+	}
+	.h {
+		margin: 0;
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.count {
+		margin-left: var(--space-2);
+		color: var(--text-2);
+		font: var(--t-label);
+	}
+	.quick {
+		display: grid;
+		gap: var(--space-2);
+		margin-bottom: var(--space-5);
+	}
+	.quick .help {
+		margin: 0;
+	}
+	.chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.chip {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-height: var(--hit);
+		padding: 0 var(--space-1) 0 var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-round);
+		background: var(--surface-2);
+		color: var(--text-strong);
+	}
+	.num {
+		color: var(--text-2);
+		font-variant-numeric: tabular-nums;
+	}
+	.x {
+		min-width: 28px;
+		min-height: 28px;
+		border: 0;
+		border-radius: var(--radius-round);
+		background: none;
+		color: var(--text-2);
+		cursor: pointer;
+	}
+	.x:focus-visible {
+		outline: 2px solid var(--focus);
+	}
+	.add {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--space-3);
+	}
+	.addpick {
+		min-width: 14rem;
+	}
+	/* A hidden status is dimmed, and says "Hidden" in words too. */
+	.hiddenrow {
+		opacity: 0.6;
 	}
 	.panel {
 		display: grid;

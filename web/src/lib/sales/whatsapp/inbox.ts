@@ -59,3 +59,30 @@ export function nextAfter(items: Pick<InboxItem, 'person_id'>[], doneId: string)
 	if (i < 0) return items[0]?.person_id ?? null;
 	return items[i + 1]?.person_id ?? items[i - 1]?.person_id ?? null;
 }
+
+/** How urgent a wait is: under an hour is fine, up to a day is late, past a day is long overdue.
+ *  (The studio sets no target of its own; one hour is the plain default.) */
+export type WaitLevel = 'ok' | 'late' | 'overdue';
+export function waitLevel(since: string, now: Date = new Date()): WaitLevel {
+	const ms = now.getTime() - Date.parse(since);
+	if (Number.isNaN(ms) || ms < 3_600_000) return 'ok';
+	return ms < 86_400_000 ? 'late' : 'overdue';
+}
+
+/** The age with its meaning in words, so colour is never the only sign: "2 h, waiting". */
+export function waitingLine(since: string, now: Date = new Date()): string {
+	const base = waitingText(since, now);
+	const level = waitLevel(since, now);
+	if (level === 'ok') return base;
+	return level === 'late' ? `${base}, waiting` : `${base}, overdue`;
+}
+
+/** Who a row belongs to, in a word or two: "Unassigned", "Yours", the rep's name when the server gives it. */
+export function ownerTag(
+	item: { unassigned: boolean; owner_id: string | null; owner_name?: string | null },
+	meId: string
+): { text: string; kind: 'open' | 'mine' | 'other' } {
+	if (item.unassigned || !item.owner_id) return { text: 'Unassigned', kind: 'open' };
+	if (item.owner_id === meId) return { text: 'Yours', kind: 'mine' };
+	return { text: item.owner_name ?? 'With another rep', kind: 'other' };
+}

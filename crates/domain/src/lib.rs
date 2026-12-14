@@ -22,6 +22,8 @@ pub mod review;
 // Sales CRM (contract C3).
 pub mod sales;
 pub mod schedule;
+// UI redesign: the setup checklist.
+pub mod setup;
 pub mod spread;
 pub mod studio_home;
 pub mod text;

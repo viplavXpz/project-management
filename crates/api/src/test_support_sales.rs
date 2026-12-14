@@ -81,7 +81,10 @@ const PEOPLE: [&str; 20] = [
     "Zoya Khan",
 ];
 
-async fn fixture(State(state): State<AppState>, body: Bytes) -> Result<Json<Value>, ApiError> {
+pub(crate) async fn fixture(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
     let options: Value = if body.is_empty() {
         Value::Null
     } else {

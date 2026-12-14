@@ -4,19 +4,23 @@
 	import { dayText, viaPhrase } from '$lib/project/history';
 	import type { Channel } from '$lib/project/types';
 	import { actionLabel } from './labels';
-	import type { AuditRowView } from './types';
+	import { changeWords, groupLabel, type AuditGroup } from './group';
 
-	let { row }: { row: AuditRowView } = $props();
+	let { group, names = new Map() }: { group: AuditGroup; names?: Map<string, string> } = $props();
+	const row = $derived(group.rows[0]);
+	const many = $derived(group.rows.length > 1);
+	const change = $derived(changeWords(row));
+	let all = $state(false);
 
 	const data = $derived((row.data ?? {}) as Record<string, unknown>);
-	const label = $derived(actionLabel(row.action, data));
+	const label = $derived(groupLabel(actionLabel(row.action, data), group, names));
 	const recorded = $derived(row.on_behalf ?? null);
 	const who = $derived(row.actor?.name ?? 'System');
 	/** A free-text note on the entry itself, shown as text (the recorded note has its own quote). */
 	const note = $derived(typeof data.note === 'string' ? data.note : null);
 	/** The target's page, where one exists. */
 	const href = $derived(
-		row.project ? `/projects/${row.project.id}` : row.target_type === 'job' ? '/admin/health' : null
+		row.project ? `/projects/${row.project.id}` : row.target_type === 'job' ? '/settings/health' : null
 	);
 	const detailText = $derived(JSON.stringify(row.data ?? {}, null, 2));
 
@@ -35,7 +39,7 @@
 		<time datetime={row.at}>{formatInstant(row.at)}</time>
 	</td>
 	<td data-label="Who">
-		<span class="who">{who}</span>
+		<span class="who">{who}</span>{#if row.preview_of || row.via_assistant}{' '}{/if}
 		{#if row.preview_of}
 			<span class="tag" data-testid="audit-preview">previewing</span>
 		{/if}
@@ -44,7 +48,15 @@
 		{/if}
 	</td>
 	<td class="what" data-label="What">
-		<button type="button" class="label" aria-expanded={open} aria-controls="audit-{row.id}" data-testid="audit-label" onclick={() => (open = !open)}>{label}</button>
+		<button type="button" class="label tap" aria-expanded={open} aria-controls="audit-{row.id}" data-testid="audit-label" onclick={() => (open = !open)}>{label}</button>
+		{#if many}
+			<span class="count" data-testid="audit-count">({group.rows.length} entries)</span>
+			<button type="button" class="btn text" aria-expanded={all} aria-controls="audit-all-{row.id}" data-testid="audit-show-all" onclick={() => (all = !all)}>{all ? 'Hide them' : 'Show all'}</button>
+			<ul id="audit-all-{row.id}" class="all" hidden={!all}>
+				{#each group.rows as r (r.id)}<li><time datetime={r.at}>{formatInstant(r.at)}</time></li>{/each}
+			</ul>
+		{/if}
+		{#if change}<p class="change" data-testid="audit-change">Changed: {change}.</p>{/if}
 		{#if recorded}
 			<p class="recorded" data-testid="audit-recorded">
 				<strong>Recorded for the client</strong>,
@@ -52,7 +64,7 @@
 			</p>
 			<blockquote class="note" data-testid="audit-recorded-note">{recorded.note}</blockquote>
 			<p class="correct">
-				<a href={CORRECTION_HELP} data-testid="audit-correct-link"
+				<a class="tap" href={CORRECTION_HELP} data-testid="audit-correct-link"
 					>Recorded by mistake? How to correct it</a
 				>
 			</p>
@@ -67,11 +79,11 @@
 	</td>
 	<td data-label="Project">
 		{#if row.project}
-			{#if href}<a {href}>{row.project.name}</a>{:else}{row.project.name}{/if}
+			{#if href}<a class="tap" {href}>{row.project.name}</a>{:else}{row.project.name}{/if}
 		{:else if href}
-			<a {href}>Open</a>
+			<a class="tap" {href}>Open</a>
 		{:else}
-			<span class="muted">Studio</span>
+			<span class="muted" data-testid="audit-no-project">Not a project</span>
 		{/if}
 	</td>
 </tr>
@@ -107,6 +119,19 @@
 		text-align: left;
 		cursor: pointer;
 	}
+	.count {
+		color: var(--text-2);
+	}
+	.all {
+		margin: var(--space-1) 0 0;
+		padding-left: var(--space-4);
+		color: var(--text-2);
+		columns: 2;
+	}
+	.change {
+		margin: var(--space-1) 0 0;
+		color: var(--text-2);
+	}
 	.recorded {
 		margin: var(--space-1) 0 0;
 		color: var(--text-2);
@@ -140,7 +165,6 @@
 	}
 	.muted {
 		color: var(--text-2);
-		margin-left: var(--space-1);
 	}
 	/* A small screen: what happened first, then when, who and where in one line. */
 	@media (max-width: 899px) {
@@ -155,12 +179,26 @@
 			border-top: 0;
 			padding: 0;
 		}
+		/* The person on a line of their own, then the time: never run together. */
+		td:nth-child(2) {
+			grid-column: 1 / -1;
+			grid-row: 2;
+		}
+		.when {
+			grid-column: 1 / -1;
+			grid-row: 3;
+		}
 		.what {
 			grid-row: 1;
 			grid-column: 1 / -1;
 		}
 		.label {
 			min-height: 28px;
+		}
+		/* The project's name has a line of its own: a name never breaks one letter to a line. */
+		td:last-child {
+			grid-column: 1 / -1;
+			overflow-wrap: break-word;
 		}
 	}
 </style>

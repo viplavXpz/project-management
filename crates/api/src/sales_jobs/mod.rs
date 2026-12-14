@@ -98,6 +98,23 @@ pub fn backoff(failed: i32) -> chrono::Duration {
     }
 }
 
+/// What a test build (feature `test-endpoints`) holds while the runner claims, runs and records
+/// a job, and while it ensures recurring jobs and purges: `crate::test_support::while_no_seed`,
+/// so the browser tests' seed never wipes the database under a job (a job writing during the
+/// wipe deadlocked with it, and the seed answered 500). Any other build holds nothing and
+/// never waits: this is an empty value.
+#[cfg(feature = "test-endpoints")]
+type NoSeed = tokio::sync::RwLockReadGuard<'static, ()>;
+#[cfg(not(feature = "test-endpoints"))]
+struct NoSeed;
+
+async fn while_no_seed() -> NoSeed {
+    #[cfg(feature = "test-endpoints")]
+    return crate::test_support::while_no_seed().await;
+    #[cfg(not(feature = "test-endpoints"))]
+    NoSeed
+}
+
 /// The running jobs of one API instance, at most `max` at a time.
 pub struct Pool {
     running: JoinSet<()>,
@@ -127,6 +144,8 @@ impl Pool {
         while self.running.try_join_next().is_some() {}
         let mut started = 0;
         while self.running.len() < self.max {
+            // Held from the claim to the recorded outcome (test builds only; see `NoSeed`).
+            let hold = while_no_seed().await;
             let now = state.clock.now();
             let job = match claim(state, now).await {
                 Ok(Some(job)) => job,
@@ -142,6 +161,7 @@ impl Pool {
                 .map(|(_, h)| *h);
             let state = state.clone();
             self.running.spawn(async move {
+                let _hold = hold;
                 let outcome = execute(&state, &job, handler, now).await;
                 let finished_at = state.clock.now();
                 if let Err(e) = finish(&state, &job, &outcome, finished_at).await {
@@ -186,17 +206,21 @@ pub async fn run(state: AppState) {
     let mut last_purge: Option<DateTime<Utc>> = None;
     loop {
         let now = state.clock.now();
-        if last_ensure.is_none_or(|t| now - t >= chrono::Duration::minutes(1)) {
-            if let Err(e) = ensure_periodic(&state, &recurring, now).await {
-                tracing::error!("sales jobs: recurring jobs not ensured: {e}");
+        {
+            // Let go before `fill`, which holds it per job (test builds only; see `NoSeed`).
+            let _hold = while_no_seed().await;
+            if last_ensure.is_none_or(|t| now - t >= chrono::Duration::minutes(1)) {
+                if let Err(e) = ensure_periodic(&state, &recurring, now).await {
+                    tracing::error!("sales jobs: recurring jobs not ensured: {e}");
+                }
+                last_ensure = Some(now);
             }
-            last_ensure = Some(now);
-        }
-        if last_purge.is_none_or(|t| now - t >= chrono::Duration::hours(1)) {
-            if let Err(e) = purge(&state, now).await {
-                tracing::error!("sales jobs: purge failed: {e}");
+            if last_purge.is_none_or(|t| now - t >= chrono::Duration::hours(1)) {
+                if let Err(e) = purge(&state, now).await {
+                    tracing::error!("sales jobs: purge failed: {e}");
+                }
+                last_purge = Some(now);
             }
-            last_purge = Some(now);
         }
         pool.fill(&state, &handlers).await;
         if pool.busy() >= CONCURRENCY {
@@ -277,8 +301,10 @@ pub async fn purge(state: &AppState, now: DateTime<Utc>) -> Result<i32, sqlx::Er
         now - chrono::Duration::days(30),
     )
     .await?;
+    // The sales tables' bulk edits are kept a day, for Undo.
+    let edits = db::sales::table::bulk::purge_expired(&mut tx, now).await?;
     tx.commit().await?;
-    Ok(n)
+    Ok(n + edits)
 }
 
 async fn claim(state: &AppState, now: DateTime<Utc>) -> Result<Option<ClaimedJob>, sqlx::Error> {

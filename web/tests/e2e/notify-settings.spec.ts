@@ -62,10 +62,12 @@ test('bell_shows_unread_and_marks_read', async ({ page, request }) => {
 
 test('category_filter_applies_at_once', async ({ page, request }) => {
 	const f = await setup(request);
+	// With nothing to sort the page has no topic list, so give it one notice.
+	await notice(request, f.client_lead!.email, 'Version ready', { project_id: f.project_id, target: `/projects/${f.project_id}` });
 	await signInAs(page, f.client_lead!.email);
 	await open(page, '/notifications');
 	await expect(page.getByRole('button', { name: 'Apply' })).toHaveCount(0);
-	await pickOption(page.getByLabel('Show'), 'Reviews');
+	await pickOption(page.getByLabel('Topic'), 'Reviews');
 	// Choosing shows that category at once: there is no button to press.
 	await expect(page).toHaveURL(/\/notifications\?category=reviews$/);
 });
@@ -93,10 +95,11 @@ test('mute_email_for_reviews', async ({ page, request }) => {
 	const f = await setup(request);
 	await signInAs(page, f.client_lead!.email);
 	await open(page, '/settings/notifications');
-	// Topics are one click away ("Choose topics"); the page starts with the two ways of reaching you.
-	await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
-	await expect(page.getByRole('switch', { name: 'Email for Reviews' })).toHaveCount(0);
-	await page.getByRole('button', { name: 'Choose topics' }).click();
+	// The topics stand on the page, under the two ways of reaching you.
+	await expect(page.getByRole('heading', { name: 'Notification settings', level: 1 })).toBeVisible();
+	// Email is words, not a switch that does nothing.
+	await expect(page.getByTestId('email-always')).toHaveText('Always on');
+	await expect(page.getByRole('switch', { name: 'Email', exact: true })).toHaveCount(0);
 
 	const email = page.getByRole('switch', { name: 'Email for Reviews' });
 	await expect(email).toBeChecked();
@@ -106,11 +109,10 @@ test('mute_email_for_reviews', async ({ page, request }) => {
 
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
-	await page.getByRole('button', { name: 'Choose topics' }).click();
 	await expect(page.getByRole('switch', { name: 'Email for Reviews' })).not.toBeChecked();
 	// Muting one channel leaves the others.
 	await expect(page.getByRole('switch', { name: 'Email for Review rounds' })).toBeChecked();
-	await expect(page.getByText('Quiet hours: 9 pm – 9 am (your time)')).toBeVisible();
+	await expect(page.getByTestId('quiet-hours')).toBeVisible();
 });
 
 test('cannot_turn_off_last_channel_for_recorded', async ({ page, request }) => {
@@ -122,7 +124,6 @@ test('cannot_turn_off_last_channel_for_recorded', async ({ page, request }) => {
 	expect(phone.ok()).toBeTruthy();
 	await signInAs(page, client.email);
 	await open(page, '/settings/notifications');
-	await page.getByRole('button', { name: 'Choose topics' }).click();
 
 	const wa = page.getByRole('switch', { name: 'WhatsApp for Decisions recorded for you' });
 	const mail = page.getByRole('switch', { name: 'Email for Decisions recorded for you' });
@@ -188,7 +189,6 @@ test('settings_at_375_has_no_horizontal_scroll', async ({ page, request }) => {
 	await signInAs(page, f.client_lead!.email);
 	await page.setViewportSize({ width: 375, height: 812 });
 	await open(page, '/settings/notifications');
-	await page.getByRole('button', { name: 'Choose topics' }).click();
 	await expect(page.getByRole('switch', { name: 'Email for Reviews' })).toBeVisible();
 	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 	expect(overflow).toBeLessThanOrEqual(0);
@@ -231,7 +231,6 @@ for (const [name, size] of [
 			await open(page, '/settings/notifications');
 			await expect(page.getByRole('switch', { name: 'WhatsApp', exact: true })).toHaveCount(1);
 			await clean(page, 'settings');
-			await page.getByRole('button', { name: 'Choose topics' }).click();
 			await expect(page.getByRole('switch', { name: 'Email for Reviews' })).toBeVisible();
 			await clean(page, 'settings with topics');
 		});

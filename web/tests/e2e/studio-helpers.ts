@@ -1,4 +1,4 @@
-/** The studio's project page in the browser specs: rows, the side panel, "Client said…". */
+/** The studio's project page in the browser specs: rows, the side panel, "Record the client's answer". */
 import { expect, type Locator, type Page } from '@playwright/test';
 import { pickDate, pickOption } from './controls';
 
@@ -25,11 +25,18 @@ export async function chooseFrom(where: Page | Locator, menu: string, item: stri
 	await page.getByRole('menuitem', { name: item }).click();
 }
 
+/** The People page (a tab like the others since the 13 Dec screen review; the invitation is behind "Invite someone"). */
 export async function openPeople(page: Page): Promise<Locator> {
-	await page.getByRole('button', { name: /^People: / }).click();
-	const panel = panelOf(page);
-	await expect(panel.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
-	return panel;
+	await page.getByTestId('project-tab-people').click();
+	await expect(page).toHaveURL(/\/people$/);
+	await expect(page.getByRole('heading', { name: 'Studio people on this project' }).or(page.getByTestId('contact-setting')).first()).toBeVisible();
+	return page.locator('main');
+}
+
+/** Open the invitation dialog on the People page. */
+export async function openInvite(page: Page): Promise<Locator> {
+	await page.getByRole('button', { name: 'Invite someone' }).click();
+	return page.getByRole('dialog', { name: /^Invite someone/ });
 }
 
 /** Choose who works on something, in a row or the panel. */
@@ -42,9 +49,11 @@ export async function pickPeople(page: Page, where: Locator, label: string, name
 
 export const said = (page: Page): Locator => page.locator('[role="dialog"].said');
 
-/** Open "Client said…" from the page's head and wait until it knows what is open. */
+/** Open "Record the client's answer" from the page's head and wait until it knows what is open. */
 export async function openSaid(page: Page): Promise<Locator> {
-	await page.locator('header').getByRole('button', { name: 'Client said…' }).click();
+	// The header offers it, except when a date request is the waiting item that puts the project at risk: then that row carries it.
+	const name = "Record the client's answer";
+	await page.locator('header').getByRole('button', { name }).or(page.getByRole('main').getByRole('button', { name })).first().click();
 	const dialog = said(page);
 	await expect(dialog.getByText('What did they say?')).toBeVisible();
 	return dialog;

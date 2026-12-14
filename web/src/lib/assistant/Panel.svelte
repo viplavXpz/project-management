@@ -9,13 +9,15 @@
 	import { guides } from '$lib/guides/run.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CLOSE } from '$lib/ui/icons';
+	import { markPanelOpen } from '$lib/ui/dialog-flag';
 	import Card from './Card.svelte';
 	import { pageContext } from './context';
 	import { assistant } from './instance';
 
 	const context = $derived(
 		pageContext({
-			route: page.route.id?.replace(/^\/\(app\)/, '') || null,
+			// Route groups (`(app)`, `settings/(admin)`) are not part of the address.
+			route: page.route.id?.replace(/\/\([^/]+\)/g, '') || null,
 			params: page.params,
 			data: page.data,
 			who: page.data.me
@@ -35,10 +37,8 @@
 		if (!assistant.shown) return;
 		void tick().then(() => input?.focus({ preventScroll: true }));
 		if (!window.matchMedia('(min-width: 1024px)').matches) return;
-		document.documentElement.dataset.panel = 'open';
-		return () => {
-			delete document.documentElement.dataset.panel;
-		};
+		// Counted with a side panel's (closing one never clears the other's).
+		return markPanelOpen();
 	});
 
 	// New words scroll into view.
@@ -50,7 +50,11 @@
 
 	function close() {
 		assistant.close();
-		document.querySelector<HTMLElement>('[data-testid="ask-button"]')?.focus();
+		// Back to the Ask button the person can see; on a phone Ask lives in More, so to More.
+		const shown = (e: HTMLElement) => e.getClientRects().length > 0;
+		const ask = [...document.querySelectorAll<HTMLElement>('[data-testid="ask-button"]')].find(shown);
+		const more = [...document.querySelectorAll<HTMLElement>('[data-testid="bottom-bar-more"]')].find(shown);
+		(ask ?? more ?? document.getElementById('main'))?.focus();
 	}
 
 	async function submit(e?: Event) {

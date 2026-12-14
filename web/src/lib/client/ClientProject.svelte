@@ -20,7 +20,7 @@
 	import Still from './Still.svelte';
 	import TurnCard from './TurnCard.svelte';
 	import type { PlanQuestion, ReviewStateClient } from './types';
-	import { askWhom, deliveryLine, extraWaits, lateLine, mailTo, nextLine, recordedLine, roundsLine, versionName, withdrawnFinalLine } from './words';
+	import { askWhom, deliveryLine, extraWaits, lateLine, mailTo, nextLine, recordedLine, roundsLine, roundsNear, versionName, withdrawnFinalLine } from './words';
 
 	let { id, project, others, milestones, plan, dateChanges, progress, review, questions, can }: {
 		id: string;
@@ -84,7 +84,7 @@
 	{/if}
 
 	{#if waiting || !finals || progress.needs_you.length > 0}
-		<TurnCard {id} {userId} {progress} {plan} {milestones} {dateChanges} {questions} {review} main readOnly={previewing} />
+		<TurnCard {id} {userId} {progress} {plan} {milestones} {dateChanges} {questions} {review} main readOnly={previewing} rounds={roundsNear(project)} />
 	{/if}
 	<!-- After what is asked of them: the picture never pushes their turn down the page. -->
 	{#if seen && !planning && !finals}
@@ -92,13 +92,13 @@
 	{/if}
 
 	<div class="facts" data-testid="where-things-stand">
-		{#if next}<p data-testid="next-from-us">{nextLine(next, today)}</p>{/if}
 		{#if contact}
 			<p data-testid="contact-card">
 				Questions? <span data-testid="contact-name">{contact.name}</span>
 				{#if email}<a href={email} data-testid="contact-email" aria-label="Email {firstName(contact.name)}">Email</a>{/if}
 			</p>
 		{/if}
+		<p><a href="/help" data-testid="need-help">Need help?</a></p>
 	</div>
 	{#if project.plan_update === 'not_sent'}
 		<p class="line" data-testid="plan-update">The studio is changing the plan. You get the new dates here to confirm.</p>
@@ -117,8 +117,9 @@
 	<section class="steps" aria-labelledby="steps-h">
 		<div class="head">
 			<h2 id="steps-h">Steps</h2>
-			{#if progress.timeline.some((r) => r.agreed)}<span>Agreed date</span>{/if}
+			{#if progress.timeline.some((r) => r.agreed)}<span>Date</span>{/if}
 		</div>
+		{#if next}<p class="next" data-testid="next-from-us">{nextLine(next, today)}</p>{/if}
 		{#if progress.timeline.length === 0}
 			<p>The studio is still planning this project.</p>
 			<!-- Shared before the plan was sent: there is no step to carry the link. -->
@@ -207,6 +208,10 @@
 	}
 	.steps > p {
 		margin: var(--space-3) 0 0;
+	}
+	.steps > p.next {
+		margin: var(--space-3) 0 var(--space-1);
+		color: var(--text-strong);
 	}
 	.agreed {
 		font: var(--t-label);

@@ -7,6 +7,7 @@
 	 */
 	import { firstName } from '$lib/project/contact';
 	import { onMount, tick } from 'svelte';
+	import { page } from '$app/state';
 	import { sendJson } from '$lib/api/client';
 	import type { ClientProgress } from '$lib/home/types';
 	import type { PeopleClient } from '$lib/project/types';
@@ -62,6 +63,16 @@
 	const roles = $derived(data.people.roles);
 	const plain = $derived(roleFor(roles, false));
 	const deciding = $derived(roleFor(roles, true));
+	/** The signed-in person's own row says "You" (the server's list has no id, so by name). */
+	const myName = $derived<string>(page.data.me?.display_name ?? '');
+	const initials = (n: string) =>
+		n
+			.trim()
+			.split(/\s+/)
+			.filter((_, i, all) => i === 0 || i === all.length - 1)
+			.map((w) => [...w][0] ?? '')
+			.join('')
+			.toUpperCase();
 	const pending = $derived(sent.filter((n) => !data.people.people.some((p) => p.name === n)));
 	const email = $derived(mailTo(data.contact, `About ${data.name}`));
 	const invitedWords = (status: string) =>
@@ -118,22 +129,32 @@
 	<PageHeader title={data.head.title} parent={data.head.parent} meta={data.head.meta} />
 	<ProjectTabs id={data.id} side="client" />
 	<h2 class="sr-only">People</h2>
+	<h3 class="group">At your company</h3>
 	<!-- svelte-ignore a11y_no_redundant_roles -->
-	<ul role="list" aria-label="People on this project">
+	<ul role="list" aria-label="People at your company on this project">
 		{#each data.people.people as p, i (i)}
-			<li data-testid="project-person"><strong>{p.name}</strong><span>{roleWords(p)}{invitedWords(p.status)}</span></li>
+			<li data-testid="project-person">
+				<span class="avatar" aria-hidden="true">{initials(p.name)}</span>
+				<strong>{p.name}{#if p.name === myName}<em class="you"> (You)</em>{/if}</strong>
+				<span>{roleWords(p)}{invitedWords(p.status)}</span>
+			</li>
 		{/each}
 		{#each pending as n, i (i)}
-			<li data-testid="just-invited"><strong>{n}</strong><span>Invitation sent. It lasts 7 days.</span></li>
+			<li data-testid="just-invited"><span class="avatar" aria-hidden="true">{initials(n)}</span><strong>{n}</strong><span>Invitation sent. It lasts 7 days.</span></li>
 		{/each}
-		{#if data.contact}
+	</ul>
+	{#if data.contact}
+		<h3 class="group">At the studio</h3>
+		<!-- svelte-ignore a11y_no_redundant_roles -->
+		<ul role="list" aria-label="Your contact at the studio">
 			<li>
+				<span class="avatar" aria-hidden="true">{initials(data.contact.name)}</span>
 				<strong>{data.contact.name}</strong>
 				<span>Your contact at the studio</span>
 				{#if email}<a href={email} aria-label="Email {firstName(data.contact.name)}">Email</a>{/if}
 			</li>
-		{/if}
-	</ul>
+		</ul>
+	{/if}
 	<p class="sr-only" role="status">{pending.length ? `Invitation sent to ${pending[pending.length - 1]}` : ''}</p>
 
 	{#if !data.archived && !data.previewing && roles.length > 0}
@@ -165,7 +186,8 @@
 				</div>
 			</form>
 		{:else}
-			<button type="button" class="btn quiet" disabled={!ready} bind:this={opener} onclick={open}><Icon path={PLUS} />Add a colleague</button>
+			<p class="adds" id="add-help">They get an email with an invitation. They can comment; you choose if they can also approve and confirm dates.</p>
+			<button type="button" class="btn quiet" disabled={!ready} bind:this={opener} onclick={open} aria-describedby="add-help"><Icon path={PLUS} />Add a colleague</button>
 		{/if}
 	{/if}
 </div>
@@ -181,9 +203,36 @@
 		padding: 0;
 		border-top: 1px solid var(--border);
 	}
+	.group {
+		margin: var(--space-4) 0 var(--space-1);
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.adds {
+		margin: 0 0 var(--space-2);
+		color: var(--text);
+	}
+	.you {
+		font-style: normal;
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	.avatar {
+		grid-column: 1;
+		grid-row: 1 / span 2;
+		display: grid;
+		place-items: center;
+		width: 32px;
+		height: 32px;
+		border-radius: 50%;
+		background: var(--surface-3);
+		color: var(--text-strong);
+		font: var(--t-tiny);
+	}
 	li {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-columns: 32px minmax(0, 1fr) auto;
+		column-gap: var(--space-3);
 		align-items: center;
 		gap: 0 var(--space-4);
 		min-height: var(--row);
@@ -193,13 +242,13 @@
 	strong {
 		font: var(--t-strong);
 		color: var(--text-strong);
-		grid-column: 1;
+		grid-column: 2;
 	}
-	li span {
-		grid-column: 1;
+	li span:not(.avatar) {
+		grid-column: 2;
 	}
 	li a {
-		grid-column: 2;
+		grid-column: 3;
 		grid-row: 1 / span 2;
 		display: inline-flex;
 		align-items: center;

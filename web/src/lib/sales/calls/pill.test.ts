@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pillLabel } from './pill';
+import { pillLabel, rowLabel } from './pill';
 
 describe('the phone pill in the top bar', () => {
 	it('says Ready when the phone is registered and idle', () => {
@@ -17,5 +17,15 @@ describe('the phone pill in the top bar', () => {
 	});
 	it('is lit only when ready or on a call', () => {
 		expect(pillLabel('off', false)).toBe('');
+	});
+});
+
+describe('the phone row in the sidebar foot', () => {
+	it('says Phone ready, On a call, Phone offline, Phone in another tab', () => {
+		expect(rowLabel('ready', false)).toBe('Phone ready');
+		expect(rowLabel('ready', true)).toBe('On a call');
+		expect(rowLabel('offline', false)).toBe('Phone offline');
+		expect(rowLabel('other_tab', false)).toBe('Phone in another tab');
+		expect(rowLabel('off', false)).toBe('');
 	});
 });

@@ -139,6 +139,30 @@ describe('by person', () => {
 	});
 });
 
+describe('a freelancer\'s access end', () => {
+	it('flags open jobs that run past it, on the bar, its label and the row', () => {
+		// Ravi\'s access ends 20 Dec: Modelling (to 5 Dec) is fine, a delivery to 28 Dec is not.
+		const v = view({
+			milestones: [
+				ms('m1', P1, 'Modelling', '2026-12-01', '2026-12-05', [RAVI]),
+				ms('m5', P1, 'Delivery', '2026-12-25', '2026-12-28', [RAVI])
+			] as unknown as ScheduleView['milestones'],
+			tasks: [],
+			overbooked: []
+		});
+		const { rows } = buildLayout(v, 'person', { hideFinished: false });
+		const ravi = rows.find((r) => r.label === 'Ravi')!;
+		expect(ravi.pastAccess).toBe(1);
+		expect(ravi.bars.find((b) => b.id === 'm5')?.pastAccess).toBe(true);
+		expect(ravi.bars.find((b) => b.id === 'm5')?.label).toContain("runs past the day this freelancer's access ends");
+		expect(ravi.bars.find((b) => b.id === 'm1')?.pastAccess).toBeUndefined();
+		// The name column needs its extra line.
+		expect(ravi.height).toBeGreaterThanOrEqual(12 + 18 * 3);
+		// A person who is not a freelancer is never flagged.
+		expect(rows.find((r) => r.label === 'Asha')?.pastAccess).toBe(0);
+	});
+});
+
 describe('by project', () => {
 	it('a split milestone is a band with its tasks beneath; a whole one is a bar', () => {
 		const { rows } = buildLayout(view(), 'project', { hideFinished: false });

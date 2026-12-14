@@ -5,6 +5,8 @@
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import Tabs from '$lib/ui/Tabs.svelte';
+	import { ownPlace } from '$lib/shell/items';
 	import Select from '$lib/ui/Select.svelte';
 	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
 	import NoticeList from '$lib/notify/NoticeList.svelte';
@@ -18,6 +20,16 @@
 	const preview = $derived(!!data.me.preview_of);
 	const hasUnread = $derived(data.page.items.some((n) => !n.read));
 	const now = $derived(new Date());
+	// All / Unread: two tabs over the page's own list (the server filters by topic, not by read).
+	let show = $state('all');
+	const unread = $derived(data.page.items.filter((n) => !n.read));
+	const shown = $derived(show === 'unread' ? unread : data.page.items);
+	// Today, then Earlier (the person's own day).
+	const startOfToday = $derived(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime());
+	const today = $derived(shown.filter((n) => new Date(n.created_at).getTime() >= startOfToday));
+	const earlier = $derived(shown.filter((n) => new Date(n.created_at).getTime() < startOfToday));
+	// Where "what needs me now" is: the person's own first page (Home, My work or Today).
+	const home = $derived(data.me.side === 'client' ? { label: 'Home', href: '/' } : ownPlace(data.me));
 
 	// Choosing a category shows it at once (the list is a link: no button to press).
 	let category = $derived(data.category);
@@ -56,6 +68,7 @@
 <div class="page">
 	<PageHeader title="Notifications">
 		{#snippet side()}
+			<a class="btn text" href="/settings/notifications" data-testid="notification-settings-link">Notification settings</a>
 			{#if !preview && hasUnread}
 				<button type="button" class="btn quiet" aria-disabled={m.busy} onclick={() => markAll()}>
 					Mark all as read
@@ -65,10 +78,27 @@
 	</PageHeader>
 	<FormMessage {message} />
 
-	<div class="filter">
-		<label for="category" class="sr-only">Show</label>
-		<Select id="category" value={category} {options} onValueChange={choose} />
+	<p class="pointer" data-testid="needs-you-pointer">Things that need you right now are on <a class="tap" href={home.href}>{home.label}</a>.</p>
+
+	<!-- Nothing to sort yet: no tabs and no topic list over an empty page. -->
+	{#if data.page.items.length > 0 || data.category || data.paged}
+	<div class="bar">
+		<Tabs
+			bind:value={show}
+			label="Show notifications"
+			tabs={[
+				{ value: 'all', label: 'All' },
+				{ value: 'unread', label: unread.length > 0 ? `Unread (${unread.length})` : 'Unread' }
+			]}
+		>
+			{#snippet panel()}{/snippet}
+		</Tabs>
+		<div class="filter">
+			<label for="category" class="sr-only">Topic</label>
+			<Select id="category" value={category} {options} onValueChange={choose} />
+		</div>
 	</div>
+	{/if}
 
 	{#if data.page.items.length === 0}
 		<EmptyState
@@ -76,10 +106,21 @@
 				? `Nothing here for ${CATEGORIES[data.category as keyof typeof CATEGORIES].label}.`
 				: data.paged
 					? 'There is nothing further back.'
-					: 'Nothing yet. When something needs you, it shows up here.'}
+					: side === 'client'
+						? 'Nothing yet. When something needs you, it shows up here, and we email you too.'
+						: 'Nothing yet. When something needs you, it shows up here.'}
 		/>
+	{:else if shown.length === 0}
+		<EmptyState line="You have read everything on this page." />
 	{:else}
-		<NoticeList items={data.page.items} group boxed {now} />
+		{#if today.length > 0}
+			<h2 class="day">Today</h2>
+			<NoticeList items={today} group boxed {now} />
+		{/if}
+		{#if earlier.length > 0}
+			<h2 class="day">Earlier</h2>
+			<NoticeList items={earlier} group boxed {now} />
+		{/if}
 	{/if}
 
 	<nav class="paging" aria-label="Pages">
@@ -91,25 +132,37 @@
 		{/if}
 	</nav>
 
-	<p class="settings-link"><a href="/settings/notifications">Notification settings</a></p>
 </div>
 
 <style>
+	/* The same left edge as the other pages (the page is "wide"); its list keeps a reading width. */
 	.page {
 		max-width: var(--read);
-		margin: 0 auto;
+	}
+	.pointer {
+		margin: 0 0 var(--space-3);
+		color: var(--text-2);
+	}
+	.bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		margin-bottom: var(--space-4);
 	}
 	.filter {
-		max-width: 20rem;
-		margin-bottom: var(--space-4);
+		width: 12rem;
+	}
+	.day {
+		margin: var(--space-4) 0 var(--space-2);
+		font: var(--t-label);
+		color: var(--text-2);
 	}
 	.paging {
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-3);
 		margin-top: var(--space-4);
-	}
-	.settings-link {
-		margin: var(--space-6) 0 0;
 	}
 </style>

@@ -25,9 +25,13 @@ interface KeyLike {
 export const NUMBERED = 6;
 
 /** The keys of the form: 1 to 6 pick a quick status, T is tomorrow, L is later today, Ctrl+Enter
- *  saves. In a text field only Ctrl+Enter counts, so typing a remark is never read as a command. */
-export function outcomeKey(e: KeyLike, inText: boolean): OutcomeAction | null {
+ *  saves anywhere. In a text field only Ctrl+Enter counts, so typing a remark is never read as a
+ *  command. Plain Enter saves too (screen review 07, ruling 3) when `enterSaves` is said: a status
+ *  is chosen, and the focus is on a status button or on the form itself, not in the remark box and
+ *  not on another button (Enter then presses that button). */
+export function outcomeKey(e: KeyLike, inText: boolean, enterSaves = false): OutcomeAction | null {
 	if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.altKey) return { type: 'save' };
+	if (e.key === 'Enter' && enterSaves && !inText && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) return { type: 'save' };
 	if (inText || e.ctrlKey || e.metaKey || e.altKey) return null;
 	if (/^[1-6]$/.test(e.key)) return { type: 'status', index: Number(e.key) - 1 };
 	const k = e.key.toLowerCase();
@@ -94,6 +98,14 @@ export function saveReady(i: { form: 'no_answer' | 'connected'; hasStatus: boole
 	return i.form === 'no_answer' || i.hasStatus || i.later;
 }
 
+/** The words beside a greyed Save and next: what is missing. Nothing while it can be pressed or
+ *  while a save runs. `missing` is the status form's own sentence ("Pick the day to follow up."). */
+export function saveWhy(i: { form: 'no_answer' | 'connected'; ready: boolean; saving: boolean; missing: string | null }): string {
+	if (i.ready || i.saving) return '';
+	if (i.missing) return i.missing;
+	return i.form === 'connected' ? 'Choose a status first.' : '';
+}
+
 /** The plain sentence for a save the server refused because of the status. */
 export function refusalText(code: string): string | null {
 	if (code === 'status_gone') return 'That status was removed. Pick another.';
@@ -115,10 +127,20 @@ export function afterRefusal(draft: Draft, code: string): Draft {
 }
 
 /** Where an outcome left unsaved is asked for again (a reload, signing in on another device): the
- *  lead it belongs to, from anywhere except that lead, sign-in and the settings pages. */
+ *  lead it belongs to, from anywhere except that lead, sign-in and the sales settings pages (Sales
+ *  settings, and the Google connection a person comes back to from Google). */
 export function restoreTarget(pending: { personId: string } | null, path: string): string | null {
 	if (!pending) return null;
 	const to = `/sales/people/${pending.personId}`;
-	if (path === to || path.startsWith('/sign-in') || path.startsWith('/sales/settings')) return null;
+	if (path === to || path.startsWith('/sign-in') || path.startsWith('/settings/sales') || path.startsWith('/settings/email')) return null;
 	return to;
+}
+
+/** One grey line under the chosen status, so a wrong tap is not a surprise (screen review 07):
+ *  what saving it will do. Nothing for a status that only sets itself. */
+export function statusNote(def: { needs_follow_up: boolean; lane: 'working' | 'meeting' | 'closed' }): string {
+	if (def.lane === 'closed') return 'Saving closes this lead and takes it out of your queue.';
+	if (def.lane === 'meeting') return 'You will be asked for the meeting day.';
+	if (def.needs_follow_up) return 'You will be asked for a day to call back.';
+	return '';
 }

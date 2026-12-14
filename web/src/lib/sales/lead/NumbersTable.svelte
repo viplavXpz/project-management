@@ -1,40 +1,91 @@
 <script lang="ts">
 	/** The numbers of one cut, a total at the foot, and the reasons for "not going ahead". */
 	import EmptyState from '$lib/ui/EmptyState.svelte';
-	import { COLUMNS, cells, cutLabel, per100, type NumbersResponse } from './numbers';
+	import Tooltip from '$lib/ui/Tooltip.svelte';
+	import { COLUMNS, HELP, cells, cutLabel, groupName, per100, rowLabel, startsLine, type NumbersResponse } from './numbers';
 
 	let { numbers }: { numbers: NumbersResponse } = $props();
 	const withList = $derived(numbers.by === 'list');
+	// With one row the Total would repeat it: it is not drawn.
+	const showTotal = $derived(numbers.rows.length > 1);
+	const starts = $derived(startsLine(numbers.by, numbers.from, numbers.rows, (numbers as { first_call_on?: string | null }).first_call_on));
+
+	// A phone shows the four numbers that judge a rep; the rest come with "Show all numbers".
+	let showAll = $state(false);
+
+	// The explanations are open the first time, then stay as the person leaves them.
+	const SEEN = 'numbers-means-seen';
+	let meansOpen = $state(true);
+	$effect(() => {
+		try {
+			if (localStorage.getItem(SEEN) === '1') meansOpen = false;
+		} catch {
+			/* private mode: stay open */
+		}
+	});
+	function meansToggled(e: Event) {
+		meansOpen = (e.currentTarget as HTMLDetailsElement).open;
+		try {
+			if (!meansOpen) localStorage.setItem(SEEN, '1');
+		} catch {
+			/* nothing to keep it in */
+		}
+	}
 </script>
 
 {#if numbers.rows.length === 0}
 	<EmptyState line="No calls or meetings in these days." testid="numbers-empty" />
 {:else}
-	<table class="data numbers" aria-label="Numbers by {cutLabel(numbers.by).toLowerCase()}">
+	<!-- The same heading as every list: its name and its count in a grey pill. -->
+	<h2 class="heading" data-testid="numbers-count">{groupName(numbers.by)} <span class="pill">{numbers.rows.length}</span></h2>
+	{#if starts}<p class="starts" data-testid="numbers-starts">{starts}</p>{/if}
+	<table class="data numbers" class:all={showAll} aria-label="Numbers by {cutLabel(numbers.by).toLowerCase()}">
 		<thead>
 			<tr>
 				<th scope="col">{cutLabel(numbers.by)}</th>
-				{#each COLUMNS as c (c.label)}<th scope="col" class="num">{c.label}</th>{/each}
+				{#each COLUMNS as c, i (c.label)}
+					<th scope="col" class="num">
+						<Tooltip text={HELP[c.label]}>
+							{#snippet children({ props })}
+								<button type="button" class="hdr" {...props} aria-describedby="numbers-help-{i}">{c.label}</button>
+							{/snippet}
+						</Tooltip>
+						<span class="hdr-card">{c.label}</span>
+						<span id="numbers-help-{i}" class="sr-only">{HELP[c.label]}</span>
+					</th>
+				{/each}
 				{#if withList}<th scope="col" class="num">Per 100 people</th>{/if}
 			</tr>
 		</thead>
 		<tbody>
 			{#each numbers.rows as r (r.key)}
 				<tr data-testid="numbers-row">
-					<th scope="row" data-label={cutLabel(numbers.by)}>{r.label}</th>
-					{#each cells(r) as c (c.label)}<td class="num" data-label={c.label}>{c.value}</td>{/each}
+					<th scope="row" data-label={cutLabel(numbers.by)}>{rowLabel(numbers.by, r)}</th>
+					{#each cells(r) as c (c.label)}<td class="num" class:key={c.key} data-label={c.label}>{c.value}</td>{/each}
 					{#if withList}<td class="num" data-label="Per 100 people">{per100(r)}</td>{/if}
 				</tr>
 			{/each}
 		</tbody>
-		<tfoot>
-			<tr data-testid="numbers-total">
-				<th scope="row">Total</th>
-				{#each cells(numbers.totals) as c (c.label)}<td class="num" data-label={c.label}>{c.value}</td>{/each}
-				{#if withList}<td></td>{/if}
-			</tr>
-		</tfoot>
+		{#if showTotal}
+			<tfoot>
+				<tr data-testid="numbers-total">
+					<th scope="row">Total</th>
+					{#each cells(numbers.totals) as c (c.label)}<td class="num" class:key={c.key} data-label={c.label}>{c.value}</td>{/each}
+					{#if withList}<td></td>{/if}
+				</tr>
+			</tfoot>
+		{/if}
 	</table>
+	<p class="all-toggle"><button type="button" class="btn text" aria-pressed={showAll} onclick={() => (showAll = !showAll)} data-testid="numbers-show-all">{showAll ? 'Show fewer numbers' : 'Show all numbers'}</button></p>
+	<!-- The column words are on hover for a mouse; this is the same for a finger. -->
+	<details class="means" data-testid="numbers-means" open={meansOpen} ontoggle={meansToggled}>
+		<summary>What these columns mean</summary>
+		<dl>
+			{#each COLUMNS as c (c.label)}
+				<div><dt>{c.label}</dt><dd>{HELP[c.label]}</dd></div>
+			{/each}
+		</dl>
+	</details>
 {/if}
 
 {#if numbers.reasons.length > 0}
@@ -52,6 +103,45 @@
 	.numbers {
 		margin-bottom: var(--space-5);
 	}
+	.heading {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		margin: 0 0 var(--space-2);
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.pill {
+		display: inline-flex;
+		align-items: center;
+		min-height: 20px;
+		padding: 0 var(--space-2);
+		border-radius: var(--radius-round);
+		background: var(--surface-3);
+		color: var(--text-2);
+		font: var(--t-tiny);
+	}
+	.means {
+		margin: 0 0 var(--space-5);
+	}
+	.means summary {
+		padding-block: 3px;
+		color: var(--text-2);
+		font: var(--t-label);
+	}
+	.means dl {
+		display: grid;
+		gap: var(--space-2);
+		margin: var(--space-3) 0 0;
+	}
+	.means dt {
+		font: var(--t-label);
+		color: var(--text-strong);
+	}
+	.means dd {
+		margin: 0;
+		color: var(--text-2);
+	}
 	tbody th,
 	tfoot th {
 		color: var(--text-strong);
@@ -63,6 +153,37 @@
 	}
 	.num {
 		font-variant-numeric: tabular-nums;
+	}
+	/* The four columns that judge a rep are stronger; the rest are lighter. */
+	td.num {
+		color: var(--text-2);
+	}
+	td.num.key {
+		color: var(--text-strong);
+		font-weight: 600;
+	}
+	.starts {
+		margin: 0 0 var(--space-2);
+		color: var(--text-2);
+	}
+	.all-toggle {
+		display: none;
+		margin: calc(var(--space-3) * -1) 0 var(--space-4);
+	}
+	/* A heading word that has a hover explanation: it looks like the heading, with a dotted line. */
+	.hdr {
+		padding: 3px 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: inherit;
+		cursor: help;
+		text-decoration: underline dotted;
+		text-underline-offset: 4px;
+	}
+	.hdr-card {
+		display: none;
 	}
 	.reasons ul {
 		list-style: none;
@@ -76,10 +197,24 @@
 		color: var(--text-2);
 	}
 	@media (max-width: 899px) {
+		.all-toggle {
+			display: block;
+		}
+		.numbers:not(.all) td.num:not(.key) {
+			display: none;
+		}
 		.numbers,
 		.numbers tbody,
 		.numbers tfoot {
 			display: block;
+		}
+		/* The header row is for screen readers here (a card has its labels beside the numbers): its
+		   explanation buttons are not drawn, so a keyboard does not stop on them unseen; the words stay. */
+		.numbers .hdr {
+			display: none;
+		}
+		.numbers .hdr-card {
+			display: inline;
 		}
 		.numbers thead {
 			position: absolute;

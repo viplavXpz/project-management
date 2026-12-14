@@ -92,6 +92,14 @@ pub struct ParkedRow {
     pub last_try_at: Option<DateTime<Utc>>,
 }
 
+/// Which leads wait in Parked (`p` is `app.sales_people`): the one rule of [`parked`] and
+/// [`parked_count`], so the list and the sidebar's count never differ.
+macro_rules! parked_where {
+    () => {
+        "p.studio_id = app.sales_studio_id() and p.parked_at is not null and p.lane <> 'closed'"
+    };
+}
+
 /// Parked leads the context sees, longest waiting first, after the keyset `after`.
 pub async fn parked(
     conn: &mut PgConnection,
@@ -99,21 +107,31 @@ pub async fn parked(
     limit: i64,
 ) -> Result<Vec<ParkedRow>, sqlx::Error> {
     let (at, id) = after.unzip();
-    sqlx::query_as(
+    sqlx::query_as(concat!(
         "select p.id as person_id, p.name, c.name as company_name, p.status, p.owner_id, \
                 u.display_name as owner_name, p.tries, p.parked_at, p.last_try_at \
          from app.sales_people p \
          left join app.sales_companies c on c.id = p.company_id \
          left join app.users u on u.id = p.owner_id \
-         where p.studio_id = app.sales_studio_id() and p.parked_at is not null \
-           and p.lane <> 'closed' \
-           and ($1::timestamptz is null or (p.parked_at, p.id) > ($1, $2)) \
+         where ",
+        parked_where!(),
+        " and ($1::timestamptz is null or (p.parked_at, p.id) > ($1, $2)) \
          order by p.parked_at, p.id limit $3",
-    )
+    ))
     .bind(at)
     .bind(id)
     .bind(limit)
     .fetch_all(conn)
+    .await
+}
+
+/// How many leads the context sees in Parked: the length of the whole [`parked`] list.
+pub async fn parked_count(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(concat!(
+        "select count(*) from app.sales_people p where ",
+        parked_where!()
+    ))
+    .fetch_one(conn)
     .await
 }
 

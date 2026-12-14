@@ -1,6 +1,6 @@
 /**
- * The sales area's tabs (contract C6). Each tab is its own page, so they are links, styled as
- * tabs like the admin area's.
+ * The sales pages a person may open (contract C6); the sidebar's Sales groups are drawn from it
+ * (`shell/items.ts`).
  */
 
 export interface SalesLink {
@@ -21,7 +21,7 @@ const TABS: { label: string; path: string; cap: string }[] = [
 	{ label: 'Numbers', path: '/sales/numbers', cap: 'sales.use' },
 	{ label: 'Imports', path: '/sales/imports', cap: 'sales.import' },
 	{ label: 'Parked', path: '/sales/parked', cap: 'sales.assign' },
-	{ label: 'Settings', path: '/sales/settings', cap: 'sales.settings' }
+	{ label: 'Settings', path: '/settings/sales', cap: 'sales.settings' }
 ];
 
 /** The tabs this person may open, in order; none without `sales.use`. */

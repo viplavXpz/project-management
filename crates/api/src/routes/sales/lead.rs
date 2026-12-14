@@ -142,6 +142,11 @@ pub struct BoardRep {
     pub late_follow_ups: i64,
     pub flags: Vec<RepFlag>,
     pub away_today: bool,
+    /// The rep's newest call (any day); null when none.
+    pub last_call_at: Option<DateTime<Utc>>,
+    /// How many different people they should have called by now: the target scaled by the
+    /// share of their working hours gone. Null on a day off or away.
+    pub expected_called_by_now: Option<u32>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -193,10 +198,39 @@ async fn board(
         let counts = db_board::rep_counts(c, studio, &windows).await?;
         let pool = db_board::fresh_pool(c, studio).await?;
         let parked = db_board::parked(c, studio).await?;
-        Ok::<_, ApiError>((meta, counts, pool, parked, rules, health))
+        let last: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as(
+            "select rep_id, max(started_at) from app.sales_calls \
+             where studio_id = $1 and rep_id is not null group by rep_id",
+        )
+        .bind(studio.as_uuid())
+        .fetch_all(&mut *c)
+        .await?;
+        let hours = db::sales::day::retry::rule_and_hours(c, studio).await?.1;
+        // Per rep: the target scaled by the share of their working hours gone.
+        let mut expected: std::collections::HashMap<Uuid, u32> = std::collections::HashMap::new();
+        for (r, target, away) in &meta {
+            let day = db_board::rep_day(c, r.user_id).await?;
+            let tz = zone(&day.time_zone);
+            let local = now.with_timezone(&tz);
+            let working = day
+                .working_days
+                .contains(&(chrono::Datelike::weekday(&local).number_from_monday() as u8));
+            if let Some(n) = domain::sales::lead::flags::expected_by_now(
+                *target,
+                working,
+                *away,
+                local.time(),
+                hours.start,
+                hours.end,
+            ) {
+                expected.insert(r.user_id.as_uuid(), n);
+            }
+        }
+        let last: std::collections::HashMap<Uuid, DateTime<Utc>> = last.into_iter().collect();
+        Ok::<_, ApiError>((meta, counts, pool, parked, rules, health, last, expected))
     })
     .await?;
-    let (meta, counts, pool, parked, rules, health) = out;
+    let (meta, counts, pool, parked, rules, health, last, expected) = out;
     // The sales lead is listed only when they made calls in the window: they are not one of
     // the callers whose day the board follows.
     let rows: Vec<_> = meta
@@ -235,6 +269,8 @@ async fn board(
                 late_follow_ups: n.late_follow_ups,
                 flags: rep_flags(&stats, &team, &rules),
                 away_today: away,
+                last_call_at: last.get(&r.user_id.as_uuid()).copied(),
+                expected_called_by_now: expected.get(&r.user_id.as_uuid()).copied(),
             }
         })
         .collect();
@@ -281,6 +317,9 @@ pub struct NumbersResponse {
     pub rows: Vec<NumbersRow>,
     pub totals: NumbersRow,
     pub reasons: Vec<ReasonCount>,
+    /// The day of the first call the caller may count (IST; this rep's when `rep_id` is
+    /// asked), so a page can say "No calls before 7 Dec". Null when there is none.
+    pub first_call_on: Option<NaiveDate>,
 }
 
 struct Resolved {
@@ -328,10 +367,17 @@ async fn make_numbers(
     r: &Resolved,
 ) -> Result<NumbersResponse, ApiError> {
     let studio = p.studio_id;
-    let (cuts, reasons) = with_user(&state.db, p.user_id, async |c| {
+    let (cuts, reasons, first_call_on) = with_user(&state.db, p.user_id, async |c| {
         let cuts = db_numbers::cuts(c, studio, r.from, r.to, r.by, r.rep).await?;
         let reasons = db_numbers::reasons(c, studio, r.from, r.to, r.rep).await?;
-        Ok::<_, ApiError>((cuts, reasons))
+        let first: Option<NaiveDate> = sqlx::query_scalar(
+            "select (min(started_at) at time zone 'Asia/Kolkata')::date from app.sales_calls \
+             where $1::uuid is null or rep_id = $1",
+        )
+        .bind(r.rep)
+        .fetch_one(&mut *c)
+        .await?;
+        Ok::<_, ApiError>((cuts, reasons, first))
     })
     .await?;
     let all: Vec<Counts> = cuts.iter().map(|c| c.counts).collect();
@@ -359,6 +405,7 @@ async fn make_numbers(
             .into_iter()
             .map(|(reason, count)| ReasonCount { reason, count })
             .collect(),
+        first_call_on,
     })
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { raiseSentence, raisesAccess } from './roles';
+import { adminCapsGained, changedCaps, raiseSentence, raisesAccess } from './roles';
 
 const role = (name: string, key: string | null, caps: string[], scope = 'assigned', area = 'studio') => ({
 	name,
@@ -53,5 +53,16 @@ describe('role changes', () => {
 	it('the_question_names_what_the_person_will_see', () => {
 		expect(raiseSentence('Lena', admin)).toBe('Lena will see people, health and the audit log, and can erase personal data.');
 		expect(raiseSentence('Lena', lead)).toContain('every project');
+	});
+});
+
+describe('a role page: what was turned on, what changed', () => {
+	it('only Admin-level rights newly ticked are gained', () => {
+		expect(adminCapsGained(['project.view'], ['project.view', 'roles.manage', 'users.manage'])).toEqual(['roles.manage', 'users.manage']);
+		expect(adminCapsGained(['roles.manage'], ['roles.manage', 'project.view'])).toEqual([]);
+	});
+	it('changed boxes are those on one side only', () => {
+		expect(changedCaps(['a', 'b'], ['b', 'c']).sort()).toEqual(['a', 'c']);
+		expect(changedCaps(['a'], ['a'])).toEqual([]);
 	});
 });

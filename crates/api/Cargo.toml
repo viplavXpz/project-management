@@ -20,6 +20,7 @@ url.workspace = true
 auth.workspace = true
 axum.workspace = true
 chrono.workspace = true
+chrono-tz.workspace = true
 db.workspace = true
 # Plan 8 H7: the watchdog's disk probe, site probes and TLS certificate probe.
 fs2 = "0.4.3"

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { calledText, checkKind, checkText, lateListHref, makeThrottle, percent, repDetail, repHref } from './board';
+import { calledPercent, calledText, checkKind, checkReason, lastCallText, checkText, lateListHref, makeThrottle, percent, repColumns, repHref } from './board';
 
 const rep = (over: Partial<Parameters<typeof checkText>[0]> = {}) => ({ flags: [], away_today: false, ...over });
 
@@ -62,15 +62,43 @@ describe('refetching on live hints', () => {
 	});
 });
 
-describe('a row of the team list', () => {
-	const r = { called_today: 41, target: 50, pickup_rate_3d: 0.1166, team_pickup_rate_3d: 0.1, meetings_week: 2 };
+describe('a row of the team list (UI review finding 14)', () => {
+	const r = { called_today: 18, target: 50, pickup_rate_3d: 0.1166, meetings_week: 2 };
 
-	it('reads_called_picked_up_and_meetings_in_one_sentence', () => {
-		expect(repDetail(r)).toBe('Called 41 of 50 · Picked up 12%, team 10% · 2 meetings this week');
-		expect(repDetail({ ...r, meetings_week: 1 })).toContain('1 meeting this week');
+	it('has_the_numbers_in_columns_called_pick_up_and_meetings', () => {
+		expect(repColumns(r)).toEqual({ called: '18 of 50', pickup: '12%', meetings: '2' });
+	});
+
+	it('a_rate_of_nothing_reads_0_percent', () => {
+		expect(repColumns({ ...r, called_today: 0, pickup_rate_3d: 0 }).pickup).toBe('0%');
 	});
 
 	it('behind_on_follow_ups_leads_to_that_reps_late_list', () => {
 		expect(lateListHref({ rep_id: 'abc' })).toBe('/sales/people?owner_id=abc&follow_up=late');
+	});
+});
+
+describe('the Check column says why (screen review 09, Team 1)', () => {
+	const base = { flags: [], away_today: false, pickup_rate_3d: 0.12, team_pickup_rate_3d: 0.4, late_follow_ups: 3, called_today: 0, target: 50, dials_today: 0 } as Parameters<typeof checkReason>[0];
+	it('does_not_say_on_track_of_a_rep_who_has_not_called', () => {
+		expect(checkText({ flags: [], away_today: false, dials_today: 0 })).toBe('Nothing flagged');
+		expect(checkKind({ flags: [], away_today: false, dials_today: 0 })).toBe('neutral');
+		expect(checkText({ flags: [], away_today: false, dials_today: 7 })).toBe('On track');
+		expect(checkReason(base)).toBe('No calls yet today');
+	});
+	it('writes_the_numbers_behind_a_flag', () => {
+		expect(checkReason({ ...base, flags: ['pickup_far_below_team', 'behind_on_follow_ups'] as never, dials_today: 9 })).toBe("Pick-up 12% against the team's 40%. 3 late follow-ups");
+	});
+	it('uses_the_expected_count_when_the_server_gives_it', () => {
+		expect(checkReason({ ...base, dials_today: 4, called_today: 12, expected_called_by_now: 40 })).toBe('12 of 50 called, 40 expected by now');
+	});
+	it('draws_the_bar_and_the_last_call', () => {
+		expect(calledPercent({ called_today: 12, target: 50 })).toBe(24);
+		expect(calledPercent({ called_today: 80, target: 50 })).toBe(100);
+		expect(calledPercent({ called_today: 1, target: 0 })).toBe(0);
+		const now = new Date('2026-12-01T12:00:00Z');
+		expect(lastCallText('2026-12-01T11:48:00Z', now)).toBe('12 min ago');
+		expect(lastCallText('2026-11-30T09:00:00Z', now)).toBe('yesterday');
+		expect(lastCallText(null, now)).toBe('');
 	});
 });

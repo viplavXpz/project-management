@@ -65,6 +65,12 @@ describe('player keys', () => {
 		expect(k('Home')).toEqual({ type: 'home' });
 		expect(k('End')).toEqual({ type: 'end' });
 	});
+	it('stands back while Ctrl or Cmd is held (Ctrl K is Find)', () => {
+		expect(playerKey({ key: 'k', shiftKey: false, ctrlKey: true })).toBeNull();
+		expect(playerKey({ key: 'k', shiftKey: false, metaKey: true })).toBeNull();
+		expect(playerKey({ key: ' ', shiftKey: false, ctrlKey: true })).toBeNull();
+		expect(playerKey({ key: 'k', shiftKey: false, ctrlKey: false, metaKey: false })).toEqual({ type: 'toggle' });
+	});
 	it('ignores everything else', () => {
 		expect(k('a')).toBeNull();
 		expect(k('Enter')).toBeNull();

@@ -34,7 +34,7 @@
 	<textarea id="note-text" class="input" rows="3" bind:value={text} maxlength="4000" data-testid="note-text"></textarea>
 	{#if error}<FormMessage message={error} />{/if}
 	<div class="actions">
-		<button type="submit" class="btn" aria-disabled={mutator.busy} data-testid="note-add">Add note</button>
+		<button type="submit" class="btn quiet" aria-disabled={mutator.busy} data-testid="note-add">Add note</button>
 	</div>
 </form>
 
