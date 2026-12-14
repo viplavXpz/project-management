@@ -31,6 +31,59 @@ impl Lane {
     }
 }
 
+/// What the next action on a lead is (CRM feedback, 14 Dec): it rides on the follow-up date.
+/// No action on a follow-up reads as a call (every follow-up before it was one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FollowUpAction {
+    Call,
+    Email,
+    #[serde(rename = "whatsapp")]
+    WhatsApp,
+}
+
+impl FollowUpAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FollowUpAction::Call => "call",
+            FollowUpAction::Email => "email",
+            FollowUpAction::WhatsApp => "whatsapp",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<FollowUpAction> {
+        match s {
+            "call" => Some(FollowUpAction::Call),
+            "email" => Some(FollowUpAction::Email),
+            "whatsapp" => Some(FollowUpAction::WhatsApp),
+            _ => None,
+        }
+    }
+
+    /// "Call", "Email", "WhatsApp".
+    pub fn label(self) -> &'static str {
+        match self {
+            FollowUpAction::Call => "Call",
+            FollowUpAction::Email => "Email",
+            FollowUpAction::WhatsApp => "WhatsApp",
+        }
+    }
+}
+
+/// The longest "waiting for" (a list value or the rep's own words).
+pub const WAITING_FOR_MAX_CHARS: usize = 200;
+
+/// A "waiting for" as sent: trimmed, blank is none, too long refused.
+pub fn clean_waiting_for(raw: Option<&str>) -> Result<Option<String>, StatusError> {
+    let Some(t) = raw.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    if t.chars().count() > WAITING_FOR_MAX_CHARS || crate::text::has_hidden_or_control(t) {
+        return Err(StatusError::WaitingForTooLong);
+    }
+    Ok(Some(t.to_string()))
+}
+
 /// One row of `app.sales_statuses`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct StatusDef {
@@ -57,6 +110,18 @@ pub struct SetStatus {
     pub meeting_remarks: Option<String>,
     #[serde(default)]
     pub lost_reason: Option<String>,
+    /// The next action with the follow-up (a status that needs one): Call when not sent.
+    #[serde(default)]
+    pub follow_up_action: Option<FollowUpAction>,
+    /// What we are waiting for, with the follow-up: a value of the studio's list or the rep's
+    /// own words, at most 200 characters.
+    #[serde(default)]
+    pub waiting_for: Option<String>,
+    /// A status that needs no follow-up, on a lead with a next action: keep it (`true`) or remove
+    /// it (`false`). Not sent: kept, except on a closed status, which removes it (the owner's
+    /// rule, 14 Dec).
+    #[serde(default)]
+    pub keep_next_action: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -72,6 +137,9 @@ pub enum StatusError {
     /// Company onboarded is reached by onboarding the company, not by a status change.
     #[error("onboard_instead")]
     OnboardInstead,
+    /// "Waiting for" is over 200 characters.
+    #[error("waiting_for_too_long")]
+    WaitingForTooLong,
 }
 
 impl StatusError {
@@ -82,6 +150,7 @@ impl StatusError {
             StatusError::FollowUpDateRequired => "follow_up_date_required",
             StatusError::MeetingTimeRequired => "meeting_time_required",
             StatusError::OnboardInstead => "onboard_instead",
+            StatusError::WaitingForTooLong => "waiting_for_too_long",
         }
     }
 }
@@ -118,6 +187,12 @@ pub struct StatusWrite {
     /// Reset the retry state (tries 0, no retry date, not parked). True for every change except
     /// NR, which the unanswered-call path sets and which must keep counting attempts (§9.1).
     pub reset_retry: bool,
+    /// The next action with the follow-up (`None` with no follow-up).
+    pub follow_up_action: Option<FollowUpAction>,
+    pub waiting_for: Option<String>,
+    /// Leave the lead's follow-up, next action and waiting-for as they are (a status that needs
+    /// no follow-up, the next action kept). The four fields above are then not written.
+    pub keep_follow_up: bool,
 }
 
 /// The code the tool sets after an unanswered call.
@@ -129,23 +204,37 @@ pub fn apply_status(def: &StatusDef, req: &SetStatus) -> Result<StatusWrite, Sta
     if def.code != req.code {
         return Err(StatusError::UnknownStatus);
     }
-    let (follow_up_on, follow_up_time) = if def.needs_follow_up {
-        let Some(day) = req.follow_up_on else {
-            return Err(StatusError::FollowUpDateRequired);
+    let closed = def.lane == Lane::Closed;
+    let waiting_for = clean_waiting_for(req.waiting_for.as_deref())?;
+    // The next action (the owner's rule, 14 Dec): a status that needs a follow-up sets it; one
+    // that needs none keeps the lead's by default, a closed one removes it by default.
+    let (follow_up_on, follow_up_time, follow_up_action, waiting_for, keep_follow_up) =
+        if def.needs_follow_up && !closed {
+            let Some(day) = req.follow_up_on else {
+                return Err(StatusError::FollowUpDateRequired);
+            };
+            (
+                Some(day),
+                req.follow_up_time,
+                Some(req.follow_up_action.unwrap_or(FollowUpAction::Call)),
+                waiting_for,
+                false,
+            )
+        } else {
+            let keep = req.keep_next_action.unwrap_or(!closed);
+            (None, None, None, None, keep)
         };
-        (Some(day), req.follow_up_time)
-    } else {
-        (None, None)
-    };
     if def.lane == Lane::Meeting && req.meeting_at.is_none() {
         return Err(StatusError::MeetingTimeRequired);
     }
-    let closed = def.lane == Lane::Closed;
     Ok(StatusWrite {
         code: def.code.clone(),
         lane: def.lane,
-        follow_up_on: if closed { None } else { follow_up_on },
-        follow_up_time: if closed { None } else { follow_up_time },
+        follow_up_on,
+        follow_up_time,
+        follow_up_action,
+        waiting_for,
+        keep_follow_up,
         meeting_at: req.meeting_at,
         meeting_remarks: req
             .meeting_remarks
@@ -356,6 +445,82 @@ mod tests {
 
     fn day(d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 12, d).unwrap()
+    }
+
+    #[test]
+    fn a_follow_up_status_sets_the_action_call_by_default() {
+        let req = SetStatus {
+            code: "CB".into(),
+            follow_up_on: Some(day(10)),
+            ..Default::default()
+        };
+        let w = apply_status(&def("CB", Lane::Working, true), &req).unwrap();
+        assert_eq!(w.follow_up_action, Some(FollowUpAction::Call));
+        assert!(!w.keep_follow_up);
+        let req = SetStatus {
+            follow_up_action: Some(FollowUpAction::Email),
+            waiting_for: Some(" A reply to my email ".into()),
+            ..req
+        };
+        let w = apply_status(&def("CB", Lane::Working, true), &req).unwrap();
+        assert_eq!(w.follow_up_action, Some(FollowUpAction::Email));
+        assert_eq!(w.waiting_for.as_deref(), Some("A reply to my email"));
+    }
+
+    #[test]
+    fn a_status_without_follow_up_keeps_the_next_action_by_default() {
+        let req = SetStatus {
+            code: "DC".into(),
+            ..Default::default()
+        };
+        let w = apply_status(&def("DC", Lane::Working, false), &req).unwrap();
+        assert!(w.keep_follow_up);
+    }
+
+    #[test]
+    fn remove_it_clears_the_next_action() {
+        let req = SetStatus {
+            code: "DC".into(),
+            keep_next_action: Some(false),
+            ..Default::default()
+        };
+        let w = apply_status(&def("DC", Lane::Working, false), &req).unwrap();
+        assert!(!w.keep_follow_up);
+        assert_eq!(
+            (w.follow_up_on, w.follow_up_action, w.waiting_for),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn a_closed_status_removes_the_next_action_by_default_and_can_keep_it() {
+        let req = SetStatus {
+            code: "NI".into(),
+            ..Default::default()
+        };
+        assert!(!apply_status(&def("NI", Lane::Closed, false), &req).unwrap().keep_follow_up);
+        let req = SetStatus {
+            keep_next_action: Some(true),
+            ..req
+        };
+        assert!(apply_status(&def("NI", Lane::Closed, false), &req).unwrap().keep_follow_up);
+    }
+
+    #[test]
+    fn waiting_for_over_200_characters_is_refused() {
+        let req = |w: String| SetStatus {
+            code: "CB".into(),
+            follow_up_on: Some(day(10)),
+            waiting_for: Some(w),
+            ..Default::default()
+        };
+        let cb = def("CB", Lane::Working, true);
+        assert_eq!(
+            apply_status(&cb, &req("x".repeat(201))),
+            Err(StatusError::WaitingForTooLong)
+        );
+        assert!(apply_status(&cb, &req("x".repeat(200))).is_ok());
+        assert_eq!(apply_status(&cb, &req("  ".into())).unwrap().waiting_for, None);
     }
 
     #[test]

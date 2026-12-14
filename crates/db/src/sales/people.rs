@@ -4,7 +4,9 @@ use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::ids::{SalesCompanyId, SalesListId, SalesPersonId};
 use domain::sales::live::SalesTopic;
-use domain::sales::status::{Lane, SetStatus, StatusDef, StatusError, StatusNames, apply_status};
+use domain::sales::status::{
+    Lane, SetStatus, StatusDef, StatusError, StatusNames, StatusWrite, apply_status,
+};
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -393,6 +395,49 @@ pub async fn set_status(
     set_status_by(conn, Some(actor), person, req, now).await
 }
 
+/// Write a status change's fields on the person: the one statement every status write uses
+/// (the person page, the wrap-up, the tables). The follow-up, its next action and what we wait
+/// for are left as they are when `w.keep_follow_up` (CRM feedback, 14 Dec).
+pub async fn write_status_fields(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    w: &StatusWrite,
+    reset_retry: bool,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.sales_people set status = $2, lane = $3, \
+           follow_up_on = case when $11 then follow_up_on else $4 end, \
+           follow_up_time = case when $11 then follow_up_time else $5 end, \
+           follow_up_action = case when $11 then follow_up_action else $12 end, \
+           waiting_for = case when $11 then waiting_for else $13 end, \
+           meeting_at = coalesce($6, meeting_at), \
+           meeting_remarks = case when $6::timestamptz is not null then $7 else meeting_remarks end, \
+           lost_reason = case when $3 = 'closed' then coalesce($8, lost_reason) else null end, \
+           tries = case when $9 then 0 else tries end, \
+           next_try_at = case when $9 then null else next_try_at end, \
+           parked_at = case when $9 then null else parked_at end, \
+           updated_at = $10 \
+         where id = $1",
+    )
+    .bind(person.as_uuid())
+    .bind(&w.code)
+    .bind(w.lane.as_str())
+    .bind(w.follow_up_on)
+    .bind(w.follow_up_time)
+    .bind(w.meeting_at)
+    .bind(&w.meeting_remarks)
+    .bind(&w.lost_reason)
+    .bind(reset_retry)
+    .bind(now)
+    .bind(w.keep_follow_up)
+    .bind(w.follow_up_action.map(|a| a.as_str()))
+    .bind(&w.waiting_for)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// [`set_status`] with an optional actor (the tool's own mechanical statuses have none).
 pub async fn set_status_by(
     conn: &mut PgConnection,
@@ -414,29 +459,8 @@ pub async fn set_status_by(
         .await?
         .ok_or(StatusError::UnknownStatus)?;
     let w = apply_status(&def, req)?;
-    sqlx::query(
-        "update app.sales_people set status = $2, lane = $3, follow_up_on = $4, \
-           follow_up_time = $5, meeting_at = coalesce($6, meeting_at), \
-           meeting_remarks = case when $6::timestamptz is not null then $7 else meeting_remarks end, \
-           lost_reason = case when $3 = 'closed' then coalesce($8, lost_reason) else null end, \
-           tries = case when $9 then 0 else tries end, \
-           next_try_at = case when $9 then null else next_try_at end, \
-           parked_at = case when $9 then null else parked_at end, \
-           updated_at = $10 \
-         where id = $1",
-    )
-    .bind(person.as_uuid())
-    .bind(&w.code)
-    .bind(w.lane.as_str())
-    .bind(w.follow_up_on)
-    .bind(w.follow_up_time)
-    .bind(w.meeting_at)
-    .bind(&w.meeting_remarks)
-    .bind(&w.lost_reason)
     // A rep's status change resets the tries; picking the same status again does not.
-    .bind(w.reset_retry && from != w.code)
-    .bind(now)
-    .execute(&mut *conn)
+    write_status_fields(conn, person, &w, w.reset_retry && from != w.code, now)
     .await
     .map_err(|e| {
         // Removed while this change waited for it (the removal holds its row).

@@ -40,7 +40,7 @@ use domain::sales::crm::record::{
     self, Invalid, MAX_PHONES, NOTE_MAX_CHARS, PhoneInput, TEXT_MAX_CHARS,
 };
 use domain::sales::ids::{SalesCompanyId, SalesPersonId};
-use domain::sales::settings::LostReasonsKey;
+use domain::sales::settings::{LostReasonsKey, WaitingForKey};
 use domain::sales::status::{Lane, SetStatus, StatusError, StatusNames, messages};
 use domain::sales::table::Table;
 use domain::sales::timeline::{EntryKind, named_summary};
@@ -1839,6 +1839,8 @@ pub struct StatusView {
 pub struct StatusesResponse {
     pub statuses: Vec<StatusView>,
     pub lost_reasons: Vec<String>,
+    /// What a next action can be waiting for (CRM feedback, 14 Dec).
+    pub waiting_for: Vec<String>,
 }
 
 /// The studio's statuses as views, by position.
@@ -1875,9 +1877,11 @@ pub(super) async fn statuses_of(
 ) -> Result<StatusesResponse, sqlx::Error> {
     let statuses = status_views(c).await?;
     let reasons = db::sales::settings::get::<LostReasonsKey>(c, studio).await?;
+    let waiting = db::sales::settings::get::<WaitingForKey>(c, studio).await?;
     Ok(StatusesResponse {
         statuses,
         lost_reasons: reasons.0,
+        waiting_for: waiting.0,
     })
 }
 

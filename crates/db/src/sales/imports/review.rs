@@ -278,6 +278,7 @@ async fn take_status(
         meeting_at: row.meeting_at(zone.as_deref().unwrap_or("Asia/Kolkata")),
         meeting_remarks: row.meeting_remarks.clone(),
         lost_reason: None,
+                ..Default::default()
     };
     match people::set_status_by(conn, Some(actor), SalesPersonId(person), &req, now).await {
         Ok(_) => Ok(()),

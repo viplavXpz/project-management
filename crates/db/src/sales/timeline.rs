@@ -48,7 +48,11 @@ pub async fn add(
     .await?;
     // A company, list or follow-up edited in a table cell is housekeeping, not activity with
     // the lead: it does not move "Last activity".
-    if e.kind != domain::sales::timeline::EntryKind::Change {
+    // A next action set on its own is planning, not contact: it does not move it either.
+    if !matches!(
+        e.kind,
+        domain::sales::timeline::EntryKind::Change | domain::sales::timeline::EntryKind::NextAction
+    ) {
         sqlx::query(
             "update app.sales_people set last_activity_at = greatest(last_activity_at, $2) where id = $1",
         )

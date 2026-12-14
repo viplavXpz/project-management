@@ -113,30 +113,7 @@ pub async fn write_status(
     from: &str,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "update app.sales_people set status = $2, lane = $3, follow_up_on = $4, \
-           follow_up_time = $5, meeting_at = coalesce($6, meeting_at), \
-           meeting_remarks = case when $6::timestamptz is not null then $7 else meeting_remarks end, \
-           lost_reason = case when $3 = 'closed' then coalesce($8, lost_reason) else null end, \
-           tries = case when $9 then 0 else tries end, \
-           next_try_at = case when $9 then null else next_try_at end, \
-           parked_at = case when $9 then null else parked_at end, \
-           updated_at = $10 \
-         where id = $1",
-    )
-    .bind(person.as_uuid())
-    .bind(&w.code)
-    .bind(w.lane.as_str())
-    .bind(w.follow_up_on)
-    .bind(w.follow_up_time)
-    .bind(w.meeting_at)
-    .bind(&w.meeting_remarks)
-    .bind(&w.lost_reason)
-    .bind(w.reset_retry && from != w.code)
-    .bind(now)
-    .execute(conn)
-    .await?;
-    Ok(())
+    people::write_status_fields(conn, person, w, w.reset_retry && from != w.code, now).await
 }
 
 // ---------------------------------------------------------------------------------------------

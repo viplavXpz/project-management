@@ -64,6 +64,35 @@ impl Default for LostReasons {
     }
 }
 
+/// Studio setting "lead.waiting_for": what a next action can be waiting for (CRM feedback, 14
+/// Dec), edited beside the lost reasons. A rep may also type their own words ("Other").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(transparent)]
+pub struct WaitingFor(pub Vec<String>);
+
+impl Default for WaitingFor {
+    fn default() -> Self {
+        WaitingFor(
+            [
+                "A reply to my email",
+                "Meeting date confirmation",
+                "Brief or references",
+                "Costing approval or PO",
+                "Files or documents",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        )
+    }
+}
+
+pub struct WaitingForKey;
+impl SettingKey for WaitingForKey {
+    const KEY: &'static str = "lead.waiting_for";
+    type Value = WaitingFor;
+}
+
 pub struct LostReasonsKey;
 impl SettingKey for LostReasonsKey {
     const KEY: &'static str = "lead.lost_reasons";

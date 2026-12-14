@@ -285,6 +285,7 @@ pub async fn onboard(
                 meeting_at: None,
                 meeting_remarks: None,
                 lost_reason: None,
+                ..Default::default()
             },
             now,
         )

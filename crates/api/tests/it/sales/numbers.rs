@@ -39,6 +39,7 @@ async fn status(
                 meeting_at: (code == "MS").then(|| now + chrono::Duration::days(3)),
                 meeting_remarks: None,
                 lost_reason: reason.map(String::from),
+                ..Default::default()
             },
             now,
         )
