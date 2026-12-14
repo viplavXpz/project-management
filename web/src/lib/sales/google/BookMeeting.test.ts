@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { defaultStart, inputsFor, instantOf, onceOnly, resultOf } from './book-meeting';
+import { errorText } from '$lib/admin/errors';
+import { GOOGLE_REFUSALS, defaultStart, inputsFor, instantOf, onceOnly, resultOf } from './book-meeting';
 
 describe('book a meeting', () => {
 	it('the_default_time_is_the_next_half_hour', () => {
@@ -42,5 +43,22 @@ describe('book a meeting', () => {
 		expect(onbooked).toHaveBeenCalledTimes(1);
 		expect(onbooked).toHaveBeenCalledWith({ at: '2026-12-11T10:00:00Z' });
 		expect(() => onceOnly(undefined)({ at: 'x' })).not.toThrow();
+	});
+});
+
+describe('Google refuses or does not answer', () => {
+	const answer = (status: number, error: string) => new Response(JSON.stringify({ error, code: error }), { status });
+	it('a_calendar_refusal_says_why', async () => {
+		expect(await errorText(answer(409, 'calendar_refused'), GOOGLE_REFUSALS)).toBe(
+			'Google Calendar refused to create the meeting. Ask an Admin to check that Google Calendar is switched on for the portal.'
+		);
+	});
+	it('an_outage_says_the_meeting_was_not_booked', async () => {
+		expect(await errorText(answer(503, 'google_unavailable'), GOOGLE_REFUSALS)).toBe(
+			'Google Calendar did not answer. The meeting was not booked. Try again in a moment.'
+		);
+	});
+	it('another_5xx_keeps_the_general_sentence', async () => {
+		expect(await errorText(answer(500, 'internal'), GOOGLE_REFUSALS)).toMatch(/^Something went wrong on our side/);
 	});
 });

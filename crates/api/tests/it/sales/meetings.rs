@@ -283,3 +283,33 @@ async fn another_reps_person_is_404(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     assert!(g.cal.events().is_empty());
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_calendar_403_is_calendar_refused_and_nothing_changes(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    g.cal.refuse_next(403, "accessNotConfigured");
+    let (status, body) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"], "calendar_refused");
+    assert_eq!(g.person_row(anita).await, ("UNKNOWN".to_string(), None));
+    assert!(g.cal.events().is_empty());
+    assert_eq!(g.count("select count(*) from app.sales_meetings").await, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_calendar_outage_is_503_google_unavailable(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    g.cal.refuse_next(500, "backendError");
+    let (status, body) = g
+        .book(&s, json!({ "person_id": anita, "at": at(), "minutes": 30 }))
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"], "google_unavailable");
+    assert!(g.cal.events().is_empty());
+}

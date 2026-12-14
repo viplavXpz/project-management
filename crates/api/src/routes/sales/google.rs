@@ -480,6 +480,22 @@ pub(crate) fn refused(code: &str) -> Response {
         .into_response()
 }
 
+/// A save that failed after Google made the event: cancel the event (its failure is logged) and
+/// give the save's error back. A save that worked is returned as it is.
+async fn cancel_if_failed<T>(
+    saved: Result<T, ApiError>,
+    cal: &dyn providers::gcal::Calendar,
+    token: &str,
+    event_id: &str,
+) -> Result<T, ApiError> {
+    if saved.is_err()
+        && let Err(e) = cal.cancel(token, event_id).await
+    {
+        tracing::warn!(reason = %e, "could not cancel the event of a meeting that was not saved");
+    }
+    saved
+}
+
 fn unavailable() -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -1592,13 +1608,19 @@ async fn book_meeting(
             mark_needs_reconnect(&state, Ctx::User(me), me, "revoked").await?;
             return Ok(refused("needs_reconnect"));
         }
+        // Google said no (403: the Calendar API is off for the project, or a Workspace policy):
+        // its own words, not "something went wrong" (CRM feedback, 14 Dec).
+        Err(e @ CalError::Rejected { status: 403, .. }) => {
+            tracing::warn!(reason = %e, "meeting booking failed");
+            return Ok(refused("calendar_refused"));
+        }
         Err(e) => {
             tracing::warn!(reason = %e, "meeting booking failed");
             return Ok(unavailable());
         }
     };
     let studio = StudioId(person.studio_id);
-    let row = with_user(&state.db, me, async |c| {
+    let saved = with_user(&state.db, me, async |c| {
         let m = meetings::create(
             c,
             &meetings::NewMeeting {
@@ -1625,6 +1647,7 @@ async fn book_meeting(
                 meeting_at: Some(body.at),
                 meeting_remarks: remarks.clone(),
                 lost_reason: None,
+                ..Default::default()
             },
             now,
         )
@@ -1655,7 +1678,10 @@ async fn book_meeting(
         .await?;
         Ok::<_, ApiError>(m)
     })
-    .await?;
+    .await;
+    // Google made the event but the portal could not keep the meeting: take the event back, so
+    // "not booked" is true.
+    let row = cancel_if_failed(saved, &*state.sales.google.calendar, &token, &made.id).await?;
     Ok((
         StatusCode::CREATED,
         Json(meeting_out(row, me, &person, &my_name, &zone)),
@@ -1937,3 +1963,38 @@ async fn cancel_meeting(
     ))
 )]
 pub struct Doc;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use providers::gcal::{Calendar, FakeCalendar};
+
+    fn ev() -> NewEvent {
+        let start = chrono::Utc::now();
+        NewEvent {
+            summary: "Xperienz and Brightleaf".into(),
+            description: "Call".into(),
+            start,
+            end: start + chrono::Duration::minutes(30),
+            time_zone: "Asia/Kolkata".into(),
+            attendees: vec![],
+            request_id: "r1".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_save_cancels_the_event_google_made() {
+        let cal = FakeCalendar::new();
+        let token = "fake-access.ravi@xperie.nz.1";
+        let made = cal.create(token, &ev()).await.unwrap();
+        let r: Result<(), ApiError> =
+            cancel_if_failed(Err(ApiError::NotFound), &cal, token, &made.id).await;
+        assert!(r.is_err());
+        assert!(cal.events()[0].cancelled);
+
+        let kept = cal.create(token, &ev()).await.unwrap();
+        let r = cancel_if_failed(Ok(7), &cal, token, &kept.id).await;
+        assert_eq!(r.ok(), Some(7));
+        assert!(!cal.events()[1].cancelled);
+    }
+}

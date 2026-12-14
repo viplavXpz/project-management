@@ -144,3 +144,10 @@ export function shownMeetings(
 	if (booked.length > 0 || !fromStatus) return booked;
 	return [{ id: null, at: fromStatus.at, minutes: null, meetUrl: null, mine: false, remarks: fromStatus.remarks ?? null }];
 }
+
+/** Book meeting's own sentences for Google's answers (CRM feedback, 14 Dec): a refusal says why,
+ *  an outage says the meeting was not booked. */
+export const GOOGLE_REFUSALS: Record<string, string> = {
+	calendar_refused: 'Google Calendar refused to create the meeting. Ask an Admin to check that Google Calendar is switched on for the portal.',
+	google_unavailable: 'Google Calendar did not answer. The meeting was not booked. Try again in a moment.'
+};

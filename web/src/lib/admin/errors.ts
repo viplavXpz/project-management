@@ -252,6 +252,8 @@ export async function errorText(
 		try {
 			const body = await res.clone().json();
 			if (body?.error === 'apply_interrupted' && typeof body.message === 'string' && body.message) return body.message;
+			// A screen that words this outage itself (Book meeting's "Google Calendar did not answer").
+			if (typeof body?.error === 'string' && overrides[body.error]) return overrides[body.error];
 		} catch {
 			/* not JSON: the general sentence */
 		}
