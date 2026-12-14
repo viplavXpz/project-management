@@ -33,6 +33,10 @@ pub struct PersonRow {
     pub lane: String,
     pub follow_up_on: Option<NaiveDate>,
     pub follow_up_time: Option<NaiveTime>,
+    /// The next action with the follow-up (`call`, `email`, `whatsapp`; none reads as a call) and
+    /// what we are waiting for (CRM feedback, 14 Dec).
+    pub follow_up_action: Option<String>,
+    pub waiting_for: Option<String>,
     pub meeting_at: Option<DateTime<Utc>>,
     pub meeting_remarks: Option<String>,
     pub lost_reason: Option<String>,
@@ -83,7 +87,8 @@ impl PersonRow {
 /// as `select {PERSON_COLS} from app.sales_people`.
 pub const PERSON_COLS: &str = "id, studio_id, company_id, owner_id, name, job_title, email::text as email, \
      linkedin_url, location, country::text as country, time_zone, status, lane, follow_up_on, \
-     follow_up_time, meeting_at, meeting_remarks, lost_reason, lead_date, data_source, \
+     follow_up_time, follow_up_action, waiting_for, meeting_at, meeting_remarks, lost_reason, \
+     lead_date, data_source, \
      lead_category, list_id, apollo_id, do_not_contact, whatsapp_opt_out, email_opt_out, \
      email_bounced, tries, last_try_at, next_try_at, parked_at, needs_whatsapp_at, \
      needs_email_at, needs_call_at, needs_whatsapp_last_at, needs_email_last_at, \n     needs_call_last_at, needs_preview, last_call_at, last_activity_at, twenty_id, \

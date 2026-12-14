@@ -10,6 +10,7 @@ use domain::sales::crm::dupe;
 use domain::sales::crm::record::ParsedPhone;
 use domain::sales::ids::{SalesCompanyId, SalesPersonId};
 use domain::sales::phone::zone_for_country;
+use domain::sales::status::FollowUpAction;
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde_json::json;
 use sqlx::{PgConnection, Postgres, QueryBuilder};
@@ -84,6 +85,18 @@ pub struct NewPerson {
     pub linkedin_url: Option<String>,
     pub location: Option<String>,
     pub country: Option<String>,
+    /// Start with a next action (CRM feedback, 14 Dec: "emailed them, back in two days").
+    pub next_action: Option<NextActionInput>,
+}
+
+/// A next action given with a new lead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NextActionInput {
+    pub on: NaiveDate,
+    pub time: Option<NaiveTime>,
+    pub action: FollowUpAction,
+    /// What we are waiting for, already cleaned (at most 200 characters).
+    pub waiting_for: Option<String>,
 }
 
 /// The company named `name` among the caller's visible ones.
@@ -204,6 +217,39 @@ pub async fn create_person(
     .bind(now)
     .fetch_one(&mut *conn)
     .await?;
+    if let Some(n) = &new.next_action {
+        sqlx::query(
+            "update app.sales_people set follow_up_on = $2, follow_up_time = $3, \
+             follow_up_action = $4, waiting_for = $5 where id = $1",
+        )
+        .bind(id)
+        .bind(n.on)
+        .bind(n.time)
+        .bind(n.action.as_str())
+        .bind(&n.waiting_for)
+        .execute(&mut *conn)
+        .await?;
+        timeline::add(
+            conn,
+            actor.studio,
+            &NewEntry {
+                person: SalesPersonId(id),
+                at: now,
+                actor: Some(actor.user),
+                kind: EntryKind::NextAction,
+                summary: next_action_summary(
+                    Some(n.on),
+                    n.time,
+                    Some(n.action),
+                    n.waiting_for.as_deref(),
+                ),
+                data: json!({ "to": { "on": n.on, "time": n.time, "action": n.action.as_str(),
+                                      "waiting_for": n.waiting_for } }),
+                ref_id: None,
+            },
+        )
+        .await?;
+    }
     for p in &new.phones {
         sqlx::query(
             "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, valid) \
@@ -321,6 +367,12 @@ pub enum PatchError {
     /// `follow_up_date_required`).
     #[error("follow_up_date_required")]
     FollowUpRequired,
+    /// A next action on a closed lead (422 `lead_closed`).
+    #[error("lead_closed")]
+    LeadClosed,
+    /// A next action on a parked lead (422 `lead_parked`).
+    #[error("lead_parked")]
+    LeadParked,
     #[error(transparent)]
     Db(#[from] sqlx::Error),
 }
@@ -355,6 +407,11 @@ pub struct PersonPatch {
     pub list_id: Option<Option<Uuid>>,
     pub follow_up_on: Option<Option<NaiveDate>>,
     pub follow_up_time: Option<Option<NaiveTime>>,
+    /// "Set next action" (CRM feedback, 14 Dec): what to do and what we are waiting for, with the
+    /// follow-up above. A patch that sends either writes one `next_action` history entry.
+    pub follow_up_action: Option<Option<FollowUpAction>>,
+    /// Already cleaned (trimmed, at most 200 characters).
+    pub waiting_for: Option<Option<String>>,
 }
 
 fn set_text(
@@ -366,6 +423,39 @@ fn set_text(
     if let Some(v) = value {
         q.push(format!(", {column} = ")).push_bind(v.clone());
         q.push(cast);
+    }
+}
+
+/// "Next action: Email on Thu 18 Dec · waiting for a reply", "Next action: Call on Thu 18 Dec
+/// 15:30". The waiting-for reads as part of the sentence ([`waiting_words`]).
+pub fn next_action_summary(
+    on: Option<NaiveDate>,
+    time: Option<NaiveTime>,
+    action: Option<FollowUpAction>,
+    waiting_for: Option<&str>,
+) -> String {
+    let Some(on) = on else {
+        return "Next action removed".to_string();
+    };
+    let what = action.unwrap_or(FollowUpAction::Call).label();
+    let mut s = format!("Next action: {what} on {}", follow_up_text(on, time));
+    if let Some(w) = waiting_for.filter(|w| !w.is_empty()) {
+        s.push_str(" · waiting for ");
+        s.push_str(&waiting_words(w));
+    }
+    s
+}
+
+/// "A reply to my email" reads "a reply to my email" after "waiting for", "Costing approval or
+/// PO" reads "costing approval or PO"; words starting with an abbreviation ("PO from Ravi",
+/// "NDA signed") stay as typed.
+pub fn waiting_words(w: &str) -> String {
+    let mut chars = w.chars();
+    match (chars.next(), chars.next()) {
+        (Some(a), Some(b)) if a.is_uppercase() && !b.is_uppercase() => {
+            a.to_lowercase().chain(std::iter::once(b)).chain(chars).collect()
+        }
+        _ => w.to_string(),
     }
 }
 
@@ -546,6 +636,16 @@ pub async fn patch_person(
             return Err(PatchError::FollowUpRequired);
         }
     }
+    // "Set next action": never on a closed or parked lead.
+    let next_touched = patch.follow_up_action.is_some() || patch.waiting_for.is_some();
+    if next_touched {
+        if before.lane == "closed" {
+            return Err(PatchError::LeadClosed);
+        }
+        if before.parked_at.is_some() {
+            return Err(PatchError::LeadParked);
+        }
+    }
     let new_company: Option<Option<Uuid>> = match &patch.company {
         None => None,
         Some(c) => Some(resolve_company(conn, actor, c, before.owner_id, now).await?),
@@ -603,6 +703,26 @@ pub async fn patch_person(
         q.push(", follow_up_on = ").push_bind(new_on);
         q.push(", follow_up_time = ")
             .push_bind(if new_on.is_some() { new_time } else { None });
+    }
+    // The next action goes with the follow-up: set with it, and cleared with a cleared date.
+    let before_action = before
+        .follow_up_action
+        .as_deref()
+        .and_then(FollowUpAction::parse);
+    let new_action = if new_on.is_none() {
+        None
+    } else {
+        patch.follow_up_action.unwrap_or(before_action)
+    };
+    let new_waiting = if new_on.is_none() {
+        None
+    } else {
+        patch.waiting_for.clone().unwrap_or(before.waiting_for.clone())
+    };
+    if next_touched || (follow_up_touched && new_on.is_none()) {
+        q.push(", follow_up_action = ")
+            .push_bind(new_action.map(|a| a.as_str()));
+        q.push(", waiting_for = ").push_bind(new_waiting.clone());
     }
     q.push(" where id = ").push_bind(person.as_uuid());
     q.push(" and updated_at = ").push_bind(expected);
@@ -703,7 +823,35 @@ pub async fn patch_person(
         .await?;
     }
     let after_time = if new_on.is_some() { new_time } else { None };
-    if follow_up_touched && (new_on, after_time) != (before.follow_up_on, before.follow_up_time) {
+    if next_touched {
+        // One "Next action" entry: planning, not contact (it does not move Last activity).
+        timeline::add(
+            conn,
+            studio,
+            &NewEntry {
+                person,
+                at: now,
+                actor: who,
+                kind: EntryKind::NextAction,
+                summary: next_action_summary(
+                    new_on,
+                    after_time,
+                    new_action,
+                    new_waiting.as_deref(),
+                ),
+                data: json!({
+                    "from": { "on": before.follow_up_on, "time": before.follow_up_time,
+                              "action": before.follow_up_action, "waiting_for": before.waiting_for },
+                    "to": { "on": new_on, "time": after_time,
+                            "action": new_action.map(|a| a.as_str()), "waiting_for": new_waiting },
+                }),
+                ref_id: None,
+            },
+        )
+        .await?;
+    } else if follow_up_touched
+        && (new_on, after_time) != (before.follow_up_on, before.follow_up_time)
+    {
         change_entry(
             conn,
             studio,

@@ -158,6 +158,8 @@ fn patch_fail(e: PatchError) -> Fail {
             "follow_up_date_required",
             "This status needs a follow-up date.",
         ),
+        PatchError::LeadClosed => unprocessable("lead_closed"),
+        PatchError::LeadParked => unprocessable("lead_parked"),
         PatchError::Db(d) => d.into(),
     }
 }
@@ -255,6 +257,10 @@ pub struct PersonListItem {
     pub lane: String,
     pub follow_up_on: Option<NaiveDate>,
     pub follow_up_time: Option<NaiveTime>,
+    /// The next action (`call`, `email`, `whatsapp`; none is a call) and what we are waiting for
+    /// (CRM feedback, 14 Dec).
+    pub follow_up_action: Option<String>,
+    pub waiting_for: Option<String>,
     pub main_phone: Option<String>,
     pub country: Option<String>,
     pub time_zone: Option<String>,
@@ -392,6 +398,10 @@ pub struct PersonDetail {
     pub lane: String,
     pub follow_up_on: Option<NaiveDate>,
     pub follow_up_time: Option<NaiveTime>,
+    /// The next action (`call`, `email`, `whatsapp`; none is a call) and what we are waiting for
+    /// (CRM feedback, 14 Dec).
+    pub follow_up_action: Option<String>,
+    pub waiting_for: Option<String>,
     pub main_phone: Option<String>,
     pub country: Option<String>,
     pub time_zone: Option<String>,
@@ -519,6 +529,8 @@ fn detail_of(
         lane: row.lane.clone(),
         follow_up_on: row.follow_up_on,
         follow_up_time: row.follow_up_time,
+        follow_up_action: row.follow_up_action.clone(),
+        waiting_for: row.waiting_for.clone(),
         main_phone,
         country: row.country.clone(),
         time_zone: row.time_zone.clone(),
@@ -608,6 +620,8 @@ fn person_item(r: table_query::TablePerson, x: &PersonListCtx<'_>) -> PersonList
         lane: r.lane,
         follow_up_on: r.follow_up_on,
         follow_up_time: r.follow_up_time,
+        follow_up_action: r.follow_up_action,
+        waiting_for: r.waiting_for,
         main_phone: r.main_phone,
         country: r.country,
         time_zone: r.time_zone,
@@ -758,6 +772,23 @@ pub struct CreatePerson {
     pub phones: Vec<PhoneBody>,
     pub linkedin_url: Option<String>,
     pub location: Option<String>,
+    /// Start with a next action (CRM feedback, 14 Dec).
+    #[serde(default)]
+    pub next_action: Option<NextActionBody>,
+}
+
+/// A next action given with a new lead.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+pub struct NextActionBody {
+    #[schema(value_type = String, format = Date)]
+    pub on: NaiveDate,
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub time: Option<NaiveTime>,
+    pub action: domain::sales::status::FollowUpAction,
+    /// At most 200 characters.
+    #[serde(default)]
+    pub waiting_for: Option<String>,
 }
 
 /// The default country for numbers typed without a country code.
@@ -834,6 +865,16 @@ async fn create_person(
         phones,
         linkedin_url: text_field(&b.linkedin_url, "invalid_linkedin_url")?,
         location,
+        next_action: match &b.next_action {
+            None => None,
+            Some(n) => Some(db::sales::crm::write::NextActionInput {
+                on: n.on,
+                time: n.time,
+                action: n.action,
+                waiting_for: domain::sales::status::clean_waiting_for(n.waiting_for.as_deref())
+                    .map_err(|_| unprocessable("waiting_for_too_long"))?,
+            }),
+        },
     };
     let actor = actor_of(&p);
     let now = state.clock.now();
@@ -926,6 +967,14 @@ pub struct PatchPerson {
     #[serde(default, deserialize_with = "crate::routes::milestones::present")]
     #[schema(value_type = Option<String>)]
     pub follow_up_time: Option<Option<NaiveTime>>,
+    /// "Set next action" (CRM feedback, 14 Dec): `call`, `email` or `whatsapp`; `null` clears.
+    #[serde(default, deserialize_with = "crate::routes::milestones::present")]
+    #[schema(value_type = Option<domain::sales::status::FollowUpAction>)]
+    pub follow_up_action: Option<Option<domain::sales::status::FollowUpAction>>,
+    /// What we are waiting for, at most 200 characters; `null` clears.
+    #[serde(default, deserialize_with = "crate::routes::milestones::present")]
+    #[schema(value_type = Option<String>)]
+    pub waiting_for: Option<Option<String>>,
 }
 
 fn opt_text(raw: &Option<String>, code: &'static str) -> Result<Option<Option<String>>, Fail> {
@@ -1004,6 +1053,14 @@ async fn patch_person(
             list_id: b.list_id,
             follow_up_on: b.follow_up_on,
             follow_up_time: b.follow_up_time,
+            follow_up_action: b.follow_up_action,
+            waiting_for: match &b.waiting_for {
+                None => None,
+                Some(w) => Some(
+                    domain::sales::status::clean_waiting_for(w.as_deref())
+                        .map_err(|_| unprocessable("waiting_for_too_long"))?,
+                ),
+            },
         };
         write::patch_person(c, &actor_of(&p), person, b.updated_at, &patch, now)
             .await
@@ -1936,6 +1993,8 @@ async fn statuses(
         CountriesInUse,
         IdResponse,
         CreatePerson,
+        NextActionBody,
+        domain::sales::status::FollowUpAction,
         PatchPerson,
         PatchPhone,
         TimelineItem,
