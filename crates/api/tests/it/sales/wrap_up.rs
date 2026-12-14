@@ -481,15 +481,51 @@ async fn a_double_click_on_a_phone_wrap_up_changes_the_person_once(pool: PgPool)
     .await;
     let sa = h.session_for(w.rep_a).await;
     let uri = format!("/api/sales/people/{p}/wrap-up");
-    let body = json!({ "source": "phone", "connected": false });
+    // One press, sent twice at once: its key makes the second the first one's answer.
+    let key = uuid::Uuid::now_v7();
+    let body = json!({ "source": "phone", "connected": false, "client_key": key });
     let (a, b) = tokio::join!(
         h.call(Method::POST, &uri, Some(&sa), Some(body.clone())),
         h.call(Method::POST, &uri, Some(&sa), Some(body.clone())),
     );
-    let mut got = [a.status(), b.status()];
-    got.sort();
-    assert_eq!(got, [StatusCode::OK, StatusCode::CONFLICT]);
+    assert_eq!([a.status(), b.status()], [StatusCode::OK, StatusCode::OK]);
     assert_eq!(state(&h, p).await, ("NR".into(), 1, None, 1, 1));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_same_phone_key_twice_replays_the_first_save(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(&h, &w, w.rep_a, "Brightleaf", "Anita Rao", "UNKNOWN", "+919876501234").await;
+    let key = uuid::Uuid::now_v7();
+    let body = json!({ "source": "phone", "connected": false, "client_key": key });
+    let (st, first) = wrap(&h, w.rep_a, p, body.clone()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(first["replayed"], false);
+    let (st, again) = wrap(&h, w.rep_a, p, body).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["tries"], first["tries"]);
+    // One call, one entry, the try counted once.
+    assert_eq!(state(&h, p).await, ("NR".into(), 1, None, 1, 1));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn two_phone_calls_with_new_keys_are_both_saved(pool: PgPool) {
+    let (h, w) = setup(pool).await;
+    let p = person_of(&h, &w, w.rep_a, "Brightleaf", "Anita Rao", "UNKNOWN", "+919876501234").await;
+    // The same result and remark a few seconds apart: two real calls (the old 60-second rule
+    // refused the second one with "This call was already wrapped up").
+    for _ in 0..2 {
+        let (st, _) = wrap(
+            &h,
+            w.rep_a,
+            p,
+            json!({ "source": "phone", "connected": false, "client_key": uuid::Uuid::now_v7() }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+    }
+    assert_eq!(state(&h, p).await, ("NR".into(), 2, None, 2, 2));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

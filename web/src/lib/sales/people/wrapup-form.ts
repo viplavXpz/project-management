@@ -21,7 +21,7 @@ export interface Draft {
 
 /** The request body of `POST /api/sales/people/{id}/wrap-up`. */
 export function bodyFor(
-	pending: Pick<PendingWrapUp, 'callId' | 'source'>,
+	pending: Pick<PendingWrapUp, 'callId' | 'source' | 'key'>,
 	form: 'no_answer' | 'connected',
 	draft: Draft,
 	number?: string | null
@@ -31,9 +31,11 @@ export function bodyFor(
 		connected: form === 'connected'
 	};
 	if (pending.callId) body.call_id = pending.callId;
+	if (pending.key) body.client_key = pending.key;
 	if (number) body.number_e164 = number;
 	if (draft.status) body.status = draft.status;
-	if (form === 'connected' && draft.remark.trim()) body.remark = draft.remark.trim();
+	// The note goes with either outcome (the one call card, CRM feedback 14 Dec).
+	if (draft.remark.trim()) body.remark = draft.remark.trim();
 	return body;
 }
 

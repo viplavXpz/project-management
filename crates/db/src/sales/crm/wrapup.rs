@@ -1,7 +1,7 @@
 //! The wrap-up after a call (design §8.2), in one transaction: the call, the status, the retry
 //! state and one timeline entry. Whatever refuses, nothing is saved.
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::crm::wrapup::{WrapUpError, plan, summary_text};
 use domain::sales::ids::{SalesCallId, SalesPersonId};
@@ -15,9 +15,6 @@ use uuid::Uuid;
 use super::status::{StatusFail, check_reason, write_status};
 use crate::sales::calls::{self, CallResult, Direction, NewCall};
 use crate::sales::{day, people, timeline};
-
-/// A repeat of the same phone-call wrap-up inside this window is the same click sent twice.
-const SAME_CLICK: Duration = Duration::seconds(60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum WrapUpFail {
@@ -59,6 +56,60 @@ pub struct WrapUpDone {
     /// The follow-up the person has after the call (the day and time "Later today" chose).
     pub follow_up_on: Option<chrono::NaiveDate>,
     pub follow_up_time: Option<chrono::NaiveTime>,
+    /// The same "Call from my phone" press saved again: nothing was written, this is the lead as
+    /// the first save left it.
+    pub replayed: bool,
+}
+
+/// The phone call this press already saved, if any: its key, scoped to the rep.
+async fn saved_press(
+    conn: &mut PgConnection,
+    rep: UserId,
+    key: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select exists (select 1 from app.sales_calls \
+         where rep_id = $1 and client_key = $2 and wrapped_up_at is not null)",
+    )
+    .bind(rep.as_uuid())
+    .bind(key)
+    .fetch_one(conn)
+    .await
+}
+
+/// The answer to a press saved before: the lead as it is now, nothing written.
+async fn replay(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    actor: UserId,
+    person: SalesPersonId,
+    now: DateTime<Utc>,
+) -> Result<WrapUpDone, WrapUpFail> {
+    type Row = (
+        i32,
+        Option<DateTime<Utc>>,
+        bool,
+        Option<chrono::NaiveDate>,
+        Option<chrono::NaiveTime>,
+    );
+    let (tries, next_try_at, parked, follow_up_on, follow_up_time): Row = sqlx::query_as(
+        "select tries, next_try_at, parked_at is not null, follow_up_on, follow_up_time \
+         from app.sales_people where id = $1",
+    )
+    .bind(person.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    let next = day::next_in_today(conn, studio, actor, person, now).await?;
+    Ok(WrapUpDone {
+        next_person: next,
+        tries,
+        next_try_at,
+        parked,
+        moving_on: false,
+        follow_up_on,
+        follow_up_time,
+        replayed: true,
+    })
 }
 
 fn valid_e164(s: &str) -> bool {
@@ -88,6 +139,13 @@ pub async fn wrap_up(
     let Some((current, owner)) = row else {
         return Err(WrapUpFail::NotFound);
     };
+    // The same press sent twice (a double click, a retry after a reload): the first save stands.
+    if w.source == CallSource::Phone
+        && let Some(key) = w.client_key
+        && saved_press(conn, actor, key).await?
+    {
+        return replay(conn, studio, actor, person, now).await;
+    }
     // Visibility is decided here, once: a covering rep keeps the covered person to the end of
     // this wrap-up even when the new follow-up or retry falls after the cover.
     super::status::hold_cover(conn, person).await?;
@@ -150,32 +208,11 @@ pub async fn wrap_up(
         .filter(|n| valid_e164(n))
         .map(str::to_string)
         .or(main_phone);
-    let fingerprint = format!(
-        "{}|{}|{}|{}",
-        w.connected,
-        after,
-        plan.remark.as_deref().unwrap_or(""),
-        number.as_deref().unwrap_or("")
-    );
     let call_id = match w.call_id {
         Some(call) => call,
         None => {
             if w.source != CallSource::Phone {
                 return Err(WrapUpFail::CallRequired);
-            }
-            let again: bool = sqlx::query_scalar(
-                "select exists (select 1 from app.sales_timeline \
-                 where person_id = $1 and kind = 'call' and actor_id = $2 and at > $3 \
-                   and data ->> 'fp' = $4)",
-            )
-            .bind(person.as_uuid())
-            .bind(actor.as_uuid())
-            .bind(now - SAME_CLICK)
-            .bind(&fingerprint)
-            .fetch_one(&mut *conn)
-            .await?;
-            if again {
-                return Err(WrapUpFail::AlreadyWrappedUp);
             }
             let number = number.clone().ok_or(WrapUpFail::NumberRequired)?;
             let call = calls::start(
@@ -206,6 +243,13 @@ pub async fn wrap_up(
                 },
             )
             .await?;
+            if let Some(key) = w.client_key {
+                sqlx::query("update app.sales_calls set client_key = $2 where id = $1")
+                    .bind(call.as_uuid())
+                    .bind(key)
+                    .execute(&mut *conn)
+                    .await?;
+            }
             call
         }
     };
@@ -259,7 +303,6 @@ pub async fn wrap_up(
                 "remark": plan.remark,
                 "follow_up_on": status_write.as_ref().and_then(|s| s.follow_up_on),
                 "lost_reason": lost_reason,
-                "fp": fingerprint,
             }),
             ref_id: Some(call_id.as_uuid()),
         },
@@ -276,5 +319,6 @@ pub async fn wrap_up(
         moving_on: outcome.moving_on,
         follow_up_on: status_write.as_ref().and_then(|s| s.follow_up_on),
         follow_up_time: status_write.as_ref().and_then(|s| s.follow_up_time),
+        replayed: false,
     })
 }

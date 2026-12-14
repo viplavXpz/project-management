@@ -28,6 +28,12 @@ describe('a phone call waiting to be wrapped up is kept in the browser', () => {
 		expect(kept(s, 'u2', T)).toBeNull();
 	});
 
+	it('a kept phone wrap-up brings its key back after a reload', () => {
+		const s = memory();
+		keep(s, 'u1', { personId: 'p1', source: 'phone', key: 'k-42' }, T);
+		expect(kept(s, 'u1', T + 1000)?.pending.key).toBe('k-42');
+	});
+
 	it('only_a_phone_call_is_kept_the_server_reopens_browser_calls', () => {
 		const s = memory();
 		keep(s, 'u1', { personId: 'p1', callId: 'c1', source: 'browser' }, T);

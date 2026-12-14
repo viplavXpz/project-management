@@ -330,6 +330,11 @@
 		if (!phoneRef) return;
 		void save(() => callItem(personRef, phoneRef).run());
 	}
+	/** "Call from my phone" was cancelled: close the outcome, write nothing. */
+	function didntCall() {
+		wrapUp.close();
+		onclose?.();
+	}
 	function whatsappInstead() {
 		void save(() => (onwhatsapp ? onwhatsapp() : wa?.run()));
 	}
@@ -528,6 +533,11 @@
 				<button type="button" class="btn quiet" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
 				<button type="button" class="btn quiet" aria-disabled={saving || !wa || wa.disabled} title={wa ? undefined : 'WhatsApp is not set up yet'} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp instead</button>
 				<button type="button" class="btn quiet" aria-pressed={callBackOpen} onclick={() => (callBackOpen = !callBackOpen)} data-testid="call-back-on">Call back on…</button>
+			{/if}
+			{#if pending?.source === 'phone'}
+				<!-- Chrome's "Open Phone?" does not tell the page whether Cancel was pressed, so the rep
+				     says it: nothing is logged (CRM feedback, 14 Dec). -->
+				<button type="button" class="btn quiet" disabled={saving} onclick={didntCall} data-testid="didnt-call">Didn't call</button>
 			{/if}
 			{#if bare && !pending && onclose}
 				<button type="button" class="btn quiet" onclick={onclose} data-testid="outcome-close">Close</button>

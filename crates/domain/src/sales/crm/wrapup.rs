@@ -133,6 +133,7 @@ mod tests {
             }),
             remark: remark.map(str::to_string),
             later_today: false,
+            client_key: None,
         }
     }
 

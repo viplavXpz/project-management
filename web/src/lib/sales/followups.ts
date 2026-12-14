@@ -6,9 +6,10 @@ import { zonedToday } from './rep-zone';
 import type { PendingWrapUp } from './wrapup.svelte';
 
 /** The wrap-up body of "Later today": a connected call; the server sets CB and its time. */
-export function laterTodayBody(pending: Pick<PendingWrapUp, 'callId' | 'source'>, remark: string): Record<string, unknown> {
+export function laterTodayBody(pending: Pick<PendingWrapUp, 'callId' | 'source' | 'key'>, remark: string): Record<string, unknown> {
 	const body: Record<string, unknown> = { source: pending.source, connected: true };
 	if (pending.callId) body.call_id = pending.callId;
+	if (pending.key) body.client_key = pending.key;
 	body.later_today = true;
 	if (remark.trim()) body.remark = remark.trim();
 	return body;

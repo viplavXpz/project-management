@@ -1361,6 +1361,8 @@ pub struct WrapUpResponse {
     /// clock).
     pub follow_up_on: Option<NaiveDate>,
     pub follow_up_time: Option<NaiveTime>,
+    /// The same "Call from my phone" press saved again: the first save stands, nothing new.
+    pub replayed: bool,
 }
 
 #[utoipa::path(
@@ -1399,6 +1401,7 @@ async fn wrap_up(
         moving_on: done.moving_on,
         follow_up_on: done.follow_up_on,
         follow_up_time: done.follow_up_time,
+        replayed: done.replayed,
     }))
 }
 

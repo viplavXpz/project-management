@@ -53,3 +53,17 @@ test('whatsapp instead saves the no-answer and shows the WhatsApp tab in view', 
 	await expect(tab.locator('textarea')).toBeFocused();
 	expect(loads).toBe(0);
 });
+
+test("didn't call closes the form and logs nothing", async ({ page, request }) => {
+	const f = await salesFixture(request);
+	await onLead(page, f);
+	const entries = page.locator('[data-testid="timeline"] > li');
+	const before = await entries.count();
+	await page.getByTestId('call-main').click();
+	const card = page.getByTestId('outcome-form');
+	await expect(card).toBeVisible();
+	await card.getByTestId('didnt-call').click();
+	await expect(card).toHaveCount(0);
+	await expect(entries).toHaveCount(before);
+	await expect(page.getByTestId('call-main')).not.toHaveAttribute('aria-disabled', 'true');
+});
