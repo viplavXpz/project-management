@@ -114,3 +114,14 @@ pub async fn set_attachment(
     .fetch_optional(conn)
     .await
 }
+
+/// Whether some switched-on brochure template has a file or a link (Send brochure has something to
+/// send). Row security keeps it to the caller's studio.
+pub async fn brochure_ready(conn: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select exists (select 1 from app.sales_email_templates \
+         where kind = 'brochure' and active and (attachment_id is not null or link is not null))",
+    )
+    .fetch_one(conn)
+    .await
+}

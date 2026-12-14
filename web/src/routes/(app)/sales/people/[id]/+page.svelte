@@ -289,7 +289,10 @@
 
 	const menu = $derived<MenuEntry[]>([
 		{ label: 'Book meeting', onselect: () => (bookOpen = true) },
-		{ label: 'Send brochure', onselect: () => void brochure?.start() },
+		// Greyed, with the reason in its words, when no brochure has a file (CRM feedback, 14 Dec).
+		person.brochure_ready === false
+			? { label: 'Send brochure (no file yet)', disabled: true }
+			: { label: 'Send brochure', onselect: () => void brochure?.start() },
 		...(canMove ? [{ label: 'Move to…', onselect: () => (moving = true) }] : []),
 		{
 			label: 'Add a number',
@@ -430,7 +433,7 @@
 	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} />
 {/if}
 <BookMeeting personId={person.id} bind:open={bookOpen} button={false} onbooked={() => booked++} />
-<SendBrochure bind:this={brochure} personId={person.id} button={false} />
+<SendBrochure bind:this={brochure} personId={person.id} button={false} ready={person.brochure_ready !== false} />
 
 {#if person.do_not_contact}<p class="flag" data-testid="dnc">Marked do not contact.</p>{/if}
 

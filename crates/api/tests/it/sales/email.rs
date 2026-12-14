@@ -724,3 +724,17 @@ async fn a_reply_from_beyond_the_2000_most_recent_people_is_kept(pool: PgPool) {
     assert_eq!(done.kept, 1, "{done:?}");
     assert!(g.needs_email(oldest).await);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn brochure_ready_is_false_without_a_file_and_true_with_one(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.h.session_for(g.w.rep_a).await;
+    let uri = format!("/api/sales/people/{anita}");
+    let res = g.req(Method::GET, &uri, &s, None, None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body_json(res).await["brochure_ready"], false);
+    brochure_with_file(&g).await;
+    let res = g.req(Method::GET, &uri, &s, None, None).await;
+    assert_eq!(body_json(res).await["brochure_ready"], true);
+}

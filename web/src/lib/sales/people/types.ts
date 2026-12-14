@@ -84,6 +84,8 @@ export interface PersonDetail extends PersonItem {
 	phones: PhoneView[];
 	colleagues: Colleague[];
 	counts: { calls: number };
+	/** Some brochure has a file or a link (CRM feedback, 14 Dec). */
+	brochure_ready?: boolean;
 	/** From the server's lead-page fields (R2): the newest note, and the try limit for "2 of 5".
 	 *  Absent from an API that does not send them yet: the page then shows nothing for them. */
 	last_note?: { text: string; at: string; by: string | null } | null;

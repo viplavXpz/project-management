@@ -18,6 +18,7 @@
 	 *   typed stays (review focus 2).
 	 */
 	import { goto, invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import { onMount, tick } from 'svelte';
 	import { timeOptions } from '$lib/admin/hours';
 	import { api, sendJson } from '$lib/api/client';
@@ -84,6 +85,8 @@
 	} = $props();
 
 	const mutator = useMutator();
+	// Whoever can fix a brochure with no file gets the reason as a link to it.
+	const canEditBrochure = $derived((page.data.me?.sales_caps ?? []).includes('sales.settings'));
 	const kind = $derived(formFor(pending?.connected));
 	let picked = $state<'no_answer' | 'connected'>('no_answer');
 	const form = $derived<'no_answer' | 'connected'>(!pending ? 'connected' : kind === 'either' ? picked : kind);
@@ -498,7 +501,7 @@
 			</label>
 			<div class="extras" role="group" aria-label="Also, if you want">
 				<span class="label">Also</span>
-				<SendBrochure personId={person.id} />
+				<SendBrochure personId={person.id} ready={person.brochure_ready !== false} canEdit={canEditBrochure} />
 				<BookMeeting
 					personId={person.id}
 					onbooked={(m) => {

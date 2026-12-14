@@ -424,6 +424,9 @@ pub struct PersonDetail {
     pub phones: Vec<PhoneView>,
     pub colleagues: Vec<ColleagueView>,
     pub counts: PersonCounts,
+    /// Some brochure template has a file or a link, so Send brochure has something to send (CRM
+    /// feedback, 14 Dec: greyed with the reason otherwise).
+    pub brochure_ready: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -486,6 +489,7 @@ async fn person_detail(
     let (rule, _) = db::sales::day::retry::rule_and_hours(c, StudioId(row.studio_id)).await?;
     detail.tries_max = rule.max_tries;
     detail.meeting_id = list::booked_meeting(c, id, now).await?;
+    detail.brochure_ready = db::sales::google::templates::brochure_ready(c).await?;
     Ok(Some(detail))
 }
 
@@ -544,6 +548,7 @@ fn detail_of(
         phones: phones.into_iter().map(Into::into).collect(),
         colleagues: Vec::new(),
         counts: PersonCounts { calls },
+        brochure_ready: false,
     }
 }
 
