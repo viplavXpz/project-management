@@ -78,6 +78,15 @@
 		if (scroll) tabsEl?.scrollIntoView({ block: 'start', behavior: 'smooth' });
 	}
 
+	/** The WhatsApp tab, in place (no reload), in view, with its box ready: the header button and
+	 *  the outcome form's "WhatsApp instead" (CRM feedback, 14 Dec). */
+	async function openWhatsApp() {
+		await goto(whatsappHref(person.id) + (queued ? '&queue=today' : ''), { replaceState: true, noScroll: true, keepFocus: true });
+		await openTab('whatsapp');
+		await tick();
+		tabsEl?.querySelector<HTMLElement>('[data-testid="wa-tab"] textarea')?.focus();
+	}
+
 	// Older timeline entries, fetched on request; a reload starts again from the newest.
 	let older = $state<TimelinePage['items']>([]);
 	let before = $state<string | null>(null);
@@ -409,10 +418,7 @@
 					aria-disabled={!wa || wa.disabled ? 'true' : undefined}
 					aria-describedby={waReason ? `wa-reason-${person.id}` : callReason ? `call-reason-${person.id}` : undefined}
 					onclick={() => {
-						if (wa && !wa.disabled)
-							void goto(whatsappHref(person.id) + (queued ? '&queue=today' : ''), { shallow: true, replace: true }).then(() =>
-								openTab('whatsapp')
-							);
+						if (wa && !wa.disabled) void openWhatsApp();
 					}}
 					data-testid="person-whatsapp">WhatsApp</button
 				>
@@ -478,7 +484,7 @@
 				<!-- R44: an incoming call's card stands left of the form, never over its choices or Save
 				     (the call card itself is in the header). -->
 				<div use:callBeside={!docked}>
-					<OutcomeForm {person} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} onclose={() => (manual = false)} />
+					<OutcomeForm {person} onwhatsapp={openWhatsApp} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} onclose={() => (manual = false)} />
 				</div>
 			{/if}
 		</aside>
@@ -496,7 +502,7 @@
 		}}
 	>
 		<div class="sheet-form">
-			<OutcomeForm {person} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} bind:dirty={formDirty} bare onclose={() => (manual = false)} />
+			<OutcomeForm {person} onwhatsapp={openWhatsApp} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} bind:dirty={formDirty} bare onclose={() => (manual = false)} />
 		</div>
 		<!-- Last, so the sheet's first field keeps the focus on open and Enter never hangs up. -->
 		<SheetHangUp />

@@ -65,7 +65,10 @@
 	import type { PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
 	import { comesBackText, formFor, noAnswerHeading } from './wrapup-form';
 
-	let { person, pending = null, onclose, next: queueNext, onsave, bare = false, dirty: isDirty = $bindable(false) }: {
+	let { person, pending = null, onclose, next: queueNext, onsave, onwhatsapp, bare = false, dirty: isDirty = $bindable(false) }: {
+		/** "WhatsApp instead": the page opens its WhatsApp tab in place (no reload), in view, with
+		 *  the box ready. Without it, the WhatsApp entry's own address. */
+		onwhatsapp?: () => void;
 		/** Inside a sheet that has its own title (a phone): the heading is kept for screen readers
 		 *  and the focus, not drawn a second time. */
 		bare?: boolean;
@@ -328,7 +331,7 @@
 		void save(() => callItem(personRef, phoneRef).run());
 	}
 	function whatsappInstead() {
-		void save(() => wa?.run());
+		void save(() => (onwhatsapp ? onwhatsapp() : wa?.run()));
 	}
 
 	const isText = (t: EventTarget | null) =>
