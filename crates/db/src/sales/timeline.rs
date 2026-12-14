@@ -21,10 +21,12 @@ pub struct EntryRow {
     pub ref_id: Option<Uuid>,
     pub twenty_id: Option<String>,
     pub created_at: DateTime<Utc>,
+    /// Edited by its author (CRM feedback, 14 Dec).
+    pub edited_at: Option<DateTime<Utc>>,
 }
 
-pub const ENTRY_COLS: &str =
-    "id, studio_id, person_id, at, actor_id, kind, summary, data, ref_id, twenty_id, created_at";
+pub const ENTRY_COLS: &str = "id, studio_id, person_id, at, actor_id, kind, summary, data, ref_id, \
+     twenty_id, created_at, edited_at";
 
 /// Add an entry; also moves the person's `last_activity_at` forward to `e.at`.
 pub async fn add(

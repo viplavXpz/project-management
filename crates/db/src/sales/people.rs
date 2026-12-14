@@ -460,6 +460,8 @@ pub async fn set_status_by(
     let Some((from, studio, owner)) = before else {
         return Err(SetStatusError::NotFound);
     };
+    // The lead as it was, so this outcome can be undone (CRM feedback, 14 Dec).
+    let snapshot = before_of(conn, person).await?;
     let def = status_def(conn, &req.code)
         .await?
         .ok_or(StatusError::UnknownStatus)?;
@@ -501,13 +503,19 @@ pub async fn set_status_by(
                 "follow_up_time": w.follow_up_time,
                 "meeting_at": w.meeting_at,
                 "lost_reason": w.lost_reason,
+                "follow_up_action": w.follow_up_action.map(|a| a.as_str()),
+                "waiting_for": w.waiting_for,
+                "before": snapshot,
             }),
             ref_id: None,
         },
     )
     .await?;
     // A lead reaching DC goes to the closer, when one is set (a job: the move needs the system).
-    super::followups::ask_closer(conn, studio, person, &from, &w.code, now).await?;
+    // Such an outcome cannot be undone: the closer may already be at work on it.
+    if super::followups::ask_closer(conn, studio, person, &from, &w.code, now).await? {
+        mark_handed_on(conn, timeline_id).await?;
+    }
     hint_person(conn, studio, owner.map(UserId), person).await?;
     Ok(StatusChange {
         from,
@@ -714,4 +722,82 @@ pub async fn clear_due_action(
     .execute(conn)
     .await?;
     Ok(done.rows_affected() > 0)
+}
+
+/// The lead as it was just before an outcome (CRM feedback, 14 Dec): kept in the outcome's history
+/// entry (`data.before`), so the outcome can be changed or deleted and the lead put back.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, sqlx::FromRow)]
+pub struct Before {
+    pub status: String,
+    pub lane: String,
+    pub follow_up_on: Option<NaiveDate>,
+    pub follow_up_time: Option<NaiveTime>,
+    pub follow_up_action: Option<String>,
+    pub waiting_for: Option<String>,
+    pub meeting_at: Option<DateTime<Utc>>,
+    pub meeting_remarks: Option<String>,
+    pub lost_reason: Option<String>,
+    pub tries: i32,
+    pub next_try_at: Option<DateTime<Utc>>,
+    pub parked_at: Option<DateTime<Utc>>,
+}
+
+/// The lead's [`Before`] now (read under the row lock the outcome already holds).
+pub async fn before_of(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+) -> Result<Option<Before>, sqlx::Error> {
+    sqlx::query_as(
+        "select status, lane, follow_up_on, follow_up_time, follow_up_action, waiting_for, \
+           meeting_at, meeting_remarks, lost_reason, tries, next_try_at, parked_at \
+         from app.sales_people where id = $1",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(conn)
+    .await
+}
+
+/// Put the lead back as `b` says (undoing an outcome).
+pub async fn restore(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    b: &Before,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.sales_people set status = $2, lane = $3, follow_up_on = $4, \
+           follow_up_time = $5, follow_up_action = $6, waiting_for = $7, meeting_at = $8, \
+           meeting_remarks = $9, lost_reason = $10, tries = $11, next_try_at = $12, \
+           parked_at = $13, updated_at = $14 \
+         where id = $1",
+    )
+    .bind(person.as_uuid())
+    .bind(&b.status)
+    .bind(&b.lane)
+    .bind(b.follow_up_on)
+    .bind(b.follow_up_time)
+    .bind(&b.follow_up_action)
+    .bind(&b.waiting_for)
+    .bind(b.meeting_at)
+    .bind(&b.meeting_remarks)
+    .bind(&b.lost_reason)
+    .bind(b.tries)
+    .bind(b.next_try_at)
+    .bind(b.parked_at)
+    .bind(now)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The outcome `entry` handed the lead on (parked it, moved it to another rep, asked the closer):
+/// it cannot be undone.
+pub async fn mark_handed_on(conn: &mut PgConnection, entry: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.sales_timeline set data = data || '{\"handed_on\": true}'::jsonb where id = $1",
+    )
+    .bind(entry)
+    .execute(conn)
+    .await?;
+    Ok(())
 }

@@ -1,0 +1,377 @@
+//! Edit and delete your own history entries (CRM feedback, 14 Dec), "like Slack": no time limit,
+//! only the author, nobody else's (the sales lead and Admins included).
+//!
+//! - A note: its text is edited; it can be deleted.
+//! - An outcome (a call's wrap-up or a logged status change): its note is always editable. The
+//!   latest one can also be changed (status, Answered or No answer) or deleted, which puts the
+//!   lead back as it was just before it (`data.before`), when nothing changed the lead since.
+//! - A call the browser phone made really rang: its outcome can be changed, never deleted.
+//! - Anything else (email, WhatsApp, meeting, import, owner move, next action) is not edited.
+
+use chrono::{DateTime, Utc};
+use domain::ids::{StudioId, UserId};
+use domain::sales::crm::wrapup::summary_text;
+use domain::sales::ids::SalesPersonId;
+use domain::sales::status::{SetStatus, StatusError, apply_status, plain_change};
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use super::status::{StatusFail, check_reason};
+use crate::sales::people::{self, Before};
+use crate::sales::timeline::{ENTRY_COLS, EntryRow};
+use crate::sales::day;
+
+/// Why an edit or a delete is refused.
+#[derive(Debug, thiserror::Error)]
+pub enum EditFail {
+    /// Not there, or not the caller's to see (404).
+    #[error("not found")]
+    NotFound,
+    /// Someone else's entry (403 `not_your_entry`).
+    #[error("not_your_entry")]
+    NotYours,
+    /// This kind of entry, or this change of it, cannot be made (409 `cannot_edit`).
+    #[error("cannot_edit")]
+    CannotEdit,
+    /// A browser call's outcome is changed, never deleted (409 `real_call`).
+    #[error("real_call")]
+    RealCall,
+    #[error("{0}")]
+    Status(#[from] StatusFail),
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
+}
+
+impl From<StatusError> for EditFail {
+    fn from(e: StatusError) -> Self {
+        EditFail::Status(StatusFail::Status(e))
+    }
+}
+
+/// The kinds a later entry blocks undo with: they changed the lead the snapshot would put back.
+const CHANGES_THE_LEAD: &str =
+    "('call', 'status', 'next_action', 'meeting', 'owner', 'onboarded', 'change')";
+
+/// One entry (row security keeps it to what the caller sees).
+pub async fn entry(conn: &mut PgConnection, id: Uuid) -> Result<Option<EntryRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "select {ENTRY_COLS} from app.sales_timeline where id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+}
+
+fn is_outcome(e: &EntryRow) -> bool {
+    matches!(e.kind.as_str(), "call" | "status")
+}
+
+fn mine(e: &EntryRow, actor: UserId) -> bool {
+    e.actor_id == Some(actor.as_uuid())
+}
+
+/// Why the latest-outcome changes (status, result, delete) are not offered for `e`, or `None`
+/// when they are: `no_snapshot`, `later_change`, `not_yours`, `handed_on`.
+pub async fn undo_block(
+    conn: &mut PgConnection,
+    e: &EntryRow,
+    actor: UserId,
+) -> Result<Option<&'static str>, sqlx::Error> {
+    if !mine(e, actor) {
+        return Ok(Some("not_yours"));
+    }
+    if !is_outcome(e) || e.data.get("before").is_none_or(Value::is_null) {
+        return Ok(Some("no_snapshot"));
+    }
+    if e.data["handed_on"] == json!(true) {
+        return Ok(Some("handed_on"));
+    }
+    let owner: Option<Option<Uuid>> =
+        sqlx::query_scalar("select owner_id from app.sales_people where id = $1")
+            .bind(e.person_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    if owner.flatten() != Some(actor.as_uuid()) {
+        return Ok(Some("not_yours"));
+    }
+    let later: bool = sqlx::query_scalar(&format!(
+        "select exists (select 1 from app.sales_timeline \
+         where person_id = $1 and (at, id) > ($2, $3) and kind in {CHANGES_THE_LEAD})"
+    ))
+    .bind(e.person_id)
+    .bind(e.at)
+    .bind(e.id)
+    .fetch_one(conn)
+    .await?;
+    Ok(later.then_some("later_change"))
+}
+
+/// The earlier text of an edited entry, kept for audit (`data.edits`, never sent to the page).
+fn with_edit(data: &Value, old: &str, now: DateTime<Utc>) -> Value {
+    let mut d = data.clone();
+    if !d.is_object() {
+        d = json!({});
+    }
+    let mut edits = d["edits"].as_array().cloned().unwrap_or_default();
+    edits.push(json!({ "at": now, "text": old }));
+    d["edits"] = Value::Array(edits);
+    d
+}
+
+async fn rewrite(
+    conn: &mut PgConnection,
+    id: Uuid,
+    summary: &str,
+    data: &Value,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.sales_timeline set summary = $2, data = $3, edited_at = $4 where id = $1",
+    )
+    .bind(id)
+    .bind(summary)
+    .bind(data)
+    .bind(now)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The attempt a call outcome's summary names: stored from 14 Dec, read from the words before.
+fn attempt_of(e: &EntryRow) -> i32 {
+    if let Some(n) = e.data["attempt"].as_i64() {
+        return i32::try_from(n).unwrap_or(0);
+    }
+    e.summary
+        .split("attempt ")
+        .nth(1)
+        .and_then(|t| t.split('.').next())
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// Edit the note of your own note or outcome. `text` is already cleaned (not empty).
+pub async fn edit_text(
+    conn: &mut PgConnection,
+    actor: UserId,
+    e: &EntryRow,
+    text: &str,
+    now: DateTime<Utc>,
+) -> Result<(), EditFail> {
+    if !mine(e, actor) {
+        return Err(EditFail::NotYours);
+    }
+    match e.kind.as_str() {
+        "note" => {
+            let data = with_edit(&e.data, &e.summary, now);
+            rewrite(conn, e.id, text, &data, now).await?;
+        }
+        "call" => {
+            let old = e.data["remark"].as_str().unwrap_or("").to_string();
+            let mut data = with_edit(&e.data, &old, now);
+            data["remark"] = json!(text);
+            let to_label = e.data["to_label"].as_str().unwrap_or("").to_string();
+            let connected = e.data["connected"].as_bool().unwrap_or(false);
+            // The tries in the words stay as they were written.
+            let summary = summary_text(&to_label, connected, Some(text), attempt_of(e));
+            rewrite(conn, e.id, &summary, &data, now).await?;
+        }
+        _ => return Err(EditFail::CannotEdit),
+    }
+    Ok(())
+}
+
+/// Delete your own note.
+pub async fn delete_note(
+    conn: &mut PgConnection,
+    actor: UserId,
+    e: &EntryRow,
+) -> Result<(), EditFail> {
+    if !mine(e, actor) {
+        return Err(EditFail::NotYours);
+    }
+    if e.kind != "note" {
+        return Err(EditFail::CannotEdit);
+    }
+    sqlx::query("delete from app.sales_timeline where id = $1")
+        .bind(e.id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+fn before_of_entry(e: &EntryRow) -> Option<Before> {
+    serde_json::from_value(e.data.get("before")?.clone()).ok()
+}
+
+/// The source of a call outcome's call (`browser` or `phone`).
+fn source_of(e: &EntryRow) -> &str {
+    e.data["source"].as_str().unwrap_or("phone")
+}
+
+/// Delete your latest outcome: the lead goes back as it was before it; a "Call from my phone" call
+/// record goes too, so the counts no longer count it.
+pub async fn delete_outcome(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    actor: UserId,
+    e: &EntryRow,
+    now: DateTime<Utc>,
+) -> Result<(), EditFail> {
+    if !mine(e, actor) {
+        return Err(EditFail::NotYours);
+    }
+    if !is_outcome(e) {
+        return Err(EditFail::CannotEdit);
+    }
+    if e.kind == "call" && source_of(e) == "browser" {
+        return Err(EditFail::RealCall);
+    }
+    lock_person(conn, e.person_id).await?;
+    if undo_block(conn, e, actor).await?.is_some() {
+        return Err(EditFail::CannotEdit);
+    }
+    let before = before_of_entry(e).ok_or(EditFail::CannotEdit)?;
+    let person = SalesPersonId(e.person_id);
+    people::restore(conn, person, &before, now).await?;
+    sqlx::query("delete from app.sales_timeline where id = $1")
+        .bind(e.id)
+        .execute(&mut *conn)
+        .await?;
+    if e.kind == "call"
+        && let Some(call) = e.ref_id
+    {
+        sqlx::query("delete from app.sales_calls where id = $1")
+            .bind(call)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query(
+            "update app.sales_people set last_call_at = \
+               (select max(started_at) from app.sales_calls where person_id = $1) where id = $1",
+        )
+        .bind(e.person_id)
+        .execute(&mut *conn)
+        .await?;
+    }
+    let owner = owner_of(conn, e.person_id).await?;
+    people::hint_person(conn, studio, owner, person).await?;
+    Ok(())
+}
+
+/// What a change of the latest outcome asks for: the result (a call) and the status.
+#[derive(Debug, Clone, Default)]
+pub struct ChangeOutcome {
+    pub connected: Option<bool>,
+    pub status: Option<SetStatus>,
+}
+
+/// Change your latest outcome in place (same entry, same time): the lead is put back as it was
+/// before it, then the new choice is applied as a fresh outcome would.
+pub async fn change_outcome(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    actor: UserId,
+    e: &EntryRow,
+    ch: &ChangeOutcome,
+    now: DateTime<Utc>,
+) -> Result<(), EditFail> {
+    if !mine(e, actor) {
+        return Err(EditFail::NotYours);
+    }
+    if !is_outcome(e) {
+        return Err(EditFail::CannotEdit);
+    }
+    lock_person(conn, e.person_id).await?;
+    if undo_block(conn, e, actor).await?.is_some() {
+        return Err(EditFail::CannotEdit);
+    }
+    let before = before_of_entry(e).ok_or(EditFail::CannotEdit)?;
+    let person = SalesPersonId(e.person_id);
+    // The choice: the new status, or the one the outcome set.
+    let current_to = e.data["to"].as_str().unwrap_or(&before.status).to_string();
+    let req = ch.status.clone().unwrap_or(SetStatus {
+        code: current_to,
+        follow_up_on: e.data["follow_up_on"]
+            .as_str()
+            .and_then(|d| d.parse().ok()),
+        ..Default::default()
+    });
+    let def = people::status_def(conn, &req.code)
+        .await?
+        .ok_or(StatusError::UnknownStatus)?;
+    plain_change(&before.status, &req.code)?;
+    check_reason(&before.status, &def, &req)?;
+    let w = apply_status(&def, &req)?;
+    people::restore(conn, person, &before, now).await?;
+    people::write_status_fields(conn, person, &w, w.reset_retry && before.status != w.code, now)
+        .await?;
+    let names = people::status_names(conn).await?;
+    let from_label = names.label(&before.status);
+    let to_label = names.label(&w.code);
+    let mut data = e.data.clone();
+    data["to"] = json!(w.code);
+    data["from_label"] = json!(from_label);
+    data["to_label"] = json!(to_label);
+    data["follow_up_on"] = json!(w.follow_up_on);
+    data["follow_up_time"] = json!(w.follow_up_time);
+    data["follow_up_action"] = json!(w.follow_up_action.map(|a| a.as_str()));
+    data["waiting_for"] = json!(w.waiting_for);
+    let summary = if e.kind == "call" {
+        let connected = ch
+            .connected
+            .unwrap_or_else(|| e.data["connected"].as_bool().unwrap_or(false));
+        // The try is counted again on the lead as it was: a change to No answer counts it, a
+        // change to Answered does not.
+        let outcome = day::record_attempt(conn, studio, person, connected, now).await?;
+        data["connected"] = json!(connected);
+        data["attempt"] = json!(outcome.tries);
+        if let Some(call) = e.ref_id {
+            sqlx::query(
+                "update app.sales_calls set result = $2, \
+                   answered_at = case when $3 then coalesce(answered_at, started_at) else null end \
+                 where id = $1",
+            )
+            .bind(call)
+            .bind(if connected { "answered" } else { "no_answer" })
+            .bind(connected)
+            .execute(&mut *conn)
+            .await?;
+        }
+        if outcome.parked || outcome.moving_on {
+            data["handed_on"] = json!(true);
+        }
+        summary_text(
+            &to_label,
+            connected,
+            e.data["remark"].as_str(),
+            outcome.tries,
+        )
+    } else if before.status == w.code {
+        to_label.clone()
+    } else {
+        format!("{from_label} → {to_label}")
+    };
+    rewrite(conn, e.id, &summary, &data, now).await?;
+    let owner = owner_of(conn, e.person_id).await?;
+    people::hint_person(conn, studio, owner, person).await?;
+    Ok(())
+}
+
+/// Hold the lead's row while an outcome is undone (one change of a person at a time).
+async fn lock_person(conn: &mut PgConnection, person: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("select 1 from app.sales_people where id = $1 for update")
+        .bind(person)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+async fn owner_of(conn: &mut PgConnection, person: Uuid) -> Result<Option<UserId>, sqlx::Error> {
+    let owner: Option<Option<Uuid>> =
+        sqlx::query_scalar("select owner_id from app.sales_people where id = $1")
+            .bind(person)
+            .fetch_optional(conn)
+            .await?;
+    Ok(owner.flatten().map(UserId))
+}

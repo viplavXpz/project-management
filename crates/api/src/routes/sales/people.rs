@@ -68,6 +68,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/sales/people/{id}/status", post(set_status))
         .route("/api/sales/people/{id}/timeline", get(timeline_page))
         .route("/api/sales/people/{id}/notes", post(add_note))
+        .route(
+            "/api/sales/timeline/{entry_id}",
+            patch(edit_entry).delete(delete_entry),
+        )
         .route("/api/sales/people/{id}/wrap-up", post(wrap_up))
         .route(
             "/api/sales/companies",
@@ -1232,6 +1236,13 @@ pub struct TimelineItem {
     pub from_label: Option<String>,
     /// A status change or wrap-up: the name of the status after.
     pub to_label: Option<String>,
+    /// The caller wrote it: they may edit it (CRM feedback, 14 Dec).
+    pub mine: bool,
+    /// Edited by its author: the page says "(edited)".
+    pub edited: bool,
+    /// The caller's latest outcome on the lead, which can still be changed or deleted (nothing
+    /// changed the lead since).
+    pub can_undo: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -1267,7 +1278,11 @@ fn item_of(
     e: timeline::EntryRow,
     names: &HashMap<Uuid, String>,
     statuses: &domain::sales::status::StatusNames,
+    me: UserId,
+    can_undo: bool,
 ) -> TimelineItem {
+    let mine = e.actor_id == Some(me.as_uuid());
+    let edited = e.edited_at.is_some();
     let kind = EntryKind::parse(&e.kind);
     let keys = match (kind, e.data["from"].as_str(), e.data["to"].as_str()) {
         (Some(k @ (EntryKind::Status | EntryKind::Call)), Some(from), Some(to)) => {
@@ -1304,10 +1319,21 @@ fn item_of(
         actor_id: e.actor_id,
         kind: e.kind,
         summary,
-        data: e.data,
+        // The earlier texts and the snapshot are kept for audit and undo, not shown.
+        data: match e.data {
+            serde_json::Value::Object(mut m) => {
+                m.remove("edits");
+                m.remove("before");
+                serde_json::Value::Object(m)
+            }
+            other => other,
+        },
         ref_id: e.ref_id,
         from_label,
         to_label,
+        mine,
+        edited,
+        can_undo,
     }
 }
 
@@ -1339,16 +1365,130 @@ async fn timeline_page(
         let actors: Vec<Uuid> = rows.iter().filter_map(|r| r.actor_id).collect();
         let names = actor_names(c, &actors).await?;
         let statuses = people::status_names(c).await?;
+        // Only the caller's newest outcome can be undone: ask for that one only.
+        let mut undo_id = None;
+        if let Some(e) = rows
+            .iter()
+            .find(|r| matches!(r.kind.as_str(), "call" | "status"))
+            && e.actor_id == Some(p.user_id.as_uuid())
+            && db::sales::crm::edits::undo_block(c, e, p.user_id).await?.is_none()
+        {
+            undo_id = Some(e.id);
+        }
         Ok::<_, Fail>(TimelinePage {
             items: rows
                 .into_iter()
-                .map(|r| item_of(r, &names, &statuses))
+                .map(|r| {
+                    let undo = undo_id == Some(r.id);
+                    item_of(r, &names, &statuses, p.user_id, undo)
+                })
                 .collect(),
             next_before,
         })
     })
     .await?;
     Ok(Json(page))
+}
+
+/// `PATCH /api/sales/timeline/{entry_id}`: edit your own entry (CRM feedback, 14 Dec). `text`
+/// edits a note or an outcome's note; `connected` and `status` change your latest outcome.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntryEdit {
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub connected: Option<bool>,
+    #[serde(default)]
+    pub status: Option<SetStatus>,
+}
+
+fn edit_fail(e: db::sales::crm::edits::EditFail) -> Fail {
+    use db::sales::crm::edits::EditFail as E;
+    match e {
+        E::NotFound => not_found(),
+        E::NotYours => coded(StatusCode::FORBIDDEN, "not_your_entry"),
+        E::CannotEdit => coded(StatusCode::CONFLICT, "cannot_edit"),
+        E::RealCall => coded(StatusCode::CONFLICT, "real_call"),
+        E::Status(s) => status_fail(s),
+        E::Db(d) => d.into(),
+    }
+}
+
+#[utoipa::path(
+    patch, path = "/api/sales/timeline/{entry_id}", tag = "sales",
+    security(("session" = [])),
+    params(("entry_id" = Uuid, Path)),
+    request_body = EntryEdit,
+    responses((status = 204), (status = 403, description = "not_your_entry"), (status = 404), (status = 409, description = "cannot_edit"), (status = 422))
+)]
+async fn edit_entry(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path(entry_id): Path<Uuid>,
+    body: Result<Json<EntryEdit>, JsonRejection>,
+) -> Result<StatusCode, Fail> {
+    use db::sales::crm::edits;
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        let b = json_body(body)?;
+        let e = edits::entry(c, entry_id).await?.ok_or_else(not_found)?;
+        if let Some(t) = &b.text {
+            let text = record::clean_text(t, NOTE_MAX_CHARS)
+                .map_err(|Invalid| unprocessable("invalid_note"))?
+                .ok_or_else(|| unprocessable("empty_note"))?;
+            edits::edit_text(c, p.user_id, &e, &text, now)
+                .await
+                .map_err(edit_fail)?;
+        }
+        if b.connected.is_some() || b.status.is_some() {
+            // The note above is already in the entry: read it again.
+            let e = edits::entry(c, entry_id).await?.ok_or_else(not_found)?;
+            edits::change_outcome(
+                c,
+                p.studio_id,
+                p.user_id,
+                &e,
+                &edits::ChangeOutcome {
+                    connected: b.connected,
+                    status: b.status.clone(),
+                },
+                now,
+            )
+            .await
+            .map_err(edit_fail)?;
+        }
+        Ok::<_, Fail>(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    delete, path = "/api/sales/timeline/{entry_id}", tag = "sales",
+    security(("session" = [])),
+    params(("entry_id" = Uuid, Path)),
+    responses((status = 204), (status = 403, description = "not_your_entry"), (status = 404), (status = 409, description = "cannot_edit or real_call"))
+)]
+async fn delete_entry(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path(entry_id): Path<Uuid>,
+) -> Result<StatusCode, Fail> {
+    use db::sales::crm::edits;
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        let e = edits::entry(c, entry_id).await?.ok_or_else(not_found)?;
+        if e.kind == "note" {
+            edits::delete_note(c, p.user_id, &e).await
+        } else {
+            edits::delete_outcome(c, p.studio_id, p.user_id, &e, now).await
+        }
+        .map_err(edit_fail)?;
+        Ok::<_, Fail>(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -1393,6 +1533,9 @@ async fn add_note(
             ref_id: None,
             from_label: None,
             to_label: None,
+            mine: true,
+            edited: false,
+            can_undo: false,
         })
     })
     .await?;
@@ -1973,6 +2116,8 @@ async fn statuses(
         set_status,
         timeline_page,
         add_note,
+        edit_entry,
+        delete_entry,
         wrap_up,
         list_companies,
         create_company,
@@ -1999,6 +2144,7 @@ async fn statuses(
         PatchPhone,
         TimelineItem,
         TimelinePage,
+        EntryEdit,
         SalesNoteBody,
         WrapUpResponse,
         WrapUp,

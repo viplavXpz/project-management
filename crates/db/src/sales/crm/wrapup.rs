@@ -149,6 +149,8 @@ pub async fn wrap_up(
     // Visibility is decided here, once: a covering rep keeps the covered person to the end of
     // this wrap-up even when the new follow-up or retry falls after the cover.
     super::status::hold_cover(conn, person).await?;
+    // The lead as it was, so this outcome can be changed or undone (CRM feedback, 14 Dec).
+    let snapshot = people::before_of(conn, person).await?;
     let mut plan = plan(&current, w)?;
     // "Later today": a call-back a few hours on, on the clock of the rep whose Today it lands on.
     if plan.later_today
@@ -269,7 +271,8 @@ pub async fn wrap_up(
     }
     let outcome = day::record_attempt(conn, studio, person, w.connected, now).await?;
     // A lead reaching DC goes to the closer, when one is set.
-    crate::sales::followups::ask_closer(conn, studio, person, &current, &after, now).await?;
+    let asked_closer =
+        crate::sales::followups::ask_closer(conn, studio, person, &current, &after, now).await?;
     // The names of the day go with the entry: a later rename leaves it as it was written.
     let names = people::status_names(conn).await?;
     let (from_label, to_label) = (names.label(&current), names.label(&after));
@@ -303,6 +306,9 @@ pub async fn wrap_up(
                 "remark": plan.remark,
                 "follow_up_on": status_write.as_ref().and_then(|s| s.follow_up_on),
                 "lost_reason": lost_reason,
+                "attempt": outcome.tries,
+                "before": snapshot,
+                "handed_on": asked_closer || outcome.parked || outcome.moving_on,
             }),
             ref_id: Some(call_id.as_uuid()),
         },
