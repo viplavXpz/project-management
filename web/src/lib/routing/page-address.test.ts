@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isPageAddress as match } from './page-address';
+import { isPageAddress as match } from '../../params';
 
 describe('the catch-all Not found claims page addresses only', () => {
 	it('takes an address a page could have', () => {
