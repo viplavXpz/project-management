@@ -15,7 +15,14 @@
 	import { WHY_NOT } from './composer';
 	import type { EmailView } from './types';
 
-	let { personId }: { personId: string } = $props();
+	let { personId, onactiondone }: {
+		personId: string;
+		/** An email did the lead's due Email next action: the page asks "What next?" (CRM feedback,
+		 *  14 Dec). */
+		onactiondone?: () => void;
+	} = $props();
+	// Opened for a due Email next action (`?compose=followup`): start from the follow-up template.
+	const followUp = $derived(page.url.searchParams.get('compose') === 'followup');
 
 	let view = $state<EmailView | null>(null);
 	let failed = $state('');
@@ -93,7 +100,16 @@
 		{/if}
 
 		{#if view.google.state === 'connected' && !personBlock}
-			<EmailComposer {personId} {view} bind:threadId onsent={load} />
+			<EmailComposer
+				{personId}
+				{view}
+				{followUp}
+				bind:threadId
+				onsent={(done) => {
+					void load();
+					if (done) onactiondone?.();
+				}}
+			/>
 		{/if}
 	{/if}
 </section>

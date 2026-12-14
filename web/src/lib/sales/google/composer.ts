@@ -12,6 +12,8 @@ export type TemplateChoice = {
 	unknown_tokens: string[];
 	has_attachment: boolean;
 	link?: string | null;
+	/** The template an Email next action opens with (CRM feedback, 14 Dec). */
+	for_follow_ups?: boolean;
 };
 
 export type Draft = { subject: string; body: string; templateId: string | null; warning: string | null };

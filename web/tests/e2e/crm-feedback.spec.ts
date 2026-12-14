@@ -106,3 +106,26 @@ test('a refused next action keeps what was typed', async ({ page, request }) => 
 	await expect(dialog).toContainText('Keep what we are waiting for under 200 characters.');
 	await expect(words).toHaveValue('PO from Ravi');
 });
+
+test('an email action due today opens on the Email tab and never dials', async ({ page, request }) => {
+	const f = await salesFixture(request);
+	const anita = anitaOf(f);
+	await page.route('tel:*', (r) => r.abort());
+	await signInAs(page, f.rep_a.email);
+	// Anita's next action: an email, due today.
+	const detail = await (await page.request.get(`/api/sales/people/${anita.id}`)).json();
+	const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+	const res = await page.request.patch(`/api/sales/people/${anita.id}`, {
+		data: { updated_at: detail.updated_at, follow_up_on: today, follow_up_action: 'email', waiting_for: 'A reply to my email' }
+	});
+	expect(res.ok(), await res.text()).toBeTruthy();
+	await page.goto('/sales/today');
+	await hydrated(page);
+	const button = page.getByRole('link', { name: `Email ${anita.name}` }).first();
+	await expect(button).toBeVisible();
+	await button.click();
+	await hydrated(page);
+	await expect(page.getByRole('tab', { name: 'Email' })).toHaveAttribute('aria-selected', 'true');
+	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
+	expect(page.url()).not.toContain('call=1');
+});

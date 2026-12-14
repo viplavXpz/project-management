@@ -95,7 +95,8 @@
 				subject: t.subject,
 				body: t.body,
 				link: t.link?.trim() ? t.link.trim() : null,
-				active: t.active
+				active: t.active,
+				for_follow_ups: !!t.for_follow_ups
 			}))
 		};
 		const r = await mutator.run<TemplateRow[]>(() => sendJson(fetch, 'PUT', '/api/sales/email/templates', body), {
@@ -177,6 +178,21 @@
 					<fieldset class="template" data-testid="email-template-row">
 						<legend>{t.name || 'New template'}</legend>
 						<label class="check"><input type="checkbox" class="switch" role="switch" bind:checked={t.active} /> In use</label>
+						{#if t.kind === 'email'}
+							<!-- One per studio: ticking it unticks the others when saved (CRM feedback, 14 Dec). -->
+							<label class="check"
+								><input
+									type="checkbox"
+									checked={!!t.for_follow_ups}
+									onchange={(e) => {
+										const on = e.currentTarget.checked;
+										for (const o of templates) if (o !== t) o.for_follow_ups = false;
+										t.for_follow_ups = on;
+									}}
+									data-testid="template-follow-up"
+								/> Use for follow-ups</label
+							>
+						{/if}
 						<p class="hint">{t.active ? 'Reps can pick it.' : 'Reps cannot pick it while this is off.'}</p>
 						{#if !t.id}
 							<Field label="Kind">

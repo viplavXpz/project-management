@@ -145,6 +145,9 @@ pub struct WaSendBody {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct WaSendResult {
     pub message: WaMessage,
+    /// It did the lead's WhatsApp next action that was due, now cleared: the page asks "What
+    /// next?" (CRM feedback, 14 Dec).
+    pub next_action_cleared: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -515,6 +518,7 @@ async fn deliver(
                 StatusCode::CREATED,
                 Json(WaSendResult {
                     message: message_out(&m, media),
+                    next_action_cleared: false,
                 }),
             )
                 .into_response());
@@ -568,6 +572,17 @@ async fn deliver(
                 }
                 // Replying handles the WhatsApp flag, up to what the rep had seen.
                 flags::clear(c, person, Channel::WhatsApp, seen_at).await?;
+                // A due WhatsApp next action is done (CRM feedback, 14 Dec).
+                let today = now
+                    .with_timezone(&go.zone.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::Asia::Kolkata))
+                    .date_naive();
+                let cleared = db::sales::people::clear_due_action(
+                    c,
+                    person,
+                    domain::sales::status::FollowUpAction::WhatsApp,
+                    today,
+                )
+                .await?;
                 if let Some(owner) = go.owner {
                     live::hint_user(
                         c,
@@ -578,13 +593,15 @@ async fn deliver(
                     )
                     .await?;
                 }
-                Ok::<_, ApiError>(m)
+                Ok::<_, ApiError>((m, cleared))
             })
             .await?;
+            let (message, cleared) = message;
             Ok((
                 StatusCode::CREATED,
                 Json(WaSendResult {
                     message: message_out(&message, None),
+                    next_action_cleared: cleared,
                 }),
             )
                 .into_response())

@@ -693,3 +693,25 @@ pub async fn assign_person(
     }
     live::hint_all(conn, studio, SalesTopic::Board, None).await
 }
+
+/// An Email or WhatsApp next action was done (CRM feedback, 14 Dec): one sent from the lead page to
+/// a lead whose next action is of that `kind` and due on `today` or earlier clears it (no entry:
+/// the email or message is the record). True when it cleared one.
+pub async fn clear_due_action(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    kind: domain::sales::status::FollowUpAction,
+    today: NaiveDate,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "update app.sales_people set follow_up_on = null, follow_up_time = null, \
+           follow_up_action = null, waiting_for = null \
+         where id = $1 and follow_up_action = $2 and follow_up_on <= $3",
+    )
+    .bind(person.as_uuid())
+    .bind(kind.as_str())
+    .bind(today)
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}

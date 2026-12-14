@@ -577,6 +577,8 @@ pub struct EmailTemplateChoice {
     /// Tokens the template uses that the tool does not know (left as written).
     pub unknown_tokens: Vec<String>,
     pub has_attachment: bool,
+    /// The template an Email next action opens with.
+    pub for_follow_ups: bool,
     pub link: Option<String>,
 }
 
@@ -675,6 +677,7 @@ async fn email_view(
                         body: r.body,
                         unknown_tokens: r.unknown,
                         has_attachment: t.attachment_id.is_some(),
+                        for_follow_ups: t.for_follow_ups,
                         link: t.link,
                     }
                 })
@@ -711,6 +714,9 @@ pub struct SentEmail {
     pub thread_id: Uuid,
     /// The address it went to.
     pub to: String,
+    /// It did the lead's Email next action that was due, which is now cleared: the page asks
+    /// "What next?" (CRM feedback, 14 Dec).
+    pub next_action_cleared: bool,
 }
 
 /// The `Idempotency-Key` header: `Ok(None)` when absent; a malformed one is `400`.
@@ -907,12 +913,24 @@ async fn deliver(
         )
         .await?;
         inbox::clear(c, person, Channel::Email, now).await?;
+        let zone = rep_zone(c, me).await?;
+        let today = now
+            .with_timezone(&zone.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::Asia::Kolkata))
+            .date_naive();
+        let cleared = people::clear_due_action(
+            c,
+            person,
+            domain::sales::status::FollowUpAction::Email,
+            today,
+        )
+        .await?;
         let owner = people::person(c, person).await?.and_then(|p| p.owner());
         people::hint_person(c, studio, owner, person).await?;
         let answer = serde_json::to_value(SentEmail {
             id: msg,
             thread_id: thread,
             to: ready.to.clone(),
+            next_action_cleared: cleared,
         })
         .map_err(|_| ApiError::Internal("answer"))?;
         if let Some(k) = &key {
@@ -1078,6 +1096,8 @@ pub struct EmailTemplateOut {
     pub subject: String,
     pub body: String,
     pub link: Option<String>,
+    /// The template an Email next action opens with (CRM feedback, 14 Dec).
+    pub for_follow_ups: bool,
     pub active: bool,
     pub file: Option<EmailTemplateFile>,
 }
@@ -1097,6 +1117,9 @@ pub struct EmailTemplateIn {
     #[serde(default)]
     pub link: Option<String>,
     #[serde(default = "yes")]
+    /// Ticking it unticks any other.
+    #[serde(default)]
+    pub for_follow_ups: bool,
     pub active: bool,
 }
 
@@ -1128,6 +1151,7 @@ async fn templates_out(c: &mut sqlx::PgConnection) -> Result<Vec<EmailTemplateOu
             subject: t.subject,
             body: t.body,
             link: t.link,
+            for_follow_ups: t.for_follow_ups,
             active: t.active,
             file,
         });
@@ -1205,6 +1229,7 @@ async fn save_templates(
                     body: &t.body,
                     link,
                     active: t.active,
+                    for_follow_ups: t.for_follow_ups,
                 },
                 now,
             )

@@ -16,13 +16,17 @@
 		personId,
 		view,
 		threadId = $bindable(null),
-		onsent
+		onsent,
+		followUp = false
 	}: {
 		personId: string;
 		view: EmailView;
 		/** Reply in this thread (one of the rep's own); null starts a new one. */
 		threadId?: string | null;
-		onsent?: () => void;
+		/** Sent; `actionDone` when it did the lead's due Email next action (CRM feedback, 14 Dec). */
+		onsent?: (actionDone?: boolean) => void;
+		/** Opened for a due Email next action: start from the follow-up template. */
+		followUp?: boolean;
 	} = $props();
 
 	let subject = $state('');
@@ -53,11 +57,20 @@
 		if (replyTo && subject === '') subject = /^re:/i.test(replyTo.subject) ? replyTo.subject : `Re: ${replyTo.subject}`;
 	});
 
+	// A due Email next action opens with the follow-up template, once.
+	let followUpUsed = false;
+	$effect(() => {
+		if (!followUp || followUpUsed) return;
+		const t = emailTemplates.find((x) => x.for_follow_ups);
+		followUpUsed = true;
+		if (t && subject === '' && body === '') choose(t.id);
+	});
+
 	async function send(event: SubmitEvent) {
 		event.preventDefault();
 		if (blocked) return;
 		message = '';
-		const result = await mutator.run(
+		const result = await mutator.run<{ next_action_cleared?: boolean }>(
 			() =>
 				postJson(fetch, `/api/sales/email/${personId}/send`, {
 					subject: subject.trim(),
@@ -69,13 +82,13 @@
 				done: `Email sent to ${view.address ?? view.name}`,
 				invalidate: false,
 				messages: { ...WHY_NOT, request_in_progress: 'This email is already being sent.' },
-				onOk: () => {
+				onOk: (d) => {
 					subject = '';
 					body = '';
 					templateId = '';
 					warning = null;
 					threadId = null;
-					onsent?.();
+					onsent?.(d?.next_action_cleared === true);
 				}
 			}
 		);

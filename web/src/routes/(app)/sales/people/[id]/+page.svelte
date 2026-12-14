@@ -48,7 +48,7 @@
 	import OutcomeForm from '$lib/sales/people/OutcomeForm.svelte';
 	import PersonHeader from '$lib/sales/people/PersonHeader.svelte';
 	import SetNextAction from '$lib/sales/people/SetNextAction.svelte';
-	import { nextActionText, speaksForItself } from '$lib/sales/people/next-action';
+	import { dueAction, nextActionText, speaksForItself } from '$lib/sales/people/next-action';
 	import Timeline from '$lib/sales/people/Timeline.svelte';
 	import { shortWhen } from '$lib/sales/people/timeline-words';
 	import { currentZone } from '$lib/format';
@@ -202,8 +202,13 @@
 		url.searchParams.delete('call');
 		replaceState(url.pathname + url.search, page.state);
 	}
+	// A due Email or WhatsApp next action: that is the main button, and the page never dials by
+	// itself (CRM feedback, 14 Dec).
+	const due = $derived(dueAction(person, repZone.today()));
+	const writes = $derived(due === 'email' || due === 'whatsapp');
 	$effect(() => {
 		if (autoCalledFor === personId || !shouldAutoCall(page.url.searchParams)) return;
+		if (writes) return;
 		const s = phone.state;
 		const ready = s.configKnown && (!s.calling || s.narrow || s.dock !== 'offline');
 		// In the calling layout the queue is read first: once called, a lead leaves Today's
@@ -411,7 +416,7 @@
 				<button
 					type="button"
 					class="btn call"
-					class:quiet={callTone(formOpen) === 'quiet'}
+					class:quiet={callTone(formOpen) === 'quiet' || writes}
 					aria-disabled={callReason ? 'true' : undefined}
 					aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
 					aria-keyshortcuts="Alt+C"
@@ -426,7 +431,8 @@
 				{#if waReason}<span class="call-reason" id="wa-reason-{person.id}" data-testid="wa-reason">{waReason}</span>{/if}
 				<button
 					type="button"
-					class="btn quiet"
+					class="btn"
+					class:quiet={due !== 'whatsapp' || formOpen}
 					aria-disabled={!wa || wa.disabled ? 'true' : undefined}
 					aria-describedby={waReason ? `wa-reason-${person.id}` : callReason ? `call-reason-${person.id}` : undefined}
 					onclick={() => {
@@ -434,7 +440,7 @@
 					}}
 					data-testid="person-whatsapp">WhatsApp</button
 				>
-				<button type="button" class="btn quiet" onclick={() => void openTab('email')} data-testid="person-email">Email</button>
+				<button type="button" class="btn" class:quiet={due !== 'email' || formOpen} onclick={() => void openTab('email')} data-testid="person-email">Email</button>
 			</div>
 		</div>
 	{/snippet}
@@ -533,9 +539,9 @@
 			{:else if value === 'calls'}
 				<CallsTab personId={person.id} />
 			{:else if value === 'whatsapp'}
-				<WhatsAppTab personId={person.id} />
+				<WhatsAppTab personId={person.id} onactiondone={() => setNext('What next?')} />
 			{:else if value === 'email'}
-				<EmailTab personId={person.id} />
+				<EmailTab personId={person.id} onactiondone={() => setNext('What next?')} />
 			{:else if value === 'company' && person.company_id}
 				<CompanyPeople people={person.colleagues} companyId={person.company_id} companyName={person.company_name ?? 'this company'} />
 			{/if}

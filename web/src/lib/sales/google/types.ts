@@ -57,6 +57,8 @@ export type TemplateRow = {
 	link?: string | null;
 	active: boolean;
 	file?: TemplateFile | null;
+	/** The template an Email next action opens with (CRM feedback, 14 Dec). */
+	for_follow_ups?: boolean;
 };
 
 /** Where Connect Google starts, coming back to `returnTo` (a sales page). */

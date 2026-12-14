@@ -15,7 +15,12 @@
 	import { newestSeen } from './window';
 	import type { WaMessage, WaThread } from './types';
 
-	let { personId }: { personId: string } = $props();
+	let { personId, onactiondone }: {
+		personId: string;
+		/** A message did the lead's due WhatsApp next action: the page asks "What next?" (CRM
+		 *  feedback, 14 Dec). */
+		onactiondone?: () => void;
+	} = $props();
 
 	type Phase = 'loading' | 'ready' | 'claim' | 'gone' | 'failed';
 
@@ -72,7 +77,9 @@
 		try {
 			const res = await sendJson(fetch, 'POST', `/api/sales/whatsapp/${personId}/send`, { ...body, seen_at: newestSeen(thread.messages) ?? undefined });
 			if (res.ok) {
+				const sent = (await res.clone().json().catch(() => ({}))) as { next_action_cleared?: boolean };
 				await load();
+				if (sent.next_action_cleared) onactiondone?.();
 				return true;
 			}
 			const j = (await res.json().catch(() => ({}))) as { code?: string; message?: string };

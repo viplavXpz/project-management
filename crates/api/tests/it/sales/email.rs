@@ -738,3 +738,84 @@ async fn brochure_ready_is_false_without_a_file_and_true_with_one(pool: PgPool) 
     let res = g.req(Method::GET, &uri, &s, None, None).await;
     assert_eq!(body_json(res).await["brochure_ready"], true);
 }
+
+// ---- CRM feedback, 14 Dec: the follow-up template and a due Email next action ----
+
+async fn email_action(g: &G, p: SalesPersonId, on: &str) {
+    sqlx::query(&format!(
+        "update app.sales_people set status = 'CB', follow_up_on = date '{on}', \
+         follow_up_action = 'email', waiting_for = 'A reply to my email' where id = $1"
+    ))
+    .bind(p.as_uuid())
+    .execute(&g.h.db.admin)
+    .await
+    .unwrap();
+}
+
+async fn action_of(g: &G, p: SalesPersonId) -> Option<String> {
+    sqlx::query_scalar("select follow_up_action from app.sales_people where id = $1")
+        .bind(p.as_uuid())
+        .fetch_one(&g.h.db.admin)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn sending_from_a_due_email_action_clears_it_and_says_so(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    email_action(&g, anita, "2020-01-06").await;
+    let (status, body) = g.send(&s, anita, hello(), None).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["next_action_cleared"], true);
+    assert_eq!(action_of(&g, anita).await, None);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_email_before_the_day_leaves_the_action(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let anita = g.person(g.w.rep_a, "Anita Rao", Some(ANITA)).await;
+    let s = g.connected(g.w.rep_a, "ravi@xperie.nz").await;
+    email_action(&g, anita, "2099-01-06").await;
+    let (status, body) = g.send(&s, anita, hello(), None).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["next_action_cleared"], false);
+    assert_eq!(action_of(&g, anita).await.as_deref(), Some("email"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_second_follow_up_template_unticks_the_first(pool: PgPool) {
+    let g = g_harness(pool).await;
+    let lead = g.h.session_for(g.w.lead).await;
+    let res = g
+        .req(Method::PUT, "/api/sales/email/templates", &lead, None, Some(json!({ "templates": [
+            { "kind": "email", "name": "Follow-up one", "subject": "Hi", "body": "One", "active": true, "for_follow_ups": true },
+            { "kind": "email", "name": "Follow-up two", "subject": "Hi", "body": "Two", "active": true }
+        ] })))
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let all = body_json(res).await;
+    let id_two = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "Follow-up two")
+        .unwrap()["id"]
+        .clone();
+    let res = g
+        .req(Method::PUT, "/api/sales/email/templates", &lead, None, Some(json!({ "templates": [
+            { "id": id_two, "kind": "email", "name": "Follow-up two", "subject": "Hi", "body": "Two", "active": true, "for_follow_ups": true }
+        ] })))
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let all = body_json(res).await;
+    let ticked: Vec<&str> = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["for_follow_ups"] == true)
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(ticked, ["Follow-up two"]);
+}
