@@ -47,6 +47,8 @@
 	import NoteBox from '$lib/sales/people/NoteBox.svelte';
 	import OutcomeForm from '$lib/sales/people/OutcomeForm.svelte';
 	import PersonHeader from '$lib/sales/people/PersonHeader.svelte';
+	import SetNextAction from '$lib/sales/people/SetNextAction.svelte';
+	import { nextActionText, speaksForItself } from '$lib/sales/people/next-action';
 	import Timeline from '$lib/sales/people/Timeline.svelte';
 	import { shortWhen } from '$lib/sales/people/timeline-words';
 	import { currentZone } from '$lib/format';
@@ -287,8 +289,17 @@
 			{ today: repZone.today(), zone: repZone.zone }
 		)
 	);
-	/** What the next step says, once: never the status the chip beside the name already says. */
-	const nextText = $derived(summaryNext(next, label));
+	/** What the next step says, once: never the status the chip beside the name already says. An
+	 *  Email or WhatsApp action, or one waiting for something, says itself (CRM feedback, 14 Dec). */
+	const nextText = $derived(speaksForItself(person) ? nextActionText(person) : summaryNext(next, label));
+	// "Set next action": not on a closed or parked lead.
+	const canSetNext = $derived(person.lane !== 'closed' && !person.parked);
+	let settingNext = $state(false);
+	let nextTitle = $state('Set next action');
+	function setNext(title = 'Set next action') {
+		nextTitle = title;
+		settingNext = true;
+	}
 	const noteWhen = $derived(person.last_note && typeof person.last_note === 'object' && person.last_note.at ? shortWhen(person.last_note.at, currentZone()) : '');
 	const theirTime = $derived(person.time_zone ? localTime(person.time_zone) : '');
 	const showTime = $derived(theirTime !== '' && clockMinutes(theirTime) !== null && showTheirTime(theirTime, localTime(repZone.zone)));
@@ -303,6 +314,7 @@
 			? { label: 'Send brochure (no file yet)', disabled: true }
 			: { label: 'Send brochure', onselect: () => void brochure?.start() },
 		...(canMove ? [{ label: 'Move to…', onselect: () => (moving = true) }] : []),
+		...(canSetNext ? [{ label: 'Set next action', onselect: () => setNext() }] : []),
 		{
 			label: 'Add a number',
 			onselect: async () => {
@@ -439,6 +451,7 @@
 	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} />
 {/if}
 <BookMeeting personId={person.id} bind:open={bookOpen} button={false} onbooked={() => booked++} />
+<SetNextAction {person} bind:open={settingNext} title={nextTitle} />
 <SendBrochure bind:this={brochure} personId={person.id} button={false} ready={person.brochure_ready !== false} />
 
 {#if person.do_not_contact}<p class="flag" data-testid="dnc">Marked do not contact.</p>{/if}
@@ -446,7 +459,10 @@
 <dl class="summary" data-testid="lead-summary">
 	<div>
 		<dt>Next step</dt>
-		<dd data-testid="next-step">{nextText}</dd>
+		<dd data-testid="next-step">
+			{nextText}
+			{#if canSetNext}<button type="button" class="btn quiet small set-next" onclick={() => setNext()} data-testid="set-next-action-open">Set next action</button>{/if}
+		</dd>
 	</div>
 	{#if tries}
 		<div>
@@ -530,6 +546,10 @@
 </div>
 
 <style>
+	.set-next {
+		margin-left: var(--space-2);
+		font: var(--t-label);
+	}
 	/* The calling layout: the 280 px queue at the left of the lead (wide screens only). */
 	.calling.queued {
 		display: grid;

@@ -133,6 +133,9 @@
 			<Field label="Reasons offered when a lead is closed" hint="One per line, 1 to 20 reasons. The order here is the order in the list. Removing or renaming a reason does not change leads already closed with it." width="full">
 				{#snippet children(a)}<textarea class="input" rows="7" bind:value={form!.reasons} {...a.input}></textarea>{/snippet}
 			</Field>
+			<Field label="What a next action can be waiting for" hint="One per line, 1 to 20. Reps pick one when they set a next action, or type their own words." width="full">
+				{#snippet children(a)}<textarea class="input" rows="6" bind:value={form!.waiting} {...a.input} data-testid="waiting-for-list"></textarea>{/snippet}
+			</Field>
 			{/if}
 			<FormMessage {message} />
 			<SaveBar {dirty} busy={mutator.busy} {saved} testid="settings-save-bar" />

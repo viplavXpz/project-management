@@ -52,6 +52,8 @@
 		statusNote
 	} from './outcome';
 	import { loadStatuses } from './statuses';
+	import KeepNextAction from './KeepNextAction.svelte';
+	import NextActionFields from './NextActionFields.svelte';
 	import {
 		EMPTY_INPUT,
 		MISSING_TEXT,
@@ -96,6 +98,7 @@
 
 	let defs = $state<StatusDef[]>([]);
 	let reasons = $state<string[]>([]);
+	let waitingOptions = $state<string[]>([]);
 	let chosen = $state<StatusDef | null>(null);
 	let input = $state<StatusInput>({ ...EMPTY_INPUT });
 	let later = $state(false);
@@ -118,6 +121,7 @@
 			.then((s) => {
 				defs = s.statuses;
 				reasons = s.lost_reasons;
+				waitingOptions = s.waiting_for ?? [];
 			})
 			.catch(() => {});
 	});
@@ -193,7 +197,18 @@
 			return;
 		}
 		chosen = def;
-		input = { ...EMPTY_INPUT };
+		// A status that needs a follow-up starts from the lead's next action still to come, so a
+		// plan is kept unless the rep changes it (CRM feedback, 14 Dec).
+		const planned = def.needs_follow_up && person.follow_up_on && person.follow_up_on >= today;
+		input = planned
+			? {
+					...EMPTY_INPUT,
+					followUpOn: person.follow_up_on ?? '',
+					followUpTime: person.follow_up_time?.slice(0, 5) ?? '',
+					action: person.follow_up_action ?? 'call',
+					waitingFor: person.waiting_for ?? ''
+				}
+			: { ...EMPTY_INPUT };
 		later = false;
 		error = '';
 	}
@@ -449,6 +464,9 @@
 					/>
 				</div>
 			{/if}
+			{#if chosen && !chosen.needs_follow_up}
+				<KeepNextAction {person} closed={chosen.lane === 'closed'} bind:keep={input.keepNext} />
+			{/if}
 			{#if chosen && statusNote(chosen)}
 				<p class="consequence" data-testid="status-note">{statusNote(chosen)}</p>
 			{/if}
@@ -479,6 +497,7 @@
 								{/if}
 							</div>
 						</div>
+						<NextActionFields bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
 					{/if}
 					{#if chosen.lane === 'meeting'}
 						<div class="row">

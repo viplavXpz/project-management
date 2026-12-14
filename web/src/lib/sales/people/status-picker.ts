@@ -72,6 +72,11 @@ export interface StatusInput {
 	meetingTime: string;
 	meetingRemarks: string;
 	reason: string;
+	/** The next action with the follow-up (CRM feedback, 14 Dec). */
+	action: 'call' | 'email' | 'whatsapp';
+	waitingFor: string;
+	/** A status with no follow-up: keep or remove the lead's next action; null: the default. */
+	keepNext: boolean | null;
 }
 
 export const EMPTY_INPUT: StatusInput = {
@@ -80,7 +85,10 @@ export const EMPTY_INPUT: StatusInput = {
 	meetingDay: '',
 	meetingTime: '',
 	meetingRemarks: '',
-	reason: ''
+	reason: '',
+	action: 'call',
+	waitingFor: '',
+	keepNext: null
 };
 
 export type BuildError = 'follow_up_date_required' | 'meeting_time_required' | 'reason_required';
@@ -97,6 +105,11 @@ export function buildStatusBody(
 		if (!input.followUpOn) return { ok: false, error: 'follow_up_date_required' };
 		body.follow_up_on = input.followUpOn;
 		if (input.followUpTime) body.follow_up_time = `${input.followUpTime}:00`.slice(0, 8);
+		body.follow_up_action = input.action ?? 'call';
+		if (input.waitingFor?.trim()) body.waiting_for = input.waitingFor.trim();
+	} else if (input.keepNext !== null && input.keepNext !== undefined) {
+		// Sent only when the rep chose: the server's default keeps it (removes it on a close).
+		body.keep_next_action = input.keepNext;
 	}
 	if (def.lane === 'meeting') {
 		if (!input.meetingDay || !input.meetingTime) return { ok: false, error: 'meeting_time_required' };

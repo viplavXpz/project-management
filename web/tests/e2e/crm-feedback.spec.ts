@@ -67,3 +67,42 @@ test("didn't call closes the form and logs nothing", async ({ page, request }) =
 	await expect(entries).toHaveCount(before);
 	await expect(page.getByTestId('call-main')).not.toHaveAttribute('aria-disabled', 'true');
 });
+
+test('set next action on a lead and see it in Next step', async ({ page, request }) => {
+	const f = await salesFixture(request);
+	await onLead(page, f);
+	await page.getByTestId('set-next-action-open').click();
+	const dialog = page.getByTestId('set-next-action');
+	await expect(dialog).toBeVisible();
+	await dialog.getByRole('button', { name: /Pick a date|Next action day/ }).first().click();
+	await page.getByRole('gridcell').filter({ hasText: /^\d+$/ }).last().click();
+	await dialog.getByTestId('next-do-email').click();
+	await dialog.getByTestId('waiting-for').click();
+	await page.getByRole('option', { name: 'A reply to my email' }).click();
+	await dialog.getByTestId('next-action-save').click();
+	await expect(dialog).toHaveCount(0);
+	await expect(page.getByTestId('next-step')).toContainText(/Email on .* · waiting for a reply to my email/);
+});
+
+test('a refused next action keeps what was typed', async ({ page, request }) => {
+	// Review focus 5: the server says no, the dialog stays with the sentence and the words.
+	const f = await salesFixture(request);
+	await onLead(page, f);
+	await page.route('**/api/sales/people/*', (route) =>
+		route.request().method() === 'PATCH'
+			? route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ error: 'waiting_for_too_long', code: 'waiting_for_too_long' }) })
+			: route.continue()
+	);
+	await page.getByTestId('set-next-action-open').click();
+	const dialog = page.getByTestId('set-next-action');
+	await dialog.getByRole('button', { name: /Pick a date|Next action day/ }).first().click();
+	await page.getByRole('gridcell').filter({ hasText: /^\d+$/ }).last().click();
+	await dialog.getByTestId('waiting-for').click();
+	await page.getByRole('option', { name: 'Other…' }).click();
+	const words = dialog.getByTestId('waiting-for-other');
+	await expect(words).toHaveAttribute('maxlength', '200');
+	await words.fill('PO from Ravi');
+	await dialog.getByTestId('next-action-save').click();
+	await expect(dialog).toContainText('Keep what we are waiting for under 200 characters.');
+	await expect(words).toHaveValue('PO from Ravi');
+});

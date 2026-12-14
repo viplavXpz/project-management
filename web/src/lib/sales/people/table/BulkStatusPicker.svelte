@@ -24,8 +24,20 @@
 </script>
 
 <Select label="New status" value={code} options={pickableStatuses(statuses)} placeholder="Choose…" onValueChange={(v) => (code = v)} />
+{#if def}
+	<!-- The ticked people's next actions (the owner's rule, 14 Dec): kept, removed by a close. -->
+	<p class="next-line" data-testid="bulk-next-line">{def.lane === 'closed' ? 'Next actions are removed.' : 'Next actions stay.'}</p>
+{/if}
 {#if def && asks}
 	<StatusForm {def} from="MS" {lostReasons} {today} submitLabel="Apply" onsubmit={done} oncancel={cancel} />
 {:else if def}
 	<button type="button" class="btn" onclick={() => done({ code: def.code })} data-testid="bulk-status-apply">Apply</button>
 {/if}
+
+<style>
+	.next-line {
+		margin: 0;
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+</style>

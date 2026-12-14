@@ -18,6 +18,8 @@ export interface StatusDef {
 export interface StatusesResponse {
 	statuses: StatusDef[];
 	lost_reasons: string[];
+	/** What a next action can be waiting for (CRM feedback, 14 Dec). */
+	waiting_for?: string[];
 }
 
 export interface PersonItem {
@@ -30,6 +32,9 @@ export interface PersonItem {
 	lane: Lane;
 	follow_up_on: string | null;
 	follow_up_time: string | null;
+	/** The next action and what we are waiting for (CRM feedback, 14 Dec). */
+	follow_up_action?: 'call' | 'email' | 'whatsapp' | null;
+	waiting_for?: string | null;
 	main_phone: string | null;
 	country: string | null;
 	time_zone: string | null;
@@ -154,6 +159,10 @@ export interface SetStatusBody {
 	meeting_at?: string | null;
 	meeting_remarks?: string | null;
 	lost_reason?: string | null;
+	follow_up_action?: 'call' | 'email' | 'whatsapp';
+	waiting_for?: string;
+	/** A status that needs no follow-up: keep (true) or remove (false) the lead's next action. */
+	keep_next_action?: boolean;
 }
 
 /** What the wrap-up answers. */

@@ -1,7 +1,8 @@
 /** The lead settings form: what the person types, and what the server takes. */
 import type { components } from '$lib/api/schema';
 
-type Settings = components['schemas']['LeadSettings'];
+/** With the "Waiting for" list (CRM feedback, 14 Dec). */
+type Settings = components['schemas']['LeadSettings'] & { waiting_for?: string[] };
 
 export interface SettingsForm {
 	/** The team's share, in percent (the server keeps 0 to 1). */
@@ -12,6 +13,8 @@ export interface SettingsForm {
 	freshDays: number;
 	/** One reason per line. */
 	reasons: string;
+	/** What a next action can wait for, one per line. */
+	waiting: string;
 }
 
 export function toForm(s: Settings): SettingsForm {
@@ -21,7 +24,8 @@ export function toForm(s: Settings): SettingsForm {
 		pickupMinDials: s.board.pickup_min_dials,
 		lateFollowUps: s.board.late_follow_ups,
 		freshDays: s.board.fresh_days,
-		reasons: s.lost_reasons.join('\n')
+		reasons: s.lost_reasons.join('\n'),
+		waiting: (s.waiting_for ?? []).join('\n')
 	};
 }
 
@@ -37,6 +41,10 @@ export function fromForm(f: SettingsForm): Settings {
 		lost_reasons: f.reasons
 			.split('\n')
 			.map((r) => r.trim())
+			.filter((r) => r !== ''),
+		waiting_for: f.waiting
+			.split('\n')
+			.map((r) => r.trim())
 			.filter((r) => r !== '')
 	};
 }
@@ -47,5 +55,6 @@ export const SETTINGS_MESSAGES: Record<string, string> = {
 	invalid_count: 'Enter a number of 10000 or less.',
 	invalid_fresh_days: 'Enter between 1 and 60 working days.',
 	invalid_reason: 'Each reason can be up to 60 characters.',
-	invalid_reasons: 'Enter between 1 and 20 reasons.'
+	invalid_reasons: 'Enter between 1 and 20 reasons.',
+	invalid_waiting_for: 'Enter between 1 and 20 "waiting for" lines of up to 60 characters each.'
 };
