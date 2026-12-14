@@ -152,13 +152,15 @@ test('edit and delete your own note', async ({ page, request }) => {
 
 test('delete your latest outcome and the lead goes back', async ({ page, request }) => {
 	const f = await salesFixture(request);
-	await onLead(page, f);
+	const anita = await onLead(page, f);
 	const tries = await page.getByTestId('lead-summary').textContent();
 	await page.getByTestId('call-main').click();
 	const card = page.getByTestId('outcome-form');
 	await card.getByTestId('toggle-no-answer').click();
 	await card.getByTestId('wrapup-save').click();
-	await page.goto(page.url().split('?')[0]);
+	// Save and next may open another lead: back to Anita.
+	await page.waitForLoadState('networkidle');
+	await page.goto(`/sales/people/${anita.id}`);
 	await hydrated(page);
 	const outcome = page.getByTestId('timeline-entry').filter({ hasText: /No answer/ }).first();
 	await outcome.getByTestId('entry-more').click();

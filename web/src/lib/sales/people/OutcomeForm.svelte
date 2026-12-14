@@ -261,7 +261,9 @@
 			const body: Record<string, unknown> = {};
 			if (editing.kind === 'call') body.connected = form === 'connected';
 			if (statusBody) body.status = statusBody;
-			if (remark.trim()) body.text = remark.trim();
+			// A logged status change has no note of its own (its note is a separate entry): the Note
+			// field is not drawn for it, and no text is sent (review finding 5).
+			if (editing.kind === 'call' && remark.trim()) body.text = remark.trim();
 			const r = await mutator.run(() => sendJson(fetch, 'PATCH', `/api/sales/timeline/${editing.entryId}`, body), {
 				done: 'Outcome changed',
 				messages: { ...PEOPLE_MESSAGES, cannot_edit: 'This can no longer be changed: something happened on this lead since.' }
@@ -552,10 +554,12 @@
 				</div>
 			{/if}
 
-			<label class="remark"
-				>Note
-				<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
-			</label>
+			{#if editing?.kind !== 'status'}
+				<label class="remark"
+					>Note
+					<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
+				</label>
+			{/if}
 			<div class="extras" role="group" aria-label="Also, if you want">
 				<span class="label">Also</span>
 				<SendBrochure personId={person.id} ready={person.brochure_ready !== false} canEdit={canEditBrochure} />

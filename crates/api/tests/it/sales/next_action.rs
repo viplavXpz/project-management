@@ -527,3 +527,36 @@ fn urlencoding(s: &str) -> String {
         })
         .collect()
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn clearing_the_date_in_bulk_clears_the_next_action(pool: PgPool) {
+    // Review finding 6: a cleared follow-up leaves no action or waiting-for behind.
+    let (h, w) = setup(pool).await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "NC",
+        "+919876501234",
+    )
+    .await;
+    with_next_action(&h, p).await;
+    // NC needs no follow-up, so its date can be cleared.
+    sqlx::query("update app.sales_people set status = 'NC' where id = $1")
+        .bind(p.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let (st, r) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        "/api/sales/people/bulk",
+        Some(json!({ "ids": [p], "change": { "kind": "follow_up", "follow_up_on": null, "follow_up_time": null } })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(next_of(&h, p).await, (None, None, None));
+}

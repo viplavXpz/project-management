@@ -1121,10 +1121,10 @@ pub struct EmailTemplateIn {
     #[serde(default)]
     pub link: Option<String>,
     #[serde(default = "yes")]
+    pub active: bool,
     /// Ticking it unticks any other.
     #[serde(default)]
     pub for_follow_ups: bool,
-    pub active: bool,
 }
 
 fn yes() -> bool {

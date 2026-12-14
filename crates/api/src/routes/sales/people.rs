@@ -34,7 +34,7 @@ use db::sales::timeline;
 use db::tx::with_user;
 use domain::can::can;
 use domain::capability::Cap;
-use domain::ids::StudioId;
+use domain::ids::{StudioId, UserId};
 use domain::principal::Principal;
 use domain::sales::crm::record::{
     self, Invalid, MAX_PHONES, NOTE_MAX_CHARS, PhoneInput, TEXT_MAX_CHARS,

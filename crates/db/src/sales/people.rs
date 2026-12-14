@@ -713,7 +713,7 @@ pub async fn clear_due_action(
 ) -> Result<bool, sqlx::Error> {
     let done = sqlx::query(
         "update app.sales_people set follow_up_on = null, follow_up_time = null, \
-           follow_up_action = null, waiting_for = null \
+           follow_up_action = null, waiting_for = null, updated_at = now() \
          where id = $1 and follow_up_action = $2 and follow_up_on <= $3",
     )
     .bind(person.as_uuid())
@@ -740,6 +740,9 @@ pub struct Before {
     pub tries: i32,
     pub next_try_at: Option<DateTime<Utc>>,
     pub parked_at: Option<DateTime<Utc>>,
+    /// Every wrap-up sets it; Today's fresh section needs it empty (review finding 1).
+    #[serde(default)]
+    pub last_try_at: Option<DateTime<Utc>>,
 }
 
 /// The lead's [`Before`] now (read under the row lock the outcome already holds).
@@ -749,7 +752,7 @@ pub async fn before_of(
 ) -> Result<Option<Before>, sqlx::Error> {
     sqlx::query_as(
         "select status, lane, follow_up_on, follow_up_time, follow_up_action, waiting_for, \
-           meeting_at, meeting_remarks, lost_reason, tries, next_try_at, parked_at \
+           meeting_at, meeting_remarks, lost_reason, tries, next_try_at, parked_at, last_try_at \
          from app.sales_people where id = $1",
     )
     .bind(person.as_uuid())
@@ -768,7 +771,7 @@ pub async fn restore(
         "update app.sales_people set status = $2, lane = $3, follow_up_on = $4, \
            follow_up_time = $5, follow_up_action = $6, waiting_for = $7, meeting_at = $8, \
            meeting_remarks = $9, lost_reason = $10, tries = $11, next_try_at = $12, \
-           parked_at = $13, updated_at = $14 \
+           parked_at = $13, updated_at = $14, last_try_at = $15 \
          where id = $1",
     )
     .bind(person.as_uuid())
@@ -785,6 +788,7 @@ pub async fn restore(
     .bind(b.next_try_at)
     .bind(b.parked_at)
     .bind(now)
+    .bind(b.last_try_at)
     .execute(conn)
     .await?;
     Ok(())

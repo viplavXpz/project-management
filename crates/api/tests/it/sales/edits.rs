@@ -195,6 +195,22 @@ async fn deleting_your_latest_phone_outcome_puts_the_lead_back_and_removes_the_c
     let (st, b) = delete(&h, w.rep_a, &id).await;
     assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
     assert_eq!(lead(&h, p).await, ("UNKNOWN".into(), 0, None, 0));
+    // A fresh lead again: back in Today's fresh section (review finding 1).
+    let (_, today) = send(&h, w.rep_a, Method::GET, "/api/sales/today", None).await;
+    let fresh = today["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "fresh")
+        .expect("a fresh section");
+    assert!(
+        fresh["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["person_id"] == json!(p)),
+        "{today}"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -397,4 +413,58 @@ async fn an_older_outcomes_note_edit_keeps_its_attempt(pool: PgPool) {
     let summary = edited["summary"].as_str().unwrap();
     assert!(summary.contains("attempt 1."), "{summary}");
     assert!(summary.ends_with("Rang twice"), "{summary}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_change_to_no_answer_follows_the_wrap_up_rule(pool: PgPool) {
+    // Review finding 2: Answered + DC changed to No answer is NR on a fresh lead, not DC again.
+    let (h, w) = setup(pool).await;
+    let p = anita(&h, &w).await;
+    wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": true, "status": { "code": "DC" } }),
+    )
+    .await;
+    let id = page(&h, w.rep_a, p).await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (st, b) = edit(&h, w.rep_a, &id, json!({ "connected": false })).await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
+    let (status, tries, _, _) = lead(&h, p).await;
+    assert_eq!((status.as_str(), tries), ("NR", 1));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_changed_close_no_longer_counts_as_lost(pool: PgPool) {
+    // Review finding 3: Numbers read data.lost_reason.
+    let (h, w) = setup(pool).await;
+    let p = anita(&h, &w).await;
+    wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": true, "status": { "code": "NI", "lost_reason": "Budget" } }),
+    )
+    .await;
+    let id = page(&h, w.rep_a, p).await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (st, b) = edit(
+        &h,
+        w.rep_a,
+        &id,
+        json!({ "status": { "code": "CB", "follow_up_on": "2030-01-10" } }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
+    let data: Value = sqlx::query_scalar("select data from app.sales_timeline where id = $1::uuid")
+        .bind(&id)
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert!(data["lost_reason"].is_null(), "{data}");
 }

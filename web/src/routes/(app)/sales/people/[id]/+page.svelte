@@ -313,8 +313,11 @@
 	const canSetNext = $derived(person.lane !== 'closed' && !person.parked);
 	let settingNext = $state(false);
 	let nextTitle = $state('Set next action');
-	function setNext(title = 'Set next action') {
+	async function setNext(title = 'Set next action') {
 		nextTitle = title;
+		// After a send that did the action, read the lead first: the dialog starts from what is
+		// left, never from the action just done (review finding 7).
+		if (title !== 'Set next action') await invalidate(`app:sales_person:${person.id}`);
 		settingNext = true;
 	}
 	const noteWhen = $derived(person.last_note && typeof person.last_note === 'object' && person.last_note.at ? shortWhen(person.last_note.at, currentZone()) : '');

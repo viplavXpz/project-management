@@ -10,9 +10,10 @@
 
 use chrono::{DateTime, Utc};
 use domain::ids::{StudioId, UserId};
-use domain::sales::crm::wrapup::summary_text;
+use domain::sales::crm::wrapup::{plan, summary_text};
 use domain::sales::ids::SalesPersonId;
 use domain::sales::status::{SetStatus, StatusError, apply_status, plain_change};
+use domain::sales::wrapup::{CallSource, WrapUp};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -288,43 +289,90 @@ pub async fn change_outcome(
     }
     let before = before_of_entry(e).ok_or(EditFail::CannotEdit)?;
     let person = SalesPersonId(e.person_id);
-    // The choice: the new status, or the one the outcome set.
-    let current_to = e.data["to"].as_str().unwrap_or(&before.status).to_string();
-    let req = ch.status.clone().unwrap_or(SetStatus {
-        code: current_to,
-        follow_up_on: e.data["follow_up_on"].as_str().and_then(|d| d.parse().ok()),
-        ..Default::default()
-    });
-    let def = people::status_def(conn, &req.code)
-        .await?
-        .ok_or(StatusError::UnknownStatus)?;
-    plain_change(&before.status, &req.code)?;
-    check_reason(&before.status, &def, &req)?;
-    let w = apply_status(&def, &req)?;
+    let is_call = e.kind == "call";
+    let connected = ch
+        .connected
+        .unwrap_or_else(|| e.data["connected"].as_bool().unwrap_or(false));
+    // The choice, as a fresh outcome would make it (review finding 2): the status sent; for a call
+    // changed to No answer with none, the wrap-up's own rule (NR from a fresh lead, else no
+    // change); otherwise the status the outcome set.
+    let req: Option<SetStatus> = match (&ch.status, is_call && !connected) {
+        (Some(s), _) => Some(s.clone()),
+        (None, true) => {
+            plan(
+                &before.status,
+                &WrapUp {
+                    call_id: None,
+                    source: CallSource::Phone,
+                    connected: false,
+                    number_e164: None,
+                    status: None,
+                    remark: None,
+                    later_today: false,
+                    client_key: None,
+                },
+            )
+            .map_err(|_| EditFail::CannotEdit)?
+            .status
+        }
+        (None, false) => Some(SetStatus {
+            code: e.data["to"].as_str().unwrap_or(&before.status).to_string(),
+            follow_up_on: e.data["follow_up_on"].as_str().and_then(|d| d.parse().ok()),
+            ..Default::default()
+        }),
+    };
+    let w = match &req {
+        Some(req) => {
+            let def = people::status_def(conn, &req.code)
+                .await?
+                .ok_or(StatusError::UnknownStatus)?;
+            plain_change(&before.status, &req.code)?;
+            check_reason(&before.status, &def, req)?;
+            Some(apply_status(&def, req)?)
+        }
+        None => None,
+    };
     people::restore(conn, person, &before, now).await?;
-    people::write_status_fields(
-        conn,
-        person,
-        &w,
-        w.reset_retry && before.status != w.code,
-        now,
-    )
-    .await?;
+    if let Some(w) = &w {
+        people::write_status_fields(
+            conn,
+            person,
+            w,
+            w.reset_retry && before.status != w.code,
+            now,
+        )
+        .await?;
+    }
+    let after = w.as_ref().map_or(before.status.clone(), |w| w.code.clone());
     let names = people::status_names(conn).await?;
     let from_label = names.label(&before.status);
-    let to_label = names.label(&w.code);
+    let to_label = names.label(&after);
     let mut data = e.data.clone();
-    data["to"] = json!(w.code);
+    data["to"] = json!(after);
     data["from_label"] = json!(from_label);
     data["to_label"] = json!(to_label);
-    data["follow_up_on"] = json!(w.follow_up_on);
-    data["follow_up_time"] = json!(w.follow_up_time);
-    data["follow_up_action"] = json!(w.follow_up_action.map(|a| a.as_str()));
-    data["waiting_for"] = json!(w.waiting_for);
-    let summary = if e.kind == "call" {
-        let connected = ch
-            .connected
-            .unwrap_or_else(|| e.data["connected"].as_bool().unwrap_or(false));
+    if let Some(w) = &w {
+        data["follow_up_on"] = json!(w.follow_up_on);
+        data["follow_up_time"] = json!(w.follow_up_time);
+        data["follow_up_action"] = json!(w.follow_up_action.map(|a| a.as_str()));
+        data["waiting_for"] = json!(w.waiting_for);
+        data["meeting_at"] = json!(w.meeting_at);
+        // Numbers count "not going ahead" from it (review finding 3).
+        data["lost_reason"] =
+            json!(w.lost_reason.as_ref().filter(
+                |_| w.lane == domain::sales::status::Lane::Closed && w.code != before.status
+            ));
+    } else {
+        data["follow_up_on"] = json!(before.follow_up_on);
+        data["lost_reason"] = Value::Null;
+    }
+    // A change to DC goes to the closer as a fresh outcome would (review finding 4).
+    if crate::sales::followups::ask_closer(conn, studio, person, &before.status, &after, now)
+        .await?
+    {
+        data["handed_on"] = json!(true);
+    }
+    let summary = if is_call {
         // The try is counted again on the lead as it was: a change to No answer counts it, a
         // change to Answered does not.
         let outcome = day::record_attempt(conn, studio, person, connected, now).await?;
@@ -351,7 +399,7 @@ pub async fn change_outcome(
             e.data["remark"].as_str(),
             outcome.tries,
         )
-    } else if before.status == w.code {
+    } else if before.status == after {
         to_label.clone()
     } else {
         format!("{from_label} → {to_label}")

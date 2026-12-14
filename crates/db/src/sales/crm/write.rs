@@ -907,7 +907,11 @@ pub async fn set_follow_up(
         return Ok(false);
     }
     sqlx::query(
-        "update app.sales_people set follow_up_on = $2, follow_up_time = $3, updated_at = $4 where id = $1",
+        // A cleared date clears its next action too (CRM feedback, 14 Dec).
+        "update app.sales_people set follow_up_on = $2, follow_up_time = $3, updated_at = $4, \
+           follow_up_action = case when $2::date is null then null else follow_up_action end, \
+           waiting_for = case when $2::date is null then null else waiting_for end \
+         where id = $1",
     )
     .bind(person.as_uuid())
     .bind(on)
