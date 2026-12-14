@@ -452,9 +452,11 @@ pub fn next_action_summary(
 pub fn waiting_words(w: &str) -> String {
     let mut chars = w.chars();
     match (chars.next(), chars.next()) {
-        (Some(a), Some(b)) if a.is_uppercase() && !b.is_uppercase() => {
-            a.to_lowercase().chain(std::iter::once(b)).chain(chars).collect()
-        }
+        (Some(a), Some(b)) if a.is_uppercase() && !b.is_uppercase() => a
+            .to_lowercase()
+            .chain(std::iter::once(b))
+            .chain(chars)
+            .collect(),
         _ => w.to_string(),
     }
 }
@@ -717,7 +719,10 @@ pub async fn patch_person(
     let new_waiting = if new_on.is_none() {
         None
     } else {
-        patch.waiting_for.clone().unwrap_or(before.waiting_for.clone())
+        patch
+            .waiting_for
+            .clone()
+            .unwrap_or(before.waiting_for.clone())
     };
     if next_touched || (follow_up_touched && new_on.is_none()) {
         q.push(", follow_up_action = ")

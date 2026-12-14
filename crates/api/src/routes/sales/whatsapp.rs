@@ -574,7 +574,11 @@ async fn deliver(
                 flags::clear(c, person, Channel::WhatsApp, seen_at).await?;
                 // A due WhatsApp next action is done (CRM feedback, 14 Dec).
                 let today = now
-                    .with_timezone(&go.zone.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::Asia::Kolkata))
+                    .with_timezone(
+                        &go.zone
+                            .parse::<chrono_tz::Tz>()
+                            .unwrap_or(chrono_tz::Asia::Kolkata),
+                    )
                     .date_naive();
                 let cleared = db::sales::people::clear_due_action(
                     c,

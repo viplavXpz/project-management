@@ -62,11 +62,7 @@ pub struct WrapUpDone {
 }
 
 /// The phone call this press already saved, if any: its key, scoped to the rep.
-async fn saved_press(
-    conn: &mut PgConnection,
-    rep: UserId,
-    key: Uuid,
-) -> Result<bool, sqlx::Error> {
+async fn saved_press(conn: &mut PgConnection, rep: UserId, key: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "select exists (select 1 from app.sales_calls \
          where rep_id = $1 and client_key = $2 and wrapped_up_at is not null)",

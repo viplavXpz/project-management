@@ -41,10 +41,10 @@ mod followups;
 // One role per person, Takes leads (sales redesign, 10 Dec 2026).
 mod one_role;
 // The sales redesign, Parts 2-5 (statuses; the rep's screens; settings, People, Team).
-mod rep_screens;
-mod settings_needs;
 mod edits;
 mod next_action;
+mod rep_screens;
+mod settings_needs;
 mod statuses;
 // UI redesign A3: the setup checklist (uses the lanes' helpers above).
 mod setup;

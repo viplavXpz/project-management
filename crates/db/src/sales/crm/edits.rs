@@ -18,9 +18,9 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::status::{StatusFail, check_reason};
+use crate::sales::day;
 use crate::sales::people::{self, Before};
 use crate::sales::timeline::{ENTRY_COLS, EntryRow};
-use crate::sales::day;
 
 /// Why an edit or a delete is refused.
 #[derive(Debug, thiserror::Error)]
@@ -292,9 +292,7 @@ pub async fn change_outcome(
     let current_to = e.data["to"].as_str().unwrap_or(&before.status).to_string();
     let req = ch.status.clone().unwrap_or(SetStatus {
         code: current_to,
-        follow_up_on: e.data["follow_up_on"]
-            .as_str()
-            .and_then(|d| d.parse().ok()),
+        follow_up_on: e.data["follow_up_on"].as_str().and_then(|d| d.parse().ok()),
         ..Default::default()
     });
     let def = people::status_def(conn, &req.code)
@@ -304,8 +302,14 @@ pub async fn change_outcome(
     check_reason(&before.status, &def, &req)?;
     let w = apply_status(&def, &req)?;
     people::restore(conn, person, &before, now).await?;
-    people::write_status_fields(conn, person, &w, w.reset_retry && before.status != w.code, now)
-        .await?;
+    people::write_status_fields(
+        conn,
+        person,
+        &w,
+        w.reset_retry && before.status != w.code,
+        now,
+    )
+    .await?;
     let names = people::status_names(conn).await?;
     let from_label = names.label(&before.status);
     let to_label = names.label(&w.code);

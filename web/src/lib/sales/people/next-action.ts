@@ -30,7 +30,8 @@ function actionOf(a: string | null | undefined): NextAction {
  *  an abbreviation ("PO from Ravi") stay as typed. The same rule as the history line. */
 export function waitingWords(w: string): string {
 	const [a, b] = [w.charAt(0), w.charAt(1)];
-	if (a && b && a === a.toUpperCase() && a !== a.toLowerCase() && b !== b.toUpperCase()) return a.toLowerCase() + w.slice(1);
+	const upper = (c: string) => c !== c.toLowerCase() && c === c.toUpperCase();
+	if (a && b && upper(a) && !upper(b)) return a.toLowerCase() + w.slice(1);
 	return w;
 }
 

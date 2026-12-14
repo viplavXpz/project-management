@@ -495,7 +495,16 @@ async fn a_double_click_on_a_phone_wrap_up_changes_the_person_once(pool: PgPool)
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_same_phone_key_twice_replays_the_first_save(pool: PgPool) {
     let (h, w) = setup(pool).await;
-    let p = person_of(&h, &w, w.rep_a, "Brightleaf", "Anita Rao", "UNKNOWN", "+919876501234").await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "UNKNOWN",
+        "+919876501234",
+    )
+    .await;
     let key = uuid::Uuid::now_v7();
     let body = json!({ "source": "phone", "connected": false, "client_key": key });
     let (st, first) = wrap(&h, w.rep_a, p, body.clone()).await;
@@ -512,7 +521,16 @@ async fn the_same_phone_key_twice_replays_the_first_save(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn two_phone_calls_with_new_keys_are_both_saved(pool: PgPool) {
     let (h, w) = setup(pool).await;
-    let p = person_of(&h, &w, w.rep_a, "Brightleaf", "Anita Rao", "UNKNOWN", "+919876501234").await;
+    let p = person_of(
+        &h,
+        &w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "UNKNOWN",
+        "+919876501234",
+    )
+    .await;
     // The same result and remark a few seconds apart: two real calls (the old 60-second rule
     // refused the second one with "This call was already wrapped up").
     for _ in 0..2 {

@@ -915,7 +915,11 @@ async fn deliver(
         inbox::clear(c, person, Channel::Email, now).await?;
         let zone = rep_zone(c, me).await?;
         let today = now
-            .with_timezone(&zone.parse::<chrono_tz::Tz>().unwrap_or(chrono_tz::Asia::Kolkata))
+            .with_timezone(
+                &zone
+                    .parse::<chrono_tz::Tz>()
+                    .unwrap_or(chrono_tz::Asia::Kolkata),
+            )
             .date_naive();
         let cleared = people::clear_due_action(
             c,

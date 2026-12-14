@@ -498,12 +498,20 @@ mod tests {
             code: "NI".into(),
             ..Default::default()
         };
-        assert!(!apply_status(&def("NI", Lane::Closed, false), &req).unwrap().keep_follow_up);
+        assert!(
+            !apply_status(&def("NI", Lane::Closed, false), &req)
+                .unwrap()
+                .keep_follow_up
+        );
         let req = SetStatus {
             keep_next_action: Some(true),
             ..req
         };
-        assert!(apply_status(&def("NI", Lane::Closed, false), &req).unwrap().keep_follow_up);
+        assert!(
+            apply_status(&def("NI", Lane::Closed, false), &req)
+                .unwrap()
+                .keep_follow_up
+        );
     }
 
     #[test]
@@ -520,7 +528,10 @@ mod tests {
             Err(StatusError::WaitingForTooLong)
         );
         assert!(apply_status(&cb, &req("x".repeat(200))).is_ok());
-        assert_eq!(apply_status(&cb, &req("  ".into())).unwrap().waiting_for, None);
+        assert_eq!(
+            apply_status(&cb, &req("  ".into())).unwrap().waiting_for,
+            None
+        );
     }
 
     #[test]

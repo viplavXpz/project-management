@@ -72,11 +72,11 @@ export interface StatusInput {
 	meetingTime: string;
 	meetingRemarks: string;
 	reason: string;
-	/** The next action with the follow-up (CRM feedback, 14 Dec). */
-	action: 'call' | 'email' | 'whatsapp';
-	waitingFor: string;
+	/** The next action with the follow-up (CRM feedback, 14 Dec); Call when not set. */
+	action?: 'call' | 'email' | 'whatsapp';
+	waitingFor?: string;
 	/** A status with no follow-up: keep or remove the lead's next action; null: the default. */
-	keepNext: boolean | null;
+	keepNext?: boolean | null;
 }
 
 export const EMPTY_INPUT: StatusInput = {

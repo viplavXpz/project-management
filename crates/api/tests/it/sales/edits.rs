@@ -11,27 +11,62 @@ use super::people::{person_of, send, setup};
 use crate::common::*;
 
 async fn page(h: &Harness, who: UserId, p: SalesPersonId) -> Vec<Value> {
-    let (st, b) = send(h, who, Method::GET, &format!("/api/sales/people/{p}/timeline"), None).await;
+    let (st, b) = send(
+        h,
+        who,
+        Method::GET,
+        &format!("/api/sales/people/{p}/timeline"),
+        None,
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "{b}");
     b["items"].as_array().unwrap().clone()
 }
 
 async fn note(h: &Harness, who: UserId, p: SalesPersonId, text: &str) -> String {
-    let (st, b) = send(h, who, Method::POST, &format!("/api/sales/people/{p}/notes"), Some(json!({ "text": text }))).await;
+    let (st, b) = send(
+        h,
+        who,
+        Method::POST,
+        &format!("/api/sales/people/{p}/notes"),
+        Some(json!({ "text": text })),
+    )
+    .await;
     assert_eq!(st, StatusCode::CREATED, "{b}");
     b["id"].as_str().unwrap().to_string()
 }
 
 async fn edit(h: &Harness, who: UserId, id: &str, body: Value) -> (StatusCode, Value) {
-    send(h, who, Method::PATCH, &format!("/api/sales/timeline/{id}"), Some(body)).await
+    send(
+        h,
+        who,
+        Method::PATCH,
+        &format!("/api/sales/timeline/{id}"),
+        Some(body),
+    )
+    .await
 }
 
 async fn delete(h: &Harness, who: UserId, id: &str) -> (StatusCode, Value) {
-    send(h, who, Method::DELETE, &format!("/api/sales/timeline/{id}"), None).await
+    send(
+        h,
+        who,
+        Method::DELETE,
+        &format!("/api/sales/timeline/{id}"),
+        None,
+    )
+    .await
 }
 
 async fn wrap(h: &Harness, who: UserId, p: SalesPersonId, body: Value) -> Value {
-    let (st, b) = send(h, who, Method::POST, &format!("/api/sales/people/{p}/wrap-up"), Some(body)).await;
+    let (st, b) = send(
+        h,
+        who,
+        Method::POST,
+        &format!("/api/sales/people/{p}/wrap-up"),
+        Some(body),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "{b}");
     b
 }
@@ -50,7 +85,16 @@ async fn lead(h: &Harness, p: SalesPersonId) -> (String, i32, Option<String>, i6
 }
 
 async fn anita(h: &Harness, w: &db::sales::testing::SalesWorld) -> SalesPersonId {
-    person_of(h, w, w.rep_a, "Brightleaf", "Anita Rao", "UNKNOWN", "+919876501234").await
+    person_of(
+        h,
+        w,
+        w.rep_a,
+        "Brightleaf",
+        "Anita Rao",
+        "UNKNOWN",
+        "+919876501234",
+    )
+    .await
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -66,7 +110,12 @@ async fn you_can_edit_and_delete_your_own_note(pool: PgPool) {
     assert_eq!(items[0]["mine"], true);
     let (st, _) = delete(&h, w.rep_a, &id).await;
     assert_eq!(st, StatusCode::NO_CONTENT);
-    assert!(page(&h, w.rep_a, p).await.iter().all(|i| i["id"] != json!(id)));
+    assert!(
+        page(&h, w.rep_a, p)
+            .await
+            .iter()
+            .all(|i| i["id"] != json!(id))
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -85,7 +134,14 @@ async fn someone_elses_note_is_403_for_everyone_even_the_sales_lead(pool: PgPool
 async fn a_next_action_entry_cannot_be_edited(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let p = anita(&h, &w).await;
-    let (_, d) = send(&h, w.rep_a, Method::GET, &format!("/api/sales/people/{p}"), None).await;
+    let (_, d) = send(
+        &h,
+        w.rep_a,
+        Method::GET,
+        &format!("/api/sales/people/{p}"),
+        None,
+    )
+    .await;
     let (st, b) = send(
         &h,
         w.rep_a,
@@ -95,7 +151,10 @@ async fn a_next_action_entry_cannot_be_edited(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{b}");
-    let id = page(&h, w.rep_a, p).await[0]["id"].as_str().unwrap().to_string();
+    let id = page(&h, w.rep_a, p).await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let (st, b) = edit(&h, w.rep_a, &id, json!({ "text": "x" })).await;
     assert_eq!(st, StatusCode::CONFLICT);
     assert_eq!(b["error"], "cannot_edit");
@@ -122,7 +181,13 @@ async fn an_edited_note_keeps_its_earlier_text_in_data_not_on_the_page(pool: PgP
 async fn deleting_your_latest_phone_outcome_puts_the_lead_back_and_removes_the_call(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let p = anita(&h, &w).await;
-    wrap(&h, w.rep_a, p, json!({ "source": "phone", "connected": false })).await;
+    wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
     assert_eq!(lead(&h, p).await, ("NR".into(), 1, None, 1));
     let items = page(&h, w.rep_a, p).await;
     assert_eq!(items[0]["can_undo"], true);
@@ -136,7 +201,13 @@ async fn deleting_your_latest_phone_outcome_puts_the_lead_back_and_removes_the_c
 async fn changing_the_latest_outcome_rewrites_it_in_place(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let p = anita(&h, &w).await;
-    wrap(&h, w.rep_a, p, json!({ "source": "phone", "connected": false, "remark": "No pickup" })).await;
+    wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false, "remark": "No pickup" }),
+    )
+    .await;
     let before = page(&h, w.rep_a, p).await[0].clone();
     let id = before["id"].as_str().unwrap().to_string();
     let (st, b) = edit(
@@ -153,12 +224,16 @@ async fn changing_the_latest_outcome_rewrites_it_in_place(pool: PgPool) {
     assert_eq!(after["edited"], true);
     assert_eq!(after["data"]["connected"], true);
     let (status, _, follow, calls) = lead(&h, p).await;
-    assert_eq!((status.as_str(), follow.as_deref(), calls), ("CB", Some("2030-01-10"), 1));
-    let result: String = sqlx::query_scalar("select result from app.sales_calls where person_id = $1")
-        .bind(p.as_uuid())
-        .fetch_one(&h.db.admin)
-        .await
-        .unwrap();
+    assert_eq!(
+        (status.as_str(), follow.as_deref(), calls),
+        ("CB", Some("2030-01-10"), 1)
+    );
+    let result: String =
+        sqlx::query_scalar("select result from app.sales_calls where person_id = $1")
+            .bind(p.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
     assert_eq!(result, "answered");
 }
 
@@ -176,12 +251,27 @@ async fn a_browser_call_outcome_can_be_changed_but_not_deleted(pool: PgPool) {
     .fetch_one(&h.db.admin)
     .await
     .unwrap();
-    wrap(&h, w.rep_a, p, json!({ "source": "browser", "call_id": call, "connected": false })).await;
-    let id = page(&h, w.rep_a, p).await[0]["id"].as_str().unwrap().to_string();
+    wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "browser", "call_id": call, "connected": false }),
+    )
+    .await;
+    let id = page(&h, w.rep_a, p).await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let (st, b) = delete(&h, w.rep_a, &id).await;
     assert_eq!(st, StatusCode::CONFLICT);
     assert_eq!(b["error"], "real_call");
-    let (st, b) = edit(&h, w.rep_a, &id, json!({ "connected": true, "status": { "code": "DC" } })).await;
+    let (st, b) = edit(
+        &h,
+        w.rep_a,
+        &id,
+        json!({ "connected": true, "status": { "code": "DC" } }),
+    )
+    .await;
     assert_eq!(st, StatusCode::NO_CONTENT, "{b}");
 }
 
@@ -190,9 +280,25 @@ async fn undo_is_refused_after_a_later_change_by_someone_else(pool: PgPool) {
     // Review focus 1.
     let (h, w) = setup(pool).await;
     let p = anita(&h, &w).await;
-    wrap(&h, w.rep_a, p, json!({ "source": "phone", "connected": false })).await;
-    let id = page(&h, w.rep_a, p).await[0]["id"].as_str().unwrap().to_string();
-    let (st, b) = send(&h, w.lead, Method::POST, &format!("/api/sales/people/{p}/status"), Some(json!({ "code": "NC" }))).await;
+    wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    let id = page(&h, w.rep_a, p).await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (st, b) = send(
+        &h,
+        w.lead,
+        Method::POST,
+        &format!("/api/sales/people/{p}/status"),
+        Some(json!({ "code": "NC" })),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK, "{b}");
     let items = page(&h, w.rep_a, p).await;
     let outcome = items.iter().find(|i| i["id"] == json!(id)).unwrap();
@@ -209,7 +315,13 @@ async fn an_outcome_saved_before_this_release_lets_you_edit_its_note_only(pool: 
     // Review focus 2: no snapshot.
     let (h, w) = setup(pool).await;
     let p = anita(&h, &w).await;
-    wrap(&h, w.rep_a, p, json!({ "source": "phone", "connected": false })).await;
+    wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
     sqlx::query("update app.sales_timeline set data = data - 'before' where person_id = $1")
         .bind(p.as_uuid())
         .execute(&h.db.admin)
@@ -219,19 +331,32 @@ async fn an_outcome_saved_before_this_release_lets_you_edit_its_note_only(pool: 
     assert_eq!(items[0]["can_undo"], false);
     let id = items[0]["id"].as_str().unwrap().to_string();
     assert_eq!(delete(&h, w.rep_a, &id).await.0, StatusCode::CONFLICT);
-    assert_eq!(edit(&h, w.rep_a, &id, json!({ "text": "Voicemail" })).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        edit(&h, w.rep_a, &id, json!({ "text": "Voicemail" }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_handed_on_outcome_cannot_be_undone(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let p = anita(&h, &w).await;
-    wrap(&h, w.rep_a, p, json!({ "source": "phone", "connected": false })).await;
-    sqlx::query("update app.sales_timeline set data = data || '{\"handed_on\": true}' where person_id = $1")
-        .bind(p.as_uuid())
-        .execute(&h.db.admin)
-        .await
-        .unwrap();
+    wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false }),
+    )
+    .await;
+    sqlx::query(
+        "update app.sales_timeline set data = data || '{\"handed_on\": true}' where person_id = $1",
+    )
+    .bind(p.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
     let items = page(&h, w.rep_a, p).await;
     assert_eq!(items[0]["can_undo"], false);
     let id = items[0]["id"].as_str().unwrap().to_string();
@@ -242,10 +367,27 @@ async fn a_handed_on_outcome_cannot_be_undone(pool: PgPool) {
 async fn an_older_outcomes_note_edit_keeps_its_attempt(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let p = anita(&h, &w).await;
-    wrap(&h, w.rep_a, p, json!({ "source": "phone", "connected": false, "client_key": uuid::Uuid::now_v7() })).await;
-    wrap(&h, w.rep_a, p, json!({ "source": "phone", "connected": false, "client_key": uuid::Uuid::now_v7() })).await;
+    wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false, "client_key": uuid::Uuid::now_v7() }),
+    )
+    .await;
+    wrap(
+        &h,
+        w.rep_a,
+        p,
+        json!({ "source": "phone", "connected": false, "client_key": uuid::Uuid::now_v7() }),
+    )
+    .await;
     let items = page(&h, w.rep_a, p).await;
-    let older = items.iter().filter(|i| i["kind"] == "call").nth(1).unwrap().clone();
+    let older = items
+        .iter()
+        .filter(|i| i["kind"] == "call")
+        .nth(1)
+        .unwrap()
+        .clone();
     assert_eq!(older["can_undo"], false);
     let id = older["id"].as_str().unwrap().to_string();
     let (st, _) = edit(&h, w.rep_a, &id, json!({ "text": "Rang twice" })).await;

@@ -115,7 +115,10 @@ async fn put_settings(
     let waiting = if body.waiting_for.is_empty() {
         None
     } else {
-        Some(clean_reasons(&body.waiting_for).map_err(|_| ApiError::Unprocessable("invalid_waiting_for"))?)
+        Some(
+            clean_reasons(&body.waiting_for)
+                .map_err(|_| ApiError::Unprocessable("invalid_waiting_for"))?,
+        )
     };
     let waiting = with_user(&state.db, p.user_id, async |c| {
         db::sales::settings::put::<BoardKey>(c, p.studio_id, p.user_id, &body.board).await?;
@@ -127,10 +130,19 @@ async fn put_settings(
         )
         .await?;
         if let Some(w) = &waiting {
-            db::sales::settings::put::<WaitingForKey>(c, p.studio_id, p.user_id, &WaitingFor(w.clone()))
-                .await?;
+            db::sales::settings::put::<WaitingForKey>(
+                c,
+                p.studio_id,
+                p.user_id,
+                &WaitingFor(w.clone()),
+            )
+            .await?;
         }
-        Ok::<_, ApiError>(db::sales::settings::get::<WaitingForKey>(c, p.studio_id).await?.0)
+        Ok::<_, ApiError>(
+            db::sales::settings::get::<WaitingForKey>(c, p.studio_id)
+                .await?
+                .0,
+        )
     })
     .await?;
     Ok(Json(LeadSettings {

@@ -72,7 +72,7 @@ describe('buildStatusBody', () => {
 		const r = buildStatusBody(CB, { ...EMPTY_INPUT, followUpOn: '2026-12-04', followUpTime: '15:30' }, 'UNKNOWN');
 		expect(r).toEqual({
 			ok: true,
-			body: { code: 'CB', follow_up_on: '2026-12-04', follow_up_time: '15:30:00' }
+			body: { code: 'CB', follow_up_on: '2026-12-04', follow_up_time: '15:30:00', follow_up_action: 'call' }
 		});
 	});
 	it('refuses a call back without a date, sending nothing', () => {

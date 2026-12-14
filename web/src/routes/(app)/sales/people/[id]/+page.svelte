@@ -83,7 +83,7 @@
 	/** The WhatsApp tab, in place (no reload), in view, with its box ready: the header button and
 	 *  the outcome form's "WhatsApp instead" (CRM feedback, 14 Dec). */
 	async function openWhatsApp() {
-		await goto(whatsappHref(person.id) + (queued ? '&queue=today' : ''), { replaceState: true, noScroll: true, keepFocus: true });
+		await goto(whatsappHref(person.id) + (queued ? '&queue=today' : ''), { shallow: true, replace: true });
 		await openTab('whatsapp');
 		await tick();
 		tabsEl?.querySelector<HTMLElement>('[data-testid="wa-tab"] textarea')?.focus();

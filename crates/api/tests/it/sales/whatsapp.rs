@@ -946,7 +946,14 @@ async fn sending_from_a_due_whatsapp_action_clears_it(pool: PgPool) {
     .await
     .unwrap();
     let s = h.session_for(w.rep_a).await;
-    let (st, out) = send(&h, &s, anita, json!({"text": "Any news on the brief?"}), None).await;
+    let (st, out) = send(
+        &h,
+        &s,
+        anita,
+        json!({"text": "Any news on the brief?"}),
+        None,
+    )
+    .await;
     assert_eq!(st, StatusCode::CREATED, "{out}");
     assert_eq!(out["next_action_cleared"], true);
     let left: (Option<String>, Option<String>) = sqlx::query_as(

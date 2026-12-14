@@ -1371,7 +1371,9 @@ async fn timeline_page(
             .iter()
             .find(|r| matches!(r.kind.as_str(), "call" | "status"))
             && e.actor_id == Some(p.user_id.as_uuid())
-            && db::sales::crm::edits::undo_block(c, e, p.user_id).await?.is_none()
+            && db::sales::crm::edits::undo_block(c, e, p.user_id)
+                .await?
+                .is_none()
         {
             undo_id = Some(e.id);
         }
