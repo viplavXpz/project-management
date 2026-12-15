@@ -242,7 +242,7 @@ pub async fn next_batch(
                c.name as company, c.website, p.linkedin_url \
              from app.sales_apollo_fetch_people fp \
              join app.sales_people p on p.id = fp.person_id \
-             left join app.sales_companies c on c.id = p.company_id \
+             left join app.companies c on c.id = p.company_id \
              where fp.fetch_id = $1 and fp.sent_at is null \
              order by (fp.want_phone and not exists ( \
                  select 1 from app.sales_phones ph where ph.person_id = p.id and ph.valid)) desc, \

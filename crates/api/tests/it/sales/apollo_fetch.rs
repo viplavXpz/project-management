@@ -523,15 +523,7 @@ async fn a_rep_sees_the_wait_on_their_lead(pool: PgPool) {
     let (l, import) = imported(pool, &f).await;
     press(&l, json!({ "import_id": import, "phones": true })).await;
     l.run_jobs().await;
-    // ap0 goes to rep A (with its company).
-    sqlx::query(
-        "update app.sales_companies set owner_id = $1 where id = \
-         (select company_id from app.sales_people where apollo_id = 'ap0')",
-    )
-    .bind(l.w.rep_a.as_uuid())
-    .execute(&l.h.db.admin)
-    .await
-    .unwrap();
+    // ap0 goes to rep A (people are handed out one by one; a company has no owner).
     sqlx::query("update app.sales_people set owner_id = $1 where apollo_id = 'ap0'")
         .bind(l.w.rep_a.as_uuid())
         .execute(&l.h.db.admin)
