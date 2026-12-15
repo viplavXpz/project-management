@@ -154,9 +154,17 @@ pub async fn run_batches(
 
         // 3. Write what came back.
         let now = state.clock.now();
-        let done = record(state, studio, &fetch, &leads, &answers, token.is_some(), now)
-            .await
-            .map_err(retry)?;
+        let done = record(
+            state,
+            studio,
+            &fetch,
+            &leads,
+            &answers,
+            token.is_some(),
+            now,
+        )
+        .await
+        .map_err(retry)?;
         batches += 1;
         if max_batches.is_some_and(|m| batches >= m) || started.elapsed() >= budget {
             return Ok(Step::More(done));
@@ -212,8 +220,7 @@ fn run(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>> {
             .get("max_batches")
             .and_then(|v| v.as_u64())
             .map(|n| n as usize);
-        let step = match run_batches(&state, ctx.studio, fetch_id, max_batches, TIME_BUDGET).await
-        {
+        let step = match run_batches(&state, ctx.studio, fetch_id, max_batches, TIME_BUDGET).await {
             Ok(step) => step,
             // The fourth failure is the last: stop the press, so its leads are free again.
             Err(e) if ctx.attempt >= 4 => {

@@ -168,7 +168,8 @@ mod tests {
                 ("p3".to_string(), vec!["+447911123456".to_string()]),
             ]
         );
-        let matches = json!({"matches": [{"id": "m1", "phone_numbers": [{"number": "+12025550123"}]}]});
+        let matches =
+            json!({"matches": [{"id": "m1", "phone_numbers": [{"number": "+12025550123"}]}]});
         assert_eq!(
             webhook_numbers(&matches),
             vec![("m1".to_string(), vec!["+12025550123".to_string()])]

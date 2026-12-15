@@ -216,8 +216,7 @@ async fn preview(
         Ok::<_, ApiError>((e, rates))
     })
     .await?;
-    let (email_credits, phone_credits) =
-        credits(e.need_email as u64, e.need_phone as u64, rates);
+    let (email_credits, phone_credits) = credits(e.need_email as u64, e.need_phone as u64, rates);
     Ok(Json(FetchPreview {
         leads: e.considered,
         skipped: e.skipped,
@@ -236,11 +235,12 @@ async fn preview(
 
 /// `404` unless the import exists, is an Apollo import and the caller may see it.
 async fn require_import(c: &mut sqlx::PgConnection, id: Uuid) -> Result<(), ApiError> {
-    let source: Option<String> =
-        sqlx::query_scalar("select source from app.sales_import_jobs where id = $1 and state <> 'staged'")
-            .bind(id)
-            .fetch_optional(c)
-            .await?;
+    let source: Option<String> = sqlx::query_scalar(
+        "select source from app.sales_import_jobs where id = $1 and state <> 'staged'",
+    )
+    .bind(id)
+    .fetch_optional(c)
+    .await?;
     match source.as_deref() {
         Some("apollo") => Ok(()),
         _ => Err(ApiError::NotFound),
@@ -315,7 +315,9 @@ async fn start(
             now,
         )
         .await?;
-        let v = fetch_db::view(c, id, now).await?.ok_or(ApiError::NotFound)?;
+        let v = fetch_db::view(c, id, now)
+            .await?
+            .ok_or(ApiError::NotFound)?;
         Ok::<_, ApiError>(v)
     })
     .await?;

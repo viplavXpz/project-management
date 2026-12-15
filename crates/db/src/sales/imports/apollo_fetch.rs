@@ -169,10 +169,12 @@ pub async fn create(
 /// One press at a time per studio is being made (two presses on the same leads would both
 /// count them as needing something).
 pub async fn lock_presses(conn: &mut PgConnection, studio: StudioId) -> Result<(), sqlx::Error> {
-    sqlx::query("select pg_advisory_xact_lock(hashtextextended('sales_apollo_press:' || $1::text, 0))")
-        .bind(studio.as_uuid())
-        .execute(conn)
-        .await?;
+    sqlx::query(
+        "select pg_advisory_xact_lock(hashtextextended('sales_apollo_press:' || $1::text, 0))",
+    )
+    .bind(studio.as_uuid())
+    .execute(conn)
+    .await?;
     Ok(())
 }
 

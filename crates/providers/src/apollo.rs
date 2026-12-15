@@ -434,14 +434,11 @@ impl FakeApollo {
     /// A person `bulk_match` finds by this Apollo id (Apollo's own id for them is
     /// `person-<apollo_id>`), with their email and the numbers the webhook will carry.
     pub fn with_person(self, apollo_id: &str, email: Option<&str>, phones: &[&str]) -> Self {
-        self.people
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((
-                apollo_id.into(),
-                email.map(str::to_string),
-                phones.iter().map(|p| p.to_string()).collect(),
-            ));
+        self.people.lock().unwrap_or_else(|e| e.into_inner()).push((
+            apollo_id.into(),
+            email.map(str::to_string),
+            phones.iter().map(|p| p.to_string()).collect(),
+        ));
         self
     }
 
@@ -522,7 +519,11 @@ impl Apollo for FakeApollo {
         if people.len() > MATCH_BATCH {
             return Err(ApolloError::Rejected("too many people".into()));
         }
-        let known = self.people.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let known = self
+            .people
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let found: Vec<Option<&FakePerson>> = people
             .iter()
             .map(|d| known.iter().find(|(id, _, _)| *id == d.apollo_id))
@@ -619,7 +620,10 @@ mod tests {
                 let query = uri.query().unwrap_or("");
                 s.queries.lock().unwrap().push(query.to_string());
                 if details.iter().any(|d| d["id"] == "broke") {
-                    return (StatusCode::PAYMENT_REQUIRED, "{\"error\":\"insufficient credits\"}")
+                    return (
+                        StatusCode::PAYMENT_REQUIRED,
+                        "{\"error\":\"insufficient credits\"}",
+                    )
                         .into_response();
                 }
                 if details.iter().any(|d| d["id"] == "locked") {
@@ -739,7 +743,10 @@ mod tests {
         let mut people: Vec<MatchDetail> = (0..9).map(|i| detail(&format!("a{i}"))).collect();
         people.push(detail("unknown"));
         let got = a
-            .bulk_match(&people, Some("https://portal.example/api/sales/apollo/numbers/tok"))
+            .bulk_match(
+                &people,
+                Some("https://portal.example/api/sales/apollo/numbers/tok"),
+            )
             .await
             .unwrap();
         assert_eq!(got.len(), 10);
@@ -754,9 +761,17 @@ mod tests {
         let emails_only = a.bulk_match(&people[..2], None).await.unwrap();
         assert_eq!(emails_only.len(), 2);
         let queries = seen.queries.lock().unwrap().clone();
-        assert!(queries[0].contains("reveal_phone_number=true"), "{}", queries[0]);
+        assert!(
+            queries[0].contains("reveal_phone_number=true"),
+            "{}",
+            queries[0]
+        );
         assert!(queries[0].contains("webhook_url=https"), "{}", queries[0]);
-        assert!(!queries[1].contains("reveal_phone_number=true"), "{}", queries[1]);
+        assert!(
+            !queries[1].contains("reveal_phone_number=true"),
+            "{}",
+            queries[1]
+        );
         assert!(!queries[1].contains("webhook_url"), "{}", queries[1]);
         // More than ten is never sent.
         let eleven: Vec<MatchDetail> = (0..11).map(|i| detail(&format!("b{i}"))).collect();
@@ -779,7 +794,10 @@ mod tests {
             a.bulk_match(&[detail("locked")], None).await.unwrap_err(),
             ApolloError::KeyRefused
         );
-        assert_eq!(ApolloError::OutOfCredits.to_string(), "Apollo is out of credits");
+        assert_eq!(
+            ApolloError::OutOfCredits.to_string(),
+            "Apollo is out of credits"
+        );
         assert_eq!(ApolloError::KeyRefused.to_string(), "Check the Apollo key");
     }
 

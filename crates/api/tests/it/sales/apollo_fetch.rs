@@ -109,15 +109,23 @@ async fn phones_of(l: &Lane, apollo_id: &str) -> Vec<(String, bool, bool)> {
 
 async fn number_line(l: &Lane, session: &str, apollo_id: &str) -> Value {
     let (st, v) = l
-        .get(&format!("/api/sales/people/{}", pid(l, apollo_id).await), session)
+        .get(
+            &format!("/api/sales/people/{}", pid(l, apollo_id).await),
+            session,
+        )
         .await;
     assert_eq!(st, StatusCode::OK, "{v}");
     v["apollo_number"].clone()
 }
 
 async fn preview(l: &Lane, body: Value) -> (StatusCode, Value) {
-    l.call(Method::POST, "/api/sales/apollo/fetch/preview", &l.lead, Some(body))
-        .await
+    l.call(
+        Method::POST,
+        "/api/sales/apollo/fetch/preview",
+        &l.lead,
+        Some(body),
+    )
+    .await
 }
 
 async fn press(l: &Lane, body: Value) -> (StatusCode, Value) {
@@ -127,7 +135,9 @@ async fn press(l: &Lane, body: Value) -> (StatusCode, Value) {
 
 /// Play Apollo's part: post a webhook body to the address it was given.
 async fn deliver(l: &Lane, url: &str, body: &Value) -> StatusCode {
-    let path = &url[url.find("/api/sales/apollo/numbers/").expect("our webhook path")..];
+    let path = &url[url
+        .find("/api/sales/apollo/numbers/")
+        .expect("our webhook path")..];
     let req = Request::builder()
         .method(Method::POST)
         .uri(path)
@@ -156,15 +166,25 @@ async fn the_button_needs_the_key_and_sales_import(pool: PgPool) {
         (Method::GET, format!("/api/sales/imports/{import}/apollo")),
     ] {
         let b = (method == Method::POST).then(|| json!({ "import_id": import, "phones": true }));
-        let b = if uri.ends_with("preview") { Some(body.clone()) } else { b };
+        let b = if uri.ends_with("preview") {
+            Some(body.clone())
+        } else {
+            b
+        };
         let (st, _) = l.call(method, &uri, &rep, b).await;
         assert_eq!(st, StatusCode::NOT_FOUND, "{uri} is not for a rep");
     }
     let l = l.with_apollo(ApolloDeps::not_set_up());
     let (st, e) = preview(&l, body.clone()).await;
-    assert_eq!((st, e["error"].as_str()), (StatusCode::CONFLICT, Some("apollo_not_set_up")));
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (StatusCode::CONFLICT, Some("apollo_not_set_up"))
+    );
     let (st, e) = press(&l, json!({ "import_id": import, "phones": true })).await;
-    assert_eq!((st, e["error"].as_str()), (StatusCode::CONFLICT, Some("apollo_not_set_up")));
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (StatusCode::CONFLICT, Some("apollo_not_set_up"))
+    );
     assert!(bulk_calls(&f).is_empty());
 }
 
@@ -175,10 +195,17 @@ async fn the_preview_counts_and_prices(pool: PgPool) {
     let (st, p) = preview(&l, json!({ "import_id": import })).await;
     assert_eq!(st, StatusCode::OK, "{p}");
     assert_eq!(
-        (p["leads"].as_i64(), p["skipped"].as_i64(), p["taken"].as_i64()),
+        (
+            p["leads"].as_i64(),
+            p["skipped"].as_i64(),
+            p["taken"].as_i64()
+        ),
         (Some(24), Some(1), Some(18))
     );
-    assert_eq!((p["need_email"].as_i64(), p["need_phone"].as_i64()), (Some(13), Some(12)));
+    assert_eq!(
+        (p["need_email"].as_i64(), p["need_phone"].as_i64()),
+        (Some(13), Some(12))
+    );
     assert_eq!(
         (p["email_credits"].as_i64(), p["phone_credits"].as_i64()),
         (Some(13), Some(96))
@@ -188,13 +215,19 @@ async fn the_preview_counts_and_prices(pool: PgPool) {
         "13 leads have no email, 12 have no number. Up to 13 email credits and 96 phone credits \
          (Apollo charges only for what it finds)."
     );
-    assert_eq!((p["cap"].as_i64(), p["too_many"].as_bool()), (Some(500), Some(false)));
+    assert_eq!(
+        (p["cap"].as_i64(), p["too_many"].as_bool()),
+        (Some(500), Some(false))
+    );
     // A selection over 500 is refused.
     let many: Vec<Uuid> = (0..501).map(|_| Uuid::now_v7()).collect();
     let (st, p) = preview(&l, json!({ "person_ids": many })).await;
     assert_eq!((st, p["too_many"].as_bool()), (StatusCode::OK, Some(true)));
     let (st, e) = press(&l, json!({ "person_ids": many, "phones": true })).await;
-    assert_eq!((st, e["error"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("too_many")));
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("too_many"))
+    );
     // Nothing was spent.
     assert!(bulk_calls(&f).is_empty());
 }
@@ -206,18 +239,35 @@ async fn emails_fill_only_empty_fields(pool: PgPool) {
     // Someone types ap12's email after the press: it is never replaced.
     let (st, v) = press(&l, json!({ "import_id": import, "phones": true })).await;
     assert_eq!(st, StatusCode::ACCEPTED, "{v}");
-    assert_eq!((v["state"].as_str(), v["total"].as_i64()), (Some("running"), Some(18)));
-    sqlx::query("update app.sales_people set email = 'typed@fetchco.example' where apollo_id = 'ap12'")
-        .execute(&l.h.db.admin)
-        .await
-        .unwrap();
+    assert_eq!(
+        (v["state"].as_str(), v["total"].as_i64()),
+        (Some("running"), Some(18))
+    );
+    sqlx::query(
+        "update app.sales_people set email = 'typed@fetchco.example' where apollo_id = 'ap12'",
+    )
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
     l.run_jobs().await;
     // Two batches: ten, then eight, both asking for numbers.
-    assert_eq!(bulk_calls(&f), vec!["bulk_match:10:phones", "bulk_match:8:phones"]);
-    assert_eq!(email_of(&l, "ap0").await.as_deref(), Some("found0@fetchco.example"));
+    assert_eq!(
+        bulk_calls(&f),
+        vec!["bulk_match:10:phones", "bulk_match:8:phones"]
+    );
+    assert_eq!(
+        email_of(&l, "ap0").await.as_deref(),
+        Some("found0@fetchco.example")
+    );
     assert_eq!(email_of(&l, "ap5").await, None, "Apollo did not find ap5");
-    assert_eq!(email_of(&l, "ap12").await.as_deref(), Some("typed@fetchco.example"));
-    assert_eq!(email_of(&l, "ap14").await.as_deref(), Some("lead14@fetchco.example"));
+    assert_eq!(
+        email_of(&l, "ap12").await.as_deref(),
+        Some("typed@fetchco.example")
+    );
+    assert_eq!(
+        email_of(&l, "ap14").await.as_deref(),
+        Some("lead14@fetchco.example")
+    );
     assert_eq!(
         l.count(
             "select count(*) from app.sales_timeline where summary = 'Found through Apollo: email'"
@@ -225,11 +275,17 @@ async fn emails_fill_only_empty_fields(pool: PgPool) {
         .await,
         11
     );
-    let (_, v) = l.get(&format!("/api/sales/imports/{import}/apollo"), &l.lead).await;
+    let (_, v) = l
+        .get(&format!("/api/sales/imports/{import}/apollo"), &l.lead)
+        .await;
     let v = &v["fetch"];
     assert_eq!(v["state"], "done", "{v}");
     assert_eq!(
-        (v["done"].as_i64(), v["emails_found"].as_i64(), v["numbers_waiting"].as_i64()),
+        (
+            v["done"].as_i64(),
+            v["emails_found"].as_i64(),
+            v["numbers_waiting"].as_i64()
+        ),
         (Some(18), Some(11), Some(12))
     );
 }
@@ -250,7 +306,11 @@ async fn numbers_arrive_through_the_webhook(pool: PgPool) {
     assert_eq!(st, StatusCode::ACCEPTED, "{v}");
     l.run_jobs().await;
     assert_eq!(number_line(&l, &l.lead, "ap0").await, "waiting");
-    assert_eq!(number_line(&l, &l.lead, "ap1").await, Value::Null, "ap1 has a number");
+    assert_eq!(
+        number_line(&l, &l.lead, "ap1").await,
+        Value::Null,
+        "ap1 has a number"
+    );
     let hooks = f.take_webhooks();
     assert_eq!(hooks.len(), 2);
     for (url, body) in &hooks {
@@ -258,12 +318,18 @@ async fn numbers_arrive_through_the_webhook(pool: PgPool) {
         assert_eq!(deliver(&l, url, body).await, StatusCode::OK);
     }
     // A lead with no number: Apollo's becomes the main one.
-    assert_eq!(phones_of(&l, "ap0").await, vec![("+919876220000".into(), true, true)]);
+    assert_eq!(
+        phones_of(&l, "ap0").await,
+        vec![("+919876220000".into(), true, true)]
+    );
     // A lead whose only number is unreadable: Apollo's is added, the main stays.
     let ap2 = phones_of(&l, "ap2").await;
     assert_eq!(ap2.len(), 2, "{ap2:?}");
     assert!(ap2.contains(&("12345".into(), true, false)), "{ap2:?}");
-    assert!(ap2.contains(&("+919876220002".into(), false, true)), "{ap2:?}");
+    assert!(
+        ap2.contains(&("+919876220002".into(), false, true)),
+        "{ap2:?}"
+    );
     assert_eq!(number_line(&l, &l.lead, "ap0").await, Value::Null);
     assert_eq!(number_line(&l, &l.lead, "ap4").await, "none");
     assert_eq!(
@@ -273,10 +339,16 @@ async fn numbers_arrive_through_the_webhook(pool: PgPool) {
         .await,
         11
     );
-    let (_, v) = l.get(&format!("/api/sales/imports/{import}/apollo"), &l.lead).await;
+    let (_, v) = l
+        .get(&format!("/api/sales/imports/{import}/apollo"), &l.lead)
+        .await;
     let v = &v["fetch"];
     assert_eq!(
-        (v["numbers_found"].as_i64(), v["numbers_none"].as_i64(), v["numbers_waiting"].as_i64()),
+        (
+            v["numbers_found"].as_i64(),
+            v["numbers_none"].as_i64(),
+            v["numbers_waiting"].as_i64()
+        ),
         (Some(11), Some(1), Some(0)),
         "{v}"
     );
@@ -292,12 +364,14 @@ async fn a_token_works_once_and_only_for_its_leads(pool: PgPool) {
     let (url, body) = &hooks[0];
     // The first request's body also names ap10, a lead of the second request.
     let mut sneaky = body.clone();
-    sneaky["people"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"id": "person-ap10", "phone_numbers": [{"sanitized_number": "+919999999999"}]}));
+    sneaky["people"].as_array_mut().unwrap().push(
+        json!({"id": "person-ap10", "phone_numbers": [{"sanitized_number": "+919999999999"}]}),
+    );
     assert_eq!(deliver(&l, url, &sneaky).await, StatusCode::OK);
-    assert!(phones_of(&l, "ap10").await.is_empty(), "not a lead of that request");
+    assert!(
+        phones_of(&l, "ap10").await.is_empty(),
+        "not a lead of that request"
+    );
     assert_eq!(number_line(&l, &l.lead, "ap10").await, "waiting");
     // Used: nothing more.
     let again = json!({"people": [{"id": "person-ap4", "phone_numbers": [{"sanitized_number": "+919888888888"}]}]});
@@ -306,8 +380,14 @@ async fn a_token_works_once_and_only_for_its_leads(pool: PgPool) {
     // Unknown tokens, of the right shape or not.
     let base = &url[..url.rfind('/').unwrap() + 1];
     let fake_token = "A".repeat(43);
-    assert_eq!(deliver(&l, &format!("{base}{fake_token}"), &again).await, StatusCode::NOT_FOUND);
-    assert_eq!(deliver(&l, &format!("{base}short"), &again).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        deliver(&l, &format!("{base}{fake_token}"), &again).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        deliver(&l, &format!("{base}short"), &again).await,
+        StatusCode::NOT_FOUND
+    );
     // Expired: a day has passed.
     l.h.clock
         .set(l.h.clock.now() + chrono::Duration::hours(24) + chrono::Duration::minutes(1));
@@ -348,11 +428,18 @@ async fn nothing_is_fetched_twice(pool: PgPool) {
     press(&l, json!({ "import_id": import, "phones": true })).await;
     // Pressed again before the job ran: the leads are queued, nothing is left to find.
     let (st, e) = press(&l, json!({ "import_id": import, "phones": true })).await;
-    assert_eq!((st, e["error"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("nothing_to_find")));
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("nothing_to_find"))
+    );
     l.run_jobs().await;
     // After: only ap5 (not found) lacks an email; everyone else waits or has a number.
     let (_, p) = preview(&l, json!({ "import_id": import })).await;
-    assert_eq!((p["need_email"].as_i64(), p["need_phone"].as_i64()), (Some(1), Some(0)), "{p}");
+    assert_eq!(
+        (p["need_email"].as_i64(), p["need_phone"].as_i64()),
+        (Some(1), Some(0)),
+        "{p}"
+    );
     assert_eq!(bulk_calls(&f).len(), 2);
 }
 
@@ -360,7 +447,11 @@ async fn nothing_is_fetched_twice(pool: PgPool) {
 async fn emails_only_asks_for_no_numbers(pool: PgPool) {
     let f = fake();
     let (l, _) = imported(pool, &f).await;
-    let ids = vec![pid(&l, "ap0").await, pid(&l, "ap1").await, pid(&l, "ap14").await];
+    let ids = vec![
+        pid(&l, "ap0").await,
+        pid(&l, "ap1").await,
+        pid(&l, "ap14").await,
+    ];
     let (st, v) = press(&l, json!({ "person_ids": ids, "phones": false })).await;
     assert_eq!(st, StatusCode::ACCEPTED, "{v}");
     // ap14 has an email and only lacks a number: emails only leaves it out.
@@ -368,10 +459,21 @@ async fn emails_only_asks_for_no_numbers(pool: PgPool) {
     l.run_jobs().await;
     assert_eq!(bulk_calls(&f), vec!["bulk_match:2"]);
     assert!(f.take_webhooks().is_empty());
-    assert_eq!(email_of(&l, "ap1").await.as_deref(), Some("found1@fetchco.example"));
+    assert_eq!(
+        email_of(&l, "ap1").await.as_deref(),
+        Some("found1@fetchco.example")
+    );
     assert_eq!(number_line(&l, &l.lead, "ap0").await, Value::Null);
-    let (_, v) = l.get(&format!("/api/sales/apollo/fetches/{}", v["id"].as_str().unwrap()), &l.lead).await;
-    assert_eq!((v["state"].as_str(), v["import_id"].as_str()), (Some("done"), None));
+    let (_, v) = l
+        .get(
+            &format!("/api/sales/apollo/fetches/{}", v["id"].as_str().unwrap()),
+            &l.lead,
+        )
+        .await;
+    assert_eq!(
+        (v["state"].as_str(), v["import_id"].as_str()),
+        (Some("done"), None)
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -382,9 +484,15 @@ async fn out_of_credits_and_a_refused_key_stop_the_fetch(pool: PgPool) {
     let (_, v) = press(&l, json!({ "import_id": import, "phones": true })).await;
     l.run_jobs().await;
     let id = v["id"].as_str().unwrap();
-    let (_, v) = l.get(&format!("/api/sales/apollo/fetches/{id}"), &l.lead).await;
+    let (_, v) = l
+        .get(&format!("/api/sales/apollo/fetches/{id}"), &l.lead)
+        .await;
     assert_eq!(
-        (v["state"].as_str(), v["stop_reason"].as_str(), v["done"].as_i64()),
+        (
+            v["state"].as_str(),
+            v["stop_reason"].as_str(),
+            v["done"].as_i64()
+        ),
         (Some("stopped"), Some("out_of_credits"), Some(0)),
         "{v}"
     );
@@ -395,7 +503,12 @@ async fn out_of_credits_and_a_refused_key_stop_the_fetch(pool: PgPool) {
     let (st, v) = press(&l, json!({ "import_id": import, "phones": false })).await;
     assert_eq!(st, StatusCode::ACCEPTED, "{v}");
     l.run_jobs().await;
-    let (_, v) = l.get(&format!("/api/sales/apollo/fetches/{}", v["id"].as_str().unwrap()), &l.lead).await;
+    let (_, v) = l
+        .get(
+            &format!("/api/sales/apollo/fetches/{}", v["id"].as_str().unwrap()),
+            &l.lead,
+        )
+        .await;
     assert_eq!(v["stop_reason"], "key_refused", "{v}");
 }
 
