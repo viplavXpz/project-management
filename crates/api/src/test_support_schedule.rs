@@ -333,7 +333,7 @@ async fn big(state: &AppState) -> Result<Json<Value>, ApiError> {
     let first: NaiveDate = today - Duration::days(60);
     let mut tx = admin.begin().await?;
     let company: Uuid = sqlx::query_scalar(
-        "insert into app.client_companies (studio_id, name) values ($1, 'Big client') returning id",
+        "insert into app.companies (studio_id, name, client_since) values ($1, 'Big client', now()) returning id",
     )
     .bind(studio.as_uuid())
     .fetch_one(&mut *tx)

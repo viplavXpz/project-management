@@ -4,6 +4,7 @@
 mod access_lifecycle;
 mod admin_jobs;
 mod admin_notify;
+mod admin_staff_change;
 mod admin_system;
 mod archived_read_only;
 mod artists_run_projects;
@@ -15,6 +16,7 @@ mod briefs;
 mod client_home;
 mod client_progress;
 mod client_standing;
+mod companies;
 mod comments;
 mod common;
 mod contact_note;

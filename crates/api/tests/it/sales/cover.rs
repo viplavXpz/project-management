@@ -304,21 +304,13 @@ async fn hand_over_splits_evenly_and_keeps_companies_whole(pool: PgPool) {
         counts,
         [(Some(w.rep_b.as_uuid()), 5), (Some(w.lead.as_uuid()), 4)]
     );
-    let split: i64 = sqlx::query_scalar(
-        "select count(*) from (select company_id from app.sales_people where company_id is not null \
-         group by company_id having count(distinct owner_id) > 1) x",
-    )
-    .fetch_one(&h.db.admin)
-    .await
-    .unwrap();
-    assert_eq!(split, 0);
-    let companies_left: i64 =
-        sqlx::query_scalar("select count(*) from app.sales_companies where owner_id = $1")
-            .bind(w.rep_a.as_uuid())
-            .fetch_one(&h.db.admin)
-            .await
-            .unwrap();
-    assert_eq!(companies_left, 0);
+    // People, not companies, are handed out (15 Dec): rep A keeps nobody.
+    let left: i64 = sqlx::query_scalar("select count(*) from app.sales_people where owner_id = $1")
+        .bind(w.rep_a.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
 
     // To a single rep: everything.
     let (status, body) = send(

@@ -474,6 +474,38 @@ export interface paths {
         patch: operations["update"];
         trace?: never;
     };
+    "/api/admin/users/{id}/make-freelancer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["make_freelancer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{id}/make-staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["make_staff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant/cards/{id}": {
         parameters: {
             query?: never;
@@ -714,6 +746,102 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/companies/duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["duplicates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_one"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_one"];
+        trace?: never;
+    };
+    "/api/companies/{id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["merge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companies/{id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["people"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companies/{id}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["projects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companies/{id}/sales": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_sales"];
         trace?: never;
     };
     "/api/date-changes/{id}/decide": {
@@ -4703,6 +4831,13 @@ export interface components {
             f?: string[];
             q?: string | null;
         };
+        /** @description Someone at a company who works with another rep: no number, email, status or history. */
+        AlsoHereView: {
+            job_title?: string | null;
+            name: string;
+            /** @description Their rep's name (`null`: nobody's yet). */
+            rep_name?: string | null;
+        };
         /** @description A mark as the browser sends it. There is no frame rate: the server copies it from the file. */
         AnchorBody: {
             /**
@@ -5979,9 +6114,27 @@ export interface components {
             /** @description The caller holds `client_decision.record` (the "Log client feedback" mode). */
             may_log: boolean;
         };
+        /** @description What the caller may do with the company. */
+        CompanyCan: {
+            edit_details: boolean;
+            edit_sales: boolean;
+            merge: boolean;
+            rename: boolean;
+        };
+        /** @description Someone there who works with another rep: name, job title and their rep only. */
+        CompanyColleagueView: {
+            job_title?: string | null;
+            name: string;
+            rep_name?: string | null;
+        };
         CompanyDetail: {
-            /** Format: uuid */
-            client_company_id?: string | null;
+            /** @description The other reps' people there: name, job title and their rep only (15 Dec). */
+            also_here: components["schemas"]["AlsoHereView"][];
+            /**
+             * Format: date-time
+             * @description When it became a client (its first project); `null`: a prospect.
+             */
+            client_since?: string | null;
             country?: string | null;
             /** Format: uuid */
             id: string;
@@ -5993,9 +6146,7 @@ export interface components {
              * @description People still to work (not parked, stage not closed), as the Companies list counts them.
              */
             open_leads: number;
-            /** Format: uuid */
-            owner_id?: string | null;
-            owner_name?: string | null;
+            /** @description The caller's own people there (everyone, for the sales lead), in full. */
             people: components["schemas"]["ColleagueView"][];
             segment?: string | null;
             sub_segment?: string | null;
@@ -6003,11 +6154,36 @@ export interface components {
             updated_at: string;
             website?: string | null;
         };
+        CompanyItem: {
+            /**
+             * Format: date-time
+             * @description When it became a client (its first project); `null`: a prospect.
+             */
+            client_since?: string | null;
+            country?: string | null;
+            /** Format: uuid */
+            id: string;
+            location?: string | null;
+            name: string;
+            /**
+             * Format: int64
+             * @description People there (as far as the caller sees people): sales readers only.
+             */
+            people_count?: number | null;
+            /**
+             * Format: int64
+             * @description How many reps have people there: sales readers only.
+             */
+            rep_count?: number | null;
+        };
         CompanyListItem: {
             /** Format: date-time */
             added_at?: string | null;
-            /** Format: uuid */
-            client_company_id?: string | null;
+            /**
+             * Format: date-time
+             * @description When it became a client (its first project); `null`: a prospect.
+             */
+            client_since?: string | null;
             country?: string | null;
             /** Format: uuid */
             id: string;
@@ -6023,14 +6199,13 @@ export interface components {
              * @description People who are not parked and not in the closed stage.
              */
             open_leads?: number | null;
-            /**
-             * Format: uuid
-             * @description Only for callers who hold `sales.see_all`.
-             */
-            owner_id?: string | null;
-            owner_name?: string | null;
             /** Format: int64 */
             people_count: number;
+            /**
+             * Format: int64
+             * @description How many reps have people there (a company has no owner since 15 Dec).
+             */
+            rep_count: number;
             segment?: string | null;
             sub_segment?: string | null;
             /**
@@ -6051,23 +6226,66 @@ export interface components {
             people: number;
         };
         CompanyPage: {
-            items: components["schemas"]["CompanyListItem"][];
-            /**
-             * Format: int64
-             * @description After the search, `f` and the old parameters. Only on the first page.
-             */
-            matching?: number | null;
+            items: components["schemas"]["CompanyItem"][];
             next_cursor?: string | null;
-            /**
-             * Format: int64
-             * @description Companies the caller sees, no search and no filter. Only on the first page.
-             */
-            total?: number | null;
         };
-        CompanyView: {
+        CompanyPeople: {
+            also_here: components["schemas"]["CompanyColleagueView"][];
+            people: components["schemas"]["CompanyPersonView"][];
+        };
+        /** @description One of the caller's own people at the company. */
+        CompanyPersonView: {
+            /** Format: date */
+            follow_up_on?: string | null;
             /** Format: uuid */
             id: string;
+            job_title?: string | null;
+            main_phone?: string | null;
             name: string;
+            /** @description The status's name (never its code). */
+            status_label: string;
+        };
+        /**
+         * @description A project of the company. A studio reader gets its id and code (to open it); a sales reader
+         *     with no project rights gets the name, stage and delivery date only.
+         */
+        CompanyProjectView: {
+            code?: string | null;
+            /** Format: date */
+            delivery_on?: string | null;
+            /** Format: uuid */
+            id?: string | null;
+            name: string;
+            /** @description `setting_up`, `in_production` or `delivered`. */
+            state: string;
+        };
+        CompanyProjects: {
+            projects: components["schemas"]["CompanyProjectView"][];
+        };
+        CompanySalesView: {
+            notes?: string | null;
+            segment?: string | null;
+            sub_segment?: string | null;
+        };
+        CompanyView: {
+            can: components["schemas"]["CompanyCan"];
+            /**
+             * Format: date-time
+             * @description When it became a client (its first project); `null`: a prospect.
+             */
+            client_since?: string | null;
+            country?: string | null;
+            /** Format: uuid */
+            id: string;
+            location?: string | null;
+            name: string;
+            sales?: null | components["schemas"]["CompanySalesView"];
+            /**
+             * Format: date-time
+             * @description Send back with a change (`409 stale` when it changed since).
+             */
+            updated_at: string;
+            website?: string | null;
         };
         CompleteUpload: {
             /**
@@ -6166,7 +6384,12 @@ export interface components {
             countries: string[];
         };
         CreateCompany: {
+            /** @description A client from the start (for a project; the default), or a prospect (sales). */
+            as_client?: boolean | null;
+            country?: string | null;
+            location?: string | null;
             name: string;
+            website?: string | null;
         };
         CreateFlag: {
             /** Format: date */
@@ -6574,6 +6797,14 @@ export interface components {
             reason: string;
             /** @description The column id or the filter string. */
             what: string;
+        };
+        DuplicateGroup: {
+            companies: components["schemas"]["CompanyItem"][];
+            /** @description The shared name, as the first company of the group writes it. */
+            name: string;
+        };
+        Duplicates: {
+            groups: components["schemas"]["DuplicateGroup"][];
         };
         EditCommentBody: {
             anchor?: null | components["schemas"]["AnchorBody"];
@@ -7554,6 +7785,17 @@ export interface components {
         ListsView: {
             items: components["schemas"]["ListView"][];
         };
+        MakeFreelancerBody: {
+            /**
+             * Format: date
+             * @description Required: the last day they can sign in (today, IST, or later).
+             */
+            access_ends_on?: string | null;
+            role_id: components["schemas"]["RoleId"];
+        };
+        MakeStaffBody: {
+            role_id: components["schemas"]["RoleId"];
+        };
         /** @description A row after mapping. Stored as JSON in the staged rows, so every field is plain. */
         MappedRow: {
             apollo_id?: string | null;
@@ -7831,6 +8073,17 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        MergeBody: {
+            /**
+             * Format: uuid
+             * @description The company that goes: its people, projects and sign-in people move to this one.
+             */
+            remove_id: string;
+        };
+        Merged: {
+            /** Format: int32 */
+            moved_people: number;
         };
         /** @description A milestone as client users see it: no tasks, no people, no dates of internal milestones. */
         MilestoneClientView: {
@@ -8567,6 +8820,18 @@ export interface components {
             updated_at: string;
             website?: string | null;
         };
+        PatchCompanyBody: {
+            country?: string | null;
+            location?: string | null;
+            name?: string | null;
+            /**
+             * Format: date-time
+             * @description The company's `updated_at` as read; changed since answers `409 stale`.
+             */
+            updated_at: string;
+            /** @description An empty text clears it. */
+            website?: string | null;
+        };
         /** @description Fields of a person a rep may edit. A missing field is left alone; an empty text clears it. */
         PatchPerson: {
             /**
@@ -8618,6 +8883,14 @@ export interface components {
             is_main?: boolean | null;
             /** @description A new number text. */
             raw?: string | null;
+        };
+        PatchSalesBody: {
+            notes?: string | null;
+            /** @description An empty text clears it. */
+            segment?: string | null;
+            sub_segment?: string | null;
+            /** Format: date-time */
+            updated_at: string;
         };
         PatchView: {
             name?: string | null;
@@ -10138,15 +10411,22 @@ export interface components {
         SalesOnboardCheck: {
             already_onboarded: boolean;
             company_name: string;
-            /** @description Portal clients with the same name, any letter case. */
+            /** @description Other clients with the same name, any letter case (offered: "This is the same company"). */
             existing_clients: components["schemas"]["ClientRef"][];
+            /** @description The company is a client already (it has a project). */
+            is_client: boolean;
             people: components["schemas"]["SalesContactView"][];
             /** Format: uuid */
             project_id?: string | null;
         };
         SalesOnboarded: {
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description The company, now a client: the same id, or the client it was merged into.
+             */
             client_company_id: string;
+            /** @description The prospect was merged into the client of the same name (`use_client_company_id`). */
+            merged: boolean;
             project_code: string;
             /** Format: uuid */
             project_id: string;
@@ -13202,6 +13482,84 @@ export interface operations {
             };
         };
     };
+    make_freelancer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MakeFreelancerBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description already_a_freelancer, role_not_allowed_for_freelancer, freelancer_requires_assigned_scope, end_date_required, access_end_invalid, move_leads_first, own_role, unknown_role, role_exceeds_actor, last_admin */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    make_staff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MakeStaffBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_a_freelancer, email_required, unknown_role, role_exceeds_actor, side_mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     assistant_card: {
         parameters: {
             query?: never;
@@ -13759,7 +14117,15 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                /** @description `prospect` or `client`; both when absent. */
+                stage: string | null;
+                /** @description Part of the name. */
+                q: string | null;
+                cursor: string | null;
+                /** @description 1 to 200 (default 100). */
+                limit: number | null;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -13769,8 +14135,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CompanyView"][];
+                    "application/json": components["schemas"]["CompanyPage"];
                 };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {
@@ -13807,6 +14179,244 @@ export interface operations {
                 };
                 content?: never;
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    duplicates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Duplicates"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_one: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patch_one: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchCompanyBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description stale or name_taken */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    merge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Merged"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description name_taken */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    people: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyPeople"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    projects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyProjects"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patch_sales: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchSalesBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description stale */
             409: {
                 headers: {
                     [name: string]: unknown;

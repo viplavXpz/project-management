@@ -158,6 +158,7 @@ fn patch_fail(e: PatchError) -> Fail {
         PatchError::Stale => coded(StatusCode::CONFLICT, "stale"),
         PatchError::CompanyNotFound | PatchError::ListNotFound => not_found(),
         PatchError::WithSalesTeam => coded(StatusCode::CONFLICT, "with_sales_team"),
+        PatchError::NameTaken => coded(StatusCode::CONFLICT, "name_taken"),
         PatchError::FollowUpRequired => unprocessable_msg(
             "follow_up_date_required",
             "This status needs a follow-up date.",
@@ -1620,11 +1621,11 @@ pub struct CompanyListItem {
     pub country: Option<String>,
     pub segment: Option<String>,
     pub sub_segment: Option<String>,
-    pub client_company_id: Option<Uuid>,
+    /// When it became a client (its first project); `null`: a prospect.
+    pub client_since: Option<DateTime<Utc>>,
     pub people_count: i64,
-    /// Only for callers who hold `sales.see_all`.
-    pub owner_id: Option<Uuid>,
-    pub owner_name: Option<String>,
+    /// How many reps have people there (a company has no owner since 15 Dec).
+    pub rep_count: i64,
     /// People who are not parked and not in the closed stage.
     pub open_leads: Option<i64>,
     /// The newest activity of its people.
@@ -1707,7 +1708,6 @@ async fn list_companies(
         } else {
             (None, None)
         };
-        let names = owner_names(c, &p).await?;
         let items = rows
             .into_iter()
             .map(|r| CompanyListItem {
@@ -1718,10 +1718,9 @@ async fn list_companies(
                 country: r.country,
                 segment: r.segment,
                 sub_segment: r.sub_segment,
-                client_company_id: r.client_company_id,
+                client_since: r.client_since,
                 people_count: r.people_count,
-                owner_id: see_all.then_some(r.owner_id).flatten(),
-                owner_name: r.owner_id.and_then(|o| names.get(&o).cloned()),
+                rep_count: r.rep_count,
                 open_leads: Some(r.open_leads),
                 last_activity_at: r.last_activity_at,
                 added_at: Some(r.added_at),
@@ -1799,13 +1798,24 @@ pub struct CompanyDetail {
     pub segment: Option<String>,
     pub sub_segment: Option<String>,
     pub notes: Option<String>,
-    pub client_company_id: Option<Uuid>,
-    pub owner_id: Option<Uuid>,
-    pub owner_name: Option<String>,
+    /// When it became a client (its first project); `null`: a prospect.
+    pub client_since: Option<DateTime<Utc>>,
     pub updated_at: DateTime<Utc>,
+    /// The caller's own people there (everyone, for the sales lead), in full.
     pub people: Vec<ColleagueView>,
+    /// The other reps' people there: name, job title and their rep only (15 Dec).
+    pub also_here: Vec<AlsoHereView>,
     /// People still to work (not parked, stage not closed), as the Companies list counts them.
     pub open_leads: i64,
+}
+
+/// Someone at a company who works with another rep: no number, email, status or history.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct AlsoHereView {
+    pub name: String,
+    pub job_title: Option<String>,
+    /// Their rep's name (`null`: nobody's yet).
+    pub rep_name: Option<String>,
 }
 
 async fn company_detail(
@@ -1816,8 +1826,7 @@ async fn company_detail(
     let people = list::company_people(c, SalesCompanyId(row.id), None).await?;
     let open_leads = list::company_open_leads(c, SalesCompanyId(row.id)).await?;
     let statuses = people::status_names(c).await?;
-    let names = owner_names(c, p).await?;
-    let see_all = can(p, Cap::SalesSeeAll, None);
+    let _ = p;
     Ok(CompanyDetail {
         id: row.id,
         name: row.name,
@@ -1827,13 +1836,20 @@ async fn company_detail(
         segment: row.segment,
         sub_segment: row.sub_segment,
         notes: row.notes,
-        client_company_id: row.client_company_id,
-        owner_id: see_all.then_some(row.owner_id).flatten(),
-        owner_name: row.owner_id.and_then(|o| names.get(&o).cloned()),
+        client_since: row.client_since,
         updated_at: row.updated_at,
         people: people
             .into_iter()
             .map(|x| colleague_of(x, &statuses))
+            .collect(),
+        also_here: db::companies::colleagues(c, row.id)
+            .await?
+            .into_iter()
+            .map(|x| AlsoHereView {
+                name: x.name,
+                job_title: x.job_title,
+                rep_name: x.rep_name,
+            })
             .collect(),
         open_leads,
     })
@@ -2134,6 +2150,7 @@ async fn statuses(
         PhoneView,
         PhoneBody,
         ColleagueView,
+        AlsoHereView,
         PersonCounts,
         PersonDetail,
         LastNoteView,

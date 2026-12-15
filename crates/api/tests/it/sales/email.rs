@@ -613,7 +613,7 @@ async fn mailbox_check_skips_a_rep_whose_role_was_taken(pool: PgPool) {
     check_rep(&g.h.state, g.w.studio, g.w.rep_a).await.unwrap();
     // Ravi moves to a studio job: his leads go to Rina, and Admin gives him a studio role (one
     // role per person: the sales role goes).
-    for table in ["sales_companies", "sales_people"] {
+    for table in ["sales_people"] {
         sqlx::query(&format!(
             "update app.{table} set owner_id = $2 where owner_id = $1"
         ))

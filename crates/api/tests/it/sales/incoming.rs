@@ -440,15 +440,6 @@ async fn caller_after_hand_over_is_404(pool: PgPool) {
     assert_eq!(s, StatusCode::OK);
     // Anita (and her company) is handed over to rep B.
     let mut c = t.h.db.admin.acquire().await.unwrap();
-    sqlx::query(
-        "update app.sales_companies set owner_id = $1 \
-         where id = (select company_id from app.sales_people where id = $2)",
-    )
-    .bind(t.w.rep_b.as_uuid())
-    .bind(t.anita.as_uuid())
-    .execute(&mut *c)
-    .await
-    .unwrap();
     sqlx::query("update app.sales_people set owner_id = $1 where id = $2")
         .bind(t.w.rep_b.as_uuid())
         .bind(t.anita.as_uuid())

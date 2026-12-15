@@ -82,7 +82,7 @@ async fn cross_site_post_refused(pool: PgPool) {
         .await;
         assert_cross_site(res, &format!("{headers:?}")).await;
     }
-    let n: i64 = sqlx::query_scalar("select count(*) from app.client_companies")
+    let n: i64 = sqlx::query_scalar("select count(*) from app.companies")
         .fetch_one(&h.db.admin)
         .await
         .unwrap();
@@ -382,7 +382,7 @@ async fn nul_in_any_json_string_is_422(pool: PgPool) {
             "{method} {uri}"
         );
     }
-    let n: i64 = sqlx::query_scalar("select count(*) from app.client_companies")
+    let n: i64 = sqlx::query_scalar("select count(*) from app.companies")
         .fetch_one(&h.db.admin)
         .await
         .unwrap();

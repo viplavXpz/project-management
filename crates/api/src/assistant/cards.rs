@@ -523,7 +523,7 @@ impl Builder<'_> {
                 let company = match (&body.company_id, &body.company_name) {
                     (Some(id), None) => {
                         sqlx::query_scalar::<_, String>(
-                            "select name from app.client_companies where id = $1",
+                            "select name from app.companies where id = $1",
                         )
                         .bind(id)
                         .fetch_optional(&mut *c)
@@ -537,7 +537,7 @@ impl Builder<'_> {
                             };
                         args["company_name"] = json!(wanted);
                         // As the route matches it: any letter case, else a new company.
-                        Some(match db::companies::by_name(c, &wanted).await? {
+                        Some(match db::companies::client_by_name(c, &wanted).await? {
                             Some(known) => known.name,
                             None => format!("a new client company: {wanted}"),
                         })

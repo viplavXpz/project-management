@@ -546,27 +546,20 @@ async fn owner_changes_need_assign_name_the_companies_and_undo_both_owners(pool:
         (StatusCode::UNPROCESSABLE_ENTITY, json!("not_a_rep")),
         "{b}"
     );
-    // The preview names the companies that move and how many people go with them.
+    // 15 Dec: an owner change moves only the people chosen, never their company's others.
     let (st, b) = bulk(&h, w.lead, json!({ "ids": [p1, p3], "dry_run": true, "change": { "kind": "owner", "user_id": w.rep_b } })).await;
     assert_eq!(st, StatusCode::OK, "{b}");
     assert_eq!(
         (b["changed"].clone(), b["companies_moved"].clone()),
-        (json!(2), json!(2)),
+        (json!(2), Value::Null),
         "{b}"
     );
-    let cos = b["companies"].as_array().unwrap();
-    assert_eq!(cos.len(), 2);
-    assert!(
-        cos.iter()
-            .any(|c| c["name"] == "Brightleaf" && c["people"] == 2),
-        "{b}"
-    );
+    assert_eq!(b["companies"], json!([]));
     assert_eq!(
         snap(&h, p1).await.owner_id,
         Some(w.rep_a.as_uuid()),
         "a dry run moves nothing"
     );
-    // The real change moves the whole company, one owner entry per person, and audits it.
     let (st, b) = bulk(
         &h,
         w.lead,
@@ -574,21 +567,17 @@ async fn owner_changes_need_assign_name_the_companies_and_undo_both_owners(pool:
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{b}");
-    assert_eq!(
-        (b["changed"].clone(), b["companies_moved"].clone()),
-        (json!(2), json!(2))
-    );
-    for p in [p1, p2, p3] {
+    assert_eq!(b["changed"], json!(2));
+    for p in [p1, p3] {
         assert_eq!(snap(&h, p).await.owner_id, Some(w.rep_b.as_uuid()));
     }
-    assert!(kinds(&h, p2).await.iter().any(|(k, _)| k == "owner"));
-    let owner_of_co: Option<Uuid> =
-        sqlx::query_scalar("select owner_id from app.sales_companies where id = $1")
-            .bind(co.as_uuid())
-            .fetch_one(&h.db.admin)
-            .await
-            .unwrap();
-    assert_eq!(owner_of_co, Some(w.rep_b.as_uuid()));
+    assert_eq!(
+        snap(&h, p2).await.owner_id,
+        Some(w.rep_a.as_uuid()),
+        "Brightleaf's other person stays"
+    );
+    assert!(kinds(&h, p1).await.iter().any(|(k, _)| k == "owner"));
+    let _ = co;
     let audits: i64 = sqlx::query_scalar(
         "select count(*) from app.audit_events where action = 'sales.bulk_changed'",
     )
@@ -608,7 +597,7 @@ async fn owner_changes_need_assign_name_the_companies_and_undo_both_owners(pool:
         (json!(0), 1)
     );
     assert!(again["undo_id"].is_null());
-    // Undo puts back the owners of the people and the companies.
+    // Undo puts back the owners of the people.
     let id = b["undo_id"].as_str().unwrap().to_string();
     let (st, r) = undo(&h, w.lead, &id).await;
     assert_eq!(
@@ -619,13 +608,6 @@ async fn owner_changes_need_assign_name_the_companies_and_undo_both_owners(pool:
     for p in [p1, p2, p3] {
         assert_eq!(snap(&h, p).await.owner_id, Some(w.rep_a.as_uuid()));
     }
-    let owner_of_co: Option<Uuid> =
-        sqlx::query_scalar("select owner_id from app.sales_companies where id = $1")
-            .bind(co.as_uuid())
-            .fetch_one(&h.db.admin)
-            .await
-            .unwrap();
-    assert_eq!(owner_of_co, Some(w.rep_a.as_uuid()));
     // The pool.
     let (st, b) = bulk(
         &h,

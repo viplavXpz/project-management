@@ -622,8 +622,10 @@ pub struct SalesOnboardCheck {
     pub already_onboarded: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_id: Option<Uuid>,
-    /// Portal clients with the same name, any letter case.
+    /// Other clients with the same name, any letter case (offered: "This is the same company").
     pub existing_clients: Vec<ClientRef>,
+    /// The company is a client already (it has a project).
+    pub is_client: bool,
     pub people: Vec<SalesContactView>,
 }
 
@@ -655,6 +657,7 @@ async fn onboard_check(
             .into_iter()
             .map(|(id, name)| ClientRef { id, name })
             .collect(),
+        is_client: info.is_client,
         people: info
             .people
             .into_iter()
@@ -673,9 +676,12 @@ async fn onboard_check(
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct SalesOnboarded {
+    /// The company, now a client: the same id, or the client it was merged into.
     pub client_company_id: Uuid,
     pub project_id: Uuid,
     pub project_code: String,
+    /// The prospect was merged into the client of the same name (`use_client_company_id`).
+    pub merged: bool,
 }
 
 #[utoipa::path(
@@ -713,6 +719,7 @@ async fn onboard(
                 client_company_id: d.client_company_id,
                 project_id: d.project_id,
                 project_code: d.project_code,
+                merged: d.merged,
             }),
         )
             .into_response(),

@@ -147,7 +147,7 @@ async fn ux_world(State(state): State<AppState>) -> Result<Json<Value>, ApiError
         .find(|c| c["name"] == "Tidal Watches")
         .ok_or(ApiError::Internal("ux-world: no Tidal Watches"))?;
     let tidal_id = uuid_at(tidal, "/id")?;
-    sqlx::query("update app.sales_companies set owner_id = $2 where id = $1")
+    sqlx::query("update app.company_sales set added_by = $2 where company_id = $1")
         .bind(tidal_id)
         .bind(nisha.as_uuid())
         .execute(&admin)

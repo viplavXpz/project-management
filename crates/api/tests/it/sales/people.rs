@@ -324,8 +324,10 @@ async fn create_normalises_phones_and_sets_country_and_zone(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(owner, Some(w.rep_a.as_uuid()));
+    // Who added the company (a company has no owner since 15 Dec).
     let company_owner: Option<uuid::Uuid> = sqlx::query_scalar(
-        "select owner_id from app.sales_companies where name = 'Brightleaf Appliances'",
+        "select s.added_by from app.companies c join app.company_sales s on s.company_id = c.id \
+         where c.name = 'Brightleaf Appliances'",
     )
     .fetch_one(&h.db.admin)
     .await
@@ -344,7 +346,7 @@ async fn create_normalises_phones_and_sets_country_and_zone(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
-    let n: i64 = sqlx::query_scalar("select count(*) from app.sales_companies")
+    let n: i64 = sqlx::query_scalar("select count(*) from app.companies")
         .fetch_one(&h.db.admin)
         .await
         .unwrap();

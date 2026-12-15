@@ -67,9 +67,9 @@ pub struct FindProject {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum FindCompanyKind {
-    /// A client company (Settings > Clients).
+    /// A client (a company with a project).
     Client,
-    /// A sales company (Sales > Companies).
+    /// A prospect (a company sales works, with no project yet).
     Sales,
 }
 
@@ -109,26 +109,18 @@ pub struct FindResults {
     pub staff: Vec<FindStaff>,
 }
 
-/// Client and sales companies in one list: starts-with first, then by name.
-fn merge_companies(client: Vec<CompanyHit>, sales: Vec<CompanyHit>) -> Vec<FindCompany> {
-    let mut all: Vec<(CompanyHit, FindCompanyKind)> = client
-        .into_iter()
-        .map(|c| (c, FindCompanyKind::Client))
-        .chain(sales.into_iter().map(|c| (c, FindCompanyKind::Sales)))
-        .collect();
-    all.sort_by(|(a, ak), (b, bk)| {
-        b.starts
-            .cmp(&a.starts)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            .then_with(|| ak.cmp(bk))
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    all.into_iter()
+/// Companies as found (best match first), each with its kind; at most five.
+fn company_hits(hits: Vec<CompanyHit>) -> Vec<FindCompany> {
+    hits.into_iter()
         .take(PER_GROUP as usize)
-        .map(|(c, kind)| FindCompany {
+        .map(|c| FindCompany {
             id: c.id,
             name: c.name,
-            kind,
+            kind: if c.client {
+                FindCompanyKind::Client
+            } else {
+                FindCompanyKind::Sales
+            },
         })
         .collect()
 }
@@ -183,19 +175,16 @@ async fn find_all(
                 company: r.company,
             })
             .collect();
-        let client_hits = if clients {
-            find::client_companies(c, &pat, PER_GROUP).await?
-        } else {
-            Vec::new()
-        };
-        let sales_hits = if sales {
-            find::sales_companies(c, &pat, PER_GROUP).await?
+        // One company record: clients for the studio side, prospects too for sales (the
+        // table's rules decide).
+        let company_hits_found = if clients || sales {
+            find::companies(c, &pat, PER_GROUP).await?
         } else {
             Vec::new()
         };
         let mut out = FindResults {
             projects,
-            companies: merge_companies(client_hits, sales_hits),
+            companies: company_hits(company_hits_found),
             ..FindResults::default()
         };
         if sales {
@@ -247,24 +236,26 @@ pub struct Doc;
 mod tests {
     use super::*;
 
-    fn hit(name: &str, starts: bool) -> CompanyHit {
+    fn hit(name: &str, starts: bool, client: bool) -> CompanyHit {
         CompanyHit {
             id: Uuid::now_v7(),
             name: name.into(),
             starts,
+            client,
         }
     }
 
     #[test]
-    fn companies_merge_best_match_first_and_keep_five() {
-        let client = vec![hit("Kestrel Films", true), hit("Blue Kestrel", false)];
-        let sales = vec![
-            hit("Kestrel Films", true),
-            hit("Kestrel Ads", true),
-            hit("A Kestrel", false),
-            hit("Z Kestrel", false),
+    fn companies_keep_five_with_their_kind() {
+        let hits = vec![
+            hit("Kestrel Ads", true, false),
+            hit("Kestrel Films", true, true),
+            hit("Kestrel Films", true, false),
+            hit("A Kestrel", false, false),
+            hit("Blue Kestrel", false, true),
+            hit("Z Kestrel", false, false),
         ];
-        let got: Vec<(String, FindCompanyKind)> = merge_companies(client, sales)
+        let got: Vec<(String, FindCompanyKind)> = company_hits(hits)
             .into_iter()
             .map(|c| (c.name, c.kind))
             .collect();

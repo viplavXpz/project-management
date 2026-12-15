@@ -1397,6 +1397,112 @@
         ]
       }
     },
+    "/api/admin/users/{id}/make-freelancer": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "make_freelancer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeFreelancerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "already_a_freelancer, role_not_allowed_for_freelancer, freelancer_requires_assigned_scope, end_date_required, access_end_invalid, move_leads_first, own_role, unknown_role, role_exceeds_actor, last_admin"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/users/{id}/make-staff": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "make_staff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeStaffBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "not_a_freelancer, email_required, unknown_role, role_exceeds_actor, side_mismatch"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/assistant/cards/{id}": {
       "get": {
         "tags": [
@@ -1941,19 +2047,69 @@
           "planning"
         ],
         "operationId": "list",
+        "parameters": [
+          {
+            "name": "stage",
+            "in": "path",
+            "description": "`prospect` or `client`; both when absent.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "path",
+            "description": "Part of the name.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "1 to 200 (default 100).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/CompanyView"
-                  }
+                  "$ref": "#/components/schemas/CompanyPage"
                 }
               }
             }
+          },
+          "400": {
+            "description": ""
           },
           "404": {
             "description": ""
@@ -1996,6 +2152,314 @@
           },
           "409": {
             "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/companies/duplicates": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "duplicates",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Duplicates"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/companies/{id}": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "get_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "patch_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchCompanyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "stale or name_taken"
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/companies/{id}/merge": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "merge",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Merged"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "name_taken"
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/companies/{id}/people": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "people",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyPeople"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/companies/{id}/projects": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "projects",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyProjects"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/companies/{id}/sales": {
+      "patch": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "patch_sales",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchSalesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "stale"
           },
           "422": {
             "description": ""
@@ -16458,6 +16922,31 @@
         },
         "additionalProperties": false
       },
+      "AlsoHereView": {
+        "type": "object",
+        "description": "Someone at a company who works with another rep: no number, email, status or history.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "job_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "rep_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their rep's name (`null`: nobody's yet)."
+          }
+        }
+      },
       "AnchorBody": {
         "type": "object",
         "description": "A mark as the browser sends it. There is no frame rate: the server copies it from the file.",
@@ -20554,6 +21043,54 @@
           }
         }
       },
+      "CompanyCan": {
+        "type": "object",
+        "description": "What the caller may do with the company.",
+        "required": [
+          "rename",
+          "edit_details",
+          "edit_sales",
+          "merge"
+        ],
+        "properties": {
+          "edit_details": {
+            "type": "boolean"
+          },
+          "edit_sales": {
+            "type": "boolean"
+          },
+          "merge": {
+            "type": "boolean"
+          },
+          "rename": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CompanyColleagueView": {
+        "type": "object",
+        "description": "Someone there who works with another rep: name, job title and their rep only.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "job_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "rep_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CompanyDetail": {
         "type": "object",
         "required": [
@@ -20561,15 +21098,24 @@
           "name",
           "updated_at",
           "people",
+          "also_here",
           "open_leads"
         ],
         "properties": {
-          "client_company_id": {
+          "also_here": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlsoHereView"
+            },
+            "description": "The other reps' people there: name, job title and their rep only (15 Dec)."
+          },
+          "client_since": {
             "type": [
               "string",
               "null"
             ],
-            "format": "uuid"
+            "format": "date-time",
+            "description": "When it became a client (its first project); `null`: a prospect."
           },
           "country": {
             "type": [
@@ -20601,24 +21147,12 @@
             "format": "int64",
             "description": "People still to work (not parked, stage not closed), as the Companies list counts them."
           },
-          "owner_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "owner_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "people": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ColleagueView"
-            }
+            },
+            "description": "The caller's own people there (everyone, for the sales lead), in full."
           },
           "segment": {
             "type": [
@@ -20644,12 +21178,65 @@
           }
         }
       },
+      "CompanyItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "client_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it became a client (its first project); `null`: a prospect."
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "people_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "People there (as far as the caller sees people): sales readers only."
+          },
+          "rep_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many reps have people there: sales readers only."
+          }
+        }
+      },
       "CompanyListItem": {
         "type": "object",
         "required": [
           "id",
           "name",
-          "people_count"
+          "people_count",
+          "rep_count"
         ],
         "properties": {
           "added_at": {
@@ -20659,12 +21246,13 @@
             ],
             "format": "date-time"
           },
-          "client_company_id": {
+          "client_since": {
             "type": [
               "string",
               "null"
             ],
-            "format": "uuid"
+            "format": "date-time",
+            "description": "When it became a client (its first project); `null`: a prospect."
           },
           "country": {
             "type": [
@@ -20701,23 +21289,14 @@
             "format": "int64",
             "description": "People who are not parked and not in the closed stage."
           },
-          "owner_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Only for callers who hold `sales.see_all`."
-          },
-          "owner_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "people_count": {
             "type": "integer",
             "format": "int64"
+          },
+          "rep_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many reps have people there (a company has no owner since 15 Dec)."
           },
           "segment": {
             "type": [
@@ -20778,30 +21357,150 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/CompanyListItem"
+              "$ref": "#/components/schemas/CompanyItem"
             }
-          },
-          "matching": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "After the search, `f` and the old parameters. Only on the first page."
           },
           "next_cursor": {
             "type": [
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "CompanyPeople": {
+        "type": "object",
+        "required": [
+          "people",
+          "also_here"
+        ],
+        "properties": {
+          "also_here": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanyColleagueView"
+            }
           },
-          "total": {
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanyPersonView"
+            }
+          }
+        }
+      },
+      "CompanyPersonView": {
+        "type": "object",
+        "description": "One of the caller's own people at the company.",
+        "required": [
+          "id",
+          "name",
+          "status_label"
+        ],
+        "properties": {
+          "follow_up_on": {
             "type": [
-              "integer",
+              "string",
               "null"
             ],
-            "format": "int64",
-            "description": "Companies the caller sees, no search and no filter. Only on the first page."
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "job_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "main_phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name (never its code)."
+          }
+        }
+      },
+      "CompanyProjectView": {
+        "type": "object",
+        "description": "A project of the company. A studio reader gets its id and code (to open it); a sales reader\nwith no project rights gets the name, stage and delivery date only.",
+        "required": [
+          "name",
+          "state"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "delivery_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "`setting_up`, `in_production` or `delivered`."
+          }
+        }
+      },
+      "CompanyProjects": {
+        "type": "object",
+        "required": [
+          "projects"
+        ],
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanyProjectView"
+            }
+          }
+        }
+      },
+      "CompanySalesView": {
+        "type": "object",
+        "properties": {
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "segment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sub_segment": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -20809,15 +21508,62 @@
         "type": "object",
         "required": [
           "id",
-          "name"
+          "name",
+          "updated_at",
+          "can"
         ],
         "properties": {
+          "can": {
+            "$ref": "#/components/schemas/CompanyCan"
+          },
+          "client_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it became a client (its first project); `null`: a prospect."
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "string",
             "format": "uuid"
           },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
+          },
+          "sales": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CompanySalesView",
+                "description": "Admins and sales only: `null` for anyone else."
+              }
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Send back with a change (`409 stale` when it changed since)."
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -21090,8 +21836,33 @@
           "name"
         ],
         "properties": {
+          "as_client": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A client from the start (for a project; the default), or a prospect (sales)."
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -22369,6 +23140,39 @@
           "what": {
             "type": "string",
             "description": "The column id or the filter string."
+          }
+        }
+      },
+      "DuplicateGroup": {
+        "type": "object",
+        "required": [
+          "name",
+          "companies"
+        ],
+        "properties": {
+          "companies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanyItem"
+            }
+          },
+          "name": {
+            "type": "string",
+            "description": "The shared name, as the first company of the group writes it."
+          }
+        }
+      },
+      "Duplicates": {
+        "type": "object",
+        "required": [
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateGroup"
+            }
           }
         }
       },
@@ -25355,6 +26159,38 @@
           }
         }
       },
+      "MakeFreelancerBody": {
+        "type": "object",
+        "required": [
+          "role_id"
+        ],
+        "properties": {
+          "access_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Required: the last day they can sign in (today, IST, or later)."
+          },
+          "role_id": {
+            "$ref": "#/components/schemas/RoleId"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MakeStaffBody": {
+        "type": "object",
+        "required": [
+          "role_id"
+        ],
+        "properties": {
+          "role_id": {
+            "$ref": "#/components/schemas/RoleId"
+          }
+        },
+        "additionalProperties": false
+      },
       "MappedRow": {
         "type": "object",
         "description": "A row after mapping. Stored as JSON in the staged rows, so every field is plain.",
@@ -26293,6 +27129,32 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "MergeBody": {
+        "type": "object",
+        "required": [
+          "remove_id"
+        ],
+        "properties": {
+          "remove_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The company that goes: its people, projects and sign-in people move to this one."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Merged": {
+        "type": "object",
+        "required": [
+          "moved_people"
+        ],
+        "properties": {
+          "moved_people": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -28351,6 +29213,45 @@
         },
         "additionalProperties": false
       },
+      "PatchCompanyBody": {
+        "type": "object",
+        "required": [
+          "updated_at"
+        ],
+        "properties": {
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The company's `updated_at` as read; changed since answers `409 stale`."
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An empty text clears it."
+          }
+        },
+        "additionalProperties": false
+      },
       "PatchPerson": {
         "type": "object",
         "description": "Fields of a person a rep may edit. A missing field is left alone; an empty text clears it.",
@@ -28510,6 +29411,38 @@
               "null"
             ],
             "description": "A new number text."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PatchSalesBody": {
+        "type": "object",
+        "required": [
+          "updated_at"
+        ],
+        "properties": {
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "segment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An empty text clears it."
+          },
+          "sub_segment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "additionalProperties": false
@@ -33167,6 +34100,7 @@
           "company_name",
           "already_onboarded",
           "existing_clients",
+          "is_client",
           "people"
         ],
         "properties": {
@@ -33181,7 +34115,11 @@
             "items": {
               "$ref": "#/components/schemas/ClientRef"
             },
-            "description": "Portal clients with the same name, any letter case."
+            "description": "Other clients with the same name, any letter case (offered: \"This is the same company\")."
+          },
+          "is_client": {
+            "type": "boolean",
+            "description": "The company is a client already (it has a project)."
           },
           "people": {
             "type": "array",
@@ -33203,12 +34141,18 @@
         "required": [
           "client_company_id",
           "project_id",
-          "project_code"
+          "project_code",
+          "merged"
         ],
         "properties": {
           "client_company_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "The company, now a client: the same id, or the client it was merged into."
+          },
+          "merged": {
+            "type": "boolean",
+            "description": "The prospect was merged into the client of the same name (`use_client_company_id`)."
           },
           "project_code": {
             "type": "string"

@@ -563,17 +563,15 @@ fn person_cell(col: &str, r: &TablePerson, x: &PersonCtx<'_>) -> String {
 fn company_cell(
     col: &str,
     r: &TableCompany,
-    owners: &std::collections::HashMap<Uuid, String>,
+    _owners: &std::collections::HashMap<Uuid, String>,
     zone: chrono_tz::Tz,
 ) -> String {
     match col {
         "name" => r.name.clone(),
         "people" => r.people_count.to_string(),
         "open_leads" => r.open_leads.to_string(),
-        "owner" => r
-            .owner_id
-            .and_then(|o| owners.get(&o).cloned())
-            .unwrap_or_default(),
+        "stage" => if r.client_since.is_some() { "Client" } else { "Prospect" }.to_string(),
+        "reps" => r.rep_count.to_string(),
         "country" => r.country.clone().unwrap_or_default(),
         "segment" => r.segment.clone().unwrap_or_default(),
         "website" => r.website.clone().unwrap_or_default(),
@@ -799,7 +797,7 @@ async fn export_companies(
                 actor: Some(p.user_id),
                 preview_of: None,
                 action: "sales.exported",
-                target_type: "sales_companies",
+                target_type: "companies",
                 target_id: None,
                 data: json!({ "table": "companies", "rows": rows.len(),
                               "columns": cols.iter().map(|c| c.id).collect::<Vec<_>>(),

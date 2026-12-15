@@ -838,10 +838,17 @@ async fn the_old_cursor_still_works_with_the_default_sort(pool: PgPool) {
 async fn companies_filter_sort_and_count_open_leads(pool: PgPool) {
     let (h, w) = setup(pool).await;
     five(&h, &w).await;
-    sqlx::query("update app.sales_companies set segment = 'Audio', website = 'https://a.example' where name = 'Anita Rao Co'")
+    sqlx::query("update app.companies set website = 'https://a.example' where name = 'Anita Rao Co'")
         .execute(&h.db.admin)
         .await
         .unwrap();
+    sqlx::query(
+        "update app.company_sales s set segment = 'Audio' from app.companies c \
+         where c.id = s.company_id and c.name = 'Anita Rao Co'",
+    )
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
     // A company with two people, one closed and one parked: no open leads.
     let mut c = h.db.admin.acquire().await.unwrap();
     let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Zed Films")
@@ -1298,7 +1305,7 @@ async fn company_of(h: &Harness, owner: UserId, name: &str) -> uuid::Uuid {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_rep_changes_company_only_to_their_own_or_a_new_one(pool: PgPool) {
+async fn a_rep_changes_company_to_one_they_see_or_any_by_name(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let p = person_with(&h, &w, Some(w.rep_a), "Anita Rao", "UNKNOWN", "").await;
     let own = company_of(&h, w.rep_a, "Own Two").await;
@@ -1312,7 +1319,7 @@ async fn a_rep_changes_company_only_to_their_own_or_a_new_one(pool: PgPool) {
             .any(|(k, s)| k == "change" && s == "Company changed from Anita Rao Co to Own Two"),
         "{t:?}"
     );
-    // Another rep's company is refused as on create (404), and nothing changed.
+    // Another rep's prospect is not theirs to pick by id (they do not see it), and nothing changed.
     let (st, _) = patch(&h, w.rep_a, p, json!({ "company_id": theirs })).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
     assert_eq!(detail(&h, w.rep_a, p).await["company_name"], "Own Two");
@@ -1324,18 +1331,18 @@ async fn a_rep_changes_company_only_to_their_own_or_a_new_one(pool: PgPool) {
     assert_eq!(st, StatusCode::OK, "{b}");
     let new_id = b["company_id"].as_str().unwrap().to_string();
     let owner: Option<uuid::Uuid> =
-        sqlx::query_scalar("select owner_id from app.sales_companies where id = $1::uuid")
+        sqlx::query_scalar("select added_by from app.company_sales where company_id = $1::uuid")
             .bind(&new_id)
             .fetch_one(&h.db.admin)
             .await
             .unwrap();
     assert_eq!(owner, Some(w.rep_a.as_uuid()));
-    // A name that is another rep's company is refused too.
-    let (st, _) = patch(&h, w.rep_a, p, json!({ "company_name": "Rina Co" })).await;
-    assert!(
-        matches!(st, StatusCode::NOT_FOUND | StatusCode::CONFLICT),
-        "{st}"
-    );
+    // 15 Dec: by name, another rep's company is found (leads at one company go to different
+    // reps); the person stays rep A's.
+    let (st, b) = patch(&h, w.rep_a, p, json!({ "company_name": "Rina Co" })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["company_id"], json!(theirs));
+    assert_eq!(snap_owner(&h, p).await, Some(w.rep_a.as_uuid()));
     // Both at once is a mistake.
     let (st, b) = patch(
         &h,
@@ -1353,7 +1360,7 @@ async fn a_rep_changes_company_only_to_their_own_or_a_new_one(pool: PgPool) {
     assert_eq!(st, StatusCode::OK, "{b}");
     assert!(b["company_id"].is_null());
     let still: i64 =
-        sqlx::query_scalar("select count(*) from app.sales_companies where id = $1::uuid")
+        sqlx::query_scalar("select count(*) from app.companies where id = $1::uuid")
             .bind(&new_id)
             .fetch_one(&h.db.admin)
             .await
@@ -1368,52 +1375,35 @@ async fn a_rep_changes_company_only_to_their_own_or_a_new_one(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn the_lead_moving_someone_to_another_reps_company_moves_the_lead_too(pool: PgPool) {
+async fn the_lead_moving_someone_to_another_reps_company_keeps_their_rep(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let p = person_with(&h, &w, Some(w.rep_a), "Arjun Das", "UNKNOWN", "").await;
     let rinas = company_of(&h, w.rep_b, "Lumen Audio").await;
     let (st, b) = patch(&h, w.lead, p, json!({ "company_id": rinas })).await;
     assert_eq!(st, StatusCode::OK, "{b}");
     assert_eq!(b["company_name"], "Lumen Audio");
-    // The answer carries the new owner so the row updates.
-    assert_eq!(b["owner_id"], json!(w.rep_b), "{b}");
-    assert_eq!(b["owner_name"], "Rina Rep", "{b}");
+    // 15 Dec: a person's rep is their own; the company does not decide it.
+    assert_eq!(b["owner_id"], json!(w.rep_a), "{b}");
     let t = timeline_of(&h, p).await;
     assert!(
         t.iter()
             .any(|(k, s)| k == "change" && s == "Company changed from Arjun Das Co to Lumen Audio"),
         "{t:?}"
     );
-    assert!(
-        t.iter().any(|(k, _)| k == "owner"),
-        "the owner change is in the history: {t:?}"
-    );
-    // After a company change a lead's owner always equals the company's owner.
-    let (lead_owner, co_owner): (Option<uuid::Uuid>, Option<uuid::Uuid>) = sqlx::query_as(
-        "select p.owner_id, c.owner_id from app.sales_people p join app.sales_companies c on c.id = p.company_id where p.id = $1",
-    )
-    .bind(p.as_uuid())
-    .fetch_one(&h.db.admin)
-    .await
-    .unwrap();
-    assert_eq!(lead_owner, co_owner);
-    // Rep A no longer sees them; rep B does.
+    assert!(!t.iter().any(|(k, _)| k == "owner"), "{t:?}");
     assert_eq!(
-        send(
-            &h,
-            w.rep_a,
-            Method::GET,
-            &format!("/api/sales/people/{p}"),
-            None
-        )
-        .await
-        .0,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        get(&h, w.rep_b, &format!("/api/sales/people/{p}")).await.0,
+        get(&h, w.rep_a, &format!("/api/sales/people/{p}")).await.0,
         StatusCode::OK
     );
+}
+
+/// The person's rep, read as the owner.
+async fn snap_owner(h: &Harness, p: impl std::fmt::Display) -> Option<uuid::Uuid> {
+    sqlx::query_scalar("select owner_id from app.sales_people where id = $1::uuid")
+        .bind(p.to_string())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1762,16 +1752,10 @@ async fn a_cell_edit_does_not_count_as_activity_and_a_new_company_keeps_the_lead
             .count()
             >= 2
     );
-    // The sales lead giving the lead a NEW company: the company is made with the lead's owner,
-    // so nobody is silently unassigned.
+    // The sales lead giving the lead a NEW company: the lead stays with their rep, so nobody is
+    // silently unassigned.
     let (st, b) = patch(&h, w.lead, p, json!({ "company_name": "Brand New Co" })).await;
     assert_eq!(st, StatusCode::OK, "{b}");
-    let co: Option<uuid::Uuid> =
-        sqlx::query_scalar("select owner_id from app.sales_companies where name = 'Brand New Co'")
-            .fetch_one(&h.db.admin)
-            .await
-            .unwrap();
-    assert_eq!(co, Some(w.rep_a.as_uuid()));
     assert_eq!(b["owner_id"], json!(w.rep_a), "{b}");
     // A real note still counts as activity.
     let (st, _) = send(

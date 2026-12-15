@@ -507,7 +507,7 @@ async fn a_run_creates_unassigned_people_with_the_list_and_a_timeline_entry(pool
         26
     );
     // Seven companies: the six of the sheet and the Dubai hotel group.
-    assert_eq!(l.count("select count(*) from app.sales_companies").await, 7);
+    assert_eq!(l.count("select count(*) from app.companies").await, 7);
     // Country and time zone follow the number.
     let a = "anita.rao@brightleaf.example";
     assert_eq!(person_text(&l, a, "country").await.as_deref(), Some("IN"));
@@ -642,13 +642,13 @@ async fn a_repeat_fills_only_empty_fields_and_takes_the_new_list(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_person_at_an_owned_company_goes_to_that_owner(pool: PgPool) {
+async fn a_person_at_a_known_company_joins_it_and_waits_for_top_up(pool: PgPool) {
     let l = setup(pool).await;
     let mut c = l.h.db.admin.acquire().await.unwrap();
     let co = fx::company(&mut c, l.w.studio, Some(l.w.rep_a), "Brightleaf Appliances")
         .await
         .unwrap();
-    sqlx::query("update app.sales_companies set website = 'brightleaf.example' where id = $1")
+    sqlx::query("update app.companies set website = 'brightleaf.example' where id = $1")
         .bind(co.as_uuid())
         .execute(&mut *c)
         .await
@@ -663,17 +663,17 @@ async fn a_person_at_an_owned_company_goes_to_that_owner(pool: PgPool) {
         )
         .await;
     assert_eq!(v["created"], 26);
-    // "Brightleaf Appliances Pvt Ltd" is the company the rep already owns: not made twice.
+    // "Brightleaf Appliances Pvt Ltd" is the prospect already there: not made twice.
     assert_eq!(
-        l.count("select count(*) from app.sales_companies where lower(name) like 'brightleaf%'")
+        l.count("select count(*) from app.companies where lower(name) like 'brightleaf%'")
             .await,
         1
     );
-    // Four people of the sheet work there (rows 1, 7, 13, 19): all go to the rep.
+    // Four people of the sheet work there (rows 1, 7, 13, 19): they join it, unassigned (15
+    // Dec: people, not companies, are handed out; Top up shares them).
     assert_eq!(
         l.count(&format!(
-            "select count(*) from app.sales_people where owner_id = '{}' and company_id = '{}'",
-            l.w.rep_a, co
+            "select count(*) from app.sales_people where owner_id is null and company_id = '{co}'"
         ))
         .await,
         4
@@ -681,16 +681,41 @@ async fn a_person_at_an_owned_company_goes_to_that_owner(pool: PgPool) {
     assert_eq!(
         l.count("select count(*) from app.sales_people where owner_id is null")
             .await,
-        22
+        26
     );
-    // The rep's Today is hinted.
-    assert!(
-        l.count(&format!(
-            "select count(*) from app.live_events where topic = 'sales_today' and user_id = '{}'",
-            l.w.rep_a
-        ))
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_import_row_naming_a_clients_company_makes_a_prospect(pool: PgPool) {
+    let l = setup(pool).await;
+    let client = l
+        .h
+        .studio
+        .client_company("Brightleaf Appliances Pvt Ltd")
         .await
-            >= 1
+        .unwrap();
+    let v = l
+        .import(
+            "old_sheet_30.csv",
+            fixture("old_sheet_30.csv"),
+            "Autumn sheet",
+            false,
+        )
+        .await;
+    assert_eq!(v["created"], 26);
+    // A prospect of that name next to the client (a person merges them); nothing failed.
+    assert_eq!(
+        l.count("select count(*) from app.companies where lower(name) like 'brightleaf%'")
+            .await,
+        2
+    );
+    assert_eq!(
+        l.count(&format!(
+            "select count(*) from app.sales_people where company_id = '{}'",
+            client.as_uuid()
+        ))
+        .await,
+        0
     );
 }
 
@@ -779,7 +804,7 @@ async fn the_same_file_twice_creates_nobody(pool: PgPool) {
         l.count("select count(*) from app.sales_people").await,
         people
     );
-    assert_eq!(l.count("select count(*) from app.sales_companies").await, 7);
+    assert_eq!(l.count("select count(*) from app.companies").await, 7);
     // They carry the newer list.
     assert_eq!(
         l.count(
@@ -959,7 +984,7 @@ async fn undo_removes_untouched_people_only(pool: PgPool) {
         0
     );
     // The companies of the people who stay are kept; the rest go with their people.
-    assert_eq!(l.count("select count(*) from app.sales_companies").await, 2);
+    assert_eq!(l.count("select count(*) from app.companies").await, 2);
     let (_, v) = l.get(&format!("/api/sales/imports/{token}"), &l.lead).await;
     assert_eq!(v["state"], "undone");
     // Undone twice is refused, and the audit log has the first.

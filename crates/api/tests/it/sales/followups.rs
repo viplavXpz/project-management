@@ -200,16 +200,7 @@ async fn the_fifth_no_answer_moves_the_person_to_the_free_rep_with_the_fewest_op
         Some(ist((2026, 12, 18), 0, 0)),
         "from Rina's next day"
     );
-    // The company moved with her.
-    let company_owner: Option<uuid::Uuid> = sqlx::query_scalar(
-        "select c.owner_id from app.sales_companies c join app.sales_people p on p.company_id = c.id \
-         where p.id = $1",
-    )
-    .bind(sana.as_uuid())
-    .fetch_one(&h.db.admin)
-    .await
-    .unwrap();
-    assert_eq!(company_owner, Some(w.rep_b.as_uuid()));
+    // She moved alone (15 Dec: people, not companies).
     // The timeline says what happened; the system did it.
     let tl = timeline(&h, sana).await;
     assert_eq!(
@@ -357,7 +348,7 @@ async fn no_other_rep_who_fits_parks_as_before(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_person_whose_company_has_other_open_people_stays_parked(pool: PgPool) {
+async fn a_person_moves_alone_even_with_open_colleagues(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
     let mut c = h.db.admin.acquire().await.unwrap();
@@ -367,22 +358,23 @@ async fn a_person_whose_company_has_other_open_people_stays_parked(pool: PgPool)
     let sana = fx::person(&mut c, co, "Sana Iqbal", "UNKNOWN", Some(PHONE))
         .await
         .unwrap();
-    fx::person(&mut c, co, "Anita Rao", "MS", Some("+919876501235"))
+    let anita = fx::person(&mut c, co, "Anita Rao", "MS", Some("+919876501235"))
         .await
         .unwrap();
-    // A closed colleague does not hold the company back: see the next test's first part.
     drop(c);
     five_misses(&h, w.rep_a, sana, DAYS).await;
     run_jobs(&h).await;
+    // 15 Dec: people, not companies. Sana moves; her open colleague stays with rep A.
     let (owner, _, parked, reshuffled, _) = row(&h, sana).await;
     assert_eq!(
         (owner, parked, reshuffled),
-        (Some(w.rep_a.as_uuid()), true, false)
+        (Some(w.rep_b.as_uuid()), false, true)
     );
+    assert_eq!(row(&h, anita).await.0, Some(w.rep_a.as_uuid()));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_closed_colleague_moves_along_with_the_company(pool: PgPool) {
+async fn a_closed_colleague_stays_where_they_are(pool: PgPool) {
     let h = harness(pool).await;
     let w = world(&h).await;
     let mut c = h.db.admin.acquire().await.unwrap();
@@ -399,7 +391,7 @@ async fn a_closed_colleague_moves_along_with_the_company(pool: PgPool) {
     five_misses(&h, w.rep_a, sana, DAYS).await;
     run_jobs(&h).await;
     assert_eq!(row(&h, sana).await.0, Some(w.rep_b.as_uuid()));
-    assert_eq!(row(&h, left).await.0, Some(w.rep_b.as_uuid()));
+    assert_eq!(row(&h, left).await.0, Some(w.rep_a.as_uuid()));
 }
 
 // ---------------------------------------------------------------------------------------------

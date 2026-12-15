@@ -308,7 +308,7 @@ async fn a_refused_part_leaves_nothing_behind(pool: PgPool) {
         .client(osprey, "Omar", "omar@osprey.com")
         .await
         .unwrap();
-    let companies = "select count(*) from app.client_companies";
+    let companies = "select count(*) from app.companies";
     let before = count(&w, companies).await;
     let wrong_role = w.h.roles.artist;
     for (person, want) in [
