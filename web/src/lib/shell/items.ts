@@ -128,8 +128,9 @@ export function mainGroups(me: Me, path: string, hasWork: boolean): NavGroup[] {
 	);
 }
 
-/** Menu labels that differ from a section's short name, so the menu matches the page's title. */
-const MENU_LABEL: Record<string, string> = { reasons: 'Closing reasons' };
+/** Menu labels that differ from a section's short name, so the menu matches the page's title.
+ *  None now: "Reasons and waiting for" is both (15 Dec). */
+const MENU_LABEL: Record<string, string> = {};
 
 /** Icons of the Sales settings sections, by slug. */
 const SECTION_ICON: Record<string, string> = {
@@ -165,7 +166,7 @@ export function settingsGroups(me: Me, path: string): NavGroup[] {
 	// APIs need a sales user, so the sections need `sales.use` as well as `sales.settings`.
 	const sales: Draft[] = (usesSales(me) ? settingsSections(me) : []).map((s) => ({
 		id: `sales-${s.slug}`,
-		// The menu says what the page is called ("Reasons" is "Closing reasons" on its page).
+		// The menu says what the page is called.
 		label: MENU_LABEL[s.slug] ?? s.label,
 		href: `/settings/sales/${s.slug}`,
 		icon: SECTION_ICON[s.slug] ?? 'settings'

@@ -191,7 +191,7 @@ describe('each person', () => {
 				['Statuses', '/settings/sales/statuses'], ['The day', '/settings/sales/day'],
 				['Team', '/settings/sales/team'], ['Calling', '/settings/sales/calling'],
 				['WhatsApp', '/settings/sales/whatsapp'], ['Email templates', '/settings/sales/email'],
-				['Team board', '/settings/sales/board'], ['Closing reasons', '/settings/sales/reasons']
+				['Team board', '/settings/sales/board'], ['Reasons and waiting for', '/settings/sales/reasons']
 			]],
 			['System', [
 				['Health', '/settings/health'], ['AI helper', '/settings/ai-helper'], ['Audit', '/settings/audit'],
@@ -207,7 +207,7 @@ describe('each person', () => {
 		const s = settingsGroups(salesLead, '/settings/sales/statuses');
 		expect(s.map((x) => [x.heading, x.items.map((i) => i.label)])).toEqual([
 			['You', ['Notification settings', 'Email and calendar']],
-			['Sales', ['Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email templates', 'Team board', 'Closing reasons']],
+			['Sales', ['Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email templates', 'Team board', 'Reasons and waiting for']],
 			['System', ['Setup']]
 		]);
 		const noCalling = { ...salesLead, sales_caps: SALES_LEAD.filter((c) => c !== 'sales.calling_admin') };
