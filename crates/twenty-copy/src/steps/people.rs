@@ -31,23 +31,6 @@ pub async fn run(ctx: &mut Ctx) -> Result<()> {
     let now = ctx.opts.now;
     let wins = ctx.opts.twenty_wins;
 
-    // The company's owner as it now stands in the portal.
-    let company_owner: BTreeMap<Uuid, Option<Uuid>> = {
-        let ids: Vec<Uuid> = ctx.look.companies.values().copied().collect();
-        let rows: Vec<(Uuid, Option<Uuid>)> = ctx
-            .sink
-            .run(async |c| {
-                Ok(sqlx::query_as(
-                    "select id, owner_id from app.sales_companies where id = any($1)",
-                )
-                .bind(&ids)
-                .fetch_all(&mut *c)
-                .await?)
-            })
-            .await?;
-        rows.into_iter().collect()
-    };
-
     let members = Members::new(&ctx.snap);
     let links = plan::links_by_person(&ctx.snap);
     let mut r = StepReport::new("people");
@@ -70,10 +53,8 @@ pub async fn run(ctx: &mut Ctx) -> Result<()> {
         let company = p
             .company_id
             .and_then(|c| ctx.look.companies.get(&c).copied());
-        let owner = match company {
-            Some(c) => company_owner.get(&c).copied().flatten(),
-            None => own_rep,
-        };
+        // Each person keeps their own rep, at a company or not (15 Dec: no company owner).
+        let owner = own_rep;
         let plan = plan::person_plan(p, &ctx.look, company, owner);
         if plan.name_filled {
             r.note("name was empty, filled from the email or number");
@@ -143,24 +124,6 @@ pub async fn run(ctx: &mut Ctx) -> Result<()> {
             }
         }
     }
-
-    // One consistency pass: a person's owner is their company's.
-    let fixed = ctx
-        .sink
-        .run(async |c| {
-            Ok(sqlx::query(
-                "update app.sales_people p set owner_id = c.owner_id \
-                 from app.sales_companies c \
-                 where p.company_id = c.id and p.studio_id = $1 and p.twenty_id is not null \
-                   and p.owner_id is distinct from c.owner_id",
-            )
-            .bind(studio)
-            .execute(&mut *c)
-            .await?
-            .rows_affected())
-        })
-        .await?;
-    r.note_n("owner set to the company's owner in the final pass", fixed);
 
     ctx.report.steps.push(r);
     ctx.report.steps.push(ph);

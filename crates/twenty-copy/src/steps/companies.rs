@@ -1,5 +1,7 @@
-//! Companies. The owner is the rep with the most people there; companies split between reps
-//! are listed in the report.
+//! Companies, into the one company record (migration 0097: `app.companies` and its sales part,
+//! through the owner-only view `app.company_rows`), matched on the Twenty id. A company has no
+//! owner (15 Dec): each person keeps their own rep. Companies whose people are with more than one
+//! rep are still listed in the report.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -15,7 +17,7 @@ use crate::sink::BATCH;
 use crate::source::Person;
 
 pub const SPEC: Spec = Spec {
-    table: "sales_companies",
+    table: "company_rows",
     kind: "sales_companies",
     insert: true,
 };
@@ -104,10 +106,6 @@ pub async fn run(ctx: &mut Ctx) -> Result<()> {
         f.insert(
             "sub_segment".into(),
             plan::first_some(people, |p| p.sub_segment.as_ref()).map_or(Value::Null, |v| json!(v)),
-        );
-        f.insert(
-            "owner_id".into(),
-            choice.owner.map_or(Value::Null, |o| json!(o)),
         );
         f.insert(
             "created_at".into(),

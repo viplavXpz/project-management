@@ -56,7 +56,7 @@ impl Ctx {
             .sink
             .run(async |c| {
                 let companies: Vec<(String, Uuid)> = sqlx::query_as(
-                    "select twenty_id, id from app.sales_companies where studio_id = $1 and twenty_id is not null",
+                    "select twenty_id, company_id from app.company_sales where studio_id = $1 and twenty_id is not null",
                 )
                 .bind(studio)
                 .fetch_all(&mut *c)

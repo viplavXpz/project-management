@@ -331,7 +331,7 @@ fn ts_json(d: Option<DateTime<Utc>>) -> Value {
 }
 
 /// Every copied field of one person. `company` and `owner` are the portal's answers (the
-/// owner is the company's when the person works at one).
+/// owner is the person's own rep).
 pub fn person_plan(
     p: &Person,
     lookups: &Lookups,

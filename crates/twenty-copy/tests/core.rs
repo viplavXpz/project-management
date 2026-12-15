@@ -98,17 +98,16 @@ async fn people_companies_and_phones_arrive_with_their_fields(pool: PgPool) {
             ("+919123456780".to_owned(), false, true)
         ]
     );
-    let c: (String, Option<Uuid>, Option<String>) = sqlx::query_as(
-        "select name, owner_id, country::text from app.sales_companies where id = $1",
+    let c: (String, Option<String>, Option<String>) = sqlx::query_as(
+        "select c.name, c.country::text, s.twenty_id from app.companies c \
+         join app.company_sales s on s.company_id = c.id where c.id = $1",
     )
     .bind(a.company_id.unwrap())
     .fetch_one(&w.pool)
     .await
     .unwrap();
-    assert_eq!(
-        c,
-        ("Brightleaf".to_owned(), Some(w.ravi), Some("IN".to_owned()))
-    );
+    assert_eq!((c.0.as_str(), c.1.as_deref()), ("Brightleaf", Some("IN")));
+    assert!(c.2.is_some(), "the Twenty id is kept on the sales part");
     assert_eq!(report.step("people").unwrap().created, 1);
     assert_eq!(report.step("companies").unwrap().created, 1);
     assert_eq!(report.step("lists").unwrap().created, 1);
@@ -271,7 +270,7 @@ async fn the_primary_assignee_becomes_the_owner(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_company_split_between_reps_goes_to_the_one_with_most_people_and_is_listed(pool: PgPool) {
+async fn a_company_split_between_reps_keeps_each_persons_rep_and_is_listed(pool: PgPool) {
     let w = setup(pool).await;
     let co = company(&w.pool, "Split Co").await;
     for (first, m) in [("A", w.m_ravi), ("B", w.m_ravi), ("C", w.m_rina)] {
@@ -293,13 +292,9 @@ async fn a_company_split_between_reps_goes_to_the_one_with_most_people_and_is_li
     assert_eq!(s.company_twenty_id, co.to_string());
     assert_eq!(s.owners, vec![(RAVI.to_owned(), 2), (RINA.to_owned(), 1)]);
     assert_eq!(s.chosen.as_deref(), Some(RAVI));
-    for r in people(&w).await {
-        assert_eq!(
-            r.owner_id,
-            Some(w.ravi),
-            "everyone at the company goes to its owner"
-        );
-    }
+    // 15 Dec: no company owner; each person keeps their own rep.
+    assert_eq!(by_name(&w, "A X").await.owner_id, Some(w.ravi));
+    assert_eq!(by_name(&w, "C X").await.owner_id, Some(w.rina));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -332,7 +327,8 @@ async fn a_tie_goes_to_the_most_recent_activity(pool: PgPool) {
     .await;
     let report = copy(&w, |_| {}).await;
     assert_eq!(report.split_companies[0].chosen.as_deref(), Some(RINA));
-    assert_eq!(by_name(&w, "A X").await.owner_id, Some(w.rina));
+    // Each person keeps their own rep.
+    assert_eq!(by_name(&w, "A X").await.owner_id, Some(w.ravi));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -472,7 +468,7 @@ async fn dry_run_writes_nothing(pool: PgPool) {
     assert_eq!(report.step("companies").unwrap().created, 1);
     for sql in [
         "select count(*) from app.sales_people where studio_id = $1",
-        "select count(*) from app.sales_companies where studio_id = $1",
+        "select count(*) from app.companies where studio_id = $1",
         "select count(*) from app.sales_phones where studio_id = $1",
         "select count(*) from app.sales_timeline where studio_id = $1",
         "select count(*) from app.sales_lists where studio_id = $1 and source = 'twenty'",
@@ -526,4 +522,67 @@ async fn an_admin_owns_people_only_when_taking_leads(pool: PgPool) {
         report.unmatched_reps,
         vec![("arun@xperie.nz".to_owned(), 1)]
     );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_company_is_found_again_by_its_twenty_id(pool: PgPool) {
+    let w = setup(pool).await;
+    let co = company(&w.pool, "Brightleaf").await;
+    person(
+        &w.pool,
+        P {
+            first: "Anita",
+            last: "Rao",
+            company: Some(co),
+            assignee: Some(w.m_ravi),
+            ..Default::default()
+        },
+    )
+    .await;
+    copy(&w, |_| {}).await;
+    let n1 = count(&w.pool, "select count(*) from app.companies where studio_id = $1", w.studio).await;
+    copy(&w, |_| {}).await;
+    let n2 = count(&w.pool, "select count(*) from app.companies where studio_id = $1", w.studio).await;
+    assert_eq!(n1, n2);
+    let ids: i64 = sqlx::query_scalar(
+        "select count(*) from app.company_sales where studio_id = $1 and twenty_id = $2",
+    )
+    .bind(w.studio)
+    .bind(co.to_string())
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(ids, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_twenty_company_named_like_a_client_becomes_a_prospect(pool: PgPool) {
+    let w = setup(pool).await;
+    sqlx::query("insert into app.companies (studio_id, name, client_since) values ($1, 'Kestrel Films', now())")
+        .bind(w.studio)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let co = company(&w.pool, "Kestrel Films").await;
+    person(
+        &w.pool,
+        P {
+            first: "Kiran",
+            last: "K",
+            company: Some(co),
+            assignee: Some(w.m_ravi),
+            ..Default::default()
+        },
+    )
+    .await;
+    copy(&w, |_| {}).await;
+    let (all, prospects): (i64, i64) = sqlx::query_as(
+        "select count(*), count(*) filter (where client_since is null) from app.companies \
+         where studio_id = $1 and name = 'Kestrel Films'",
+    )
+    .bind(w.studio)
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!((all, prospects), (2, 1));
 }
