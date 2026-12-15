@@ -12,6 +12,7 @@
 	import InlineEdit from '$lib/ui/InlineEdit.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { countryNameOf } from './local-time';
+	import { numberWaitLine } from '$lib/sales/imports/apollo-fetch';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { personPatcher } from './api';
 	import { PEOPLE_MESSAGES, PHONE_MESSAGES } from './messages';
@@ -143,6 +144,9 @@
 		{/if}
 	</div>
 
+	{#if numberWaitLine(person.apollo_number)}
+		<p class="apollo" role="status" data-testid="apollo-number" data-state={person.apollo_number}>{numberWaitLine(person.apollo_number)}</p>
+	{/if}
 	{#if person.do_not_contact}<p class="flag" data-testid="dnc">Marked do not contact.</p>{/if}
 
 	<dl class="fields">
@@ -277,6 +281,10 @@
 		overflow-wrap: anywhere;
 	}
 	.none {
+		color: var(--text-2);
+	}
+	.apollo {
+		margin: 0;
 		color: var(--text-2);
 	}
 	.flag {

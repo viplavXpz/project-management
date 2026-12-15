@@ -10306,6 +10306,179 @@
         ]
       }
     },
+    "/api/sales/apollo/fetch": {
+      "post": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "Press \"Find numbers and emails\": the leads go to Apollo in the background, in batches of 10.",
+        "operationId": "start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FetchView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "apollo_not_set_up"
+          },
+          "422": {
+            "description": "too_many | nothing_to_find"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/apollo/fetch/preview": {
+      "post": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "What a press of these leads would take and cost. `409 apollo_not_set_up` without the key.",
+        "operationId": "preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchTargetBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FetchPreview"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "apollo_not_set_up"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/apollo/fetches/{id}": {
+      "get": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "One press and its progress.",
+        "operationId": "get_fetch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The press",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FetchView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/apollo/numbers/{token}": {
+      "post": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "Apollo's numbers for one request. `200 {}` once read; `404` (no body) for any token that is\nnot a live one; `429` when called too often.",
+        "operationId": "numbers",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The request's secret",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Apollo's webhook body, as it sends it",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "received"
+          },
+          "404": {
+            "description": "unknown, used or expired"
+          },
+          "413": {
+            "description": "too large"
+          },
+          "429": {
+            "description": "too many calls"
+          }
+        }
+      }
+    },
     "/api/sales/assign": {
       "post": {
         "tags": [
@@ -12004,6 +12177,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ImportView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/imports/{id}/apollo": {
+      "get": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "The newest press for an Apollo import's leads (null when none yet).",
+        "operationId": "import_fetch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Import id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportFetch"
                 }
               }
             }
@@ -16615,6 +16829,24 @@
               "null"
             ],
             "format": "double"
+          }
+        }
+      },
+      "ApolloCredits": {
+        "type": "object",
+        "description": "Studio setting \"imports.apollo_credits\": what Apollo charges per email and per phone number\n(legacy plans differ). Not on a settings screen; the defaults are Apollo's current rates.",
+        "properties": {
+          "email": {
+            "type": "integer",
+            "format": "int32",
+            "default": 1,
+            "minimum": 0
+          },
+          "phone": {
+            "type": "integer",
+            "format": "int32",
+            "default": 8,
+            "minimum": 0
           }
         }
       },
@@ -23116,6 +23348,215 @@
           }
         }
       },
+      "FetchBody": {
+        "type": "object",
+        "required": [
+          "phones"
+        ],
+        "properties": {
+          "import_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "person_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "phones": {
+            "type": "boolean",
+            "description": "Find both (true) or emails only (false)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "FetchPreview": {
+        "type": "object",
+        "description": "What a press would take and cost. Nothing is spent.",
+        "required": [
+          "leads",
+          "skipped",
+          "taken",
+          "more",
+          "need_email",
+          "need_phone",
+          "email_credits",
+          "phone_credits",
+          "sentence",
+          "cap",
+          "too_many",
+          "rates"
+        ],
+        "properties": {
+          "cap": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "email_credits": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "leads": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Leads of the import or selection the caller can see."
+          },
+          "more": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Leads needing something beyond the cap (an import: press again for them)."
+          },
+          "need_email": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "need_phone": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "phone_credits": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rates": {
+            "$ref": "#/components/schemas/ApolloCredits"
+          },
+          "sentence": {
+            "type": "string",
+            "description": "\"12 leads have no email, 30 have no number. Up to … (Apollo charges only for what it finds).\""
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Left out: no Apollo id (they came from a file) or do-not-contact."
+          },
+          "taken": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Taken by a press (at most `cap`)."
+          },
+          "too_many": {
+            "type": "boolean",
+            "description": "A selection larger than `cap`: refused."
+          }
+        }
+      },
+      "FetchTargetBody": {
+        "type": "object",
+        "description": "Whose leads: an Apollo import's, or ticked ones (give one).",
+        "properties": {
+          "import_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "person_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "1 to 500 people."
+          }
+        },
+        "additionalProperties": false
+      },
+      "FetchView": {
+        "type": "object",
+        "description": "A press and its progress.",
+        "required": [
+          "id",
+          "state",
+          "want_phone",
+          "total",
+          "done",
+          "emails_found",
+          "numbers_asked",
+          "numbers_found",
+          "numbers_waiting",
+          "numbers_none",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "done": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "emails_found": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "import_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "numbers_asked": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "numbers_found": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "numbers_none": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "numbers_waiting": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "description": "`running` | `done` | `stopped`."
+          },
+          "stop_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When stopped: `out_of_credits` | `key_refused` | `not_set_up`."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "want_phone": {
+            "type": "boolean"
+          }
+        }
+      },
       "FileClient": {
         "type": "object",
         "description": "A file as clients see it: what a player needs and nothing else (D20).",
@@ -24376,6 +24817,29 @@
           "skip",
           "mark_repeat"
         ]
+      },
+      "ImportFetch": {
+        "type": "object",
+        "required": [
+          "set_up"
+        ],
+        "properties": {
+          "fetch": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FetchView",
+                "description": "The newest press for this import's leads, if any."
+              }
+            ]
+          },
+          "set_up": {
+            "type": "boolean",
+            "description": "`APOLLO_API_KEY` is set: false makes the button say \"Apollo is not set up\"."
+          }
+        }
       },
       "ImportList": {
         "type": "object",
@@ -28734,6 +29198,13 @@
           "brochure_ready"
         ],
         "properties": {
+          "apollo_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "\"Find numbers and emails\" (Apollo): `waiting` (\"Number on its way from Apollo\") or `none`\n(\"Apollo found no number\": nothing came within 24 hours and the lead still has no valid\nnumber); null otherwise."
+          },
           "brochure_ready": {
             "type": "boolean",
             "description": "Some brochure template has a file or a link, so Send brochure has something to send (CRM\nfeedback, 14 Dec: greyed with the reason otherwise)."

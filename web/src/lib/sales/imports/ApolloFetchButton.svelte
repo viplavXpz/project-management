@@ -1,0 +1,146 @@
+<script lang="ts">
+	/**
+	 * "Find numbers and emails" (Apollo): asks the server what a press would take and cost, shows
+	 * it ("12 leads have no email, 30 have no number. Up to 12 email credits and 240 phone
+	 * credits…"), then Find both, Emails only or Cancel. The search runs in the background.
+	 * Used on an Apollo import's page and in the People table's bulk bar.
+	 */
+	import { postJson } from '$lib/api/client';
+	import ActionButton from '$lib/ui/ActionButton.svelte';
+	import Dialog from '$lib/ui/Dialog.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
+	import { NETWORK_ERROR } from '$lib/ui/mutate.svelte';
+	import { fetchRefusal, moreLine, skippedLine, type FetchPreview, type FetchTarget, type FetchView } from './apollo-fetch';
+	import { n } from './counts';
+
+	let {
+		target,
+		notSetUp = false,
+		look = 'quiet',
+		onstarted
+	}: {
+		target: FetchTarget;
+		/** Known up front (the import page): the button says so and does nothing. */
+		notSetUp?: boolean;
+		look?: 'main' | 'quiet' | 'text';
+		onstarted?: (v: FetchView) => void;
+	} = $props();
+
+	let open = $state(false);
+	let busy = $state(false);
+	let preview = $state<FetchPreview | null>(null);
+	let message = $state('');
+
+	async function codeOf(res: Response): Promise<string> {
+		try {
+			return ((await res.json()) as { error?: string }).error ?? '';
+		} catch {
+			return '';
+		}
+	}
+
+	async function ask() {
+		if (busy) return;
+		busy = true;
+		message = '';
+		try {
+			const res = await postJson(fetch, '/api/sales/apollo/fetch/preview', target);
+			if (!res.ok) {
+				const sentence = fetchRefusal(await codeOf(res));
+				if ('person_ids' in target) toast(sentence, 'error');
+				else message = sentence;
+				return;
+			}
+			preview = (await res.json()) as FetchPreview;
+			open = true;
+		} catch {
+			message = NETWORK_ERROR;
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function press(phones: boolean) {
+		if (busy) return;
+		busy = true;
+		message = '';
+		try {
+			const res = await postJson(fetch, '/api/sales/apollo/fetch', { ...target, phones });
+			if (!res.ok) {
+				message = fetchRefusal(await codeOf(res));
+				return;
+			}
+			const v = (await res.json()) as FetchView;
+			open = false;
+			toast(`Finding ${phones ? 'numbers and emails' : 'emails'} for ${n(v.total)} ${v.total === 1 ? 'lead' : 'leads'}.`);
+			onstarted?.(v);
+		} catch {
+			message = NETWORK_ERROR;
+		} finally {
+			busy = false;
+		}
+	}
+
+	const nothing = $derived(!!preview && (preview.too_many || preview.taken === 0));
+</script>
+
+<span class="apollo-fetch">
+	<ActionButton
+		{look}
+		action={{
+			label: 'Find numbers and emails',
+			onclick: () => void ask(),
+			busy: busy && !open,
+			reason: notSetUp ? 'Apollo is not set up' : undefined,
+			testid: 'apollo-fetch'
+		}}
+	/>
+	{#if message && !open}<span class="msg" role="alert" data-testid="apollo-fetch-message">{message}</span>{/if}
+</span>
+
+<Dialog bind:open title="Find numbers and emails" size="sm" dismissible={!busy} class="apollo-fetch-dialog">
+	{#if preview}
+		{#if preview.too_many}
+			<p data-testid="apollo-fetch-cost">{fetchRefusal('too_many')}</p>
+		{:else if preview.taken === 0}
+			<p data-testid="apollo-fetch-cost">{fetchRefusal('nothing_to_find')}</p>
+		{:else}
+			<p data-testid="apollo-fetch-cost">{preview.sentence}</p>
+		{/if}
+		{#if skippedLine(preview.skipped)}<p class="note">{skippedLine(preview.skipped)}</p>{/if}
+		{#if moreLine(preview.more, preview.cap)}<p class="note">{moreLine(preview.more, preview.cap)}</p>{/if}
+		{#if message}<p class="msg" role="alert">{message}</p>{/if}
+		<div class="ui-dialog__actions">
+			<button type="button" class="btn quiet" onclick={() => (open = false)} data-testid="apollo-fetch-cancel">Cancel</button>
+			{#if !nothing}
+				<ActionButton
+					look="quiet"
+					action={{
+						label: 'Emails only',
+						onclick: () => void press(false),
+						busy,
+						reason: preview.need_email === 0 ? 'These leads all have an email.' : undefined,
+						testid: 'apollo-fetch-emails'
+					}}
+				/>
+				<ActionButton look="main" action={{ label: 'Find both', onclick: () => void press(true), busy, testid: 'apollo-fetch-both' }} />
+			{/if}
+		</div>
+	{/if}
+</Dialog>
+
+<style>
+	.apollo-fetch {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		flex-wrap: wrap;
+	}
+	.msg {
+		margin: 0;
+		color: var(--text);
+	}
+	.note {
+		color: var(--text-2);
+	}
+</style>

@@ -98,6 +98,9 @@ export interface PersonDetail extends PersonItem {
 	status_code?: string;
 	status_label?: string;
 	meeting_id?: string | null;
+	/** "Find numbers and emails" (Apollo): `waiting` while a number is on its way, `none` when
+	 *  Apollo found none (and the lead still has no valid number). */
+	apollo_number?: 'waiting' | 'none' | null;
 }
 
 export interface TimelineItem {
