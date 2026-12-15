@@ -76,8 +76,10 @@
 		.setting {
 			flex-direction: column;
 		}
+		/* Full width under the text: the column's flex-start would leave it as wide as its content. */
 		.control {
 			flex: 1 1 auto;
+			align-self: stretch;
 			max-width: 100%;
 		}
 	}
