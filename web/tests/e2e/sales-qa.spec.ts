@@ -12,7 +12,7 @@ import { createHmac } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { pickDate, pickOption } from './controls';
-import { countName, goTo, itemName, mainNav } from './nav';
+import { bottomBar, countName, goTo, itemName, mainNav } from './nav';
 import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -382,8 +382,8 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 	await test.step('one click: Save and next goes to the next person', async () => {
 		await page.getByTestId('wrapup-save').click();
 		await expect(page.getByTestId('outcome-form')).toHaveCount(0);
-		await expect(page).not.toHaveURL(new RegExp(first + '$'));
-		await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+$/);
+		await expect(page).not.toHaveURL(new RegExp(first + '(\\?queue=today)?$'));
+		await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+(\?queue=today)?$/);
 		await hydrated(page);
 		await rec.shot(page, 'next-person', 'after Save and next');
 	});
@@ -486,7 +486,9 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		if (!broken) {
 			const row = page.getByTestId('inbox-row').filter({ hasText: sp.name });
 			await expect(row).toBeVisible();
-			await expect.soft(mainNav(page).getByRole('link', { name: itemName('Inbox') })).toHaveAccessibleName(countName('Inbox', 1));
+			// On a phone Inbox is in the bottom bar.
+			const nav = size === 'phone' ? bottomBar(page) : mainNav(page);
+			await expect.soft(nav.getByRole('link', { name: itemName('Inbox') })).toHaveAccessibleName(countName('Inbox', 1));
 			rec.note(`inbox row text: ${(await row.innerText()).replace(/\s+/g, ' ')}`);
 			await rec.check(page, 'Inbox list');
 			await row.click();
