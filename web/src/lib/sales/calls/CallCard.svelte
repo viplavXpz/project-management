@@ -206,6 +206,7 @@
 	}
 	kbd {
 		font: var(--t-tiny);
+		line-height: 16px;
 		padding: 0 var(--space-1);
 		border: 1px solid currentColor;
 		border-radius: var(--radius-input, 4px);

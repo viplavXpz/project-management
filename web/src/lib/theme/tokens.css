@@ -543,15 +543,3 @@ section {
 		scroll-behavior: auto !important;
 	}
 }
-
-/* A hint key inside a button: small and inline, never taller than the label. */
-.btn kbd {
-	display: inline-block;
-	margin-inline-start: var(--space-1);
-	padding: 0 4px;
-	font: var(--t-tiny);
-	line-height: 16px;
-	opacity: 0.8;
-	border: 1px solid currentColor;
-	border-radius: var(--radius-s);
-}

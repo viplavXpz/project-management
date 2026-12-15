@@ -377,7 +377,7 @@
 		grid-template-areas: 'one call' 'two call';
 		gap: var(--space-1) var(--space-3);
 		align-items: center;
-		min-height: 64px;
+		min-height: 56px;
 		padding-block: var(--space-2);
 		border-bottom: 1px solid var(--border);
 	}
@@ -419,6 +419,11 @@
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);
+	}
+	@media (max-width: 767px) {
+		.prow {
+			min-height: 64px;
+		}
 	}
 	.round {
 		grid-area: call;
