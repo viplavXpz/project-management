@@ -463,16 +463,17 @@ test('admin adds a client company', async ({ page }) => {
 	await expect(page.getByRole('dialog').getByRole('alert')).toContainText('already exists');
 });
 
-test('a client row opens its projects and people', async ({ page }) => {
+test('a client row opens the company page with its projects and who can sign in', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/settings/clients');
 	const row = page.getByTestId('company-row').filter({ hasText: 'Kestrel Films' });
 	await expect(row).toContainText('project');
-	await row.getByRole('button', { name: 'Kestrel Films' }).click();
-	const panel = page.getByTestId('side-panel');
-	await expect(panel.getByTestId('company-projects').getByRole('link', { name: 'Alpha' })).toHaveAttribute('href', `/projects/${seed.project_visible}`);
-	await expect(panel.getByTestId('company-people')).toContainText('Riya');
-	await expect(page).toHaveURL(/open=/);
+	await row.getByRole('link', { name: 'Kestrel Films' }).click();
+	await expect(page).toHaveURL(/\/companies\/[0-9a-f-]{36}$/);
+	await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+	await expect(page.getByTestId('company-project').getByRole('link', { name: 'Alpha' }).first()).toHaveAttribute('href', `/projects/${seed.project_visible}`);
+	await expect(page.getByRole('heading', { name: 'Who can sign in' })).toBeVisible();
+	await expect(page.getByTestId('sign-in-person').filter({ hasText: 'Riya' }).first()).toBeVisible();
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -568,7 +569,7 @@ test('a very long name never makes the page scroll sideways', async ({ page }) =
 	await signInAs(page, seed.lead_email);
 	const res = await page.request.post('/api/projects', {
 		data: {
-			company_id: (await (await page.request.get('/api/companies')).json())[0].id,
+			company_id: (await (await page.request.get('/api/companies')).json()).items[0].id,
 			code: 'QA-LONG',
 			name: 'Q'.repeat(120)
 		}

@@ -101,7 +101,7 @@ export function flat(result: FindResults, found: NavItem[]): FindRow[] {
 			id: c.id,
 			group: 'Companies',
 			name: c.name,
-			detail: c.kind === 'client' ? 'Client' : 'Sales company',
+			detail: c.kind === 'client' ? 'Client' : 'Prospect',
 			icon: 'building'
 		})),
 		// A lead is "Lead" and a colleague "Colleague", so the two are told apart (review 3, no. 5).
@@ -111,7 +111,7 @@ export function flat(result: FindResults, found: NavItem[]): FindRow[] {
 	];
 }
 
-/** Where a row opens. A client company opens in Settings > Clients' side panel; a studio person
+/** Where a row opens. A company, prospect or client, opens on its own page; a studio person
  *  on their page in Settings > People (both for exactly the people the API gives them to). */
 export function hrefOf(row: FindRow): string {
 	const id = encodeURIComponent(row.id);
@@ -121,9 +121,9 @@ export function hrefOf(row: FindRow): string {
 		case 'project':
 			return `/projects/${id}`;
 		case 'sales-company':
-			return `/sales/companies/${id}`;
 		case 'client-company':
-			return `/settings/clients?open=${id}`;
+			// One company page for both (a prospect and a client are the same record).
+			return `/companies/${id}`;
 		case 'person':
 			return `/sales/people/${id}`;
 		case 'staff':

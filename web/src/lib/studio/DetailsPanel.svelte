@@ -4,8 +4,8 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, sendJson } from '$lib/api/client';
-	import type { components } from '$lib/api/schema';
+	import { sendJson } from '$lib/api/client';
+	import { listCompanies, type CompanyItem } from '$lib/companies/list';
 	import type { StudioProject } from '$lib/project/types';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -27,12 +27,12 @@
 	];
 
 	const mutator = useMutator();
-	let companies = $state<components['schemas']['CompanyView'][]>([]);
+	let companies = $state<CompanyItem[]>([]);
 	onMount(async () => {
 		if (!offerCompany) return;
 		try {
-			const res = await api(fetch, '/api/companies');
-			if (res.ok) companies = await res.json();
+			// A project's client is a client: prospects are not offered here.
+			companies = (await listCompanies(fetch, { stage: 'client' })) ?? [];
 		} catch {
 			// The field stays away: everything else works.
 		}

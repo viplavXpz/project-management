@@ -746,8 +746,9 @@ journey('J3', 'leave and cover', async ({ page, rec, browser, f }) => {
 // J4 Won
 // ---------------------------------------------------------------------------------------------
 journey('J4', 'won: MS, DC, onboard, the Admin sees it', async ({ page, rec, browser, seed, f }) => {
-	const company = f.companies.find((c) => c.owner_id === f.rep_a.id)!;
-	const person = f.people.find((p) => p.company_id === company.id)!;
+	// A company has no owner since 15 Dec: take a company where rep A has a person.
+	const person = f.people.find((p) => p.owner_id === f.rep_a.id)!;
+	const company = f.companies.find((c) => c.id === person.company_id)!;
 	await test.step('MS: a meeting set on the person page', async () => {
 		await signInAs(page, f.rep_a.email);
 		await page.goto(`/sales/people/${person.id}`);
@@ -787,7 +788,7 @@ journey('J4', 'won: MS, DC, onboard, the Admin sees it', async ({ page, rec, bro
 
 	let projectId = '';
 	await test.step('Onboard from the company page', async () => {
-		await page.goto(`/sales/companies/${company.id}`);
+		await page.goto(`/companies/${company.id}`);
 		await hydrated(page);
 		await rec.shot(page, 'company');
 		await rec.check(page, 'Company page');
@@ -798,6 +799,9 @@ journey('J4', 'won: MS, DC, onboard, the Admin sees it', async ({ page, rec, bro
 		await rec.check(page, 'Onboard dialog');
 		await dialog.getByLabel('Project name').fill('Launch film');
 		await dialog.getByRole('button', { name: 'Mark onboarded' }).click();
+		// The company is a client now, on the same address.
+		await expect(page).toHaveURL(new RegExp(`/companies/${company.id}$`));
+		await expect(page.getByTestId('company-stage')).toContainText('Client since');
 		await expect(page.getByTestId('onboarded')).toContainText('Onboarded');
 		await rec.shot(page, 'onboarded');
 		const check = (await (await page.request.get(`/api/sales/onboard/${company.id}/check`)).json()) as { project_id?: string };
@@ -826,7 +830,7 @@ journey('J4', 'won: MS, DC, onboard, the Admin sees it', async ({ page, rec, bro
 		rec.note(`project page text: ${(await admin.locator('main').innerText()).replace(/\s+/g, ' ').slice(0, 400)}`);
 		await rec.shot(admin, 'admin-draft-project');
 		// The Admin on the sales company page: the link to the project.
-		const res = await admin.goto(`/sales/companies/${company.id}`);
+		const res = await admin.goto(`/companies/${company.id}`);
 		rec.note(`Admin opening the sales company page: HTTP ${res?.status()}`);
 		if (res?.status() === 200) {
 			await hydrated(admin);

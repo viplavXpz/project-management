@@ -6,10 +6,10 @@
 	import { page } from '$app/state';
 	import { api, sendJson } from '$lib/api/client';
 	import { onLive } from '$lib/live/connection.svelte';
-	import { canAssign } from '$lib/sales/people/assign';
-	import { assignOne, companyColumns, patchField, peopleText, type CompanyRow } from '$lib/sales/companies/table/columns';
+	import Duplicates from '$lib/companies/Duplicates.svelte';
+	import StageFilter from '$lib/companies/StageFilter.svelte';
+	import { companyColumns, patchField, peopleText, stageChoice, withStage, type CompanyRow, type StageChoice } from '$lib/sales/companies/table/columns';
 	import AddCompany from '$lib/sales/companies/AddCompany.svelte';
-	import OwnerEditor from '$lib/sales/companies/table/OwnerEditor.svelte';
 	import { ApiFail, createView, deleteView, failOf, patchView, putLast, saveView } from '$lib/sales/companies/table/views-api';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
@@ -38,14 +38,12 @@
 
 	const caps = $derived<string[]>(data.me.sales_caps ?? []);
 	const seeAll = $derived(caps.includes('sales.see_all'));
-	const canMove = $derived(canAssign(data.me));
 	const canSettings = $derived(caps.includes('sales.settings'));
 	// The previous API has no views, sort or filters: the page then works as a plain list.
 	const preview = $derived(!!data.me.preview_of);
 	const legacy = $derived(data.views === null);
-	const repOptions = $derived(data.reps.map((r) => ({ value: r.user_id, label: r.name })));
 
-	const columns = $derived(companyColumns({ seeAll, canAssign: canMove, legacy, editable: !preview, reps: repOptions, ownerEditor }));
+	const columns = $derived(companyColumns({ legacy, editable: !preview }));
 	const base = $derived(builtIn('All companies', columns));
 
 	// ---- Views ---------------------------------------------------------------------------------
@@ -69,19 +67,12 @@
 		return { view: r.view, dropped: r.dropped.length + (row.dropped?.length ?? 0) };
 	}
 
-	/** Open an address: its own sort and filters (also the old `?owner_id=` and `?unassigned=true`) over
+	/** Open an address: its own sort and filters over
 	 *  the view it starts from. A bare address is that view as saved. */
 	function lookAt(params: URLSearchParams, startRow: ViewRow | undefined) {
 		q = qText = (params.get('q') ?? '').slice(0, 100);
 		const start = opened(startRow);
 		const address = legacy ? null : fromAddress(new URLSearchParams(params.toString()));
-		if (address && seeAll && !address.filters) {
-			const old: View['filters'] = [];
-			if (params.get('unassigned') === 'true') old.push({ column: 'owner', cond: 'empty', values: [] });
-			const owner = params.get('owner_id');
-			if (owner) old.push({ column: 'owner', cond: 'any_of', values: [owner] });
-			if (old.length) address.filters = old;
-		}
 		const merged = merge(base, startRow ? start.view : null, address);
 		// A filter that came from the address keeps a value that is not offered (a rep who left).
 		const own = new Set((address?.filters ?? []).map(filterToken));
@@ -241,15 +232,6 @@
 	}
 
 	async function onedit(c: CellChange<CompanyRow>): Promise<Partial<CompanyRow> | void> {
-		if (c.column.id === 'owner') {
-			// The existing move: the company and its people go together. Undo moves them back.
-			const res = await sendJson(fetch, 'POST', '/api/sales/assign', assignOne(c.row.id, c.value == null ? '' : String(c.value)));
-			if (!res.ok) throw await failOf(res);
-			// The move touched the company; take its new stamp so a rename right after is not "stale".
-			const again = await api(fetch, `/api/sales/companies/${c.row.id}`);
-			if (again.ok) return { updated_at: ((await again.json()) as { updated_at: string }).updated_at };
-			return;
-		}
 		const field = patchField(c.column.id);
 		if (!field) throw new Error('That cannot be changed here.');
 		const res = await sendJson(fetch, 'PATCH', `/api/sales/companies/${c.row.id}`, {
@@ -290,6 +272,9 @@
 		if (seeAll) out.push({ label: 'Download these rows (CSV)', onselect: download });
 		return out;
 	});
+	// Prospect / Client: the "stage" filter of the view, set by three buttons.
+	const stage = $derived<StageChoice>(stageChoice(view.filters));
+	const setStage = (to: StageChoice) => (view = { ...copy(view), filters: withStage(copy(view).filters, to) });
 	const detail = (c: CompanyRow) => [c.segment, c.location].filter(Boolean).join(' · ');
 </script>
 
@@ -301,11 +286,9 @@
 	{/snippet}
 </PageHeader>
 
-<AddCompany bind:open={adding} onsaved={(id) => goto(`/sales/companies/${id}`)} />
+<AddCompany bind:open={adding} onsaved={(id) => goto(`/companies/${id}`)} />
 
-{#snippet ownerEditor(ctx: import('$lib/ui/table/columns').EditorContext<CompanyRow>)}
-	<OwnerEditor {ctx} reps={repOptions} />
-{/snippet}
+{#if seeAll && data.duplicates.length > 0}<Duplicates groups={data.duplicates} />{/if}
 
 {#snippet viewbar()}
 	<ViewChanged current={items.find((v) => v.id === currentId)} canShare={canSettings && !preview} {busy} {onsave} ondiscard={() => (view = copy(saved))} {onsaveas} />
@@ -316,9 +299,9 @@
 {/snippet}
 
 {#snippet phoneRow(c: CompanyRow)}
-	<a class="phone-row" href="/sales/companies/{c.id}" data-testid="company-row">
+	<a class="phone-row" href="/companies/{c.id}" data-testid="company-row">
 		<span class="phone-name">{c.name}</span>
-		<span class="phone-sub">{[peopleText(c.people_count), c.open_leads != null ? `${c.open_leads} open` : '', detail(c), seeAll ? (c.owner_name ?? 'Unassigned') : ''].filter(Boolean).join(' · ')}</span>
+		<span class="phone-sub">{[c.client_since ? 'Client' : 'Prospect', peopleText(c.people_count), c.open_leads != null ? `${c.open_leads} open` : '', detail(c)].filter(Boolean).join(' · ')}</span>
 	</a>
 {/snippet}
 
@@ -330,7 +313,7 @@
 	{rows}
 	label="Companies"
 	noun="companies"
-	rowHref={(c) => `/sales/companies/${c.id}`}
+	rowHref={(c) => `/companies/${c.id}`}
 	selectable={false}
 	editable={!preview}
 	{onedit}
@@ -344,6 +327,7 @@
 			<input type="search" class="input" placeholder="Search by company name" maxlength="100" bind:value={qText} oninput={typing} data-testid="company-search" />
 		</label>
 		{#if !legacy}
+			<StageFilter value={stage} onchange={setStage} />
 			<ViewSwitcher
 				views={items}
 				{currentId}

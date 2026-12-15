@@ -412,7 +412,7 @@
 	{#snippet meta()}
 		{#each [person.job_title].filter(Boolean) as job (job)}<span>{job}</span>{' · '}{/each}
 		{#if person.company_id && person.company_name}
-			<a class="tap" href="/sales/companies/{person.company_id}" data-testid="person-company">{person.company_name}</a>
+			<a class="tap" href="/companies/{person.company_id}" data-testid="person-company">{person.company_name}</a>
 		{:else if person.company_name}
 			<span>{person.company_name}</span>
 		{/if}
@@ -564,7 +564,7 @@
 			{:else if value === 'email'}
 				<EmailTab personId={person.id} onactiondone={() => setNext('What next?')} />
 			{:else if value === 'company' && person.company_id}
-				<CompanyPeople people={person.colleagues} companyId={person.company_id} companyName={person.company_name ?? 'this company'} />
+				<CompanyPeople people={person.colleagues} alsoHere={data.alsoHere} companyId={person.company_id} companyName={person.company_name ?? 'this company'} />
 			{/if}
 		{/snippet}
 	</Tabs>

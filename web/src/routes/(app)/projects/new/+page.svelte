@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { ownPlace } from '$lib/shell/items';
 	import { postJson } from '$lib/api/client';
+	import { companyLabel, matchCompany } from '$lib/companies/list';
 	import { istToday, rowDay } from '$lib/format';
 	import { acceptFor } from '$lib/upload/plan';
 	import { formatBytes } from '$lib/media/format';
@@ -52,7 +53,7 @@
 	let ready = $state(false);
 	onMount(() => (ready = true));
 
-	const known = $derived(data.companies.find((c) => c.name.trim().toLowerCase() === client.trim().toLowerCase()));
+	const known = $derived(matchCompany(data.companies, client));
 	const template = $derived(data.templates.find((t) => t.id === templateId));
 	const roundsOk = $derived(rounds !== null && Number.isInteger(rounds) && rounds >= 0 && rounds <= 20);
 	const contactOk = $derived.by(() => {
@@ -136,9 +137,9 @@
 <div class="narrow">
 	<PageHeader title="New project" parent={back} />
 	<form class="ui-form" onsubmit={create} oninput={() => (message = '')} novalidate>
-		<Field label="Client" width="full" error={tried ? errors.client : ''} hint={client.trim() ? (known ? `Existing client: ${known.name}` : `New client: ${client.trim()} will be created`) : 'Pick a company from the list, or type a new name to add one.'}>
+		<Field label="Client" width="full" error={tried ? errors.client : ''} hint={client.trim() ? (known ? (known.client_since ? `Existing client: ${known.name}` : `${known.name} is a prospect: it becomes a client`) : `New client: ${client.trim()} will be created`) : 'Pick a company from the list, or type a new name to add one.'}>
 			{#snippet children(a)}
-				<SuggestInput bind:value={client} options={data.companies.map((c) => c.name)} maxlength={120} placeholder="Search or add a company" {...a.input} />
+				<SuggestInput bind:value={client} options={data.companies.map(companyLabel)} maxlength={120} placeholder="Search or add a company" {...a.input} />
 			{/snippet}
 		</Field>
 		<Field label="Project name" width="full" error={tried ? errors.name : ''}>

@@ -52,7 +52,7 @@
  * | (role change: "Change role" in the row menu, new in Part 2) | people and admin: role change |
  * | lib/sales/people/MoveDialog.svelte | people and admin: move (the People list's "Move to…"); sales: move (the lead's) |
  * | lib/sales/people/PersonForm.svelte | people and admin: person form |
- * | routes/(app)/settings/(admin)/clients/+page.svelte (Add client; SidePanel) | people and admin: add client, clients panel |
+ * | routes/(app)/settings/(admin)/clients/+page.svelte (Add client) | people and admin: add client |
  * | lib/sales/google/BookMeeting.svelte | sales: book meeting |
  * | lib/sales/lead/OnboardDialog.svelte | sales: onboard |
  * | lib/sales/day/CoverDialog.svelte | sales: cover |
@@ -855,27 +855,6 @@ export const DIALOGS: DialogRow[] = [
 		dialog: dialogNamed('Add client'),
 		main: (d) => d.locator('button[type="submit"]')
 	},
-	{
-		family: 'people and admin',
-		key: 'clients panel',
-		file: 'routes/(app)/settings/(admin)/clients/+page.svelte (SidePanel)',
-		who: 'Admin',
-		where: '/settings/clients, a company row',
-		shell: 'sidebar',
-		panel: true,
-		// The company's panel only reads (its projects are links, its people a list; nothing is saved
-		// here), so it has no main button by design: the control to reach is its first link, or Close.
-		mainName: "the panel's first control (a project link, or Close)",
-		open: async (c) => {
-			await signInAs(c.page, c.world.people.admin.email);
-			await go(c.page, '/settings/clients');
-			const row = c.page.getByTestId('company-row').first();
-			return press(row.getByRole('button').first());
-		},
-		dialog: sidePanel,
-		main: (d) => d.locator('.ui-side__body a, .ui-side__head button, .ui-side__foot button').first()
-	},
-
 	// ---- sales ----
 	{
 		family: 'sales',
@@ -898,7 +877,7 @@ export const DIALOGS: DialogRow[] = [
 		key: 'onboard',
 		file: 'lib/sales/lead/OnboardDialog.svelte',
 		who: 'Sales lead',
-		where: '/sales/companies/{Tidal Watches} once a person had the discovery call, "Mark onboarded"',
+		where: '/companies/{Tidal Watches} once a person had the discovery call, "Mark onboarded"',
 		shell: 'sidebar',
 		mainName: 'Mark onboarded',
 		open: async (c) => {
@@ -906,7 +885,7 @@ export const DIALOGS: DialogRow[] = [
 			const person = (c.world.fixtures.sales as unknown as SalesPeople).people.find((p) => p.company_id === c.world.detail.sales_company)!;
 			const set = await c.page.request.post(`/api/sales/people/${person.id}/status`, { data: { code: 'DC' } });
 			expect(set.ok(), await set.text()).toBeTruthy();
-			await go(c.page, `/sales/companies/${c.world.detail.sales_company}`);
+			await go(c.page, `/companies/${c.world.detail.sales_company}`);
 			return press(c.page.getByTestId('onboard-button'));
 		},
 		dialog: dialogNamed(/^Mark .* onboarded$/),

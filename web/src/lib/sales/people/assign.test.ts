@@ -32,10 +32,10 @@ describe('moving people by hand', () => {
 	});
 
 	it('says_what_moved_in_words', () => {
-		expect(movedText({ people: 2, companies: 0 }, 'Asha Rep')).toBe('2 people moved to Asha Rep');
-		expect(movedText({ people: 1, companies: 0 }, 'Asha Rep')).toBe('1 person moved to Asha Rep');
-		expect(movedText({ people: 0, companies: 1 }, null)).toBe('1 company is unassigned now');
-		expect(movedText({ people: 3, companies: 0 }, null)).toBe('3 people are unassigned now');
+		expect(movedText(2, 'Asha Rep')).toBe('2 people moved to Asha Rep');
+		expect(movedText(1, 'Asha Rep')).toBe('1 person moved to Asha Rep');
+		expect(movedText(1, null)).toBe('1 person is unassigned now');
+		expect(movedText(3, null)).toBe('3 people are unassigned now');
 		expect(PEOPLE_MESSAGES.not_a_rep).toBe('Only a sales rep can receive leads.');
 	});
 

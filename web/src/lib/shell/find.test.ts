@@ -95,7 +95,7 @@ describe('flat: the order of the list', () => {
 		expect(rows.map((r) => r.detail)).toEqual([
 			'',
 			'Lumen Studios',
-			'Sales company',
+			'Prospect',
 			'Client',
 			'Lead · Brightleaf Appliances · New lead',
 			'Colleague · Admin',
@@ -109,8 +109,8 @@ describe('hrefOf: where each kind opens', () => {
 	const of = (kind: FindRow['kind']) => rows.filter((r) => r.kind === kind).map(hrefOf);
 	it('a page: its own address', () => expect(of('place')).toEqual(['/sales/people']));
 	it('a project: its page', () => expect(of('project')).toEqual(['/projects/p1']));
-	it('a sales company: its page', () => expect(of('sales-company')).toEqual(['/sales/companies/c1']));
-	it('a client company: Settings > Clients with it open', () => expect(of('client-company')).toEqual(['/settings/clients?open=c2']));
+	it('a prospect: the company page', () => expect(of('sales-company')).toEqual(['/companies/c1']));
+	it('a client company: the company page', () => expect(of('client-company')).toEqual(['/companies/c2']));
 	it('a person in sales: their page', () => expect(of('person')).toEqual(['/sales/people/h1']));
 	it('a studio person: their page in Settings > People', () => expect(of('staff')).toEqual(['/settings/people/s1/data']));
 	it('escapes an id', () => expect(hrefOf({ ...rows[1], id: 'a/b' })).toBe('/projects/a%2Fb'));

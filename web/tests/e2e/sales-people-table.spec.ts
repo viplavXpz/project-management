@@ -142,30 +142,25 @@ test.describe('the sales lead, at a desk', () => {
 		await page.getByRole('combobox', { name: 'Owner, edit' }).fill('Rep');
 		await page.keyboard.press('Enter');
 		const ask = page.getByRole('dialog');
-		await expect(ask).toContainText(/Moves \d+ (person|people)( at .+)? to /);
+		await expect(ask).toContainText(/Moves \d+ (person|people) to /);
 		await ask.getByRole('button', { name: 'Cancel' }).click();
 		await expect((await owner.innerText()).trim()).toBe(before);
 	});
 
-	test('Company: a company another rep owns moves the lead to that rep, said before saving', async ({ page }) => {
+	test('Company: choosing another company changes only the company, never the lead\u2019s rep (no owner of a company)', async ({ page }) => {
 		const lead = f.people.find((p) => p.owner_id === f.rep_a.id)!;
-		const other = f.companies.find((c) => c.owner_id === f.rep_b.id)!;
+		const other = f.companies.find((c) => c.id !== lead.company_id)!;
 		await open(page, f.lead.email, `/sales/people?q=${encodeURIComponent(lead.name)}`);
 		await cell(page, 0, 'company').dblclick();
 		await page.getByRole('combobox', { name: /Company/ }).fill(other.name);
-		// The list first offers "Make a new company" for the typed name; wait for the real company, which comes with the search.
 		await page.getByRole('option').filter({ hasText: other.name }).filter({ hasNotText: /Make a new company/ }).first().click();
-		// The sentence names the company's owner and the company.
-		await expect(page.getByRole('dialog')).toContainText(new RegExp(`moves to .+, who owns ${other.name}`));
-		await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+		// No question: a company has no owner, so nothing else moves.
+		await expect(page.getByRole('dialog')).toHaveCount(0);
 		await expect(cell(page, 0, 'company')).toContainText(other.name);
-		// The cell shows the new company at once; wait until the server has it too.
 		await expect(cell(page, 0, 'company')).not.toHaveAttribute('aria-busy', 'true');
-		// The lead's owner is now the company's owner (rule R1), on screen and on the server.
 		const after = await (await page.request.get(`/api/sales/people/${lead.id}`)).json();
-		expect(after.owner_id).toBe(other.owner_id);
 		expect(after.company_id).toBe(other.id);
-		await expect(cell(page, 0, 'owner')).toContainText(after.owner_name);
+		expect(after.owner_id).toBe(f.rep_a.id);
 	});
 
 	test('Company can make a new company from the typed name, and the lead keeps its owner (no sentence)', async ({ page }) => {
@@ -179,20 +174,7 @@ test.describe('the sales lead, at a desk', () => {
 		expect((await cell(page, 0, 'owner').innerText()).trim()).toBe(ownerBefore);
 	});
 
-	test('Company: a company with no owner says the lead becomes unassigned, before saving', async ({ page, request }) => {
-		const lead = f.people.find((p) => p.owner_id === f.rep_a.id)!;
-		const orphan = f.companies.find((c) => c.owner_id === null);
-		test.skip(!orphan, 'the fixture has no company without an owner');
-		await open(page, f.lead.email, `/sales/people?q=${encodeURIComponent(lead.name)}`);
-		await cell(page, 0, 'company').dblclick();
-		await page.getByRole('combobox', { name: /Company/ }).fill(orphan!.name);
-		await page.getByRole('option').filter({ hasText: orphan!.name }).filter({ hasNotText: /Make a new company/ }).first().click();
-		await expect(page.getByRole('dialog')).toContainText(new RegExp(`becomes unassigned, because ${orphan!.name} has no owner`));
-		await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
-		void request;
-	});
-
-	test('Owner: the move takes the company\u2019s other people along', async ({ page }) => {
+	test('Owner: only that person moves, not the others at the company', async ({ page }) => {
 		const lead = f.people.find((p) => p.owner_id === f.rep_a.id)!;
 		await open(page, f.lead.email, `/sales/people?q=${encodeURIComponent(lead.name)}`);
 		const reps = ((await (await page.request.get('/api/sales/reps')).json()) as { reps: { user_id: string; name: string }[] }).reps;
@@ -200,12 +182,13 @@ test.describe('the sales lead, at a desk', () => {
 		await cell(page, 0, 'owner').dblclick();
 		await page.getByRole('combobox', { name: 'Owner, edit' }).fill(to.name);
 		await page.keyboard.press('Enter');
+		await expect(page.getByRole('dialog')).toContainText('Moves 1 person to');
 		await page.getByRole('dialog').getByRole('button', { name: 'Move' }).click();
 		await expect(cell(page, 0, 'owner')).toContainText(to.name);
 		await expect(cell(page, 0, 'owner')).not.toHaveAttribute('aria-busy', 'true');
-		for (const mate of f.people.filter((p) => p.company_id === lead.company_id)) {
+		for (const mate of f.people.filter((p) => p.company_id === lead.company_id && p.id !== lead.id)) {
 			const d = await (await page.request.get(`/api/sales/people/${mate.id}`)).json();
-			expect(d.owner_id, `${mate.name} moves with the company`).toBe(f.rep_b.id);
+			expect(d.owner_id, `${mate.name} stays where they were`).toBe(mate.owner_id);
 		}
 	});
 
@@ -330,16 +313,6 @@ test.describe('a rep', () => {
 		await expect(page.getByTestId('filter-remove')).toHaveCount(0);
 		const names = await page.locator('[data-col="name"][role="gridcell"] a').allTextContents();
 		for (const n of names) expect(f.people.find((p) => p.name === n)?.owner_id).toBe(f.rep_a.id);
-	});
-
-	test('a rep cannot pick another rep\u2019s company', async ({ page }) => {
-		const other = f.companies.find((c) => c.owner_id === f.rep_b.id)!;
-		await open(page, f.rep_a.email);
-		await cell(page, 0, 'company').dblclick();
-		await page.getByRole('combobox', { name: /Company/ }).fill(other.name);
-		// The options carry "N people" after the name, so match on the name inside the option.
-		await expect(page.getByRole('listbox', { name: 'Companies' })).toBeVisible();
-		await expect(page.getByRole('option').filter({ hasText: other.name }).filter({ hasNotText: /Make a new company/ })).toHaveCount(0);
 	});
 
 	test('a person in a meeting cannot be closed without a reason', async ({ page }) => {

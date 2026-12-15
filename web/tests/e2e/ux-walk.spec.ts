@@ -298,10 +298,10 @@ export const PAGES: PageRow[] = [
 		key: 'sales-company',
 		row: 'Companies, Company',
 		width: 'W',
-		path: (w) => `/sales/companies/${w.detail.sales_company}`,
+		path: (w) => `/companies/${w.detail.sales_company}`,
 		who: SALES_TEAM,
 		found: ['rep', 'preview_rep'],
-		link: new RegExp(`^/sales/companies/${UUID}$`)
+		link: new RegExp(`^/companies/${UUID}$`)
 	},
 	{ key: 'sales-import', row: 'Imports, Import', width: 'W', path: (w) => `/sales/imports/${w.detail.sales_import}`, who: SALES_TEAM },
 	{ key: 'settings-role', row: 'Settings: Roles, Role', width: 'W', path: (w) => `/settings/roles/${w.detail.role}`, who: ADMINS },

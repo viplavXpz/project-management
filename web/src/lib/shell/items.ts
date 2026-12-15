@@ -200,9 +200,11 @@ export function settingsPlace(me: Me): (href: string) => boolean {
 }
 
 /** The address the main menu marks its open item by: a lead in the calling layout (opened from
- *  Today, `?queue=today`) is under Today (R45); anything else is its own path. */
+ *  Today, `?queue=today`) is under Today (R45); a company page (`/companies/{id}`) is under
+ *  Companies; anything else is its own path. */
 export function menuPath(url: { pathname: string; searchParams: { get(name: string): string | null } }): string {
-	return inCallingLayout(url) ? '/sales/today' : url.pathname;
+	if (inCallingLayout(url)) return '/sales/today';
+	return under(url.pathname, '/companies') ? '/sales/companies' : url.pathname;
 }
 
 /** Whether the address is in Settings (`/settings` and below). */

@@ -9,6 +9,8 @@
 	import { raiseSentence, raisesAccess } from '$lib/admin/roles';
 	import { clearLockHref, isErased, lockClearedText } from '$lib/admin/person-data';
 	import InviteDialog from '$lib/admin/InviteDialog.svelte';
+	import StaffChangeDialog from '$lib/admin/StaffChangeDialog.svelte';
+	import { staffChangeItems, staffNotice, type StaffChange } from '$lib/admin/staff-change';
 	import type { components } from '$lib/api/schema';
 	import { instantDay, istToday, rowDay } from '$lib/format';
 	import { matches } from '$lib/studio/things';
@@ -94,6 +96,21 @@
 		const how = u.email ?? u.phone ?? '';
 		const state = status(u);
 		return state === 'Active' ? how : how ? `${how}, ${state.toLowerCase()}` : state;
+	}
+
+	// ---- freelancer to staff, and back: "Make a staff member…" / "Make a freelancer…" in the row's menu ----
+	let changeFor = $state<User | null>(null);
+	let changeKind = $state<StaffChange>('staff');
+	let changeOpen = $state(false);
+	/** After a freelancer became staff: what to tell them. It stays until dismissed. */
+	let staffTold = $state('');
+	function openChange(u: User, kind: StaffChange) {
+		changeFor = u;
+		changeKind = kind;
+		changeOpen = true;
+	}
+	function changed(u: User, kind: StaffChange) {
+		staffTold = kind === 'staff' && u.email ? staffNotice(u.display_name, u.email) : '';
 	}
 
 	/** Run an API call: its failure in plain language next to the list, or a toast and a reload. */
@@ -287,6 +304,7 @@
 		if (canPreview && u.status === 'active' && !u.access_ended && u.id !== data.me.user_id) {
 			items.push({ label: 'Preview as', onselect: () => void previewAs(u) });
 		}
+		if (manageable(u)) items.push(...staffChangeItems(u, data.me, (kind) => openChange(u, kind)));
 		if (u.pending_invitation_id) {
 			items.push({ label: 'Resend invitation', onselect: () => void resend(u) });
 			items.push({ label: 'Cancel invitation', danger: true, onselect: () => void revoke(u) });
@@ -355,6 +373,12 @@
 {/if}
 {#if notice}
 	<p class="notice" role="status" data-testid="people-notice">{notice}</p>
+{/if}
+{#if staffTold}
+	<p class="told" role="status" data-testid="staff-told">
+		<span>{staffTold}</span>
+		<button type="button" class="btn quiet" onclick={() => (staffTold = '')}>Dismiss</button>
+	</p>
 {/if}
 
 {#snippet people(users: User[])}
@@ -445,6 +469,8 @@
 	{/if}
 </Dialog>
 
+<StaffChangeDialog bind:open={changeOpen} person={changeFor} kind={changeKind} roles={data.roles} {within} ondone={changed} />
+
 {#if data.canInvite}
 	<InviteDialog bind:open={inviting} roles={data.roles} salesRoles={data.salesRoles} />
 {/if}
@@ -453,6 +479,14 @@
 	.notice {
 		margin: 0 0 var(--space-4);
 		color: var(--warning);
+	}
+	.told {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+		margin: 0 0 var(--space-4);
+		color: var(--text-strong);
 	}
 	.notice-link {
 		margin: 0 0 var(--space-4);

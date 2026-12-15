@@ -139,7 +139,7 @@ test('a fresh lead on Today says the job title the server now sends', async ({ p
 test('the company page has one "..." menu, with Rename and Mark onboarded in it', async ({ page }) => {
 	const p = f.people.find((x) => x.owner_id === f.rep_a.id)!;
 	await signInAs(page, f.rep_a.email);
-	await open(page, `/sales/companies/${p.company_id}`);
+	await open(page, `/companies/${p.company_id}`);
 	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 	const menus = page.getByRole('button', { name: /^More for/ });
 	await expect(menus).toHaveCount(1);

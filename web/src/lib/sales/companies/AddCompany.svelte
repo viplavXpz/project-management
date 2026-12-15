@@ -73,7 +73,7 @@
 		<label>Website (if you know it)<input class="input" bind:value={website} autocomplete="off" /></label>
 		<label>Where it is (if you know it)<input class="input" bind:value={location} autocomplete="off" /></label>
 		{#if error}<FormMessage message={error} />{/if}
-		{#if existing}<p><a href="/sales/companies/{existing}" data-testid="open-existing-company">Open this company</a></p>{/if}
+		{#if existing}<p><a href="/companies/{existing}" data-testid="open-existing-company">Open this company</a></p>{/if}
 		<div class="actions">
 			<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
 			<button type="submit" class="btn" aria-disabled={busy} data-testid="new-company-save">Add company</button>

@@ -1,5 +1,5 @@
-// Settings > Clients: a client company with two projects of the same name. The panel's People
-// part listed projects keyed by their name, so two of one name broke the panel ("each_key_duplicate").
+// The company page of a client with two projects of the same name. The list of projects was keyed
+// by name, so two of one name broke it ("each_key_duplicate").
 // The ux-world's Kestrel Films has two projects called Alpha and two called Beta.
 //
 // From web/:  npx playwright test clients-same-name
@@ -10,7 +10,7 @@ import { uxWorld } from './ux-world';
 
 test.use({ baseURL: WEB });
 
-test('a client with two projects of one name opens its panel without an error', async ({ page, request }) => {
+test('a client with two projects of one name opens its page without an error', async ({ page, request }) => {
 	const world = await uxWorld(request);
 	const errors: string[] = [];
 	page.on('pageerror', (e) => errors.push(e.message));
@@ -21,16 +21,15 @@ test('a client with two projects of one name opens its panel without an error', 
 	await signInAs(page, world.people.admin.email);
 	await page.goto('/settings/clients');
 	await page.locator('html[data-hydrated]').waitFor();
-	await page.getByTestId('company-row').filter({ hasText: 'Kestrel Films' }).click();
+	await page.getByTestId('company-row').filter({ hasText: 'Kestrel Films' }).getByRole('link', { name: 'Kestrel Films' }).click();
+	await expect(page).toHaveURL(/\/companies\/[0-9a-f-]{36}$/);
 
-	const projects = page.getByTestId('company-projects');
-	await expect(projects).toBeVisible();
+	const projects = page.getByTestId('company-project');
+	await expect(projects.first()).toBeVisible();
 	// The fixture's point: one name, more than one project.
 	expect(await projects.getByRole('link', { name: 'Alpha', exact: true }).count()).toBeGreaterThan(1);
-	// The People part has read every project (a list of people, or the sentence that there are none).
-	await expect(
-		page.getByTestId('company-people').first().or(page.getByText('No client people yet. Invite them from a project.'))
-	).toBeVisible();
+	// Who can sign in has read every project (a list of people, or the sentence that there are none).
+	await expect(page.getByTestId('sign-in-person').first().or(page.getByText('No client people yet. Invite them from a project.'))).toBeVisible();
 
 	expect(errors.filter((e) => /each_key_duplicate|duplicate key/i.test(e))).toEqual([]);
 });

@@ -1,5 +1,6 @@
 <script lang="ts">
-	/** The other people at the company (the person page's Company tab, and the company page). */
+	/** The people at the company (the person page's Company tab, and the company page): the caller's
+	 *  own in full, then, by name only, the people other reps work with. */
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -10,13 +11,16 @@
 	import { loadStatuses } from './statuses';
 	import PersonForm from './PersonForm.svelte';
 	import { rowDay } from '$lib/format';
+	import { withRep } from '$lib/companies/company';
 	import type { Colleague } from './types';
 
 	/** The server may also say when each person is next to be called (`follow_up_on`); shown when it does. */
 	type Person = Colleague & { follow_up_on?: string | null };
 
-	let { people, companyId, companyName }: {
+	let { people, alsoHere = [], companyId, companyName }: {
 		people: Person[];
+		/** The other reps' people: name, job title and their rep. Not clickable. */
+		alsoHere?: { name: string; job_title?: string | null; rep_name?: string | null }[];
 		companyId: string;
 		companyName: string;
 	} = $props();
@@ -43,6 +47,13 @@
 			</ListRow>
 		{/each}
 	</List>
+	{#if alsoHere.length > 0}
+		<List label="Also at this company" count={alsoHere.length}>
+			{#each alsoHere as p, i (i)}
+				<ListRow name={p.name} detail={p.job_title ?? ''} next={withRep(p.rep_name)} testid="also-here-row" />
+			{/each}
+		</List>
+	{/if}
 </div>
 
 <PersonForm bind:open={adding} {companyId} {companyName} onsaved={(id) => goto(`/sales/people/${id}`)} />

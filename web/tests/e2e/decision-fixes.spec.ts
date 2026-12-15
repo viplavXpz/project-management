@@ -146,7 +146,7 @@ test('client_said_says_it_is_permanent_and_stays_open_until_the_answer', async (
 
 test('an_empty_plan_or_a_missing_delivery_is_said_before_any_dialog', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
-	const company = (await (await page.request.get('/api/companies')).json())[0].id;
+	const company = (await (await page.request.get('/api/companies')).json()).items[0].id;
 	const made = await page.request.post('/api/projects', {
 		data: { company_id: company, code: 'PRE-CHECK-1', name: 'Pre-check plan' }
 	});

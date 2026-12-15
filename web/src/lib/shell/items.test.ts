@@ -298,6 +298,9 @@ describe('the open item', () => {
 		expect(menuPath(at('/sales/people/p1'))).toBe('/sales/people/p1');
 		expect(menuPath(at('/sales/people?queue=today'))).toBe('/sales/people');
 		expect(menuPath(at('/sales/companies/c1?queue=today'))).toBe('/sales/companies/c1');
+		// A company page is under Companies.
+		expect(menuPath(at('/companies/c1'))).toBe('/sales/companies');
+		expect(menuPath(at('/companiesx'))).toBe('/companiesx');
 		expect(current(mainGroups(rep, menuPath(at('/sales/people/p1?queue=today')), false))).toEqual(['/sales/today']);
 		expect(current(mainGroups(rep, menuPath(at('/sales/people/p1')), false))).toEqual(['/sales/people']);
 	});

@@ -3,30 +3,26 @@
 	 * The Company cell's editor: type to search the companies this person may use, pick one, make a
 	 * new one from the typed name, or take the company away.
 	 *
-	 * Rule R1: after a company change a lead's owner is the company's owner. A rep only sees (and
-	 * so only picks) their own companies, or makes a new one they then own. Someone who sees the
-	 * whole team may pick a company another rep owns; the lead then moves to that rep in the same
-	 * save, and this editor says so first ("Arjun moves to Rina, who owns Lumen Audio").
+	 * A company has no owner (15 Dec): choosing one changes only the company of this person; their
+	 * rep stays the same.
 	 */
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api/client';
-	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { gridKey } from '$lib/ui/table/keys';
 	import type { CompanyValue, PersonRow } from './columns';
-	import { companyMoveSentence } from './query';
 
 	interface Found {
 		id: string;
 		name: string;
-		owner_id: string | null;
-		owner_name: string | null;
 		people_count?: number;
+		rep_count?: number;
 	}
 	type Choice = { kind: 'company'; company: Found } | { kind: 'new'; name: string } | { kind: 'none' };
 
-	let { row, canSeeAll, editor }: {
+	let { row, editor }: {
 		row: PersonRow;
-		canSeeAll: boolean;
+		/** No longer used (a company has no owner); the pages still pass it. */
+		canSeeAll?: boolean;
 		editor: { save: (value: unknown, move?: 'down' | 'right' | 'stay') => void; cancel: () => void };
 	} = $props();
 
@@ -80,22 +76,16 @@
 		c.kind === 'company' ? c.company.name : c.kind === 'new' ? `Make a new company: ${c.name}` : 'No company';
 	const hint = (c: Choice): string => {
 		if (c.kind !== 'company') return '';
-		const parts = [canSeeAll ? (c.company.owner_name ?? 'Unassigned') : '', c.company.people_count !== undefined ? `${c.company.people_count} ${c.company.people_count === 1 ? 'person' : 'people'}` : ''];
+		const parts = [c.company.people_count !== undefined ? `${c.company.people_count} ${c.company.people_count === 1 ? 'person' : 'people'}` : ''];
 		return parts.filter(Boolean).join(' · ');
 	};
 
-	async function pick(i: number) {
+	function pick(i: number) {
 		const c = choices[i];
 		if (!c || done) return;
 		done = true;
 		if (c.kind === 'none') return editor.save(null, 'stay');
 		if (c.kind === 'new') return editor.save({ id: null, name: c.name } satisfies CompanyValue, 'stay');
-		// Said before saving: this company's owner gets the lead.
-		const said = canSeeAll ? companyMoveSentence(row.name, row.owner_name ?? null, c.company.owner_name ?? null, c.company.name) : null;
-		if (said && c.company.owner_id !== row.owner_id) {
-			const ok = await confirmAction({ title: said, body: 'A person always has the same owner as their company.', confirmLabel: 'Save' });
-			if (!ok) return editor.cancel();
-		}
 		editor.save({ id: c.company.id, name: c.company.name } satisfies CompanyValue, 'stay');
 	}
 

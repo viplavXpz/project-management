@@ -35,7 +35,6 @@
 		addressKeeper,
 		addressSay,
 		bulkChange,
-		bulkOwnerSentence,
 		bulkTarget,
 		exportHref,
 		legacyNote,
@@ -385,10 +384,10 @@
 		];
 	});
 
-	/** "Moves 4 people at Brightleaf to Rina": from a dry run of the same request, so the count is the server's. */
+	/** "Moves 4 people to Rina": from a dry run of the same request, so the count is the server's. Only the people chosen move. */
 	async function ownerSentence(count: number, value: unknown): Promise<string> {
 		const to = value ? (repOptions.find((o) => o.value === value)?.label ?? 'the rep') : null;
-		if (legacy) return `${ownerMoveSentence(count, null, to)}, with everyone at their companies. Move them?`;
+		if (legacy) return `${ownerMoveSentence(count, to)}. Move them?`;
 		try {
 			const res = await postJson(fetch, '/api/sales/people/bulk', {
 				...bulkTarget(selected, allMatching, view, q),
@@ -396,13 +395,13 @@
 				dry_run: true
 			});
 			if (res.ok) {
-				const d = (await res.json()) as { changed: number; companies?: { name: string; people: number }[]; companies_moved?: number };
-				return `${bulkOwnerSentence(d.changed, d.companies ?? [], d.companies_moved ?? d.companies?.length ?? 0, to)}. Move them?`;
+				const d = (await res.json()) as { changed: number };
+				return `${ownerMoveSentence(d.changed, to)}. Move them?`;
 			}
 		} catch {
 			/* the plain sentence below */
 		}
-		return `${ownerMoveSentence(count, null, to)}, with everyone at their company. Move them?`;
+		return `${ownerMoveSentence(count, to)}. Move them?`;
 	}
 
 	async function applyBulk(field: BulkField, value: unknown): Promise<BulkResult> {

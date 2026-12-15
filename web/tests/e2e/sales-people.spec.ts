@@ -92,7 +92,7 @@ test('the sales lead\'s People list has an Owner column', async ({ page }) => {
 test('the company page has no Name field, renames from its menu, and "Add website" reads as a link (finding 4)', async ({ page }) => {
 	const p = mine();
 	await signInAs(page, f.rep_a.email);
-	await page.goto(`/sales/companies/${p.company_id}`);
+	await page.goto(`/companies/${p.company_id}`);
 	await hydrated(page);
 	const title = (await page.getByRole('heading', { level: 1 }).innerText()).trim();
 	expect(title).not.toBe('');
@@ -117,7 +117,7 @@ test('the Companies list is a table with its title, count and a search that can 
 	await page.goto('/sales/companies');
 	await hydrated(page);
 	await expect(page.getByRole('heading', { name: 'Companies', level: 1 })).toBeVisible();
-	for (const col of ['name', 'people', 'owner']) await expect(head(page, col)).toBeVisible();
+	for (const col of ['name', 'stage', 'people', 'reps']) await expect(head(page, col)).toBeVisible();
 	await expect(tableRows(page).first()).toBeVisible();
 	await expect(page.getByTestId('page-meta')).toContainText('companies');
 	await page.getByTestId('company-search').fill('zzzz-nobody');
@@ -128,16 +128,20 @@ test('the Companies list is a table with its title, count and a search that can 
 	await expect(tableRows(page).first()).toBeVisible();
 });
 
-test('a rep gets no owner of a company, and the lead\'s Owner column names one', async ({ page }) => {
-	// The server sends owner_name only to a caller who sees every owner: nothing changed for a rep.
+test('a company has no owner: the table shows its stage and how many reps work it', async ({ page }) => {
+	// 15 Dec: the server sends no owner for a company, to anyone.
 	await signInAs(page, f.rep_a.email);
 	const res = await page.request.get('/api/sales/companies');
 	expect(res.ok(), await res.text()).toBeTruthy();
-	for (const c of (await res.json()).items as { owner_name: string | null }[]) expect(c.owner_name).toBeNull();
+	for (const c of (await res.json()).items as { owner_name?: string | null; rep_count: number }[]) {
+		expect(c.owner_name).toBeUndefined();
+		expect(c.rep_count).toBeGreaterThan(0);
+	}
 	await page.goto('/sales/companies');
 	await hydrated(page);
 	await expect(tableRows(page).first()).toBeVisible();
 	await expect(head(page, 'name')).toBeVisible();
+	await expect(head(page, 'reps')).toBeVisible();
 	await expect(head(page, 'owner')).toHaveCount(0);
 });
 
@@ -313,7 +317,7 @@ test('the phone menu opens with the keyboard and Copy number copies the number',
 test('the company page lists the colleagues and adds one', async ({ page }) => {
 	const p = mine();
 	await signInAs(page, f.rep_a.email);
-	await page.goto(`/sales/companies/${p.company_id}`);
+	await page.goto(`/companies/${p.company_id}`);
 	await hydrated(page);
 	await expect(page.getByTestId('company-people').getByRole('link')).toHaveCount(4);
 	await page.getByTestId('add-colleague').click();
@@ -328,9 +332,9 @@ test('at phone width each status sits beside its own person', async ({ page }) =
 	await page.setViewportSize({ width: 390, height: 844 });
 	const p = mine();
 	await signInAs(page, f.rep_a.email);
-	await page.goto(`/sales/companies/${p.company_id}`);
+	await page.goto(`/companies/${p.company_id}`);
 	await hydrated(page);
-	const rows = page.getByTestId('company-people').getByRole('listitem');
+	const rows = page.getByTestId('colleague-row');
 	await expect(rows).toHaveCount(4);
 	for (let i = 0; i < 4; i++) {
 		const row = rows.nth(i);

@@ -195,13 +195,14 @@ test('at phone width the total carries its labels', async ({ page }) => {
 });
 
 test('onboarding a company makes the project and an Admin sees the notice @integration', async ({ page, browser }) => {
-	const company = f.companies.find((c) => c.owner_id === f.rep_a.id)!;
-	const person = f.people.find((p) => p.company_id === company.id)!;
+	// A company has no owner since 15 Dec: take the company of one of rep A's people.
+	const person = f.people.find((p) => p.owner_id === f.rep_a.id)!;
+	const company = f.companies.find((c) => c.id === person.company_id)!;
 	await signInAs(page, f.rep_a.email);
 	// The contact has had the discovery call.
 	const set = await page.request.post(`/api/sales/people/${person.id}/status`, { data: { code: 'DC' } });
 	expect(set.ok(), await set.text()).toBeTruthy();
-	await page.goto(`/sales/companies/${company.id}`);
+	await page.goto(`/companies/${company.id}`);
 	await hydrated(page);
 	await page.getByTestId('onboard-button').click();
 	const dialog = page.getByRole('dialog', { name: `Mark ${company.name} onboarded` });
@@ -217,8 +218,9 @@ test('onboarding a company makes the project and an Admin sees the notice @integ
 });
 
 test('choosing Company onboarded on the person page opens onboarding, not a plain status', async ({ page }) => {
-	const company = f.companies.find((c) => c.owner_id === f.rep_a.id)!;
-	const person = f.people.find((p) => p.company_id === company.id)!;
+	// A company has no owner since 15 Dec: take the company of one of rep A's people.
+	const person = f.people.find((p) => p.owner_id === f.rep_a.id)!;
+	const company = f.companies.find((c) => c.id === person.company_id)!;
 	await signInAs(page, f.rep_a.email);
 	const set = await page.request.post(`/api/sales/people/${person.id}/status`, { data: { code: 'DC' } });
 	expect(set.ok(), await set.text()).toBeTruthy();

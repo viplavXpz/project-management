@@ -130,15 +130,23 @@ export interface CompanyItem {
 	country: string | null;
 	segment: string | null;
 	sub_segment: string | null;
-	client_company_id: string | null;
+	/** When it became a client (its first project); null: a prospect. */
+	client_since?: string | null;
 	people_count: number;
-	owner_id: string | null;
-	owner_name: string | null;
+	/** How many reps have people there (a company has no owner since 15 Dec). */
+	rep_count?: number;
 }
 
 export interface CompanyPage {
 	items: CompanyItem[];
 	next_cursor: string | null;
+}
+
+/** Someone at the company who works with another rep: name, job title and their rep only. */
+export interface AlsoHere {
+	name: string;
+	job_title?: string | null;
+	rep_name?: string | null;
 }
 
 export interface CompanyDetail {
@@ -150,11 +158,12 @@ export interface CompanyDetail {
 	segment: string | null;
 	sub_segment: string | null;
 	notes: string | null;
-	client_company_id: string | null;
-	owner_id: string | null;
-	owner_name: string | null;
+	client_since?: string | null;
 	updated_at: string;
+	/** The caller's own people there, in full. */
 	people: Colleague[];
+	/** The other reps' people there. */
+	also_here: AlsoHere[];
 }
 
 /** The body of `POST /api/sales/people/{id}/status`. */

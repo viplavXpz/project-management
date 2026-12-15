@@ -98,7 +98,7 @@ export async function postStatus(row: PersonRow, body: SetStatusBody): Promise<P
 	return answer;
 }
 
-/** `POST /api/sales/assign`: the person and the whole company move; `to` null is the pool. */
+/** `POST /api/sales/assign`: only the person moves; `to` null is the pool. */
 export async function assignPerson(row: PersonRow, to: string | null): Promise<void> {
 	await expectOk(() => postJson(fetch, '/api/sales/assign', { person_ids: [row.id], company_ids: [], to }));
 	forgetStamp(row.id);

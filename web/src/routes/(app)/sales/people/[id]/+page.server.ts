@@ -1,7 +1,7 @@
 import { error, redirect } from '@sveltejs/kit';
 import { api } from '$lib/api/client';
 import { errorText } from '$lib/admin/errors';
-import type { PersonDetail, TimelinePage } from '$lib/sales/people/types';
+import type { AlsoHere, CompanyDetail, PersonDetail, TimelinePage } from '$lib/sales/people/types';
 import type { PageServerLoad } from './$types';
 
 /** One person: the details and the first page of the timeline. Anyone who may not see them gets
@@ -18,8 +18,21 @@ export const load: PageServerLoad = async ({ fetch, request, params, url, depend
 		if (r.status === 404) error(404, 'Not found');
 		if (!r.ok) error(500, await errorText(r));
 	}
+	const detail = (await person.json()) as PersonDetail;
+	// The Company tab's "Also at this company": the other reps' people, by name only. A failure here
+	// leaves the list empty; it never stops the page.
+	let alsoHere: AlsoHere[] = [];
+	if (detail.company_id) {
+		try {
+			const company = await api(fetch, `/api/sales/companies/${detail.company_id}`, { cookie });
+			if (company.ok) alsoHere = ((await company.json()) as CompanyDetail).also_here ?? [];
+		} catch {
+			/* the tab then shows only the person's own colleagues */
+		}
+	}
 	return {
-		person: (await person.json()) as PersonDetail,
-		timeline: (await timeline.json()) as TimelinePage
+		person: detail,
+		timeline: (await timeline.json()) as TimelinePage,
+		alsoHere
 	};
 };

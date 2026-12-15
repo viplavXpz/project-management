@@ -155,35 +155,9 @@ export function legacyNote(unsupported: ViewFilter[]): string {
 
 // ---- Words -------------------------------------------------------------------------------------
 
-/** "Moves 4 people at Brightleaf to Rina". `people` counts the person and their colleagues. */
-export function ownerMoveSentence(people: number, company: string | null, to: string | null): string {
-	const who = `${people} ${people === 1 ? 'person' : 'people'}`;
-	const where = company ? `${who} at ${company}` : who;
-	return `Moves ${where} to ${to ?? 'nobody (unassigned)'}`;
-}
-
-/** The bulk version, from a dry run: several companies are named (the first two) and counted. */
-export function bulkOwnerSentence(
-	changed: number,
-	companies: { name: string; people: number }[],
-	companiesMoved: number,
-	to: string | null
-): string {
-	if (companies.length === 1 && companiesMoved <= 1) return ownerMoveSentence(Math.max(changed, companies[0].people), companies[0].name, to);
-	const who = `${changed} ${changed === 1 ? 'person' : 'people'}`;
-	const dest = to ?? 'nobody (unassigned)';
-	if (companiesMoved === 0) return `Moves ${who} to ${dest}`;
-	const names = companies.slice(0, 2).map((c) => c.name).join(', ');
-	const more = companiesMoved > 2 ? ` and ${companiesMoved - 2} more` : '';
-	return `Moves ${who} to ${dest}, with ${companiesMoved === 1 ? 'their company' : `${companiesMoved} companies`} (${names}${more})`;
-}
-
-/** Amendment R1: choosing a company another rep owns moves the lead to that rep; said before saving. */
-export function companyMoveSentence(person: string, ownerNow: string | null, companyOwner: string | null, company: string): string | null {
-	// A company nobody owns leaves the lead unassigned.
-	if (!companyOwner) return ownerNow ? `${person} becomes unassigned, because ${company} has no owner` : null;
-	if (companyOwner === ownerNow) return null;
-	return `${person} moves to ${companyOwner}, who owns ${company}`;
+/** "Moves 4 people to Rina". Only the people chosen move: a company has no owner (15 Dec). */
+export function ownerMoveSentence(people: number, to: string | null): string {
+	return `Moves ${people} ${people === 1 ? 'person' : 'people'} to ${to ?? 'nobody (unassigned)'}`;
 }
 
 /** The plain sentences for what the server refuses with (contract section 9). */

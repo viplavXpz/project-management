@@ -241,7 +241,7 @@ test('a status saves only when one is chosen, and a refusal shows the real statu
 
 test('the new-milestone kind the person chose survives a reload of the page data', async ({ page, playwright }) => {
 	await signInAs(page, seed.lead_email);
-	const company = (await (await page.request.get('/api/companies')).json())[0].id;
+	const company = (await (await page.request.get('/api/companies')).json()).items[0].id;
 	const made = await page.request.post('/api/projects', { data: { company_id: company, code: 'QA-KIND', name: 'Kind test' } });
 	expect(made.status()).toBe(201);
 	const { id } = await made.json();
