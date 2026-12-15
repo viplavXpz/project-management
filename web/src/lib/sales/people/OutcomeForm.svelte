@@ -18,6 +18,7 @@
 	 *   typed stays (review focus 2).
 	 */
 	import { goto, invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import { onMount, tick } from 'svelte';
 	import { timeOptions } from '$lib/admin/hours';
 	import { api, sendJson } from '$lib/api/client';
@@ -51,6 +52,8 @@
 		statusNote
 	} from './outcome';
 	import { loadStatuses } from './statuses';
+	import KeepNextAction from './KeepNextAction.svelte';
+	import NextActionFields from './NextActionFields.svelte';
 	import {
 		EMPTY_INPUT,
 		MISSING_TEXT,
@@ -64,7 +67,13 @@
 	import type { PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
 	import { comesBackText, formFor, noAnswerHeading } from './wrapup-form';
 
-	let { person, pending = null, onclose, next: queueNext, onsave, bare = false, dirty: isDirty = $bindable(false) }: {
+	let { person, pending = null, onclose, next: queueNext, onsave, onwhatsapp, editing = null, bare = false, dirty: isDirty = $bindable(false) }: {
+		/** "Change" on your latest outcome (CRM feedback, 14 Dec): the form changes that entry in
+		 *  place instead of saving a new outcome. */
+		editing?: { entryId: string; kind: 'call' | 'status'; connected: boolean } | null;
+		/** "WhatsApp instead": the page opens its WhatsApp tab in place (no reload), in view, with
+		 *  the box ready. Without it, the WhatsApp entry's own address. */
+		onwhatsapp?: () => void;
 		/** Inside a sheet that has its own title (a phone): the heading is kept for screen readers
 		 *  and the focus, not drawn a second time. */
 		bare?: boolean;
@@ -84,12 +93,18 @@
 	} = $props();
 
 	const mutator = useMutator();
-	const kind = $derived(formFor(pending?.connected));
+	// Whoever can fix a brochure with no file gets the reason as a link to it.
+	const canEditBrochure = $derived((page.data.me?.sales_caps ?? []).includes('sales.settings'));
+	const kind = $derived(editing ? (editing.kind === 'call' ? 'either' : 'connected') : formFor(pending?.connected));
 	let picked = $state<'no_answer' | 'connected'>('no_answer');
-	const form = $derived<'no_answer' | 'connected'>(!pending ? 'connected' : kind === 'either' ? picked : kind);
+	$effect(() => {
+		if (editing) picked = editing.connected ? 'connected' : 'no_answer';
+	});
+	const form = $derived<'no_answer' | 'connected'>(!pending && !editing ? 'connected' : kind === 'either' ? picked : kind);
 
 	let defs = $state<StatusDef[]>([]);
 	let reasons = $state<string[]>([]);
+	let waitingOptions = $state<string[]>([]);
 	let chosen = $state<StatusDef | null>(null);
 	let input = $state<StatusInput>({ ...EMPTY_INPUT });
 	let later = $state(false);
@@ -112,6 +127,7 @@
 			.then((s) => {
 				defs = s.statuses;
 				reasons = s.lost_reasons;
+				waitingOptions = s.waiting_for ?? [];
 			})
 			.catch(() => {});
 	});
@@ -187,7 +203,18 @@
 			return;
 		}
 		chosen = def;
-		input = { ...EMPTY_INPUT };
+		// A status that needs a follow-up starts from the lead's next action still to come, so a
+		// plan is kept unless the rep changes it (CRM feedback, 14 Dec).
+		const planned = def.needs_follow_up && person.follow_up_on && person.follow_up_on >= today;
+		input = planned
+			? {
+					...EMPTY_INPUT,
+					followUpOn: person.follow_up_on ?? '',
+					followUpTime: person.follow_up_time?.slice(0, 5) ?? '',
+					action: person.follow_up_action ?? 'call',
+					waitingFor: person.waiting_for ?? ''
+				}
+			: { ...EMPTY_INPUT };
 		later = false;
 		error = '';
 	}
@@ -229,6 +256,25 @@
 			return;
 		}
 		saving = true;
+		if (editing) {
+			// Change your latest outcome in place (the server puts the lead back, then applies this).
+			const body: Record<string, unknown> = {};
+			if (editing.kind === 'call') body.connected = form === 'connected';
+			if (statusBody) body.status = statusBody;
+			// A logged status change has no note of its own (its note is a separate entry): the Note
+			// field is not drawn for it, and no text is sent (review finding 5).
+			if (editing.kind === 'call' && remark.trim()) body.text = remark.trim();
+			const r = await mutator.run(() => sendJson(fetch, 'PATCH', `/api/sales/timeline/${editing.entryId}`, body), {
+				done: 'Outcome changed',
+				messages: { ...PEOPLE_MESSAGES, cannot_edit: 'This can no longer be changed: something happened on this lead since.' }
+			});
+			saving = false;
+			if (r.status === 'ok') {
+				onclose?.();
+				void invalidateAll();
+			} else if (r.status === 'error') error = r.message;
+			return;
+		}
 		onsave?.(person.id);
 		const plan = savePlan({
 			pending,
@@ -324,8 +370,13 @@
 		if (!phoneRef) return;
 		void save(() => callItem(personRef, phoneRef).run());
 	}
+	/** "Call from my phone" was cancelled: close the outcome, write nothing. */
+	function didntCall() {
+		wrapUp.close();
+		onclose?.();
+	}
 	function whatsappInstead() {
-		void save(() => wa?.run());
+		void save(() => (onwhatsapp ? onwhatsapp() : wa?.run()));
 	}
 
 	const isText = (t: EventTarget | null) =>
@@ -371,7 +422,9 @@
 <section class="form" bind:this={root} data-toast-clear aria-labelledby="outcome-h" data-testid="outcome-form">
 	<div class="top">
 		<h2 id="outcome-h" tabindex="-1" bind:this={heading} class:sr-only={bare}>
-			{#if pending && form === 'no_answer'}
+			{#if editing}
+				Change this outcome
+			{:else if pending && form === 'no_answer'}
 				{noAnswerHeading(person.name, person.tries + 1)}
 			{:else if pending}
 				Call ended · {person.name}
@@ -385,7 +438,7 @@
 	</div>
 
 	<div class="middle">
-		{#if pending && kind === 'either'}
+		{#if (pending || editing) && kind === 'either'}
 			<div class="toggle" role="group" aria-label="How did the call end?">
 				<button type="button" class="btn quiet" aria-pressed={picked === 'connected'} onclick={() => (picked = 'connected')} data-testid="toggle-connected">Answered</button>
 				<button type="button" class="btn quiet" aria-pressed={picked === 'no_answer'} onclick={() => (picked = 'no_answer')} data-testid="toggle-no-answer">No answer</button>
@@ -406,6 +459,11 @@
 					<DatePicker bind:value={callBackDay} label="Call back on" min={today} {today} placeholder="Pick" />
 				</div>
 			{/if}
+			<!-- The note goes with a no-answer too: one card for the call (CRM feedback, 14 Dec). -->
+			<label class="remark"
+				>Note
+				<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
+			</label>
 		{:else}
 			<div class="askrow">
 				<p class="ask" id="what-happened">What happened?</p>
@@ -438,6 +496,9 @@
 					/>
 				</div>
 			{/if}
+			{#if chosen && !chosen.needs_follow_up}
+				<KeepNextAction {person} closed={chosen.lane === 'closed'} bind:keep={input.keepNext} />
+			{/if}
 			{#if chosen && statusNote(chosen)}
 				<p class="consequence" data-testid="status-note">{statusNote(chosen)}</p>
 			{/if}
@@ -468,6 +529,7 @@
 								{/if}
 							</div>
 						</div>
+						<NextActionFields bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
 					{/if}
 					{#if chosen.lane === 'meeting'}
 						<div class="row">
@@ -492,13 +554,15 @@
 				</div>
 			{/if}
 
-			<label class="remark"
-				>Remark
-				<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
-			</label>
+			{#if editing?.kind !== 'status'}
+				<label class="remark"
+					>Note
+					<textarea class="input" rows="2" bind:value={remark} maxlength="4000" data-testid="wrapup-remark"></textarea>
+				</label>
+			{/if}
 			<div class="extras" role="group" aria-label="Also, if you want">
 				<span class="label">Also</span>
-				<SendBrochure personId={person.id} />
+				<SendBrochure personId={person.id} ready={person.brochure_ready !== false} canEdit={canEditBrochure} />
 				<BookMeeting
 					personId={person.id}
 					onbooked={(m) => {
@@ -518,10 +582,15 @@
 		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{/if}
 		<div class="actions">
 			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : undefined} onclick={() => save()} data-testid="wrapup-save">Save and next <kbd>{form === 'connected' ? 'Enter' : 'Ctrl+Enter'}</kbd></button>
-			{#if form === 'no_answer'}
+			{#if form === 'no_answer' && !editing}
 				<button type="button" class="btn quiet" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
 				<button type="button" class="btn quiet" aria-disabled={saving || !wa || wa.disabled} title={wa ? undefined : 'WhatsApp is not set up yet'} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp instead</button>
 				<button type="button" class="btn quiet" aria-pressed={callBackOpen} onclick={() => (callBackOpen = !callBackOpen)} data-testid="call-back-on">Call back on…</button>
+			{/if}
+			{#if pending?.source === 'phone'}
+				<!-- Chrome's "Open Phone?" does not tell the page whether Cancel was pressed, so the rep
+				     says it: nothing is logged (CRM feedback, 14 Dec). -->
+				<button type="button" class="btn quiet" disabled={saving} onclick={didntCall} data-testid="didnt-call">Didn't call</button>
 			{/if}
 			{#if bare && !pending && onclose}
 				<button type="button" class="btn quiet" onclick={onclose} data-testid="outcome-close">Close</button>

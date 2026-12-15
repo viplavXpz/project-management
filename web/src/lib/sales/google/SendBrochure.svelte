@@ -12,13 +12,20 @@
 	import { toast } from '$lib/ui/toast.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { WHY_NOT } from './composer';
+	import { brochureBlock } from './brochure';
 	import type { EmailView } from './types';
 
-	let { personId, button = true }: {
+	let { personId, button = true, ready = true, canEdit = false }: {
 		personId: string;
 		/** Draw the Send brochure button (false when the page's "…" menu starts it). */
 		button?: boolean;
+		/** Some brochure has a file or a link (the person's `brochure_ready`). */
+		ready?: boolean;
+		/** The caller can edit the brochure (the reason is then a link to it). */
+		canEdit?: boolean;
 	} = $props();
+
+	const blocked = $derived(brochureBlock(ready, canEdit));
 
 	const mutator = createMutator();
 	let choices = $state<{ id: string; name: string }[]>([]);
@@ -63,6 +70,10 @@
 	/** Start sending: one click with one brochure, a small menu with several. */
 	export async function start() {
 		if (loading || mutator.busy) return;
+		if (blocked) {
+			toast(`${blocked.why}.`, 'error');
+			return;
+		}
 		loading = true;
 		try {
 			const res = await api(fetch, `/api/sales/email/${personId}`);
@@ -76,7 +87,8 @@
 				toast(WHY_NOT[view.why_not ?? ''] ?? 'Email cannot be sent to this person.', 'error');
 				return;
 			}
-			const brochures = view.templates.filter((t) => t.kind === 'brochure');
+			// Only a brochure with something to send is offered.
+			const brochures = view.templates.filter((t) => t.kind === 'brochure' && (t.has_attachment || !!t.link));
 			if (brochures.length === 0) {
 				toast('There is no brochure yet. Ask the sales lead to add one.', 'error');
 			} else if (brochures.length === 1) {
@@ -100,9 +112,10 @@
 		onclick={start}
 		aria-haspopup={choices.length > 1 ? 'menu' : undefined}
 		aria-expanded={choices.length > 1 ? menuOpen : undefined}
-		aria-disabled={loading || mutator.busy ? 'true' : undefined}
+		aria-disabled={loading || mutator.busy || blocked ? 'true' : undefined}
+		aria-describedby={blocked ? `brochure-why-${personId}` : undefined}
 		data-testid="send-brochure">Send brochure</button
-	>{/if}
+	>{#if blocked}{#if blocked.href}<a class="why" id="brochure-why-{personId}" href={blocked.href} data-testid="brochure-why">{blocked.why}</a>{:else}<span class="why" id="brochure-why-{personId}" data-testid="brochure-why">{blocked.why}</span>{/if}{/if}{/if}
 	{#if menuOpen}
 		<ul class="menu" role="menu" aria-label="Which brochure">
 			{#each choices as c (c.id)}
@@ -130,6 +143,11 @@
 </span>
 
 <style>
+	.why {
+		font: var(--t-label);
+		color: var(--text-2);
+		align-self: center;
+	}
 	.brochure {
 		position: relative;
 		display: inline-flex;

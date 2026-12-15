@@ -28,6 +28,9 @@ interface More {
 	last_note_at?: string | null;
 	follow_up_on?: string | null;
 	follow_up_time?: string | null;
+	/** The next action and what we wait for (CRM feedback, 14 Dec). */
+	follow_up_action?: string | null;
+	waiting_for?: string | null;
 	tries?: number | null;
 	last_activity_at?: string | null;
 	last_call_at?: string | null;

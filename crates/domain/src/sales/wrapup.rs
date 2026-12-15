@@ -37,4 +37,8 @@ pub struct WrapUp {
     /// working hours. The server sets the follow-up; a status sent with it must be CB.
     #[serde(default)]
     pub later_today: bool,
+    /// "Call from my phone": one key per press (CRM feedback, 14 Dec). The same key saved again
+    /// answers the first save instead of a second call; a new press is a new call.
+    #[serde(default)]
+    pub client_key: Option<uuid::Uuid>,
 }

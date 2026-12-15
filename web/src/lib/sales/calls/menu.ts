@@ -52,7 +52,7 @@ export function fromMyPhone(person: PersonRef, phone: PhoneRef): MenuItem {
 		run: () => {
 			if (reason) return;
 			window.location.href = `tel:${phone.e164}`;
-			wrapUp.open({ personId: person.id, source: 'phone', name: person.name });
+			wrapUp.open({ personId: person.id, source: 'phone', name: person.name, key: crypto.randomUUID() });
 		}
 	};
 }

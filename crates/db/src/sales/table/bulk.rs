@@ -103,6 +103,8 @@ struct Row {
     lane: String,
     follow_up_on: Option<NaiveDate>,
     follow_up_time: Option<NaiveTime>,
+    follow_up_action: Option<String>,
+    waiting_for: Option<String>,
     meeting_at: Option<DateTime<Utc>>,
     meeting_remarks: Option<String>,
     lost_reason: Option<String>,
@@ -116,8 +118,9 @@ struct Row {
 
 async fn load_rows(conn: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Row>, sqlx::Error> {
     sqlx::query_as(
-        "select id, status, lane, follow_up_on, follow_up_time, meeting_at, meeting_remarks, \
-                lost_reason, tries, next_try_at, parked_at, list_id, owner_id, company_id \
+        "select id, status, lane, follow_up_on, follow_up_time, follow_up_action, waiting_for, \
+                meeting_at, meeting_remarks, lost_reason, tries, next_try_at, parked_at, list_id, \
+                owner_id, company_id \
          from app.sales_people where id = any($1) order by id for update",
     )
     .bind(ids)
@@ -133,6 +136,11 @@ struct StatusState {
     lane: String,
     follow_up_on: Option<NaiveDate>,
     follow_up_time: Option<NaiveTime>,
+    /// The next action (CRM feedback, 14 Dec); absent in an undo saved before it.
+    #[serde(default)]
+    follow_up_action: Option<String>,
+    #[serde(default)]
+    waiting_for: Option<String>,
     meeting_at: Option<DateTime<Utc>>,
     meeting_remarks: Option<String>,
     lost_reason: Option<String>,
@@ -405,6 +413,8 @@ pub async fn apply(
                     lane: r.lane.clone(),
                     follow_up_on: r.follow_up_on,
                     follow_up_time: r.follow_up_time,
+                    follow_up_action: r.follow_up_action.clone(),
+                    waiting_for: r.waiting_for.clone(),
                     meeting_at: r.meeting_at,
                     meeting_remarks: r.meeting_remarks.clone(),
                     lost_reason: r.lost_reason.clone(),
@@ -725,7 +735,8 @@ pub async fn undo(
                         "update app.sales_people set status = $2, lane = $3, follow_up_on = $4, \
                            follow_up_time = $5, meeting_at = $6, meeting_remarks = $7, \
                            lost_reason = $8, tries = $9, next_try_at = $10, parked_at = $11, \
-                           updated_at = $12 where id = $1",
+                           updated_at = $12, follow_up_action = $13, waiting_for = $14 \
+                         where id = $1",
                     )
                     .bind(p.id)
                     .bind(&s.status)
@@ -739,6 +750,8 @@ pub async fn undo(
                     .bind(s.next_try_at)
                     .bind(s.parked_at)
                     .bind(now)
+                    .bind(&s.follow_up_action)
+                    .bind(&s.waiting_for)
                     .execute(&mut *conn)
                     .await
                     .map_err(|e| {

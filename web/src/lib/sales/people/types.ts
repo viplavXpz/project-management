@@ -18,6 +18,8 @@ export interface StatusDef {
 export interface StatusesResponse {
 	statuses: StatusDef[];
 	lost_reasons: string[];
+	/** What a next action can be waiting for (CRM feedback, 14 Dec). */
+	waiting_for?: string[];
 }
 
 export interface PersonItem {
@@ -30,6 +32,9 @@ export interface PersonItem {
 	lane: Lane;
 	follow_up_on: string | null;
 	follow_up_time: string | null;
+	/** The next action and what we are waiting for (CRM feedback, 14 Dec). */
+	follow_up_action?: 'call' | 'email' | 'whatsapp' | null;
+	waiting_for?: string | null;
 	main_phone: string | null;
 	country: string | null;
 	time_zone: string | null;
@@ -84,6 +89,8 @@ export interface PersonDetail extends PersonItem {
 	phones: PhoneView[];
 	colleagues: Colleague[];
 	counts: { calls: number };
+	/** Some brochure has a file or a link (CRM feedback, 14 Dec). */
+	brochure_ready?: boolean;
 	/** From the server's lead-page fields (R2): the newest note, and the try limit for "2 of 5".
 	 *  Absent from an API that does not send them yet: the page then shows nothing for them. */
 	last_note?: { text: string; at: string; by: string | null } | null;
@@ -98,10 +105,16 @@ export interface TimelineItem {
 	at: string;
 	actor_id: string | null;
 	actor_name: string | null;
-	kind: 'note' | 'status' | 'owner' | 'import' | 'meeting' | 'whatsapp' | 'email' | 'call' | 'onboarded';
+	kind: 'note' | 'status' | 'owner' | 'import' | 'meeting' | 'whatsapp' | 'email' | 'call' | 'onboarded' | 'change' | 'next_action';
 	summary: string;
 	data: Record<string, unknown>;
 	ref_id: string | null;
+	/** The caller wrote it, so they may edit it (CRM feedback, 14 Dec). */
+	mine?: boolean;
+	/** Edited by its author: "(edited)". */
+	edited?: boolean;
+	/** The caller's latest outcome, which can still be changed or deleted. */
+	can_undo?: boolean;
 }
 
 export interface TimelinePage {
@@ -152,6 +165,10 @@ export interface SetStatusBody {
 	meeting_at?: string | null;
 	meeting_remarks?: string | null;
 	lost_reason?: string | null;
+	follow_up_action?: 'call' | 'email' | 'whatsapp';
+	waiting_for?: string;
+	/** A status that needs no follow-up: keep (true) or remove (false) the lead's next action. */
+	keep_next_action?: boolean;
 }
 
 /** What the wrap-up answers. */

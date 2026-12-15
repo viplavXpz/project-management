@@ -211,3 +211,17 @@ describe('words', () => {
 		expect(phoneSecondLine({ ...row, company_name: null, follow_up_on: null } as PersonRow, '2026-12-13')).toBe('No company');
 	});
 });
+
+describe('the next action in the Follow-up cell (CRM feedback, 14 Dec)', () => {
+	it('shows an email action and what we wait for after the day', () => {
+		expect(
+			followUpText(
+				{ follow_up_on: '2026-12-18', follow_up_time: null, follow_up_action: 'email', waiting_for: 'A reply to my email' },
+				'2026-12-13'
+			)
+		).toMatch(/ · Email · waiting for a reply to my email$/);
+	});
+	it('a plain call reads as before', () => {
+		expect(followUpText({ follow_up_on: '2026-12-18', follow_up_time: null, follow_up_action: 'call' }, '2026-12-13')).not.toContain('·');
+	});
+});

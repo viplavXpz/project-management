@@ -290,7 +290,7 @@ async fn a_missed_call_wrap_up_uses_the_real_retry_rule(pool: PgPool) {
         r,
         json!({
             "next_person_id": null, "tries": 5, "next_try_at": null, "parked": true,
-            "moving_on": true, "follow_up_on": null, "follow_up_time": null
+            "moving_on": true, "follow_up_on": null, "follow_up_time": null, "replayed": false
         })
     );
     let (st, parked) = send(&h, w.lead, Method::GET, "/api/sales/parked", None).await;

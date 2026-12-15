@@ -83,6 +83,21 @@ describe('the Call entry of a phone menu', () => {
 		expect(callItem(anita, main).label).toBe('Call from my phone');
 	});
 
+	it('call from my phone opens a wrap-up with a fresh key each press', () => {
+		// The tests run in Node: the dialler's address goes to a stand-in window.
+		vi.stubGlobal('window', { location: { href: '' } });
+		fromMyPhone(anita, main).run();
+		const first = wrapUp.pending?.key;
+		wrapUp.close();
+		fromMyPhone(anita, main).run();
+		const second = wrapUp.pending?.key;
+		vi.unstubAllGlobals();
+		const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+		expect(first).toMatch(uuid);
+		expect(second).toMatch(uuid);
+		expect(second).not.toBe(first);
+	});
+
 	it('a_rep_without_calling_gets_call_from_my_phone', () => {
 		expect(callItem(anita, main).label).toBe('Call from my phone');
 	});

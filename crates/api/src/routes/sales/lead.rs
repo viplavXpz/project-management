@@ -27,7 +27,9 @@ use domain::sales::lead::numbers::{
 };
 use domain::sales::lead::onboard::{OnboardRequest, check as check_request};
 use domain::sales::lead::settings::{BoardKey, BoardRules, clean_reasons};
-use domain::sales::settings::{LostReasons, LostReasonsKey, NumberHealthKey};
+use domain::sales::settings::{
+    LostReasons, LostReasonsKey, NumberHealthKey, WaitingFor, WaitingForKey,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -58,6 +60,9 @@ pub struct LeadSettings {
     pub board: BoardRules,
     /// Reasons for "not going ahead".
     pub lost_reasons: Vec<String>,
+    /// What a next action can be waiting for (CRM feedback, 14 Dec). Not sent: left as it is.
+    #[serde(default)]
+    pub waiting_for: Vec<String>,
 }
 
 #[utoipa::path(
@@ -71,15 +76,17 @@ async fn get_settings(
 ) -> Result<Json<LeadSettings>, ApiError> {
     user.require(Cap::SalesSettings)?;
     let p = user.0;
-    let (board, reasons) = with_user(&state.db, p.user_id, async |c| {
+    let (board, reasons, waiting) = with_user(&state.db, p.user_id, async |c| {
         let board = db::sales::settings::get::<BoardKey>(c, p.studio_id).await?;
         let reasons = db::sales::settings::get::<LostReasonsKey>(c, p.studio_id).await?;
-        Ok::<_, ApiError>((board, reasons))
+        let waiting = db::sales::settings::get::<WaitingForKey>(c, p.studio_id).await?;
+        Ok::<_, ApiError>((board, reasons, waiting))
     })
     .await?;
     Ok(Json(LeadSettings {
         board,
         lost_reasons: reasons.0,
+        waiting_for: waiting.0,
     }))
 }
 
@@ -104,7 +111,16 @@ async fn put_settings(
         return Err(ApiError::Unprocessable(problem));
     }
     let reasons = clean_reasons(&body.lost_reasons).map_err(ApiError::Unprocessable)?;
-    with_user(&state.db, p.user_id, async |c| {
+    // The same rules as the lost reasons; an empty list (an older screen) leaves it as it is.
+    let waiting = if body.waiting_for.is_empty() {
+        None
+    } else {
+        Some(
+            clean_reasons(&body.waiting_for)
+                .map_err(|_| ApiError::Unprocessable("invalid_waiting_for"))?,
+        )
+    };
+    let waiting = with_user(&state.db, p.user_id, async |c| {
         db::sales::settings::put::<BoardKey>(c, p.studio_id, p.user_id, &body.board).await?;
         db::sales::settings::put::<LostReasonsKey>(
             c,
@@ -113,12 +129,26 @@ async fn put_settings(
             &LostReasons(reasons.clone()),
         )
         .await?;
-        Ok::<_, ApiError>(())
+        if let Some(w) = &waiting {
+            db::sales::settings::put::<WaitingForKey>(
+                c,
+                p.studio_id,
+                p.user_id,
+                &WaitingFor(w.clone()),
+            )
+            .await?;
+        }
+        Ok::<_, ApiError>(
+            db::sales::settings::get::<WaitingForKey>(c, p.studio_id)
+                .await?
+                .0,
+        )
     })
     .await?;
     Ok(Json(LeadSettings {
         board: body.board,
         lost_reasons: reasons,
+        waiting_for: waiting,
     }))
 }
 

@@ -11,8 +11,15 @@
 	import { repZone } from '$lib/sales/rep-zone';
 	import { EMPTY_INPUT, MISSING_TEXT, buildStatusBody, followUpChips, reasonNeeded, type StatusInput } from '../status-picker';
 	import type { SetStatusBody, StatusDef } from '../types';
+	import KeepNextAction from '../KeepNextAction.svelte';
+	import NextActionFields from '../NextActionFields.svelte';
+	import type { NextActionFields as NextFields } from '../next-action';
 
-	let { def, from = '', lostReasons = [], today, submitLabel = 'Save', onsubmit, oncancel }: {
+	let { def, from = '', lostReasons = [], today, submitLabel = 'Save', onsubmit, oncancel, person = null, waitingOptions = [] }: {
+		/** One lead (the cell): its next action is offered to keep or remove (CRM feedback, 14 Dec). */
+		person?: NextFields | null;
+		/** The studio's "Waiting for" list. */
+		waitingOptions?: string[];
 		def: StatusDef;
 		/** The status the person is on now (leaving a meeting for a closed status needs a reason). */
 		from?: string;
@@ -52,6 +59,9 @@
 				<div class="time"><Select bind:value={input.followUpTime} label="Follow-up time" placeholder="Any time" options={times} /></div>
 			</div>
 		</div>
+		<NextActionFields bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
+	{:else if person}
+		<KeepNextAction {person} closed={def.lane === 'closed'} bind:keep={input.keepNext} />
 	{/if}
 	{#if def.lane === 'meeting'}
 		<div class="row" role="group" aria-label="Meeting">

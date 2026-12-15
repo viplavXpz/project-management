@@ -76,7 +76,7 @@ export type SavePlan =
 /** What Save and next sends. After a call it is the wrap-up of that call. Logged by hand (no call)
  *  it sets the status and adds the remark as a note; "Later today" is then a call-back today. */
 export function savePlan(i: {
-	pending: Pick<PendingWrapUp, 'callId' | 'source'> | null;
+	pending: Pick<PendingWrapUp, 'callId' | 'source' | 'key'> | null;
 	form: 'no_answer' | 'connected';
 	status: SetStatusBody | null;
 	later: boolean;

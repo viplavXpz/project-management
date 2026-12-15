@@ -29,6 +29,9 @@ pub struct TablePerson {
     pub lane: String,
     pub follow_up_on: Option<NaiveDate>,
     pub follow_up_time: Option<NaiveTime>,
+    /// The next action and what we are waiting for (CRM feedback, 14 Dec).
+    pub follow_up_action: Option<String>,
+    pub waiting_for: Option<String>,
     pub main_phone: Option<String>,
     pub country: Option<String>,
     pub time_zone: Option<String>,
@@ -75,7 +78,8 @@ pub struct TableCompany {
 }
 
 const PERSON_SELECT: &str = "select p.id, p.name, p.job_title, p.company_id, c.name as company_name, \
-     p.status, p.lane, p.follow_up_on, p.follow_up_time, mp.e164 as main_phone, \
+     p.status, p.lane, p.follow_up_on, p.follow_up_time, p.follow_up_action, p.waiting_for, \
+     mp.e164 as main_phone, \
      p.country::text as country, p.time_zone, p.tries, (p.parked_at is not null) as parked, \
      p.last_activity_at, p.owner_id, p.sdr_id, p.updated_at, p.last_call_at, \
      p.email::text as email, p.linkedin_url, p.location, p.list_id, l.name as list_name, \
@@ -457,6 +461,7 @@ pub fn push_person_filter(q: &mut QueryBuilder<'_, Postgres>, f: &Filter, ctx: &
         "country" => push_choice_of(q, "nullif(p.country::text, '')", Ids::Text, c),
         "source" => push_choice_of(q, "nullif(btrim(p.data_source), '')", Ids::Text, c),
         "follow_up" => push_date(q, DateExpr::Day("p.follow_up_on"), c, ctx),
+        "waiting_for" => push_text(q, "p.waiting_for", c),
         "last_activity" => push_date(q, DateExpr::Moment("p.last_activity_at"), c, ctx),
         "last_call" => push_date(q, DateExpr::Moment("p.last_call_at"), c, ctx),
         "added_on" => push_date(q, DateExpr::Moment("p.created_at"), c, ctx),

@@ -37,7 +37,9 @@
 	import { repZone } from '$lib/sales/rep-zone';
 	import { localTime } from '$lib/sales/people/local-time';
 	import { queueHref } from './calling-queue';
-	import { callHref, rowDate, rowDetail } from './today';
+	import { rowDate, rowDetail } from './today';
+	import { actionHref } from './calling-queue';
+	import { nextActionText, speaksForItself } from '../people/next-action';
 	import { todayColumns } from './table/columns';
 	import { NOT_YET_LINE, WHOLE_LIST_LINE, filtersTaken, mergeRows, moreNotes, rowsOf, todayQuery, type TodayRow } from './table/rows';
 	import { TodayViews } from './table/views.svelte';
@@ -236,7 +238,15 @@
 	// The lead "Start calling" opens: the first row not yet done (screen review 07).
 	const nextUp = $derived(readonly ? null : (rows.items.find((r) => !r.done)?.id ?? null));
 	const waiting = $derived(wrapUp.pending);
-	const detailOf = (r: TodayRow) => (r.done ? [r.company_name, r.reason].filter(Boolean).join(' · ') : rowDetail(r, zone));
+	// An Email or WhatsApp action, or one waiting for something, leads the row's words (CRM
+	// feedback, 14 Dec).
+	const nextOf = (r: TodayRow) =>
+		speaksForItself({ follow_up_on: r.follow_up_on ?? null, follow_up_action: r.follow_up_action, waiting_for: r.waiting_for })
+			? nextActionText({ follow_up_on: r.follow_up_on ?? null, follow_up_time: r.follow_up_time, follow_up_action: r.follow_up_action, waiting_for: r.waiting_for })
+			: '';
+	const detailOf = (r: TodayRow) =>
+		r.done ? [r.company_name, r.reason].filter(Boolean).join(' · ') : [nextOf(r), rowDetail(r, zone)].filter(Boolean).join(' · ');
+	const act = (r: TodayRow) => actionHref(r, repZone.today());
 </script>
 
 {#snippet statusCell(c: CellContext<TodayRow>)}
@@ -263,7 +273,7 @@
 		<!-- One line, one 44 px row: the reason is said once, in the banner above the table. -->
 		<button type="button" class="btn quiet small" aria-disabled="true" aria-describedby="outcome-waiting" aria-label={`Call ${r.name}`} data-testid="row-call">Call</button>
 	{:else if !readonly && !r.done}
-		<a class="btn quiet small" href={callHref(r.id)} aria-label={`Call ${r.name}`} data-testid="row-call">Call</a>
+		<a class="btn quiet small" href={act(r).href} aria-label={`${act(r).label} ${r.name}`} data-testid="row-call">{act(r).label}</a>
 	{/if}
 {/snippet}
 
@@ -276,7 +286,7 @@
 		</div>
 		<div class="line2">{detailOf(r)}</div>
 		{#if !readonly && !r.done && !(waiting && waiting.personId !== r.id)}
-			<a class="round" href={callHref(r.id)} aria-label={`Call ${r.name}`} data-testid="row-call"><Icon path={PHONE} /></a>
+			<a class="round" href={act(r).href} aria-label={`${act(r).label} ${r.name}`} data-testid="row-call"><Icon path={PHONE} /></a>
 		{/if}
 	</div>
 {/snippet}

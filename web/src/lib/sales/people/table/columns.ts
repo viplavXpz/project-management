@@ -7,6 +7,7 @@
  * editable only for someone who may move leads (`sales.assign`). A preview edits nothing.
  */
 import { instantDay, rowDay } from '$lib/format';
+import { waitingWords } from '../next-action';
 import { localTime } from '../local-time';
 import { reasonNeeded } from '../status-picker';
 import type { PersonItem, StatusDef } from '../types';
@@ -117,11 +118,19 @@ export const noteText = (row: PersonRow): string => {
 	return t.split('\n')[0].trim();
 };
 
-/** The follow-up in words: "Mon 14 Dec", "Mon 14 Dec, 10:30"; '' when none. */
-export function followUpText(row: Pick<PersonRow, 'follow_up_on' | 'follow_up_time'>, today: string): string {
+/** The follow-up in words: "Mon 14 Dec", "Mon 14 Dec, 10:30"; '' when none. An Email or
+ *  WhatsApp action, and what we wait for, follow it: "Mon 14 Dec · Email · waiting for a reply to
+ *  my email" (CRM feedback, 14 Dec). */
+export function followUpText(
+	row: Pick<PersonRow, 'follow_up_on' | 'follow_up_time'> & { follow_up_action?: string | null; waiting_for?: string | null },
+	today: string
+): string {
 	if (!row.follow_up_on) return '';
 	const day = rowDay(row.follow_up_on, today);
-	return row.follow_up_time ? `${day}, ${row.follow_up_time.slice(0, 5)}` : day;
+	const when = row.follow_up_time ? `${day}, ${row.follow_up_time.slice(0, 5)}` : day;
+	const action = row.follow_up_action === 'email' ? 'Email' : row.follow_up_action === 'whatsapp' ? 'WhatsApp' : '';
+	const waiting = row.waiting_for?.trim() ? `waiting for ${waitingWords(row.waiting_for.trim())}` : '';
+	return [when, action, waiting].filter(Boolean).join(' · ');
 }
 
 /** The phone row's second line: company and job, "Follow-up Mon 14 Dec", the owner (when it is someone else). One string, joined with " · " (a space typed after a template block is lost). */

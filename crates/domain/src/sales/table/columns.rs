@@ -127,7 +127,7 @@ pub const PEOPLE: [Column; 27] = [
 ];
 
 /// Filter-only ids of People and Today.
-pub const FILTER_ONLY: [Column; 2] = [
+pub const FILTER_ONLY: [Column; 3] = [
     Column {
         is_column: false,
         sortable: false,
@@ -139,6 +139,13 @@ pub const FILTER_ONLY: [Column; 2] = [
         sortable: false,
         exportable: false,
         ..col("has_number", "Has number", YesNo)
+    },
+    // What a next action waits for (CRM feedback, 14 Dec); shown inside the Follow-up cell.
+    Column {
+        is_column: false,
+        sortable: false,
+        exportable: false,
+        ..col("waiting_for", "Waiting for", Text)
     },
 ];
 

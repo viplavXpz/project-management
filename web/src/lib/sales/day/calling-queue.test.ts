@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	actionHref,
 	countLine,
 	finished,
 	inCallingLayout,
@@ -187,5 +188,22 @@ describe('the queue in the address', () => {
 		expect(inQueue(new URLSearchParams(''))).toBe(false);
 		expect(inQueue(new URLSearchParams('queue=other'))).toBe(false);
 		expect(inQueue(new URLSearchParams('tab=email'))).toBe(false);
+	});
+});
+
+describe('a Today row follows its next action (CRM feedback, 14 Dec)', () => {
+	it('actionHref follows a due action and falls back to Call', () => {
+		const today = '2026-12-14';
+		expect(actionHref({ id: 'p1', follow_up_on: today, follow_up_action: 'email' }, today)).toEqual({
+			href: '/sales/people/p1?queue=today&tab=email&compose=followup',
+			label: 'Email'
+		});
+		expect(actionHref({ id: 'p1', follow_up_on: '2026-12-10', follow_up_action: 'whatsapp' }, today).label).toBe('WhatsApp');
+		// Not due yet, or a call: the call link, as before.
+		expect(actionHref({ id: 'p1', follow_up_on: '2026-12-20', follow_up_action: 'email' }, today)).toEqual({
+			href: '/sales/people/p1?call=1&queue=today',
+			label: 'Call'
+		});
+		expect(actionHref({ id: 'p1', follow_up_on: null }, today).label).toBe('Call');
 	});
 });

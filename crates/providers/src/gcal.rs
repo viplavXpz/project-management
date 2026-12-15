@@ -42,8 +42,41 @@ pub enum CalError {
     NotFound,
     #[error("calendar unavailable: {0}")]
     Unavailable(String),
-    #[error("calendar rejected the request: {0}")]
-    Rejected(String),
+    /// Google said no (a 4xx other than 401 and 404). `reason` is Google's own short reason and
+    /// message ([`google_reason`]), for the log.
+    #[error("calendar rejected the request: status {status}: {reason}")]
+    Rejected { status: u16, reason: String },
+}
+
+/// Google's short reason and message from an error body, for the log: "accessNotConfigured:
+/// Calendar API has not been used…". Addresses become `[address]`; at most 300 characters; empty
+/// when the body is not Google's JSON error.
+pub fn google_reason(body: &[u8]) -> String {
+    let Ok(v) = serde_json::from_slice::<Value>(body) else {
+        return String::new();
+    };
+    let err = v.get("error");
+    let reason = err
+        .and_then(|e| e.pointer("/errors/0/reason"))
+        .and_then(Value::as_str)
+        .or_else(|| err.and_then(|e| e.get("status")).and_then(Value::as_str))
+        .unwrap_or("");
+    let message = err
+        .and_then(|e| e.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let text = match (reason.is_empty(), message.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => reason.to_string(),
+        (true, false) => message.to_string(),
+        (false, false) => format!("{reason}: {message}"),
+    };
+    let text = text
+        .split_whitespace()
+        .map(|w| if w.contains('@') { "[address]" } else { w })
+        .collect::<Vec<_>>()
+        .join(" ");
+    text.chars().take(300).collect()
 }
 
 #[async_trait]
@@ -122,8 +155,14 @@ impl HttpCalendar {
             200..=299 => Ok(serde_json::from_slice(&body).unwrap_or(Value::Null)),
             401 => Err(CalError::Unauthorized),
             404 | 410 => Err(CalError::NotFound),
-            429 | 500.. => Err(CalError::Unavailable(format!("status {status}"))),
-            _ => Err(CalError::Rejected(format!("status {status}"))),
+            429 | 500.. => Err(CalError::Unavailable(format!(
+                "status {status}: {}",
+                google_reason(&body)
+            ))),
+            _ => Err(CalError::Rejected {
+                status,
+                reason: google_reason(&body),
+            }),
         }
     }
 }
@@ -200,6 +239,8 @@ struct FakeCalState {
     events: Vec<FakeEvent>,
     next: u64,
     unauthorized: Vec<String>,
+    /// The next create is refused with this status and reason (`refuse_next`).
+    refuse: Option<(u16, String)>,
 }
 
 /// In-memory calendars keyed by the token's account ([`fake_token_email`]).
@@ -226,6 +267,11 @@ impl FakeCalendar {
             .push(account.to_lowercase());
     }
 
+    /// Google refuses the next create with `status` (403: Rejected; 429 or 5xx: Unavailable).
+    pub fn refuse_next(&self, status: u16, reason: &str) {
+        self.state.lock().unwrap().refuse = Some((status, reason.to_string()));
+    }
+
     fn account(s: &FakeCalState, token: &str) -> Result<String, CalError> {
         let a = fake_token_email(token)
             .map(str::to_lowercase)
@@ -242,6 +288,13 @@ impl Calendar for FakeCalendar {
     async fn create(&self, token: &str, ev: &NewEvent) -> Result<CreatedEvent, CalError> {
         let mut s = self.state.lock().unwrap();
         let calendar = Self::account(&s, token)?;
+        if let Some((status, reason)) = s.refuse.take() {
+            return Err(if status == 429 || status >= 500 {
+                CalError::Unavailable(format!("status {status}: {reason}"))
+            } else {
+                CalError::Rejected { status, reason }
+            });
+        }
         s.next += 1;
         let id = format!("ev{}", s.next);
         let meet_url = format!("https://meet.google.com/fak-{:04}-xyz", s.next);
@@ -291,6 +344,18 @@ impl Calendar for FakeCalendar {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn google_reason_keeps_reason_and_message_and_drops_addresses() {
+        let body = br#"{"error":{"code":403,"message":"Calendar API has not been used in project 123 by ravi@xperie.nz","errors":[{"reason":"accessNotConfigured"}]}}"#;
+        assert_eq!(
+            google_reason(body),
+            "accessNotConfigured: Calendar API has not been used in project 123 by [address]"
+        );
+        let long = format!(r#"{{"error":{{"message":"{}"}}}}"#, "x".repeat(1000));
+        assert!(google_reason(long.as_bytes()).chars().count() <= 300);
+        assert_eq!(google_reason(b"<html>nope</html>"), "");
+    }
 
     fn ev() -> NewEvent {
         let start = Utc.with_ymd_and_hms(2026, 12, 11, 10, 0, 0).unwrap();

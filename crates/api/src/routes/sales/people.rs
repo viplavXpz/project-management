@@ -34,13 +34,13 @@ use db::sales::timeline;
 use db::tx::with_user;
 use domain::can::can;
 use domain::capability::Cap;
-use domain::ids::StudioId;
+use domain::ids::{StudioId, UserId};
 use domain::principal::Principal;
 use domain::sales::crm::record::{
     self, Invalid, MAX_PHONES, NOTE_MAX_CHARS, PhoneInput, TEXT_MAX_CHARS,
 };
 use domain::sales::ids::{SalesCompanyId, SalesPersonId};
-use domain::sales::settings::LostReasonsKey;
+use domain::sales::settings::{LostReasonsKey, WaitingForKey};
 use domain::sales::status::{Lane, SetStatus, StatusError, StatusNames, messages};
 use domain::sales::table::Table;
 use domain::sales::timeline::{EntryKind, named_summary};
@@ -68,6 +68,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/sales/people/{id}/status", post(set_status))
         .route("/api/sales/people/{id}/timeline", get(timeline_page))
         .route("/api/sales/people/{id}/notes", post(add_note))
+        .route(
+            "/api/sales/timeline/{entry_id}",
+            patch(edit_entry).delete(delete_entry),
+        )
         .route("/api/sales/people/{id}/wrap-up", post(wrap_up))
         .route(
             "/api/sales/companies",
@@ -158,6 +162,8 @@ fn patch_fail(e: PatchError) -> Fail {
             "follow_up_date_required",
             "This status needs a follow-up date.",
         ),
+        PatchError::LeadClosed => unprocessable("lead_closed"),
+        PatchError::LeadParked => unprocessable("lead_parked"),
         PatchError::Db(d) => d.into(),
     }
 }
@@ -255,6 +261,10 @@ pub struct PersonListItem {
     pub lane: String,
     pub follow_up_on: Option<NaiveDate>,
     pub follow_up_time: Option<NaiveTime>,
+    /// The next action (`call`, `email`, `whatsapp`; none is a call) and what we are waiting for
+    /// (CRM feedback, 14 Dec).
+    pub follow_up_action: Option<String>,
+    pub waiting_for: Option<String>,
     pub main_phone: Option<String>,
     pub country: Option<String>,
     pub time_zone: Option<String>,
@@ -392,6 +402,10 @@ pub struct PersonDetail {
     pub lane: String,
     pub follow_up_on: Option<NaiveDate>,
     pub follow_up_time: Option<NaiveTime>,
+    /// The next action (`call`, `email`, `whatsapp`; none is a call) and what we are waiting for
+    /// (CRM feedback, 14 Dec).
+    pub follow_up_action: Option<String>,
+    pub waiting_for: Option<String>,
     pub main_phone: Option<String>,
     pub country: Option<String>,
     pub time_zone: Option<String>,
@@ -424,6 +438,9 @@ pub struct PersonDetail {
     pub phones: Vec<PhoneView>,
     pub colleagues: Vec<ColleagueView>,
     pub counts: PersonCounts,
+    /// Some brochure template has a file or a link, so Send brochure has something to send (CRM
+    /// feedback, 14 Dec: greyed with the reason otherwise).
+    pub brochure_ready: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -486,6 +503,7 @@ async fn person_detail(
     let (rule, _) = db::sales::day::retry::rule_and_hours(c, StudioId(row.studio_id)).await?;
     detail.tries_max = rule.max_tries;
     detail.meeting_id = list::booked_meeting(c, id, now).await?;
+    detail.brochure_ready = db::sales::google::templates::brochure_ready(c).await?;
     Ok(Some(detail))
 }
 
@@ -515,6 +533,8 @@ fn detail_of(
         lane: row.lane.clone(),
         follow_up_on: row.follow_up_on,
         follow_up_time: row.follow_up_time,
+        follow_up_action: row.follow_up_action.clone(),
+        waiting_for: row.waiting_for.clone(),
         main_phone,
         country: row.country.clone(),
         time_zone: row.time_zone.clone(),
@@ -544,6 +564,7 @@ fn detail_of(
         phones: phones.into_iter().map(Into::into).collect(),
         colleagues: Vec::new(),
         counts: PersonCounts { calls },
+        brochure_ready: false,
     }
 }
 
@@ -603,6 +624,8 @@ fn person_item(r: table_query::TablePerson, x: &PersonListCtx<'_>) -> PersonList
         lane: r.lane,
         follow_up_on: r.follow_up_on,
         follow_up_time: r.follow_up_time,
+        follow_up_action: r.follow_up_action,
+        waiting_for: r.waiting_for,
         main_phone: r.main_phone,
         country: r.country,
         time_zone: r.time_zone,
@@ -753,6 +776,23 @@ pub struct CreatePerson {
     pub phones: Vec<PhoneBody>,
     pub linkedin_url: Option<String>,
     pub location: Option<String>,
+    /// Start with a next action (CRM feedback, 14 Dec).
+    #[serde(default)]
+    pub next_action: Option<NextActionBody>,
+}
+
+/// A next action given with a new lead.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+pub struct NextActionBody {
+    #[schema(value_type = String, format = Date)]
+    pub on: NaiveDate,
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub time: Option<NaiveTime>,
+    pub action: domain::sales::status::FollowUpAction,
+    /// At most 200 characters.
+    #[serde(default)]
+    pub waiting_for: Option<String>,
 }
 
 /// The default country for numbers typed without a country code.
@@ -829,6 +869,16 @@ async fn create_person(
         phones,
         linkedin_url: text_field(&b.linkedin_url, "invalid_linkedin_url")?,
         location,
+        next_action: match &b.next_action {
+            None => None,
+            Some(n) => Some(db::sales::crm::write::NextActionInput {
+                on: n.on,
+                time: n.time,
+                action: n.action,
+                waiting_for: domain::sales::status::clean_waiting_for(n.waiting_for.as_deref())
+                    .map_err(|_| unprocessable("waiting_for_too_long"))?,
+            }),
+        },
     };
     let actor = actor_of(&p);
     let now = state.clock.now();
@@ -921,6 +971,14 @@ pub struct PatchPerson {
     #[serde(default, deserialize_with = "crate::routes::milestones::present")]
     #[schema(value_type = Option<String>)]
     pub follow_up_time: Option<Option<NaiveTime>>,
+    /// "Set next action" (CRM feedback, 14 Dec): `call`, `email` or `whatsapp`; `null` clears.
+    #[serde(default, deserialize_with = "crate::routes::milestones::present")]
+    #[schema(value_type = Option<domain::sales::status::FollowUpAction>)]
+    pub follow_up_action: Option<Option<domain::sales::status::FollowUpAction>>,
+    /// What we are waiting for, at most 200 characters; `null` clears.
+    #[serde(default, deserialize_with = "crate::routes::milestones::present")]
+    #[schema(value_type = Option<String>)]
+    pub waiting_for: Option<Option<String>>,
 }
 
 fn opt_text(raw: &Option<String>, code: &'static str) -> Result<Option<Option<String>>, Fail> {
@@ -999,6 +1057,14 @@ async fn patch_person(
             list_id: b.list_id,
             follow_up_on: b.follow_up_on,
             follow_up_time: b.follow_up_time,
+            follow_up_action: b.follow_up_action,
+            waiting_for: match &b.waiting_for {
+                None => None,
+                Some(w) => Some(
+                    domain::sales::status::clean_waiting_for(w.as_deref())
+                        .map_err(|_| unprocessable("waiting_for_too_long"))?,
+                ),
+            },
         };
         write::patch_person(c, &actor_of(&p), person, b.updated_at, &patch, now)
             .await
@@ -1170,6 +1236,13 @@ pub struct TimelineItem {
     pub from_label: Option<String>,
     /// A status change or wrap-up: the name of the status after.
     pub to_label: Option<String>,
+    /// The caller wrote it: they may edit it (CRM feedback, 14 Dec).
+    pub mine: bool,
+    /// Edited by its author: the page says "(edited)".
+    pub edited: bool,
+    /// The caller's latest outcome on the lead, which can still be changed or deleted (nothing
+    /// changed the lead since).
+    pub can_undo: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -1205,7 +1278,11 @@ fn item_of(
     e: timeline::EntryRow,
     names: &HashMap<Uuid, String>,
     statuses: &domain::sales::status::StatusNames,
+    me: UserId,
+    can_undo: bool,
 ) -> TimelineItem {
+    let mine = e.actor_id == Some(me.as_uuid());
+    let edited = e.edited_at.is_some();
     let kind = EntryKind::parse(&e.kind);
     let keys = match (kind, e.data["from"].as_str(), e.data["to"].as_str()) {
         (Some(k @ (EntryKind::Status | EntryKind::Call)), Some(from), Some(to)) => {
@@ -1242,10 +1319,21 @@ fn item_of(
         actor_id: e.actor_id,
         kind: e.kind,
         summary,
-        data: e.data,
+        // The earlier texts and the snapshot are kept for audit and undo, not shown.
+        data: match e.data {
+            serde_json::Value::Object(mut m) => {
+                m.remove("edits");
+                m.remove("before");
+                serde_json::Value::Object(m)
+            }
+            other => other,
+        },
         ref_id: e.ref_id,
         from_label,
         to_label,
+        mine,
+        edited,
+        can_undo,
     }
 }
 
@@ -1277,16 +1365,132 @@ async fn timeline_page(
         let actors: Vec<Uuid> = rows.iter().filter_map(|r| r.actor_id).collect();
         let names = actor_names(c, &actors).await?;
         let statuses = people::status_names(c).await?;
+        // Only the caller's newest outcome can be undone: ask for that one only.
+        let mut undo_id = None;
+        if let Some(e) = rows
+            .iter()
+            .find(|r| matches!(r.kind.as_str(), "call" | "status"))
+            && e.actor_id == Some(p.user_id.as_uuid())
+            && db::sales::crm::edits::undo_block(c, e, p.user_id)
+                .await?
+                .is_none()
+        {
+            undo_id = Some(e.id);
+        }
         Ok::<_, Fail>(TimelinePage {
             items: rows
                 .into_iter()
-                .map(|r| item_of(r, &names, &statuses))
+                .map(|r| {
+                    let undo = undo_id == Some(r.id);
+                    item_of(r, &names, &statuses, p.user_id, undo)
+                })
                 .collect(),
             next_before,
         })
     })
     .await?;
     Ok(Json(page))
+}
+
+/// `PATCH /api/sales/timeline/{entry_id}`: edit your own entry (CRM feedback, 14 Dec). `text`
+/// edits a note or an outcome's note; `connected` and `status` change your latest outcome.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntryEdit {
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub connected: Option<bool>,
+    #[serde(default)]
+    pub status: Option<SetStatus>,
+}
+
+fn edit_fail(e: db::sales::crm::edits::EditFail) -> Fail {
+    use db::sales::crm::edits::EditFail as E;
+    match e {
+        E::NotFound => not_found(),
+        E::NotYours => coded(StatusCode::FORBIDDEN, "not_your_entry"),
+        E::CannotEdit => coded(StatusCode::CONFLICT, "cannot_edit"),
+        E::RealCall => coded(StatusCode::CONFLICT, "real_call"),
+        E::Status(s) => status_fail(s),
+        E::Db(d) => d.into(),
+    }
+}
+
+#[utoipa::path(
+    patch, path = "/api/sales/timeline/{entry_id}", tag = "sales",
+    security(("session" = [])),
+    params(("entry_id" = Uuid, Path)),
+    request_body = EntryEdit,
+    responses((status = 204), (status = 403, description = "not_your_entry"), (status = 404), (status = 409, description = "cannot_edit"), (status = 422))
+)]
+async fn edit_entry(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path(entry_id): Path<Uuid>,
+    body: Result<Json<EntryEdit>, JsonRejection>,
+) -> Result<StatusCode, Fail> {
+    use db::sales::crm::edits;
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        let b = json_body(body)?;
+        let e = edits::entry(c, entry_id).await?.ok_or_else(not_found)?;
+        if let Some(t) = &b.text {
+            let text = record::clean_text(t, NOTE_MAX_CHARS)
+                .map_err(|Invalid| unprocessable("invalid_note"))?
+                .ok_or_else(|| unprocessable("empty_note"))?;
+            edits::edit_text(c, p.user_id, &e, &text, now)
+                .await
+                .map_err(edit_fail)?;
+        }
+        if b.connected.is_some() || b.status.is_some() {
+            // The note above is already in the entry: read it again.
+            let e = edits::entry(c, entry_id).await?.ok_or_else(not_found)?;
+            edits::change_outcome(
+                c,
+                p.studio_id,
+                p.user_id,
+                &e,
+                &edits::ChangeOutcome {
+                    connected: b.connected,
+                    status: b.status.clone(),
+                },
+                now,
+            )
+            .await
+            .map_err(edit_fail)?;
+        }
+        Ok::<_, Fail>(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    delete, path = "/api/sales/timeline/{entry_id}", tag = "sales",
+    security(("session" = [])),
+    params(("entry_id" = Uuid, Path)),
+    responses((status = 204), (status = 403, description = "not_your_entry"), (status = 404), (status = 409, description = "cannot_edit or real_call"))
+)]
+async fn delete_entry(
+    State(state): State<AppState>,
+    SalesUser(p): SalesUser,
+    Path(entry_id): Path<Uuid>,
+) -> Result<StatusCode, Fail> {
+    use db::sales::crm::edits;
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        let e = edits::entry(c, entry_id).await?.ok_or_else(not_found)?;
+        if e.kind == "note" {
+            edits::delete_note(c, p.user_id, &e).await
+        } else {
+            edits::delete_outcome(c, p.studio_id, p.user_id, &e, now).await
+        }
+        .map_err(edit_fail)?;
+        Ok::<_, Fail>(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -1331,6 +1535,9 @@ async fn add_note(
             ref_id: None,
             from_label: None,
             to_label: None,
+            mine: true,
+            edited: false,
+            can_undo: false,
         })
     })
     .await?;
@@ -1356,6 +1563,8 @@ pub struct WrapUpResponse {
     /// clock).
     pub follow_up_on: Option<NaiveDate>,
     pub follow_up_time: Option<NaiveTime>,
+    /// The same "Call from my phone" press saved again: the first save stands, nothing new.
+    pub replayed: bool,
 }
 
 #[utoipa::path(
@@ -1394,6 +1603,7 @@ async fn wrap_up(
         moving_on: done.moving_on,
         follow_up_on: done.follow_up_on,
         follow_up_time: done.follow_up_time,
+        replayed: done.replayed,
     }))
 }
 
@@ -1831,6 +2041,8 @@ pub struct StatusView {
 pub struct StatusesResponse {
     pub statuses: Vec<StatusView>,
     pub lost_reasons: Vec<String>,
+    /// What a next action can be waiting for (CRM feedback, 14 Dec).
+    pub waiting_for: Vec<String>,
 }
 
 /// The studio's statuses as views, by position.
@@ -1867,9 +2079,11 @@ pub(super) async fn statuses_of(
 ) -> Result<StatusesResponse, sqlx::Error> {
     let statuses = status_views(c).await?;
     let reasons = db::sales::settings::get::<LostReasonsKey>(c, studio).await?;
+    let waiting = db::sales::settings::get::<WaitingForKey>(c, studio).await?;
     Ok(StatusesResponse {
         statuses,
         lost_reasons: reasons.0,
+        waiting_for: waiting.0,
     })
 }
 
@@ -1904,6 +2118,8 @@ async fn statuses(
         set_status,
         timeline_page,
         add_note,
+        edit_entry,
+        delete_entry,
         wrap_up,
         list_companies,
         create_company,
@@ -1924,10 +2140,13 @@ async fn statuses(
         CountriesInUse,
         IdResponse,
         CreatePerson,
+        NextActionBody,
+        domain::sales::status::FollowUpAction,
         PatchPerson,
         PatchPhone,
         TimelineItem,
         TimelinePage,
+        EntryEdit,
         SalesNoteBody,
         WrapUpResponse,
         WrapUp,

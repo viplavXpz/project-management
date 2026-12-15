@@ -4,7 +4,9 @@ use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::ids::{SalesCompanyId, SalesListId, SalesPersonId};
 use domain::sales::live::SalesTopic;
-use domain::sales::status::{Lane, SetStatus, StatusDef, StatusError, StatusNames, apply_status};
+use domain::sales::status::{
+    Lane, SetStatus, StatusDef, StatusError, StatusNames, StatusWrite, apply_status,
+};
 use domain::sales::timeline::{EntryKind, NewEntry};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -31,6 +33,10 @@ pub struct PersonRow {
     pub lane: String,
     pub follow_up_on: Option<NaiveDate>,
     pub follow_up_time: Option<NaiveTime>,
+    /// The next action with the follow-up (`call`, `email`, `whatsapp`; none reads as a call) and
+    /// what we are waiting for (CRM feedback, 14 Dec).
+    pub follow_up_action: Option<String>,
+    pub waiting_for: Option<String>,
     pub meeting_at: Option<DateTime<Utc>>,
     pub meeting_remarks: Option<String>,
     pub lost_reason: Option<String>,
@@ -81,7 +87,8 @@ impl PersonRow {
 /// as `select {PERSON_COLS} from app.sales_people`.
 pub const PERSON_COLS: &str = "id, studio_id, company_id, owner_id, name, job_title, email::text as email, \
      linkedin_url, location, country::text as country, time_zone, status, lane, follow_up_on, \
-     follow_up_time, meeting_at, meeting_remarks, lost_reason, lead_date, data_source, \
+     follow_up_time, follow_up_action, waiting_for, meeting_at, meeting_remarks, lost_reason, \
+     lead_date, data_source, \
      lead_category, list_id, apollo_id, do_not_contact, whatsapp_opt_out, email_opt_out, \
      email_bounced, tries, last_try_at, next_try_at, parked_at, needs_whatsapp_at, \
      needs_email_at, needs_call_at, needs_whatsapp_last_at, needs_email_last_at, \n     needs_call_last_at, needs_preview, last_call_at, last_activity_at, twenty_id, \
@@ -393,6 +400,49 @@ pub async fn set_status(
     set_status_by(conn, Some(actor), person, req, now).await
 }
 
+/// Write a status change's fields on the person: the one statement every status write uses
+/// (the person page, the wrap-up, the tables). The follow-up, its next action and what we wait
+/// for are left as they are when `w.keep_follow_up` (CRM feedback, 14 Dec).
+pub async fn write_status_fields(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    w: &StatusWrite,
+    reset_retry: bool,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.sales_people set status = $2, lane = $3, \
+           follow_up_on = case when $11 then follow_up_on else $4 end, \
+           follow_up_time = case when $11 then follow_up_time else $5 end, \
+           follow_up_action = case when $11 then follow_up_action else $12 end, \
+           waiting_for = case when $11 then waiting_for else $13 end, \
+           meeting_at = coalesce($6, meeting_at), \
+           meeting_remarks = case when $6::timestamptz is not null then $7 else meeting_remarks end, \
+           lost_reason = case when $3 = 'closed' then coalesce($8, lost_reason) else null end, \
+           tries = case when $9 then 0 else tries end, \
+           next_try_at = case when $9 then null else next_try_at end, \
+           parked_at = case when $9 then null else parked_at end, \
+           updated_at = $10 \
+         where id = $1",
+    )
+    .bind(person.as_uuid())
+    .bind(&w.code)
+    .bind(w.lane.as_str())
+    .bind(w.follow_up_on)
+    .bind(w.follow_up_time)
+    .bind(w.meeting_at)
+    .bind(&w.meeting_remarks)
+    .bind(&w.lost_reason)
+    .bind(reset_retry)
+    .bind(now)
+    .bind(w.keep_follow_up)
+    .bind(w.follow_up_action.map(|a| a.as_str()))
+    .bind(&w.waiting_for)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// [`set_status`] with an optional actor (the tool's own mechanical statuses have none).
 pub async fn set_status_by(
     conn: &mut PgConnection,
@@ -410,42 +460,23 @@ pub async fn set_status_by(
     let Some((from, studio, owner)) = before else {
         return Err(SetStatusError::NotFound);
     };
+    // The lead as it was, so this outcome can be undone (CRM feedback, 14 Dec).
+    let snapshot = before_of(conn, person).await?;
     let def = status_def(conn, &req.code)
         .await?
         .ok_or(StatusError::UnknownStatus)?;
     let w = apply_status(&def, req)?;
-    sqlx::query(
-        "update app.sales_people set status = $2, lane = $3, follow_up_on = $4, \
-           follow_up_time = $5, meeting_at = coalesce($6, meeting_at), \
-           meeting_remarks = case when $6::timestamptz is not null then $7 else meeting_remarks end, \
-           lost_reason = case when $3 = 'closed' then coalesce($8, lost_reason) else null end, \
-           tries = case when $9 then 0 else tries end, \
-           next_try_at = case when $9 then null else next_try_at end, \
-           parked_at = case when $9 then null else parked_at end, \
-           updated_at = $10 \
-         where id = $1",
-    )
-    .bind(person.as_uuid())
-    .bind(&w.code)
-    .bind(w.lane.as_str())
-    .bind(w.follow_up_on)
-    .bind(w.follow_up_time)
-    .bind(w.meeting_at)
-    .bind(&w.meeting_remarks)
-    .bind(&w.lost_reason)
     // A rep's status change resets the tries; picking the same status again does not.
-    .bind(w.reset_retry && from != w.code)
-    .bind(now)
-    .execute(&mut *conn)
-    .await
-    .map_err(|e| {
-        // Removed while this change waited for it (the removal holds its row).
-        if super::crm::status::is_status_gone(&e) {
-            SetStatusError::Status(StatusError::UnknownStatus)
-        } else {
-            SetStatusError::Db(e)
-        }
-    })?;
+    write_status_fields(conn, person, &w, w.reset_retry && from != w.code, now)
+        .await
+        .map_err(|e| {
+            // Removed while this change waited for it (the removal holds its row).
+            if super::crm::status::is_status_gone(&e) {
+                SetStatusError::Status(StatusError::UnknownStatus)
+            } else {
+                SetStatusError::Db(e)
+            }
+        })?;
     let studio = StudioId(studio);
     // The names of the day go with the entry: a later rename leaves it as it was written.
     let from_label = status_names(conn).await?.label(&from);
@@ -472,13 +503,19 @@ pub async fn set_status_by(
                 "follow_up_time": w.follow_up_time,
                 "meeting_at": w.meeting_at,
                 "lost_reason": w.lost_reason,
+                "follow_up_action": w.follow_up_action.map(|a| a.as_str()),
+                "waiting_for": w.waiting_for,
+                "before": snapshot,
             }),
             ref_id: None,
         },
     )
     .await?;
     // A lead reaching DC goes to the closer, when one is set (a job: the move needs the system).
-    super::followups::ask_closer(conn, studio, person, &from, &w.code, now).await?;
+    // Such an outcome cannot be undone: the closer may already be at work on it.
+    if super::followups::ask_closer(conn, studio, person, &from, &w.code, now).await? {
+        mark_handed_on(conn, timeline_id).await?;
+    }
     hint_person(conn, studio, owner.map(UserId), person).await?;
     Ok(StatusChange {
         from,
@@ -663,4 +700,108 @@ pub async fn assign_person(
         live::hint_user(conn, studio, UserId(owner), SalesTopic::Today, None).await?;
     }
     live::hint_all(conn, studio, SalesTopic::Board, None).await
+}
+
+/// An Email or WhatsApp next action was done (CRM feedback, 14 Dec): one sent from the lead page to
+/// a lead whose next action is of that `kind` and due on `today` or earlier clears it (no entry:
+/// the email or message is the record). True when it cleared one.
+pub async fn clear_due_action(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    kind: domain::sales::status::FollowUpAction,
+    today: NaiveDate,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "update app.sales_people set follow_up_on = null, follow_up_time = null, \
+           follow_up_action = null, waiting_for = null, updated_at = now() \
+         where id = $1 and follow_up_action = $2 and follow_up_on <= $3",
+    )
+    .bind(person.as_uuid())
+    .bind(kind.as_str())
+    .bind(today)
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// The lead as it was just before an outcome (CRM feedback, 14 Dec): kept in the outcome's history
+/// entry (`data.before`), so the outcome can be changed or deleted and the lead put back.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, sqlx::FromRow)]
+pub struct Before {
+    pub status: String,
+    pub lane: String,
+    pub follow_up_on: Option<NaiveDate>,
+    pub follow_up_time: Option<NaiveTime>,
+    pub follow_up_action: Option<String>,
+    pub waiting_for: Option<String>,
+    pub meeting_at: Option<DateTime<Utc>>,
+    pub meeting_remarks: Option<String>,
+    pub lost_reason: Option<String>,
+    pub tries: i32,
+    pub next_try_at: Option<DateTime<Utc>>,
+    pub parked_at: Option<DateTime<Utc>>,
+    /// Every wrap-up sets it; Today's fresh section needs it empty (review finding 1).
+    #[serde(default)]
+    pub last_try_at: Option<DateTime<Utc>>,
+}
+
+/// The lead's [`Before`] now (read under the row lock the outcome already holds).
+pub async fn before_of(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+) -> Result<Option<Before>, sqlx::Error> {
+    sqlx::query_as(
+        "select status, lane, follow_up_on, follow_up_time, follow_up_action, waiting_for, \
+           meeting_at, meeting_remarks, lost_reason, tries, next_try_at, parked_at, last_try_at \
+         from app.sales_people where id = $1",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(conn)
+    .await
+}
+
+/// Put the lead back as `b` says (undoing an outcome).
+pub async fn restore(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    b: &Before,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.sales_people set status = $2, lane = $3, follow_up_on = $4, \
+           follow_up_time = $5, follow_up_action = $6, waiting_for = $7, meeting_at = $8, \
+           meeting_remarks = $9, lost_reason = $10, tries = $11, next_try_at = $12, \
+           parked_at = $13, updated_at = $14, last_try_at = $15 \
+         where id = $1",
+    )
+    .bind(person.as_uuid())
+    .bind(&b.status)
+    .bind(&b.lane)
+    .bind(b.follow_up_on)
+    .bind(b.follow_up_time)
+    .bind(&b.follow_up_action)
+    .bind(&b.waiting_for)
+    .bind(b.meeting_at)
+    .bind(&b.meeting_remarks)
+    .bind(&b.lost_reason)
+    .bind(b.tries)
+    .bind(b.next_try_at)
+    .bind(b.parked_at)
+    .bind(now)
+    .bind(b.last_try_at)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The outcome `entry` handed the lead on (parked it, moved it to another rep, asked the closer):
+/// it cannot be undone.
+pub async fn mark_handed_on(conn: &mut PgConnection, entry: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.sales_timeline set data = data || '{\"handed_on\": true}'::jsonb where id = $1",
+    )
+    .bind(entry)
+    .execute(conn)
+    .await?;
+    Ok(())
 }

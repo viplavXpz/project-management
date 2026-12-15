@@ -1,5 +1,9 @@
 /** Plain sentences for the codes the people, company and wrap-up routes refuse with. */
 export const PEOPLE_MESSAGES: Record<string, string> = {
+	// The next action (CRM feedback, 14 Dec).
+	waiting_for_too_long: 'Keep what we are waiting for under 200 characters.',
+	lead_closed: 'This lead is closed, so it has no next action.',
+	lead_parked: 'This lead is parked. The sales lead decides what happens next.',
 	duplicate: 'You already have this person.',
 	with_sales_team: 'This company is already with the sales team. Ask the sales lead.',
 	stale: 'Someone changed this meanwhile. The page now shows the latest. Try again.',

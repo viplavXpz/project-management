@@ -39,8 +39,16 @@ describe('the request', () => {
 			remark: 'Liked the film'
 		});
 	});
+	it('bodyFor sends client_key from the pending key', () => {
+		const body = bodyFor({ source: 'phone', key: 'k-1' }, 'no_answer', { status: null, remark: '' });
+		expect(body).toEqual({ source: 'phone', connected: false, client_key: 'k-1' });
+	});
+	it('bodyFor sends the remark for a no-answer too', () => {
+		const body = bodyFor({ source: 'phone' }, 'no_answer', { status: null, remark: ' Left a voicemail ' });
+		expect(body).toEqual({ source: 'phone', connected: false, remark: 'Left a voicemail' });
+	});
 	it('sends a phone call with no id, and nothing but the call-back for a no answer', () => {
-		const body = bodyFor({ source: 'phone' }, 'no_answer', { status: null, remark: 'ignored' });
+		const body = bodyFor({ source: 'phone' }, 'no_answer', { status: null, remark: '' });
 		expect(body).toEqual({ source: 'phone', connected: false });
 		const cb = bodyFor({ source: 'phone' }, 'no_answer', {
 			status: { code: 'CB', follow_up_on: '2026-12-03' },

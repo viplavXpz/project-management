@@ -64,6 +64,9 @@ const CREATE_PATHS: &[&str] = &[
     "/api/projects/{}/milestones",
     "/api/projects/{}/milestones/{}/tasks",
     "/api/projects/{}/delay-flags",
+    // A hand-logged outcome (CRM feedback, 14 Dec): a retried save is the same outcome.
+    "/api/sales/people/{}/status",
+    "/api/sales/people/{}/notes",
 ];
 
 /// Whether `path` is one of [`CREATE_PATHS`].
@@ -340,6 +343,8 @@ mod tests {
             "/api/projects/p1/milestones",
             "/api/projects/p1/milestones/m1/tasks",
             "/api/projects/p1/delay-flags",
+            "/api/sales/people/s1/status",
+            "/api/sales/people/s1/notes",
         ] {
             assert!(is_create_path(yes), "{yes}");
         }

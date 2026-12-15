@@ -144,6 +144,18 @@ export function queueHref(personId: string): string {
 	return `/sales/people/${personId}?${QUEUE_PARAM}=${QUEUE_TODAY}`;
 }
 
+/** A Today row's main button (CRM feedback, 14 Dec): a due Email or WhatsApp next action opens
+ *  the lead on that tab, ready to write, and never dials; anything else is Call. */
+export function actionHref(
+	row: { id: string; follow_up_on?: string | null; follow_up_action?: string | null },
+	today: string
+): { href: string; label: 'Call' | 'Email' | 'WhatsApp' } {
+	const due = !!row.follow_up_on && row.follow_up_on <= today;
+	if (due && row.follow_up_action === 'email') return { href: `${queueHref(row.id)}&tab=email&compose=followup`, label: 'Email' };
+	if (due && row.follow_up_action === 'whatsapp') return { href: `${queueHref(row.id)}&tab=whatsapp&compose=1`, label: 'WhatsApp' };
+	return { href: `/sales/people/${row.id}?call=1&${QUEUE_PARAM}=${QUEUE_TODAY}`, label: 'Call' };
+}
+
 /** The lead page was opened from Today: it shows the queue. */
 export function inQueue(params: { get(name: string): string | null }): boolean {
 	return params.get(QUEUE_PARAM) === QUEUE_TODAY;

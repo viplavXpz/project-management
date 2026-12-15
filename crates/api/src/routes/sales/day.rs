@@ -534,6 +534,10 @@ pub struct TodayItem {
     pub due_at: Option<DateTime<Utc>>,
     pub follow_up_on: Option<chrono::NaiveDate>,
     pub follow_up_time: Option<chrono::NaiveTime>,
+    /// The next action (`call`, `email`, `whatsapp`; none is a call) and what we are waiting for
+    /// (CRM feedback, 14 Dec): the row's main button follows it.
+    pub follow_up_action: Option<String>,
+    pub waiting_for: Option<String>,
     #[serde(flatten)]
     pub more: TodayMore,
 }
@@ -586,6 +590,9 @@ pub struct DoneTodayItem {
     pub status_label: String,
     pub follow_up_on: Option<chrono::NaiveDate>,
     pub follow_up_time: Option<chrono::NaiveTime>,
+    /// The next action and what we are waiting for (CRM feedback, 14 Dec).
+    pub follow_up_action: Option<String>,
+    pub waiting_for: Option<String>,
     /// The last call (or its wrap-up).
     pub at: DateTime<Utc>,
     pub job_title: Option<String>,
@@ -720,6 +727,8 @@ fn shape_today(
                         },
                         follow_up_on: r.follow_up_on,
                         follow_up_time: r.follow_up_time,
+                        follow_up_action: r.follow_up_action.clone(),
+                        waiting_for: r.waiting_for.clone(),
                         more: more_of(r.person_id, extras),
                     }
                 })
@@ -745,6 +754,14 @@ fn shape_today(
                 status_label: extras.names.label(&d.status),
                 follow_up_on: d.follow_up_on,
                 follow_up_time: d.follow_up_time,
+                follow_up_action: extras
+                    .full
+                    .get(&d.person_id)
+                    .and_then(|f| f.follow_up_action.clone()),
+                waiting_for: extras
+                    .full
+                    .get(&d.person_id)
+                    .and_then(|f| f.waiting_for.clone()),
                 at: d.at,
                 job_title: extras
                     .full

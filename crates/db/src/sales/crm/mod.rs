@@ -4,6 +4,7 @@
 //! applies: a rep never reads or writes what they do not own, and a record they cannot see is
 //! simply absent (the API answers `404`).
 
+pub mod edits;
 pub mod list;
 pub mod status;
 pub mod wrapup;

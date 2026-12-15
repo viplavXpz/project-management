@@ -4263,6 +4263,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/timeline/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_entry"];
+        options?: never;
+        head?: never;
+        patch: operations["edit_entry"];
+        trace?: never;
+    };
     "/api/sales/today": {
         parameters: {
             query?: never;
@@ -6182,6 +6198,7 @@ export interface components {
             linkedin_url?: string | null;
             location?: string | null;
             name: string;
+            next_action?: null | components["schemas"]["NextActionBody"];
             phones?: components["schemas"]["PhoneBody"][];
         };
         CreateProject: {
@@ -6512,6 +6529,8 @@ export interface components {
              */
             at: string;
             company_name?: string | null;
+            /** @description The next action and what we are waiting for (CRM feedback, 14 Dec). */
+            follow_up_action?: string | null;
             /** Format: date */
             follow_up_on?: string | null;
             follow_up_time?: string | null;
@@ -6531,6 +6550,7 @@ export interface components {
             status_code: string;
             /** @description The status's name. */
             status_label: string;
+            waiting_for?: string | null;
         };
         DownloadLink: {
             expires_at: string;
@@ -6635,6 +6655,8 @@ export interface components {
         /** @description A template filled in for one person. */
         EmailTemplateChoice: {
             body: string;
+            /** @description The template an Email next action opens with. */
+            for_follow_ups: boolean;
             has_attachment: boolean;
             /** Format: uuid */
             id: string;
@@ -6656,6 +6678,8 @@ export interface components {
         EmailTemplateIn: {
             active?: boolean;
             body?: string;
+            /** @description Ticking it unticks any other. */
+            for_follow_ups?: boolean;
             /**
              * Format: uuid
              * @description Absent: a new template.
@@ -6670,6 +6694,8 @@ export interface components {
             active: boolean;
             body: string;
             file?: null | components["schemas"]["EmailTemplateFile"];
+            /** @description The template an Email next action opens with (CRM feedback, 14 Dec). */
+            for_follow_ups: boolean;
             /** Format: uuid */
             id: string;
             /** @description `email` or `brochure`. */
@@ -6703,6 +6729,15 @@ export interface components {
             threads: components["schemas"]["EmailThreadOut"][];
             /** @description `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out` or `bounced`. */
             why_not?: string | null;
+        };
+        /**
+         * @description `PATCH /api/sales/timeline/{entry_id}`: edit your own entry (CRM feedback, 14 Dec). `text`
+         *     edits a note or an outcome's note; `connected` and `status` change your latest outcome.
+         */
+        EntryEdit: {
+            connected?: boolean | null;
+            status?: null | components["schemas"]["SetStatus"];
+            text?: string | null;
         };
         EraseBody: {
             /** @description The person's name, typed by the Admin. */
@@ -6981,6 +7016,12 @@ export interface components {
             /** Format: uuid */
             version_id: string;
         };
+        /**
+         * @description What the next action on a lead is (CRM feedback, 14 Dec): it rides on the follow-up date.
+         *     No action on a follow-up reads as a call (every follow-up before it was one).
+         * @enum {string}
+         */
+        FollowUpAction: "call" | "email" | "whatsapp";
         /** @description The follow-up settings, read and written together. */
         FollowUpSettings: {
             /**
@@ -7473,6 +7514,8 @@ export interface components {
             board: components["schemas"]["BoardRules"];
             /** @description Reasons for "not going ahead". */
             lost_reasons: string[];
+            /** @description What a next action can be waiting for (CRM feedback, 14 Dec). Not sent: left as it is. */
+            waiting_for?: string[];
         };
         LeftOutView: {
             count: number;
@@ -8130,6 +8173,15 @@ export interface components {
              */
             short_code?: string | null;
         };
+        /** @description A next action given with a new lead. */
+        NextActionBody: {
+            action: components["schemas"]["FollowUpAction"];
+            /** Format: date */
+            on: string;
+            time?: string | null;
+            /** @description At most 200 characters. */
+            waiting_for?: string | null;
+        };
         /** @description A project's next date. */
         NextDate: {
             agreed: boolean;
@@ -8533,6 +8585,7 @@ export interface components {
             do_not_contact?: boolean | null;
             email?: string | null;
             email_opt_out?: boolean | null;
+            follow_up_action?: null | components["schemas"]["FollowUpAction"];
             /**
              * Format: date
              * @description `YYYY-MM-DD`; `null` clears it (refused for a status that needs one).
@@ -8556,6 +8609,8 @@ export interface components {
              * @description The person's `updated_at` as read; a person changed since answers `409 stale`.
              */
             updated_at: string;
+            /** @description What we are waiting for, at most 200 characters; `null` clears. */
+            waiting_for?: string | null;
             whatsapp_opt_out?: boolean | null;
         };
         PatchPhone: {
@@ -8627,6 +8682,11 @@ export interface components {
         };
         /** @description The person page. */
         PersonDetail: {
+            /**
+             * @description Some brochure template has a file or a link, so Send brochure has something to send (CRM
+             *     feedback, 14 Dec: greyed with the reason otherwise).
+             */
+            brochure_ready: boolean;
             colleagues: components["schemas"]["ColleagueView"][];
             /** Format: uuid */
             company_id?: string | null;
@@ -8638,6 +8698,11 @@ export interface components {
             email?: string | null;
             email_bounced: boolean;
             email_opt_out: boolean;
+            /**
+             * @description The next action (`call`, `email`, `whatsapp`; none is a call) and what we are waiting for
+             *     (CRM feedback, 14 Dec).
+             */
+            follow_up_action?: string | null;
             /** Format: date */
             follow_up_on?: string | null;
             follow_up_time?: string | null;
@@ -8698,6 +8763,7 @@ export interface components {
              * @description Send back with an edit: a changed person answers `409 stale`.
              */
             updated_at: string;
+            waiting_for?: string | null;
             whatsapp_opt_out: boolean;
         };
         /** @description One row of the People list. */
@@ -8712,6 +8778,11 @@ export interface components {
             do_not_contact?: boolean | null;
             email?: string | null;
             email_opt_out?: boolean | null;
+            /**
+             * @description The next action (`call`, `email`, `whatsapp`; none is a call) and what we are waiting for
+             *     (CRM feedback, 14 Dec).
+             */
+            follow_up_action?: string | null;
             /** Format: date */
             follow_up_on?: string | null;
             follow_up_time?: string | null;
@@ -8769,6 +8840,7 @@ export interface components {
              * @description Send back with a save of the person.
              */
             updated_at?: string | null;
+            waiting_for?: string | null;
             whatsapp_opt_out?: boolean | null;
         };
         PersonPage: {
@@ -10355,6 +10427,11 @@ export interface components {
         SentEmail: {
             /** Format: uuid */
             id: string;
+            /**
+             * @description It did the lead's Email next action that was due, which is now cleared: the page asks
+             *     "What next?" (CRM feedback, 14 Dec).
+             */
+            next_action_cleared: boolean;
             /** Format: uuid */
             thread_id: string;
             /** @description The address it went to. */
@@ -10382,13 +10459,25 @@ export interface components {
         /** @description A status change asked for by a person (or by the tool for its few mechanical ones). */
         SetStatus: {
             code: string;
+            follow_up_action?: null | components["schemas"]["FollowUpAction"];
             /** Format: date */
             follow_up_on?: string | null;
             follow_up_time?: string | null;
+            /**
+             * @description A status that needs no follow-up, on a lead with a next action: keep it (`true`) or remove
+             *     it (`false`). Not sent: kept, except on a closed status, which removes it (the owner's
+             *     rule, 14 Dec).
+             */
+            keep_next_action?: boolean | null;
             lost_reason?: string | null;
             /** Format: date-time */
             meeting_at?: string | null;
             meeting_remarks?: string | null;
+            /**
+             * @description What we are waiting for, with the follow-up: a value of the studio's list or the rep's
+             *     own words, at most 200 characters.
+             */
+            waiting_for?: string | null;
         };
         /** @description One item of the checklist. */
         SetupItem: {
@@ -10621,6 +10710,8 @@ export interface components {
         StatusesResponse: {
             lost_reasons: string[];
             statuses: components["schemas"]["StatusView"][];
+            /** @description What a next action can be waiting for (CRM feedback, 14 Dec). */
+            waiting_for: string[];
         };
         /**
          * @description A studio status action. `Reopen` undoes `not_changing` or `in_progress` (client comments)
@@ -10904,8 +10995,15 @@ export interface components {
             actor_name?: string | null;
             /** Format: date-time */
             at: string;
+            /**
+             * @description The caller's latest outcome on the lead, which can still be changed or deleted (nothing
+             *     changed the lead since).
+             */
+            can_undo: boolean;
             /** @description The keys stay in `data` (`from`, `to`). */
             data: unknown;
+            /** @description Edited by its author: the page says "(edited)". */
+            edited: boolean;
             /**
              * @description A status change or wrap-up: the name of the status before ("a removed status" for one
              *     that no longer exists). The names the entry was written with, when it stored them.
@@ -10915,6 +11013,8 @@ export interface components {
             id: string;
             /** @description `note`, `status`, `owner`, `import`, `meeting`, `whatsapp`, `email`, `call` or `onboarded`. */
             kind: string;
+            /** @description The caller wrote it: they may edit it (CRM feedback, 14 Dec). */
+            mine: boolean;
             /** Format: uuid */
             ref_id?: string | null;
             /** @description In words: a status change or a wrap-up names the statuses (never their keys). */
@@ -10992,6 +11092,11 @@ export interface components {
              * @description A timed call-back's moment (its time on the rep's clock), for the 5-minute reminder.
              */
             due_at?: string | null;
+            /**
+             * @description The next action (`call`, `email`, `whatsapp`; none is a call) and what we are waiting for
+             *     (CRM feedback, 14 Dec): the row's main button follows it.
+             */
+            follow_up_action?: string | null;
             /** Format: date */
             follow_up_on?: string | null;
             follow_up_time?: string | null;
@@ -11018,6 +11123,7 @@ export interface components {
             status_code: string;
             /** @description The status's name. */
             status_label: string;
+            waiting_for?: string | null;
         };
         /** @description What the table's columns add to a person on Today (all optional). */
         TodayMore: {
@@ -11542,6 +11648,11 @@ export interface components {
         };
         WaSendResult: {
             message: components["schemas"]["WaMessage"];
+            /**
+             * @description It did the lead's WhatsApp next action that was due, now cleared: the page asks "What
+             *     next?" (CRM feedback, 14 Dec).
+             */
+            next_action_cleared: boolean;
         };
         WaTemplate: {
             active: boolean;
@@ -11873,6 +11984,12 @@ export interface components {
         };
         WrapUp: {
             call_id?: null | components["schemas"]["SalesCallId"];
+            /**
+             * Format: uuid
+             * @description "Call from my phone": one key per press (CRM feedback, 14 Dec). The same key saved again
+             *     answers the first save instead of a second call; a new press is a new call.
+             */
+            client_key?: string | null;
             connected: boolean;
             /**
              * @description "Later today" (connected calls only): a call-back (CB) a few hours on, by the studio's
@@ -11903,6 +12020,8 @@ export interface components {
             /** Format: date-time */
             next_try_at?: string | null;
             parked: boolean;
+            /** @description The same "Call from my phone" press saved again: the first save stands, nothing new. */
+            replayed: boolean;
             /** Format: int32 */
             tries: number;
         };
@@ -23112,6 +23231,94 @@ export interface operations {
                 content?: never;
             };
             /** @description move_leads_first: turning it off would leave them owning open leads */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_your_entry */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description cannot_edit or real_call */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    edit_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntryEdit"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_your_entry */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description cannot_edit */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -39,6 +39,9 @@ pub struct TodayRow {
     pub owner_name: Option<String>,
     /// The person's job title (a fresh lead's row says it).
     pub job_title: Option<String>,
+    /// The next action with the follow-up and what we are waiting for (CRM feedback, 14 Dec).
+    pub follow_up_action: Option<String>,
+    pub waiting_for: Option<String>,
 }
 
 /// One section of Today.
@@ -81,13 +84,15 @@ macro_rules! today_cte {
 with base as (
     select p.id, p.name, p.company_id, p.owner_id, p.status, p.lane, p.follow_up_on,
            p.follow_up_time, p.next_try_at, p.tries, p.time_zone, p.country::text as country,
-           p.list_id, p.lead_date, p.last_call_at, p.last_try_at, p.job_title, false as covered
+           p.list_id, p.lead_date, p.last_call_at, p.last_try_at, p.job_title, p.follow_up_action,
+           p.waiting_for, false as covered
     from app.sales_people p
     where p.studio_id = $1 and p.owner_id = $2 and p.lane <> 'closed' and p.parked_at is null
     union all
     select p.id, p.name, p.company_id, p.owner_id, p.status, p.lane, p.follow_up_on,
            p.follow_up_time, p.next_try_at, p.tries, p.time_zone, p.country::text as country,
-           p.list_id, p.lead_date, p.last_call_at, p.last_try_at, p.job_title, true as covered
+           p.list_id, p.lead_date, p.last_call_at, p.last_try_at, p.job_title, p.follow_up_action,
+           p.waiting_for, true as covered
     from app.sales_people p
     where p.id in (select app.sales_cover_person_ids($2)) and p.owner_id is distinct from $2
 ),
@@ -128,7 +133,8 @@ macro_rules! final_select {
 select r.section, r.total, r.id as person_id, r.name, c.name as company_name, r.status,
        r.follow_up_on, r.follow_up_time, r.next_try_at, r.tries, r.time_zone, r.country,
        (select ph.e164 from app.sales_phones ph where ph.person_id = r.id and ph.is_main) as main_phone,
-       r.last_try_at, r.covered, u.display_name as owner_name, r.job_title
+       r.last_try_at, r.covered, u.display_name as owner_name, r.job_title, r.follow_up_action,
+       r.waiting_for
 from ranked r
 left join app.sales_companies c on c.id = r.company_id
 left join app.users u on u.id = r.owner_id and r.covered

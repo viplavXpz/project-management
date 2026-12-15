@@ -72,7 +72,7 @@ describe('buildStatusBody', () => {
 		const r = buildStatusBody(CB, { ...EMPTY_INPUT, followUpOn: '2026-12-04', followUpTime: '15:30' }, 'UNKNOWN');
 		expect(r).toEqual({
 			ok: true,
-			body: { code: 'CB', follow_up_on: '2026-12-04', follow_up_time: '15:30:00' }
+			body: { code: 'CB', follow_up_on: '2026-12-04', follow_up_time: '15:30:00', follow_up_action: 'call' }
 		});
 	});
 	it('refuses a call back without a date, sending nothing', () => {
@@ -118,5 +118,26 @@ describe('a meeting booked on the wrap-up card (QA I2)', () => {
 
 	it('is nothing without a meeting status', () => {
 		expect(bookedMeeting([CB], EMPTY_INPUT, '2026-12-11T10:00:00.000Z', 'UTC')).toBeNull();
+	});
+});
+
+describe('the next action with a status (CRM feedback, 14 Dec)', () => {
+	it('a follow-up status sends the action and what we wait for', () => {
+		const r = buildStatusBody(CB, { ...EMPTY_INPUT, followUpOn: '2026-12-18', action: 'email', waitingFor: ' A reply to my email ' }, 'NR');
+		expect(r).toEqual({
+			ok: true,
+			body: { code: 'CB', follow_up_on: '2026-12-18', follow_up_action: 'email', waiting_for: 'A reply to my email' }
+		});
+	});
+	it('a status without follow-up sends keep_next_action only when the rep chose', () => {
+		expect(buildStatusBody(NR, { ...EMPTY_INPUT }, 'UNKNOWN')).toEqual({ ok: true, body: { code: 'NR' } });
+		expect(buildStatusBody(NR, { ...EMPTY_INPUT, keepNext: false }, 'UNKNOWN')).toEqual({
+			ok: true,
+			body: { code: 'NR', keep_next_action: false }
+		});
+		expect(buildStatusBody(NI, { ...EMPTY_INPUT, keepNext: true }, 'UNKNOWN')).toEqual({
+			ok: true,
+			body: { code: 'NI', keep_next_action: true }
+		});
 	});
 });

@@ -19,7 +19,7 @@
 	import { repZone } from '../rep-zone';
 	import ConnectGoogle from './ConnectGoogle.svelte';
 	import { WHY_NOT } from './composer';
-	import { LENGTHS, clockIn, defaultStart, inputsFor, instantOf, onceOnly, resultOf } from './book-meeting';
+	import { GOOGLE_REFUSALS, LENGTHS, clockIn, defaultStart, inputsFor, instantOf, onceOnly, resultOf } from './book-meeting';
 	import type { GoogleStatus, Meeting, MeetingList, TeamMember } from './types';
 
 	let { personId, onbooked, open = $bindable(false), button = true }: {
@@ -96,6 +96,7 @@
 			{
 				messages: {
 					...WHY_NOT,
+					...GOOGLE_REFUSALS,
 					no_email: 'This person has no email address, so they cannot be invited. Book it without inviting them, or add their address first.',
 					in_the_past: 'That time has already passed.',
 					unknown_team_member: 'One of the people chosen is not on the sales team.'

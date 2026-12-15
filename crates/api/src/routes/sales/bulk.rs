@@ -198,6 +198,7 @@ async fn bulk_change(
                 meeting_at,
                 meeting_remarks,
                 lost_reason,
+                ..Default::default()
             })
         }
         BulkChange::FollowUp {

@@ -58,6 +58,6 @@
 			if (!o) editor.cancel();
 		}}
 	>
-		<StatusForm def={asking} from={row.status} {lostReasons} {today} onsubmit={answered} oncancel={() => editor.cancel()} />
+		<StatusForm def={asking} from={row.status} {lostReasons} {today} person={row} onsubmit={answered} oncancel={() => editor.cancel()} />
 	</Dialog>
 {/if}

@@ -21,10 +21,12 @@ pub struct EntryRow {
     pub ref_id: Option<Uuid>,
     pub twenty_id: Option<String>,
     pub created_at: DateTime<Utc>,
+    /// Edited by its author (CRM feedback, 14 Dec).
+    pub edited_at: Option<DateTime<Utc>>,
 }
 
-pub const ENTRY_COLS: &str =
-    "id, studio_id, person_id, at, actor_id, kind, summary, data, ref_id, twenty_id, created_at";
+pub const ENTRY_COLS: &str = "id, studio_id, person_id, at, actor_id, kind, summary, data, ref_id, \
+     twenty_id, created_at, edited_at";
 
 /// Add an entry; also moves the person's `last_activity_at` forward to `e.at`.
 pub async fn add(
@@ -48,7 +50,11 @@ pub async fn add(
     .await?;
     // A company, list or follow-up edited in a table cell is housekeeping, not activity with
     // the lead: it does not move "Last activity".
-    if e.kind != domain::sales::timeline::EntryKind::Change {
+    // A next action set on its own is planning, not contact: it does not move it either.
+    if !matches!(
+        e.kind,
+        domain::sales::timeline::EntryKind::Change | domain::sales::timeline::EntryKind::NextAction
+    ) {
         sqlx::query(
             "update app.sales_people set last_activity_at = greatest(last_activity_at, $2) where id = $1",
         )

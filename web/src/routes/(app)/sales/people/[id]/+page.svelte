@@ -47,10 +47,12 @@
 	import NoteBox from '$lib/sales/people/NoteBox.svelte';
 	import OutcomeForm from '$lib/sales/people/OutcomeForm.svelte';
 	import PersonHeader from '$lib/sales/people/PersonHeader.svelte';
+	import SetNextAction from '$lib/sales/people/SetNextAction.svelte';
+	import { dueAction, nextActionText, speaksForItself } from '$lib/sales/people/next-action';
 	import Timeline from '$lib/sales/people/Timeline.svelte';
 	import { shortWhen } from '$lib/sales/people/timeline-words';
 	import { currentZone } from '$lib/format';
-	import type { TimelinePage } from '$lib/sales/people/types';
+	import type { TimelineItem, TimelinePage } from '$lib/sales/people/types';
 	import { repZone } from '$lib/sales/rep-zone';
 	import { whatsappHref, whatsappItem } from '$lib/sales/whatsapp/menu';
 	import { wrapUp } from '$lib/sales/wrapup.svelte';
@@ -76,6 +78,15 @@
 		tab = t;
 		await tick();
 		if (scroll) tabsEl?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+	}
+
+	/** The WhatsApp tab, in place (no reload), in view, with its box ready: the header button and
+	 *  the outcome form's "WhatsApp instead" (CRM feedback, 14 Dec). */
+	async function openWhatsApp() {
+		await goto(whatsappHref(person.id) + (queued ? '&queue=today' : ''), { shallow: true, replace: true });
+		await openTab('whatsapp');
+		await tick();
+		tabsEl?.querySelector<HTMLElement>('[data-testid="wa-tab"] textarea')?.focus();
 	}
 
 	// Older timeline entries, fetched on request; a reload starts again from the newest.
@@ -191,8 +202,13 @@
 		url.searchParams.delete('call');
 		replaceState(url.pathname + url.search, page.state);
 	}
+	// A due Email or WhatsApp next action: that is the main button, and the page never dials by
+	// itself (CRM feedback, 14 Dec).
+	const due = $derived(dueAction(person, repZone.today()));
+	const writes = $derived(due === 'email' || due === 'whatsapp');
 	$effect(() => {
 		if (autoCalledFor === personId || !shouldAutoCall(page.url.searchParams)) return;
+		if (writes) return;
 		const s = phone.state;
 		const ready = s.configKnown && (!s.calling || s.narrow || s.dock !== 'offline');
 		// In the calling layout the queue is read first: once called, a lead leaves Today's
@@ -207,11 +223,23 @@
 	const pendingHere = $derived(pending && pending.personId === person.id ? pending : null);
 	let manual = $state(false);
 	let formDirty = $state(false);
-	const formOpen = $derived(pendingHere !== null || manual);
+	// "Change" on your latest outcome in the history (CRM feedback, 14 Dec).
+	let changing = $state<TimelineItem | null>(null);
+	const editing = $derived(
+		changing
+			? { entryId: changing.id, kind: changing.kind === 'call' ? ('call' as const) : ('status' as const), connected: changing.data?.connected === true }
+			: null
+	);
+	const formOpen = $derived(pendingHere !== null || manual || changing !== null);
 	$effect(() => {
 		void personId;
 		manual = false;
+		changing = null;
 	});
+	function closeForm() {
+		manual = false;
+		changing = null;
+	}
 	let narrow = $state(false);
 
 	// ---- The calling layout (opened from Today) ----
@@ -278,8 +306,20 @@
 			{ today: repZone.today(), zone: repZone.zone }
 		)
 	);
-	/** What the next step says, once: never the status the chip beside the name already says. */
-	const nextText = $derived(summaryNext(next, label));
+	/** What the next step says, once: never the status the chip beside the name already says. An
+	 *  Email or WhatsApp action, or one waiting for something, says itself (CRM feedback, 14 Dec). */
+	const nextText = $derived(speaksForItself(person) ? nextActionText(person) : summaryNext(next, label));
+	// "Set next action": not on a closed or parked lead.
+	const canSetNext = $derived(person.lane !== 'closed' && !person.parked);
+	let settingNext = $state(false);
+	let nextTitle = $state('Set next action');
+	async function setNext(title = 'Set next action') {
+		nextTitle = title;
+		// After a send that did the action, read the lead first: the dialog starts from what is
+		// left, never from the action just done (review finding 7).
+		if (title !== 'Set next action') await invalidate(`app:sales_person:${person.id}`);
+		settingNext = true;
+	}
 	const noteWhen = $derived(person.last_note && typeof person.last_note === 'object' && person.last_note.at ? shortWhen(person.last_note.at, currentZone()) : '');
 	const theirTime = $derived(person.time_zone ? localTime(person.time_zone) : '');
 	const showTime = $derived(theirTime !== '' && clockMinutes(theirTime) !== null && showTheirTime(theirTime, localTime(repZone.zone)));
@@ -289,8 +329,12 @@
 
 	const menu = $derived<MenuEntry[]>([
 		{ label: 'Book meeting', onselect: () => (bookOpen = true) },
-		{ label: 'Send brochure', onselect: () => void brochure?.start() },
+		// Greyed, with the reason in its words, when no brochure has a file (CRM feedback, 14 Dec).
+		person.brochure_ready === false
+			? { label: 'Send brochure (no file yet)', disabled: true }
+			: { label: 'Send brochure', onselect: () => void brochure?.start() },
 		...(canMove ? [{ label: 'Move to…', onselect: () => (moving = true) }] : []),
+		...(canSetNext ? [{ label: 'Set next action', onselect: () => setNext() }] : []),
 		{
 			label: 'Add a number',
 			onselect: async () => {
@@ -387,7 +431,7 @@
 				<button
 					type="button"
 					class="btn call"
-					class:quiet={callTone(formOpen) === 'quiet'}
+					class:quiet={callTone(formOpen) === 'quiet' || writes}
 					aria-disabled={callReason ? 'true' : undefined}
 					aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
 					aria-keyshortcuts="Alt+C"
@@ -402,18 +446,16 @@
 				{#if waReason}<span class="call-reason" id="wa-reason-{person.id}" data-testid="wa-reason">{waReason}</span>{/if}
 				<button
 					type="button"
-					class="btn quiet"
+					class="btn"
+					class:quiet={due !== 'whatsapp' || formOpen}
 					aria-disabled={!wa || wa.disabled ? 'true' : undefined}
 					aria-describedby={waReason ? `wa-reason-${person.id}` : callReason ? `call-reason-${person.id}` : undefined}
 					onclick={() => {
-						if (wa && !wa.disabled)
-							void goto(whatsappHref(person.id) + (queued ? '&queue=today' : ''), { shallow: true, replace: true }).then(() =>
-								openTab('whatsapp')
-							);
+						if (wa && !wa.disabled) void openWhatsApp();
 					}}
 					data-testid="person-whatsapp">WhatsApp</button
 				>
-				<button type="button" class="btn quiet" onclick={() => void openTab('email')} data-testid="person-email">Email</button>
+				<button type="button" class="btn" class:quiet={due !== 'email' || formOpen} onclick={() => void openTab('email')} data-testid="person-email">Email</button>
 			</div>
 		</div>
 	{/snippet}
@@ -430,14 +472,18 @@
 	<MoveDialog bind:open={moving} title="Move {person.name}" personIds={[person.id]} />
 {/if}
 <BookMeeting personId={person.id} bind:open={bookOpen} button={false} onbooked={() => booked++} />
-<SendBrochure bind:this={brochure} personId={person.id} button={false} />
+<SetNextAction {person} bind:open={settingNext} title={nextTitle} />
+<SendBrochure bind:this={brochure} personId={person.id} button={false} ready={person.brochure_ready !== false} />
 
 {#if person.do_not_contact}<p class="flag" data-testid="dnc">Marked do not contact.</p>{/if}
 
 <dl class="summary" data-testid="lead-summary">
 	<div>
 		<dt>Next step</dt>
-		<dd data-testid="next-step">{nextText}</dd>
+		<dd data-testid="next-step">
+			{nextText}
+			{#if canSetNext}<button type="button" class="btn quiet small set-next" onclick={() => setNext()} data-testid="set-next-action-open">Set next action</button>{/if}
+		</dd>
 	</div>
 	{#if tries}
 		<div>
@@ -461,25 +507,31 @@
 	/>
 </div>
 
-<div class="body" class:with-form={formOpen && !narrow}>
+<div class="body">
 	<section class="history" aria-labelledby="history-h">
 		<h2 id="history-h">History</h2>
-		<!-- Kept while the sheet is open (it lies over it), so Escape gives the focus back to it. -->
-		<NoteBox personId={person.id} />
-		<Timeline items={entries} more={before !== null} onmore={showOlder} busy={loadingOlder} />
+		{#if formOpen && !narrow}
+			<!-- One card for the call (CRM feedback, 14 Dec): the result, the outcome, the next action
+			     and the note, where the note box stands; the note box comes back once it is saved.
+			     R44: an incoming call's card stands beside it, never over its choices or Save. -->
+			<div class="outcome" use:callBeside={!docked}>
+				<OutcomeForm {person} {editing} onwhatsapp={openWhatsApp} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} onclose={closeForm} />
+			</div>
+		{:else}
+			<!-- Kept while the sheet is open (it lies over it), so Escape gives the focus back to it. -->
+			<NoteBox personId={person.id} />
+		{/if}
+		<Timeline
+			items={entries}
+			more={before !== null}
+			onmore={showOlder}
+			busy={loadingOlder}
+			onchanged={() => void invalidate(`app:sales_person:${person.id}`)}
+			onchange={(i) => {
+				changing = i;
+			}}
+		/>
 	</section>
-
-	{#if !narrow}
-		<aside class="outcome" aria-label="Outcome">
-			{#if formOpen}
-				<!-- R44: an incoming call's card stands left of the form, never over its choices or Save
-				     (the call card itself is in the header). -->
-				<div use:callBeside={!docked}>
-					<OutcomeForm {person} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} onclose={() => (manual = false)} />
-				</div>
-			{/if}
-		</aside>
-	{/if}
 </div>
 
 {#if narrow}
@@ -489,11 +541,11 @@
 		title="Outcome for {person.name}"
 		dismissible={pendingHere === null && !formDirty}
 		onOpenChange={(o) => {
-			if (!o && !pendingHere) manual = false;
+			if (!o && !pendingHere) closeForm();
 		}}
 	>
 		<div class="sheet-form">
-			<OutcomeForm {person} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} bind:dirty={formDirty} bare onclose={() => (manual = false)} />
+			<OutcomeForm {person} {editing} onwhatsapp={openWhatsApp} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} bind:dirty={formDirty} bare onclose={closeForm} />
 		</div>
 		<!-- Last, so the sheet's first field keeps the focus on open and Enter never hangs up. -->
 		<SheetHangUp />
@@ -508,9 +560,9 @@
 			{:else if value === 'calls'}
 				<CallsTab personId={person.id} />
 			{:else if value === 'whatsapp'}
-				<WhatsAppTab personId={person.id} />
+				<WhatsAppTab personId={person.id} onactiondone={() => setNext('What next?')} />
 			{:else if value === 'email'}
-				<EmailTab personId={person.id} />
+				<EmailTab personId={person.id} onactiondone={() => setNext('What next?')} />
 			{:else if value === 'company' && person.company_id}
 				<CompanyPeople people={person.colleagues} companyId={person.company_id} companyName={person.company_name ?? 'this company'} />
 			{/if}
@@ -521,6 +573,10 @@
 </div>
 
 <style>
+	.set-next {
+		margin-left: var(--space-2);
+		font: var(--t-label);
+	}
 	/* The calling layout: the 280 px queue at the left of the lead (wide screens only). */
 	.calling.queued {
 		display: grid;
@@ -711,44 +767,22 @@
 		align-items: start;
 		margin-bottom: var(--space-6);
 	}
-	.body.with-form {
-		grid-template-columns: minmax(0, 1fr) minmax(22rem, 26rem);
-	}
+
 	.history h2 {
 		margin: 0 0 var(--space-3);
 		font: var(--t-strong);
 	}
-	/* The panel fits the window, below the call card while it holds the top of the page. */
+	/* The card fits the window (1366 x 768 with Save and next in view), below the call card while
+	   it holds the top of the page. It stands at the top of History, in the page's flow. */
 	.outcome {
 		--outcome-top: calc(var(--top) + var(--space-4) + var(--call-pin, 0px));
 		--outcome-max: calc(100dvh - var(--outcome-top) - var(--space-4) - var(--page-bottom, 0px));
-		position: sticky;
-		top: var(--outcome-top);
 		min-width: 0;
+		max-width: 52rem;
+		margin-bottom: var(--space-4);
 	}
 	:global(html[data-call-card][data-call-head]) .outcome {
 		--call-pin: calc(var(--call-card-h) + var(--space-3));
 	}
-	@media (max-width: 1023px) {
-		.calling:not(.queued) .body.with-form {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.calling:not(.queued) .outcome {
-			position: static;
-			order: -1;
-			--outcome-max: none;
-		}
-	}
-	/* Beside the queue the lead is narrower than the window says: the outcome form keeps its
-	   column beside the history while the lead has room for both (1,280 px with the column). */
-	@container lead (max-width: 743px) {
-		.body.with-form {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.outcome {
-			position: static;
-			order: -1;
-			--outcome-max: none;
-		}
-	}
+
 </style>

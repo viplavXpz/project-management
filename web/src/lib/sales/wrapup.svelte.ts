@@ -17,6 +17,9 @@ export interface PendingWrapUp {
 	source: CallSource;
 	/** The person's name, to say who a kept call was with when it can no longer be wrapped up. */
 	name?: string;
+	/** "Call from my phone": one key per press (kept across a reload), sent with the save, so the
+	 *  same press saved twice is one call and a new press is a new call (CRM feedback, 14 Dec). */
+	key?: string;
 }
 
 // Plain state made reactive with `createSubscriber` (no runes here, so the unit tests can run it

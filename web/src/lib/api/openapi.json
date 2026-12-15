@@ -14991,6 +14991,93 @@
         ]
       }
     },
+    "/api/sales/timeline/{entry_id}": {
+      "delete": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "delete_entry",
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "not_your_entry"
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "cannot_edit or real_call"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "sales"
+        ],
+        "operationId": "edit_entry",
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntryEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "not_your_entry"
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "cannot_edit"
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/sales/today": {
       "get": {
         "tags": [
@@ -21114,6 +21201,17 @@
           "name": {
             "type": "string"
           },
+          "next_action": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NextActionBody",
+                "description": "Start with a next action (CRM feedback, 14 Dec)."
+              }
+            ]
+          },
           "phones": {
             "type": "array",
             "items": {
@@ -22122,6 +22220,13 @@
                   "null"
                 ]
               },
+              "follow_up_action": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The next action and what we are waiting for (CRM feedback, 14 Dec)."
+              },
               "follow_up_on": {
                 "type": [
                   "string",
@@ -22190,6 +22295,12 @@
               "status_label": {
                 "type": "string",
                 "description": "The status's name."
+              },
+              "waiting_for": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           }
@@ -22499,11 +22610,16 @@
           "subject",
           "body",
           "unknown_tokens",
-          "has_attachment"
+          "has_attachment",
+          "for_follow_ups"
         ],
         "properties": {
           "body": {
             "type": "string"
+          },
+          "for_follow_ups": {
+            "type": "boolean",
+            "description": "The template an Email next action opens with."
           },
           "has_attachment": {
             "type": "boolean"
@@ -22571,6 +22687,10 @@
           "body": {
             "type": "string"
           },
+          "for_follow_ups": {
+            "type": "boolean",
+            "description": "Ticking it unticks any other."
+          },
           "id": {
             "type": [
               "string",
@@ -22605,6 +22725,7 @@
           "name",
           "subject",
           "body",
+          "for_follow_ups",
           "active"
         ],
         "properties": {
@@ -22623,6 +22744,10 @@
                 "$ref": "#/components/schemas/EmailTemplateFile"
               }
             ]
+          },
+          "for_follow_ups": {
+            "type": "boolean",
+            "description": "The template an Email next action opens with (CRM feedback, 14 Dec)."
           },
           "id": {
             "type": "string",
@@ -22742,6 +22867,35 @@
             "description": "`not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out` or `bounced`."
           }
         }
+      },
+      "EntryEdit": {
+        "type": "object",
+        "description": "`PATCH /api/sales/timeline/{entry_id}`: edit your own entry (CRM feedback, 14 Dec). `text`\nedits a note or an outcome's note; `connected` and `status` change your latest outcome.",
+        "properties": {
+          "connected": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SetStatus"
+              }
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "EraseBody": {
         "type": "object",
@@ -23629,6 +23783,15 @@
             "format": "uuid"
           }
         }
+      },
+      "FollowUpAction": {
+        "type": "string",
+        "description": "What the next action on a lead is (CRM feedback, 14 Dec): it rides on the follow-up date.\nNo action on a follow-up reads as a call (every follow-up before it was one).",
+        "enum": [
+          "call",
+          "email",
+          "whatsapp"
+        ]
       },
       "FollowUpSettings": {
         "type": "object",
@@ -25075,6 +25238,13 @@
               "type": "string"
             },
             "description": "Reasons for \"not going ahead\"."
+          },
+          "waiting_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a next action can be waiting for (CRM feedback, 14 Dec). Not sent: left as it is."
           }
         }
       },
@@ -27015,6 +27185,36 @@
         },
         "additionalProperties": false
       },
+      "NextActionBody": {
+        "type": "object",
+        "description": "A next action given with a new lead.",
+        "required": [
+          "on",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/FollowUpAction"
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "waiting_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At most 200 characters."
+          }
+        }
+      },
       "NextDate": {
         "type": "object",
         "description": "A project's next date.",
@@ -28203,6 +28403,17 @@
               "null"
             ]
           },
+          "follow_up_action": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FollowUpAction",
+                "description": "\"Set next action\" (CRM feedback, 14 Dec): `call`, `email` or `whatsapp`; `null` clears."
+              }
+            ]
+          },
           "follow_up_on": {
             "type": [
               "string",
@@ -28266,6 +28477,13 @@
             "type": "string",
             "format": "date-time",
             "description": "The person's `updated_at` as read; a person changed since answers `409 stale`."
+          },
+          "waiting_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What we are waiting for, at most 200 characters; `null` clears."
           },
           "whatsapp_opt_out": {
             "type": [
@@ -28512,9 +28730,14 @@
           "updated_at",
           "phones",
           "colleagues",
-          "counts"
+          "counts",
+          "brochure_ready"
         ],
         "properties": {
+          "brochure_ready": {
+            "type": "boolean",
+            "description": "Some brochure template has a file or a link, so Send brochure has something to send (CRM\nfeedback, 14 Dec: greyed with the reason otherwise)."
+          },
           "colleagues": {
             "type": "array",
             "items": {
@@ -28563,6 +28786,13 @@
           },
           "email_opt_out": {
             "type": "boolean"
+          },
+          "follow_up_action": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next action (`call`, `email`, `whatsapp`; none is a call) and what we are waiting for\n(CRM feedback, 14 Dec)."
           },
           "follow_up_on": {
             "type": [
@@ -28751,6 +28981,12 @@
             "format": "date-time",
             "description": "Send back with an edit: a changed person answers `409 stale`."
           },
+          "waiting_for": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "whatsapp_opt_out": {
             "type": "boolean"
           }
@@ -28819,6 +29055,13 @@
               "boolean",
               "null"
             ]
+          },
+          "follow_up_action": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next action (`call`, `email`, `whatsapp`; none is a call) and what we are waiting for\n(CRM feedback, 14 Dec)."
           },
           "follow_up_on": {
             "type": [
@@ -28990,6 +29233,12 @@
             ],
             "format": "date-time",
             "description": "Send back with a save of the person."
+          },
+          "waiting_for": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "whatsapp_opt_out": {
             "type": [
@@ -33811,12 +34060,17 @@
         "required": [
           "id",
           "thread_id",
-          "to"
+          "to",
+          "next_action_cleared"
         ],
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "next_action_cleared": {
+            "type": "boolean",
+            "description": "It did the lead's Email next action that was due, which is now cleared: the page asks\n\"What next?\" (CRM feedback, 14 Dec)."
           },
           "thread_id": {
             "type": "string",
@@ -33888,6 +34142,17 @@
           "code": {
             "type": "string"
           },
+          "follow_up_action": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FollowUpAction",
+                "description": "The next action with the follow-up (a status that needs one): Call when not sent."
+              }
+            ]
+          },
           "follow_up_on": {
             "type": [
               "string",
@@ -33900,6 +34165,13 @@
               "string",
               "null"
             ]
+          },
+          "keep_next_action": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A status that needs no follow-up, on a lead with a next action: keep it (`true`) or remove\nit (`false`). Not sent: kept, except on a closed status, which removes it (the owner's\nrule, 14 Dec)."
           },
           "lost_reason": {
             "type": [
@@ -33919,6 +34191,13 @@
               "string",
               "null"
             ]
+          },
+          "waiting_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What we are waiting for, with the follow-up: a value of the studio's list or the rep's\nown words, at most 200 characters."
           }
         }
       },
@@ -34558,7 +34837,8 @@
         "type": "object",
         "required": [
           "statuses",
-          "lost_reasons"
+          "lost_reasons",
+          "waiting_for"
         ],
         "properties": {
           "lost_reasons": {
@@ -34572,6 +34852,13 @@
             "items": {
               "$ref": "#/components/schemas/StatusView"
             }
+          },
+          "waiting_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a next action can be waiting for (CRM feedback, 14 Dec)."
           }
         }
       },
@@ -35379,7 +35666,10 @@
           "at",
           "kind",
           "summary",
-          "data"
+          "data",
+          "mine",
+          "edited",
+          "can_undo"
         ],
         "properties": {
           "actor_id": {
@@ -35399,8 +35689,16 @@
             "type": "string",
             "format": "date-time"
           },
+          "can_undo": {
+            "type": "boolean",
+            "description": "The caller's latest outcome on the lead, which can still be changed or deleted (nothing\nchanged the lead since)."
+          },
           "data": {
             "description": "The keys stay in `data` (`from`, `to`)."
+          },
+          "edited": {
+            "type": "boolean",
+            "description": "Edited by its author: the page says \"(edited)\"."
           },
           "from_label": {
             "type": [
@@ -35416,6 +35714,10 @@
           "kind": {
             "type": "string",
             "description": "`note`, `status`, `owner`, `import`, `meeting`, `whatsapp`, `email`, `call` or `onboarded`."
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "The caller wrote it: they may edit it (CRM feedback, 14 Dec)."
           },
           "ref_id": {
             "type": [
@@ -35625,6 +35927,13 @@
                 "format": "date-time",
                 "description": "A timed call-back's moment (its time on the rep's clock), for the 5-minute reminder."
               },
+              "follow_up_action": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The next action (`call`, `email`, `whatsapp`; none is a call) and what we are waiting for\n(CRM feedback, 14 Dec): the row's main button follows it."
+              },
               "follow_up_on": {
                 "type": [
                   "string",
@@ -35688,6 +35997,12 @@
               "status_label": {
                 "type": "string",
                 "description": "The status's name."
+              },
+              "waiting_for": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           }
@@ -37170,11 +37485,16 @@
       "WaSendResult": {
         "type": "object",
         "required": [
-          "message"
+          "message",
+          "next_action_cleared"
         ],
         "properties": {
           "message": {
             "$ref": "#/components/schemas/WaMessage"
+          },
+          "next_action_cleared": {
+            "type": "boolean",
+            "description": "It did the lead's WhatsApp next action that was due, now cleared: the page asks \"What\nnext?\" (CRM feedback, 14 Dec)."
           }
         }
       },
@@ -38138,6 +38458,14 @@
               }
             ]
           },
+          "client_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "\"Call from my phone\": one key per press (CRM feedback, 14 Dec). The same key saved again\nanswers the first save instead of a second call; a new press is a new call."
+          },
           "connected": {
             "type": "boolean"
           },
@@ -38178,7 +38506,8 @@
         "required": [
           "tries",
           "parked",
-          "moving_on"
+          "moving_on",
+          "replayed"
         ],
         "properties": {
           "follow_up_on": {
@@ -38219,6 +38548,10 @@
           },
           "parked": {
             "type": "boolean"
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "The same \"Call from my phone\" press saved again: the first save stands, nothing new."
           },
           "tries": {
             "type": "integer",
