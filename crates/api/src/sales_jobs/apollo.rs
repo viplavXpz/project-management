@@ -2,10 +2,18 @@
 //! leads to Apollo's `bulk_match` in batches of 10, each answer written in its own transaction
 //! in the system context, until every lead went or 150 seconds passed (then a follow-up job).
 //!
-//! Before each call the batch's leads that ask for a number point at a fresh request whose
-//! token travels in the webhook address; only its hash is kept. Out of credits or a refused
-//! key stops the press (the import page says why); a busy or silent Apollo retries the job;
-//! any other refusal of one batch marks that batch done (no number) and goes on.
+//! A batch is all leads that want a number or all that do not (Apollo reveals, and charges,
+//! numbers for a whole request). Just before the call the batch is taken (`claim`): its leads
+//! count as sent and are never sent again, and when it asks for numbers they wait on a fresh
+//! request whose token travels in the webhook address (only its hash is kept).
+//!
+//! - Out of credits, a refused key, no key: the batch is given back and the press stops (the
+//!   import page says why).
+//! - Busy or not reachable (Apollo surely did nothing): the batch is given back and the job
+//!   tries again later.
+//! - No answer after sending (a timeout): Apollo may have done it, so nothing is sent again;
+//!   the leads keep waiting for numbers that may still come.
+//! - Any other refusal of one batch: its leads get nothing (no number) and the press goes on.
 
 use std::time::{Duration, Instant};
 
@@ -88,20 +96,17 @@ pub async fn run_batches(
                 fetch_db::finish(c, fetch_id, now).await?;
                 return Ok(Some((fetch, leads, None)));
             }
-            let phones: Vec<Uuid> = leads
-                .iter()
-                .filter(|l| l.want_phone)
-                .map(|l| l.person_id)
-                .collect();
-            let token = if phones.is_empty() {
-                None
+            // A batch is uniform: all want a number, or none does.
+            let token = if leads.iter().any(|l| l.want_phone) {
+                Some(
+                    auth::google::random_token()
+                        .map_err(|_| sqlx::Error::Protocol("no randomness".into()))?,
+                )
             } else {
-                let token = auth::google::random_token()
-                    .map_err(|_| sqlx::Error::Protocol("no randomness".into()))?;
-                fetch_db::add_request(c, studio, fetch_id, &phones, &token_hash(&token), now)
-                    .await?;
-                Some(token)
+                None
             };
+            let hash = token.as_deref().map(token_hash);
+            fetch_db::claim(c, studio, fetch_id, &leads, hash.as_deref(), now).await?;
             Ok(Some((fetch, leads, token)))
         })
         .await
@@ -115,7 +120,7 @@ pub async fn run_batches(
 
         // 2. Ask Apollo (outside any transaction).
         let Some(client) = state.sales.apollo.client.clone() else {
-            stop(state, studio, fetch_id, "not_set_up").await?;
+            give_back(state, studio, fetch_id, &leads, Some("not_set_up")).await?;
             return Ok(Step::Stopped);
         };
         let details: Vec<MatchDetail> = leads.iter().map(detail).collect();
@@ -125,18 +130,31 @@ pub async fn run_batches(
         let answers = match client.bulk_match(&details, url.as_deref()).await {
             Ok(found) => found,
             Err(ApolloError::OutOfCredits) => {
-                stop(state, studio, fetch_id, "out_of_credits").await?;
+                give_back(state, studio, fetch_id, &leads, Some("out_of_credits")).await?;
                 return Ok(Step::Stopped);
             }
             Err(ApolloError::KeyRefused | ApolloError::Forbidden(_)) => {
-                stop(state, studio, fetch_id, "key_refused").await?;
+                give_back(state, studio, fetch_id, &leads, Some("key_refused")).await?;
                 return Ok(Step::Stopped);
             }
             Err(ApolloError::NotSetUp) => {
-                stop(state, studio, fetch_id, "not_set_up").await?;
+                give_back(state, studio, fetch_id, &leads, Some("not_set_up")).await?;
                 return Ok(Step::Stopped);
             }
-            Err(e) if e.is_transient() => return Err(JobError::Retry(e.to_string())),
+            Err(e) if e.is_transient() => {
+                give_back(state, studio, fetch_id, &leads, None).await?;
+                return Err(JobError::Retry(e.to_string()));
+            }
+            Err(ApolloError::Unanswered(e)) => {
+                // Apollo may have done it: never sent again; numbers may still come.
+                tracing::warn!("apollo fetch: a batch got no answer: {e}");
+                batches += 1;
+                if max_batches.is_some_and(|m| batches >= m) || started.elapsed() >= budget {
+                    let done = fetch.done + leads.len() as i32;
+                    return Ok(Step::More(done));
+                }
+                continue;
+            }
             Err(e) => {
                 tracing::warn!("apollo fetch: a batch was refused: {e}");
                 vec![None; leads.len()]
@@ -190,6 +208,26 @@ async fn record(
         Ok(fetch_db::get(c, fetch.id).await?.map_or(0, |f| f.done))
     })
     .await
+}
+
+/// Give a taken batch back (Apollo surely did nothing), and stop the press when `reason`.
+async fn give_back(
+    state: &AppState,
+    studio: StudioId,
+    fetch_id: Uuid,
+    leads: &[BatchLead],
+    reason: Option<&str>,
+) -> Result<(), JobError> {
+    let now = state.clock.now();
+    db::sales::with_system(&state.db, studio, async |c| {
+        fetch_db::release(c, fetch_id, leads).await?;
+        match reason {
+            Some(r) => fetch_db::stop(c, fetch_id, r, now).await,
+            None => Ok(()),
+        }
+    })
+    .await
+    .map_err(|e| JobError::Retry(e.to_string()))
 }
 
 async fn stop(

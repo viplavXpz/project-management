@@ -86,6 +86,10 @@ pub enum ApolloError {
     /// Apollo refused the key for this call.
     #[error("Check the Apollo key")]
     KeyRefused,
+    /// The request went out but no answer came back (a timeout, a dropped connection): Apollo
+    /// may have done it. Never sent again (it would be paid twice).
+    #[error("Apollo did not answer: {0}")]
+    Unanswered(String),
 }
 
 impl ApolloError {
@@ -158,7 +162,14 @@ impl ApolloHttp {
                 .header("Cache-Control", "no-cache")
                 .send()
                 .await
-                .map_err(|e| ApolloError::Unavailable(e.without_url().to_string()))?;
+                .map_err(|e| {
+                    // Not connected: nothing reached Apollo. Anything else may have.
+                    if e.is_connect() {
+                        ApolloError::Unavailable(e.without_url().to_string())
+                    } else {
+                        ApolloError::Unanswered(e.without_url().to_string())
+                    }
+                })?;
             let status = res.status();
             if status.as_u16() == 429 {
                 if tries >= self.retries {
@@ -183,7 +194,7 @@ impl ApolloHttp {
             let text = res
                 .text()
                 .await
-                .map_err(|e| ApolloError::Unavailable(e.without_url().to_string()))?;
+                .map_err(|e| ApolloError::Unanswered(e.without_url().to_string()))?;
             let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
             if status.is_success() {
                 return Ok(body);
@@ -409,6 +420,7 @@ pub struct FakeApollo {
     lists: Arc<Mutex<Vec<FakeList>>>,
     people: Arc<Mutex<Vec<FakePerson>>>,
     webhooks: Arc<Mutex<Vec<(String, Value)>>>,
+    match_requests: Arc<Mutex<Vec<(bool, Vec<String>)>>>,
     calls: Arc<Mutex<Vec<String>>>,
     fail: Arc<Mutex<Option<ApolloError>>>,
 }
@@ -446,6 +458,14 @@ impl FakeApollo {
     /// them to the app to play Apollo's part.
     pub fn take_webhooks(&self) -> Vec<(String, Value)> {
         std::mem::take(&mut *self.webhooks.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Every `bulk_match`: whether it asked for numbers, and the Apollo ids it named.
+    pub fn match_requests(&self) -> Vec<(bool, Vec<String>)> {
+        self.match_requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Every call, as `lists`, `contacts:<list>:<page>` or `bulk_match:<n>[:phones]`.
@@ -513,6 +533,13 @@ impl Apollo for FakeApollo {
     ) -> Result<Vec<Option<MatchedPerson>>, ApolloError> {
         let phones = if webhook_url.is_some() { ":phones" } else { "" };
         self.log(format!("bulk_match:{}{phones}", people.len()));
+        self.match_requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((
+                webhook_url.is_some(),
+                people.iter().map(|p| p.apollo_id.clone()).collect(),
+            ));
         if let Some(e) = self.failure() {
             return Err(e);
         }
@@ -841,5 +868,22 @@ mod tests {
         f.bulk_match(&[detail("a1")], None).await.unwrap();
         assert!(f.take_webhooks().is_empty());
         assert_eq!(f.calls(), vec!["bulk_match:3:phones", "bulk_match:1"]);
+    }
+
+    #[tokio::test]
+    async fn the_fake_keeps_who_was_asked_and_how() {
+        let f = FakeApollo::new().with_person("a1", None, &[]);
+        f.bulk_match(&[detail("a1"), detail("a2")], Some("http://x/n/t"))
+            .await
+            .unwrap();
+        f.bulk_match(&[detail("a3")], None).await.unwrap();
+        assert_eq!(
+            f.match_requests(),
+            vec![
+                (true, vec!["a1".to_string(), "a2".to_string()]),
+                (false, vec!["a3".to_string()])
+            ]
+        );
+        assert!(!ApolloError::Unanswered("timed out".into()).is_transient());
     }
 }

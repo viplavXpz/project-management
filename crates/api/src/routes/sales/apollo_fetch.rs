@@ -107,7 +107,8 @@ pub struct FetchView {
     pub import_id: Option<Uuid>,
     /// `running` | `done` | `stopped`.
     pub state: String,
-    /// When stopped: `out_of_credits` | `key_refused` | `not_set_up`.
+    /// When stopped: `out_of_credits` | `key_refused` | `not_set_up` | `failed` (the job died;
+    /// a press with no sign of life for an hour reads as stopped).
     pub stop_reason: Option<String>,
     pub want_phone: bool,
     pub total: i32,

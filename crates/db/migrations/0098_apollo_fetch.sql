@@ -26,6 +26,9 @@ create table app.sales_apollo_fetches (
     emails_found   int not null default 0 check (emails_found >= 0),
     numbers_asked  int not null default 0 check (numbers_asked >= 0),
     created_at     timestamptz not null,
+    -- The job's last sign of life: a press still "running" an hour after it reads as stopped
+    -- (its job died), and its leads are free again.
+    heartbeat_at   timestamptz not null,
     finished_at    timestamptz null,
     unique (id, studio_id),
     foreign key (import_job_id, studio_id) references app.sales_import_jobs (id, studio_id)
@@ -58,7 +61,8 @@ create table app.sales_apollo_fetch_people (
     n                 int not null,
     want_email        boolean not null,
     want_phone        boolean not null,
-    -- When its batch went to Apollo (null: not yet).
+    -- When its batch was taken for Apollo, just before the call (null: not yet). Never sent
+    -- again once set: a call that got no answer is not paid twice.
     sent_at           timestamptz null,
     request_id        uuid null,
     -- Apollo's id of the person it matched (the webhook names people by it).

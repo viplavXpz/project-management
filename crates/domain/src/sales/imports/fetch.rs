@@ -13,6 +13,10 @@ pub const MAX_PER_PRESS: usize = 500;
 pub const BATCH: usize = 10;
 /// How long a lead waits for its number before it reads "Apollo found no number".
 pub const NUMBER_WAIT_HOURS: i64 = 24;
+/// A press "running" with no sign of its job for this long has died (the job runs at most
+/// 5 minutes a try, 4 tries, backing off 30 s, 2 and 8 minutes): it reads as stopped, and its
+/// leads are free for another press.
+pub const STALE_AFTER_MINUTES: i64 = 60;
 
 /// Studio setting "imports.apollo_credits": what Apollo charges per email and per phone number
 /// (legacy plans differ). Not on a settings screen; the defaults are Apollo's current rates.

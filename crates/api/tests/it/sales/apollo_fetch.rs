@@ -250,10 +250,15 @@ async fn emails_fill_only_empty_fields(pool: PgPool) {
     .await
     .unwrap();
     l.run_jobs().await;
-    // Two batches: ten, then eight, both asking for numbers.
+    // The twelve that want a number first (ten, then two), then the six that only want an
+    // email, without asking Apollo for numbers.
     assert_eq!(
         bulk_calls(&f),
-        vec!["bulk_match:10:phones", "bulk_match:8:phones"]
+        vec![
+            "bulk_match:10:phones",
+            "bulk_match:2:phones",
+            "bulk_match:6"
+        ]
     );
     assert_eq!(
         email_of(&l, "ap0").await.as_deref(),
@@ -322,12 +327,12 @@ async fn numbers_arrive_through_the_webhook(pool: PgPool) {
         phones_of(&l, "ap0").await,
         vec![("+919876220000".into(), true, true)]
     );
-    // A lead whose only number is unreadable: Apollo's is added, the main stays.
+    // A lead whose only number is unreadable: Apollo's is added and becomes the main one.
     let ap2 = phones_of(&l, "ap2").await;
     assert_eq!(ap2.len(), 2, "{ap2:?}");
-    assert!(ap2.contains(&("12345".into(), true, false)), "{ap2:?}");
+    assert!(ap2.contains(&("12345".into(), false, false)), "{ap2:?}");
     assert!(
-        ap2.contains(&("+919876220002".into(), false, true)),
+        ap2.contains(&("+919876220002".into(), true, true)),
         "{ap2:?}"
     );
     assert_eq!(number_line(&l, &l.lead, "ap0").await, Value::Null);
@@ -362,17 +367,17 @@ async fn a_token_works_once_and_only_for_its_leads(pool: PgPool) {
     l.run_jobs().await;
     let hooks = f.take_webhooks();
     let (url, body) = &hooks[0];
-    // The first request's body also names ap10, a lead of the second request.
+    // The first request's body also names ap22, a lead of the second request.
     let mut sneaky = body.clone();
     sneaky["people"].as_array_mut().unwrap().push(
-        json!({"id": "person-ap10", "phone_numbers": [{"sanitized_number": "+919999999999"}]}),
+        json!({"id": "person-ap22", "phone_numbers": [{"sanitized_number": "+919999999999"}]}),
     );
     assert_eq!(deliver(&l, url, &sneaky).await, StatusCode::OK);
     assert!(
-        phones_of(&l, "ap10").await.is_empty(),
+        phones_of(&l, "ap22").await.is_empty(),
         "not a lead of that request"
     );
-    assert_eq!(number_line(&l, &l.lead, "ap10").await, "waiting");
+    assert_eq!(number_line(&l, &l.lead, "ap22").await, "waiting");
     // Used: nothing more.
     let again = json!({"people": [{"id": "person-ap4", "phone_numbers": [{"sanitized_number": "+919888888888"}]}]});
     assert_eq!(deliver(&l, url, &again).await, StatusCode::NOT_FOUND);
@@ -393,7 +398,7 @@ async fn a_token_works_once_and_only_for_its_leads(pool: PgPool) {
         .set(l.h.clock.now() + chrono::Duration::hours(24) + chrono::Duration::minutes(1));
     let (url2, body2) = &hooks[1];
     assert_eq!(deliver(&l, url2, body2).await, StatusCode::NOT_FOUND);
-    assert!(phones_of(&l, "ap10").await.is_empty());
+    assert!(phones_of(&l, "ap22").await.is_empty());
     // Only the hash is kept.
     let token = &url2[url2.rfind('/').unwrap() + 1..];
     assert_eq!(
@@ -440,7 +445,7 @@ async fn nothing_is_fetched_twice(pool: PgPool) {
         (Some(1), Some(0)),
         "{p}"
     );
-    assert_eq!(bulk_calls(&f).len(), 2);
+    assert_eq!(bulk_calls(&f).len(), 3);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -534,4 +539,85 @@ async fn a_rep_sees_the_wait_on_their_lead(pool: PgPool) {
         .unwrap();
     let rep = l.h.session_for(l.w.rep_a).await;
     assert_eq!(number_line(&l, &rep, "ap0").await, "waiting");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_with_a_number_is_never_in_a_phones_call(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported(pool, &f).await;
+    press(&l, json!({ "import_id": import, "phones": true })).await;
+    l.run_jobs().await;
+    let asked = f.match_requests();
+    let mut seen: Vec<String> = Vec::new();
+    for (phones, ids) in &asked {
+        for id in ids {
+            let i: usize = id.trim_start_matches("ap").parse().unwrap();
+            if *phones {
+                assert!(
+                    i % 2 == 0,
+                    "{id} has a number but went out asking for numbers"
+                );
+            }
+            assert!(!seen.contains(id), "{id} was sent twice");
+            seen.push(id.clone());
+        }
+    }
+    assert_eq!(seen.len(), 18);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unanswered_call_is_never_sent_again(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported(pool, &f).await;
+    // Apollo may have done it (a timeout after sending): never pay twice.
+    f.fail_with(ApolloError::Unanswered("timed out".into()));
+    let (_, v) = press(&l, json!({ "import_id": import, "phones": true })).await;
+    l.run_jobs().await;
+    l.run_jobs().await;
+    let asked: Vec<String> = f
+        .match_requests()
+        .into_iter()
+        .flat_map(|(_, ids)| ids)
+        .collect();
+    let mut unique = asked.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!((asked.len(), unique.len()), (18, 18), "{asked:?}");
+    let (_, v) = l
+        .get(
+            &format!("/api/sales/apollo/fetches/{}", v["id"].as_str().unwrap()),
+            &l.lead,
+        )
+        .await;
+    assert_eq!(
+        (v["state"].as_str(), v["done"].as_i64()),
+        (Some("done"), Some(18)),
+        "{v}"
+    );
+    // Its numbers may still come: the leads wait.
+    assert_eq!(number_line(&l, &l.lead, "ap0").await, "waiting");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_press_whose_job_died_lets_go_of_its_leads(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported(pool, &f).await;
+    let (_, v) = press(&l, json!({ "import_id": import, "phones": true })).await;
+    // The job never ran, and an hour has passed.
+    l.h.clock
+        .set(l.h.clock.now() + chrono::Duration::hours(1) + chrono::Duration::minutes(1));
+    let (_, v) = l
+        .get(
+            &format!("/api/sales/apollo/fetches/{}", v["id"].as_str().unwrap()),
+            &l.lead,
+        )
+        .await;
+    assert_eq!(
+        (v["state"].as_str(), v["stop_reason"].as_str()),
+        (Some("stopped"), Some("failed")),
+        "{v}"
+    );
+    let (st, v) = press(&l, json!({ "import_id": import, "phones": true })).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    assert_eq!(v["total"], 18);
 }
