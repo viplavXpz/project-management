@@ -411,6 +411,8 @@ type FakeList = (ApolloList, Vec<Value>);
 
 /// A fake person `bulk_match` finds: Apollo id, email, numbers.
 type FakePerson = (String, Option<String>, Vec<String>);
+/// A `bulk_match` the fake was asked: whether it asked for numbers, and the Apollo ids.
+pub type MatchRequest = (bool, Vec<String>);
 
 /// A stand-in for tests and the dev server: lists, contacts and matchable people given up
 /// front, a log of every call made (to prove an import only ever reads), and the webhooks a
@@ -420,7 +422,7 @@ pub struct FakeApollo {
     lists: Arc<Mutex<Vec<FakeList>>>,
     people: Arc<Mutex<Vec<FakePerson>>>,
     webhooks: Arc<Mutex<Vec<(String, Value)>>>,
-    match_requests: Arc<Mutex<Vec<(bool, Vec<String>)>>>,
+    match_requests: Arc<Mutex<Vec<MatchRequest>>>,
     calls: Arc<Mutex<Vec<String>>>,
     fail: Arc<Mutex<Option<ApolloError>>>,
 }
@@ -461,7 +463,7 @@ impl FakeApollo {
     }
 
     /// Every `bulk_match`: whether it asked for numbers, and the Apollo ids it named.
-    pub fn match_requests(&self) -> Vec<(bool, Vec<String>)> {
+    pub fn match_requests(&self) -> Vec<MatchRequest> {
         self.match_requests
             .lock()
             .unwrap_or_else(|e| e.into_inner())

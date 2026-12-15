@@ -554,7 +554,7 @@ async fn a_lead_with_a_number_is_never_in_a_phones_call(pool: PgPool) {
             let i: usize = id.trim_start_matches("ap").parse().unwrap();
             if *phones {
                 assert!(
-                    i % 2 == 0,
+                    i.is_multiple_of(2),
                     "{id} has a number but went out asking for numbers"
                 );
             }
