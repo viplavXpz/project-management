@@ -424,7 +424,7 @@
 		margin-bottom: var(--space-3);
 	}
 	.controls .btn {
-		min-height: 44px;
+		min-height: var(--hit);
 	}
 	.nav {
 		display: inline-flex;

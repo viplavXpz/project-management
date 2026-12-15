@@ -115,7 +115,7 @@ test('each Sales settings page names itself in its h1', async ({ page, request }
 		['whatsapp', 'WhatsApp'],
 		['email', 'Email templates'],
 		['board', 'Team board'],
-		['reasons', 'Closing reasons']
+		['reasons', 'Reasons and waiting for']
 	] as const) {
 		await page.goto(`/settings/sales/${slug}`);
 		await hydrated(page);
@@ -125,18 +125,16 @@ test('each Sales settings page names itself in its h1', async ({ page, request }
 	}
 });
 
-test('Team board: each rule is a sentence with its numbers inside, and the saved numbers are the same', async ({ page, request }) => {
+test('Team board: each rule is a row (label and hint left, number box right), and the saved numbers are the same', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await signInAs(page, f.lead.email);
 	await page.goto('/settings/sales/board');
 	await hydrated(page);
 	const pickup = page.getByTestId('rule-pickup');
-	await expect(pickup).toContainText('Flag a rep whose answer rate is below');
-	await expect(pickup).toContainText('% of the team average, measured over the last');
-	await expect(pickup).toContainText('working days, once they have made at least');
-	await expect(pickup).toContainText('calls in that time.');
+	await expect(pickup).toContainText('Answer rate below');
+	await expect(pickup).toContainText('Measured over the last');
+	await expect(pickup).toContainText('Once they have made at least');
 	await expect(page.getByTestId('rule-late')).toContainText('Flag a rep with more than');
-	await expect(page.getByTestId('rule-late')).toContainText('late follow-ups.');
 	await expect(page.getByTestId('rule-fresh')).toContainText('Warn when fresh leads cover fewer than');
 	// The defaults: 50 %, 3 days, 60 dials; 5 late; 3 days of fresh leads.
 	await expect(page.getByTestId('board-pickup-percent')).toHaveValue('50');

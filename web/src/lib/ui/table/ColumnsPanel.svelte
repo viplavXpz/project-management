@@ -137,7 +137,7 @@
 		justify-content: center;
 		flex: none;
 		width: 24px;
-		min-height: 44px;
+		min-height: var(--hit);
 		color: var(--text-2);
 		cursor: grab;
 	}

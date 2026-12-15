@@ -380,17 +380,17 @@
 		gap: var(--space-2);
 	}
 	.btn.small {
-		min-height: 44px;
-		/* "Fit" is narrower than a 44 px touch target on its own. */
-		min-width: 44px;
+		min-height: var(--hit-s);
+		/* "Fit" is narrower than a touch target on its own. */
+		min-width: var(--hit-s);
 		padding: 0 var(--space-3);
 	}
 	.ctl {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		width: 44px;
-		height: 44px;
+		width: var(--hit-icon);
+		height: var(--hit-icon);
 		padding: 0;
 		border-radius: 50%;
 		border: 1px solid var(--text-2);

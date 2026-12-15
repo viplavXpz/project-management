@@ -35,7 +35,7 @@
 		font-weight: 600;
 	}
 	.btn {
-		min-height: 44px;
+		min-height: var(--hit);
 		padding: 0 var(--space-4);
 		background: var(--bg);
 		color: var(--text-strong);

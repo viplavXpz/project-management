@@ -133,7 +133,7 @@
 		display: flex;
 		gap: 0.5rem;
 		align-items: flex-start;
-		min-height: 44px;
+		min-height: var(--hit);
 	}
 	.mine {
 		font-weight: 600;

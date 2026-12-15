@@ -144,7 +144,7 @@
 	}
 	.batch summary {
 		cursor: pointer;
-		min-height: 44px;
+		min-height: var(--hit);
 		display: flex;
 		align-items: center;
 	}

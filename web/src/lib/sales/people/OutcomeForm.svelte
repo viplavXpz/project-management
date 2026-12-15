@@ -454,7 +454,7 @@
 			{#if callBackOpen}
 				<div class="chips" data-testid="callback">
 					{#each chips.filter((c) => !c.later) as c (c.id)}
-						<button type="button" class="btn quiet" aria-pressed={callBackDay === c.date} onclick={() => (callBackDay = c.date)}>{c.label}</button>
+						<button type="button" class="btn quiet small" aria-pressed={callBackDay === c.date} onclick={() => (callBackDay = c.date)}>{c.label}</button>
 					{/each}
 					<DatePicker bind:value={callBackDay} label="Call back on" min={today} {today} placeholder="Pick" />
 				</div>
@@ -480,7 +480,7 @@
 						onclick={() => pick(d)}
 					>
 						{#if keys[i]}<kbd class="num" aria-hidden="true">{keys[i]}</kbd>{/if}
-						<span class="name">{d.label}</span>
+						<span class="name" title={d.label}>{d.label}</span>
 					</button>
 				{/each}
 			</div>
@@ -583,17 +583,17 @@
 		<div class="actions">
 			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : undefined} onclick={() => save()} data-testid="wrapup-save">Save and next <kbd>{form === 'connected' ? 'Enter' : 'Ctrl+Enter'}</kbd></button>
 			{#if form === 'no_answer' && !editing}
-				<button type="button" class="btn quiet" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
-				<button type="button" class="btn quiet" aria-disabled={saving || !wa || wa.disabled} title={wa ? undefined : 'WhatsApp is not set up yet'} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp instead</button>
-				<button type="button" class="btn quiet" aria-pressed={callBackOpen} onclick={() => (callBackOpen = !callBackOpen)} data-testid="call-back-on">Call back on…</button>
+				<button type="button" class="btn quiet small" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
+				<button type="button" class="btn quiet small" aria-disabled={saving || !wa || wa.disabled} title={wa ? undefined : 'WhatsApp is not set up yet'} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp instead</button>
+				<button type="button" class="btn quiet small" aria-pressed={callBackOpen} onclick={() => (callBackOpen = !callBackOpen)} data-testid="call-back-on">Call back on…</button>
 			{/if}
 			{#if pending?.source === 'phone'}
 				<!-- Chrome's "Open Phone?" does not tell the page whether Cancel was pressed, so the rep
 				     says it: nothing is logged (CRM feedback, 14 Dec). -->
-				<button type="button" class="btn quiet" disabled={saving} onclick={didntCall} data-testid="didnt-call">Didn't call</button>
+				<button type="button" class="btn quiet small" disabled={saving} onclick={didntCall} data-testid="didnt-call">Didn't call</button>
 			{/if}
 			{#if bare && !pending && onclose}
-				<button type="button" class="btn quiet" onclick={onclose} data-testid="outcome-close">Close</button>
+				<button type="button" class="btn quiet small" onclick={onclose} data-testid="outcome-close">Close</button>
 			{/if}
 		</div>
 	</div>
@@ -684,23 +684,27 @@
 		justify-content: flex-start;
 		gap: var(--space-2);
 		min-width: 0;
-		height: auto;
-		padding-block: var(--space-2);
+		height: var(--hit);
+		padding-block: 0;
 		text-align: start;
-		line-height: 1.25;
 	}
+	/* A fixed-height cell: a long name is cut with an ellipsis (the full name is the title). */
 	.status .name {
 		min-width: 0;
-		overflow-wrap: anywhere;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
 	}
 	.status kbd.num {
 		flex: none;
 		display: inline-grid;
 		place-items: center;
-		min-width: 1.5rem;
-		height: 1.5rem;
+		width: 20px;
+		min-width: 20px;
+		height: 20px;
 		padding: 0;
-		font: var(--t-strong);
+		font: var(--t-label);
+		line-height: 1;
 		color: var(--text-strong);
 		border-radius: var(--radius-round);
 	}
@@ -714,6 +718,7 @@
 	/* The keys are shown on a screen with a keyboard; a touch screen has no use for them. */
 	kbd {
 		font: var(--t-tiny);
+		line-height: 16px;
 		color: var(--text-2);
 		padding: 0 var(--space-1);
 		border: 1px solid var(--border);

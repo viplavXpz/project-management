@@ -440,8 +440,8 @@
 				>
 					{callText(call, mainPhone?.e164)} <kbd>{CALL_KEY_TEXT.call}</kbd>
 				</button>
-				<button type="button" class="btn quiet" aria-expanded={formOpen} aria-keyshortcuts="Alt+O" onclick={openOutcome} data-testid="log-outcome">
-					Log an outcome <kbd>{CALL_KEY_TEXT.outcome}</kbd>
+				<button type="button" class="btn quiet" aria-expanded={formOpen} aria-keyshortcuts="Alt+O" title={`Log an outcome (${CALL_KEY_TEXT.outcome})`} onclick={openOutcome} data-testid="log-outcome">
+					Log an outcome
 				</button>
 				{#if waReason}<span class="call-reason" id="wa-reason-{person.id}" data-testid="wa-reason">{waReason}</span>{/if}
 				<button
@@ -718,6 +718,7 @@
 	kbd {
 		margin-inline-start: var(--space-1);
 		font: var(--t-tiny);
+		line-height: 16px;
 		padding: 0 var(--space-1);
 		border: 1px solid currentColor;
 		border-radius: var(--radius-input, 4px);

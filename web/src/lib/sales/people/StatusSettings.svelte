@@ -196,7 +196,7 @@
 </script>
 
 <section class="statuses" aria-label="Statuses" data-testid="status-settings">
-	<p class="help">Every change here is saved at once, and says so when it is. Names and short codes are your team's own words: change them freely. The short code is the status's tag in tables. The statuses the tool sets itself are marked “Built in”: they can be renamed, re-coded and hidden, not deleted.</p>
+	<p class="help">Names and short codes are your team's own words: change them freely. The short code is the status's tag in tables. The statuses the tool sets itself are marked “Built in”: they can be renamed, re-coded and hidden, not deleted.</p>
 	{#if failed}
 		<p class="help">The statuses could not be loaded. Reload the page.</p>
 	{:else if loaded}

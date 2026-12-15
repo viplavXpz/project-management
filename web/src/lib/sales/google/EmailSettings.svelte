@@ -153,8 +153,7 @@
 <section id="email" class="settings" aria-label="Email templates" data-testid="email-settings">
 
 	{#if canEdit}
-		<form class="ui-form templates" onsubmit={save} novalidate>
-			<p class="hint">The email and brochure templates reps send from a lead's page. Each is filled in for the person it goes to.</p>
+		<form class="templates" onsubmit={save} novalidate>
 			<div class="split">
 				<nav class="list" aria-label="Your templates" data-testid="email-template-list">
 					<div class="list-head">
@@ -317,31 +316,33 @@
 		color: var(--text-2);
 		font: var(--t-label);
 	}
-	/* The preview sits beside the boxes while typing, under them on a phone. */
+	/* The editor takes the width the list leaves; the preview sits under it (beside it there is
+	   no room for two columns of 480 px in the page's column). */
+	.templates {
+		display: grid;
+		gap: var(--space-4);
+		min-width: 0;
+	}
 	.write {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 		gap: var(--space-4);
-		align-items: start;
+		min-width: 0;
 	}
 	.fields {
 		display: grid;
 		gap: var(--space-3);
+		min-width: 0;
 	}
-	.preview {
-		position: sticky;
-		top: var(--space-4);
+	.template :global(.input) {
+		width: 100%;
 	}
 	@media (max-width: 899px) {
-		.split,
-		.write {
+		.split {
 			grid-template-columns: minmax(0, 1fr);
-		}
-		.preview {
-			position: static;
 		}
 	}
 	.template {
+		min-width: 0;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-card);
 		padding: var(--space-3) var(--space-4);

@@ -262,7 +262,7 @@
 		align-items: center;
 		justify-content: center;
 		gap: var(--space-2);
-		min-height: 44px;
+		min-height: var(--hit);
 		padding: 0 var(--space-4);
 		border-radius: var(--radius-input);
 		background: var(--text-strong);
