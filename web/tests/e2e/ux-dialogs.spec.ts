@@ -604,12 +604,13 @@ export const DIALOGS: DialogRow[] = [
 		key: 'clash',
 		file: 'lib/schedule/ClashPicker.svelte',
 		who: 'Lead Artist (Lena)',
-		where: '/schedule (by person), the double-booking row\'s "Fix"',
+		where: '/schedule (by person), the double-booking row\'s "Give a job away"',
 		shell: 'sidebar',
 		mainName: 'Give the job (give-job)',
 		open: async (c) => {
 			await schedule(c, 'person');
-			return press(c.page.getByTestId('clash-row').first().getByRole('button', { name: 'Fix' }));
+			// "Give a job away" since 14 Dec (was "Fix").
+			return press(c.page.getByTestId('clash-row').first().getByRole('button', { name: /^Give a job away/ }));
 		},
 		dialog: (page) => page.getByRole('dialog').filter({ has: page.getByTestId('clash-jobs') }),
 		main: (d) => d.getByTestId('give-job').first()

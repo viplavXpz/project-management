@@ -341,7 +341,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		await hydrated(page);
 		await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
 		await expect.soft(page.getByTestId('today-progress')).toHaveText('0 of 50 called');
-		if (size === 'desktop') await expect.soft(page.getByTestId('phone-dock')).toContainText('Ready');
+		if (size === 'desktop') await expect.soft(page.getByTestId('phone-dock')).toContainText('Phone ready');
 		await rec.shot(page, 'today');
 		await rec.check(page, 'Today (rep)');
 	});
@@ -350,7 +350,8 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 	let mode: 'browser' | 'phone' = 'phone';
 	await test.step('Start calling opens the first person', async () => {
 		await page.getByTestId('start-calling').click();
-		await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+$/);
+		// The lead opens in the calling layout (`?queue=today`, UI redesign Part 4).
+		await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+(\?queue=today)?$/);
 		await hydrated(page);
 		first = personIdOf(page);
 		await rec.shot(page, 'first-person');
@@ -533,13 +534,23 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 			const res = await rep.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'CB', follow_up_on: dayIn('Asia/Kolkata', -5) } });
 			expect(res.ok(), await res.text()).toBeTruthy();
 		}
-		// As many unanswered calls as the retry rule allows (five by default) park the lead; her
-		// company has others with Ravi, so she is not moved to another rep.
+		// As many unanswered calls as the retry rule allows (five by default) park the lead. The first
+		// time her tries run out she moves by herself to another rep (15 Dec: people move one by
+		// one); when Rina's run out too she stays parked.
 		const before = (await (await rep.request.get(`/api/sales/people/${parkedPerson.id}`)).json()) as { tries_max: number };
-		for (let i = 0; i < before.tries_max; i++) {
-			const res = await rep.request.post(`/api/sales/people/${parkedPerson.id}/wrap-up`, { data: { source: 'phone', connected: false, remark: `attempt ${i + 1}` } });
-			expect(res.status(), await res.text()).toBe(200);
-		}
+		const runOut = async (who: typeof rep) => {
+			for (let i = 0; i < before.tries_max; i++) {
+				const res = await who.request.post(`/api/sales/people/${parkedPerson.id}/wrap-up`, { data: { source: 'phone', connected: false, remark: `attempt ${i + 1}` } });
+				expect(res.status(), await res.text()).toBe(200);
+			}
+		};
+		await runOut(rep);
+		await signInAs(rep, f.lead.email);
+		await expect
+			.poll(async () => ((await (await rep.request.get(`/api/sales/people/${parkedPerson.id}`)).json()) as { owner_id: string | null }).owner_id, { timeout: 30_000 })
+			.toBe(f.rep_b.id);
+		await signInAs(rep, f.rep_b.email);
+		await runOut(rep);
 		await rep.context().close();
 	});
 
@@ -932,7 +943,7 @@ test('J1x probe: own leg rings before the start answer arrives (desktop)', async
 	await signInAs(page, f.rep_a.email);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	await expect(page.getByTestId('phone-dock')).toContainText('Ready');
+	await expect(page.getByTestId('phone-dock')).toContainText('Phone ready');
 	try {
 		await startCall(page);
 		const card = page.getByTestId('call-card');
