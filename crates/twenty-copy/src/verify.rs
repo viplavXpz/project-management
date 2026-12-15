@@ -121,7 +121,14 @@ pub async fn verify_pools(opts: &Options, src: &PgPool, dst: PgPool) -> Result<O
         .iter()
         .filter(|c| !c.deleted && !c.name.is_empty())
         .count() as u64;
-    out.checks.push(Check { step: "companies".into(), expected: companies, found: count("select count(*) from app.company_sales where studio_id = $1 and twenty_id is not null").await? });
+    out.checks.push(Check {
+        step: "companies".into(),
+        expected: companies,
+        found: count(
+            "select count(*) from app.company_sales where studio_id = $1 and twenty_id is not null",
+        )
+        .await?,
+    });
     // people
     let people = snap.people.iter().filter(|p| !p.deleted).count() as u64;
     out.checks.push(Check {

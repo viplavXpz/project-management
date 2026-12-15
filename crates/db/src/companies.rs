@@ -227,7 +227,9 @@ async fn guarded<T, F>(conn: &mut PgConnection, f: F) -> Result<T, Fail>
 where
     F: AsyncFnOnce(&mut PgConnection) -> Result<T, sqlx::Error>,
 {
-    sqlx::query("savepoint company_write").execute(&mut *conn).await?;
+    sqlx::query("savepoint company_write")
+        .execute(&mut *conn)
+        .await?;
     match f(&mut *conn).await {
         Ok(v) => {
             sqlx::query("release savepoint company_write")
@@ -431,7 +433,10 @@ pub async fn colleagues(conn: &mut PgConnection, id: Uuid) -> Result<Vec<Colleag
 
 /// The company a person in sales means by `name` (a client first, then the oldest prospect),
 /// whoever works it.
-pub async fn find_for_sales(conn: &mut PgConnection, name: &str) -> Result<Option<Uuid>, sqlx::Error> {
+pub async fn find_for_sales(
+    conn: &mut PgConnection,
+    name: &str,
+) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar("select app.sales_company_find($1)")
         .bind(name)
         .fetch_one(conn)

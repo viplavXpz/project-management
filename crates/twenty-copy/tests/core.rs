@@ -540,9 +540,19 @@ async fn a_company_is_found_again_by_its_twenty_id(pool: PgPool) {
     )
     .await;
     copy(&w, |_| {}).await;
-    let n1 = count(&w.pool, "select count(*) from app.companies where studio_id = $1", w.studio).await;
+    let n1 = count(
+        &w.pool,
+        "select count(*) from app.companies where studio_id = $1",
+        w.studio,
+    )
+    .await;
     copy(&w, |_| {}).await;
-    let n2 = count(&w.pool, "select count(*) from app.companies where studio_id = $1", w.studio).await;
+    let n2 = count(
+        &w.pool,
+        "select count(*) from app.companies where studio_id = $1",
+        w.studio,
+    )
+    .await;
     assert_eq!(n1, n2);
     let ids: i64 = sqlx::query_scalar(
         "select count(*) from app.company_sales where studio_id = $1 and twenty_id = $2",

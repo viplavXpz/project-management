@@ -638,6 +638,15 @@ pub async fn patch_person(
         None => None,
         Some(c) => Some(resolve_company(conn, actor, c, now).await?),
     };
+    // The company names, read before the person moves: a rep sees a prospect only through a
+    // person of theirs there, so the one left behind may be out of sight afterwards.
+    let (from_company_name, to_company_name) = match new_company {
+        Some(now_company) if now_company != before.company_id => (
+            company_name(conn, before.company_id).await?,
+            company_name(conn, now_company).await?,
+        ),
+        _ => (None, None),
+    };
     if let Some(Some(list)) = patch.list_id {
         let there: bool =
             sqlx::query_scalar("select exists (select 1 from app.sales_lists where id = $1)")
@@ -743,8 +752,8 @@ pub async fn patch_person(
     if let Some(now_company) = new_company
         && now_company != before.company_id
     {
-        let from = company_name(conn, before.company_id).await?;
-        let to = company_name(conn, now_company).await?;
+        let from = from_company_name.clone();
+        let to = to_company_name.clone();
         let summary = match (&from, &to) {
             (Some(a), Some(b)) => format!("Company changed from {a} to {b}"),
             (None, Some(b)) => format!("Company set to {b}"),

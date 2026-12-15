@@ -517,32 +517,7 @@ async fn duplicate_of_another_reps_person_reveals_nothing(pool: PgPool) {
                 && !text.contains(&theirs.to_string())
         );
     }
-    // A company that is theirs: the same answer, and no company is made.
-    let (st, b) = send(
-        &h,
-        w.rep_a,
-        Method::POST,
-        "/api/sales/people",
-        Some(json!({ "name": "Someone New", "company_name": "lumen audio" })),
-    )
-    .await;
-    assert_eq!(
-        (st, b["code"].as_str()),
-        (StatusCode::CONFLICT, Some("with_sales_team"))
-    );
-    let (st, b) = send(
-        &h,
-        w.rep_a,
-        Method::POST,
-        "/api/sales/companies",
-        Some(json!({ "name": "Lumen Audio" })),
-    )
-    .await;
-    assert_eq!(
-        (st, b["code"].as_str()),
-        (StatusCode::CONFLICT, Some("with_sales_team"))
-    );
-    // Naming their company by id is a plain 404.
+    // Naming a company they do not see by id is a plain 404.
     let (_, l) = send(&h, w.lead, Method::GET, "/api/sales/companies", None).await;
     let their_company = l["items"][0]["id"].as_str().unwrap().to_string();
     let (st, _) = send(
@@ -554,11 +529,41 @@ async fn duplicate_of_another_reps_person_reveals_nothing(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
+    // A company another rep works (15 Dec): rep A may place their own person there; no second
+    // company is made, and rep B's people stay hidden.
+    let (st, b) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        "/api/sales/people",
+        Some(json!({ "name": "Someone New", "company_name": "lumen audio" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{b}");
+    let lumens: i64 =
+        sqlx::query_scalar("select count(*) from app.companies where lower(name) = 'lumen audio'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(lumens, 1);
+    let (st, b) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        "/api/sales/companies",
+        Some(json!({ "name": "Lumen Audio" })),
+    )
+    .await;
+    // Rep A works it now: "Add company" names it rather than making a second one.
+    assert_eq!(
+        (st, b["code"].as_str()),
+        (StatusCode::CONFLICT, Some("duplicate"))
+    );
     let n: i64 = sqlx::query_scalar("select count(*) from app.sales_people")
         .fetch_one(&h.db.admin)
         .await
         .unwrap();
-    assert_eq!(n, 1);
+    assert_eq!(n, 2, "rep B's person and rep A's new one");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

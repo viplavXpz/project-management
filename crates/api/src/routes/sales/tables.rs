@@ -227,14 +227,10 @@ pub(super) fn legacy_people(p: &Params, today: NaiveDate) -> Result<Vec<Filter>,
 }
 
 /// The old Companies parameters as filters.
-pub(super) fn legacy_companies(p: &Params) -> Vec<Filter> {
-    if p.unassigned == Some(true) {
-        vec![no_value("owner")]
-    } else if let Some(o) = p.owner_id {
-        vec![any_of("owner", o.to_string())]
-    } else {
-        Vec::new()
-    }
+/// The Companies list's old `owner_id` and `unassigned` parameters: a company has no owner since
+/// 15 Dec (one company record), so they no longer narrow anything.
+pub(super) fn legacy_companies(_p: &Params) -> Vec<Filter> {
+    Vec::new()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -570,7 +566,12 @@ fn company_cell(
         "name" => r.name.clone(),
         "people" => r.people_count.to_string(),
         "open_leads" => r.open_leads.to_string(),
-        "stage" => if r.client_since.is_some() { "Client" } else { "Prospect" }.to_string(),
+        "stage" => if r.client_since.is_some() {
+            "Client"
+        } else {
+            "Prospect"
+        }
+        .to_string(),
         "reps" => r.rep_count.to_string(),
         "country" => r.country.clone().unwrap_or_default(),
         "segment" => r.segment.clone().unwrap_or_default(),

@@ -810,8 +810,7 @@ pub async fn make_freelancer(
     if before.is_freelancer {
         return Ok(StaffChange::AlreadyAFreelancer);
     }
-    if set_role(conn, user, role, crate::roles::RoleArea::Studio, now).await?
-        == RoleSwap::NotFound
+    if set_role(conn, user, role, crate::roles::RoleArea::Studio, now).await? == RoleSwap::NotFound
     {
         return Ok(StaffChange::NotFound);
     }

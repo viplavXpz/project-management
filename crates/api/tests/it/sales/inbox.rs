@@ -657,13 +657,14 @@ async fn a_claim_takes_only_that_person(pool: PgPool) {
             .0,
         StatusCode::OK
     );
-    let owners: Vec<Option<uuid::Uuid>> =
-        sqlx::query_scalar("select owner_id from app.sales_people where id in ($1, $2)")
-            .bind(anita.as_uuid())
-            .bind(ben.as_uuid())
-            .fetch_all(&h.db.admin)
-            .await
-            .unwrap();
+    let owners: Vec<Option<uuid::Uuid>> = sqlx::query_scalar(
+        "select owner_id from app.sales_people where id in ($1, $2) order by name",
+    )
+    .bind(anita.as_uuid())
+    .bind(ben.as_uuid())
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
     // People, not companies (15 Dec): Ben stays with nobody.
     assert_eq!(owners, [Some(w.rep_a.as_uuid()), None]);
 }

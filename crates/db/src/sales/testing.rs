@@ -133,14 +133,13 @@ pub async fn person(
     status: &str,
     phone: Option<&str>,
 ) -> sqlx::Result<SalesPersonId> {
-    let (studio, owner): (Uuid, Option<Uuid>) =
-        sqlx::query_as(
-            "select c.studio_id, s.added_by from app.companies c \
+    let (studio, owner): (Uuid, Option<Uuid>) = sqlx::query_as(
+        "select c.studio_id, s.added_by from app.companies c \
              left join app.company_sales s on s.company_id = c.id where c.id = $1",
-        )
-            .bind(company.as_uuid())
-            .fetch_one(&mut *conn)
-            .await?;
+    )
+    .bind(company.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
     insert_person(
         conn,
         StudioId(studio),
@@ -322,10 +321,12 @@ pub async fn populate_all(
         sqlx::query("alter table app.sales_companies disable trigger sales_companies_moved")
             .execute(&mut *conn)
             .await?;
-        sqlx::query("insert into app.sales_companies (studio_id, name) values ($1, 'Populate old')")
-            .bind(studio.as_uuid())
-            .execute(&mut *conn)
-            .await?;
+        sqlx::query(
+            "insert into app.sales_companies (studio_id, name) values ($1, 'Populate old')",
+        )
+        .bind(studio.as_uuid())
+        .execute(&mut *conn)
+        .await?;
         sqlx::query("alter table app.sales_companies enable trigger sales_companies_moved")
             .execute(&mut *conn)
             .await?;

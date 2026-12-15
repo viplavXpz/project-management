@@ -111,12 +111,11 @@ async fn sales_company(
     conn: &mut PgConnection,
     company: Uuid,
 ) -> Result<Option<(String, bool)>, sqlx::Error> {
-    let row: Option<(String, bool)> = sqlx::query_as(
-        "select name, client_since is not null from app.companies where id = $1",
-    )
-    .bind(company)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let row: Option<(String, bool)> =
+        sqlx::query_as("select name, client_since is not null from app.companies where id = $1")
+            .bind(company)
+            .fetch_optional(&mut *conn)
+            .await?;
     match row {
         Some(r) if crate::companies::reaches_through_sales(conn, company).await? => Ok(Some(r)),
         _ => Ok(None),

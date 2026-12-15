@@ -40,7 +40,7 @@ async fn adding_a_person_to_my_company_makes_them_mine(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::CREATED, "{b}");
-    // The lead may add someone too: they belong to the rep who owns the company.
+    // The lead may add someone too: they go to the pool (15 Dec: a company has no owner).
     let (st, b2) = send(
         &h,
         w.lead,
@@ -50,16 +50,16 @@ async fn adding_a_person_to_my_company_makes_them_mine(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
-    for id in [&b["id"], &b2["id"]] {
+    for (id, want) in [(&b["id"], Some(w.rep_a.as_uuid())), (&b2["id"], None)] {
         let owner: Option<uuid::Uuid> =
             sqlx::query_scalar("select owner_id from app.sales_people where id = $1::uuid")
                 .bind(id.as_str().unwrap())
                 .fetch_one(&h.db.admin)
                 .await
                 .unwrap();
-        assert_eq!(owner, Some(w.rep_a.as_uuid()));
+        assert_eq!(owner, want);
     }
-    // The company page lists all three, and the person page lists the colleagues.
+    // The company page lists rep A's two in full and the pool's one by name only.
     let (st, c) = send(
         &h,
         w.rep_a,
@@ -69,7 +69,11 @@ async fn adding_a_person_to_my_company_makes_them_mine(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(c["people"].as_array().unwrap().len(), 3);
+    assert_eq!(c["people"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        c["also_here"],
+        json!([{ "name": "Lead's KDM", "job_title": null, "rep_name": null }])
+    );
     assert_eq!(c["name"], "Brightleaf");
     let (_, d) = send(
         &h,
@@ -79,7 +83,7 @@ async fn adding_a_person_to_my_company_makes_them_mine(pool: PgPool) {
         None,
     )
     .await;
-    assert_eq!(d["colleagues"].as_array().unwrap().len(), 2);
+    assert_eq!(d["colleagues"].as_array().unwrap().len(), 1);
     // The other rep cannot see or touch it.
     let (st, _) = send(
         &h,
@@ -174,7 +178,7 @@ async fn companies_are_listed_searched_paged_and_edited(pool: PgPool) {
     assert!(l2["next_cursor"].is_null());
     let (_, all) = send(&h, w.lead, Method::GET, "/api/sales/companies", None).await;
     assert_eq!(all["items"].as_array().unwrap().len(), 3);
-    assert_eq!(all["items"][2]["owner_name"], "Rina Rep");
+    assert_eq!(all["items"][2]["rep_count"], 1);
     // Create, then edit with the stamp.
     let (st, b) = send(
         &h,

@@ -175,6 +175,7 @@ async fn assign_company_moves_everyone(pool: PgPool) {
     })
     .await
     .unwrap();
+    // The company rep A added is not theirs to see once people of others are there (0097).
     assert_eq!(counts(&db, w.rep_a).await[..2], [0, 0]);
     assert_eq!(counts(&db, w.rep_b).await[..2], [1, 3]);
     let owner_entries: i64 = sqlx::query_scalar(
@@ -619,15 +620,20 @@ async fn a_person_keeps_their_own_rep_at_any_company(pool: PgPool) {
             .bind(theirs.as_uuid())
             .fetch_one(&mut *c)
             .await?;
-        let people: i64 = sqlx::query_scalar("select count(*) from app.sales_people where company_id = $1")
-            .bind(theirs.as_uuid())
-            .fetch_one(&mut *c)
-            .await?;
+        let people: i64 =
+            sqlx::query_scalar("select count(*) from app.sales_people where company_id = $1")
+                .bind(theirs.as_uuid())
+                .fetch_one(&mut *c)
+                .await?;
         Ok::<_, sqlx::Error>((companies, people))
     })
     .await
     .unwrap();
-    assert_eq!((companies, people), (1, 1), "the company, and only rep A's own person there");
+    assert_eq!(
+        (companies, people),
+        (1, 1),
+        "the company, and only rep A's own person there"
+    );
     // A rep still cannot give a person to another rep.
     let res = with_user(&db.app, w.rep_a, async |c| {
         sqlx::query(

@@ -83,7 +83,7 @@ async fn find_answers_only_what_the_asker_could_open(pool: PgPool) {
     )
     .await
     .unwrap();
-    // "kestrel": a client with two projects, and rep A's sales company of the same name.
+    // "kestrel": a client with two projects, and rep A's prospect of the same name.
     fx::company(&mut c, w.studio, Some(w.rep_a), "Kestrel Films")
         .await
         .unwrap();
@@ -174,11 +174,24 @@ async fn find_answers_only_what_the_asker_could_open(pool: PgPool) {
     assert_eq!(l["staff"], json!([]));
     // Rep A -> the company by name only, as the sales company it is; never the client or its
     // projects.
+    // One company record (0097): a rep sees every client's name, as every studio person does,
+    // and the prospect they work; never the client's projects.
     let r = find(&h, w.rep_a, "kestrel").await;
-    assert_eq!(kinds(&r), [pair("Kestrel Films", "sales")]);
+    let mut rk = kinds(&r);
+    rk.sort();
+    assert_eq!(
+        rk,
+        [
+            pair("Kestrel Films", "client"),
+            pair("Kestrel Films", "sales")
+        ]
+    );
     assert_eq!(r["projects"], json!([]));
-    // Rep B does not see rep A's sales company.
-    assert_eq!(find(&h, w.rep_b, "kestrel").await["companies"], json!([]));
+    // Rep B does not see rep A's prospect; the client, yes.
+    assert_eq!(
+        kinds(&find(&h, w.rep_b, "kestrel").await),
+        [pair("Kestrel Films", "client")]
+    );
     // The Admin opens both pages: both companies.
     let ad = find(&h, w.admin, "kestrel").await;
     let mut both = kinds(&ad);

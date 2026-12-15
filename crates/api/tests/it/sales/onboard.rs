@@ -228,7 +228,11 @@ async fn a_second_press_answers_already_onboarded(pool: PgPool) {
     assert_eq!(b["project_id"], first["project_id"]);
     assert_eq!(count(&h, "select count(*) from app.projects").await, 1);
     assert_eq!(
-        count(&h, "select count(*) from app.companies where client_since is not null").await,
+        count(
+            &h,
+            "select count(*) from app.companies where client_since is not null"
+        )
+        .await,
         1
     );
     // The dialog is told the same before it opens.
@@ -271,7 +275,11 @@ async fn two_at_once_make_one_project(pool: PgPool) {
     assert_eq!(got, [201, 409]);
     assert_eq!(count(&h, "select count(*) from app.projects").await, 1);
     assert_eq!(
-        count(&h, "select count(*) from app.companies where client_since is not null").await,
+        count(
+            &h,
+            "select count(*) from app.companies where client_since is not null"
+        )
+        .await,
         1
     );
     assert_eq!(
@@ -332,7 +340,11 @@ async fn an_existing_client_can_be_reused(pool: PgPool) {
     assert_eq!(b["client_company_id"], json!(existing));
     assert_eq!(b["merged"], true);
     assert_eq!(
-        count(&h, "select count(*) from app.companies where client_since is not null").await,
+        count(
+            &h,
+            "select count(*) from app.companies where client_since is not null"
+        )
+        .await,
         1
     );
     // The prospect was merged into the client: gone, its people at the client.
@@ -358,7 +370,11 @@ async fn another_reps_company_is_404(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     assert_eq!(count(&h, "select count(*) from app.projects").await, 0);
     assert_eq!(
-        count(&h, "select count(*) from app.companies where client_since is not null").await,
+        count(
+            &h,
+            "select count(*) from app.companies where client_since is not null"
+        )
+        .await,
         0
     );
     // A studio artist never sees the sales area at all.

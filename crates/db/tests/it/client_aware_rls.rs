@@ -362,26 +362,11 @@ async fn a_client_context_cannot_write_planning_tables_directly(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_client_sees_only_their_own_company_and_no_memberships(pool: PgPool) {
     let w = world(pool).await;
-    let companies = names(
-        &w,
-        w.riya,
-        "select name from app.companies order by 1",
-    )
-    .await;
+    let companies = names(&w, w.riya, "select name from app.companies order by 1").await;
     assert_eq!(companies, vec!["Kestrel".to_string()]);
-    let omar = names(
-        &w,
-        w.omar,
-        "select name from app.companies order by 1",
-    )
-    .await;
+    let omar = names(&w, w.omar, "select name from app.companies order by 1").await;
     assert_eq!(omar, vec!["Falcon".to_string()]);
-    let lead = names(
-        &w,
-        w.lead,
-        "select name from app.companies order by 1",
-    )
-    .await;
+    let lead = names(&w, w.lead, "select name from app.companies order by 1").await;
     assert_eq!(lead, vec!["Falcon".to_string(), "Kestrel".to_string()]);
     let memberships: Vec<i64> = with_user(&w.db.app, w.riya, async |c| {
         sqlx::query_scalar("select count(*) from app.studio_memberships")

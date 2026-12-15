@@ -39,7 +39,13 @@ pub struct Given {
 }
 
 /// (person, company, country, segment, list)
-type PoolRow = (Uuid, Option<Uuid>, Option<String>, Option<String>, Option<Uuid>);
+type PoolRow = (
+    Uuid,
+    Option<Uuid>,
+    Option<String>,
+    Option<String>,
+    Option<Uuid>,
+);
 
 /// Top `reps` up to their targets at `now`. A rep is skipped on a day that is not a working
 /// day for them, on a day they are away, and (when `morning`) once the morning top-up of their
@@ -185,15 +191,13 @@ async fn pool(
     .await?;
     Ok(rows
         .into_iter()
-        .map(
-            |(person, company, country, segment, list)| PoolLead {
-                person,
-                company,
-                country,
-                segment,
-                list,
-            },
-        )
+        .map(|(person, company, country, segment, list)| PoolLead {
+            person,
+            company,
+            country,
+            segment,
+            list,
+        })
         .collect())
 }
 

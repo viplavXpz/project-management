@@ -22,9 +22,14 @@ fn far() -> NaiveDate {
 }
 
 async fn pending_for(h: &Harness, email: &str) -> Vec<db::users::PendingInvitation> {
-    db::users::find_pending_invitations(&h.db.admin, h.studio.id, email, domain::clock::Clock::now(&*h.clock))
-        .await
-        .unwrap()
+    db::users::find_pending_invitations(
+        &h.db.admin,
+        h.studio.id,
+        email,
+        domain::clock::Clock::now(&*h.clock),
+    )
+    .await
+    .unwrap()
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -58,24 +63,27 @@ async fn a_freelancer_made_staff_can_link_google_and_code_sign_in_stops(pool: Pg
             .count(),
         1
     );
-    // A code sign-in answers as for any address (no account told apart).
-    let res = h
-        .call(
+    // A code sign-in answers as for an unknown address (no account told apart).
+    let ask = async |who: &str| {
+        h.call(
             Method::POST,
             "/api/auth/code/request",
             None,
-            Some(json!({ "identifier": "f@studio.test", "channel": "email" })),
+            Some(json!({ "identifier": who, "channel": "email" })),
         )
-        .await;
-    assert_eq!(res.status(), StatusCode::OK);
+        .await
+        .status()
+    };
+    assert_eq!(ask("f@studio.test").await, ask("nobody@studio.test").await);
     // Their old sessions are gone.
     assert_eq!(h.me(&f_session).await.status(), StatusCode::UNAUTHORIZED);
     // Audited.
-    let n: i64 =
-        sqlx::query_scalar("select count(*) from app.audit_events where action = 'user.made_staff'")
-            .fetch_one(&h.db.admin)
-            .await
-            .unwrap();
+    let n: i64 = sqlx::query_scalar(
+        "select count(*) from app.audit_events where action = 'user.made_staff'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
     assert_eq!(n, 1);
 }
 
@@ -149,7 +157,10 @@ async fn staff_made_freelancer_loses_google_and_gets_an_end_date(pool: PgPool) {
     let uri = format!("/api/admin/users/{a}/make-freelancer");
     // No date: refused.
     let (st, v) = post(&h, admin, &uri, json!({ "role_id": h.roles.freelancer })).await;
-    assert_eq!((st, v["error"].clone()), (StatusCode::UNPROCESSABLE_ENTITY, json!("end_date_required")));
+    assert_eq!(
+        (st, v["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("end_date_required"))
+    );
     // A role that reaches every project: refused.
     let (st, v) = post(
         &h,

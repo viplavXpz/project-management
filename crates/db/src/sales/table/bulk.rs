@@ -236,12 +236,11 @@ async fn company_updated_at(
     conn: &mut PgConnection,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, (DateTime<Utc>, Option<Uuid>)>, sqlx::Error> {
-    let rows: Vec<(Uuid, DateTime<Utc>, Option<Uuid>)> = sqlx::query_as(
-        "select id, updated_at, null::uuid from app.companies where id = any($1)",
-    )
-    .bind(ids)
-    .fetch_all(conn)
-    .await?;
+    let rows: Vec<(Uuid, DateTime<Utc>, Option<Uuid>)> =
+        sqlx::query_as("select id, updated_at, null::uuid from app.companies where id = any($1)")
+            .bind(ids)
+            .fetch_all(conn)
+            .await?;
     Ok(rows.into_iter().map(|(i, u, o)| (i, (u, o))).collect())
 }
 

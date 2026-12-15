@@ -513,9 +513,10 @@ async fn paging_under_equal_sort_values_repeats_and_skips_nothing(pool: PgPool) 
         sorted.dedup();
         assert_eq!(sorted.len(), 9, "{sort}");
     }
-    // Companies too: owner and people count are the same for many.
+    // Companies too: reps and people count are the same for many.
     for sort in [
-        "owner:asc",
+        "reps:asc",
+        "stage:desc",
         "people:desc",
         "country:asc",
         "name:desc",
@@ -838,10 +839,12 @@ async fn the_old_cursor_still_works_with_the_default_sort(pool: PgPool) {
 async fn companies_filter_sort_and_count_open_leads(pool: PgPool) {
     let (h, w) = setup(pool).await;
     five(&h, &w).await;
-    sqlx::query("update app.companies set website = 'https://a.example' where name = 'Anita Rao Co'")
-        .execute(&h.db.admin)
-        .await
-        .unwrap();
+    sqlx::query(
+        "update app.companies set website = 'https://a.example' where name = 'Anita Rao Co'",
+    )
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
     sqlx::query(
         "update app.company_sales s set segment = 'Audio' from app.companies c \
          where c.id = s.company_id and c.name = 'Anita Rao Co'",
@@ -904,21 +907,14 @@ async fn companies_filter_sort_and_count_open_leads(pool: PgPool) {
     )
     .await;
     assert_eq!(names_of(&b), ["Bharat Das Co"]);
-    // Old parameters, and a rep's own only.
-    let (_, b) = get(
-        &h,
-        w.lead,
-        &format!("/api/sales/companies?limit=100&owner_id={}", w.rep_b),
-    )
-    .await;
-    assert!(b["items"].as_array().unwrap().is_empty());
-    let (_, b) = get(
+    // A company has no owner since 15 Dec: the Owner column is gone (Reps counts them).
+    let (st, b) = get(
         &h,
         w.lead,
         "/api/sales/companies?limit=100&f=owner:any_of:_none",
     )
     .await;
-    assert!(b["items"].as_array().unwrap().is_empty());
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
     let (st, b) = get(&h, w.rep_a, "/api/sales/companies?sort=owner:asc").await;
     assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
     // Every sortable column both ways.
@@ -1013,14 +1009,21 @@ async fn the_choices_list_only_what_the_caller_sees(pool: PgPool) {
             .any(|o| o["id"] == json!(w.rep_b) && o["count"] == 1)
     );
     assert!(owners.iter().all(|o| o["gone"] == false), "{b}");
-    // Companies support owner and country only.
+    // Companies support stage and country only (a company has no owner since 15 Dec).
+    let (st, _) = get(
+        &h,
+        w.lead,
+        "/api/sales/people/choices?table=companies&column=stage",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
     let (st, _) = get(
         &h,
         w.lead,
         "/api/sales/people/choices?table=companies&column=owner",
     )
     .await;
-    assert_eq!(st, StatusCode::OK);
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
     let (st, b) = get(
         &h,
         w.lead,
@@ -1116,7 +1119,7 @@ async fn the_export_has_labels_neutralises_formulas_and_is_audited(pool: PgPool)
     let (st, body, headers) = get_text(
         &h,
         w.lead,
-        "/api/sales/companies/export?columns=name,people,owner&f=people:gte:1",
+        "/api/sales/companies/export?columns=name,people,reps&f=people:gte:1",
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{body}");
@@ -1126,7 +1129,7 @@ async fn the_export_has_labels_neutralises_formulas_and_is_audited(pool: PgPool)
             .unwrap()
             .contains("sales-companies-20261201.csv")
     );
-    assert!(body.contains("\"Name\",\"People\",\"Owner\""));
+    assert!(body.contains("\"Name\",\"People\",\"Reps\""));
     // Every export is audited.
     let n: i64 =
         sqlx::query_scalar("select count(*) from app.audit_events where action = 'sales.exported'")
@@ -1359,12 +1362,11 @@ async fn a_rep_changes_company_to_one_they_see_or_any_by_name(pool: PgPool) {
     let (st, b) = patch(&h, w.rep_a, p, json!({ "company_id": null })).await;
     assert_eq!(st, StatusCode::OK, "{b}");
     assert!(b["company_id"].is_null());
-    let still: i64 =
-        sqlx::query_scalar("select count(*) from app.companies where id = $1::uuid")
-            .bind(&new_id)
-            .fetch_one(&h.db.admin)
-            .await
-            .unwrap();
+    let still: i64 = sqlx::query_scalar("select count(*) from app.companies where id = $1::uuid")
+        .bind(&new_id)
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
     assert_eq!(still, 1, "an emptied company stays");
     assert!(
         timeline_of(&h, p)
@@ -1599,7 +1601,8 @@ async fn paging_walks_every_sortable_column_both_ways_with_limit_two(pool: PgPoo
         "name",
         "people",
         "open_leads",
-        "owner",
+        "reps",
+        "stage",
         "country",
         "segment",
         "website",

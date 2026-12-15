@@ -783,6 +783,14 @@ async fn make_freelancer(
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(list, update, delete_invitee, make_staff, make_freelancer),
-    components(schemas(AdminUserView, StatusIn, UpdateBody, PeopleNotice, PeopleChangeResult, MakeStaffBody, MakeFreelancerBody))
+    components(schemas(
+        AdminUserView,
+        StatusIn,
+        UpdateBody,
+        PeopleNotice,
+        PeopleChangeResult,
+        MakeStaffBody,
+        MakeFreelancerBody
+    ))
 )]
 pub struct Doc;

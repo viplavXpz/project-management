@@ -346,6 +346,10 @@ async fn create(
     body: Result<Json<CreateCompany>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     studio_side(&p)?;
+    // Nobody who may make no company learns anything from the body's shape.
+    if !(can(&p, Cap::ProjectCreate, None) || can(&p, Cap::SalesUse, None)) {
+        return Err(ApiError::NotFound);
+    }
     let Json(body) = body.map_err(ApiError::bad_json)?;
     let as_client = body.as_client.unwrap_or(true);
     let allowed = if as_client {
@@ -415,7 +419,12 @@ async fn patch_one(
         return Err(ApiError::PreviewReadOnly);
     }
     let Json(b) = body.map_err(ApiError::bad_json)?;
-    let name = b.name.as_deref().map(clean_name).transpose()?.map(str::to_string);
+    let name = b
+        .name
+        .as_deref()
+        .map(clean_name)
+        .transpose()?
+        .map(str::to_string);
     let website = b
         .website
         .as_ref()
@@ -426,7 +435,11 @@ async fn patch_one(
         .as_ref()
         .map(|_| short_text(&b.location, "invalid_location"))
         .transpose()?;
-    let country = b.country.as_ref().map(|_| country_of(&b.country)).transpose()?;
+    let country = b
+        .country
+        .as_ref()
+        .map(|_| country_of(&b.country))
+        .transpose()?;
     let now = state.clock.now();
     let v = with_user(&state.db, p.user_id, async |c| {
         co::lock(c, id).await?;
@@ -444,7 +457,10 @@ async fn patch_one(
                 c,
                 id,
                 website.clone().unwrap_or(before.website.clone()).as_deref(),
-                location.clone().unwrap_or(before.location.clone()).as_deref(),
+                location
+                    .clone()
+                    .unwrap_or(before.location.clone())
+                    .as_deref(),
                 country.clone().unwrap_or(before.country.clone()).as_deref(),
                 now,
             )
@@ -579,12 +595,9 @@ async fn people(
             return Err(ApiError::NotFound);
         }
         let names = db::sales::people::status_names(c).await?;
-        let mine = db::sales::crm::list::company_people(
-            c,
-            domain::sales::ids::SalesCompanyId(id),
-            None,
-        )
-        .await?;
+        let mine =
+            db::sales::crm::list::company_people(c, domain::sales::ids::SalesCompanyId(id), None)
+                .await?;
         let others = co::colleagues(c, id).await?;
         Ok::<_, ApiError>(CompanyPeople {
             people: mine
@@ -788,7 +801,17 @@ async fn merge(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list, create, get_one, patch_one, patch_sales, people, projects, duplicates, merge),
+    paths(
+        list,
+        create,
+        get_one,
+        patch_one,
+        patch_sales,
+        people,
+        projects,
+        duplicates,
+        merge
+    ),
     components(schemas(
         CompanyItem,
         CompanyPage,

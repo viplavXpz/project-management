@@ -6,7 +6,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::day::settings::{Away, AwayKey};
 use domain::sales::day::{day_bounds, local_day, zone_or_default};
-use domain::sales::ids::{SalesPersonId};
+use domain::sales::ids::SalesPersonId;
 use domain::sales::live::SalesTopic;
 use domain::sales::settings::RepDayKey;
 use serde_json::json;

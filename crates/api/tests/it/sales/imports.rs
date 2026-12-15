@@ -688,12 +688,11 @@ async fn a_person_at_a_known_company_joins_it_and_waits_for_top_up(pool: PgPool)
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn an_import_row_naming_a_clients_company_makes_a_prospect(pool: PgPool) {
     let l = setup(pool).await;
-    let client = l
-        .h
-        .studio
-        .client_company("Brightleaf Appliances Pvt Ltd")
-        .await
-        .unwrap();
+    let client =
+        l.h.studio
+            .client_company("Brightleaf Appliances Pvt Ltd")
+            .await
+            .unwrap();
     let v = l
         .import(
             "old_sheet_30.csv",

@@ -42,6 +42,9 @@ create table app.company_sales (
     sub_segment text null,
     notes       text null,
     twenty_id   text null,
+    -- Twenty ids of companies merged into this one: the copy from Twenty finds it by them too,
+    -- so a merged duplicate is never brought back.
+    merged_twenty_ids text[] not null default '{}',
     -- The person who added the company in sales: they see it while it has nobody at it.
     added_by    uuid null,
     created_at  timestamptz not null default now(),
@@ -75,6 +78,7 @@ as $$
     where s.added_by = app.current_user_id()
       and s.studio_id = app.sales_studio_id()
       and app.sales_has_cap('sales.use')
+      and not exists (select 1 from app.sales_people p where p.company_id = s.company_id)
 $$;
 
 -- Does the context user reach this company through sales (or see all of sales)?
@@ -253,7 +257,8 @@ create trigger sales_companies_moved
 ------------------------------------------------------------------------------------------
 create view app.company_rows as
 select c.id, c.studio_id, c.name, c.website, c.location, c.country, c.client_since,
-       c.created_at, c.updated_at, s.segment, s.sub_segment, s.notes, s.twenty_id
+       c.created_at, c.updated_at, s.segment, s.sub_segment, s.notes, s.twenty_id,
+       s.merged_twenty_ids
 from app.companies c
 join app.company_sales s on s.company_id = c.id;
 revoke all on app.company_rows from public;
@@ -507,6 +512,7 @@ declare
     v_sign_in int;
     v_since timestamptz;
     v_uid uuid;
+    v_plain boolean;
 begin
     if v_studio is null or p_keep = p_remove then
         raise exception 'company_not_found' using errcode = '42501';
@@ -523,9 +529,16 @@ begin
     if not found then
         raise exception 'company_not_found' using errcode = '42501';
     end if;
-    if not (app.current_user_has_studio_cap('users.manage') or app.sales_sees_all()
-            or (app.sales_has_cap('sales.use')
-                and v_keep.client_since is not null and v_remove.client_since is null
+    -- Who may: an Admin always. The sales lead, and a rep onboarding their prospect into the
+    -- client of the same name, only when the one removed is a prospect with no project and no
+    -- sign-in person: moving a client's sign-in people shows them another company's work.
+    v_plain := v_remove.client_since is null
+        and not exists (select 1 from app.projects p where p.client_company_id = p_remove)
+        and not exists (select 1 from app.client_users u where u.client_company_id = p_remove);
+    if not (app.current_user_has_studio_cap('users.manage')
+            or (app.sales_sees_all() and v_plain)
+            or (app.sales_has_cap('sales.use') and v_plain
+                and v_keep.client_since is not null
                 and app.company_visible_to_sales(p_remove)
                 and lower(btrim(v_keep.name)) = lower(btrim(v_remove.name)))) then
         raise exception 'company_not_found' using errcode = '42501';
@@ -605,7 +618,14 @@ begin
                                'projects', v_projects, 'sign_in_people', v_sign_in),
             p_at);
 
-    -- Remove's Twenty id moves to keep when keep had none.
+    -- No Twenty id is lost: remove's (and those merged into it before) stay with keep, as its
+    -- own when keep had none, else among the merged ones the copy also matches on.
+    update app.company_sales k
+    set merged_twenty_ids = k.merged_twenty_ids || r.merged_twenty_ids
+        || case when r.twenty_id is not null and k.twenty_id is not null
+                then array[r.twenty_id] else '{}'::text[] end
+    from app.company_sales r
+    where k.company_id = p_keep and r.company_id = p_remove;
     if (select twenty_id from app.company_sales where company_id = p_keep) is null then
         with r as (
             update app.company_sales set twenty_id = null

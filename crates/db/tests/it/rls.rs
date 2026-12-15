@@ -409,17 +409,21 @@ async fn seed_media(w: &World, milestone: domain::ids::MilestoneId) {
 async fn populate_everything(w: &World) {
     // One company record (0097): a sales part, and a row in the old client table kept for one
     // release (it mirrors into app.companies).
-    sqlx::query("insert into app.company_sales (company_id, studio_id, notes) values ($1, $2, 'n')")
-        .bind(w.company.as_uuid())
-        .bind(w.s.id.as_uuid())
-        .execute(&w.db.admin)
-        .await
-        .unwrap();
-    sqlx::query("insert into app.client_companies (studio_id, name) values ($1, 'Old release client')")
-        .bind(w.s.id.as_uuid())
-        .execute(&w.db.admin)
-        .await
-        .unwrap();
+    sqlx::query(
+        "insert into app.company_sales (company_id, studio_id, notes) values ($1, $2, 'n')",
+    )
+    .bind(w.company.as_uuid())
+    .bind(w.s.id.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.client_companies (studio_id, name) values ($1, 'Old release client')",
+    )
+    .bind(w.s.id.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
     let dev =
         w.s.user(NewUser {
             side: Side::Client,
@@ -1414,6 +1418,11 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "sales_numbers_reasons_core",
             // Review fix C1 (0065): read inside app.sales_extra_person_ids only.
             "sales_cover_held",
+            // One company record (0097): triggers, and the rule inside the write functions.
+            "client_companies_mirror",
+            "company_require",
+            "company_rows_write",
+            "sales_companies_moved",
         ];
         assert_eq!(
             app_exec,

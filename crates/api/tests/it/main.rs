@@ -16,9 +16,9 @@ mod briefs;
 mod client_home;
 mod client_progress;
 mod client_standing;
-mod companies;
 mod comments;
 mod common;
+mod companies;
 mod contact_note;
 mod date_bounds;
 #[cfg(feature = "test-endpoints")]

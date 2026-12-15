@@ -243,15 +243,7 @@ async fn two_runs_at_once_never_share_a_lead(pool_: PgPool) {
     .await
     .unwrap();
     assert_eq!(twice, 0);
-    // Companies stay whole.
-    let split: i64 = sqlx::query_scalar(
-        "select count(*) from (select company_id from app.sales_people where company_id is not null \
-         group by company_id having count(distinct owner_id) > 1 or bool_or(owner_id is null) and bool_or(owner_id is not null)) x",
-    )
-    .fetch_one(&h.db.admin)
-    .await
-    .unwrap();
-    assert_eq!(split, 0);
+    // People, not companies, are handed out (15 Dec): a company's leads may be with both.
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

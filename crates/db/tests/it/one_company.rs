@@ -89,11 +89,13 @@ async fn world(pool: PgPool) -> World {
         .await
         .unwrap()
         .as_uuid();
-    sqlx::query("update app.company_sales set notes = 'budget 40k', segment = 'Ads' where company_id = $1")
-        .bind(p)
-        .execute(&db.admin)
-        .await
-        .unwrap();
+    sqlx::query(
+        "update app.company_sales set notes = 'budget 40k', segment = 'Ads' where company_id = $1",
+    )
+    .bind(p)
+    .execute(&db.admin)
+    .await
+    .unwrap();
     let c = s.client_company("Cedar Films").await.unwrap();
     sqlx::query(
         "insert into app.company_sales (company_id, studio_id, notes, segment) values ($1, $2, 'paid late', 'Film')",
@@ -227,7 +229,10 @@ async fn the_write_functions_hold_their_rules(pool: PgPool) {
     let t = world(pool).await;
     let at = now();
     // Rep B reaches neither P's name nor its sales part.
-    let r = with_user(&t.db.app, t.w.rep_b, async |c| co::rename(c, t.p, "Pine", at).await).await;
+    let r = with_user(&t.db.app, t.w.rep_b, async |c| {
+        co::rename(c, t.p, "Pine", at).await
+    })
+    .await;
     assert!(matches!(r, Err(Fail::NotFound)), "{r:?}");
     let r = with_user(&t.db.app, t.w.rep_b, async |c| {
         co::set_sales(c, t.p, Some("x"), None, None, at).await
@@ -240,7 +245,10 @@ async fn the_write_functions_hold_their_rules(pool: PgPool) {
     })
     .await
     .unwrap();
-    let r = with_user(&t.db.app, t.w.rep_b, async |c| co::rename(c, t.c, "Cedar", at).await).await;
+    let r = with_user(&t.db.app, t.w.rep_b, async |c| {
+        co::rename(c, t.c, "Cedar", at).await
+    })
+    .await;
     assert!(matches!(r, Err(Fail::NotFound)), "{r:?}");
     // An artist cannot touch the sales part.
     let r = with_user(&t.db.app, t.w.artist, async |c| {
@@ -300,10 +308,13 @@ async fn the_write_functions_hold_their_rules(pool: PgPool) {
     .await
     .unwrap();
     // It cannot become a client while the other has the name.
-    let r = with_user(&t.db.app, t.w.rep_a, async |c| co::mark_client(c, prospect, at).await).await;
+    let r = with_user(&t.db.app, t.w.rep_a, async |c| {
+        co::mark_client(c, prospect, at).await
+    })
+    .await;
     assert!(matches!(r, Err(Fail::NameTaken)), "{r:?}");
-    // An artist (no project.create) makes no company at all.
-    let r = with_user(&t.db.app, t.w.artist, async |c| {
+    // A freelancer (no project.create, no sales) makes no company at all.
+    let r = with_user(&t.db.app, t.freelancer, async |c| {
         co::create(
             c,
             &co::NewCompany {
@@ -348,11 +359,16 @@ async fn a_merge_moves_everything_and_leaves_one_record(pool: PgPool) {
         .unwrap();
     }
     // A rep may not merge two companies.
-    let r = with_user(&t.db.app, t.w.rep_a, async |c| co::merge(c, t.c, t.p, now()).await).await;
+    let r = with_user(&t.db.app, t.w.rep_a, async |c| {
+        co::merge(c, t.c, t.p, now()).await
+    })
+    .await;
     assert!(matches!(r, Err(Fail::NotFound)), "{r:?}");
-    let moved = with_user(&t.db.app, t.w.lead, async |c| co::merge(c, t.c, t.p, now()).await)
-        .await
-        .unwrap();
+    let moved = with_user(&t.db.app, t.w.lead, async |c| {
+        co::merge(c, t.c, t.p, now()).await
+    })
+    .await
+    .unwrap();
     assert_eq!(moved, 3);
     let count = async |sql: &str| -> i64 {
         sqlx::query_scalar(sql)
@@ -363,7 +379,10 @@ async fn a_merge_moves_everything_and_leaves_one_record(pool: PgPool) {
             .unwrap()
     };
     assert_eq!(
-        count("select count(*) from app.sales_people where company_id = $1 and $2::uuid is not null").await,
+        count(
+            "select count(*) from app.sales_people where company_id = $1 and $2::uuid is not null"
+        )
+        .await,
         5
     );
     assert_eq!(
@@ -512,13 +531,12 @@ async fn the_old_tables_behave_for_one_release(pool: PgPool) {
     .fetch_one(&t.db.admin)
     .await
     .unwrap();
-    let mirrored: bool = sqlx::query_scalar(
-        "select client_since is not null from app.companies where id = $1",
-    )
-    .bind(id)
-    .fetch_one(&t.db.admin)
-    .await
-    .unwrap();
+    let mirrored: bool =
+        sqlx::query_scalar("select client_since is not null from app.companies where id = $1")
+            .bind(id)
+            .fetch_one(&t.db.admin)
+            .await
+            .unwrap();
     assert!(mirrored);
     for sql in [
         "insert into app.sales_companies (studio_id, name) select id, 'X' from app.studios limit 1",
@@ -528,6 +546,91 @@ async fn the_old_tables_behave_for_one_release(pool: PgPool) {
         assert!(e.to_string().contains("company_moved"), "{sql}: {e}");
     }
     let _ = &t.s;
+}
+
+/// The one who added a company sees it while nobody is at it; once people of other reps are
+/// there, only a person of their own keeps it in sight (review finding 2).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_adder_sees_a_company_only_while_nobody_is_at_it(pool: PgPool) {
+    let t = world(pool).await;
+    let mut c = t.db.admin.acquire().await.unwrap();
+    let x = fx::company(&mut c, t.w.studio, Some(t.w.rep_b), "Xeno Ads")
+        .await
+        .unwrap()
+        .as_uuid();
+    drop(c);
+    assert_eq!(reads(&t.db, t.w.rep_b, x).await, (true, true));
+    person_at(&t.db, t.w.studio, x, Some(t.w.rep_a), "Ana Xeno").await;
+    assert_eq!(reads(&t.db, t.w.rep_b, x).await, (false, false));
+    assert_eq!(reads(&t.db, t.w.rep_a, x).await, (true, true));
+}
+
+/// The sales lead merges prospects only; a client's sign-in people move only by an Admin
+/// (review finding 3).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn only_an_admin_merges_away_a_client(pool: PgPool) {
+    let t = world(pool).await;
+    let r = with_user(&t.db.app, t.w.lead, async |c| {
+        co::merge(c, t.c, t.d, now()).await
+    })
+    .await;
+    assert!(matches!(r, Err(Fail::NotFound)), "{r:?}");
+    let moved = with_user(&t.db.app, t.w.admin, async |c| {
+        co::merge(c, t.c, t.d, now()).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(moved, 0);
+    let signers: i64 =
+        sqlx::query_scalar("select count(*) from app.client_users where client_company_id = $1")
+            .bind(t.c)
+            .fetch_one(&t.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(signers, 2);
+}
+
+/// A merge of two companies that both came from Twenty keeps both Twenty ids (review finding 1).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_merge_keeps_both_twenty_ids(pool: PgPool) {
+    let t = world(pool).await;
+    let mut c = t.db.admin.acquire().await.unwrap();
+    let q = fx::company(&mut c, t.w.studio, None, "Pine Labs")
+        .await
+        .unwrap()
+        .as_uuid();
+    drop(c);
+    for (id, tw) in [(t.p, "tw-keep"), (q, "tw-gone")] {
+        sqlx::query("update app.company_sales set twenty_id = $2 where company_id = $1")
+            .bind(id)
+            .bind(tw)
+            .execute(&t.db.admin)
+            .await
+            .unwrap();
+    }
+    with_user(&t.db.app, t.w.lead, async |c| {
+        co::merge(c, t.p, q, now()).await
+    })
+    .await
+    .unwrap();
+    let (own, merged): (Option<String>, Vec<String>) = sqlx::query_as(
+        "select twenty_id, merged_twenty_ids from app.company_sales where company_id = $1",
+    )
+    .bind(t.p)
+    .fetch_one(&t.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(own.as_deref(), Some("tw-keep"));
+    assert_eq!(merged, ["tw-gone"]);
+    // The copy's lookup finds the kept company by the removed one's id.
+    let found: Option<Uuid> = sqlx::query_scalar(
+        "select id from app.company_rows where twenty_id = $1 or $1 = any (merged_twenty_ids)",
+    )
+    .bind("tw-gone")
+    .fetch_optional(&t.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(found, Some(t.p));
 }
 
 // ---------------------------------------------------------------- the 0097 move
@@ -583,12 +686,14 @@ async fn drop_db(mut server: PgConnection, pool: PgPool, name: &str) {
 }
 
 async fn old_client(pool: &PgPool, studio: StudioId, name: &str) -> Uuid {
-    sqlx::query_scalar("insert into app.client_companies (studio_id, name) values ($1, $2) returning id")
-        .bind(studio.as_uuid())
-        .bind(name)
-        .fetch_one(pool)
-        .await
-        .unwrap()
+    sqlx::query_scalar(
+        "insert into app.client_companies (studio_id, name) values ($1, $2) returning id",
+    )
+    .bind(studio.as_uuid())
+    .bind(name)
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }
 
 async fn old_sales_company(
@@ -613,7 +718,13 @@ async fn old_sales_company(
     .unwrap()
 }
 
-async fn old_person(pool: &PgPool, studio: StudioId, company: Uuid, owner: Option<UserId>, name: &str) -> Uuid {
+async fn old_person(
+    pool: &PgPool,
+    studio: StudioId,
+    company: Uuid,
+    owner: Option<UserId>,
+    name: &str,
+) -> Uuid {
     sqlx::query_scalar(
         "insert into app.sales_people (studio_id, company_id, owner_id, name) values ($1, $2, $3, $4) returning id",
     )
@@ -650,12 +761,20 @@ async fn the_upgrade_moves_every_shape() {
         .client(ClientCompanyId(alone), "Sid", "sid@alone.example")
         .await
         .unwrap();
-    let unlinked = old_sales_company(&pool, s.id, "Unlinked Co", Some(rep), None, Some("tw-1")).await;
+    let unlinked =
+        old_sales_company(&pool, s.id, "Unlinked Co", Some(rep), None, Some("tw-1")).await;
     old_person(&pool, s.id, unlinked, Some(rep), "Una").await;
     old_person(&pool, s.id, unlinked, Some(rep), "Uma").await;
     let linked_client = old_client(&pool, s.id, "Linked Client").await;
-    let linked_sales =
-        old_sales_company(&pool, s.id, "Linked Sales", Some(rep), Some(linked_client), Some("tw-2")).await;
+    let linked_sales = old_sales_company(
+        &pool,
+        s.id,
+        "Linked Sales",
+        Some(rep),
+        Some(linked_client),
+        Some("tw-2"),
+    )
+    .await;
     let linked_person = old_person(&pool, s.id, linked_sales, Some(rep), "Lina").await;
     let orbit_a = old_sales_company(&pool, s.id, "Orbit", None, None, None).await;
     let orbit_b = old_sales_company(&pool, s.id, "Orbit", Some(rep), None, None).await;
@@ -665,14 +784,21 @@ async fn the_upgrade_moves_every_shape() {
     let n = async |sql: &str| -> i64 { sqlx::query_scalar(sql).fetch_one(&pool).await.unwrap() };
     // 2 clients + 1 unlinked + 2 Orbit; the linked pair is one record.
     assert_eq!(n("select count(*) from app.companies").await, 5);
-    assert_eq!(n("select count(*) from app.companies where client_since is not null").await, 2);
-    assert_eq!(n("select count(*) from app.companies where name = 'Orbit'").await, 2);
+    assert_eq!(
+        n("select count(*) from app.companies where client_since is not null").await,
+        2
+    );
+    assert_eq!(
+        n("select count(*) from app.companies where name = 'Orbit'").await,
+        2
+    );
     for id in [alone, unlinked, linked_client, orbit_a, orbit_b] {
-        let there: bool = sqlx::query_scalar("select exists (select 1 from app.companies where id = $1)")
-            .bind(id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let there: bool =
+            sqlx::query_scalar("select exists (select 1 from app.companies where id = $1)")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert!(there, "{id} keeps its id");
     }
     let company_of_project: Uuid =
@@ -707,8 +833,14 @@ async fn the_upgrade_moves_every_shape() {
         .unwrap();
     assert_eq!(moved, linked_client);
     // No Twenty id lost; people keep their own owners.
-    assert_eq!(n("select count(*) from app.company_sales where twenty_id is not null").await, 2);
-    assert_eq!(n("select count(*) from app.sales_people where owner_id is not null").await, 3);
+    assert_eq!(
+        n("select count(*) from app.company_sales where twenty_id is not null").await,
+        2
+    );
+    assert_eq!(
+        n("select count(*) from app.sales_people where owner_id is not null").await,
+        3
+    );
     drop(db);
     drop_db(server, pool, &name).await;
 }
@@ -723,7 +855,10 @@ async fn the_upgrade_stops_on_a_client_linked_twice() {
     let b = old_sales_company(&pool, s.id, "Twice B", None, Some(client), None).await;
     let e = migrate(&url, |v| v <= 97).await.unwrap_err().to_string();
     assert!(e.contains(&client.to_string()), "{e}");
-    assert!(e.contains(&a.to_string()) && e.contains(&b.to_string()), "{e}");
+    assert!(
+        e.contains(&a.to_string()) && e.contains(&b.to_string()),
+        "{e}"
+    );
     drop(db);
     drop_db(server, pool, &name).await;
 }
