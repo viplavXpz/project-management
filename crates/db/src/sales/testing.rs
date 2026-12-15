@@ -477,6 +477,18 @@ async fn populate_lanes(
             "sales_import_companies",
             "insert into app.sales_import_companies (studio_id, company_id, job_id)           select $1, $4, id from app.sales_import_jobs where studio_id = $1 limit 1",
         ),
+        (
+            "sales_apollo_fetches",
+            "insert into app.sales_apollo_fetches (studio_id, started_by, want_phone, created_at) values ($1, $2, true, now())",
+        ),
+        (
+            "sales_apollo_requests",
+            "insert into app.sales_apollo_requests (studio_id, fetch_id, token_hash, created_at, expires_at)           select $1, id, sha256('populate'::bytea), now(), now() from app.sales_apollo_fetches where studio_id = $1 limit 1",
+        ),
+        (
+            "sales_apollo_fetch_people",
+            "insert into app.sales_apollo_fetch_people (fetch_id, person_id, studio_id, n, want_email, want_phone)           select id, $3, $1, 1, true, true from app.sales_apollo_fetches where studio_id = $1 limit 1",
+        ),
     ];
     // The ids sit in a temporary table: a statement may use any of them, and Postgres refuses
     // bound parameters a statement does not use.

@@ -1,0 +1,673 @@
+//! "Find numbers and emails" (Apollo, migration 0098): the press, its leads, its Apollo requests
+//! and what comes back. A press is made in the sales lead's context; the job and the webhook
+//! work in the sales system context (`super::super::with_system`).
+//!
+//! Nothing is fetched twice: a lead with an email is not asked for one, a lead with a valid
+//! number (or already waiting for one, or queued in a running press) is not asked for a
+//! number, and each batch checks again just before it goes to Apollo.
+
+use chrono::{DateTime, Duration, Utc};
+use domain::ids::{StudioId, UserId};
+use domain::sales::ids::SalesPersonId;
+use domain::sales::imports::fetch::{BATCH, MAX_PER_PRESS, NUMBER_WAIT_HOURS};
+use domain::sales::imports::rows::clean_email;
+use domain::sales::live::SalesTopic;
+use domain::sales::phone::parse_phone;
+use domain::sales::timeline::{EntryKind, NewEntry};
+use serde_json::json;
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::sales::{live, people, timeline};
+
+/// Whose leads a press takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// The leads an import brought in (created or found again).
+    Import(Uuid),
+    /// Leads ticked in the People table.
+    People(Vec<Uuid>),
+}
+
+/// One lead of a press and what it is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lead {
+    pub person_id: Uuid,
+    pub want_email: bool,
+    pub want_phone: bool,
+}
+
+/// What a press would take.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Eligible {
+    /// Leads of the target the caller can see.
+    pub considered: i64,
+    /// Left out: no Apollo id (they came from a file), or do-not-contact.
+    pub skipped: i64,
+    /// Leads that need something, past the first [`MAX_PER_PRESS`] (an import's next press).
+    pub more: i64,
+    pub need_email: i64,
+    pub need_phone: i64,
+    /// The leads taken, in order (at most [`MAX_PER_PRESS`]).
+    pub leads: Vec<Lead>,
+}
+
+/// The leads of `target` a press would take, as the caller sees them. `want_phone` false:
+/// emails only.
+pub async fn eligible(
+    conn: &mut PgConnection,
+    target: &Target,
+    want_phone: bool,
+    now: DateTime<Utc>,
+) -> Result<Eligible, sqlx::Error> {
+    let (import, ids): (Option<Uuid>, Option<Vec<Uuid>>) = match target {
+        Target::Import(id) => (Some(*id), None),
+        Target::People(ids) => (None, Some(ids.clone())),
+    };
+    let rows: Vec<(Uuid, bool, bool, bool)> = sqlx::query_as(
+        "with target as ( \
+           select p.id, p.name, p.email, p.apollo_id, p.do_not_contact from app.sales_people p \
+           where ($1::uuid is not null \
+                  and p.id in (select pi.person_id from app.sales_people_imports pi where pi.job_id = $1)) \
+              or ($2::uuid[] is not null and p.id = any($2)) \
+         ) \
+         select t.id, \
+           (t.apollo_id is not null and btrim(t.apollo_id) <> '' and not t.do_not_contact), \
+           (t.email is null and not exists ( \
+              select 1 from app.sales_apollo_fetch_people fp \
+              join app.sales_apollo_fetches f on f.id = fp.fetch_id \
+              where fp.person_id = t.id and f.state = 'running' and fp.sent_at is null \
+                and fp.want_email)), \
+           ($3 and not exists (select 1 from app.sales_phones ph where ph.person_id = t.id and ph.valid) \
+              and not exists ( \
+                select 1 from app.sales_apollo_fetch_people fp \
+                where fp.person_id = t.id and fp.phone_state = 'waiting' and fp.phone_until > $4) \
+              and not exists ( \
+                select 1 from app.sales_apollo_fetch_people fp \
+                join app.sales_apollo_fetches f on f.id = fp.fetch_id \
+                where fp.person_id = t.id and f.state = 'running' and fp.sent_at is null \
+                  and fp.want_phone)) \
+         from target t order by t.name, t.id",
+    )
+    .bind(import)
+    .bind(ids)
+    .bind(want_phone)
+    .bind(now)
+    .fetch_all(conn)
+    .await?;
+    let mut out = Eligible {
+        considered: rows.len() as i64,
+        ..Eligible::default()
+    };
+    for (id, usable, need_email, need_phone) in rows {
+        if !usable {
+            out.skipped += 1;
+            continue;
+        }
+        if !need_email && !need_phone {
+            continue;
+        }
+        if out.leads.len() >= MAX_PER_PRESS {
+            out.more += 1;
+            continue;
+        }
+        out.need_email += i64::from(need_email);
+        out.need_phone += i64::from(need_phone);
+        out.leads.push(Lead {
+            person_id: id,
+            want_email: need_email,
+            want_phone: need_phone,
+        });
+    }
+    Ok(out)
+}
+
+/// Store a press and its leads; returns its id. Call after [`lock_presses`] and [`eligible`]
+/// in the same transaction.
+pub async fn create(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    by: UserId,
+    import_job_id: Option<Uuid>,
+    want_phone: bool,
+    leads: &[Lead],
+    now: DateTime<Utc>,
+) -> Result<Uuid, sqlx::Error> {
+    let id: Uuid = sqlx::query_scalar(
+        "insert into app.sales_apollo_fetches \
+           (studio_id, import_job_id, started_by, want_phone, total, created_at) \
+         values ($1, $2, $3, $4, $5, $6) returning id",
+    )
+    .bind(studio.as_uuid())
+    .bind(import_job_id)
+    .bind(by.as_uuid())
+    .bind(want_phone)
+    .bind(leads.len() as i32)
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await?;
+    let persons: Vec<Uuid> = leads.iter().map(|l| l.person_id).collect();
+    let emails: Vec<bool> = leads.iter().map(|l| l.want_email).collect();
+    let phones: Vec<bool> = leads.iter().map(|l| l.want_phone).collect();
+    sqlx::query(
+        "insert into app.sales_apollo_fetch_people \
+           (fetch_id, person_id, studio_id, n, want_email, want_phone) \
+         select $1, u.person_id, $2, u.n::int, u.want_email, u.want_phone \
+         from unnest($3::uuid[], $4::bool[], $5::bool[]) with ordinality \
+           as u(person_id, want_email, want_phone, n)",
+    )
+    .bind(id)
+    .bind(studio.as_uuid())
+    .bind(&persons)
+    .bind(&emails)
+    .bind(&phones)
+    .execute(conn)
+    .await?;
+    Ok(id)
+}
+
+/// One press at a time per studio is being made (two presses on the same leads would both
+/// count them as needing something).
+pub async fn lock_presses(conn: &mut PgConnection, studio: StudioId) -> Result<(), sqlx::Error> {
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended('sales_apollo_press:' || $1::text, 0))")
+        .bind(studio.as_uuid())
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// A press as stored.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct FetchRow {
+    pub id: Uuid,
+    pub studio_id: Uuid,
+    pub import_job_id: Option<Uuid>,
+    pub started_by: Uuid,
+    pub want_phone: bool,
+    pub state: String,
+    pub stop_reason: Option<String>,
+    pub total: i32,
+    pub done: i32,
+    pub emails_found: i32,
+    pub numbers_asked: i32,
+    pub created_at: DateTime<Utc>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+const FETCH_COLS: &str = "id, studio_id, import_job_id, started_by, want_phone, state, stop_reason, \
+     total, done, emails_found, numbers_asked, created_at, finished_at";
+
+pub async fn get(conn: &mut PgConnection, id: Uuid) -> Result<Option<FetchRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "select {FETCH_COLS} from app.sales_apollo_fetches where id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// A lead of the next batch, with what Apollo is told to match it by.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct BatchLead {
+    pub person_id: Uuid,
+    pub want_email: bool,
+    pub want_phone: bool,
+    pub apollo_id: String,
+    pub name: String,
+    pub company: Option<String>,
+    pub website: Option<String>,
+    pub linkedin_url: Option<String>,
+}
+
+/// The next leads (at most [`BATCH`]) still to go to Apollo, each checked again: an email or a
+/// valid number that arrived meanwhile drops that part, and a lead left wanting nothing is
+/// counted done without a call. Empty: none left.
+pub async fn next_batch(
+    conn: &mut PgConnection,
+    fetch_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<Vec<BatchLead>, sqlx::Error> {
+    loop {
+        let rows: Vec<BatchLead> = sqlx::query_as(
+            "select fp.person_id, \
+               fp.want_email and p.email is null as want_email, \
+               fp.want_phone and not exists ( \
+                 select 1 from app.sales_phones ph where ph.person_id = p.id and ph.valid) as want_phone, \
+               coalesce(p.apollo_id, '') as apollo_id, p.name, \
+               c.name as company, c.website, p.linkedin_url \
+             from app.sales_apollo_fetch_people fp \
+             join app.sales_people p on p.id = fp.person_id \
+             left join app.sales_companies c on c.id = p.company_id \
+             where fp.fetch_id = $1 and fp.sent_at is null \
+             order by fp.n limit $2",
+        )
+        .bind(fetch_id)
+        .bind(BATCH as i64)
+        .fetch_all(&mut *conn)
+        .await?;
+        if rows.is_empty() {
+            return Ok(rows);
+        }
+        let (keep, drop): (Vec<BatchLead>, Vec<BatchLead>) = rows
+            .into_iter()
+            .partition(|r| (r.want_email || r.want_phone) && !r.apollo_id.trim().is_empty());
+        if !drop.is_empty() {
+            let ids: Vec<Uuid> = drop.iter().map(|r| r.person_id).collect();
+            sqlx::query(
+                "update app.sales_apollo_fetch_people set sent_at = $3 \
+                 where fetch_id = $1 and person_id = any($2)",
+            )
+            .bind(fetch_id)
+            .bind(&ids)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+            sqlx::query("update app.sales_apollo_fetches set done = done + $2 where id = $1")
+                .bind(fetch_id)
+                .bind(ids.len() as i32)
+                .execute(&mut *conn)
+                .await?;
+        }
+        if !keep.is_empty() {
+            return Ok(keep);
+        }
+    }
+}
+
+/// Keep a request that asks Apollo for numbers: only the token's SHA-256 is stored. The leads
+/// that want a number point at it. Returns the request's id.
+pub async fn add_request(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    fetch_id: Uuid,
+    persons: &[Uuid],
+    token_hash: &[u8],
+    now: DateTime<Utc>,
+) -> Result<Uuid, sqlx::Error> {
+    let id: Uuid = sqlx::query_scalar(
+        "insert into app.sales_apollo_requests (studio_id, fetch_id, token_hash, created_at, expires_at) \
+         values ($1, $2, $3, $4, $5) returning id",
+    )
+    .bind(studio.as_uuid())
+    .bind(fetch_id)
+    .bind(token_hash)
+    .bind(now)
+    .bind(now + Duration::hours(NUMBER_WAIT_HOURS))
+    .fetch_one(&mut *conn)
+    .await?;
+    sqlx::query(
+        "update app.sales_apollo_fetch_people set request_id = $3 \
+         where fetch_id = $1 and person_id = any($2)",
+    )
+    .bind(fetch_id)
+    .bind(persons)
+    .bind(id)
+    .execute(conn)
+    .await?;
+    Ok(id)
+}
+
+/// Apollo's answer for one lead of a batch: the person it matched, and their email.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub apollo_person_id: String,
+    pub email: Option<String>,
+}
+
+/// Write what a batch's answer brought: an email fills an empty email (never replaces one); a
+/// lead that asked for a number and was matched waits for it (24 hours), one not matched has
+/// none. `answers` lines up with `leads`; `asked_phone`: the call asked for numbers.
+pub async fn record_answer(
+    conn: &mut PgConnection,
+    fetch: &FetchRow,
+    leads: &[BatchLead],
+    answers: &[Option<Answer>],
+    asked_phone: bool,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let studio = StudioId(fetch.studio_id);
+    let mut emails = 0;
+    let mut waiting = 0;
+    for (i, lead) in leads.iter().enumerate() {
+        let answer = answers.get(i).cloned().flatten();
+        let mut email_found = false;
+        if lead.want_email
+            && let Some(email) = answer
+                .as_ref()
+                .and_then(|a| a.email.as_deref())
+                .and_then(clean_email)
+        {
+            let owner: Option<Option<Uuid>> = sqlx::query_scalar(
+                "update app.sales_people set email = $2, updated_at = $3 \
+                 where id = $1 and email is null returning owner_id",
+            )
+            .bind(lead.person_id)
+            .bind(&email)
+            .bind(now)
+            .fetch_optional(&mut *conn)
+            .await?;
+            if let Some(owner) = owner {
+                email_found = true;
+                emails += 1;
+                found_line(conn, studio, fetch, lead.person_id, "email", now).await?;
+                people::hint_person(
+                    conn,
+                    studio,
+                    owner.map(UserId),
+                    SalesPersonId(lead.person_id),
+                )
+                .await?;
+            }
+        }
+        let phone_state = match (lead.want_phone && asked_phone, &answer) {
+            (false, _) => None,
+            (true, Some(_)) => {
+                waiting += 1;
+                Some("waiting")
+            }
+            (true, None) => Some("none"),
+        };
+        sqlx::query(
+            "update app.sales_apollo_fetch_people \
+             set sent_at = $3, apollo_person_id = $4, email_found = $5, phone_state = $6, \
+                 phone_until = case when $6 = 'waiting' then $7 end \
+             where fetch_id = $1 and person_id = $2",
+        )
+        .bind(fetch.id)
+        .bind(lead.person_id)
+        .bind(now)
+        .bind(answer.as_ref().map(|a| a.apollo_person_id.clone()))
+        .bind(email_found)
+        .bind(phone_state)
+        .bind(now + Duration::hours(NUMBER_WAIT_HOURS))
+        .execute(&mut *conn)
+        .await?;
+    }
+    sqlx::query(
+        "update app.sales_apollo_fetches \
+         set done = done + $2, emails_found = emails_found + $3, numbers_asked = numbers_asked + $4 \
+         where id = $1",
+    )
+    .bind(fetch.id)
+    .bind(leads.len() as i32)
+    .bind(emails)
+    .bind(waiting)
+    .execute(&mut *conn)
+    .await?;
+    live::hint_all(conn, studio, SalesTopic::Board, None).await
+}
+
+/// "Found through Apollo: email" (or number) on the lead's history, by whoever pressed.
+async fn found_line(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    fetch: &FetchRow,
+    person: Uuid,
+    what: &str,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    timeline::add(
+        conn,
+        studio,
+        &NewEntry {
+            person: SalesPersonId(person),
+            at: now,
+            actor: Some(UserId(fetch.started_by)),
+            kind: EntryKind::Import,
+            summary: format!("Found through Apollo: {what}"),
+            data: json!({ "apollo_fetch_id": fetch.id, "found": what }),
+            ref_id: Some(fetch.id),
+        },
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Stop a press before the end: `out_of_credits`, `key_refused` or `not_set_up`.
+pub async fn stop(
+    conn: &mut PgConnection,
+    fetch_id: Uuid,
+    reason: &str,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let studio: Option<Uuid> = sqlx::query_scalar(
+        "update app.sales_apollo_fetches set state = 'stopped', stop_reason = $2, finished_at = $3 \
+         where id = $1 and state = 'running' returning studio_id",
+    )
+    .bind(fetch_id)
+    .bind(reason)
+    .bind(now)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match studio {
+        Some(s) => live::hint_all(conn, StudioId(s), SalesTopic::Board, None).await,
+        None => Ok(()),
+    }
+}
+
+/// Every lead went to Apollo: the press is done (its numbers may still be on their way).
+pub async fn finish(
+    conn: &mut PgConnection,
+    fetch_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let studio: Option<Uuid> = sqlx::query_scalar(
+        "update app.sales_apollo_fetches set state = 'done', finished_at = $2 \
+         where id = $1 and state = 'running' returning studio_id",
+    )
+    .bind(fetch_id)
+    .bind(now)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match studio {
+        Some(s) => live::hint_all(conn, StudioId(s), SalesTopic::Board, None).await,
+        None => Ok(()),
+    }
+}
+
+/// Use a webhook token: the request it belongs to, when the token is known, unused and not
+/// expired. Marks it used (single use).
+pub async fn take_request(
+    conn: &mut PgConnection,
+    token_hash: &[u8],
+    now: DateTime<Utc>,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "update app.sales_apollo_requests set used_at = $2 \
+         where token_hash = $1 and used_at is null and expires_at > $2 returning id",
+    )
+    .bind(token_hash)
+    .bind(now)
+    .fetch_optional(conn)
+    .await
+}
+
+/// What a webhook did: leads given a number, leads left with none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NumbersApplied {
+    pub found: usize,
+    pub none: usize,
+}
+
+#[derive(sqlx::FromRow)]
+struct Waiting {
+    fetch_id: Uuid,
+    started_by: Uuid,
+    person_id: Uuid,
+    apollo_person_id: Option<String>,
+    apollo_id: Option<String>,
+    country: Option<String>,
+    owner_id: Option<Uuid>,
+}
+
+/// Add the numbers of a webhook to the waiting leads of one request, and only to them: each
+/// valid number not already on the lead is added, the first becomes the main number when the
+/// lead has none. A waiting lead the webhook gives no number has none (the webhook is the whole
+/// answer for its request).
+pub async fn apply_numbers(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    request_id: Uuid,
+    numbers: &[(String, Vec<String>)],
+    now: DateTime<Utc>,
+) -> Result<NumbersApplied, sqlx::Error> {
+    let waiting: Vec<Waiting> = sqlx::query_as(
+        "select fp.fetch_id, f.started_by, fp.person_id, fp.apollo_person_id, p.apollo_id, \
+           p.country::text as country, p.owner_id \
+         from app.sales_apollo_fetch_people fp \
+         join app.sales_apollo_fetches f on f.id = fp.fetch_id \
+         join app.sales_people p on p.id = fp.person_id \
+         where fp.request_id = $1 and fp.phone_state = 'waiting'",
+    )
+    .bind(request_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = NumbersApplied::default();
+    for w in waiting {
+        let theirs: Vec<&String> = numbers
+            .iter()
+            .filter(|(id, _)| {
+                Some(id) == w.apollo_person_id.as_ref() || Some(id) == w.apollo_id.as_ref()
+            })
+            .flat_map(|(_, n)| n)
+            .collect();
+        let mut added = 0;
+        for raw in theirs {
+            let Ok(phone) = parse_phone(raw, w.country.as_deref()) else {
+                continue;
+            };
+            let inserted = sqlx::query(
+                "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, created_at) \
+                 select $1, $2, $3, \
+                   not exists (select 1 from app.sales_phones m where m.person_id = $2 and m.is_main), \
+                   $4, $5 \
+                 where not exists (select 1 from app.sales_phones x where x.person_id = $2 and x.e164 = $3)",
+            )
+            .bind(studio.as_uuid())
+            .bind(w.person_id)
+            .bind(&phone.e164)
+            .bind(raw)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?
+            .rows_affected();
+            added += inserted;
+        }
+        let state = if added > 0 { "found" } else { "none" };
+        sqlx::query(
+            "update app.sales_apollo_fetch_people set phone_state = $3 \
+             where fetch_id = $1 and person_id = $2",
+        )
+        .bind(w.fetch_id)
+        .bind(w.person_id)
+        .bind(state)
+        .execute(&mut *conn)
+        .await?;
+        if added > 0 {
+            out.found += 1;
+            sqlx::query("update app.sales_people set updated_at = $2 where id = $1")
+                .bind(w.person_id)
+                .bind(now)
+                .execute(&mut *conn)
+                .await?;
+            timeline::add(
+                conn,
+                studio,
+                &NewEntry {
+                    person: SalesPersonId(w.person_id),
+                    at: now,
+                    actor: Some(UserId(w.started_by)),
+                    kind: EntryKind::Import,
+                    summary: "Found through Apollo: number".into(),
+                    data: json!({ "apollo_fetch_id": w.fetch_id, "found": "number" }),
+                    ref_id: Some(w.fetch_id),
+                },
+            )
+            .await?;
+        } else {
+            out.none += 1;
+        }
+        people::hint_person(
+            conn,
+            studio,
+            w.owner_id.map(UserId),
+            SalesPersonId(w.person_id),
+        )
+        .await?;
+    }
+    live::hint_all(conn, studio, SalesTopic::Board, None).await?;
+    Ok(out)
+}
+
+/// A press with where its numbers stand.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct FetchView {
+    #[sqlx(flatten)]
+    pub fetch: FetchRow,
+    pub numbers_found: i64,
+    pub numbers_waiting: i64,
+    pub numbers_none: i64,
+}
+
+const VIEW_SQL: &str = "select f.id, f.studio_id, f.import_job_id, f.started_by, f.want_phone, \
+       f.state, f.stop_reason, f.total, f.done, f.emails_found, f.numbers_asked, f.created_at, \
+       f.finished_at, \
+       count(fp.person_id) filter (where fp.phone_state = 'found') as numbers_found, \
+       count(fp.person_id) filter (where fp.phone_state = 'waiting' and fp.phone_until > $2) \
+         as numbers_waiting, \
+       count(fp.person_id) filter (where fp.phone_state = 'none' \
+         or (fp.phone_state = 'waiting' and fp.phone_until <= $2)) as numbers_none \
+     from app.sales_apollo_fetches f \
+     left join app.sales_apollo_fetch_people fp on fp.fetch_id = f.id";
+
+pub async fn view(
+    conn: &mut PgConnection,
+    id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<Option<FetchView>, sqlx::Error> {
+    sqlx::query_as(&format!("{VIEW_SQL} where f.id = $1 group by f.id"))
+        .bind(id)
+        .bind(now)
+        .fetch_optional(conn)
+        .await
+}
+
+/// The newest press of an import's leads.
+pub async fn latest_for_import(
+    conn: &mut PgConnection,
+    import_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<Option<FetchView>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "{VIEW_SQL} where f.import_job_id = $1 group by f.id order by f.created_at desc, f.id desc limit 1"
+    ))
+    .bind(import_id)
+    .bind(now)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Where the lead's number from Apollo stands, for the Details tab: `waiting` ("Number on its
+/// way from Apollo"), `none` ("Apollo found no number": nothing came within 24 hours, and the
+/// lead still has no valid number), or nothing to say.
+pub async fn number_wait(
+    conn: &mut PgConnection,
+    person: Uuid,
+    now: DateTime<Utc>,
+) -> Result<Option<String>, sqlx::Error> {
+    let state: Option<Option<String>> = sqlx::query_scalar(
+        "select case \
+           when fp.phone_state = 'waiting' and fp.phone_until > $2 then 'waiting' \
+           when fp.phone_state in ('waiting', 'none') and not exists ( \
+             select 1 from app.sales_phones ph where ph.person_id = $1 and ph.valid) then 'none' \
+         end \
+         from app.sales_apollo_fetch_people fp \
+         where fp.person_id = $1 and fp.phone_state is not null \
+         order by fp.sent_at desc nulls last, fp.fetch_id desc limit 1",
+    )
+    .bind(person)
+    .bind(now)
+    .fetch_optional(conn)
+    .await?;
+    Ok(state.flatten())
+}
