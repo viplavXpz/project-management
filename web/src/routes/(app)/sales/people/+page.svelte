@@ -16,6 +16,7 @@
 	import PersonForm from '$lib/sales/people/PersonForm.svelte';
 	import { repZone } from '$lib/sales/rep-zone';
 	import BulkStatusPicker from '$lib/sales/people/table/BulkStatusPicker.svelte';
+	import ApolloFetchButton from '$lib/sales/imports/ApolloFetchButton.svelte';
 	import CompanyCell from '$lib/sales/people/table/CompanyCell.svelte';
 	import FollowUpCell from '$lib/sales/people/table/FollowUpCell.svelte';
 	import NumbersCell from '$lib/sales/people/table/NumbersCell.svelte';
@@ -65,6 +66,8 @@
 	const seeAll = $derived(caps.includes('sales.see_all'));
 	const canMove = $derived(canAssign(data.me));
 	const canSettings = $derived(caps.includes('sales.settings'));
+	// "Find numbers and emails" spends Apollo credits: the people who may import.
+	const canImport = $derived(caps.includes('sales.import'));
 	const preview = $derived(!!data.me.preview_of);
 	// The previous API has no views, no `f` and no bulk: the page then asks in the old parameters.
 	const legacy = $derived(data.views === null);
@@ -568,7 +571,11 @@
 	onclear={() => ((selected = []), (allMatching = false))}
 	onapply={applyBulk}
 	onundo={undoBulk}
+	extra={canImport && !preview && !legacy && !allMatching ? apolloFetch : undefined}
 />
+{#snippet apolloFetch()}
+	<ApolloFetchButton target={{ person_ids: selected }} onstarted={() => ((selected = []), void rows.refresh())} />
+{/snippet}
 
 <PersonForm bind:open={adding} onsaved={(id) => goto(`/sales/people/${id}`)} />
 

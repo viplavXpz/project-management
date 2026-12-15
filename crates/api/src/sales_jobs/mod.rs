@@ -1,6 +1,6 @@
 //! The sales job runner (foundation Task 3): a small pool inside the API process over
 //! `app.sales_jobs`, never the media queue. Each lane registers its handlers, and its recurring
-//! jobs, in its own file (`day`, `calls`, `whatsapp`, `google`, `imports`, `lead`); kinds are
+//! jobs, in its own file (`day`, `calls`, `whatsapp`, `google`, `imports`, `apollo`, `lead`); kinds are
 //! `<lane>.<name>`.
 //!
 //! - [`run`] loops for the life of the process with [`CONCURRENCY`] slots: a slot is filled as
@@ -17,6 +17,7 @@
 //!   minute. A period whose job died does not stop the next one.
 //! - Finished jobs are deleted after 7 days (succeeded) or 30 days (dead), checked hourly.
 
+pub mod apollo;
 pub mod calls;
 pub mod day;
 pub mod google;
@@ -73,6 +74,7 @@ pub fn handlers() -> Vec<(&'static str, Handler)> {
     all.extend(whatsapp::handlers());
     all.extend(google::handlers());
     all.extend(imports::handlers());
+    all.extend(apollo::handlers());
     all.extend(lead::handlers());
     all
 }
@@ -85,6 +87,7 @@ pub fn periodic() -> Vec<Periodic> {
     all.extend(whatsapp::periodic());
     all.extend(google::periodic());
     all.extend(imports::periodic());
+    all.extend(apollo::periodic());
     all.extend(lead::periodic());
     all
 }

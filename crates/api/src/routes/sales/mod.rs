@@ -4,6 +4,7 @@
 //! Owners: `people`, `settings` A · `day` B · `calls` C · `whatsapp`, `inbox` D · `google` E ·
 //! `imports` F · `lead` H.
 
+pub mod apollo_fetch;
 pub mod bulk;
 pub mod calls;
 pub mod day;
@@ -67,6 +68,7 @@ pub fn router() -> Router<AppState> {
         .merge(inbox::router())
         .merge(google::router())
         .merge(imports::router())
+        .merge(apollo_fetch::router())
         .merge(lead::router())
 }
 
@@ -84,6 +86,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         inbox::Doc::openapi(),
         google::Doc::openapi(),
         imports::Doc::openapi(),
+        apollo_fetch::Doc::openapi(),
         lead::Doc::openapi(),
     ] {
         doc.merge(part);

@@ -3065,6 +3065,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/apollo/fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Press "Find numbers and emails": the leads go to Apollo in the background, in batches of 10. */
+        post: operations["start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/apollo/fetch/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What a press of these leads would take and cost. `409 apollo_not_set_up` without the key. */
+        post: operations["preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/apollo/fetches/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One press and its progress. */
+        get: operations["get_fetch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/apollo/numbers/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apollo's numbers for one request. `200 {}` once read; `404` (no body) for any token that is
+         *     not a live one; `429` when called too often.
+         */
+        post: operations["numbers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/assign": {
         parameters: {
             query?: never;
@@ -3583,6 +3654,23 @@ export interface paths {
         };
         /** One import: its progress and counts. */
         get: operations["get_import"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/imports/{id}/apollo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The newest press for an Apollo import's leads (null when none yet). */
+        get: operations["import_fetch"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4876,6 +4964,22 @@ export interface components {
             x?: number | null;
             /** Format: double */
             y?: number | null;
+        };
+        /**
+         * @description Studio setting "imports.apollo_credits": what Apollo charges per email and per phone number
+         *     (legacy plans differ). Not on a settings screen; the defaults are Apollo's current rates.
+         */
+        ApolloCredits: {
+            /**
+             * Format: int32
+             * @default 1
+             */
+            email: number;
+            /**
+             * Format: int32
+             * @default 8
+             */
+            phone: number;
         };
         ApolloListView: {
             /** Format: int64 */
@@ -7032,6 +7136,91 @@ export interface components {
             requests: components["schemas"]["RequestStudio"][];
             rounds: components["schemas"]["RoundStudio"][];
         };
+        FetchBody: {
+            /** Format: uuid */
+            import_id?: string | null;
+            person_ids?: string[] | null;
+            /** @description Find both (true) or emails only (false). */
+            phones: boolean;
+        };
+        /** @description What a press would take and cost. Nothing is spent. */
+        FetchPreview: {
+            /** Format: int64 */
+            cap: number;
+            /** Format: int64 */
+            email_credits: number;
+            /**
+             * Format: int64
+             * @description Leads of the import or selection the caller can see.
+             */
+            leads: number;
+            /**
+             * Format: int64
+             * @description Leads needing something beyond the cap (an import: press again for them).
+             */
+            more: number;
+            /** Format: int64 */
+            need_email: number;
+            /** Format: int64 */
+            need_phone: number;
+            /** Format: int64 */
+            phone_credits: number;
+            rates: components["schemas"]["ApolloCredits"];
+            /** @description "12 leads have no email, 30 have no number. Up to … (Apollo charges only for what it finds)." */
+            sentence: string;
+            /**
+             * Format: int64
+             * @description Left out: no Apollo id (they came from a file) or do-not-contact.
+             */
+            skipped: number;
+            /**
+             * Format: int64
+             * @description Taken by a press (at most `cap`).
+             */
+            taken: number;
+            /** @description A selection larger than `cap`: refused. */
+            too_many: boolean;
+        };
+        /** @description Whose leads: an Apollo import's, or ticked ones (give one). */
+        FetchTargetBody: {
+            /** Format: uuid */
+            import_id?: string | null;
+            /** @description 1 to 500 people. */
+            person_ids?: string[] | null;
+        };
+        /** @description A press and its progress. */
+        FetchView: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int32 */
+            done: number;
+            /** Format: int32 */
+            emails_found: number;
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            import_id?: string | null;
+            /** Format: int32 */
+            numbers_asked: number;
+            /** Format: int64 */
+            numbers_found: number;
+            /** Format: int64 */
+            numbers_none: number;
+            /** Format: int64 */
+            numbers_waiting: number;
+            /** @description `running` | `done` | `stopped`. */
+            state: string;
+            /**
+             * @description When stopped: `out_of_credits` | `key_refused` | `not_set_up` | `failed` (the job died;
+             *     a press with no sign of life for an hour reads as stopped).
+             */
+            stop_reason?: string | null;
+            /** Format: int32 */
+            total: number;
+            want_phone: boolean;
+        };
         /** @description A file as clients see it: what a player needs and nothing else (D20). */
         FileClient: {
             /** Format: int64 */
@@ -7458,6 +7647,11 @@ export interface components {
          * @enum {string}
          */
         ImportDecision: "merge" | "create" | "skip" | "mark_repeat";
+        ImportFetch: {
+            fetch?: null | components["schemas"]["FetchView"];
+            /** @description `APOLLO_API_KEY` is set: false makes the button say "Apollo is not set up". */
+            set_up: boolean;
+        };
         ImportList: {
             items: components["schemas"]["ImportView"][];
         };
@@ -8955,6 +9149,12 @@ export interface components {
         };
         /** @description The person page. */
         PersonDetail: {
+            /**
+             * @description "Find numbers and emails" (Apollo): `waiting` ("Number on its way from Apollo") or `none`
+             *     ("Apollo found no number": nothing came within 24 hours and the lead still has no valid
+             *     number); null otherwise.
+             */
+            apollo_number?: string | null;
             /**
              * @description Some brochure template has a file or a link, so Send brochure has something to send (CRM
              *     feedback, 14 Dec: greyed with the reason otherwise).
@@ -20523,6 +20723,163 @@ export interface operations {
             };
         };
     };
+    start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FetchBody"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FetchView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description apollo_not_set_up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description too_many | nothing_to_find */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FetchTargetBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FetchPreview"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description apollo_not_set_up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_fetch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The press */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FetchView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    numbers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The request's secret */
+                token: string;
+            };
+            cookie?: never;
+        };
+        /** @description Apollo's webhook body, as it sends it */
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description received */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description unknown, used or expired */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description too many calls */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     assign: {
         parameters: {
             query?: never;
@@ -21739,6 +22096,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    import_fetch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportFetch"];
                 };
             };
             /** @description not_found */

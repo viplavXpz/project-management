@@ -2,7 +2,10 @@
 //! `config.rs`; the coordinator lists it in `deploy/.env.example`.
 //!
 //! - `APOLLO_API_KEY`: the Apollo account's API key. Without it the Apollo choice says "Apollo
-//!   is not set up yet". The key only ever reads saved lists (see `providers::apollo`).
+//!   is not set up yet", and "Find numbers and emails" says "Apollo is not set up". The key reads
+//!   saved lists for imports, and spends credits only through "Find numbers and emails" (the
+//!   sales lead's button; see `providers::apollo` and `crate::sales_jobs::apollo`). For phone
+//!   numbers Apollo must reach `{APP_ORIGIN}/api/sales/apollo/numbers/{token}`.
 
 use std::sync::Arc;
 use std::time::Duration;

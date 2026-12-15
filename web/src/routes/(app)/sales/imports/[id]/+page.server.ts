@@ -1,5 +1,6 @@
 import { adminGet } from '$lib/admin/load';
 import type { ImportPersonLine, ImportView, ReviewItem } from '$lib/sales/imports/types';
+import type { FetchView } from '$lib/sales/imports/apollo-fetch';
 import type { PageServerLoad } from './$types';
 
 /** One import: progress, the rows waiting for a decision, and the people it made. */
@@ -16,7 +17,13 @@ export const load: PageServerLoad = async ({ fetch, request, params, depends }) 
 		request,
 		`/api/sales/imports/${params.id}/people?kind=created`
 	);
+	// "Find numbers and emails": an Apollo import's newest search, and whether Apollo is set up.
+	const apollo =
+		job && job.source === 'apollo'
+			? await adminGet<{ fetch: FetchView | null; set_up: boolean }>(fetch, request, `/api/sales/imports/${params.id}/apollo`)
+			: null;
 	return {
+		apollo,
 		job: job as ImportView,
 		review: review?.items ?? [],
 		people: people?.items ?? [],

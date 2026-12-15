@@ -7,6 +7,7 @@
 
 pub mod apollo;
 pub mod dates;
+pub mod fetch;
 pub mod headers;
 pub mod matching;
 pub mod merge;
