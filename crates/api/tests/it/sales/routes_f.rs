@@ -6,6 +6,11 @@ pub const ROUTES: &[(&str, &[&str])] = &[
     ("/api/sales/imports", &["get", "post"]),
     ("/api/sales/imports/preview", &["post"]),
     ("/api/sales/imports/apollo/lists", &["get"]),
+    ("/api/sales/imports/{id}/apollo", &["get"]),
+    ("/api/sales/apollo/fetch/preview", &["post"]),
+    ("/api/sales/apollo/fetch", &["post"]),
+    ("/api/sales/apollo/fetches/{id}", &["get"]),
+    ("/api/sales/apollo/numbers/{token}", &["post"]),
     ("/api/sales/imports/{id}", &["get"]),
     ("/api/sales/imports/{id}/recount", &["post"]),
     ("/api/sales/imports/{id}/people", &["get"]),
@@ -18,4 +23,5 @@ pub const ROUTES: &[(&str, &[&str])] = &[
 ];
 
 /// (method, path template) that answer without a session (provider callbacks).
-pub const OPEN: &[(&str, &str)] = &[];
+/// Apollo's numbers webhook: the token in the path is the only key (unknown token: 404).
+pub const OPEN: &[(&str, &str)] = &[("POST", "/api/sales/apollo/numbers/{token}")];
