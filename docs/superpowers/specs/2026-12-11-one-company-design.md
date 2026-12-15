@@ -1,6 +1,8 @@
 # One company record: design
 
-11 Dec 2026. Status: written for the owner's approval. Nothing is built.
+11 Dec 2026, approved by the owner. **Changed on 15 Dec 2026** (see "15 Dec: leads spread across
+reps" at the end): a company no longer has one owner. Where this section and the 15 Dec section
+disagree, the 15 Dec section wins.
 Built after the sidebar work (the navigation redesign of 11 Dec), because the company page and
 the Companies and Clients lists are placed by it.
 
@@ -199,3 +201,38 @@ the merge dialog; whether the redirect is a server or client one.
 - Onboarding: prospect to client keeps the id; same-name client offers the merge.
 - Merge: people, projects and sign-in people follow; one audit entry; the removed id is gone.
 - The Twenty copy and an import still find a company by `twenty_id` and by name.
+
+## 15 Dec: leads spread across reps (owner's decisions)
+
+The owner reversed "one rep per company" on 15 Dec 2026: **leads at one company go to different
+reps as much as possible.** Their choices, from the options put to them:
+
+- **Each rep sees only their own people at a company.** People at the company owned by others show
+  on the Company tab only as a name, job title and their rep's name (no number, email, status or
+  history).
+- **Company-level facts are shared by every rep with a lead there:** website, location, country,
+  segment, sub-segment and the company notes. Any of those reps may edit them; so may the sales
+  lead and Admins.
+- **When one rep wins the company** (it becomes a client), the other reps keep working their open
+  leads there.
+
+What this changes in the design above:
+
+1. **No company owner.** `app.company_sales` has no `owner_id`. Every rule that said "the sales
+   owner" now says "a rep with a person at the company" (`app.company_visible_to_sales`), or the
+   sales lead or an Admin (`sales.see_all`).
+2. **The trigger `app.sales_people_company_owner` goes.** A person's owner is their own. A rep may
+   place a person at any company they can find by name (a definer lookup by name, as imports do);
+   the company then becomes visible to them through that person.
+3. **Sharing out (top-up), the 5-tries reshuffle, imports and bulk "Owner" give people, not
+   companies.** Among the reps who may take a lead, the one with the fewest people at that
+   company comes first; the existing rules (need, country, segment, list) decide among equals.
+   "Owner" in a table cell or in bulk moves only the people chosen. Existing people stay where
+   they are; nothing is redistributed by the move.
+4. **The Company tab** lists the caller's own people at the company in full, and the others
+   through a definer function `app.sales_company_colleagues(company)` returning name, job title
+   and rep name only.
+5. **Merge** keeps one sales part: the fields of `keep`, empty ones filled from `remove`. The
+   "both owned" question is gone.
+6. **Who reads what**, replacing the table above for the sales part: a rep reads a company and its
+   sales part when they have a person at it (or cover one); the sales lead and Admins read all.

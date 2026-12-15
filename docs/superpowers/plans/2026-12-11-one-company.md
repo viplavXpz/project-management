@@ -12,6 +12,55 @@
 
 **When:** after the sidebar work (navigation redesign of 11 Dec 2026). Part A does not depend on it and may go first. Part B's screens are placed by it: Companies in the sales group of the sidebar, Clients under Settings > Studio.
 
+## Refresh, 15 Dec 2026 (read first; it overrides the tasks below where they disagree)
+
+The owner asked to "refresh, then build" on 15 Dec. Since 11 Dec, main gained the UI redesign
+(sidebar, Settings at `/settings/...`), the sales tables (People, Companies and Today as tables)
+and the CRM feedback release (next action, edit your own entries). Live runs `afefe3a`. Branch
+`claude/one-company`, worktree `.claude/worktrees/one-company`, cut from `afefe3a`.
+
+1. **Migration numbers:** take `0097_one_company.sql` (Part B) and, for the later clean-up,
+   `0098`. Record each in `crates/db/tests/it/upgrade_order.rs` `MAIN_RELEASES`.
+2. **Leads spread across reps** (spec section "15 Dec"): `app.company_sales` has no `owner_id`;
+   every "sales owner" rule becomes "a rep with a person at the company, or `sales.see_all`".
+   - The trigger `app.sales_people_company_owner` is dropped.
+   - `app.company_sales_set` loses `p_owner`.
+   - `app.company_merge` loses `p_keep_sales_of` and `both_owned`.
+   - The privacy test's rows change: rep B with no person at P reads nothing of P; rep B with one
+     person at client C reads C's sales part.
+   - The "who owns it" columns of `CompanyItem` become `rep_count` (how many reps have people
+     there, sales readers only).
+3. **New Task C (after B3, before B5): people, not companies, are handed out.**
+   - Files: `crates/db/src/sales/people.rs` (`assign_person` stops calling `assign_company`;
+     `assign_company` is removed or kept only for the sales lead's "Move everyone at this company"),
+     `crates/domain/src/sales/day/topup.rs` and `crates/db/src/sales/day/topup.rs` (the pool gives
+     people; among reps who may take a lead, fewest people at that company first),
+     `crates/db/src/sales/followups.rs` (the reshuffle moves the one person, preferring a rep with
+     no one at that company), `crates/db/src/sales/table/bulk.rs` and the Owner cell (move only
+     the chosen people; the "moves the whole company" confirm text goes), imports' assignment,
+     `crates/db/src/sales/crm/write.rs` (create a person at an existing company by name).
+   - Tests: `topup_spreads_one_companys_people_over_reps` (pool of 4 people at one company, 2
+     reps with equal need: each gets 2); `reshuffle_prefers_a_rep_with_nobody_at_that_company`;
+     `owner_in_a_cell_moves_only_that_person`; `a_rep_adds_a_person_at_a_company_another_rep_works`
+     (allowed; the company and its shared facts become visible to them; the other rep's person
+     stays hidden).
+   - `app.sales_company_colleagues(company uuid) returns table (name text, job_title text, rep_name
+     text)`: for a caller who has a person at that company, the other people there (no ids,
+     numbers or emails). Test: `colleagues_of_other_reps_show_as_names_only`.
+   - Web: `CompanyPeople.svelte` lists the caller's own people as today, then "Also at this company"
+     with name, job title and "with {rep}".
+4. **Screens after the redesign (Task B5):** keep the Companies table at `/sales/companies` (the
+   sales tables' TanStack table) as the Companies list, adding a Prospect / Client filter. The
+   company page becomes `/companies/[id]` with the sections of the spec, and
+   `/sales/companies/[id]` redirects there. Clients stay at `/settings/clients` (today's
+   `(admin)/clients`), reading `app.companies` with `stage=client`. Sidebar items do not move.
+5. **Part A** is unchanged in substance; the Admin > People screen is now at
+   `/settings/people`.
+6. **Live counts change** after the 14 Dec clean-up: read them on the server before the release
+   (read-only), not from this plan.
+7. **Tests run at the end** (the owner's rule for speed): write each test with its code; run the
+   targeted lists of B7 and Part A once at the end, then one fresh whole-branch review.
+
 ## Global Constraints
 
 - Owner's decisions: one record, not two linked ones; sales notes and call history are for Admins and sales only.
