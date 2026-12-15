@@ -41,7 +41,7 @@ const BRIEF_SELECT: &str = "select p.id, p.name, p.email::text as email, p.statu
        (select ph.e164 from app.sales_phones ph where ph.person_id = p.id \
         order by ph.is_main desc, ph.created_at, ph.id limit 1) as phone, \
        p.created_at \
-     from app.sales_people p left join app.sales_companies c on c.id = p.company_id";
+     from app.sales_people p left join app.companies c on c.id = p.company_id";
 
 async fn briefs(conn: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<PersonBrief>, sqlx::Error> {
     sqlx::query_as(&format!(

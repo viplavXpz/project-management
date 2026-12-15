@@ -6,7 +6,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::day::settings::{Away, AwayKey};
 use domain::sales::day::{day_bounds, local_day, zone_or_default};
-use domain::sales::ids::{SalesCompanyId, SalesPersonId};
+use domain::sales::ids::{SalesPersonId};
 use domain::sales::live::SalesTopic;
 use domain::sales::settings::RepDayKey;
 use serde_json::json;
@@ -219,8 +219,8 @@ pub async fn tick(
     Ok(changed)
 }
 
-/// Hand every company (and person with no company) of `from` to the reps `to`, as evenly by
-/// people as whole companies allow. Returns the people each of `to` received. Audited.
+/// Hand every person of `from` to the reps `to`, as evenly as people allow (15 Dec: people,
+/// not companies, are handed out). Returns the people each of `to` received. Audited.
 pub async fn hand_over(
     conn: &mut PgConnection,
     actor: UserId,
@@ -228,37 +228,20 @@ pub async fn hand_over(
     to: &[UserId],
     now: DateTime<Utc>,
 ) -> Result<Vec<(UserId, u32)>, sqlx::Error> {
-    // (company, person with no company, people)
-    let units: Vec<(Option<Uuid>, Option<Uuid>, i64)> = sqlx::query_as(
-        "select c.id, null::uuid, (select count(*) from app.sales_people p where p.company_id = c.id) \
-         from app.sales_companies c where c.owner_id = $1 \
-         union all \
-         select null::uuid, p.id, 1 from app.sales_people p \
-         where p.owner_id = $1 and p.company_id is null \
-         order by 1, 2",
+    let people: Vec<Uuid> = sqlx::query_scalar(
+        "select p.id from app.sales_people p where p.owner_id = $1 \
+         order by p.company_id nulls last, p.id",
     )
     .bind(from.as_uuid())
     .fetch_all(&mut *conn)
     .await?;
-    let sizes: Vec<u32> = units
-        .iter()
-        .map(|u| u32::try_from(u.2).unwrap_or(u32::MAX))
-        .collect();
+    let sizes: Vec<u32> = vec![1; people.len()];
     let picks = domain::sales::day::cover::split_evenly(&sizes, to.len());
     let mut got: Vec<(UserId, u32)> = to.iter().map(|t| (*t, 0)).collect();
-    for ((company, person, _), (pick, size)) in units.iter().zip(picks.iter().zip(&sizes)) {
+    for (person, pick) in people.iter().zip(picks.iter()) {
         let rep = to[*pick];
-        match (company, person) {
-            (Some(c), _) => {
-                people::assign_company(conn, Some(actor), SalesCompanyId(*c), Some(rep), now)
-                    .await?
-            }
-            (None, Some(p)) => {
-                people::assign_person(conn, Some(actor), SalesPersonId(*p), Some(rep), now).await?
-            }
-            (None, None) => continue,
-        }
-        got[*pick].1 += size;
+        people::assign_person(conn, Some(actor), SalesPersonId(*person), Some(rep), now).await?;
+        got[*pick].1 += 1;
     }
     audit::record(
         conn,

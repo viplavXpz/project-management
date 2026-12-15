@@ -91,7 +91,7 @@ pub async fn people(
            (select ph.e164 from app.sales_phones ph where ph.person_id = p.id and ph.is_main limit 1) as main_phone, \
            p.country::text as country, p.time_zone, p.tries, (p.parked_at is not null) as parked, \
            p.last_activity_at, p.owner_id, p.sdr_id, lower(p.name) as sort_key \
-         from app.sales_people p left join app.sales_companies c on c.id = p.company_id \
+         from app.sales_people p left join app.companies c on c.id = p.company_id \
          where true",
     );
     // Name, email, company name or part of a number: matched through the trigram indexes by a
@@ -152,74 +152,6 @@ pub async fn people(
     q.push(" order by lower(p.name), p.id limit ")
         .push_bind(limit + 1);
     let mut rows: Vec<PersonItem> = q.build_query_as().fetch_all(conn).await?;
-    let next = if rows.len() as i64 > limit {
-        rows.truncate(limit as usize);
-        rows.last().map(|r| Cursor {
-            key: r.sort_key.clone(),
-            id: r.id,
-        })
-    } else {
-        None
-    };
-    Ok((rows, next))
-}
-
-/// One row of the Companies list.
-#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
-pub struct CompanyItem {
-    pub id: Uuid,
-    pub name: String,
-    pub website: Option<String>,
-    pub location: Option<String>,
-    pub country: Option<String>,
-    pub segment: Option<String>,
-    pub sub_segment: Option<String>,
-    pub owner_id: Option<Uuid>,
-    pub client_company_id: Option<Uuid>,
-    pub people_count: i64,
-    pub sort_key: String,
-}
-
-/// A page of companies, by name.
-pub async fn companies(
-    conn: &mut PgConnection,
-    terms: &[String],
-    owner: OwnerFilter,
-    after: Option<&Cursor>,
-    limit: i64,
-) -> Result<(Vec<CompanyItem>, Option<Cursor>), sqlx::Error> {
-    let limit = page_limit(limit);
-    let mut q: QueryBuilder<Postgres> = QueryBuilder::new(
-        "select c.id, c.name, c.website, c.location, c.country::text as country, c.segment, \
-           c.sub_segment, c.owner_id, c.client_company_id, \
-           (select count(*) from app.sales_people p where p.company_id = c.id) as people_count, \
-           lower(c.name) as sort_key \
-         from app.sales_companies c where true",
-    );
-    for term in terms {
-        q.push(" and lower(c.name) like ")
-            .push_bind(format!("%{term}%"))
-            .push(" escape '\\'");
-    }
-    match owner {
-        OwnerFilter::Any => {}
-        OwnerFilter::Is(o) => {
-            q.push(" and c.owner_id = ").push_bind(o);
-        }
-        OwnerFilter::Unassigned => {
-            q.push(" and c.owner_id is null");
-        }
-    }
-    if let Some(c) = after {
-        q.push(" and (lower(c.name), c.id) > (")
-            .push_bind(c.key.clone())
-            .push(", ")
-            .push_bind(c.id)
-            .push(")");
-    }
-    q.push(" order by lower(c.name), c.id limit ")
-        .push_bind(limit + 1);
-    let mut rows: Vec<CompanyItem> = q.build_query_as().fetch_all(conn).await?;
     let next = if rows.len() as i64 > limit {
         rows.truncate(limit as usize);
         rows.last().map(|r| Cursor {
@@ -294,7 +226,7 @@ pub async fn person_extras(
         "select c.name as company_name, l.name as list_name, \
            (select count(*) from app.sales_calls k where k.person_id = p.id) as calls \
          from app.sales_people p \
-         left join app.sales_companies c on c.id = p.company_id \
+         left join app.companies c on c.id = p.company_id \
          left join app.sales_lists l on l.id = p.list_id \
          where p.id = $1",
     )

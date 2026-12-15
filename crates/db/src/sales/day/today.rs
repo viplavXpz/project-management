@@ -136,7 +136,7 @@ select r.section, r.total, r.id as person_id, r.name, c.name as company_name, r.
        r.last_try_at, r.covered, u.display_name as owner_name, r.job_title, r.follow_up_action,
        r.waiting_for
 from ranked r
-left join app.sales_companies c on c.id = r.company_id
+left join app.companies c on c.id = r.company_id
 left join app.users u on u.id = r.owner_id and r.covered
 where r.rn <= $5
 order by case r.section when 'due' then 1 when 'timed' then 2 when 'retry' then 3 else 4 end, r.rn
@@ -493,7 +493,7 @@ pub async fn done_today(
                  and person_id is not null \
                group by person_id) k \
          join app.sales_people p on p.id = k.person_id \
-         left join app.sales_companies c on c.id = p.company_id \
+         left join app.companies c on c.id = p.company_id \
          order by k.at desc, p.id \
          limit $5",
     )
@@ -538,7 +538,7 @@ pub async fn done_today_filtered(
         .push(
             " and person_id is not null group by person_id) k \
              join app.sales_people p on p.id = k.person_id \
-             left join app.sales_companies c on c.id = p.company_id \
+             left join app.companies c on c.id = p.company_id \
              where true",
         );
     crate::sales::table::query::push_exists_filters(&mut q, "k.person_id", filters, ctx);

@@ -149,11 +149,14 @@ pub const FILTER_ONLY: [Column; 3] = [
     },
 ];
 
-pub const COMPANIES: [Column; 10] = [
+pub const COMPANIES: [Column; 11] = [
     col("name", "Name", Text),
+    // Prospect (no project yet) or client (one company record, 0097).
+    col("stage", "Stage", Choice),
     col("people", "People", Number),
     col("open_leads", "Open leads", Number),
-    see_all(col("owner", "Owner", Choice)),
+    // How many reps have people there (a company has no owner since 15 Dec).
+    col("reps", "Reps", Number),
     col("country", "Country", Choice),
     col("segment", "Segment", Text),
     col("website", "Website", Text),
@@ -235,9 +238,9 @@ pub fn default_columns(table: Table, sees_all: bool) -> Vec<&'static str> {
             v
         }
         Table::Companies => {
-            let mut v = vec!["name", "people", "open_leads"];
+            let mut v = vec!["name", "stage", "people", "open_leads"];
             if sees_all {
-                v.push("owner");
+                v.push("reps");
             }
             v.push("country");
             v
@@ -265,7 +268,7 @@ mod tests {
     #[test]
     fn counts_match_the_contract() {
         assert_eq!(all(Table::People).len(), 27);
-        assert_eq!(all(Table::Companies).len(), 10);
+        assert_eq!(all(Table::Companies).len(), 11);
         assert_eq!(all(Table::Today).len(), 28);
     }
 
@@ -293,7 +296,8 @@ mod tests {
     fn owner_and_booked_by_are_for_see_all() {
         assert!(find(Table::People, "owner").unwrap().see_all_only);
         assert!(find(Table::People, "booked_by").unwrap().see_all_only);
-        assert!(find(Table::Companies, "owner").unwrap().see_all_only);
+        assert!(find(Table::Companies, "owner").is_none());
+        assert!(!find(Table::Companies, "reps").unwrap().see_all_only);
         assert!(
             default_columns(Table::People, false)
                 .iter()

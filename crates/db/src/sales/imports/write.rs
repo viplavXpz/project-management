@@ -498,9 +498,10 @@ pub async fn ensure_company(
         .replace('%', "\\%")
         .replace('_', "\\_");
     let candidates: Vec<CompanyCandidate> = sqlx::query_as(
-        "select id, name, website, location, segment, sub_segment from app.sales_companies \
-         where studio_id = $1 and lower(name) like $2 || '%' \
-         order by created_at, id limit 100",
+        "select c.id, c.name, c.website, c.location, s.segment, s.sub_segment \
+         from app.companies c left join app.company_sales s on s.company_id = c.id \
+         where c.studio_id = $1 and lower(c.name) like $2 || '%' and c.client_since is null \
+         order by c.created_at, c.id limit 100",
     )
     .bind(ctx.job.studio_id)
     .bind(&prefix)
@@ -528,41 +529,32 @@ pub async fn ensure_company(
                     CompanyWrite::SubSegment(v) => ss = Some(v),
                 }
             }
-            sqlx::query(
-                "update app.sales_companies set \
-                   website = coalesce(nullif(btrim(website), ''), $2, website), \
-                   location = coalesce(nullif(btrim(location), ''), $3, location), \
-                   segment = coalesce(nullif(btrim(segment), ''), $4, segment), \
-                   sub_segment = coalesce(nullif(btrim(sub_segment), ''), $5, sub_segment), \
-                   updated_at = $6 where id = $1",
-            )
-            .bind(id)
-            .bind(w)
-            .bind(l)
-            .bind(s)
-            .bind(ss)
-            .bind(ctx.now)
-            .execute(&mut *conn)
-            .await?;
+            // Filled where empty, through the definer function of 0097.
+            sqlx::query("select app.company_import_fill($1, $2, $3, $4, $5, $6)")
+                .bind(id)
+                .bind(w)
+                .bind(l)
+                .bind(s)
+                .bind(ss)
+                .bind(ctx.now)
+                .execute(&mut *conn)
+                .await?;
         }
         companies.insert(key, id);
         return Ok(Some(id));
     }
-    let id: Uuid = sqlx::query_scalar(
-        "insert into app.sales_companies \
-           (studio_id, name, website, location, country, segment, sub_segment, created_at, updated_at) \
-         values ($1, $2, $3, $4, $5::text::char(2), $6, $7, $8, $8) returning id",
-    )
-    .bind(ctx.job.studio_id)
-    .bind(name)
-    .bind(&row.website)
-    .bind(&row.location)
-    .bind(row.country())
-    .bind(&row.segment)
-    .bind(&row.sub_segment)
-    .bind(ctx.now)
-    .fetch_one(&mut *conn)
-    .await?;
+    // A prospect, even when a client has the name: a person merges them, never the machine.
+    let id: Uuid =
+        sqlx::query_scalar("select app.company_import_create($1, $2, $3, $4, $5, $6, $7)")
+            .bind(name)
+            .bind(&row.website)
+            .bind(&row.location)
+            .bind(row.country())
+            .bind(&row.segment)
+            .bind(&row.sub_segment)
+            .bind(ctx.now)
+            .fetch_one(&mut *conn)
+            .await?;
     sqlx::query(
         "insert into app.sales_import_companies (company_id, job_id, studio_id) values ($1, $2, $3) \
          on conflict do nothing",
@@ -577,7 +569,7 @@ pub async fn ensure_company(
 }
 
 /// Make a person from a row: their company (found or made), their numbers, a timeline entry,
-/// the list. A person at a company that has an owner goes to that owner (the database sets it).
+/// the list. A new person is unassigned, wherever they work: Top up hands people out (15 Dec).
 pub async fn create_person(
     conn: &mut PgConnection,
     ctx: &Ctx<'_>,
@@ -790,7 +782,7 @@ pub async fn merge_into(
         }
         filled.push(field_name(w).to_string());
     }
-    // A person with no company and no owner takes the row's company (and with it its owner).
+    // A person with no company and no owner takes the row's company (their owner stays theirs).
     let mut company = None;
     if existing.company_id.is_none() && existing.owner_id.is_none() {
         company = ensure_company(conn, ctx, companies, row).await?;

@@ -111,7 +111,7 @@ pub async fn parked(
         "select p.id as person_id, p.name, c.name as company_name, p.status, p.owner_id, \
                 u.display_name as owner_name, p.tries, p.parked_at, p.last_try_at \
          from app.sales_people p \
-         left join app.sales_companies c on c.id = p.company_id \
+         left join app.companies c on c.id = p.company_id \
          left join app.users u on u.id = p.owner_id \
          where ",
         parked_where!(),

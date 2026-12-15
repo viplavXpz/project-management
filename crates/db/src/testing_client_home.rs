@@ -140,7 +140,7 @@ async fn client(
 
 async fn company(s: &StudioFixture, name: &str) -> FixtureResult<domain::ids::ClientCompanyId> {
     let id: Option<Uuid> = sqlx::query_scalar(
-        "select id from app.client_companies where studio_id = $1 and name = $2",
+        "select id from app.companies where studio_id = $1 and name = $2",
     )
     .bind(s.id.as_uuid())
     .bind(name)

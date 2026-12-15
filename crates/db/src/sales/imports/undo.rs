@@ -33,15 +33,17 @@ pub async fn undo(
         .execute(&mut *conn)
         .await?
         .rows_affected() as i64;
-    let companies_removed = sqlx::query(
-        "delete from app.sales_companies c using app.sales_import_companies ic \
-         where ic.job_id = $1 and ic.company_id = c.id \
-           and not exists (select 1 from app.sales_people p where p.company_id = c.id)",
-    )
-    .bind(job.id)
-    .execute(&mut *conn)
-    .await?
-    .rows_affected() as i64;
+    let made: Vec<Uuid> =
+        sqlx::query_scalar("select company_id from app.sales_import_companies where job_id = $1")
+            .bind(job.id)
+            .fetch_all(&mut *conn)
+            .await?;
+    let companies_removed = i64::from(
+        sqlx::query_scalar::<_, i32>("select app.company_delete_unused($1)")
+            .bind(&made)
+            .fetch_one(&mut *conn)
+            .await?,
+    );
     sqlx::query(
         "update app.sales_import_jobs set state = 'undone', finished_at = coalesce(finished_at, $2) \
          where id = $1",
@@ -99,7 +101,7 @@ pub async fn people(
             order by ph.is_main desc, ph.created_at, ph.id limit 1) as phone \
          from app.sales_people_imports pi \
          join app.sales_people p on p.id = pi.person_id \
-         left join app.sales_companies c on c.id = p.company_id \
+         left join app.companies c on c.id = p.company_id \
          where pi.job_id = $1 and pi.created = $2 and ($3::uuid is null or pi.person_id > $3) \
          order by pi.person_id limit $4",
     )

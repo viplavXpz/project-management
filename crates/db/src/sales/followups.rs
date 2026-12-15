@@ -108,8 +108,6 @@ pub enum Reshuffle {
     Moved { from: UserId, to: UserId },
     /// Left parked: no other rep qualifies.
     NobodyFits,
-    /// Left parked: others at the company are still open with the rep.
-    CompanyStays,
     /// Nothing to do any more: no longer parked, closed, moved before, or nobody's.
     NotDue,
 }
@@ -127,9 +125,9 @@ type ReshuffleRow = (
     Option<Uuid>,
 );
 
-/// Move a parked person whose tries ran out to another rep (once only). Call it in the system
-/// context. A person at a company with other open people stays parked: the company is the
-/// rep's, and one person's no-answers say nothing about the others.
+/// Move a parked person whose tries ran out to another rep (once only), the person alone (15
+/// Dec: people, not companies): a rep with nobody at their company first. Call it in the system
+/// context.
 pub async fn reshuffle(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -138,8 +136,9 @@ pub async fn reshuffle(
 ) -> Result<Reshuffle, sqlx::Error> {
     let row: Option<ReshuffleRow> = sqlx::query_as(
         "select p.owner_id, p.company_id, p.parked_at, p.lane, p.reshuffled_at, p.tries, \
-                coalesce(p.country, c.country)::text, c.segment, p.list_id \
-         from app.sales_people p left join app.sales_companies c on c.id = p.company_id \
+                coalesce(p.country, c.country)::text, s.segment, p.list_id \
+         from app.sales_people p left join app.companies c on c.id = p.company_id \
+         left join app.company_sales s on s.company_id = p.company_id \
          where p.id = $1 and p.studio_id = $2 for update of p",
     )
     .bind(person.as_uuid())
@@ -156,20 +155,6 @@ pub async fn reshuffle(
     if parked_at.is_none() || lane == "closed" || reshuffled_at.is_some() {
         return Ok(Reshuffle::NotDue);
     }
-    if let Some(company) = company {
-        let others: bool = sqlx::query_scalar(
-            "select exists (select 1 from app.sales_people \
-                            where company_id = $1 and id <> $2 and lane <> 'closed')",
-        )
-        .bind(company)
-        .bind(person.as_uuid())
-        .fetch_one(&mut *conn)
-        .await?;
-        if others {
-            return Ok(Reshuffle::CompanyStays);
-        }
-    }
-
     let all_reps = access::sales_reps(conn, studio).await?;
     let reps: Vec<&access::RepRef> = all_reps
         .iter()
@@ -185,6 +170,19 @@ pub async fn reshuffle(
     .bind(&ids)
     .fetch_all(&mut *conn)
     .await?;
+    let at_company: Vec<(Uuid, i64)> = match company {
+        None => Vec::new(),
+        Some(c) => {
+            sqlx::query_as(
+                "select owner_id, count(*) from app.sales_people \
+                 where company_id = $1 and owner_id = any($2) group by owner_id",
+            )
+            .bind(c)
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await?
+        }
+    };
     let mut candidates = Vec::with_capacity(reps.len());
     for r in reps {
         let zone = zone_or_default(Some(&r.time_zone), None);
@@ -199,6 +197,10 @@ pub async fn reshuffle(
                 .map_or(0, |(_, n)| *n),
             away: is_away(&away, local_day(now, zone)),
             takes: takes.allows(country.as_deref(), segment.as_deref(), list),
+            at_company: at_company
+                .iter()
+                .find(|(o, _)| *o == r.user_id.as_uuid())
+                .map_or(0, |(_, n)| *n),
         });
     }
     let Some(to) = pick_rep(&candidates, Some(from)) else {
@@ -228,15 +230,11 @@ pub async fn reshuffle(
         &name_in(&all_reps, to.as_uuid()),
     );
     owner_entry_text(conn, studio, &[person.as_uuid()], now, &text).await?;
-    let (target_type, target_id) = match company {
-        Some(c) => ("sales_company", c),
-        None => ("sales_person", person.as_uuid()),
-    };
     system_audit(
         conn,
         "sales.owner_changed",
-        target_type,
-        Some(target_id),
+        "sales_person",
+        Some(person.as_uuid()),
         json!({
             "from": from,
             "to": to,
@@ -386,15 +384,11 @@ pub async fn to_closer(
         None => vec![person.as_uuid()],
     };
     owner_entry_text(conn, studio, &moved, now, &closer_text(&rep.name)).await?;
-    let (target_type, target_id) = match company {
-        Some(c) => ("sales_company", c),
-        None => ("sales_person", person.as_uuid()),
-    };
     system_audit(
         conn,
         "sales.owner_changed",
-        target_type,
-        Some(target_id),
+        "sales_person",
+        Some(person.as_uuid()),
         json!({
             "from": owner,
             "to": closer,

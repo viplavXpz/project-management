@@ -33,7 +33,7 @@ pub async fn caller(conn: &mut PgConnection, person: Uuid) -> Result<Option<Call
         "select p.id, p.name, c.name, p.status, \
                 (select t.summary from app.sales_timeline t \
                  where t.person_id = p.id and t.kind = 'note' order by t.at desc limit 1) \
-         from app.sales_people p left join app.sales_companies c on c.id = p.company_id \
+         from app.sales_people p left join app.companies c on c.id = p.company_id \
          where p.id = $1",
     )
     .bind(person)

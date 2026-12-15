@@ -67,8 +67,10 @@ pub struct TableCompany {
     pub country: Option<String>,
     pub segment: Option<String>,
     pub sub_segment: Option<String>,
-    pub owner_id: Option<Uuid>,
-    pub client_company_id: Option<Uuid>,
+    /// `None`: a prospect.
+    pub client_since: Option<DateTime<Utc>>,
+    /// How many reps have people there (among the people the caller sees).
+    pub rep_count: i64,
     pub people_count: i64,
     pub open_leads: i64,
     pub last_activity_at: Option<DateTime<Utc>>,
@@ -87,9 +89,10 @@ const PERSON_SELECT: &str = "select p.id, p.name, p.job_title, p.company_id, c.n
      p.whatsapp_opt_out, p.email_opt_out";
 
 const COMPANY_SELECT: &str = "select c.id, c.name, c.website, c.location, c.country::text as country, \
-     c.segment, c.sub_segment, c.owner_id, c.client_company_id, \
+     s.segment, s.sub_segment, c.client_since, coalesce(agg.reps, 0) as rep_count, \
      coalesce(agg.people, 0) as people_count, coalesce(agg.open_leads, 0) as open_leads, \
-     agg.last_activity as last_activity_at, c.created_at as added_at, c.updated_at";
+     agg.last_activity as last_activity_at, c.created_at as added_at, \
+     greatest(c.updated_at, coalesce(s.updated_at, c.updated_at)) as updated_at";
 
 // ---------------------------------------------------------------------------------------------
 // FROM
@@ -128,7 +131,7 @@ pub fn people_joins(filters: &[Filter], sort: Option<&Sort>) -> Joins {
 pub fn push_people_from(q: &mut QueryBuilder<'_, Postgres>, j: Joins) {
     q.push(
         " from app.sales_people p \
-         left join app.sales_companies c on c.id = p.company_id \
+         left join app.companies c on c.id = p.company_id \
          left join app.sales_lists l on l.id = p.list_id \
          left join lateral (select ph.e164 from app.sales_phones ph \
                             where ph.person_id = p.id and ph.is_main limit 1) mp on true",
@@ -157,18 +160,17 @@ pub fn push_people_from(q: &mut QueryBuilder<'_, Postgres>, j: Joins) {
     }
 }
 
-/// ` from app.sales_companies c left join lateral (...) agg` with `ou` as asked.
-pub fn push_companies_from(q: &mut QueryBuilder<'_, Postgres>, owner: bool) {
+/// ` from app.companies c left join app.company_sales s ... left join lateral (...) agg`.
+/// `_owner` is kept for the callers' shape: a company has no owner since 15 Dec.
+pub fn push_companies_from(q: &mut QueryBuilder<'_, Postgres>, _owner: bool) {
     q.push(
-        " from app.sales_companies c \
-         left join lateral (select count(*) as people, \
+        " from app.companies c \
+         left join app.company_sales s on s.company_id = c.id \
+         left join lateral (select count(*) as people, count(distinct p.owner_id) as reps, \
                                    count(*) filter (where p.parked_at is null and p.lane <> 'closed') as open_leads, \
                                    max(p.last_activity_at) as last_activity \
                             from app.sales_people p where p.company_id = c.id) agg on true",
     );
-    if owner {
-        q.push(" left join app.users ou on ou.id = c.owner_id");
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -490,12 +492,18 @@ pub fn push_company_filter(q: &mut QueryBuilder<'_, Postgres>, f: &Filter, ctx: 
     let c = &f.condition;
     match f.column.as_str() {
         "name" => push_text(q, "c.name", c),
-        "segment" => push_text(q, "c.segment", c),
+        "segment" => push_text(q, "s.segment", c),
         "website" => push_text(q, "c.website", c),
         "location" => push_text(q, "c.location", c),
         "people" => push_number(q, "coalesce(agg.people, 0)", c),
         "open_leads" => push_number(q, "coalesce(agg.open_leads, 0)", c),
-        "owner" => push_choice_of(q, "c.owner_id", Ids::Uuid, c),
+        "reps" => push_number(q, "coalesce(agg.reps, 0)", c),
+        "stage" => push_choice_of(
+            q,
+            "case when c.client_since is null then 'prospect' else 'client' end",
+            Ids::Text,
+            c,
+        ),
         "country" => push_choice_of(q, "nullif(c.country::text, '')", Ids::Text, c),
         "last_activity" => push_date(q, DateExpr::Moment("agg.last_activity"), c, ctx),
         "added_on" => push_date(q, DateExpr::Moment("c.created_at"), c, ctx),
@@ -638,9 +646,10 @@ pub fn company_sort(column: &str) -> Option<SortSpec> {
         },
         "people" => int("coalesce(agg.people, 0)"),
         "open_leads" => int("coalesce(agg.open_leads, 0)"),
-        "owner" => text_key("ou.display_name"),
+        "reps" => int("coalesce(agg.reps, 0)"),
+        "stage" => int("case when c.client_since is null then 0 else 1 end"),
         "country" => text_key("c.country::text"),
-        "segment" => text_key("c.segment"),
+        "segment" => text_key("s.segment"),
         "website" => text_key("c.website"),
         "location" => text_key("c.location"),
         "last_activity" => moment("agg.last_activity"),
@@ -854,7 +863,7 @@ pub async fn count_companies(
     tq: &TableQuery,
     ctx: &Ctx<'_>,
 ) -> Result<(i64, i64), sqlx::Error> {
-    let total: i64 = sqlx::query_scalar("select count(*) from app.sales_companies")
+    let total: i64 = sqlx::query_scalar("select count(*) from app.companies")
         .fetch_one(&mut *conn)
         .await?;
     if tq.terms.is_empty() && tq.filters.is_empty() {
@@ -972,13 +981,13 @@ pub async fn choice_counts(
             "nullif(p.country::text, '')",
             "nullif(p.country::text, '')",
         ),
-        (true, "owner") => (
-            "app.sales_companies p left join app.users u on u.id = p.owner_id",
-            "p.owner_id::text",
-            "coalesce(u.display_name, '')",
+        (true, "stage") => (
+            "app.companies p",
+            "case when p.client_since is null then 'prospect' else 'client' end",
+            "case when p.client_since is null then 'Prospect' else 'Client' end",
         ),
         (true, "country") => (
-            "app.sales_companies p",
+            "app.companies p",
             "nullif(p.country::text, '')",
             "nullif(p.country::text, '')",
         ),

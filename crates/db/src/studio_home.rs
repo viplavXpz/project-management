@@ -217,7 +217,7 @@ pub async fn load(
                 (p.created_at at time zone 'Asia/Kolkata')::date as created_on, \
                 p.archived_at is not null as archived \
          from app.projects p \
-         join app.client_companies c on c.id = p.client_company_id and c.studio_id = p.studio_id \
+         join app.companies c on c.id = p.client_company_id and c.studio_id = p.studio_id \
          where p.studio_id = $1 \
            and (p.id = $2 or ($2::uuid is null and p.archived_at is null)) \
          order by p.name, p.id",

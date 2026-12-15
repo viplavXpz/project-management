@@ -100,6 +100,9 @@ const ALL_TABLES: &[&str] = &[
     "assistant_usage",
     // AI helper (0082): each person's change cards.
     "assistant_cards",
+    // One company record (0097): the company and its sales part.
+    "companies",
+    "company_sales",
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions,
@@ -404,6 +407,19 @@ async fn seed_media(w: &World, milestone: domain::ids::MilestoneId) {
 }
 
 async fn populate_everything(w: &World) {
+    // One company record (0097): a sales part, and a row in the old client table kept for one
+    // release (it mirrors into app.companies).
+    sqlx::query("insert into app.company_sales (company_id, studio_id, notes) values ($1, $2, 'n')")
+        .bind(w.company.as_uuid())
+        .bind(w.s.id.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    sqlx::query("insert into app.client_companies (studio_id, name) values ($1, 'Old release client')")
+        .bind(w.s.id.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
     let dev =
         w.s.user(NewUser {
             side: Side::Client,
@@ -1111,6 +1127,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "clear_comment_done",
         // Final review S1 (0047): how active client people are told, for studio users.
         "client_channels",
+        // One company record (0097): the previous release's New project mirrored for a release.
+        "client_companies_mirror",
         "client_draft_marks",
         "client_has_drafts",
         "client_leads",
@@ -1120,6 +1138,20 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "close_extra_on_approval",
         // 0048: busy days without project names, for whoever passes work on.
         "colleagues_busy",
+        // One company record (0097): every write to a company holds its rule.
+        "company_create",
+        "company_delete_unused",
+        "company_details",
+        "company_duplicates",
+        "company_import_create",
+        "company_import_fill",
+        "company_mark_client",
+        "company_merge",
+        "company_projects",
+        "company_rename",
+        "company_require",
+        "company_sales_set",
+        "company_visible_to_sales",
         "contact_eligible",
         "contact_eligible_raw",
         "contact_reaches_raw",

@@ -88,16 +88,29 @@ fn items() -> Vec<TemplateItem> {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn company_names_unique_ignoring_case(pool: PgPool) {
     let w = world(pool).await;
+    let client = |name: &str| db::companies::NewCompany {
+        name: name.into(),
+        as_client: true,
+        ..Default::default()
+    };
     let (first, dup, other) = with_user(&w.db.app, w.lead, async |c| {
-        let first = db::companies::create(c, "Falcon Films", t0()).await?;
-        let dup = db::companies::create(c, "FALCON films", t0()).await?;
-        let other = db::companies::list(c).await?;
+        let first = db::companies::create(c, &client("Falcon Films"), t0()).await;
+        let dup = db::companies::create(c, &client("FALCON films"), t0()).await;
+        let other = db::companies::list(
+            c,
+            &db::companies::Filter {
+                limit: 50,
+                ..Default::default()
+            },
+        )
+        .await?
+        .0;
         Ok::<_, sqlx::Error>((first, dup, other))
     })
     .await
     .unwrap();
-    assert!(first.is_some());
-    assert!(dup.is_none());
+    assert!(first.is_ok());
+    assert!(matches!(dup, Err(db::companies::Fail::NameTaken)));
     let names: Vec<_> = other.into_iter().map(|c| c.name).collect();
     assert_eq!(
         names,

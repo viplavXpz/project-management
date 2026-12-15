@@ -3,15 +3,18 @@
 //!
 //! Safe to run twice, and twice at once: each rep's `sales_topups` row for their day is locked
 //! first (reps in id order, so two runs never wait on each other in a circle), their need is
-//! worked out from Today and the day's calls after the lock, the pool is read `for update skip locked`, and a
-//! company is given only while it still has no rep.
+//! worked out from Today and the day's calls after the lock, and the pool is read `for update
+//! skip locked`. People, not companies, are handed out (15 Dec): one company's leads go to
+//! different reps as much as possible.
+
+use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveTime, Utc};
 use domain::ids::{StudioId, UserId};
 use domain::sales::day::settings::{TakesKey, is_away};
-use domain::sales::day::topup::{CompanyOrPerson, PoolLead, RepNeed, need, plan};
+use domain::sales::day::topup::{PoolLead, RepNeed, need, plan};
 use domain::sales::day::{local_day, zone_or_default};
-use domain::sales::ids::{SalesCompanyId, SalesPersonId};
+use domain::sales::ids::SalesPersonId;
 use domain::sales::settings::RepDayKey;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -35,15 +38,8 @@ pub struct Given {
     pub people: u32,
 }
 
-/// (person, company, company owner, country, segment, list)
-type PoolRow = (
-    Uuid,
-    Option<Uuid>,
-    Option<Uuid>,
-    Option<String>,
-    Option<String>,
-    Option<Uuid>,
-);
+/// (person, company, country, segment, list)
+type PoolRow = (Uuid, Option<Uuid>, Option<String>, Option<String>, Option<Uuid>);
 
 /// Top `reps` up to their targets at `now`. A rep is skipped on a day that is not a working
 /// day for them, on a day they are away, and (when `morning`) once the morning top-up of their
@@ -108,7 +104,8 @@ pub async fn top_up(
     } else {
         Vec::new()
     };
-    let shares = plan(&needs, &pool);
+    let at_company = people_at_companies(conn, &pool).await?;
+    let shares = plan(&needs, &pool, &at_company);
     let mut given: Vec<Given> = needs
         .iter()
         .map(|n| Given {
@@ -119,43 +116,10 @@ pub async fn top_up(
     let mut moved: Vec<Uuid> = Vec::new();
     for share in &shares {
         let to = UserId(share.rep);
-        let ok = match share.unit {
-            CompanyOrPerson::Company(c) => {
-                // Given meanwhile by another run? Then it stays where it is.
-                let owner: Option<Option<Uuid>> = sqlx::query_scalar(
-                    "select owner_id from app.sales_companies where id = $1 for update",
-                )
-                .bind(c)
-                .fetch_optional(&mut *conn)
-                .await?;
-                match owner {
-                    Some(None) => {
-                        people::assign_company(conn, None, SalesCompanyId(c), Some(to), now)
-                            .await?;
-                        true
-                    }
-                    Some(Some(o)) if o == share.rep && !share.counted => {
-                        // A pool person at a company the rep already owns.
-                        people::assign_company(conn, None, SalesCompanyId(c), Some(to), now)
-                            .await?;
-                        true
-                    }
-                    _ => false,
-                }
-            }
-            CompanyOrPerson::Person(p) => {
-                people::assign_person(conn, None, SalesPersonId(p), Some(to), now).await?;
-                true
-            }
-        };
-        if !ok {
-            continue;
-        }
+        people::assign_person(conn, None, SalesPersonId(share.person), Some(to), now).await?;
         moved.push(share.rep);
-        if share.counted
-            && let Some(g) = given.iter_mut().find(|g| g.rep == to)
-        {
-            g.people += share.people;
+        if let Some(g) = given.iter_mut().find(|g| g.rep == to) {
+            g.people += 1;
         }
     }
     if !moved.is_empty() {
@@ -200,10 +164,11 @@ async fn pool(
     limit: i64,
 ) -> Result<Vec<PoolLead>, sqlx::Error> {
     let rows: Vec<PoolRow> = sqlx::query_as(
-        "select p.id, p.company_id, c.owner_id, coalesce(p.country, c.country)::text, \
-                c.segment, p.list_id \
+        "select p.id, p.company_id, coalesce(p.country, c.country)::text, \
+                s.segment, p.list_id \
          from app.sales_people p \
-         left join app.sales_companies c on c.id = p.company_id \
+         left join app.companies c on c.id = p.company_id \
+         left join app.company_sales s on s.company_id = p.company_id \
          left join app.sales_lists l on l.id = p.list_id \
          where p.studio_id = $1 and p.owner_id is null and p.lane = 'working' \
            and p.status in ('UNKNOWN', 'FU') and not p.do_not_contact and p.parked_at is null \
@@ -221,14 +186,40 @@ async fn pool(
     Ok(rows
         .into_iter()
         .map(
-            |(person, company, company_owner, country, segment, list)| PoolLead {
+            |(person, company, country, segment, list)| PoolLead {
                 person,
                 company,
-                company_owner,
                 country,
                 segment,
                 list,
             },
         )
         .collect())
+}
+
+/// How many people each rep already has at each company of the pool.
+async fn people_at_companies(
+    conn: &mut PgConnection,
+    pool: &[PoolLead],
+) -> Result<HashMap<Uuid, HashMap<Uuid, u32>>, sqlx::Error> {
+    let mut companies: Vec<Uuid> = pool.iter().filter_map(|l| l.company).collect();
+    companies.sort();
+    companies.dedup();
+    if companies.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(Uuid, Uuid, i64)> = sqlx::query_as(
+        "select company_id, owner_id, count(*) from app.sales_people \
+         where company_id = any($1) and owner_id is not null group by company_id, owner_id",
+    )
+    .bind(&companies)
+    .fetch_all(conn)
+    .await?;
+    let mut out: HashMap<Uuid, HashMap<Uuid, u32>> = HashMap::new();
+    for (company, owner, n) in rows {
+        out.entry(company)
+            .or_default()
+            .insert(owner, u32::try_from(n).unwrap_or(u32::MAX));
+    }
+    Ok(out)
 }

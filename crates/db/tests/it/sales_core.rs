@@ -23,7 +23,7 @@ async fn counts(db: &TestDb, user: UserId) -> [i64; 5] {
     with_user(&db.app, user, async |c| {
         let mut out = [0i64; 5];
         for (i, table) in [
-            "sales_companies",
+            "company_sales",
             "sales_people",
             "sales_phones",
             "sales_timeline",
@@ -106,21 +106,15 @@ async fn a_rep_sees_only_their_own(pool: PgPool) {
     .await
     .unwrap();
     assert!(matches!(err, Err(SetStatusError::NotFound)), "{err:?}");
-    // A rep cannot write a company or person for someone else either.
+    // A rep cannot write a company directly at all (definer functions only, 0097).
     let res = with_user(&db.app, w.rep_a, async |c| {
-        sqlx::query(
-            "insert into app.sales_companies (studio_id, name, owner_id) values ($1, 'X', $2)",
-        )
-        .bind(w.studio.as_uuid())
-        .bind(w.rep_b.as_uuid())
-        .execute(&mut *c)
-        .await
+        sqlx::query("insert into app.companies (studio_id, name) values ($1, 'X')")
+            .bind(w.studio.as_uuid())
+            .execute(&mut *c)
+            .await
     })
     .await;
-    assert!(
-        res.is_err(),
-        "a rep cannot create a company for another rep"
-    );
+    assert!(res.is_err(), "a rep cannot write app.companies");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -593,63 +587,21 @@ async fn settings_default_then_round_trip(pool: PgPool) {
 
 // ---------------------------------------------------------------- Wave 0 review fix round
 
-/// I1: a person's owner is always the company's owner; a rep cannot attach a person to a
-/// company they do not own (which would reveal that company).
+/// 15 Dec (one company record): a person's owner is their own; a rep may place a person at a
+/// company another rep works, and the other rep's people there stay hidden.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_person_cannot_join_another_reps_company(pool: PgPool) {
+async fn a_person_keeps_their_own_rep_at_any_company(pool: PgPool) {
     let db = TestDb::new(pool).await.unwrap();
     let w = fx::world(&db).await.unwrap();
     let mut c = db.admin.acquire().await.unwrap();
     let theirs = fx::company(&mut c, w.studio, Some(w.rep_b), "Nord Home")
         .await
         .unwrap();
-    let pool_co = fx::company(&mut c, w.studio, None, "Tidal Watches")
-        .await
-        .unwrap();
-    let mine = fx::company(&mut c, w.studio, Some(w.rep_a), "Brightleaf")
-        .await
-        .unwrap();
-    let p = fx::person(&mut c, mine, "Anita Rao", "UNKNOWN", None)
+    fx::person(&mut c, theirs, "Bina Nord", "UNKNOWN", None)
         .await
         .unwrap();
     drop(c);
-    for target in [theirs, pool_co] {
-        let insert = with_user(&db.app, w.rep_a, async |c| {
-            sqlx::query(
-                "insert into app.sales_people (studio_id, company_id, owner_id, name) values ($1, $2, $3, 'Sneaky')",
-            )
-            .bind(w.studio.as_uuid())
-            .bind(target.as_uuid())
-            .bind(w.rep_a.as_uuid())
-            .execute(&mut *c)
-            .await
-        })
-        .await;
-        let err = insert.expect_err("a rep cannot add a person to a company they do not own");
-        assert!(err.to_string().contains("sales_not_found"), "{err}");
-        let update = with_user(&db.app, w.rep_a, async |c| {
-            sqlx::query("update app.sales_people set company_id = $2 where id = $1")
-                .bind(p.as_uuid())
-                .bind(target.as_uuid())
-                .execute(&mut *c)
-                .await
-        })
-        .await;
-        assert!(
-            update.is_err(),
-            "a rep cannot move their person into that company"
-        );
-    }
-    let seen: i64 = with_user(&db.app, w.rep_a, async |c| {
-        sqlx::query_scalar("select count(*) from app.sales_companies")
-            .fetch_one(c)
-            .await
-    })
-    .await
-    .unwrap();
-    assert_eq!(seen, 1, "rep A still sees only their own company");
-    // The lead may; the person takes the company's owner whatever the insert said.
-    let owner: Option<uuid::Uuid> = with_user(&db.app, w.lead, async |c| {
+    let owner: Option<uuid::Uuid> = with_user(&db.app, w.rep_a, async |c| {
         sqlx::query_scalar(
             "insert into app.sales_people (studio_id, company_id, owner_id, name) values ($1, $2, $3, 'Placed') returning owner_id",
         )
@@ -661,21 +613,34 @@ async fn a_person_cannot_join_another_reps_company(pool: PgPool) {
     })
     .await
     .unwrap();
-    assert_eq!(owner, Some(w.rep_b.as_uuid()));
-    // A rep adding someone to their own company is fine, and owned by them.
-    let owner: Option<uuid::Uuid> = with_user(&db.app, w.rep_a, async |c| {
-        sqlx::query_scalar(
-            "insert into app.sales_people (studio_id, company_id, owner_id, name) values ($1, $2, $3, 'Colleague') returning owner_id",
-        )
-        .bind(w.studio.as_uuid())
-        .bind(mine.as_uuid())
-        .bind(w.rep_a.as_uuid())
-        .fetch_one(&mut *c)
-        .await
+    assert_eq!(owner, Some(w.rep_a.as_uuid()));
+    let (companies, people): (i64, i64) = with_user(&db.app, w.rep_a, async |c| {
+        let companies: i64 = sqlx::query_scalar("select count(*) from app.companies where id = $1")
+            .bind(theirs.as_uuid())
+            .fetch_one(&mut *c)
+            .await?;
+        let people: i64 = sqlx::query_scalar("select count(*) from app.sales_people where company_id = $1")
+            .bind(theirs.as_uuid())
+            .fetch_one(&mut *c)
+            .await?;
+        Ok::<_, sqlx::Error>((companies, people))
     })
     .await
     .unwrap();
-    assert_eq!(owner, Some(w.rep_a.as_uuid()));
+    assert_eq!((companies, people), (1, 1), "the company, and only rep A's own person there");
+    // A rep still cannot give a person to another rep.
+    let res = with_user(&db.app, w.rep_a, async |c| {
+        sqlx::query(
+            "insert into app.sales_people (studio_id, company_id, owner_id, name) values ($1, $2, $3, 'Gift')",
+        )
+        .bind(w.studio.as_uuid())
+        .bind(theirs.as_uuid())
+        .bind(w.rep_b.as_uuid())
+        .execute(&mut *c)
+        .await
+    })
+    .await;
+    assert!(res.is_err());
 }
 
 /// I2: Done after reading must not swallow a reply that arrived after the read.

@@ -1,5 +1,10 @@
 //! Sharing out fresh leads (design §9.2): each rep is topped up to their daily target from the
-//! unassigned pool, one whole company at a time, round-robin so a short pool is split evenly.
+//! unassigned pool, one person at a time. Leads at one company go to different reps as much as
+//! possible (owner's decision, 15 Dec 2026): among the reps who may take a lead, the one with
+//! the fewest people at that company comes first; among equals, the one given the fewest so far
+//! in this run, then the reps' order (so a short pool is split evenly).
+
+use std::collections::HashMap;
 
 use uuid::Uuid;
 
@@ -18,28 +23,16 @@ pub struct RepNeed {
 pub struct PoolLead {
     pub person: Uuid,
     pub company: Option<Uuid>,
-    /// The company already has a rep: the lead goes to them, whatever the rules.
-    pub company_owner: Option<Uuid>,
     pub country: Option<String>,
     pub segment: Option<String>,
     pub list: Option<Uuid>,
 }
 
-/// What is handed out: a whole company, or a person with no company.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CompanyOrPerson {
-    Company(Uuid),
-    Person(Uuid),
-}
-
-/// One hand-out: `unit` goes to `rep`, bringing `people` pool people.
+/// One hand-out: `person` goes to `rep`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Share {
     pub rep: Uuid,
-    pub unit: CompanyOrPerson,
-    pub people: u32,
-    /// Counted against the rep's need (false for a lead at a company they already own).
-    pub counted: bool,
+    pub person: Uuid,
 }
 
 /// What a rep needs: the target less the people already counted for the day (everyone on their
@@ -50,77 +43,56 @@ pub fn need(target: u32, listed: i64) -> u32 {
     target.saturating_sub(listed)
 }
 
-/// Share the pool out. A company goes whole to one rep and counts all its pool people; it goes
-/// to a rep only when it fits what they still need (nobody passes their target), and only when
-/// the rep takes its country, segment and list. Reps take turns, one company each.
-pub fn plan(reps: &[RepNeed], pool: &[PoolLead]) -> Vec<Share> {
-    // Units in pool order: a company (all its pool people) or a lone person.
-    struct Unit<'a> {
-        unit: CompanyOrPerson,
-        first: &'a PoolLead,
-        people: u32,
-        taken: bool,
-    }
-    let mut units: Vec<Unit> = Vec::new();
-    for lead in pool {
-        let unit = match lead.company {
-            Some(c) => CompanyOrPerson::Company(c),
-            None => CompanyOrPerson::Person(lead.person),
-        };
-        match units.iter_mut().find(|u| u.unit == unit) {
-            Some(u) => u.people += 1,
-            None => units.push(Unit {
-                unit,
-                first: lead,
-                people: 1,
-                taken: false,
-            }),
-        }
-    }
-    let mut shares = Vec::new();
-    // A lead at a company that already has a rep goes to that rep, uncounted.
-    for u in units.iter_mut() {
-        if let Some(owner) = u.first.company_owner {
-            u.taken = true;
-            shares.push(Share {
-                rep: owner,
-                unit: u.unit,
-                people: u.people,
-                counted: false,
-            });
-        }
-    }
+/// Share the pool out, a person at a time in pool order. A lead goes only to a rep who still
+/// needs people and takes its country, segment and list; among those, the rep with the fewest
+/// people at the lead's company (`at_company`: the people each rep already has at a company)
+/// comes first.
+pub fn plan(
+    reps: &[RepNeed],
+    pool: &[PoolLead],
+    at_company: &HashMap<Uuid, HashMap<Uuid, u32>>,
+) -> Vec<Share> {
     let mut left: Vec<u32> = reps.iter().map(|r| r.need).collect();
-    let mut done: Vec<bool> = left.iter().map(|n| *n == 0).collect();
-    while done.iter().any(|d| !d) {
-        for (i, r) in reps.iter().enumerate() {
-            if done[i] {
-                continue;
-            }
-            let pick = units.iter_mut().find(|u| {
-                !u.taken
-                    && u.people <= left[i]
-                    && r.takes.allows(
-                        u.first.country.as_deref(),
-                        u.first.segment.as_deref(),
-                        u.first.list,
-                    )
-            });
-            match pick {
-                Some(u) => {
-                    u.taken = true;
-                    left[i] -= u.people;
-                    done[i] = left[i] == 0;
-                    shares.push(Share {
-                        rep: r.rep,
-                        unit: u.unit,
-                        people: u.people,
-                        counted: true,
-                    });
-                }
-                None => done[i] = true,
-            }
+    let mut given: Vec<u32> = vec![0; reps.len()];
+    // People at a company given in this run, by (company, rep index).
+    let mut run_at: HashMap<(Uuid, usize), u32> = HashMap::new();
+    let mut shares = Vec::new();
+    for lead in pool {
+        if left.iter().all(|n| *n == 0) {
+            break;
         }
+        let there = |i: usize| -> u32 {
+            lead.company.map_or(0, |c| {
+                at_company
+                    .get(&c)
+                    .and_then(|m| m.get(&reps[i].rep))
+                    .copied()
+                    .unwrap_or(0)
+                    + run_at.get(&(c, i)).copied().unwrap_or(0)
+            })
+        };
+        let pick = (0..reps.len())
+            .filter(|&i| {
+                left[i] > 0
+                    && reps[i].takes.allows(
+                        lead.country.as_deref(),
+                        lead.segment.as_deref(),
+                        lead.list,
+                    )
+            })
+            .min_by_key(|&i| (there(i), given[i], i));
+        let Some(i) = pick else {
+            continue;
+        };
+        left[i] -= 1;
+        given[i] += 1;
+        if let Some(c) = lead.company {
+            *run_at.entry((c, i)).or_default() += 1;
+        }
+        shares.push(Share {
+            rep: reps[i].rep,
+            person: lead.person,
+        });
     }
     shares
 }
@@ -133,7 +105,6 @@ mod tests {
         PoolLead {
             person: Uuid::now_v7(),
             company,
-            company_owner: None,
             country: Some("IN".into()),
             segment: None,
             list: None,
@@ -148,12 +119,12 @@ mod tests {
         }
     }
 
-    fn given(shares: &[Share], rep: Uuid) -> u32 {
-        shares
-            .iter()
-            .filter(|s| s.rep == rep && s.counted)
-            .map(|s| s.people)
-            .sum()
+    fn given(shares: &[Share], rep: Uuid) -> usize {
+        shares.iter().filter(|s| s.rep == rep).count()
+    }
+
+    fn none() -> HashMap<Uuid, HashMap<Uuid, u32>> {
+        HashMap::new()
     }
 
     #[test]
@@ -168,7 +139,7 @@ mod tests {
     fn round_robin_is_even_when_the_pool_is_short() {
         let reps = [rep(10), rep(10)];
         let pool: Vec<PoolLead> = (0..6).map(|_| lead(Some(Uuid::now_v7()))).collect();
-        let shares = plan(&reps, &pool);
+        let shares = plan(&reps, &pool, &none());
         assert_eq!(given(&shares, reps[0].rep), 3);
         assert_eq!(given(&shares, reps[1].rep), 3);
         // Turns: the first lead to the first rep, the second to the second.
@@ -180,7 +151,7 @@ mod tests {
     fn nobody_gets_more_than_they_need() {
         let reps = [rep(2), rep(0)];
         let pool: Vec<PoolLead> = (0..6).map(|_| lead(None)).collect();
-        let shares = plan(&reps, &pool);
+        let shares = plan(&reps, &pool, &none());
         assert_eq!(given(&shares, reps[0].rep), 2);
         assert_eq!(given(&shares, reps[1].rep), 0);
         assert_eq!(shares.len(), 2);
@@ -193,78 +164,55 @@ mod tests {
         let anyone = rep(1);
         let mut pool: Vec<PoolLead> = (0..3).map(|_| lead(None)).collect();
         pool[2].country = Some("AE".into());
-        let shares = plan(&[uae.clone(), anyone.clone()], &pool);
+        let shares = plan(&[uae.clone(), anyone.clone()], &pool, &none());
         let to_uae: Vec<Uuid> = shares
             .iter()
             .filter(|s| s.rep == uae.rep)
-            .map(|s| match s.unit {
-                CompanyOrPerson::Person(p) => p,
-                CompanyOrPerson::Company(c) => c,
-            })
+            .map(|s| s.person)
             .collect();
         assert_eq!(to_uae, [pool[2].person], "only the AE lead");
         assert_eq!(given(&shares, anyone.rep), 1);
     }
 
     #[test]
-    fn a_company_goes_whole_to_one_rep() {
+    fn topup_spreads_one_companys_people_over_reps() {
         let co = Uuid::now_v7();
         let reps = [rep(4), rep(4)];
-        let pool = vec![lead(Some(co)), lead(None), lead(Some(co)), lead(Some(co))];
-        let shares = plan(&reps, &pool);
-        assert_eq!(
-            shares[0],
-            Share {
-                rep: reps[0].rep,
-                unit: CompanyOrPerson::Company(co),
-                people: 3,
-                counted: true
-            }
-        );
-        assert_eq!(given(&shares, reps[0].rep), 3);
-        assert_eq!(given(&shares, reps[1].rep), 1);
-        // A company bigger than what is left is not given to that rep.
-        let small = [rep(2)];
-        let shares = plan(&small, &pool);
-        assert_eq!(given(&shares, small[0].rep), 1);
-        assert_eq!(shares[0].unit, CompanyOrPerson::Person(pool[1].person));
+        let pool: Vec<PoolLead> = (0..4).map(|_| lead(Some(co))).collect();
+        let shares = plan(&reps, &pool, &none());
+        assert_eq!(given(&shares, reps[0].rep), 2);
+        assert_eq!(given(&shares, reps[1].rep), 2);
     }
 
     #[test]
-    fn a_lead_at_an_owned_company_goes_to_its_owner() {
-        let owner = rep(0);
-        let other = rep(5);
+    fn the_rep_with_fewest_people_at_the_company_comes_first() {
         let co = Uuid::now_v7();
-        let mut owned = lead(Some(co));
-        owned.company_owner = Some(owner.rep);
-        owned.country = Some("US".into());
-        let shares = plan(&[owner.clone(), other.clone()], &[owned, lead(None)]);
+        let a = rep(5);
+        let b = rep(5);
+        // Rep A already works two people there, rep B one.
+        let mut at: HashMap<Uuid, HashMap<Uuid, u32>> = HashMap::new();
+        at.insert(co, HashMap::from([(a.rep, 2), (b.rep, 1)]));
+        let pool: Vec<PoolLead> = (0..3).map(|_| lead(Some(co))).collect();
+        let shares = plan(&[a.clone(), b.clone()], &pool, &at);
+        // B first (1 < 2), then a tie at 2 each goes to A (given fewer), then B again.
         assert_eq!(
-            shares[0],
-            Share {
-                rep: owner.rep,
-                unit: CompanyOrPerson::Company(co),
-                people: 1,
-                counted: false
-            }
+            shares.iter().map(|s| s.rep).collect::<Vec<_>>(),
+            [b.rep, a.rep, b.rep]
         );
-        assert_eq!(given(&shares, other.rep), 1);
     }
 
     #[test]
     fn higher_priority_list_first() {
-        // The pool comes in priority order; the first rep's turn takes the first lead.
+        // The pool comes in priority order; the first lead goes first.
         let hot = lead(None);
         let cold = lead(None);
         let one = rep(1);
-        let shares = plan(std::slice::from_ref(&one), &[hot.clone(), cold]);
+        let shares = plan(std::slice::from_ref(&one), &[hot.clone(), cold], &none());
         assert_eq!(
             shares,
             [Share {
                 rep: one.rep,
-                unit: CompanyOrPerson::Person(hot.person),
-                people: 1,
-                counted: true
+                person: hot.person,
             }]
         );
     }
