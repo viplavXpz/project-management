@@ -226,7 +226,7 @@
 		display: flex;
 		gap: var(--space-2);
 		align-items: center;
-		min-height: 44px;
+		min-height: var(--hit);
 	}
 	.choice input {
 		width: 20px;

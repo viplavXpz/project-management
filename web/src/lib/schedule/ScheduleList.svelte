@@ -154,7 +154,7 @@
 		text-align: center;
 	}
 	.pager .btn {
-		min-height: 44px;
+		min-height: var(--hit);
 	}
 	.small {
 		font-size: 13px;
@@ -180,7 +180,7 @@
 	}
 	.item {
 		width: 100%;
-		min-height: 44px;
+		min-height: var(--hit);
 		padding: var(--space-2) var(--space-3);
 		border: 1px solid var(--border);
 		border-radius: var(--radius-input);

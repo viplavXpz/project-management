@@ -558,7 +558,7 @@
 		display: flex;
 		gap: var(--space-3);
 		align-items: flex-start;
-		min-height: 44px;
+		min-height: var(--hit);
 		padding: var(--space-2) 0;
 	}
 	.fixes input {

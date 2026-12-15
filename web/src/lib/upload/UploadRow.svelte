@@ -205,6 +205,6 @@
 		gap: var(--space-2);
 	}
 	.actions .btn {
-		min-height: 44px;
+		min-height: var(--hit);
 	}
 </style>

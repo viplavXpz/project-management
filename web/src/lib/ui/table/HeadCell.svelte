@@ -146,7 +146,7 @@
 		gap: var(--space-1);
 		flex: 1;
 		min-width: 0;
-		min-height: 44px;
+		min-height: var(--hit);
 		padding: 0;
 		border: 0;
 		background: transparent;

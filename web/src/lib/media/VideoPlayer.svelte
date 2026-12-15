@@ -646,8 +646,8 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		width: 44px;
-		height: 44px;
+		width: var(--hit-icon);
+		height: var(--hit-icon);
 		padding: 0;
 		border-radius: 50%;
 		border: 1px solid var(--text-2);
@@ -686,7 +686,7 @@
 	.keys summary {
 		display: inline-flex;
 		align-items: center;
-		min-height: 44px;
+		min-height: var(--hit);
 		cursor: pointer;
 	}
 	.keys dl {

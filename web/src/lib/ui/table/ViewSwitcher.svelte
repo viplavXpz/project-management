@@ -202,7 +202,7 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		min-height: 44px;
+		min-height: var(--hit);
 		padding: 0 var(--space-3);
 		border: 0;
 		border-radius: var(--radius-s);

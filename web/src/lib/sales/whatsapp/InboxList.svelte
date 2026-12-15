@@ -178,7 +178,7 @@
 		border-bottom: 1px solid var(--border);
 		text-decoration: none;
 		color: var(--text);
-		min-height: 44px;
+		min-height: var(--hit);
 	}
 	.row:hover {
 		background: var(--surface-2);

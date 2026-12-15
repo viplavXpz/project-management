@@ -779,7 +779,7 @@
 		border-radius: var(--radius-card);
 		scroll-padding-left: var(--sticky-left);
 		scroll-padding-right: 80px;
-		scroll-padding-top: 44px;
+		scroll-padding-top: var(--hit);
 		overscroll-behavior: contain;
 	}
 	.scroller.stale {
@@ -790,7 +790,7 @@
 		top: 0;
 		z-index: 4;
 		display: grid;
-		height: 44px;
+		height: var(--hit);
 		background: var(--bg);
 	}
 	.tickhead,
