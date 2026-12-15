@@ -338,6 +338,8 @@ fn apollo_error(e: ApolloError) -> ApiError {
         ApolloError::UnknownList => ApiError::NotFound,
         ApolloError::Rejected(_) => ApiError::Unprocessable("apollo_rejected"),
         ApolloError::Unavailable(_) => ApiError::Unprocessable("apollo_unavailable"),
+        ApolloError::OutOfCredits => ApiError::Unprocessable("apollo_out_of_credits"),
+        ApolloError::KeyRefused => ApiError::Unprocessable("apollo_key_cannot_read"),
     }
 }
 
