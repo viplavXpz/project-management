@@ -133,9 +133,13 @@ test('a company has no owner: the table shows its stage and how many reps work i
 	await signInAs(page, f.rep_a.email);
 	const res = await page.request.get('/api/sales/companies');
 	expect(res.ok(), await res.text()).toBeTruthy();
-	for (const c of (await res.json()).items as { owner_name?: string | null; rep_count: number }[]) {
+	// The studio's clients are listed too, with nobody from sales at them (no reps): a company
+	// with people has its reps counted.
+	const items = (await res.json()).items as { owner_name?: string | null; rep_count: number; people_count: number }[];
+	expect(items.filter((c) => c.people_count > 0).length).toBeGreaterThan(0);
+	for (const c of items) {
 		expect(c.owner_name).toBeUndefined();
-		expect(c.rep_count).toBeGreaterThan(0);
+		if (c.people_count > 0) expect(c.rep_count).toBeGreaterThan(0);
 	}
 	await page.goto('/sales/companies');
 	await hydrated(page);
@@ -199,7 +203,11 @@ test('a rep sets a call back for tomorrow', async ({ page }) => {
 	await expect(page.getByTestId('person-header')).toBeVisible();
 	await expect(page.getByTestId('next-step')).toContainText('Call back');
 	// Without a date nothing is saved: Save and next is dimmed (aria-disabled, still pressable) and,
-	// pressed, asks for it.
+	// pressed, asks for it. On a lead with no plan: this one's call back tomorrow now fills the
+	// date in (CRM feedback, 14 Dec: a status that needs a follow-up starts from the plan).
+	const other = f.people.find((x) => x.owner_id === f.rep_a.id && x.id !== p.id)!;
+	await page.goto(`/sales/people/${other.id}`);
+	await hydrated(page);
 	await page.getByTestId('log-outcome').click();
 	await page.getByTestId('outcome-form').getByTestId('status-CB').click();
 	const save = page.getByTestId('outcome-form').getByTestId('wrapup-save');

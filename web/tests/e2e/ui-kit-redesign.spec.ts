@@ -49,7 +49,8 @@ for (const [name, size] of [
 		test(`${name}: top_bar_is_one_row_and_the_account_menu_opens`, async ({ page }) => {
 			const bar = page.getByTestId('kit-topbar').getByTestId('top-bar');
 			expect((await bar.boundingBox())!.height).toBeLessThanOrEqual(56);
-			await big(bar.getByTestId('account'), 'account');
+			// The account is an icon button (.btn.icon, --hit-icon).
+			await big(bar.getByTestId('account'), 'account', 'icon');
 			await big(bar.getByRole('link', { name: 'Back to Alpha' }), 'back');
 			await bar.getByTestId('account').click();
 			const menu = page.getByRole('menu');

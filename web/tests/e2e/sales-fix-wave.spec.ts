@@ -29,24 +29,21 @@ test('the status form says Stage, never Lane', async ({ page }) => {
 	await expect(page.getByText(/\blane\b/i)).toHaveCount(0);
 });
 
-test('the reasons box takes the width of the page, and board rules never break inside a phrase', async ({ page }) => {
+test('the reasons box takes the width of the page, and the board rules fit a phone', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await page.setViewportSize({ width: 1280, height: 800 });
 	await open(page, '/settings/sales/reasons');
-	const area = page.locator('textarea');
+	// The page also holds the "Waiting for" list (14 Dec): the reasons box is the first.
+	const area = page.getByRole('textbox', { name: /^Reasons offered when a lead/ });
 	await expect(area).toBeVisible();
 	expect((await area.boundingBox())!.width).toBeGreaterThan(400);
 
 	await page.setViewportSize({ width: 390, height: 844 });
 	await open(page, '/settings/sales/board');
-	const lines = await page.locator('.rule .nw').evaluateAll((els) =>
-		els.map((e) => {
-			const r = e.getClientRects();
-			return r.length;
-		})
-	);
-	expect(lines.length).toBeGreaterThan(0);
-	for (const n of lines) expect(n, 'a phrase that stays together is one line box').toBe(1);
+	// 15 Dec: each rule is a row (label and hint, then its box), no longer a sentence with phrases
+	// kept together; on a phone the rows fit with no sideways scroll.
+	await expect(page.getByTestId('rule-pickup')).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
 test('the Imports button says why it is greyed', async ({ page }) => {

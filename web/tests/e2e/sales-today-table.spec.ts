@@ -119,6 +119,10 @@ test('a cell edited here stays in place, marked "updated"', async ({ page }) => 
 
 test('under a filter the calling layout\'s queue still holds the whole list', async ({ page }) => {
 	await page.setViewportSize({ width: 1366, height: 768 });
+	// Opening Today asks for fresh leads when the day is short; they would land in the list after it
+	// is counted (since 15 Dec the unassigned people are shared out one by one). Today's own tests
+	// cover the top-up.
+	await page.route('**/api/sales/today/top-up', (r) => r.fulfill({ status: 200, json: { queued: false } }));
 	await signInAs(page, f.rep_a.email);
 	const whole = (await (await page.request.get('/api/sales/today')).json()) as { sections: { items: unknown[] }[]; done_today?: unknown[] };
 	const ids = new Set<string>();

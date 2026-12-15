@@ -133,11 +133,15 @@ test.describe('the sales lead, at a desk', () => {
 
 	test('the Prospect / Client buttons filter by Stage, in the address too', async ({ page }) => {
 		await open(page, f.lead.email);
+		// The rows reload after the click: wait until every row is of the stage (and some are).
+		const rows = page.getByTestId('table-row');
 		await page.getByTestId('stage-client').click();
 		await expect(page).toHaveURL(/f=stage/);
-		for (const row of await page.getByTestId('table-row').all()) await expect(row).toContainText('Client');
+		await expect(rows.filter({ hasNotText: 'Client' })).toHaveCount(0);
+		await expect(rows.first()).toContainText('Client');
 		await page.getByTestId('stage-prospect').click();
-		for (const row of await page.getByTestId('table-row').all()) await expect(row).toContainText('Prospect');
+		await expect(rows.filter({ hasNotText: 'Prospect' })).toHaveCount(0);
+		await expect(rows.first()).toContainText('Prospect');
 		await page.getByTestId('stage-all').click();
 		await expect(page).not.toHaveURL(/f=stage/);
 	});

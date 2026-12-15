@@ -142,7 +142,9 @@ test('Parked: the lead brings a lead back to another rep @integration', async ({
 	const p = f.people.find((x) => x.owner_id === f.rep_a.id)!;
 	// Five unanswered calls from rep A's phone (lane A's wrap-up) park the lead. One to each of her
 	// five numbers: the same wrap-up again within a minute is the same click, refused (Ruling A4).
-	// Her company has other people Ravi is working, so she is not moved to another rep: parked.
+	// The first time her tries run out she moves by herself to another rep (15 Dec: people move one
+	// by one, so Ravi's other people at her company no longer keep her); when Rina's tries run out
+	// too she stays parked.
 	await signInAs(page, f.rep_a.email);
 	const numbers = [p.phone];
 	for (const raw of ['+919811100001', '+919811100002', '+919811100003', '+919811100004']) {
@@ -150,21 +152,30 @@ test('Parked: the lead brings a lead back to another rep @integration', async ({
 		expect(res.ok(), await res.text()).toBeTruthy();
 		numbers.push(raw);
 	}
-	for (const number of numbers) {
-		const res = await page.request.post(`/api/sales/people/${p.id}/wrap-up`, {
-			data: { source: 'phone', connected: false, number_e164: number }
-		});
-		expect(res.status(), await res.text()).toBe(200);
-	}
+	const fiveMisses = async () => {
+		for (const number of numbers) {
+			const res = await page.request.post(`/api/sales/people/${p.id}/wrap-up`, {
+				data: { source: 'phone', connected: false, number_e164: number }
+			});
+			expect(res.status(), await res.text()).toBe(200);
+		}
+	};
+	await fiveMisses();
+	await signInAs(page, f.lead.email);
+	await expect
+		.poll(async () => ((await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { owner_id: string | null }).owner_id, { timeout: 30_000 })
+		.toBe(f.rep_b.id);
+	await signInAs(page, f.rep_b.email);
+	await fiveMisses();
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/parked');
 	await hydrated(page);
 	await expect(page.getByTestId('parked-row')).toHaveCount(1);
 	await expect(page.getByTestId('parked-row')).toContainText(p.name);
 	await page.getByTestId('parked-all').check();
-	await pickOption(page.getByTestId('parked-to'), 'Rina Rep');
+	await pickOption(page.getByTestId('parked-to'), 'Ravi Rep');
 	await page.getByTestId('parked-bring-back').click();
-	await expect(page.getByText(/back on Rina Rep's list tomorrow/)).toBeVisible();
+	await expect(page.getByText(/back on Ravi Rep's list tomorrow/)).toBeVisible();
 	await expect(page.getByTestId('parked-empty')).toBeVisible();
 });
 

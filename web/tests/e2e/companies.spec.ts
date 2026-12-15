@@ -48,7 +48,8 @@ test('a Lead Artist opens a client and sees its projects, with no Sales and no P
 	await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
 	await expect(page.getByTestId('company-project').first()).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Sales', exact: true })).toHaveCount(0);
-	await expect(page.getByRole('heading', { name: 'People', exact: true })).toHaveCount(0);
+	// The People list's heading carries its count ("People 4").
+	await expect(page.getByRole('heading', { name: /^People( \d+)?$/ })).toHaveCount(0);
 	// The studio reader's rows open the project.
 	await expect(page.getByTestId('company-project').first().getByRole('link')).toHaveAttribute('href', /^\/projects\//);
 });
@@ -64,7 +65,7 @@ test('a rep onboards their prospect: the address keeps its id and the page says 
 	await page.goto(`/companies/${company.id}`);
 	await hydrated(page);
 	await expect(page.getByTestId('company-stage')).toHaveText('Prospect');
-	await expect(page.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: /^People( \d+)?$/ })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Sales', exact: true })).toBeVisible();
 	// A rep sees no "Who can sign in".
 	await expect(page.getByRole('heading', { name: 'Who can sign in' })).toHaveCount(0);
@@ -83,10 +84,12 @@ test('a rep onboards their prospect: the address keeps its id and the page says 
 });
 
 test('the sales lead merges a duplicate, and the removed company\'s address answers Not found', async ({ page }) => {
-	// Two reps each added a prospect called Twin Films.
+	// Two reps each added a prospect called Twin Films. Prospects may share a name (imports make
+	// them); the sales Add company refuses a name another rep holds (with_sales_team), so they are
+	// made through POST /api/companies as prospects.
 	const mk = async (email: string) => {
 		await signInAs(page, email);
-		const res = await page.request.post('/api/sales/companies', { data: { name: 'Twin Films' } });
+		const res = await page.request.post('/api/companies', { data: { name: 'Twin Films', as_client: false } });
 		expect(res.ok(), await res.text()).toBeTruthy();
 		return (await res.json()).id as string;
 	};
@@ -99,7 +102,8 @@ test('the sales lead merges a duplicate, and the removed company\'s address answ
 	const dupes = page.getByTestId('duplicates');
 	await expect(dupes).toContainText('Possible duplicates');
 	const group = dupes.getByTestId('duplicate-group').filter({ hasText: 'Twin Films' });
-	await group.getByRole('button', { name: 'Merge…' }).click();
+	// The button reads "Merge…" and is named for the group ("Merge Twin Films").
+	await group.getByRole('button', { name: 'Merge Twin Films' }).click();
 	const dialog = page.getByRole('dialog', { name: /^Merge Twin Films into Twin Films$/ });
 	await expect(dialog).toContainText("Twin Films's people, projects and sign-in people move to Twin Films. Twin Films is removed. This cannot be undone.");
 	await dialog.getByRole('button', { name: 'Merge' }).click();
