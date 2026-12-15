@@ -204,7 +204,9 @@
 	$effect(() => {
 		const next = query ? `?${query}` : '';
 		untrack(() => {
-			if (next === page.url.search) return void (written = next);
+			// The real address: a shallow replaceState leaves `page.url` as it was opened, so going
+			// back to no filters at all would otherwise never be written.
+			if (next === location.search) return void (written = next);
 			written = next;
 			try {
 				replaceState(`${page.url.pathname}${next}`, page.state);
