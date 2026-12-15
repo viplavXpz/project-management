@@ -6218,6 +6218,10 @@ export interface components {
             /** @description The caller holds `client_decision.record` (the "Log client feedback" mode). */
             may_log: boolean;
         };
+        CompaniesPage: {
+            items: components["schemas"]["CompanyItem"][];
+            next_cursor?: string | null;
+        };
         /** @description What the caller may do with the company. */
         CompanyCan: {
             edit_details: boolean;
@@ -6330,8 +6334,18 @@ export interface components {
             people: number;
         };
         CompanyPage: {
-            items: components["schemas"]["CompanyItem"][];
+            items: components["schemas"]["CompanyListItem"][];
+            /**
+             * Format: int64
+             * @description After the search, `f` and the old parameters. Only on the first page.
+             */
+            matching?: number | null;
             next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description Companies the caller sees, no search and no filter. Only on the first page.
+             */
+            total?: number | null;
         };
         CompanyPeople: {
             also_here: components["schemas"]["CompanyColleagueView"][];
@@ -14335,7 +14349,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CompanyPage"];
+                    "application/json": components["schemas"]["CompaniesPage"];
                 };
             };
             400: {

@@ -125,7 +125,7 @@ fn item_of(r: co::CompanyItem, sales: bool) -> CompanyItem {
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
-pub struct CompanyPage {
+pub struct CompaniesPage {
     pub items: Vec<CompanyItem>,
     pub next_cursor: Option<String>,
 }
@@ -158,13 +158,13 @@ fn decode_cursor(s: &str) -> Option<(String, Uuid)> {
     get, path = "/api/companies", tag = "planning",
     security(("session" = [])),
     params(ListQuery),
-    responses((status = 200, body = CompanyPage), (status = 400), (status = 404))
+    responses((status = 200, body = CompaniesPage), (status = 400), (status = 404))
 )]
 async fn list(
     State(state): State<AppState>,
     Authed(p): Authed,
     Query(q): Query<ListQuery>,
-) -> Result<Json<CompanyPage>, ApiError> {
+) -> Result<Json<CompaniesPage>, ApiError> {
     studio_side(&p)?;
     if !lists_companies(&p) {
         return Err(ApiError::NotFound);
@@ -195,7 +195,7 @@ async fn list(
         .await
     })
     .await?;
-    Ok(Json(CompanyPage {
+    Ok(Json(CompaniesPage {
         items: rows.into_iter().map(|r| item_of(r, sales)).collect(),
         next_cursor: next.as_ref().map(encode_cursor),
     }))
@@ -814,7 +814,7 @@ async fn merge(
     ),
     components(schemas(
         CompanyItem,
-        CompanyPage,
+        CompaniesPage,
         CompanySalesView,
         CompanyCan,
         CompanyView,

@@ -2103,7 +2103,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CompanyPage"
+                  "$ref": "#/components/schemas/CompaniesPage"
                 }
               }
             }
@@ -21275,6 +21275,26 @@
           }
         }
       },
+      "CompaniesPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanyItem"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CompanyCan": {
         "type": "object",
         "description": "What the caller may do with the company.",
@@ -21589,14 +21609,30 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/CompanyItem"
+              "$ref": "#/components/schemas/CompanyListItem"
             }
+          },
+          "matching": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "After the search, `f` and the old parameters. Only on the first page."
           },
           "next_cursor": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Companies the caller sees, no search and no filter. Only on the first page."
           }
         }
       },
