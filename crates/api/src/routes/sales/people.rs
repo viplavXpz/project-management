@@ -441,6 +441,10 @@ pub struct PersonDetail {
     /// Some brochure template has a file or a link, so Send brochure has something to send (CRM
     /// feedback, 14 Dec: greyed with the reason otherwise).
     pub brochure_ready: bool,
+    /// "Find numbers and emails" (Apollo): `waiting` ("Number on its way from Apollo") or `none`
+    /// ("Apollo found no number": nothing came within 24 hours and the lead still has no valid
+    /// number); null otherwise.
+    pub apollo_number: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -504,6 +508,8 @@ async fn person_detail(
     detail.tries_max = rule.max_tries;
     detail.meeting_id = list::booked_meeting(c, id, now).await?;
     detail.brochure_ready = db::sales::google::templates::brochure_ready(c).await?;
+    detail.apollo_number =
+        db::sales::imports::apollo_fetch::number_wait(c, id.as_uuid(), now).await?;
     Ok(Some(detail))
 }
 
@@ -565,6 +571,7 @@ fn detail_of(
         colleagues: Vec::new(),
         counts: PersonCounts { calls },
         brochure_ready: false,
+        apollo_number: None,
     }
 }
 
