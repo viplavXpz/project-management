@@ -23546,7 +23546,7 @@
               "string",
               "null"
             ],
-            "description": "When stopped: `out_of_credits` | `key_refused` | `not_set_up`."
+            "description": "When stopped: `out_of_credits` | `key_refused` | `not_set_up` | `failed` (the job died;\na press with no sign of life for an hour reads as stopped)."
           },
           "total": {
             "type": "integer",

@@ -6981,7 +6981,10 @@ export interface components {
             numbers_waiting: number;
             /** @description `running` | `done` | `stopped`. */
             state: string;
-            /** @description When stopped: `out_of_credits` | `key_refused` | `not_set_up`. */
+            /**
+             * @description When stopped: `out_of_credits` | `key_refused` | `not_set_up` | `failed` (the job died;
+             *     a press with no sign of life for an hour reads as stopped).
+             */
             stop_reason?: string | null;
             /** Format: int32 */
             total: number;
