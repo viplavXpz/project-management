@@ -90,14 +90,14 @@ test('Numbers: heading with a count pill, and the column words are on the page f
 	await expect(means.getByText('Calls somebody answered')).toBeVisible();
 });
 
-test('the day settings have two short hour labels, side by side with the same words', async ({ page }) => {
+test('the day settings have two short hour labels, in rows with their boxes at the same right edge', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await open(page, '/settings/sales/day');
 	await expect(page.getByText('Working hours start', { exact: true })).toBeVisible();
 	await expect(page.getByText('Working hours end', { exact: true })).toBeVisible();
 	const a = (await page.getByTestId('day-start').boundingBox())!;
 	const b = (await page.getByTestId('day-end').boundingBox())!;
-	expect(Math.abs(a.y - b.y)).toBeLessThan(2);
+	expect(Math.abs(a.x + a.width - (b.x + b.width))).toBeLessThan(2);
 });
 
 test('the People search placeholder fits its box for a lead at 1280', async ({ page }) => {

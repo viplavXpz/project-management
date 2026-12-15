@@ -18,8 +18,11 @@ const ALL: (SettingsSection & { allowed: (me: Me) => boolean })[] = [
 	{ slug: 'whatsapp', label: 'WhatsApp', allowed: () => true },
 	{ slug: 'email', label: 'Email templates', allowed: () => true },
 	{ slug: 'board', label: 'Team board', allowed: () => true },
-	{ slug: 'reasons', label: 'Reasons', allowed: () => true }
+	{ slug: 'reasons', label: 'Reasons and waiting for', allowed: () => true }
 ];
+
+/** The pages whose changes are saved as they are made (no Save bar): the layout says so once, under the title. */
+export const SAVES_AT_ONCE: ReadonlySet<string> = new Set(['statuses', 'team', 'whatsapp']);
 
 /** The sections this person may open, in menu order; none without `sales.settings`. */
 export function settingsSections(me: Me): SettingsSection[] {

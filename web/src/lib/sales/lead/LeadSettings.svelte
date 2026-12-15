@@ -5,6 +5,7 @@
 	import Field from '$lib/ui/Field.svelte';
 	import SaveBar from '$lib/ui/SaveBar.svelte';
 	import UnitBox from '../settings/UnitBox.svelte';
+	import SettingRow from '../settings/SettingRow.svelte';
 	import { flagPreview, rangeProblem } from '../settings/words';
 	import { isDirty, snapshot } from '../settings/dirty';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -95,44 +96,43 @@
 	}
 </script>
 
-<section aria-label={part === 'board' ? 'Team board' : 'Closing reasons'} class="lead-settings" data-testid="lead-settings">
+<section aria-label={part === 'board' ? 'Team board' : 'Reasons and waiting for'} class="lead-settings" data-testid="lead-settings">
 	{#if failed}
 		<p class="muted">The team board settings could not be loaded.</p>
 	{:else if form}
-		<form onsubmit={save} novalidate class:wide={part === 'reasons'}>
+		<form onsubmit={save} novalidate>
 			{#if part === 'board'}
 			<p class="intro">These rules decide when the Team page flags a rep who is behind, and warns about running out of leads. {preview}</p>
 			<h2 class="h">Flag a rep</h2>
-			<div class="rules">
-				<p class="rule" data-testid="rule-pickup">
-					Flag a rep whose answer rate is below
-					<UnitBox bind:value={form!.pickupPercent} min={1} max={100} aria-label="Answer rate, percent of the team average (1 to 100)" data-testid="board-pickup-percent" />
-					<span class="nw">% of the team average,</span> measured over the last
-					<UnitBox bind:value={form!.pickupDays} min={1} max={14} aria-label="Working days to look at (1 to 14)" data-testid="board-pickup-days" />
-					<span class="nw">working days,</span> once they have made at least
-					<UnitBox bind:value={form!.pickupMinDials} min={0} aria-label="Fewest calls before a rep is flagged" data-testid="board-pickup-dials" />
-					<span class="nw">calls in that time.</span>
-				</p>
-				<p class="rule" data-testid="rule-late">
-					Flag a rep with more than
-					<UnitBox bind:value={form!.lateFollowUps} min={0} aria-label="Late follow-ups before a rep is flagged" data-testid="board-late" />
-					<span class="nw">late follow-ups.</span>
-				</p>
+			<div class="rows" data-testid="rule-pickup">
+				<SettingRow label="Answer rate below" hint="As a percent of the team average, 1 to 100. A rate of 100 % would flag nearly everyone." error={problems?.pickupPercent || null}>
+					{#snippet children(a)}<UnitBox unit="%" bind:value={form!.pickupPercent} min={1} max={100} {...a.input} data-testid="board-pickup-percent" />{/snippet}
+				</SettingRow>
+				<SettingRow label="Measured over the last" hint="1 to 14 working days." error={problems?.pickupDays || null}>
+					{#snippet children(a)}<UnitBox unit="working days" bind:value={form!.pickupDays} min={1} max={14} {...a.input} data-testid="board-pickup-days" />{/snippet}
+				</SettingRow>
+				<SettingRow label="Once they have made at least" hint="Fewest calls in that time before a rep can be flagged." error={problems?.pickupMinDials || null}>
+					{#snippet children(a)}<UnitBox unit="calls" bind:value={form!.pickupMinDials} min={0} {...a.input} data-testid="board-pickup-dials" />{/snippet}
+				</SettingRow>
+			</div>
+			<div class="rows" data-testid="rule-late">
+				<SettingRow label="Flag a rep with more than" hint="Late follow-ups before a rep is flagged." error={problems?.lateFollowUps || null}>
+					{#snippet children(a)}<UnitBox unit="late follow-ups" bind:value={form!.lateFollowUps} min={0} {...a.input} data-testid="board-late" />{/snippet}
+				</SettingRow>
 			</div>
 			<h2 class="h">Warn the team</h2>
-			<div class="rules">
-				<p class="rule" data-testid="rule-fresh">
-					Warn when fresh leads cover fewer than
-					<UnitBox bind:value={form!.freshDays} min={1} max={60} aria-label="Working days fresh leads must cover (1 to 60)" data-testid="board-fresh" />
-					<span class="nw">working days.</span>
-				</p>
+			<div class="rows" data-testid="rule-fresh">
+				<SettingRow label="Warn when fresh leads cover fewer than" hint="1 to 60 working days." error={problems?.freshDays || null}>
+					{#snippet children(a)}<UnitBox unit="working days" bind:value={form!.freshDays} min={1} max={60} {...a.input} data-testid="board-fresh" />{/snippet}
+				</SettingRow>
 			</div>
-			<p class="intro">Limits: answer rate 1 to 100 %, days 1 to 14 (fresh leads 1 to 60). A rate of 100 % would flag nearly everyone.</p>
 			{#if anyProblem}<p class="bad" role="alert">{anyProblem}</p>{/if}
 			{:else}
+			<h2 class="h">Why a lead is closed</h2>
 			<Field label="Reasons offered when a lead is closed" hint="One per line, 1 to 20 reasons. The order here is the order in the list. Removing or renaming a reason does not change leads already closed with it." width="full">
 				{#snippet children(a)}<textarea class="input" rows="7" bind:value={form!.reasons} {...a.input}></textarea>{/snippet}
 			</Field>
+			<h2 class="h">What a next action can wait for</h2>
 			<Field label="What a next action can be waiting for" hint="One per line, 1 to 20. Reps pick one when they set a next action, or type their own words." width="full">
 				{#snippet children(a)}<textarea class="input" rows="6" bind:value={form!.waiting} {...a.input} data-testid="waiting-for-list"></textarea>{/snippet}
 			</Field>
@@ -146,39 +146,22 @@
 <style>
 	.lead-settings form {
 		display: grid;
-		gap: var(--space-4);
-		justify-items: start;
-	}
-	/* The reasons box takes the whole width of the page's column. */
-	.lead-settings form.wide {
+		gap: var(--space-3);
 		justify-items: stretch;
-	}
-	.nw {
-		white-space: nowrap;
 	}
 	.intro {
 		margin: 0;
 		color: var(--text-2);
 	}
-	.rules {
+	.rows {
 		display: grid;
-		gap: var(--space-4);
-	}
-	/* A rule is a sentence with its numbers inside it: the boxes sit in the line of words. */
-	.rule {
-		margin: 0;
-		line-height: 2.5rem;
-	}
-	.rule :global(.box) {
-		margin-inline: var(--space-1);
-		vertical-align: middle;
 	}
 	.lead-settings form :global(.save-bar) {
 		justify-self: stretch;
 		width: 100%;
 	}
 	.h {
-		margin: var(--space-2) 0 0;
+		margin: var(--space-4) 0 0;
 		font: var(--t-strong);
 		color: var(--text-strong);
 	}
