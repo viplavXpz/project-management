@@ -479,7 +479,7 @@ async fn populate_lanes(
         ),
         (
             "sales_apollo_fetches",
-            "insert into app.sales_apollo_fetches (studio_id, started_by, want_phone, created_at) values ($1, $2, true, now())",
+            "insert into app.sales_apollo_fetches (studio_id, started_by, want_phone, created_at, heartbeat_at) values ($1, $2, true, now(), now())",
         ),
         (
             "sales_apollo_requests",
