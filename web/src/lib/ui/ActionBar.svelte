@@ -90,10 +90,13 @@
 		align-items: center;
 		gap: var(--space-2);
 	}
-	/* The column is narrow: its buttons share the width. */
+	/* The column is narrow: its buttons share the width. A label stays on one line while it fits
+	   on a line of its own; one longer than the column (D7's "Approve with these notes (no new
+	   round)" at 768) breaks inside its button rather than run off the column. */
 	.buttons > :global(.btn:not(.icon)) {
 		flex: 1 1 auto;
-		white-space: nowrap;
+		min-width: 0;
+		text-align: center;
 	}
 	@media (max-width: 767px) {
 		.space {
