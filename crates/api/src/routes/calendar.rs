@@ -21,7 +21,44 @@ use serde_json::json;
 use crate::{AppState, error::ApiError, extract::Authed, scope::require};
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/api/admin/calendar", get(read).put(replace))
+    Router::new()
+        .route("/api/admin/calendar", get(read).put(replace))
+        .route("/api/calendar/days", get(days))
+}
+
+/// The studio's working days and holidays, for anyone in the studio (UX 10.10: date pickers mark
+/// holidays the way the Schedule does). Clients get the uniform `404`.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WorkingDaysView {
+    /// ISO weekdays, 1 = Monday ... 7 = Sunday, ascending.
+    pub weekdays: Vec<u8>,
+    pub holidays: Vec<NaiveDate>,
+}
+
+#[utoipa::path(
+    get, path = "/api/calendar/days", tag = "settings",
+    security(("session" = [])),
+    responses((status = 200, body = WorkingDaysView), (status = 404))
+)]
+async fn days(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+) -> Result<Json<WorkingDaysView>, ApiError> {
+    if p.side != domain::principal::Side::Studio {
+        return Err(ApiError::NotFound);
+    }
+    let studio = p.studio_id.as_uuid();
+    let (weekdays, holidays) = db::tx::with_user_read_only(&state.db, p.user_id, async |c| {
+        db::calendar::working_days(c, studio).await
+    })
+    .await?;
+    Ok(Json(WorkingDaysView {
+        weekdays: weekdays
+            .iter()
+            .map(|d| u8::try_from(d.number_from_monday()).unwrap_or(1))
+            .collect(),
+        holidays,
+    }))
 }
 
 const MAX_HOLIDAYS: usize = 400;
@@ -186,5 +223,8 @@ async fn replace(
 
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(read, replace), components(schemas(CalendarView, HolidayView)))]
+#[openapi(
+    paths(read, replace, days),
+    components(schemas(CalendarView, HolidayView, WorkingDaysView))
+)]
 pub struct Doc;

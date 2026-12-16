@@ -146,7 +146,7 @@
 			{#snippet children(a)}<input class="input" type="text" maxlength="120" autocomplete="off" bind:value={name} {...a.input} />{/snippet}
 		</Field>
 		<Field label="Delivery date" width="full" error={tried ? errors.delivery : ''}>
-			{#snippet children(a)}<DatePicker bind:value={delivery} label="Delivery date" min={istToday()} onValueChange={() => (message = '')} {...a.kit} />{/snippet}
+			{#snippet children(a)}<DatePicker bind:value={delivery} label="Delivery date" min={istToday()} holidays={data.holidays} onValueChange={() => (message = '')} {...a.kit} />{/snippet}
 		</Field>
 		{#if data.canInvite}
 			<Field label="Client person's name" optional width="full" error={tried ? errors.person : ''}>
