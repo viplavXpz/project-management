@@ -3178,8 +3178,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Apollo's numbers for one request. `200 {}` once read; `404` (no body) for any token that is
-         *     not a live one; `429` when called too often.
+         * Apollo's numbers for one request, in one call or several. `200 {}` once read (a body with
+         *     nobody in it changes nothing); `404` (no body) for any token that is not a live one; `429`
+         *     when called too often.
          */
         post: operations["numbers"];
         delete?: never;
@@ -21367,7 +21368,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description unknown, used or expired */
+            /** @description unknown or expired */
             404: {
                 headers: {
                     [name: string]: unknown;

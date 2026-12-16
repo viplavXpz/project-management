@@ -533,16 +533,17 @@ pub async fn finish(
     }
 }
 
-/// Use a webhook token: the request it belongs to, when the token is known, unused and not
-/// expired. Marks it used (single use).
-pub async fn take_request(
+/// The request a webhook token belongs to, while the token is known and not expired. Apollo may
+/// send a batch's numbers in several calls (one a person, or again after a failure), so a token
+/// works until it expires; its first use is noted (`used_at`).
+pub async fn find_request(
     conn: &mut PgConnection,
     token_hash: &[u8],
     now: DateTime<Utc>,
 ) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
-        "update app.sales_apollo_requests set used_at = $2 \
-         where token_hash = $1 and used_at is null and expires_at > $2 returning id",
+        "update app.sales_apollo_requests set used_at = coalesce(used_at, $2) \
+         where token_hash = $1 and expires_at > $2 returning id",
     )
     .bind(token_hash)
     .bind(now)
@@ -550,11 +551,12 @@ pub async fn take_request(
     .await
 }
 
-/// What a webhook did: leads given a number, leads left with none.
+/// What a webhook did: leads given a number, and leads it named that still wait (nothing new or
+/// readable for them).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NumbersApplied {
     pub found: usize,
-    pub none: usize,
+    pub still_waiting: usize,
 }
 
 #[derive(sqlx::FromRow)]
@@ -568,10 +570,11 @@ struct Waiting {
     owner_id: Option<Uuid>,
 }
 
-/// Add the numbers of a webhook to the waiting leads of one request, and only to them: each
-/// valid number not already on the lead is added, the first becomes the main number when the
-/// lead has no valid main number (an unreadable main one steps down). A waiting lead the webhook
-/// gives no number has none (the webhook is the whole answer for its request).
+/// Add the numbers of a webhook to the waiting leads of one request that it names, and only to
+/// them: each valid number not already on the lead is added, the first becomes the main number
+/// when the lead has no valid main number (an unreadable main one steps down). A call is never
+/// the whole answer (Apollo may send one call a person, or again): a lead it does not name, or
+/// names with no number, keeps waiting, and "no number" is left to the 24-hour wait.
 pub async fn apply_numbers(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -592,13 +595,16 @@ pub async fn apply_numbers(
     .await?;
     let mut out = NumbersApplied::default();
     for w in waiting {
-        let theirs: Vec<&String> = numbers
+        let named: Vec<&(String, Vec<String>)> = numbers
             .iter()
             .filter(|(id, _)| {
                 Some(id) == w.apollo_person_id.as_ref() || Some(id) == w.apollo_id.as_ref()
             })
-            .flat_map(|(_, n)| n)
             .collect();
+        if named.is_empty() {
+            continue;
+        }
+        let theirs: Vec<&String> = named.iter().flat_map(|(_, n)| n).collect();
         let mut added = 0;
         for raw in theirs {
             let Ok(phone) = parse_phone(raw, w.country.as_deref()) else {
@@ -631,40 +637,38 @@ pub async fn apply_numbers(
             .rows_affected();
             added += inserted;
         }
-        let state = if added > 0 { "found" } else { "none" };
+        if added == 0 {
+            out.still_waiting += 1;
+            continue;
+        }
         sqlx::query(
-            "update app.sales_apollo_fetch_people set phone_state = $3 \
+            "update app.sales_apollo_fetch_people set phone_state = 'found' \
              where fetch_id = $1 and person_id = $2",
         )
         .bind(w.fetch_id)
         .bind(w.person_id)
-        .bind(state)
         .execute(&mut *conn)
         .await?;
-        if added > 0 {
-            out.found += 1;
-            sqlx::query("update app.sales_people set updated_at = $2 where id = $1")
-                .bind(w.person_id)
-                .bind(now)
-                .execute(&mut *conn)
-                .await?;
-            timeline::add(
-                conn,
-                studio,
-                &NewEntry {
-                    person: SalesPersonId(w.person_id),
-                    at: now,
-                    actor: Some(UserId(w.started_by)),
-                    kind: EntryKind::Import,
-                    summary: "Found through Apollo: number".into(),
-                    data: json!({ "apollo_fetch_id": w.fetch_id, "found": "number" }),
-                    ref_id: Some(w.fetch_id),
-                },
-            )
+        out.found += 1;
+        sqlx::query("update app.sales_people set updated_at = $2 where id = $1")
+            .bind(w.person_id)
+            .bind(now)
+            .execute(&mut *conn)
             .await?;
-        } else {
-            out.none += 1;
-        }
+        timeline::add(
+            conn,
+            studio,
+            &NewEntry {
+                person: SalesPersonId(w.person_id),
+                at: now,
+                actor: Some(UserId(w.started_by)),
+                kind: EntryKind::Import,
+                summary: "Found through Apollo: number".into(),
+                data: json!({ "apollo_fetch_id": w.fetch_id, "found": "number" }),
+                ref_id: Some(w.fetch_id),
+            },
+        )
+        .await?;
         people::hint_person(
             conn,
             studio,

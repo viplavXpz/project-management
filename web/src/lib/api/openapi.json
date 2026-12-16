@@ -11048,7 +11048,7 @@
         "tags": [
           "sales_imports"
         ],
-        "summary": "Apollo's numbers for one request. `200 {}` once read; `404` (no body) for any token that is\nnot a live one; `429` when called too often.",
+        "summary": "Apollo's numbers for one request, in one call or several. `200 {}` once read (a body with\nnobody in it changes nothing); `404` (no body) for any token that is not a live one; `429`\nwhen called too often.",
         "operationId": "numbers",
         "parameters": [
           {
@@ -11077,7 +11077,7 @@
             "description": "received"
           },
           "404": {
-            "description": "unknown, used or expired"
+            "description": "unknown or expired"
           },
           "413": {
             "description": "too large"

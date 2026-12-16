@@ -5,9 +5,10 @@
 //!   [`crate::sales_jobs::apollo`]) sends the leads to Apollo's `bulk_match` in batches of 10.
 //! - `GET /api/sales/apollo/fetches/{id}` and `GET /api/sales/imports/{id}/apollo`: progress.
 //! - `POST /api/sales/apollo/numbers/{token}`: Apollo's webhook with the phone numbers. No
-//!   session: Apollo does not sign it, so the token in the address is the check. It is single
-//!   use, expires after 24 hours and only ever adds numbers to the leads of its own request.
-//!   An unknown, used or expired token is `404` with nothing more.
+//!   session: Apollo does not sign it, so the token in the address is the check. It works until
+//!   it expires after 24 hours (Apollo may send a batch's numbers in several calls) and only
+//!   ever adds numbers to the leads of its own request that a call names. An unknown or expired
+//!   token is `404` with nothing more.
 //!
 //! Everything but the webhook needs `sales.import` (the sales lead, Admins); anyone else `404`.
 
@@ -410,15 +411,16 @@ fn not_found() -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
-/// Apollo's numbers for one request. `200 {}` once read; `404` (no body) for any token that is
-/// not a live one; `429` when called too often.
+/// Apollo's numbers for one request, in one call or several. `200 {}` once read (a body with
+/// nobody in it changes nothing); `404` (no body) for any token that is not a live one; `429`
+/// when called too often.
 #[utoipa::path(
     post, path = "/api/sales/apollo/numbers/{token}", tag = "sales_imports",
     params(("token" = String, Path, description = "The request's secret")),
     request_body(content = Object, description = "Apollo's webhook body, as it sends it"),
     responses(
         (status = 200, description = "received"),
-        (status = 404, description = "unknown, used or expired"),
+        (status = 404, description = "unknown or expired"),
         (status = 413, description = "too large"),
         (status = 429, description = "too many calls")
     )
@@ -444,12 +446,16 @@ async fn numbers(
     };
     let hash = token_hash(&token);
     let now = state.clock.now();
-    let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
-    let found = webhook_numbers(&parsed);
+    let parsed: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
+    let found = parsed.as_ref().map(webhook_numbers).unwrap_or_default();
     let applied = db::sales::with_system(&state.db, studio, async |c| {
-        let Some(request) = fetch_db::take_request(c, &hash, now).await? else {
+        let Some(request) = fetch_db::find_request(c, &hash, now).await? else {
             return Ok::<_, sqlx::Error>(None);
         };
+        if found.is_empty() {
+            // Nobody in it (Apollo changed its shape?): nothing changes, the leads keep waiting.
+            return Ok(Some(fetch_db::NumbersApplied::default()));
+        }
         Ok(Some(
             fetch_db::apply_numbers(c, studio, request, &found, now).await?,
         ))
@@ -458,9 +464,34 @@ async fn numbers(
     match applied {
         None => Ok(not_found()),
         Some(a) => {
-            tracing::info!(found = a.found, none = a.none, "apollo numbers received");
+            if found.is_empty() {
+                tracing::warn!(
+                    shape = %body_shape(parsed.as_ref()),
+                    "apollo numbers: a call named nobody"
+                );
+            } else {
+                tracing::info!(
+                    found = a.found,
+                    still_waiting = a.still_waiting,
+                    "apollo numbers received"
+                );
+            }
             Ok(Json(json!({})).into_response())
         }
+    }
+}
+
+/// A webhook body's shape for the log, without its values (names and numbers stay out): the
+/// top-level keys, or what it is when it is not an object.
+fn body_shape(body: Option<&serde_json::Value>) -> String {
+    match body {
+        None => "not JSON".into(),
+        Some(serde_json::Value::Object(o)) => {
+            let keys: Vec<&str> = o.keys().map(String::as_str).take(20).collect();
+            format!("keys [{}]", keys.join(", "))
+        }
+        Some(serde_json::Value::Array(_)) => "an array".into(),
+        Some(_) => "a single value".into(),
     }
 }
 
@@ -477,3 +508,20 @@ async fn numbers(
     ))
 )]
 pub struct Doc;
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::body_shape;
+
+    #[test]
+    fn the_log_names_a_bodys_keys_never_its_values() {
+        let body = json!({ "contacts_v2": [{ "name": "Anita Rao" }], "status": "ok" });
+        let shape = body_shape(Some(&body));
+        assert_eq!(shape, "keys [contacts_v2, status]");
+        assert!(!shape.contains("Anita"));
+        assert_eq!(body_shape(None), "not JSON");
+        assert_eq!(body_shape(Some(&json!([1, 2]))), "an array");
+    }
+}

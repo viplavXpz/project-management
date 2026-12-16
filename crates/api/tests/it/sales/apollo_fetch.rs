@@ -336,7 +336,8 @@ async fn numbers_arrive_through_the_webhook(pool: PgPool) {
         "{ap2:?}"
     );
     assert_eq!(number_line(&l, &l.lead, "ap0").await, Value::Null);
-    assert_eq!(number_line(&l, &l.lead, "ap4").await, "none");
+    // Named with no number: it waits out the day (Apollo may still send one), then has none.
+    assert_eq!(number_line(&l, &l.lead, "ap4").await, "waiting");
     assert_eq!(
         l.count(
             "select count(*) from app.sales_timeline where summary = 'Found through Apollo: number'"
@@ -354,13 +355,25 @@ async fn numbers_arrive_through_the_webhook(pool: PgPool) {
             v["numbers_none"].as_i64(),
             v["numbers_waiting"].as_i64()
         ),
-        (Some(11), Some(1), Some(0)),
+        (Some(11), Some(0), Some(1)),
+        "{v}"
+    );
+    l.h.clock
+        .set(l.h.clock.now() + chrono::Duration::hours(24) + chrono::Duration::minutes(1));
+    assert_eq!(number_line(&l, &l.lead, "ap4").await, "none");
+    let (_, v) = l
+        .get(&format!("/api/sales/imports/{import}/apollo"), &l.lead)
+        .await;
+    let v = &v["fetch"];
+    assert_eq!(
+        (v["numbers_none"].as_i64(), v["numbers_waiting"].as_i64()),
+        (Some(1), Some(0)),
         "{v}"
     );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_token_works_once_and_only_for_its_leads(pool: PgPool) {
+async fn a_token_works_only_for_its_leads_until_it_expires(pool: PgPool) {
     let f = fake();
     let (l, import) = imported(pool, &f).await;
     press(&l, json!({ "import_id": import, "phones": true })).await;
@@ -378,10 +391,13 @@ async fn a_token_works_once_and_only_for_its_leads(pool: PgPool) {
         "not a lead of that request"
     );
     assert_eq!(number_line(&l, &l.lead, "ap22").await, "waiting");
-    // Used: nothing more.
+    // Used, but not expired: a later call still adds what it names (review I-1).
     let again = json!({"people": [{"id": "person-ap4", "phone_numbers": [{"sanitized_number": "+919888888888"}]}]});
-    assert_eq!(deliver(&l, url, &again).await, StatusCode::NOT_FOUND);
-    assert!(phones_of(&l, "ap4").await.is_empty());
+    assert_eq!(deliver(&l, url, &again).await, StatusCode::OK);
+    assert_eq!(
+        phones_of(&l, "ap4").await,
+        vec![("+919888888888".into(), true, true)]
+    );
     // Unknown tokens, of the right shape or not.
     let base = &url[..url.rfind('/').unwrap() + 1];
     let fake_token = "A".repeat(43);
@@ -407,6 +423,88 @@ async fn a_token_works_once_and_only_for_its_leads(pool: PgPool) {
         ))
         .await,
         0
+    );
+}
+
+/// Apollo may send a batch's numbers as several callbacks (one a person, or a retry): each one
+/// adds what it names, and a lead it does not name keeps waiting (review I-1).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_callback_until_the_link_expires_adds_what_it_names(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported(pool, &f).await;
+    press(&l, json!({ "import_id": import, "phones": true })).await;
+    l.run_jobs().await;
+    let hooks = f.take_webhooks();
+    let (url, body) = &hooks[0];
+    let people = body["people"].as_array().unwrap().clone();
+    let one = |id: &str| -> Value {
+        let p = people
+            .iter()
+            .find(|p| p["id"] == format!("person-{id}"))
+            .unwrap_or_else(|| panic!("{id} in the batch"));
+        json!({ "person": p })
+    };
+    // ap0's number alone first: nobody else of the batch is told "no number".
+    assert_eq!(deliver(&l, url, &one("ap0")).await, StatusCode::OK);
+    assert_eq!(
+        phones_of(&l, "ap0").await,
+        vec![("+919876220000".into(), true, true)]
+    );
+    assert_eq!(number_line(&l, &l.lead, "ap6").await, "waiting");
+    // ap6's comes in a second call to the same address.
+    assert_eq!(deliver(&l, url, &one("ap6")).await, StatusCode::OK);
+    assert_eq!(
+        phones_of(&l, "ap6").await,
+        vec![("+919876220006".into(), true, true)]
+    );
+    // The same call again (Apollo retries) adds nothing twice.
+    assert_eq!(deliver(&l, url, &one("ap6")).await, StatusCode::OK);
+    assert_eq!(phones_of(&l, "ap6").await.len(), 1);
+    // A lead named with no number keeps waiting: "no number" is the 24-hour wait's to say.
+    assert_eq!(deliver(&l, url, &one("ap4")).await, StatusCode::OK);
+    assert_eq!(number_line(&l, &l.lead, "ap4").await, "waiting");
+    // The whole body, late: the others' numbers still land.
+    assert_eq!(deliver(&l, url, body).await, StatusCode::OK);
+    assert_eq!(
+        phones_of(&l, "ap8").await,
+        vec![("+919876220008".into(), true, true)]
+    );
+    assert_eq!(
+        l.count(
+            "select count(*) from app.sales_timeline where summary = 'Found through Apollo: number'"
+        )
+        .await,
+        9,
+        "ap0..ap18 but ap4, each once"
+    );
+}
+
+/// A body nobody can read (Apollo changed its shape) uses nothing up: the leads keep waiting and
+/// the real numbers still land (review I-1).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_unreadable_callback_changes_nothing(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported(pool, &f).await;
+    press(&l, json!({ "import_id": import, "phones": true })).await;
+    l.run_jobs().await;
+    let hooks = f.take_webhooks();
+    let (url, body) = &hooks[0];
+    let path = &url[url.find("/api/sales/apollo/numbers/").unwrap()..];
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{\"contacts_v2\": [{\"pid\": 1}"))
+        .unwrap();
+    assert_eq!(l.send(req).await.status(), StatusCode::OK);
+    let weird = json!({ "data": { "persons": [{ "pid": "person-ap0" }] } });
+    assert_eq!(deliver(&l, url, &weird).await, StatusCode::OK);
+    assert_eq!(number_line(&l, &l.lead, "ap0").await, "waiting");
+    assert_eq!(number_line(&l, &l.lead, "ap2").await, "waiting");
+    assert_eq!(deliver(&l, url, body).await, StatusCode::OK);
+    assert_eq!(
+        phones_of(&l, "ap0").await,
+        vec![("+919876220000".into(), true, true)]
     );
 }
 
