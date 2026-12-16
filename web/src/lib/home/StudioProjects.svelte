@@ -43,14 +43,15 @@
 
 <PageHeader title="Projects" meta={`${shown.length} ${shown.length === 1 ? 'project' : 'projects'}`}>
 	{#snippet side()}
-		<input class="input find" type="search" aria-label="Find a project" placeholder="Find a project" autocomplete="off" bind:value={query} />
-		{#if canCreate}<a class="btn quiet" href="/projects/new" data-testid="projects-new">New project</a>{/if}
+		{#if canCreate}<a class="btn" href="/projects/new" data-testid="projects-new">New project</a>{/if}
 	{/snippet}
 </PageHeader>
 
+<!-- One filter row (review 4.2): the search first, then the quick switches. -->
 <div class="chips" role="group" aria-label="Which projects">
-	<button type="button" class="btn quiet small" aria-pressed={only === 'all'} onclick={() => (only = 'all')}>All</button>
-	<button type="button" class="btn quiet small" aria-pressed={only === 'trouble'} onclick={() => (only = 'trouble')}>Late or at risk{troubleCount > 0 ? ` (${troubleCount})` : ''}</button>
+	<input class="input find" type="search" aria-label="Find a project" placeholder="Find a project" autocomplete="off" bind:value={query} />
+	<button type="button" class="btn quiet small choice" aria-pressed={only === 'all'} onclick={() => (only = 'all')}>All</button>
+	<button type="button" class="btn quiet small choice" aria-pressed={only === 'trouble'} onclick={() => (only = 'trouble')}>Late or at risk{troubleCount > 0 ? ` (${troubleCount})` : ''}</button>
 	{#if freelancer}<a class="mine" href="/my-work">Your tasks are in My work</a>{/if}
 </div>
 
@@ -97,11 +98,6 @@
 		align-items: center;
 		gap: var(--space-2);
 		margin: 0 0 var(--space-3);
-	}
-	.chips .btn[aria-pressed='true'] {
-		background: var(--surface-2);
-		border-color: var(--text-strong);
-		color: var(--text-strong);
 	}
 	.mine {
 		display: inline-flex;

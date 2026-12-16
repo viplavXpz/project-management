@@ -370,13 +370,18 @@ textarea {
 /* A toggle in a row of choices (`.btn.quiet.choice` with `aria-pressed`): the chosen one is filled
    light with a check mark, so it can be told apart on a dark dialog at a glance (review 8.4).
    Not orange: the accent is only the main button. */
+/* The same look is the one "selected" style of every quick switch over a list (review 4.2):
+   Projects, project History, Companies, Numbers, Inbox. A link chip says it with aria-current. */
 .btn.choice[aria-pressed='true'],
-.btn.choice[aria-pressed='true']:hover:not(:disabled) {
+.btn.choice[aria-pressed='true']:hover:not(:disabled),
+.btn.choice[aria-current='true'],
+.btn.choice[aria-current='true']:hover {
 	background: var(--text-strong);
 	border-color: var(--text-strong);
 	color: var(--bg);
 }
-.btn.choice[aria-pressed='true']::before {
+.btn.choice[aria-pressed='true']::before,
+.btn.choice[aria-current='true']::before {
 	content: '✓';
 	font-weight: 700;
 	margin-inline-end: calc(-1 * var(--space-1));

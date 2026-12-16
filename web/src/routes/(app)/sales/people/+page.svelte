@@ -101,14 +101,14 @@
 		// The previous server sorts by name only, whatever is asked: no other heading offers a sort.
 		}).map((c) => ({ ...c, ...(drawn[c.id] ?? {}), ...(legacy && c.id !== 'name' ? { sortable: false } : {}) }))
 	);
-	const base = $derived(builtIn('All leads', columns));
+	const base = $derived(builtIn('Standard', columns));
 
 	// ---- Views ---------------------------------------------------------------------------------
 	let stored = $state<ViewRow[]>([]);
 	let teamStartId = $state<string | null>(null);
 	let currentId = $state<string | null>(null);
-	let saved = $state<View>({ name: 'All leads', columns: [], sort: null, filters: [] });
-	let view = $state<View>({ name: 'All leads', columns: [], sort: null, filters: [] });
+	let saved = $state<View>({ name: 'Standard', columns: [], sort: null, filters: [] });
+	let view = $state<View>({ name: 'Standard', columns: [], sort: null, filters: [] });
 	let droppedCount = $state(0);
 	let busy = $state(false);
 	let q = $state('');
@@ -235,7 +235,7 @@
 				toast(`${row.name} is where the team starts.`);
 				return;
 			}
-			const made = await createView(view.name || 'All leads', view, true);
+			const made = await createView(view.name || 'Standard', view, true);
 			const shared = await patchView(made.id, { starts_here: true });
 			stored = [...stored.map((v) => ({ ...v, starts_here: false })), shared];
 			teamStartId = shared.id;
@@ -538,7 +538,7 @@
 		<ViewSwitcher
 			views={items}
 			{currentId}
-			builtInName="All leads"
+			builtInName="Standard"
 			{changed}
 			canShare={canSettings && !preview}
 			{droppedCount}

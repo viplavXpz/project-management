@@ -13,7 +13,7 @@
 
 <div class="stage" role="group" aria-label="Show">
 	{#each choices as c (c.value)}
-		<button type="button" class="btn quiet" class:on={value === c.value} aria-pressed={value === c.value} onclick={() => onchange(c.value)} data-testid="stage-{c.value}">{c.label}</button>
+		<button type="button" class="btn quiet small choice" aria-pressed={value === c.value} onclick={() => onchange(c.value)} data-testid="stage-{c.value}">{c.label}</button>
 	{/each}
 </div>
 
@@ -21,9 +21,5 @@
 	.stage {
 		display: flex;
 		gap: var(--space-1);
-	}
-	.on {
-		background: var(--surface-3);
-		color: var(--text-strong);
 	}
 </style>

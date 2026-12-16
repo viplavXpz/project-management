@@ -45,14 +45,14 @@
 	const legacy = $derived(data.views === null);
 
 	const columns = $derived(companyColumns({ legacy, editable: !preview }));
-	const base = $derived(builtIn('All companies', columns));
+	const base = $derived(builtIn('Standard', columns));
 
 	// ---- Views ---------------------------------------------------------------------------------
 	let stored = $state<ViewRow[]>([]);
 	let teamStartId = $state<string | null>(null);
 	let currentId = $state<string | null>(null);
-	let saved = $state<View>({ name: 'All companies', columns: [], sort: null, filters: [] });
-	let view = $state<View>({ name: 'All companies', columns: [], sort: null, filters: [] });
+	let saved = $state<View>({ name: 'Standard', columns: [], sort: null, filters: [] });
+	let view = $state<View>({ name: 'Standard', columns: [], sort: null, filters: [] });
 	let droppedCount = $state(0);
 	let busy = $state(false);
 	let q = $state('');
@@ -168,7 +168,7 @@
 				toast(`${row.name} is where new people start.`);
 				return;
 			}
-			const made = await createView(view.name || 'All companies', view, true);
+			const made = await createView(view.name || 'Standard', view, true);
 			const started = await patchView(made.id, { starts_here: true });
 			stored = [...stored.map((v) => ({ ...v, starts_here: false })), started];
 			teamStartId = started.id;
@@ -334,7 +334,7 @@
 			<ViewSwitcher
 				views={items}
 				{currentId}
-				builtInName="All companies"
+				builtInName="Standard"
 				{changed}
 				canShare={canSettings && !preview}
 				{droppedCount}

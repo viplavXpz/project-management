@@ -5,7 +5,6 @@
 	import { codeText } from '$lib/admin/errors';
 	import { toast } from '$lib/ui/toast.svelte';
 	import Popover from '$lib/ui/Popover.svelte';
-	import Tabs from '$lib/ui/Tabs.svelte';
 	import BarDetails from '$lib/schedule/BarDetails.svelte';
 	import ChangeDialog from '$lib/schedule/ChangeDialog.svelte';
 	import ConsentDialog from '$lib/schedule/ConsentDialog.svelte';
@@ -109,6 +108,16 @@
 		return people.length === 1
 			? `${people[0]} is double-booked ${formatRange(clashes[0].start, clashes[0].end)}`
 			: `${people.length} people are double-booked`;
+	});
+	/** The double-bookings grouped by person, in the order they first come. */
+	const clashPeople = $derived.by(() => {
+		const out: { person: string; clashes: Clash[] }[] = [];
+		for (const c of clashes) {
+			const g = out.find((x) => x.person === c.person);
+			if (g) g.clashes.push(c);
+			else out.push({ person: c.person, clashes: [c] });
+		}
+		return out;
 	});
 	/** Up to four job names of a clash, so the row says which jobs it means. */
 	function jobNames(c: Clash): string {
@@ -296,9 +305,17 @@
 		<input type="checkbox" checked={hideFinished} onchange={(e) => setHideFinished(e.currentTarget.checked)} />
 		Hide finished
 	</label>
+	<!-- Both view switches sit together in the toolbar, in the one switch style (review 4.2). -->
+	{#if tabs.length > 1}
+		<div class="seg" role="group" aria-label="Rows">
+			{#each tabs as t (t.value)}
+				<button type="button" class="btn quiet choice" aria-pressed={effectiveMode === t.value} onclick={() => (mode = t.value as ViewMode)} data-testid="mode-{t.value}">{t.label}</button>
+			{/each}
+		</div>
+	{/if}
 	<div class="seg list-toggle" role="group" aria-label="Show the schedule as">
-		<button type="button" class="btn quiet" aria-pressed={!listForced} onclick={() => (listForced = false)}>Timeline</button>
-		<button type="button" class="btn quiet" aria-pressed={listForced} onclick={() => (listForced = true)}><Icon path={LIST} size={18} /> List</button>
+		<button type="button" class="btn quiet choice" aria-pressed={!listForced} onclick={() => (listForced = false)}>Timeline</button>
+		<button type="button" class="btn quiet choice" aria-pressed={listForced} onclick={() => (listForced = true)}><Icon path={LIST} size={18} /> List</button>
 	</div>
 	<button type="button" class="btn quiet" aria-label="Legend" aria-expanded={legendOpen} aria-controls="schedule-legend" onclick={() => (legendOpen = !legendOpen)} data-testid="legend-toggle"><Icon path={INFO} /> Legend</button>
 	{#if store.loading}<span class="muted small" role="status">Loading…</span>{/if}
@@ -313,26 +330,31 @@
 {/if}
 
 {#if clashes.length > 0}
+	<!-- One row per person (review 4.2: a person was listed once per period); each period keeps
+	     its own Reassign. -->
 	<ul class="clashes" aria-label="Double-bookings" data-testid="clash-list">
-		{#each showAllClashes ? clashes : clashes.slice(0, 3) as c (c.key)}
+		{#each showAllClashes ? clashPeople : clashPeople.slice(0, 3) as g (g.person)}
 			<li class="clash" data-testid="clash-row">
-				<span class="who">{c.person}</span>
-				<span class="what">{c.jobs.length} at once, {formatRange(c.start, c.end)}<span class="jobs">{jobNames(c)}</span></span>
-				<button type="button" class="btn quiet small" aria-label="Reassign: {c.person}, {c.jobs.length} at once, {formatRange(c.start, c.end)}" onclick={() => resolveClash(c)}>Reassign</button>
+				<span class="who">{g.person}</span>
+				<span class="what"
+					>{g.clashes.map((c) => `${c.jobs.length} at once, ${formatRange(c.start, c.end)}`).join('; ')}<span class="jobs">{g.clashes.map(jobNames).join('; ')}</span></span
+				>
+				<span class="fixes">
+					{#each g.clashes as c (c.key)}
+						<button type="button" class="btn quiet small" aria-label="Reassign: {c.person}, {c.jobs.length} at once, {formatRange(c.start, c.end)}" onclick={() => resolveClash(c)}
+							>{g.clashes.length > 1 ? `Reassign ${formatRange(c.start, c.end)}` : 'Reassign'}</button
+						>
+					{/each}
+				</span>
 			</li>
 		{/each}
-		{#if clashes.length > 3 && !showAllClashes}
-			<li><button type="button" class="btn quiet small" onclick={() => (showAllClashes = true)}>{clashes.length - 3} more</button></li>
+		{#if clashPeople.length > 3 && !showAllClashes}
+			<li><button type="button" class="btn quiet small" onclick={() => (showAllClashes = true)}>{clashPeople.length - 3} more</button></li>
 		{/if}
 	</ul>
 {/if}
 
-<Tabs
-	label="Schedule views"
-	{tabs}
-	bind:value={() => effectiveMode, (v) => (mode = v as ViewMode)}
->
-	{#snippet panel(_tab: string)}
+<div class="views">
 		{#if !listForced}
 			<div class="timeline-only">
 				<UnassignedTray
@@ -377,8 +399,7 @@
 				/>
 			</div>
 		{/if}
-	{/snippet}
-</Tabs>
+</div>
 
 {#if flow.error}
 	<FormMessage message={flow.error.message} attempt={flow.error.n} />
@@ -469,10 +490,11 @@
 		border-bottom-left-radius: 0;
 		margin-left: -1px;
 	}
-	.seg .btn[aria-pressed='true'] {
-		background: var(--surface-3);
-		color: var(--text-strong);
-		border-color: var(--text-2);
+	.fixes {
+		display: inline-flex;
+		flex-wrap: wrap;
+		justify-content: end;
+		gap: var(--space-2);
 	}
 	.clash .who {
 		color: var(--text-strong);

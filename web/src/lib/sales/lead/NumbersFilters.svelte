@@ -63,7 +63,7 @@
 		<span class="cut-label" aria-hidden="true">Quick</span>
 		<div class="cuts">
 			{#each PRESETS as p (p)}
-				<button type="button" class="cut-btn" aria-pressed={preset === p} onclick={() => choose(p)} data-testid="numbers-preset">{p}</button>
+				<button type="button" class="btn quiet small choice" aria-pressed={preset === p} onclick={() => choose(p)} data-testid="numbers-preset">{p}</button>
 			{/each}
 		</div>
 	</div>
@@ -76,7 +76,7 @@
 				{#each CUTS as c (c.value)}
 					<button
 						type="button"
-						class="cut-btn"
+						class="btn quiet small choice"
 						aria-pressed={by === c.value}
 						onclick={() => {
 							by = c.value;
@@ -87,7 +87,7 @@
 				{/each}
 			</div>
 		</div>
-		<a class="btn text csv" href={csv} download data-testid="numbers-csv">Download CSV</a>
+		<a class="btn quiet small csv" href={csv} download data-testid="numbers-csv">Download CSV</a>
 	{/if}
 </div>
 
@@ -115,26 +115,7 @@
 		flex-wrap: wrap;
 		gap: var(--space-1);
 	}
-	.cut-btn {
-		min-height: var(--hit);
-		padding: 0 var(--space-3);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-round);
-		background: none;
-		color: var(--text-2);
-		font: var(--t-label);
-		cursor: pointer;
-	}
-	.cut-btn[aria-pressed='true'] {
-		background: var(--surface-3);
-		border-color: var(--control-line);
-		color: var(--text-strong);
-	}
-	.cut-btn:focus-visible {
-		outline: 2px solid var(--focus);
-		outline-offset: 2px;
-	}
-	/* The CSV is a side task: a quiet text button at the end of the row. */
+	/* The CSV is a side task: a quiet button (an action, not a link: review 4.6) at the end of the row. */
 	.csv {
 		margin-left: auto;
 	}
