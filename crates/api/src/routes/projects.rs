@@ -128,6 +128,8 @@ pub struct ProjectSummaryStudio {
     /// The IST day the project was created. A recorded agreement may date from up to a year
     /// before it (owner answer P-1).
     pub created_on: NaiveDate,
+    /// UX D4: `date` (milestones follow their start dates, Final delivery last) or `manual`.
+    pub milestone_order: String,
 }
 
 /// The agreed date that was missed: the client's one sentence about lateness (owner answer 5).
@@ -234,6 +236,7 @@ pub(crate) fn studio_view(
         feedback_send_mode: row.feedback_send_mode,
         share_by: row.share_by,
         qc_required: row.qc_required,
+        milestone_order: row.milestone_order,
         plan_status: plan_status_of(&row.plan_status),
         archived: row.archived_at.is_some(),
         stage: c.stage,
@@ -727,6 +730,19 @@ async fn create(
         }
         if let Some(t) = &template {
             db::templates::mark_used(c, t.id, now).await?;
+        }
+        // UX 10.6: an artist (a role that reaches only its own projects) who makes a project does
+        // its work: they are on every milestone from the start, not "Not assigned" three times.
+        if p
+            .studio_role
+            .as_ref()
+            .is_some_and(|r| r.scope == ProjectScope::Assigned)
+        {
+            for m in db::milestones::list_studio(c, id).await? {
+                // A refusal here (it cannot be one: they just joined) leaves the row unassigned.
+                let _ = db::milestones::set_assignees(c, m.id, &[p.user_id], today, p.user_id, now)
+                    .await?;
+            }
         }
         record(
             c,

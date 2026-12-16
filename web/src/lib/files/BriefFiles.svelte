@@ -27,7 +27,7 @@
 	import UploadList from '$lib/upload/UploadList.svelte';
 	import { downloadFile } from '$lib/project/download';
 
-	let { id, files, canUpload, archived, readOnly, studio = false, editAnyNote = false }: {
+	let { id, files, canUpload, archived, readOnly, studio = false, editAnyNote = false, whyNoUpload = null }: {
 		id: string;
 		files: (BriefFileClient | BriefFileStudio)[];
 		canUpload: boolean;
@@ -37,6 +37,8 @@
 		studio?: boolean;
 		/** Studio with `project.edit`: may change anyone's note. */
 		editAnyNote?: boolean;
+		/** Why this person can't add files here (a freelancer: UX 12.1), shown in place of the button. */
+		whyNoUpload?: string | null;
 	} = $props();
 
 	const asStudio = (f: BriefFileClient | BriefFileStudio) => ('status' in f ? f : null);
@@ -290,6 +292,8 @@
 		<p class="sr-only" role="status" data-testid="upload-announcer">{uploader.announcement}</p>
 	{:else if archived}
 		<p>This project is archived, so no new files can be added.</p>
+	{:else if whyNoUpload && !readOnly}
+		<p class="who" data-testid="brief-why-no-upload">{whyNoUpload}</p>
 	{/if}
 </section>
 

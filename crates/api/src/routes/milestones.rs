@@ -52,6 +52,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{id}/milestones", get(list).post(create))
         .route("/api/projects/{id}/milestones/reorder", post(reorder))
+        .route("/api/projects/{id}/milestones/order", axum::routing::put(set_order))
         .route("/api/projects/{id}/assignable-people", get(assignable))
         .route(
             "/api/projects/{id}/milestones/{mid}",
@@ -298,13 +299,13 @@ pub(crate) async fn list(
     get, path = "/api/projects/{id}/assignable-people", tag = "planning",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id")),
-    responses((status = 200, body = Vec<PersonRef>), (status = 404))
+    responses((status = 200, body = Vec<AssignablePerson>), (status = 404))
 )]
 async fn assignable(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path(raw): Path<String>,
-) -> Result<Json<Vec<PersonRef>>, ApiError> {
+) -> Result<Json<Vec<AssignablePerson>>, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::TaskAssign, project)?;
     let today = state
@@ -316,14 +317,47 @@ async fn assignable(
         if db::projects::get_studio(c, project).await?.is_none() {
             return Err(ApiError::NotFound);
         }
-        Ok(db::tasks::assignable_people(c, today).await?)
+        let people = db::tasks::assignable_people(c, today).await?;
+        // UX 10.1: how busy each one is, the same days as Pass on and Send for QC count.
+        let busy = db::hand_over::colleagues(c, project, today).await?;
+        Ok((people, busy))
     })
     .await?;
+    let (rows, busy) = rows;
     Ok(Json(
         rows.into_iter()
-            .map(|(user_id, name)| PersonRef { user_id, name })
+            .map(|(user_id, name, role_name, access_ends_on)| {
+                let b = busy.iter().find(|c| c.user_id.as_uuid() == user_id);
+                AssignablePerson {
+                    user_id,
+                    name,
+                    role_name,
+                    access_ends_on,
+                    busy_days: b.map(|c| c.busy_days),
+                    free_from: b.and_then(|c| c.free_from),
+                }
+            })
             .collect(),
     ))
+}
+
+/// Someone a milestone or task can be given to (UX 10.1: with their role and how busy they are).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct AssignablePerson {
+    pub user_id: Uuid,
+    pub name: String,
+    /// Their role's name ("Artist").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_name: Option<String>,
+    /// A freelancer's last day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access_ends_on: Option<NaiveDate>,
+    /// On how many of the next 5 working days something is booked; absent for the caller.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub busy_days: Option<u8>,
+    /// The first of those days with nothing booked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub free_from: Option<NaiveDate>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -650,6 +684,8 @@ async fn reorder(
     let plan_status = with_user(&state.db, p.user_id, async |c| {
         let out = db::milestones::reorder(c, project, &ids, now).await?;
         let plan_status = edit_result(out)?;
+        // UX D4: putting rows in order by hand is the order by hand from now on.
+        db::projects::set_milestone_order(c, project, "manual").await?;
         record(
             c,
             audit(
@@ -658,6 +694,73 @@ async fn reorder(
                 None,
                 project,
                 json!({ "count": ids.len() }),
+                now,
+            ),
+        )
+        .await?;
+        Ok::<_, ApiError>(plan_status)
+    })
+    .await?;
+    Ok(Json(EditResult { plan_status }))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OrderBody {
+    /// `date`: by start date, Final delivery last (sorted now and after every change); `manual`:
+    /// as it stands, moved by hand.
+    pub order: String,
+}
+
+/// UX D4: how the plan's milestones are ordered. Choosing date order sorts them now, with the same
+/// rules as a reorder by hand (a sent plan is taken back when client milestones change places).
+#[utoipa::path(
+    put, path = "/api/projects/{id}/milestones/order", tag = "planning",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    request_body = OrderBody,
+    responses((status = 200, body = EditResult), (status = 404), (status = 422))
+)]
+async fn set_order(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<OrderBody>, JsonRejection>,
+) -> Result<Json<EditResult>, ApiError> {
+    let project = parse_project_id(&raw)?;
+    require_in(&p, Cap::MilestoneEdit, project)?;
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    if body.order != "date" && body.order != "manual" {
+        return Err(ApiError::Unprocessable("bad_order"));
+    }
+    let now = state.clock.now();
+    let plan_status = with_user(&state.db, p.user_id, async |c| {
+        let Some(row) = db::projects::get_studio(c, project).await? else {
+            return Err(ApiError::NotFound);
+        };
+        let mut plan_status = PlanStatus::parse(&row.plan_status).unwrap_or(PlanStatus::Draft);
+        if body.order == "date" {
+            let mut rows = db::milestones::list_studio(c, project).await?;
+            rows.sort_by_key(|m| {
+                (
+                    m.kind == MilestoneKind::Delivery,
+                    m.planned_start,
+                    m.planned_end,
+                    m.position,
+                )
+            });
+            let ids: Vec<MilestoneId> = rows.iter().map(|m| m.id).collect();
+            plan_status = edit_result(db::milestones::reorder(c, project, &ids, now).await?)?;
+        }
+        db::projects::set_milestone_order(c, project, &body.order).await?;
+        record(
+            c,
+            audit(
+                &p,
+                "milestone.order_set",
+                None,
+                project,
+                json!({ "order": body.order }),
                 now,
             ),
         )
@@ -856,9 +959,10 @@ async fn set_status(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list, assignable, create, update, remove, reorder, assign, set_status),
+    paths(list, assignable, create, update, remove, reorder, set_order, assign, set_status),
     components(schemas(
         PersonRef,
+        AssignablePerson,
         MilestoneStudioView,
         MilestoneClientView,
         MilestoneListDoc,
@@ -868,6 +972,7 @@ async fn set_status(
         UpdateMilestone,
         ExpectedDates,
         ReorderBody,
+        OrderBody,
         AssigneesBody,
         StatusBody,
         AccessEnds

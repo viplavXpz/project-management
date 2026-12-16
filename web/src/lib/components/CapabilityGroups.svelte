@@ -40,7 +40,7 @@
 	const on = (g: Group) => g.caps.filter((c) => selected.includes(c.key)).length;
 </script>
 
-<div class="groups">
+<div class="groups" class:fixed>
 	{#each groups as group (group.group)}
 		<fieldset>
 			<legend>
@@ -72,6 +72,14 @@
 </div>
 
 <style>
+	/* UX 4.3: a fixed role's boxes look as they are: ticked and not changeable. */
+	.fixed .cap {
+		cursor: default;
+	}
+	.fixed .cap input {
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
 	.chg {
 		font-style: normal;
 		font-size: 0.85em;

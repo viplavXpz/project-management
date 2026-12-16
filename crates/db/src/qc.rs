@@ -184,7 +184,10 @@ pub async fn my_drafts(conn: &mut PgConnection, me: UserId) -> Result<Vec<DraftR
                 _ => false,
             };
             let may_share = may_share.contains(&r.6);
-            (waits && (r.8 || may_share)).then_some(DraftRow {
+            // UX 10.4: the colleague who passed someone else's draft is not told it is theirs to
+            // share (the maker, or the Lead's Home, has it).
+            let checked_it = qc.checker == me && !r.8;
+            (waits && (r.8 || may_share) && !checked_it).then_some(DraftRow {
                 project_id: r.0,
                 project_code: r.1,
                 project_name: r.2,

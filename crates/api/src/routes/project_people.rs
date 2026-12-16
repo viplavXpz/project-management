@@ -369,6 +369,14 @@ pub struct StudioProjectPerson {
     pub user_id: Uuid,
     pub name: String,
     pub is_freelancer: bool,
+    /// UX 10.7: their role's name ("Lead Artist").
+    pub role_name: String,
+    /// They made the project.
+    pub creator: bool,
+    /// The client's contact at the studio.
+    pub contact: bool,
+    /// Their role reaches every project (a Lead): nothing to take them off; they stay on it.
+    pub reaches_all: bool,
 }
 
 #[utoipa::path(
@@ -399,6 +407,10 @@ pub(crate) async fn list_studio_people(
                 user_id: r.user_id.as_uuid(),
                 name: r.name,
                 is_freelancer: r.is_freelancer,
+                role_name: r.role_name,
+                creator: r.creator,
+                contact: r.contact,
+                reaches_all: r.reaches_all,
             })
             .collect(),
     ))

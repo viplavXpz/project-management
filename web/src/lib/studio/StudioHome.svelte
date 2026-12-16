@@ -5,7 +5,12 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { invalidate } from '$app/navigation';
+	import { sendJson } from '$lib/api/client';
 	import { rowDay } from '$lib/format';
+	import { goingText, stillGoing, UNDO_MESSAGES } from '$lib/review/share-rules';
+	import { shareClock } from '$lib/review/share-clock.svelte';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import type { StudioHomeData } from '$lib/server/studio-home';
 	import { counts } from '$lib/shell/counts.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -13,13 +18,33 @@
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import Status from '$lib/ui/Status.svelte';
-	import { provideMutator } from '$lib/ui/mutate.svelte';
+	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
 	import Things from './Things.svelte';
 	import { healthText, type Running } from './things';
 
 	let { data }: { data: StudioHomeData } = $props();
 
-	provideMutator();
+	const mutator = provideMutator();
+
+	// ---- UX 6.1: my shares still in their hold, each with its Undo, at the top
+	const clock = shareClock();
+	const holds = $derived((data.home.sharing ?? []).filter((s) => stillGoing(s.due_at, clock.now)));
+	let holdMessage = $state('');
+	// A hold that has run out: read the page again until it has gone (it then leaves this list).
+	$effect(() => {
+		if (!(data.home.sharing ?? []).some((s) => !stillGoing(s.due_at, clock.now))) return;
+		const t = setInterval(() => void invalidate('app:home').catch(() => {}), 4000);
+		return () => clearInterval(t);
+	});
+	async function undoShare(s: { project_id: string; version_id: string }) {
+		if (mutator.busy) return;
+		holdMessage = '';
+		const result = await mutator.run(
+			() => sendJson(fetch, 'DELETE', `/api/projects/${encodeURIComponent(s.project_id)}/versions/${encodeURIComponent(s.version_id)}/share`),
+			{ messages: UNDO_MESSAGES, done: 'Not shared. The client saw nothing.' }
+		);
+		holdMessage = messageOf(result, { confirmed: true });
+	}
 
 	const RUNNING_FOLD = 5;
 	const home = $derived(data.home);
@@ -65,13 +90,30 @@
 
 <PageHeader {title}>
 	{#snippet meta()}
-		{data.seesAll ? 'All studio projects.' : 'On the projects you run.'}
+		{data.seesAll ? 'All studio projects.' : 'Projects you are on.'}
 		{#if mine > 0}<a class="mine" href="/my-work" data-testid="my-work-link">{mine === 1 ? 'You have 1 task in My work' : `You have ${mine} tasks in My work`}</a>{/if}
 	{/snippet}
 	{#snippet side()}
 		{#if data.canCreate}<a class="btn quiet" href="/projects/new">New project</a>{/if}
 	{/snippet}
 </PageHeader>
+
+{#if holds.length > 0}
+	<List label="Going to the client" count={holds.length} testid="share-holds">
+		{#each holds as s (s.version_id)}
+			<ListRow
+				name="{s.milestone_name}, Draft {s.number}"
+				href="/projects/{s.project_id}/versions/{s.version_id}"
+				detail={s.project_name}
+				date={goingText(s.due_at, clock.now, 'the client', false)}
+				dateWidth="16rem"
+				action={data.previewing ? null : { label: 'Undo', onclick: () => void undoShare(s), busy: mutator.busy }}
+				testid="share-hold"
+			/>
+		{/each}
+	</List>
+	<FormMessage message={holdMessage} />
+{/if}
 
 {#if needs.length > 0}
 	<List label="Needs you" testid="needs-you">

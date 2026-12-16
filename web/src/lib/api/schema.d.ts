@@ -474,6 +474,22 @@ export interface paths {
         patch: operations["update"];
         trace?: never;
     };
+    "/api/admin/users/{id}/leads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["leads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/users/{id}/make-freelancer": {
         parameters: {
             query?: never;
@@ -726,6 +742,22 @@ export interface paths {
          *     also stops being a known device (XSEC-5: the next person on it is a stranger).
          */
         post: operations["sign_out"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calendar/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["days"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2035,6 +2067,26 @@ export interface paths {
         get: operations["list"];
         put?: never;
         post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/milestones/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * UX D4: how the plan's milestones are ordered. Choosing date order sorts them now, with the same
+         *     rules as a reorder by hand (a sent plan is taken back when client milestones change places).
+         */
+        put: operations["set_order"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5101,6 +5153,29 @@ export interface components {
             /** Format: uuid */
             user_id: string;
         };
+        /** @description Someone a milestone or task can be given to (UX 10.1: with their role and how busy they are). */
+        AssignablePerson: {
+            /**
+             * Format: date
+             * @description A freelancer's last day.
+             */
+            access_ends_on?: string | null;
+            /**
+             * Format: int32
+             * @description On how many of the next 5 working days something is booked; absent for the caller.
+             */
+            busy_days?: number | null;
+            /**
+             * Format: date
+             * @description The first of those days with nothing booked.
+             */
+            free_from?: string | null;
+            name: string;
+            /** @description Their role's name ("Artist"). */
+            role_name?: string | null;
+            /** Format: uuid */
+            user_id: string;
+        };
         AssigneeBody: {
             /**
              * Format: uuid
@@ -6000,6 +6075,11 @@ export interface components {
         /** @description Someone work can be passed on to. */
         Colleague: {
             /**
+             * Format: date
+             * @description UX 10.1: a freelancer's last day.
+             */
+            access_ends_on?: string | null;
+            /**
              * Format: int32
              * @description On how many of the next 5 working days something is booked (0 to 5).
              */
@@ -6019,6 +6099,8 @@ export interface components {
              *     of it.
              */
             on_project: boolean;
+            /** @description UX 10.1: the name of their role ("Artist"). */
+            role_name?: string | null;
             /** @description Free today or from the next working day; for `qc` also who checked last. */
             suggested: boolean;
             /** Format: uuid */
@@ -7615,7 +7697,7 @@ export interface components {
          *     row's button.
          * @enum {string}
          */
-        HomeAction: "write_reason" | "answer_plan_question" | "assign_comments" | "share_version" | "release_final" | "decide_extra_round" | "send_plan" | "ask_new_date" | "settle_delay" | "copy_message" | "resend_invitation" | "fix_double_booking" | "archive_project" | "record_answer";
+        HomeAction: "write_reason" | "answer_plan_question" | "assign_comments" | "share_version" | "release_final" | "decide_extra_round" | "send_plan" | "ask_new_date" | "settle_delay" | "copy_message" | "resend_invitation" | "fix_double_booking" | "archive_project" | "record_answer" | "assign_people";
         /** @description One project card's server side: the progress line and the count of items waiting. */
         HomeProjectView: {
             /** @description `false` beyond the 30 most recently active projects: no steps, no items (D19). */
@@ -7960,6 +8042,12 @@ export interface components {
             /** @description What a next action can be waiting for (CRM feedback, 14 Dec). Not sent: left as it is. */
             waiting_for?: string[];
         };
+        /** @description A running project someone leads (UX 12.3). */
+        LedProject: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         LeftOutView: {
             count: number;
             /** @description The ending of "N people ...": "are not yours". */
@@ -8003,6 +8091,7 @@ export interface components {
              * @description Required: the last day they can sign in (today, IST, or later).
              */
             access_ends_on?: string | null;
+            hand_over_to?: null | components["schemas"]["UserId"];
             role_id: components["schemas"]["RoleId"];
         };
         MakeStaffBody: {
@@ -8834,8 +8923,11 @@ export interface components {
             file_id?: string | null;
         };
         OrderBody: {
-            /** @description List ids, highest priority first. */
-            ids: string[];
+            /**
+             * @description `date`: by start date, Final delivery last (sorted now and after every change); `manual`:
+             *     as it stands, moved by hand.
+             */
+            order: string;
         };
         /** @description A date change waiting for the client. */
         OverviewChange: {
@@ -8948,6 +9040,10 @@ export interface components {
             is_final: boolean;
             /** Format: int32 */
             number: number;
+            /** @description UX 6.1: shared and still in its hold (it can be undone until then): when it goes. */
+            share_due_at?: string | null;
+            /** @description That share was asked by the caller, or the caller holds `version.share`: they may undo it. */
+            share_undo?: boolean;
             /** @description The client has it now (shared, or released). */
             with_client: boolean;
         };
@@ -9601,6 +9697,12 @@ export interface components {
             expires_at: string;
             status: string;
         };
+        /** @description The person who leads a project. */
+        ProjectLead: {
+            name: string;
+            /** Format: uuid */
+            user_id: string;
+        };
         /**
          * @description Documentation-only: the list is the studio shape for studio users, the client shape for
          *     client users (per-audience projections; data is removed, never hidden).
@@ -9616,6 +9718,7 @@ export interface components {
         };
         /** @description Everything the studio's project page shows at rest. */
         ProjectOverview: {
+            lead?: null | components["schemas"]["ProjectLead"];
             /** @description In plan order. */
             milestones: components["schemas"]["OverviewMilestone"][];
             /** @description "Now": the rows of the studio home for this project. Empty when it is archived. */
@@ -9746,6 +9849,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             job_type?: string | null;
+            /** @description UX D4: `date` (milestones follow their start dates, Final delivery last) or `manual`. */
+            milestone_order: string;
             name: string;
             plan_status: components["schemas"]["PlanStatus"];
             plan_update?: null | components["schemas"]["PlanUpdate"];
@@ -11050,6 +11155,28 @@ export interface components {
             share_blocked?: string | null;
             unchanged_files: components["schemas"]["UnchangedFile"][];
         };
+        /** @description A share the caller asked for that has not gone to the client yet. */
+        ShareHold: {
+            /**
+             * Format: int32
+             * @description The number the client will read, when it was shared before.
+             */
+            client_number?: number | null;
+            due_at: string;
+            /** Format: uuid */
+            milestone_id: string;
+            milestone_name: string;
+            /**
+             * Format: int32
+             * @description The studio's number ("Draft 2").
+             */
+            number: number;
+            /** Format: uuid */
+            project_id: string;
+            project_name: string;
+            /** Format: uuid */
+            version_id: string;
+        };
         /** @description A share that waits for its time. */
         SharePending: {
             /** @description The name with `people.view_artist_names`, otherwise `"Studio"`. */
@@ -11232,6 +11359,16 @@ export interface components {
             /** @description Every project that is not archived: late, at risk, on track, delivered; then by next date. */
             running: components["schemas"]["RunningProject"][];
             /**
+             * @description UX 10.5: the caller's role reaches every project of the studio (not only the ones they are
+             *     on), so "Running" is the whole studio's.
+             */
+            sees_all: boolean;
+            /**
+             * @description UX 6.1: the caller's own shares still in their hold, soonest first: each can be undone
+             *     (`DELETE …/versions/{version_id}/share`) until `due_at`.
+             */
+            sharing: components["schemas"]["ShareHold"][];
+            /**
              * Format: date
              * @description The IST day the answer was computed for.
              */
@@ -11370,10 +11507,18 @@ export interface components {
          * @description What a row is about. The last three wait on the client; the others need the studio.
          * @enum {string}
          */
-        StudioItemKind: "late_work" | "plan_question" | "extra_round" | "unassigned_feedback" | "version_ready_to_share" | "client_late" | "plan_not_sent" | "client_not_signed_in" | "double_booking" | "delivered_archive" | "confirm_plan" | "decide_date_change" | "review";
+        StudioItemKind: "late_work" | "plan_question" | "extra_round" | "unassigned_feedback" | "version_ready_to_share" | "nobody_on_it" | "client_late" | "plan_not_sent" | "client_not_signed_in" | "double_booking" | "delivered_archive" | "confirm_plan" | "decide_date_change" | "review";
         StudioProjectPerson: {
+            /** @description The client's contact at the studio. */
+            contact: boolean;
+            /** @description They made the project. */
+            creator: boolean;
             is_freelancer: boolean;
             name: string;
+            /** @description Their role reaches every project (a Lead): nothing to take them off; they stay on it. */
+            reaches_all: boolean;
+            /** @description UX 10.7: their role's name ("Lead Artist"). */
+            role_name: string;
             /** Format: uuid */
             user_id: string;
         };
@@ -12487,6 +12632,15 @@ export interface components {
              * @description The Sunday that ends this week.
              */
             week_end: string;
+        };
+        /**
+         * @description The studio's working days and holidays, for anyone in the studio (UX 10.10: date pickers mark
+         *     holidays the way the Schedule does). Clients get the uniform `404`.
+         */
+        WorkingDaysView: {
+            holidays: string[];
+            /** @description ISO weekdays, 1 = Monday ... 7 = Sunday, ascending. */
+            weekdays: number[];
         };
         WrapUp: {
             call_id?: null | components["schemas"]["SalesCallId"];
@@ -13708,6 +13862,34 @@ export interface operations {
             };
         };
     };
+    leads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedProject"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     make_freelancer: {
         parameters: {
             query?: never;
@@ -13738,7 +13920,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description already_a_freelancer, role_not_allowed_for_freelancer, freelancer_requires_assigned_scope, end_date_required, access_end_invalid, move_leads_first, own_role, unknown_role, role_exceeds_actor, last_admin */
+            /** @description leads_projects, hand_over_not_eligible, already_a_freelancer, role_not_allowed_for_freelancer, freelancer_requires_assigned_scope, end_date_required, access_end_invalid, move_leads_first, own_role, unknown_role, role_exceeds_actor, last_admin */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14332,6 +14514,31 @@ export interface operations {
         responses: {
             /** @description Always */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    days: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingDaysView"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15986,7 +16193,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PersonRef"][];
+                    "application/json": components["schemas"]["AssignablePerson"][];
                 };
             };
             404: {
@@ -17681,6 +17888,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreatedMilestone"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditResult"];
                 };
             };
             404: {

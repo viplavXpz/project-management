@@ -356,7 +356,11 @@
 	const filtered = $derived(
 		cut ? { note: `Showing ${found.length} of ${data.users.length}`, onclear: () => { query = ''; seen = ''; roleFilter = ''; } } : undefined
 	);
-	const columns = { name: 'Name', detail: 'Contact', date: 'Last here', status: 'Role', action: '', menu: true, statusWidth: '12rem', dateWidth: '11rem' };
+	// UX 3.6: the "Send again" column only when some row has that button, so the contact has the room
+	// (an email no longer breaks mid-word beside an empty column).
+	const resendable = (u: User) => !!u.pending_invitation_id && manageable(u);
+	const anyResend = $derived(data.users.some(resendable));
+	const columns = $derived({ name: 'Name', detail: 'Contact', date: 'Last here', status: 'Role', ...(anyResend ? { action: '' } : {}), menu: true, statusWidth: '12rem', dateWidth: '11rem' });
 
 	function accessEnd(u: User): boolean {
 		return u.is_freelancer && !!u.access_ends_on && u.status !== 'deactivated' && manageable(u);
@@ -389,7 +393,7 @@
 
 {#snippet people(users: User[])}
 	{#each users as u (u.id)}
-		<ListRow name={u.display_name} href={`/settings/people/${u.id}/data`} action={u.pending_invitation_id && manageable(u) ? { label: 'Send again', name: `Send the invitation to ${u.display_name} again`, onclick: () => void resend(u) } : null} statusWidth="12rem" dateWidth="11rem" menu={manageable(u) ? menu(u) : []} testid="person-row">
+		<ListRow name={u.display_name} href={`/settings/people/${u.id}/data`} action={!anyResend ? undefined : resendable(u) ? { label: 'Send again', name: `Send the invitation to ${u.display_name} again`, onclick: () => void resend(u) } : null} statusWidth="12rem" dateWidth="11rem" menu={manageable(u) ? menu(u) : []} testid="person-row">
 			{#snippet detail()}
 				<span class="contact">{contact(u)}</span>
 				{#if !manageable(u)}
@@ -430,8 +434,8 @@
 			<span class="sr-only">Search people</span>
 			<input class="input" type="search" placeholder="Search by name or email" autocomplete="off" bind:value={query} />
 		</label>
-		<Select label="Show" bind:value={seen} options={[{ value: '', label: 'Everyone' }, { value: 'never', label: 'Has not signed in' }]} />
-		{#if data.roles.length > 0}<Select label="Role" bind:value={roleFilter} options={roleFilterOptions} />{/if}
+		<div class="filter"><Select label="Show" bind:value={seen} options={[{ value: '', label: 'Everyone' }, { value: 'never', label: 'Has not signed in' }]} /></div>
+		{#if data.roles.length > 0}<div class="filter"><Select label="Role" bind:value={roleFilter} options={roleFilterOptions} /></div>{/if}
 	</div>
 {/if}
 
@@ -475,7 +479,15 @@
 	{/if}
 </Dialog>
 
-<StaffChangeDialog bind:open={changeOpen} person={changeFor} kind={changeKind} roles={data.roles} {within} ondone={changed} />
+<StaffChangeDialog
+	bind:open={changeOpen}
+	person={changeFor}
+	kind={changeKind}
+	roles={data.roles}
+	{within}
+	staff={data.users.filter((u) => u.side === 'studio' && !u.is_freelancer && u.status === 'active' && data.roles.some((r) => r.id === u.role_id && r.side === 'studio' && r.builtin_key !== 'freelancer'))}
+	ondone={changed}
+/>
 
 {#if data.canInvite}
 	<InviteDialog bind:open={inviting} roles={data.roles} salesRoles={data.salesRoles} />
@@ -516,6 +528,11 @@
 	}
 	.search label {
 		flex: 1 1 16rem;
+	}
+	/* UX 3.6: the search and both filters on one row where there is room. */
+	.search .filter {
+		flex: 0 1 13rem;
+		min-width: 10rem;
 	}
 	/* The role is words, never cut: "Artist (limited)" wraps rather than ending in dots. */
 	.role {

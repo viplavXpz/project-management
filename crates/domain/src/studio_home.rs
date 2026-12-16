@@ -31,6 +31,8 @@ pub enum StudioItemKind {
     UnassignedFeedback,
     /// A version whose files are ready and that the client has not been given.
     VersionReadyToShare,
+    /// UX 10.5: a client review starts soon (or has started) and nobody is on it.
+    NobodyOnIt,
     /// The client answered late and nobody decided what that does to the dates.
     ClientLate,
     /// The plan, or a change to it, was not sent to the client.
@@ -91,6 +93,8 @@ pub enum HomeAction {
     ArchiveProject,
     /// "Client said…": record the client's answer.
     RecordAnswer,
+    /// UX 10.5: give the milestone to someone (its panel on the project page).
+    AssignPeople,
 }
 
 /// A client person who was invited and has not signed in.

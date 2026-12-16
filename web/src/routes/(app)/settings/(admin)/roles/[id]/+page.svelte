@@ -162,10 +162,16 @@
 	{#if message}
 		<FormMessage {message} />
 	{/if}
-	<SaveBar {dirty} busy={mutator.busy} saved={justSaved} label="Save role">
-		<a class="btn quiet" href={`/settings/roles?side=${data.side}`}>Cancel</a>
-		{#if nothingToSave}<span class="reason" id="role-save-why">Nothing in this role can be changed.</span>{/if}
-	</SaveBar>
+	<!-- UX 4.3: a role where nothing can change has no Save bar, only the way back. -->
+	{#if nothingToSave}
+		<div class="buttons">
+			<a class="btn quiet" href={`/settings/roles?side=${data.side}`}>Back to roles</a>
+		</div>
+	{:else}
+		<SaveBar {dirty} busy={mutator.busy} saved={justSaved} label="Save role">
+			<a class="btn quiet" href={`/settings/roles?side=${data.side}`}>Cancel</a>
+		</SaveBar>
+	{/if}
 </form>
 {/if}
 

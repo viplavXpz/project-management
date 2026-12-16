@@ -9,6 +9,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import { invalidate } from '$app/navigation';
+	import { page } from '$app/state';
 	import { sendJson } from '$lib/api/client';
 	import AddFiles from '$lib/upload/AddFiles.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
@@ -46,6 +47,8 @@
 	} = $props();
 
 	const mutator = useMutator();
+	/** UX 10.10: "Preview as" is read-only: the controls look it, before they are pressed. */
+	const previewing = $derived(!!page.data.me?.preview_of);
 
 	// What the person set here, by item id; and the items they finished, kept after a refetch.
 	let set = $state<Record<string, WorkStatusValue>>({});
@@ -259,14 +262,16 @@
 
 {#if total === 0}
 	<div data-testid="my-work-empty-wrap">
-		<List label="My work" hideLabel count={0}>
+		<List label="My work" hideLabel>
 			{#snippet empty()}
 				{#if hideFinished}
 					<EmptyState line="Nothing left to do: finished work is hidden." />
 				{:else}
 					<EmptyState
 						testid="my-work-empty"
-						line="Nothing assigned to you right now. A milestone, a task or a client comment from a Lead Artist shows up here."
+						line={accessEndsOn
+							? 'Nothing assigned to you right now. The jobs and client comments your Lead Artist gives you show up here.'
+							: 'Nothing assigned to you right now. Milestones, tasks, client comments and drafts to check that are given to you show up here.'}
 					/>
 				{/if}
 			{/snippet}
@@ -317,7 +322,7 @@
 						<FixRow
 							fix={f}
 							state={stateOfFix(f)}
-							busy={busyId === f.comment_id || mutator.busy}
+							busy={busyId === f.comment_id || mutator.busy || previewing}
 							error={fixErrors[f.comment_id] ?? ''}
 							onstate={(to) => void moveFix(f, to)}
 							onpass={() => pass(g, [f])}
@@ -347,7 +352,7 @@
 
 {#if drafts.length}
 	<div data-testid="work-drafts">
-		<List label="Your drafts" count={drafts.length}>
+		<List label={drafts.every((d) => d.made_by_me) ? 'Your drafts' : 'Drafts to share or change'} count={drafts.length}>
 			{#each drafts as d (d.version_id)}
 				<ListRow
 					name="{d.milestone.name}, Draft {d.draft}"
@@ -384,7 +389,7 @@
 						status={statusOf(item)}
 						moved={item.moved_from ? `Moved from ${formatRange(item.moved_from.start, item.moved_from.end)}` : null}
 						error={errors[item.id] ?? ''}
-						busy={busyId === item.id || mutator.busy}
+						busy={busyId === item.id || mutator.busy || previewing}
 						{accessEndsOn}
 						onstatus={(s) => change(g.key, item, s)}
 					/>

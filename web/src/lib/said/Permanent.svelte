@@ -1,11 +1,16 @@
 <!-- Before a client's decision is written down: it stays, and how a mistake is put
      right. (FormMessage links the help document when the hourly limit refuses a recording.) -->
 <script lang="ts">
-	let { reader = 'The client' }: { reader?: string } = $props();
+	let { reader = 'The client', nobody = false }: {
+		reader?: string;
+		/** UX 10.8: nobody at the client can sign in yet: say so, not "they see this". */
+		nobody?: boolean;
+	} = $props();
 </script>
 
 <p data-testid="record-permanent">
-	{reader} sees this. It can't be undone. To correct it, record a new answer: both stay in the history.
+	{#if nobody}Nobody at {reader} can sign in yet; once someone does, they see this in the history.{:else}{reader} sees this.{/if}
+	It can't be undone. To correct it, record a new answer: both stay in the history.
 </p>
 
 <style>

@@ -5,6 +5,7 @@
 	item. Assignments can be undone (nobody is told for 30 seconds).
 -->
 <script lang="ts">
+	import { personHint } from '$lib/project/person-hint';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { api, sendJson } from '$lib/api/client';
@@ -75,7 +76,7 @@
 	});
 	const nameOf = (id: string) => people.find((p) => p.user_id === id)?.name ?? 'them';
 	const count = (n: number) => `${n} ${n === 1 ? 'comment' : 'comments'}`;
-	const personOptions = $derived(people.map((p) => ({ value: p.user_id, label: p.name })));
+	const personOptions = $derived(people.map((p) => ({ value: p.user_id, label: p.name, hint: personHint(p) || undefined })));
 	const idOf = (a: Assignee): string => (a && 'user_id' in a ? ((a.user_id as string | null) ?? '') : '');
 	const assigned = (person: string): Assignee => (person ? ({ user_id: person, name: nameOf(person) } as Assignee) : null);
 	const giveAllLabel = $derived(

@@ -1165,7 +1165,8 @@
 		<aside class="right" aria-label="Comments">
 			<div class="scroll" data-comments-scroll>
 				<div class="head">
-					{#if mayWrite && shown}
+					<!-- UX 10.10: in a check, the checker's one box is at the foot (studio only): no second box here. -->
+					{#if mayWrite && shown && !(checking.box && qc)}
 						<button type="button" class="btn quiet small add-general" data-testid="comment-whole" onclick={(e) => commentWhole(e.currentTarget)}>+ Add a general comment</button>
 						{#if kind === 'video'}<span class="sr-only" data-testid="exact-readout">{exact ? 'Exact frame' : 'Frame from the player'}</span>{/if}
 					{:else if closedWhy}

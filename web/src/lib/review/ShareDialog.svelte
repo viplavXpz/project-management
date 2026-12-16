@@ -8,7 +8,7 @@
 <script lang="ts">
 	import { api, sendJson } from '$lib/api/client';
 	import type { components } from '$lib/api/schema';
-	import { clientNotified, loadReach, loadSending } from '$lib/notify/sending';
+	import { clientNotified, loadReach, loadSending, type Reach } from '$lib/notify/sending';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
@@ -54,6 +54,19 @@
 	let check = $state<Check | null>(null);
 	let ticks = $state<Record<string, boolean>>({});
 	let told = $state('');
+	/** UX 10.8: who at the client can sign in (null: not known to this reader). */
+	let reach = $state<Reach | null>(null);
+	const nobodyIn = $derived(!!reach && reach.active === 0 && reach.waiting.length === 0);
+	let copied = $state('');
+	async function copyLink() {
+		const link = `${window.location.origin}/projects/${projectId}/versions/${versionId}`;
+		try {
+			await navigator.clipboard.writeText(link);
+			copied = 'Link copied. Paste it into your message to the client.';
+		} catch {
+			copied = `The link could not be copied here. It is ${link}`;
+		}
+	}
 	let message = $state('');
 	let reason = $state('');
 	let reasonError = $state('');
@@ -77,12 +90,14 @@
 		message = '';
 		reason = '';
 		reasonError = '';
-		const [res, sending, reach] = await Promise.all([
+		copied = '';
+		const [res, sending, people] = await Promise.all([
 			api(fetch, `${base}/share-check`).catch(() => null),
 			loadSending(),
 			loadReach(projectId)
 		]);
-		told = clientNotified(sending, reach);
+		reach = people;
+		told = nobodyIn ? 'Send them the link yourself.' : clientNotified(sending, people);
 		offset = await serverOffset();
 		if (!res?.ok) {
 			message = 'Could not check this version. Close this and try again.';
@@ -154,7 +169,15 @@
 		{#if lines.deadline}<p data-testid="share-deadline">{lines.deadline}</p>{/if}
 		<p class="where" data-testid="share-wait">{lines.wait}</p>
 	{/if}
+	{#if nobodyIn}
+		<p class="warn" data-testid="share-nobody">Nobody at {company} can sign in, so nobody there can open it yet. <a href="/projects/{projectId}/people">Invite someone first?</a></p>
+	{/if}
 	<p>They will see {items.length > 6 ? count(items.length, 'item') : items.join(', ')}. {told}</p>
+	<!-- UX 10.8: the link is here to copy, not only in the room's "..." menu. -->
+	<p class="link-line">
+		<button type="button" class="btn text small" onclick={copyLink} data-testid="share-copy-link">Copy the link for the client</button>
+		<span class="where" role="status">{copied}</span>
+	</p>
 	{#if check}
 		{#if same.length > 0}
 			<p class="warn" data-testid="unchanged">
@@ -203,6 +226,12 @@
 	}
 	.warn {
 		color: var(--warning);
+	}
+	.link-line {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0 var(--space-3);
 	}
 	fieldset {
 		margin: 0 0 var(--space-2);

@@ -2,7 +2,7 @@
 	/**
 	 * One piece of the person's own work as a row of a `List`: its name (the link to the project) and
 	 * the project, the dates with how much time is left, the client date, "Moved from ..." when a
-	 * date moved, a visible Start button and the status as a dropdown when allowed; where the status
+	 * date moved, and the status as a dropdown when allowed; where the status
 	 * is set by something else (the files delivered, the client's approval) it says so and offers that action.
 	 * Finished work stays in place, folded to its title, until the page is left.
 	 */
@@ -95,9 +95,7 @@
 		</div>
 		<div class="act">
 			{#if item.can_set_status}
-				{#if status === 'not_started'}
-					<button type="button" class="btn start" disabled={busy} aria-label={`Start ${item.name}`} onclick={() => void onstatus('in_progress')} data-testid="work-start">Start</button>
-				{/if}
+				<!-- UX 10.10: one control per job, the status menu (a Start button beside it did the same). -->
 				<Status
 					kind={status as StatusKind}
 					label={`Status of ${item.name}`}

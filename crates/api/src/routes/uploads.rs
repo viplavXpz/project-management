@@ -42,7 +42,7 @@ use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::{FileId, ProjectId, SlotId, UploadId, VersionId};
 use domain::media::{FilePurpose, check_part_request, check_parts, classify, object_key_original};
-use domain::principal::Principal;
+use domain::principal::{Principal, Side};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sqlx::PgConnection;
 use storage::{ObjectStore, StorageError};
@@ -145,6 +145,7 @@ async fn resolve_target(
     if v.kind.key() != purpose.key() {
         return Err(ApiError::Unprocessable("file_purpose_mismatch"));
     }
+    crate::routes::versions::own_job(c, v.milestone_id).await?;
     let facts = db::versions::facts(c, version)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -251,6 +252,9 @@ async fn begin(
         .await?;
 
     let written = with_user(&state.db, p.user_id, async |c| {
+        if body.purpose == FilePurpose::Brief && p.side == Side::Studio {
+            crate::routes::versions::not_freelancer_brief(c).await?;
+        }
         let slot = match body.version_id {
             Some(v) => {
                 resolve_target(c, &p, project, VersionId(v), body.purpose, slot, now).await?

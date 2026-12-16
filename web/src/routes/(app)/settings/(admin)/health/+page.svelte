@@ -4,7 +4,7 @@
 	import { api } from '$lib/api/client';
 	import { formatInstant } from '$lib/format';
 	import { setHealthDot } from '$lib/admin/health-dot.svelte';
-	import { bySeriousness, faults, healthParts, healthProblems, jobSentence, verdict, type Problem } from '$lib/admin/health';
+	import { bySeriousness, faults, healthParts, healthProblems, jobSentence, partLevel, verdict, type Problem } from '$lib/admin/health';
 	import CopyMessage from '$lib/admin/CopyMessage.svelte';
 	import { LEVEL_MEANING, LEVEL_WORD } from '$lib/admin/server-help';
 	import Status from '$lib/ui/Status.svelte';
@@ -130,7 +130,7 @@
 	<div class="problems" data-testid="problems">
 		{#each groups as g (g.level)}
 			<section aria-labelledby="lvl-{g.level}" data-level={g.level}>
-				<h2 id="lvl-{g.level}" class="label">{g.level === 'now' ? 'Needs you now' : g.level === 'soon' ? 'Soon' : 'Can wait'}</h2>
+				<h2 id="lvl-{g.level}" class="label">{LEVEL_WORD[g.level]}</h2>
 				<p class="meaning">{LEVEL_MEANING[g.level]}</p>
 				<ul class="cards">
 					{#each g.problems as p (p.id)}
@@ -162,8 +162,13 @@
 		<h2 id="h-parts" class="label">{problems.length > 0 ? 'The parts, at a glance' : 'Everything, at a glance'}</h2>
 		<ul class="plain">
 			{#each parts as part (part.id)}
+				{@const lvl = partLevel(part, problems)}
+				<!-- UX 2.5: the same word and colour as the part's problem card above (one scale with Setup). -->
 				<li data-part={part.id} data-state={part.state}>
-					<Status kind={part.state === 'ok' ? 'done' : part.state === 'bad' ? 'late' : 'neutral'} text={part.state === 'ok' ? 'Fine' : part.state === 'bad' ? 'Problem' : 'Off'} />
+					<Status
+						kind={part.state === 'ok' ? 'done' : lvl === 'now' ? 'late' : lvl === 'soon' ? 'at_risk' : 'neutral'}
+						text={part.state === 'ok' ? 'Fine' : lvl ? LEVEL_WORD[lvl] : 'Off'}
+					/>
 					<strong>{part.label}</strong>
 					<span class="muted">{part.text}</span>
 				</li>

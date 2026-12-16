@@ -33,8 +33,11 @@ export function todayIst(now: Date = new Date()): string {
  */
 export function detailOf(c: Colleague, today: string): string {
 	const parts: string[] = [];
-	if (c.freelancer && c.on_project) parts.push('freelancer, on this project');
-	else if (c.freelancer) parts.push('freelancer');
+	// UX 10.1: the role on every row, and a freelancer's last day.
+	if (c.role_name && !(c.freelancer && /freelancer/i.test(c.role_name))) parts.push(c.role_name);
+	const until = c.freelancer && c.access_ends_on ? ` until ${formatDayWithWeekday(c.access_ends_on)}` : '';
+	if (c.freelancer && c.on_project) parts.push(`freelancer${until}, on this project`);
+	else if (c.freelancer) parts.push(`freelancer${until}`);
 	else if (c.on_project && !c.checked_last) parts.push('on this project');
 	if (c.busy_days === 0) parts.push('free this week');
 	else if (c.suggested && c.free_from) {

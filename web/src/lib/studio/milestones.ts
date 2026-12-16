@@ -43,6 +43,8 @@ export function versionTitle(m: Row, today: string): string {
 	if (!v) return '';
 	if (v.is_final) return v.with_client ? `Final files, delivered ${ago(v.given_on, today)}` : 'Final files, not delivered';
 	if (v.with_client) return `Version ${v.client_number ?? v.number}, shared ${ago(v.given_on, today)}`;
+	// UX 6.1: shared and in its hold: not "not shared" (the countdown and Undo stand beside it).
+	if (v.share_due_at) return `Draft ${v.number}, shared`;
 	return `Draft ${v.number}, not shared${v.files_ready < v.files ? `, ${v.files_ready} of ${v.files} files ready` : ''}`;
 }
 

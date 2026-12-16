@@ -447,6 +447,11 @@ input.ui-field {
 .ui-cal__day[data-ist-today] {
 	border-color: var(--text-2);
 }
+/* A studio holiday: hatched, as on the Schedule (UX 10.10). */
+.ui-cal__day[data-holiday]:not([data-selected]) {
+	background-image: repeating-linear-gradient(135deg, transparent 0 5px, var(--border) 5px 6px);
+	color: var(--text-2);
+}
 .ui-cal__day:hover:not([data-selected]):not([data-disabled]):not([data-unavailable]) {
 	background: var(--surface-3);
 }

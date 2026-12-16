@@ -139,7 +139,7 @@
 	{#if open && qc.look_at}<p class="look" data-testid="qc-look">Look at: {qc.look_at}</p>{/if}
 	{#if ended}<p class="ended" role="status" data-testid="qc-ended">{ended}</p>{/if}
 	{#if open || text.trim()}
-		<label for="qc-text-{qc.id}">{open ? 'Add a comment. Only the studio sees this.' : 'What you wrote'}</label>
+		<label for="qc-text-{qc.id}">{open ? 'Your comment (studio only: the client never sees it)' : 'What you wrote'}</label>
 		<textarea id="qc-text-{qc.id}" class="input" rows="2" bind:value={text} bind:this={box} data-testid="qc-text"></textarea>
 		{#if open}<div class="add">
 			<button type="button" class="btn quiet" aria-disabled={sending ? 'true' : undefined} onclick={() => void add()} data-testid="qc-add">Add comment</button>
