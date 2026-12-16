@@ -41,12 +41,11 @@ pub async fn recording_contacts(
     projects: &[ProjectId],
 ) -> Result<std::collections::HashMap<Uuid, (UserId, String)>, sqlx::Error> {
     let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
-    let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-        "select project_id, user_id, display_name from app.project_contact_ids($1)",
-    )
-    .bind(&ids)
-    .fetch_all(conn)
-    .await?;
+    let rows: Vec<(Uuid, Uuid, String)> =
+        sqlx::query_as("select project_id, user_id, display_name from app.project_contact_ids($1)")
+            .bind(&ids)
+            .fetch_all(conn)
+            .await?;
     Ok(rows
         .into_iter()
         .map(|(p, u, name)| (p, (UserId(u), name)))

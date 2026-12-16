@@ -190,11 +190,26 @@ mod tests {
     fn replied_words() {
         let now = Utc.with_ymd_and_hms(2026, 12, 16, 12, 0, 0).unwrap();
         let ago = |m: i64| now - chrono::Duration::minutes(m);
-        assert_eq!(replied_text(true, ago(0), now), "Replied on WhatsApp just now");
-        assert_eq!(replied_text(true, ago(5), now), "Replied on WhatsApp 5 min ago");
-        assert_eq!(replied_text(false, ago(180), now), "Replied by email 3 hours ago");
-        assert_eq!(replied_text(true, ago(1500), now), "Replied on WhatsApp 1 day ago");
-        assert_eq!(replied_text(true, ago(4400), now), "Replied on WhatsApp 3 days ago");
+        assert_eq!(
+            replied_text(true, ago(0), now),
+            "Replied on WhatsApp just now"
+        );
+        assert_eq!(
+            replied_text(true, ago(5), now),
+            "Replied on WhatsApp 5 min ago"
+        );
+        assert_eq!(
+            replied_text(false, ago(180), now),
+            "Replied by email 3 hours ago"
+        );
+        assert_eq!(
+            replied_text(true, ago(1500), now),
+            "Replied on WhatsApp 1 day ago"
+        );
+        assert_eq!(
+            replied_text(true, ago(4400), now),
+            "Replied on WhatsApp 3 days ago"
+        );
     }
 
     #[test]

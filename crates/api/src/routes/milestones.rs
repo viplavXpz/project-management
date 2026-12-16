@@ -52,7 +52,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{id}/milestones", get(list).post(create))
         .route("/api/projects/{id}/milestones/reorder", post(reorder))
-        .route("/api/projects/{id}/milestones/order", axum::routing::put(set_order))
+        .route(
+            "/api/projects/{id}/milestones/order",
+            axum::routing::put(set_order),
+        )
         .route("/api/projects/{id}/assignable-people", get(assignable))
         .route(
             "/api/projects/{id}/milestones/{mid}",
@@ -959,7 +962,9 @@ async fn set_status(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list, assignable, create, update, remove, reorder, set_order, assign, set_status),
+    paths(
+        list, assignable, create, update, remove, reorder, set_order, assign, set_status
+    ),
     components(schemas(
         PersonRef,
         AssignablePerson,
