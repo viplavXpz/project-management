@@ -502,3 +502,63 @@ async fn side_doors_show_no_prospect_and_no_sales_part(pool: PgPool) {
         }
     }
 }
+
+/// Review of the lead page (minor 8): a company's edits are audited like its creation and its
+/// merge: `company.updated` with the names of the fields that changed (no values). An edit that
+/// changes nothing writes nothing.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_company_edit_is_audited_with_the_fields_it_changed(pool: PgPool) {
+    let h = harness(pool).await;
+    let t = world(&h).await;
+    let uri = format!("/api/companies/{}", t.c);
+    let (st, before) = send(&h, t.w.rep_a, Method::GET, &uri, None).await;
+    assert_eq!(st, StatusCode::OK, "{before}");
+    let (st, after) = send(
+        &h,
+        t.w.rep_a,
+        Method::PATCH,
+        &uri,
+        Some(json!({
+            "updated_at": before["updated_at"],
+            "name": "Cedar Films",
+            "website": "https://cedar.example",
+            "linkedin_url": "https://www.linkedin.com/company/cedar",
+            "founded_year": 2001
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{after}");
+    let rows: Vec<(Option<Uuid>, Value)> = sqlx::query_as(
+        "select actor_user_id, data from app.audit_events \
+         where action = 'company.updated' and target_type = 'company' and target_id = $1",
+    )
+    .bind(t.c)
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![(
+            Some(t.w.rep_a.as_uuid()),
+            json!({ "fields": ["website", "linkedin_url", "founded_year"] })
+        )]
+    );
+    // The same values again: nothing changed, nothing recorded.
+    let (st, _) = send(
+        &h,
+        t.w.rep_a,
+        Method::PATCH,
+        &uri,
+        Some(json!({ "updated_at": after["updated_at"], "website": "https://cedar.example" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        count(
+            &h,
+            "select count(*) from app.audit_events where action = 'company.updated'"
+        )
+        .await,
+        1
+    );
+}

@@ -536,10 +536,45 @@ async fn patch_one(
             .await
             .map_err(fail)?;
         }
-        view_of(c, &p, id).await?.ok_or(ApiError::NotFound)
+        let after = view_of(c, &p, id).await?.ok_or(ApiError::NotFound)?;
+        // Audited as create and merge are (review of the lead page, minor 8): the names of the
+        // fields that changed, never their values.
+        let fields = changed_fields(&before, &after);
+        if !fields.is_empty() {
+            record(
+                c,
+                AuditEntry {
+                    actor: Some(p.user_id),
+                    preview_of: p.preview_of,
+                    action: "company.updated",
+                    target_type: "company",
+                    target_id: Some(id),
+                    data: json!({ "fields": fields }),
+                    at: now,
+                },
+            )
+            .await?;
+        }
+        Ok(after)
     })
     .await?;
     Ok(Json(v))
+}
+
+/// The company's own fields an edit changed, in the form's order.
+fn changed_fields(before: &CompanyView, after: &CompanyView) -> Vec<&'static str> {
+    [
+        ("name", before.name != after.name),
+        ("website", before.website != after.website),
+        ("location", before.location != after.location),
+        ("country", before.country != after.country),
+        ("linkedin_url", before.linkedin_url != after.linkedin_url),
+        ("phone", before.phone != after.phone),
+        ("founded_year", before.founded_year != after.founded_year),
+    ]
+    .into_iter()
+    .filter_map(|(f, changed)| changed.then_some(f))
+    .collect()
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
