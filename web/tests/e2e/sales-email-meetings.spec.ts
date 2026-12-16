@@ -174,9 +174,11 @@ test('send the brochure from the wrap-up card @integration', async ({ page, requ
 	await signInAs(page, f.lead.email);
 	await page.goto('/settings/sales/email');
 	await hydrated(page);
+	// UX 1.2: a list page; the brochure template's Edit panel holds its file (saved at once).
+	await page.getByTestId('email-template-row').filter({ hasText: 'Xperienz brochure' }).getByRole('button', { name: 'Xperienz brochure', exact: true }).click();
 	await page
+		.getByTestId('email-panel')
 		.getByTestId('brochure-file')
-		.first()
 		.setInputFiles({ name: 'Xperienz brochure.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 brochure') });
 	await expect(page.getByText('File: Xperienz brochure.pdf')).toBeVisible();
 	// The rep sends it after a call.
@@ -217,7 +219,7 @@ test('a meeting booked on the wrap-up card shows as MS on the card and is what i
 	// The card now says what will be saved: MS with the meeting, not CB tomorrow.
 	await expect(card.getByTestId('status-MS')).toHaveAttribute('aria-pressed', 'true');
 	await expect(card.getByTestId('status-CB')).toHaveAttribute('aria-pressed', 'false');
-	await expect(card.getByTestId('status-detail')).toContainText(/Meeting .*\d{4}/);
+	await expect(card.getByTestId('status-detail')).toContainText(/Meeting .*\d{2}:\d{2}/);
 	await card.getByTestId('wrapup-save').click();
 	await expect(card).toHaveCount(0);
 	const after = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as {

@@ -309,9 +309,11 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		await signInAs(page, f.lead.email);
 		await page.goto('/settings/sales/email');
 		await hydrated(page);
+		// UX 1.2: a list page; the brochure template's Edit panel holds its file (saved at once).
+		await page.getByTestId('email-template-row').filter({ hasText: 'Xperienz brochure' }).getByRole('button', { name: 'Xperienz brochure', exact: true }).click();
 		await page
+			.getByTestId('email-panel')
 			.getByTestId('brochure-file')
-			.first()
 			.setInputFiles({ name: 'Xperienz brochure.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 brochure') });
 		await expect(page.getByText('File: Xperienz brochure.pdf')).toBeVisible();
 	});
@@ -340,7 +342,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		await expect(page).toHaveURL(/\/sales\/today$/);
 		await hydrated(page);
 		await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
-		await expect.soft(page.getByTestId('today-progress')).toHaveText('0 of 50 called');
+		await expect.soft(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 0 called');
 		if (size === 'desktop') await expect.soft(page.getByTestId('phone-dock')).toContainText('Phone ready');
 		await rec.shot(page, 'today');
 		await rec.check(page, 'Today (rep)');
@@ -518,7 +520,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 
 	await test.step('the target counter moved', async () => {
 		await goTo(page, 'Today');
-		await expect(page.getByTestId('today-progress')).toHaveText('2 of 50 called');
+		await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 2 called');
 		await rec.shot(page, 'today-after');
 	});
 });
@@ -564,7 +566,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		await page.goto('/sales/team');
 		await hydrated(page);
 		const row = page.getByTestId('board-row').filter({ hasText: 'Ravi Rep' });
-		await expect.soft(row.getByTestId('board-check')).toHaveText(/Behind on follow-ups/);
+		await expect.soft(row.getByTestId('board-check')).toHaveText(/[Bb]ehind on follow-ups/);
 		await expect.soft(page.getByTestId('board-alerts')).toBeVisible();
 		rec.note(`board alerts: ${(await page.getByTestId('board-alerts').innerText().catch(() => '(none)')).replace(/\s+/g, ' ')}`);
 		await rec.shot(page, 'team-board');
@@ -772,7 +774,7 @@ journey('J4', 'won: MS, DC, onboard, the Admin sees it', async ({ page, rec, bro
 		await form.getByTestId('status-MS').click();
 		await expect(form.getByTestId('status-detail')).toBeVisible();
 		await pickDate(form.getByTestId('status-detail').getByRole('button', { name: /^Meeting day/ }).first(), dayIn('Asia/Kolkata', 3));
-		await pickOption(form.getByTestId('meeting-time'), '3:00 pm');
+		await pickOption(form.getByTestId('meeting-time'), '15:00');
 		await rec.shot(page, 'ms-detail');
 		await rec.check(page, 'Person page, MS detail open');
 		await form.getByTestId('wrapup-save').click();

@@ -125,13 +125,15 @@ test('cannot_turn_off_last_channel_for_recorded', async ({ page, request }) => {
 	await signInAs(page, client.email);
 	await open(page, '/settings/notifications');
 
-	const wa = page.getByRole('switch', { name: 'WhatsApp for Decisions recorded for you' });
-	const mail = page.getByRole('switch', { name: 'Email for Decisions recorded for you' });
+	const wa = page.getByRole('switch', { name: 'WhatsApp for Your answers by phone or email' });
+	const mail = page.getByRole('switch', { name: 'Email for Your answers by phone or email' });
 	await expect(mail).toBeEnabled();
 	await wa.click();
 	await expect(wa).not.toBeChecked();
-	// Email is now the last way of reaching them for this category: it cannot be turned off.
-	await expect(mail).toBeDisabled();
+	// Email is now the last way of reaching them for this category: it cannot be turned off, and
+	// says so in words rather than as a greyed switch (UX 11.8).
+	await expect(mail).toHaveCount(0);
+	await expect(page.locator('tr[data-category="recorded_for_you"] td[data-channel="email"]')).toContainText('Always on');
 	await expect(page.getByText('At least one way of reaching you has to stay on for this.')).toBeVisible();
 	// The server says the same if asked directly.
 	const res = await page.request.put('/api/me/notify/prefs', {

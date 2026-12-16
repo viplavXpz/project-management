@@ -69,7 +69,7 @@ test('admin_exports_a_persons_data', async ({ page }) => {
 	await openPersonalData(page, row, 'Riya');
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText(/Riya/);
-	await expect(page.getByRole('link', { name: 'People', exact: true }).first()).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Staff', exact: true }).first()).toBeVisible();
 	const [download] = await Promise.all([
 		page.waitForEvent('download'),
 		page.getByTestId('download-person-data').click()

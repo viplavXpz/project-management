@@ -324,7 +324,8 @@ test('preview banner shows and exit restores the admin', async ({ page }) => {
 	await banner.getByRole('button', { name: 'Exit preview' }).click();
 	await expect(page.getByTestId('preview-banner')).toHaveCount(0);
 	await open(page, '/settings/people');
-	await expect(page.getByRole('heading', { name: 'People' })).toBeVisible();
+	// UX 2.1: the studio's people are "Staff" on screen.
+	await expect(page.getByRole('heading', { name: 'Staff' })).toBeVisible();
 });
 
 test('a client sees the plain not-found page in the admin area', async ({ page }) => {
@@ -341,7 +342,7 @@ test('a custom role can be created and deleted; built-in roles cannot be deleted
 	// "What each role can do" is Roles in the Settings menu.
 	await goTo(page, 'Roles', { area: 'Settings' });
 	await expect(page.getByRole('heading', { name: 'Roles', level: 1 })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'People', exact: true }).first()).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Staff', exact: true }).first()).toBeVisible();
 
 	// Built-in roles offer Copy but never Delete.
 	await openMenu(page, 'Admin');
@@ -371,7 +372,9 @@ test('the Admin role reads as fixed: its name too, since the API refuses a new o
 	await page.getByTestId('role-row').filter({ hasText: 'Admin' }).first().getByRole('link', { name: 'Admin', exact: true }).click();
 	await expect(page.getByLabel('Name', { exact: true })).toBeDisabled();
 	await expect(page.getByTestId('builtin-fixed')).toHaveText('The Admin role cannot be changed.');
-	await expect(page.getByText('Nothing in this role can be changed.')).toBeVisible();
+	// UX 4.3: nothing can change, so there is no Save bar, only the way back.
+	await expect(page.getByRole('button', { name: 'Save role' })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Back to roles' })).toBeVisible();
 	// Another built-in role keeps its name editable.
 	await open(page, '/settings/roles');
 	await page.getByRole('link', { name: 'Artist', exact: true }).click();

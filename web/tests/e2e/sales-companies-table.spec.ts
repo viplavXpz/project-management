@@ -37,7 +37,7 @@ test.describe('the sales lead, at a desk', () => {
 	test('the page is a table with the default columns and a count', async ({ page }) => {
 		await open(page, f.lead.email);
 		await expect(page.getByRole('grid', { name: 'Companies' })).toBeVisible();
-		for (const label of ['Name', 'Stage', 'People', 'Reps', 'Open leads', 'Country']) {
+		for (const label of ['Name', 'Stage', 'Leads', 'Reps', 'Open leads', 'Country']) {
 			await expect(page.getByRole('columnheader', { name: new RegExp(label) }).first()).toBeVisible();
 		}
 		await expect(page.getByRole('columnheader', { name: /Segment/ })).toHaveCount(0);
@@ -45,11 +45,13 @@ test.describe('the sales lead, at a desk', () => {
 	});
 
 	test('the page asks for the wide layout', async ({ page }) => {
-		// At 1440 px the open sidebar and the page's padding leave about 1,125 px; the table is as wide as 1,600 px where there is room.
+		// At 1440 px the open sidebar and the page's padding leave about 1,125 px. UX 3.1: every page
+		// starts at the same left edge, and a table runs on to the right as far as the area allows
+		// (up to 1,600 px): at 1920 that is wider than the 1,120 px frame, not centred on its own.
 		await page.setViewportSize({ width: 1920, height: 1000 });
 		await open(page, f.lead.email);
 		const width = await page.getByTestId('data-table').evaluate((e) => e.getBoundingClientRect().width);
-		expect(width).toBeGreaterThan(1500);
+		expect(width).toBeGreaterThan(1300);
 		expect(width).toBeLessThanOrEqual(1600);
 	});
 
@@ -149,7 +151,7 @@ test.describe('the sales lead, at a desk', () => {
 	test('a view can be saved, picked again, and the team default offered from the menu', async ({ page }) => {
 		await open(page, f.lead.email);
 		await page.getByTestId('sort-people').click();
-		await page.getByRole('button', { name: /All companies/ }).click();
+		await page.getByRole('button', { name: /^View: Standard/ }).click();
 		await page.getByTestId('view-save-as').click();
 		await page.getByTestId('view-name').fill('Biggest first');
 		await page.keyboard.press('Enter');

@@ -66,9 +66,9 @@ test('three_comments_from_whatsapp_then_assigned_both_from_the_home @ci', async 
 	await page.getByRole('menuitem', { name: "Record the client's answer" }).click();
 	const dialog = said(page);
 	// The pressed row first, the rest behind one button.
-	await expect(dialog.getByRole('checkbox', { name: /^Approved Review fixture/ })).toBeVisible();
-	await expect(dialog.getByRole('checkbox', { name: /plan/ })).toHaveCount(0);
-	await dialog.getByRole('checkbox', { name: /^Changes to Review fixture/ }).click();
+	await expect(dialog.getByRole('radio', { name: /^Approved Review fixture/ })).toBeVisible();
+	await expect(dialog.getByRole('radio', { name: /plan/ })).toHaveCount(0);
+	await dialog.getByRole('radio', { name: /^Changes to Review fixture/ }).click();
 	await paste(page, PASTED);
 	// Each line is offered; the greeting and the thanks start unticked and say why.
 	const lines = dialog.getByTestId('said-line');
@@ -118,7 +118,7 @@ test('a_refused_recording_leaves_no_half_written_comments', async ({ page, reque
 	await signInAs(page, f.lead.email);
 	await open(page, `/projects/${f.project_id}`);
 	const dialog = await openSaid(page);
-	await dialog.getByRole('checkbox', { name: /^Changes to/ }).check();
+	await dialog.getByRole('radio', { name: /^Changes to/ }).check();
 	await paste(page, 'Darker cap\nCrop the top');
 	await dialog.getByRole('radio', { name: 'Call' }).check();
 	await page.route('**/api/projects/*/record', (route) => route.fulfill({ status: 422, json: { error: 'agreed_before_project' } }));
@@ -138,7 +138,7 @@ test('recording_an_approval_names_the_unsent_comments_of_the_client @ci', async 
 	await signInAs(page, f.lead.email);
 	await open(page, `/projects/${f.project_id}`);
 	const dialog = await openSaid(page);
-	await dialog.getByRole('checkbox', { name: /^Approved/ }).check();
+	await dialog.getByRole('radio', { name: /^Approved/ }).check();
 	await expect(dialog.getByTestId('not-sent').first()).toContainText(/\d+ unsent comments? by .+ will not be sent\./);
 	// Names and counts, never the words.
 	const drafts = await (async () => {
@@ -159,7 +159,7 @@ test('new_project_to_plan_sent_takes_four_presses', async ({ page }) => {
 	await open(page, '/');
 	const clicks = await countClicks(page);
 	await page.getByRole('link', { name: 'New project' }).click();
-	await page.getByLabel('Client', { exact: true }).fill('Acme Foods');
+	await page.getByRole('combobox', { name: 'Company', exact: true }).fill('Acme Foods');
 	await page.getByLabel('Project name').fill('Bottle film');
 	const beforeDate = await clicks();
 	await pickDate(page.getByLabel('Delivery date'), '2030-03-29');
@@ -237,10 +237,10 @@ test('the_project_head_stays_put_on_every_tab_and_people_opens_in_place', async 
 		// The same name, the tabs at the same height and the buttons at the same place: nothing moves.
 		expect(await where(), tab).toEqual(overview);
 	}
-	// "People" is a page like the others (screen review 13 Dec) with its own tab current; the old panel address lands on it.
-	await page.getByTestId('project-tab-people').click();
+	// "Team" (UX 2.1, was "People") is a page like the others (screen review 13 Dec) with its own tab current; the old panel address lands on it.
+	await page.getByTestId('project-tab-team').click();
 	await expect(page).toHaveURL(new RegExp(`${base}/people$`));
-	await expect(page.getByTestId('project-tab-people')).toHaveAttribute('aria-current', 'page');
+	await expect(page.getByTestId('project-tab-team')).toHaveAttribute('aria-current', 'page');
 	await open(page, `${base}?open=people`);
 	await expect(page).toHaveURL(new RegExp(`${base}/people$`));
 	await open(page, `${base}/history`);
@@ -348,6 +348,8 @@ test('an_artist_lands_on_rows_without_the_leads_buttons', async ({ page }) => {
 
 test('undo_takes_back_a_date_changed_in_the_row', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
+	// UX D4: rows move by hand only in the order by hand (date order sorts them itself).
+	expect((await page.request.put(`/api/projects/${seed.project_visible}/milestones/order`, { data: { order: 'manual' } })).ok()).toBeTruthy();
 	await open(page, `/projects/${seed.project_visible}`);
 	const dates = rowOf(page, 'Modelling').getByRole('button', { name: /^Dates of Modelling/ });
 	await dates.click();

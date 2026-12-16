@@ -178,7 +178,7 @@ test('reviewer_reads_who_is_doing_it_by_name', async ({ page }) => {
 	await signInAs(page, fx.client_lead_email);
 	await open(page, `/projects/${fx.projects.epsilon}`);
 	await expect(action(page).getByTestId('cannot-finish')).toHaveText(
-		'No one on your side can send or approve here. Ask the studio.'
+		'No one on your side can send or approve here. Ask Asha.'
 	);
 	await expect(page.getByRole('link', { name: /^Review / })).toBeVisible();
 });
@@ -272,8 +272,9 @@ test('signed_out_deep_link_keeps_its_fragment_through_sign_in', async ({ page, r
 test('next_from_us_and_the_version_stand_once', async ({ page }) => {
 	await signInAs(page, fx.client_lead_email);
 	await open(page, `/projects/${fx.projects.alpha}`);
-	await expect(page.getByTestId('next-from-us')).toHaveCount(1);
-	await expect(page.getByTestId('next-from-us')).toBeVisible();
+	// UX 11.3: "Next from us" comes only from a confirmed step; Alpha's next one is not agreed yet,
+	// so the line is not drawn at all (never twice).
+	await expect(page.getByTestId('next-from-us')).toHaveCount(0);
 	const step = page.getByTestId('step').filter({ hasText: 'Hero film' });
 	await expect(step.getByRole('link', { name: 'Hero film, Version 1' })).toHaveAttribute('href', /\/versions\/[0-9a-f-]{36}$/);
 	await expect(step).toContainText('Waiting for you');

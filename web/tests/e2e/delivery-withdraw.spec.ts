@@ -94,7 +94,8 @@ test('lead_withdraws_a_release_and_the_client_loses_the_download', async ({ page
 	await expect(page.getByRole('button', { name: /Download/ })).toHaveCount(0);
 	await expect(page.getByTestId('finals-empty')).toContainText('They come here');
 	const line = page.getByTestId('withdrawn-final');
-	await expect(line).toContainText('Final 1 was taken back by the studio on');
+	// UX 11.5: the same words as the project page and the email.
+	await expect(line).toContainText('Final files (set 1) were replaced on');
 	await expect(line).toContainText(REASON);
 	// Clients never read a studio person's name or the file's own name.
 	await expect(page.locator('body')).not.toContainText('Lena');

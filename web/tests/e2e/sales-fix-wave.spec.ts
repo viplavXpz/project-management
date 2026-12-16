@@ -29,14 +29,17 @@ test('the status form says Stage, never Lane', async ({ page }) => {
 	await expect(page.getByText(/\blane\b/i)).toHaveCount(0);
 });
 
-test('the reasons box takes the width of the page, and the board rules fit a phone', async ({ page }) => {
+test('the Waiting for list takes the width of the page, and the board rules fit a phone', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await page.setViewportSize({ width: 1280, height: 800 });
 	await open(page, '/settings/sales/reasons');
-	// The page also holds the "Waiting for" list (14 Dec): the reasons box is the first.
-	const area = page.getByRole('textbox', { name: /^Reasons offered when a lead/ });
-	await expect(area).toBeVisible();
-	expect((await area.boundingBox())!.width).toBeGreaterThan(400);
+	// D3 (16 Dec): the reasons for closing are the closed statuses now, so the page holds only the
+	// "Waiting for" list, and no reasons box.
+	await expect(page.getByRole('heading', { name: 'Waiting for', level: 1 })).toBeVisible();
+	await expect(page.getByRole('textbox', { name: /^Reasons offered when a lead/ })).toHaveCount(0);
+	const list = page.getByRole('list', { name: /^What a next action can wait for/ });
+	await expect(list).toBeVisible();
+	expect((await list.boundingBox())!.width).toBeGreaterThan(400);
 
 	await page.setViewportSize({ width: 390, height: 844 });
 	await open(page, '/settings/sales/board');

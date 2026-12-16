@@ -71,7 +71,8 @@ test('things_for_you_across_projects_with_one_button_each', async ({ page }) => 
 		const height = (await items.nth(i).getByRole('link').boundingBox())?.height ?? 0;
 		expect(height).toBeGreaterThanOrEqual(44);
 	}
-	const plan = items.filter({ hasText: 'Confirm the dates, and a new one for Final delivery' });
+	// UX 11.4: the date question first, in plain words.
+	const plan = items.filter({ hasText: 'Answer a date change for Final delivery, and confirm the dates' });
 	await expect(plan.getByRole('link')).toHaveAttribute('href', `/projects/${fx.projects.alpha}#plan`);
 	await expect(plan).toContainText('Alpha');
 	await expect(box.getByRole('link', { name: /^Review Epsilon/ })).toHaveAttribute(
@@ -96,7 +97,9 @@ test('projects_show_one_state_and_one_date', async ({ page }) => {
 	const alpha = cards(page).filter({ hasText: 'Alpha' });
 	await expect(alpha).toContainText('We deliver');
 	await expect(alpha).toContainText('Waiting for you');
-	await expect(cards(page).filter({ hasText: 'Beta' })).toContainText('Late');
+	// UX 11.2: "Late" only with the studio's reason (Beta has none): the card keeps its one state.
+	await expect(cards(page).filter({ hasText: 'Beta' })).toContainText('With the studio');
+	await expect(cards(page).filter({ hasText: 'Beta' })).not.toContainText('Late');
 });
 
 test('a_reviewer_with_one_project_lands_on_it_and_reads_names', async ({ page }) => {
@@ -108,10 +111,12 @@ test('a_reviewer_with_one_project_lands_on_it_and_reads_names', async ({ page })
 	await expect(waitingBox(page).locator('[data-key]')).toHaveCount(2);
 	await expect(waitingBox(page)).toContainText('Riya is confirming the dates');
 	await expect(page.getByRole('button', { name: /^(Confirm|Yes,|No,)/ })).toHaveCount(0);
-	// He cannot invite, so there is no People page for him.
-	await expect(page.getByRole('link', { name: 'People' })).toHaveCount(0);
+	// UX 11.8: every client person reads the Team page (was People); he cannot invite, so it has no
+	// Invite button.
+	await expect(page.getByRole('link', { name: 'Team', exact: true })).toBeVisible();
 	await open(page, `/projects/${fx.projects.alpha}/people`);
-	await expect(page).toHaveURL(new RegExp(`/projects/${fx.projects.alpha}$`));
+	await expect(page).toHaveURL(new RegExp(`/projects/${fx.projects.alpha}/people$`));
+	await expect(page.getByRole('button', { name: 'Invite someone' })).toHaveCount(0);
 });
 
 test('the_picked_date_answer_is_pressed_and_has_its_own_surface_and_other_dates_can_be_asked_for', async ({ page }) => {
@@ -141,7 +146,8 @@ test('a_new_colleague_can_comment_unless_ticked', async ({ page }) => {
 	// Names and what they may do; never an address of a colleague.
 	expect(html).not.toContain('dev@kestrel.com');
 	await page.getByRole('button', { name: 'Add a colleague' }).click();
-	await expect(page.getByLabel('Can also approve and confirm dates')).not.toBeChecked();
+	// UX 12.2: the box also says it lets them send everyone's comments.
+	await expect(page.getByLabel("Can also approve, confirm dates and send everyone's comments")).not.toBeChecked();
 	await page.getByRole('button', { name: 'Send invitation' }).click();
 	await expect(page.getByLabel('Name')).toBeFocused();
 	await page.getByLabel('Name').fill('Kim Client');
@@ -179,7 +185,7 @@ test('recorded_item_leaves_the_home', async ({ page, browser }) => {
 	await signInAs(page, fx.client_lead_email);
 	await open(page, '/');
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 things for you');
-	await expect(needsBox(page)).toContainText('Confirm the dates');
+	await expect(needsBox(page)).toContainText('confirm the dates');
 
 	// Lena records Riya's plan confirmation, as the studio does after a call.
 	const lead = await leadPage(browser);
@@ -206,7 +212,7 @@ test('recorded_item_leaves_the_home', async ({ page, browser }) => {
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
 	// The plan is gone; its date question now stands on its own.
-	await expect(needsBox(page)).not.toContainText('Confirm the dates');
+	await expect(needsBox(page)).not.toContainText(/confirm the dates/i);
 	await expect(needsBox(page)).toContainText('Move Final delivery to');
 	// How it was agreed is in that project's history.
 	await open(page, `/projects/${fx.projects.alpha}/history`);

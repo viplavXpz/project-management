@@ -34,11 +34,11 @@ const here = (page: Page) => {
  * as before: it depends on the person; `/settings` opens the first settings page (Notifications).
  */
 const MOVES: [old: string, hop: string, lands: string, heading: string][] = [
-	['/admin', '/settings/people', '/settings/people', 'People'],
-	['/admin/people', '/settings/people', '/settings/people', 'People'],
+	['/admin', '/settings/people', '/settings/people', 'Staff'],
+	['/admin/people', '/settings/people', '/settings/people', 'Staff'],
 	['/admin/roles', '/settings/roles', '/settings/roles', 'Roles'],
 	['/admin/roles/new?side=studio', '/settings/roles/new?side=studio', '/settings/roles/new?side=studio', 'New studio role'],
-	['/admin/clients', '/settings/clients', '/settings/clients', 'Clients'],
+	['/admin/clients', '/settings/clients', '/settings/clients', 'Client companies'],
 	['/admin/calendar', '/settings/calendar', '/settings/calendar', 'Working days and holidays'],
 	['/admin/health', '/settings/health', '/settings/health', 'Health'],
 	['/admin/audit?action=user.invited', '/settings/audit?action=user.invited', '/settings/audit?action=user.invited', 'Audit'],
@@ -46,11 +46,11 @@ const MOVES: [old: string, hop: string, lands: string, heading: string][] = [
 	['/admin/jobs', '/settings/health/jobs', '/settings/health#jobs', 'Health'],
 	['/admin/notifications', '/settings/health/notifications', '/settings/health#notifications', 'Health'],
 	['/admin/system', '/settings/health/system', '/settings/health#system', 'Health'],
-	// The invite address opens the dialog over People (which then drops `?invite=1`).
-	['/admin/people/invite', '/settings/people/invite', '/settings/people', 'People'],
+	// The invite address opens the dialog over Staff (which then drops `?invite=1`).
+	['/admin/people/invite', '/settings/people/invite', '/settings/people', 'Staff'],
 	['/sales/settings', '/settings/sales', '/settings/sales/statuses', 'Statuses'],
 	['/sales/settings/day', '/settings/sales/day', '/settings/sales/day', 'The day'],
-	['/sales/settings/team', '/settings/sales/team', '/settings/sales/team', 'Team'],
+	['/sales/settings/team', '/settings/sales/team', '/settings/sales/team', 'Sales team'],
 	['/sales/settings/email', '/settings/sales/email', '/settings/sales/email', 'Email templates'],
 	// R2: coming back from Google mid-release: the connection lives at /settings/email now.
 	['/sales/settings/email?connected=1', '/settings/email?connected=1', '/settings/email?connected=1', 'Email and calendar'],
@@ -124,7 +124,7 @@ test('a bare /admin opens the first admin page the person had (R32)', async ({ p
 	await page.goto('/admin?from=bookmark');
 	await hydrated(page);
 	expect(here(page)).toBe('/settings/clients?from=bookmark');
-	await expect(page.getByRole('heading', { level: 1, name: 'Clients' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'Client companies' })).toBeVisible();
 	// Someone with no admin page (a rep) goes to /settings, then their first settings page.
 	await signInAs(page, world.people.rep.email);
 	await expectHop(page, '/admin', '/settings');

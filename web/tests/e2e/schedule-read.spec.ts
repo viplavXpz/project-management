@@ -60,7 +60,7 @@ test('lead_sees_people_rows_and_double_booking_text @ci', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `?from=${addDays(fx.today, -3)}`);
 	await expect(page.getByRole('link', { name: 'Schedule' })).toHaveAttribute('aria-current', 'page');
-	await expect(page.getByRole('tab', { name: 'By person' })).toHaveAttribute('aria-selected', 'true');
+	await expect(page.getByRole('group', { name: 'Rows' }).getByRole('button', { name: 'By person' })).toHaveAttribute('aria-pressed', 'true');
 	const meera = page.getByRole('group', { name: 'Meera' });
 	await expect(meera).toBeVisible();
 	await expect(page.getByRole('group', { name: 'Ravi' })).toBeVisible();
@@ -88,7 +88,7 @@ test('by_project_shows_health_and_turn', async ({ page }) => {
 	const fx = await fixture<Small>(page, 'small');
 	await signInAs(page, seed.lead_email);
 	await open(page, `?from=${addDays(fx.today, -3)}`);
-	await page.getByRole('tab', { name: 'By project' }).click();
+	await page.getByRole('group', { name: 'Rows' }).getByRole('button', { name: 'By project' }).click();
 	await expect(page).toHaveURL(/view=project/);
 	const b = page.getByRole('group', { name: 'Orbit spot' });
 	await expect(b).toBeVisible();

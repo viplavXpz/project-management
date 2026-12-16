@@ -56,15 +56,16 @@ test.describe('small world', () => {
 	test('shows_next_from_us_and_one_row_per_step', async ({ page }) => {
 		await signInAs(page, fx.client_lead_email);
 		await open(page, `/projects/${fx.projects.alpha}`);
-		// Hero film is with the client, so the studio's next is the extra review, placed before the
-		// delivery because the delivery's move waits for the client (CLIENT-13; dates are today-relative).
-		await expect(page.getByTestId('next-from-us')).toHaveText(/^Next from us: Extra review, \w{3} \d{1,2} \w{3}( \d{4})?$/);
+		// Hero film is with the client, so the studio's next is the extra review; UX 11.3: "Next from
+		// us" comes only from a confirmed step, and the extra review is only proposed.
+		await expect(page.getByTestId('next-from-us')).toHaveCount(0);
 		const steps = page.getByTestId('step');
-		await expect(steps).toHaveCount(4);
-		await expect(steps.filter({ hasText: 'Extra review' })).toContainText('Not agreed yet');
-		await expect(steps.filter({ hasText: 'Final delivery' })).not.toContainText('Not agreed yet');
-		// An internal step has a name and a state, never a date.
-		await expect(steps.filter({ hasText: 'Modelling' })).not.toContainText(/\d/);
+		// UX 11.3: one status per row, in the client's words; an internal step with no client date
+		// is not shown.
+		await expect(steps.filter({ hasText: 'Extra review' }).getByTestId('step-status')).toHaveText('Proposed');
+		await expect(steps.filter({ hasText: 'Final delivery' }).getByTestId('step-status')).not.toHaveText('Proposed');
+		await expect(steps.filter({ hasText: 'Modelling' })).toHaveCount(0);
+		await expect(steps).toHaveCount(3);
 		await expect(page.locator('main')).not.toContainText(/overdue|\blate\b|at risk/i);
 		expect(await noHorizontalScroll(page)).toBe(true);
 	});
@@ -82,12 +83,14 @@ test.describe('small world', () => {
 		const sent = html.replace(/<style[\s\S]*?<\/style>/g, '');
 		expect(sent).not.toMatch(/at_risk|at risk/i);
 		await open(page, `/projects/${fx.projects.beta}`);
+		// UX 11.2: late only with the studio's reason, as amber "Running late", saying the delivery
+		// still stands.
 		await expect(page.getByTestId('late')).toHaveText(
-			/^\s*Late\s+Look review was agreed for \w{3} \d{1,2} \w{3}\. The wax needed a second pass\.$/
+			/^\s*Running late\s+Look review is running late: it was agreed for \w{3} \d{1,2} \w{3}\. The wax needed a second pass\. Delivery is still planned for \w{3} \d{1,2} \w{3}( \d{4})?\.$/
 		);
 		// Said once: not again as a note from the studio.
 		await expect(page.getByTestId('studio-note')).toHaveCount(0);
-		await expect(page.getByTestId('step').filter({ hasText: 'Look review' })).toContainText('Late');
+		await expect(page.getByTestId('step').filter({ hasText: 'Look review' })).toContainText('Running late');
 	});
 
 	test('withdrawn_final_line_on_project_page', async ({ page }) => {
@@ -95,8 +98,9 @@ test.describe('small world', () => {
 		await open(page, `/projects/${fx.projects.beta}`);
 		const line = page.locator('#finals-withdrawn').getByRole('listitem');
 		await expect(line).toHaveCount(1);
+		// UX 11.5: "Final files (set 1) were replaced".
 		await expect(line).toHaveText(
-			/^Final 1, taken back by the studio on \d{1,2} \w{3}: “The colour grade was wrong; a corrected master follows\.”$/
+			/^Final files \(set 1\) were replaced on \d{1,2} \w{3}: “The colour grade was wrong; a corrected master follows\.”$/
 		);
 		// It never names who took it back.
 		await expect(line).not.toContainText('Lena');
@@ -121,6 +125,11 @@ test.describe('small world', () => {
 	});
 
 	test('progress_phone_axe_clean', async ({ browser }) => {
+		// UX 11.2: the late line shows only with the studio's reason, so the studio gives one first.
+		const lead = await (await browser.newContext({ baseURL: WEB })).newPage();
+		await signInAs(lead, fx.lead_email);
+		expect((await lead.request.put(`/api/projects/${fx.projects.beta}/note`, { data: { body: 'The wax needed a second pass.' } })).status()).toBe(204);
+		await lead.context().close();
 		const ctx = await browser.newContext({ baseURL: WEB, viewport: { width: 375, height: 812 } });
 		const page = await ctx.newPage();
 		await signInAs(page, fx.client_lead_email);

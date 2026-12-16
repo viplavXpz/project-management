@@ -604,13 +604,13 @@ export const DIALOGS: DialogRow[] = [
 		key: 'clash',
 		file: 'lib/schedule/ClashPicker.svelte',
 		who: 'Lead Artist (Lena)',
-		where: '/schedule (by person), the double-booking row\'s "Give a job away"',
+		where: '/schedule (by person), the double-booking row\'s "Reassign"',
 		shell: 'sidebar',
 		mainName: 'Give the job (give-job)',
 		open: async (c) => {
 			await schedule(c, 'person');
-			// "Give a job away" since 14 Dec (was "Fix").
-			return press(c.page.getByTestId('clash-row').first().getByRole('button', { name: /^Give a job away/ }));
+			// "Reassign" since 16 Dec (UX 2.1; was "Give a job away", before that "Fix").
+			return press(c.page.getByTestId('clash-row').first().getByRole('button', { name: /^Reassign/ }));
 		},
 		dialog: (page) => page.getByRole('dialog').filter({ has: page.getByTestId('clash-jobs') }),
 		main: (d) => d.getByTestId('give-job').first()
@@ -774,7 +774,7 @@ export const DIALOGS: DialogRow[] = [
 			await recordAnswer(c.page).click();
 			const said = c.page.locator('[role="dialog"].said');
 			await expect(said.getByText('What did they say?')).toBeVisible();
-			await said.getByRole('checkbox', { name: /^Yes to the plan/ }).check();
+			await said.getByRole('radio', { name: /^Yes to the plan/ }).check();
 			await said.getByRole('radio', { name: 'Call' }).check();
 			await said.getByLabel('Note for the record').fill('Riya agreed on the Monday call.');
 			await said.getByTestId('said-record').click();
@@ -845,15 +845,15 @@ export const DIALOGS: DialogRow[] = [
 		key: 'add client',
 		file: 'routes/(app)/settings/(admin)/clients/+page.svelte',
 		who: 'Admin',
-		where: '/settings/clients, "Add client"',
+		where: '/settings/clients, "Add company"',
 		shell: 'sidebar',
-		mainName: 'Add client',
+		mainName: 'Add company',
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.admin.email);
 			await go(c.page, '/settings/clients');
-			return press(c.page.getByRole('button', { name: 'Add client', exact: true }).first());
+			return press(c.page.getByRole('button', { name: 'Add company', exact: true }).first());
 		},
-		dialog: dialogNamed('Add client'),
+		dialog: dialogNamed('Add a company'),
 		main: (d) => d.locator('button[type="submit"]')
 	},
 	// ---- sales ----

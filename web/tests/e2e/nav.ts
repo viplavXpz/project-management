@@ -87,6 +87,13 @@ export async function goTo(page: Page, label: string, opts: { area?: 'Settings' 
 	let link: Locator;
 	if (!isPhone(page)) {
 		link = (opts.area === 'Settings' ? settingsNav(page) : mainNav(page)).getByRole('link', { name });
+		// UX 3.2: a Settings group other than the open page's is folded; its heading opens it.
+		if (opts.area === 'Settings' && !(await link.isVisible())) {
+			const toggles = settingsNav(page).getByTestId('settings-group-toggle');
+			for (let i = 0; i < (await toggles.count()) && !(await link.isVisible()); i++) {
+				if ((await toggles.nth(i).getAttribute('aria-expanded')) === 'false') await toggles.nth(i).click();
+			}
+		}
 	} else {
 		const inBar = bottomBar(page).getByRole('link', { name });
 		if (!opts.area && (await inBar.count()) > 0) {

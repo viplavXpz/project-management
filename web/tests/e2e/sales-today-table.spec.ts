@@ -101,7 +101,20 @@ test('a cell edited here stays in place, marked "updated"', async ({ page }) => 
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	const before = await rowNames(page);
+	// A short Today asks for fresh leads once and redraws when they land ("+6 new leads added"):
+	// take the list once it has settled, so only the edit is measured.
+	let before = await rowNames(page);
+	await expect
+		.poll(
+			async () => {
+				const now = await rowNames(page);
+				const same = JSON.stringify(now) === JSON.stringify(before);
+				before = now;
+				return same;
+			},
+			{ intervals: [2_000], timeout: 30_000 }
+		)
+		.toBe(true);
 	// Job title is not in Today's default columns (Name, Company, Why now, Last note, Call): show it first.
 	await page.getByTestId('columns-button').click();
 	await page.getByRole('checkbox', { name: 'Job title' }).check();

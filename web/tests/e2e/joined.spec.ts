@@ -43,7 +43,7 @@ test('fix_on_the_home_opens_the_double_booking', async ({ page, request }) => {
 	await signInAs(page, s.lead_email);
 	await page.goto('/');
 	await ready(page);
-	await page.locator('[data-kind="double_booking"]').getByRole('link', { name: /^Give a job to someone else/ }).click();
+	await page.locator('[data-kind="double_booking"]').getByRole('link', { name: /^Reassign/ }).click();
 	await expect(page).toHaveURL(/\/schedule/);
 	const jobs = page.getByTestId('clash-jobs');
 	await expect(jobs).toBeVisible();
@@ -128,7 +128,7 @@ test('visible_words_are_in_the_names_and_nobody_asks_without_the_right', async (
 	await signInAs(page, fx.lead_email);
 	await page.goto(`/projects/${fx.projects.alpha}`);
 	await ready(page);
-	await expect(page.getByTestId('project-tab-people')).toBeVisible();
+	await expect(page.getByTestId('project-tab-team')).toBeVisible();
 	await expect(page.getByRole('button', { name: /^People: / })).toHaveCount(0);
 	await names('studio project');
 	await signInAs(page, f.client_lead!.email);

@@ -182,9 +182,16 @@ test('a call from my phone survives a reload until it is saved', async ({ page }
 	await page.reload();
 	await hydrated(page);
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
-	// Signed in again anywhere else on the site, the rep is taken to that lead.
+	// UX 5.3: a typed address elsewhere stays where it is and says an outcome waits, with the way to
+	// it (only a reload of the tab the call began in goes back to the lead by itself).
+	await page.goto('/sales/companies');
+	await hydrated(page);
+	await expect(page).toHaveURL(/\/sales\/companies$/);
+	await expect(page.getByTestId('wrapup-banner')).toContainText(`Your call to ${p.name} is not logged yet.`);
 	await page.goto('/sales/today');
 	await hydrated(page);
+	await expect(page).toHaveURL(/\/sales\/today$/);
+	await page.getByTestId('open-outcome').click();
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
 	await page.getByTestId('toggle-no-answer').click();
 	await page.getByTestId('wrapup-save').click();
