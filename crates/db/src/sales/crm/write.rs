@@ -353,10 +353,10 @@ pub async fn create_company(
     if hidden {
         return Err(CreateError::WithSalesTeam);
     }
-    if !new.add_anyway {
-        if let Some((id, name)) = similar_company_named(conn, actor.studio, &new.name).await? {
-            return Err(CreateError::Similar(id, name));
-        }
+    if !new.add_anyway
+        && let Some((id, name)) = similar_company_named(conn, actor.studio, &new.name).await?
+    {
+        return Err(CreateError::Similar(id, name));
     }
     let made = crate::companies::NewCompany {
         name: new.name.clone(),
