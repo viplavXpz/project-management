@@ -28,6 +28,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
+	import { useUnsaved } from '$lib/ui/unsaved.svelte';
 	import { callItem } from '../calls/menu';
 	import { nextAfter } from '../day/today';
 	import BookMeeting from '../google/BookMeeting.svelte';
@@ -182,6 +183,15 @@
 	$effect(() => {
 		isDirty = dirty;
 	});
+	// Lane E hook-up (1.1): a half-logged outcome asks before a link, Back or a reload loses it.
+	// `justSaved` lets the move to the next lead after a save through.
+	let justSaved = false;
+	$effect(() => {
+		void person.id;
+		void dirty;
+		justSaved = false;
+	});
+	useUnsaved(() => dirty && !saving && !justSaved, 'The outcome you started is not saved yet.');
 
 	const mainPhone = $derived(person.phones.find((p) => p.is_main) ?? person.phones[0]);
 	const personRef = $derived({
@@ -331,6 +341,7 @@
 		if (ok && !after && queueNext) to = await queueNext(person.id);
 		saving = false;
 		if (!ok) return;
+		justSaved = true;
 		// Only the outcome this form saved: a call to another lead still waiting stays waiting.
 		if (pending || wrapUp.pending?.personId === person.id) wrapUp.close();
 		if (after) return after();

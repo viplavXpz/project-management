@@ -3,12 +3,36 @@
 	import { sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
+	import { useUnsaved } from '$lib/ui/unsaved.svelte';
 	import { PEOPLE_MESSAGES } from './messages';
 
 	let { personId }: { personId: string } = $props();
 	const mutator = useMutator();
 	let text = $state('');
 	let error = $state('');
+
+	// Lane E hook-up (1.1): a typed note asks before a link, Back or a reload loses it, and is kept
+	// for this browser tab while the person is away (the review drafts' prefix, so sign-out clears it).
+	const draftKey = $derived(`xp:composer-draft:note:${personId}`);
+	function readDraft(key: string): string {
+		try {
+			return sessionStorage.getItem(key) ?? '';
+		} catch {
+			return '';
+		}
+	}
+	$effect.pre(() => {
+		text = readDraft(draftKey);
+	});
+	function keep() {
+		try {
+			if (text.trim()) sessionStorage.setItem(draftKey, text);
+			else sessionStorage.removeItem(draftKey);
+		} catch {
+			// Storage refused: the question before leaving still protects it.
+		}
+	}
+	useUnsaved(() => text.trim() !== '' && !mutator.busy, 'Your note is not saved yet.');
 
 	async function add(e: SubmitEvent) {
 		e.preventDefault();
@@ -23,6 +47,7 @@
 			messages: PEOPLE_MESSAGES,
 			onOk: () => {
 				text = '';
+				keep();
 			}
 		});
 		if (r.status === 'error') error = r.message;
@@ -31,7 +56,7 @@
 
 <form class="note" onsubmit={add}>
 	<label for="note-text" class="label">Add a note</label>
-	<textarea id="note-text" class="input" rows="3" bind:value={text} maxlength="4000" data-testid="note-text"></textarea>
+	<textarea id="note-text" class="input" rows="3" bind:value={text} oninput={keep} maxlength="4000" data-testid="note-text"></textarea>
 	{#if error}<FormMessage message={error} />{/if}
 	<div class="actions">
 		<button type="submit" class="btn quiet" aria-disabled={mutator.busy} data-testid="note-add">Add note</button>

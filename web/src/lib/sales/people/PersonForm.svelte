@@ -4,6 +4,7 @@
 	 * person you already have is named with a link; one that is another rep's gets the plain
 	 * "already with the sales team" sentence and nothing else. Owner: lane A.
 	 */
+	import { askToClose } from '$lib/ui/unsaved.svelte';
 	import { sendJson } from '$lib/api/client';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -36,6 +37,11 @@
 	let nextWaiting = $state('');
 	let waitingOptions = $state<string[]>([]);
 	const today = $derived(repZone.today());
+	// Lane E hook-up (1.1): typed work asks before Escape, Back, Cancel or a reload throws it away.
+	const typed = $derived(!busy && [name, company, jobTitle, email, phone, nextOn, nextWaiting].some((v) => v.trim() !== ''));
+	async function cancel() {
+		if (!typed || (await askToClose())) open = false;
+	}
 
 	function reset() {
 		name = company = jobTitle = email = phone = error = nextOn = nextWaiting = '';
@@ -90,7 +96,7 @@
 	}
 </script>
 
-<Dialog bind:open title={companyName ? `Add someone at ${companyName}` : 'Add a person'} dismissible={!busy}>
+<Dialog bind:open title={companyName ? `Add someone at ${companyName}` : 'Add a person'} dismissible={!busy} dirty={typed}>
 	<form class="form" onsubmit={save}>
 		<label>Name<input class="input" bind:value={name} autocomplete="off" data-testid="new-name" /></label>
 		{#if !companyId}
@@ -107,7 +113,7 @@
 		{#if error}<FormMessage message={error} />{/if}
 		{#if existing}<p><a href="/sales/people/{existing}" data-testid="open-existing">Open this person</a></p>{/if}
 		<div class="actions">
-			<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
+			<button type="button" class="btn quiet" onclick={() => void cancel()}>Cancel</button>
 			<button type="submit" class="btn" aria-disabled={busy} data-testid="new-save">Add person</button>
 		</div>
 	</form>

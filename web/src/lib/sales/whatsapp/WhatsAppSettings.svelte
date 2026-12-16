@@ -20,6 +20,7 @@
 	import SidePanel from '$lib/ui/SidePanel.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
+	import { useUnsaved } from '$lib/ui/unsaved.svelte';
 	import { blankTemplate, FIELD_LABEL, FIELDS, healthAdvice, healthLine, healthWarns, previewLine, languageOptions, rowDetail, templateProblem } from './settings';
 	import type { NumberHealth, WaTemplate, WaTemplates } from './types';
 
@@ -39,6 +40,8 @@
 	const open = $derived(at !== null);
 	const problem = $derived(open ? templateProblem(draft, at === -1 ? [...templates, draft] : templates.map((t, i) => (i === at ? draft : t))) : null);
 	const dirty = $derived(open && JSON.stringify($state.snapshot(draft)) !== before);
+	// Lane E hook-up (1.1): a template being written asks before a link, Back or a reload loses it.
+	useUnsaved(() => dirty, 'The template you are editing is not saved yet.');
 
 	async function load() {
 		try {
