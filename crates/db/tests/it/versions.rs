@@ -982,3 +982,96 @@ async fn client_reads_have_no_internal_fields(pool: PgPool) {
         .unwrap();
     assert!(!media.2.watermark);
 }
+
+/// Review of the lead page (minor 5): a freelancer works on a milestone through a fix given to her
+/// only while that fix is open (0100's own words). Once it is resolved she no longer uploads
+/// there for good.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_freelancer_works_on_a_milestone_only_while_her_fix_is_open(pool: PgPool) {
+    let w = world(pool).await;
+    let role = w.s.limited_artist().await.unwrap();
+    let fay =
+        w.s.freelancer("Fay Free", "fay@example.com", role, d(12, 31))
+            .await
+            .unwrap();
+    w.s.assign(w.p1, fay).await.unwrap();
+    let (v, _) = ready_version(&w).await;
+    let item: Uuid = sqlx::query_scalar("select id from app.version_items where version_id = $1")
+        .bind(v.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    let comment =
+        w.s.comment(db::testing::NewComment {
+            side: "studio",
+            status: "open",
+            body: "Fix the cap",
+            ..db::testing::NewComment::draft(item, w.lead)
+        })
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into app.comment_assignments (comment_id, studio_id, project_id, assignee_id, \
+         assigned_by, assigned_at) select id, studio_id, project_id, $2, $3, now() \
+         from app.comments where id = $1",
+    )
+    .bind(comment)
+    .bind(fay.as_uuid())
+    .bind(w.lead.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    let works = || {
+        let m = w.m_review.as_uuid();
+        run(&w, fay, async move |c| {
+            sqlx::query_scalar::<_, bool>("select app.current_user_works_on_milestone($1)")
+                .bind(m)
+                .fetch_one(c)
+                .await
+        })
+    };
+    assert!(works().await, "her fix is open");
+    sqlx::query("update app.comments set status = 'resolved' where id = $1")
+        .bind(comment)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    assert!(!works().await, "her fix is resolved");
+}
+
+/// Review of the lead page (minor 5): a freelancer changes a version (its label, its note, its
+/// deletion) only on her own jobs, in the database too (the API's `writable` already asks).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_freelancer_changes_versions_of_her_own_jobs_only(pool: PgPool) {
+    let w = world(pool).await;
+    let role = w.s.limited_artist().await.unwrap();
+    let fay =
+        w.s.freelancer("Fay Free", "fay@example.com", role, d(12, 31))
+            .await
+            .unwrap();
+    w.s.assign(w.p1, fay).await.unwrap();
+    let (v, _) = ready_version(&w).await;
+    let relabel = || {
+        let v = v.as_uuid();
+        run(&w, fay, async move |c| {
+            sqlx::query("update app.versions set label = 'Fay was here' where id = $1")
+                .bind(v)
+                .execute(c)
+                .await
+                .map(|r| r.rows_affected())
+        })
+    };
+    assert_eq!(relabel().await, 0, "not her milestone");
+    sqlx::query(
+        "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
+         values ($1, $2, $3, $4)",
+    )
+    .bind(w.m_review.as_uuid())
+    .bind(fay.as_uuid())
+    .bind(w.s.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(relabel().await, 1, "her milestone");
+}

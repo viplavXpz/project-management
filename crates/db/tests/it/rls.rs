@@ -1173,7 +1173,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "current_user_has_studio_cap",
         // 0050: sharing with the 5 minutes.
         "current_user_is_freelancer",
-        // UX 12.1 (0100): a freelancer's own jobs.
+        // UX 12.1 (0100): a freelancer's own jobs; for a file's writes (0109).
+        "current_user_works_on_file",
         "current_user_works_on_milestone",
         "current_user_works_on_version",
         "delivery_attempt",

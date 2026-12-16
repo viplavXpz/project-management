@@ -1137,7 +1137,27 @@ async fn file_writable(
         .and_then(FilePurpose::from_key)
         .ok_or(ApiError::NotFound)?;
     require_in(p, crate::routes::uploads::purpose_cap(purpose), project)?;
+    own_job_of_file(c, file).await?;
     Ok(purpose)
+}
+
+/// UX review 12.1 for a file write (re-process, delete; review of the lead page, minor 5): a
+/// freelancer writes a file only when every milestone it is known on is one of her own jobs: the
+/// versions holding it and the version its upload was for (migration 0109,
+/// `app.current_user_works_on_file`). A file known on none is left to the capability check.
+/// Staff are not affected.
+async fn own_job_of_file(c: &mut PgConnection, file: FileId) -> Result<(), ApiError> {
+    let ok: bool = sqlx::query_scalar(
+        "select not app.current_user_is_freelancer() or app.current_user_works_on_file($1)",
+    )
+    .bind(file.as_uuid())
+    .fetch_one(c)
+    .await?;
+    if ok {
+        Ok(())
+    } else {
+        Err(ApiError::Unprocessable("not_your_job"))
+    }
 }
 
 #[derive(Debug, Deserialize)]

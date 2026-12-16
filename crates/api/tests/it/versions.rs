@@ -1134,3 +1134,80 @@ async fn media_settings_are_readable_by_the_studio_only(pool: PgPool) {
         not_found()
     );
 }
+
+/// Review of the lead page (minor 5): re-processing and deleting a file follow a freelancer's
+/// own-job rule (UX 12.1) for the milestone the file is known on: the version holding it, or the
+/// version its upload was for. Not her milestone: `422 not_your_job`, nothing queued or deleted.
+/// Staff are not affected; once she works on the milestone she may.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_freelancer_reprocesses_and_deletes_files_of_her_own_jobs_only(pool: PgPool) {
+    let w = world(pool).await;
+    let fay =
+        w.h.studio
+            .freelancer("Fay", "fay@example.com", w.h.roles.freelancer, d(12, 31))
+            .await
+            .unwrap();
+    w.h.studio.assign(w.p1, fay).await.unwrap();
+    let fay_s = w.h.session_for(fay).await;
+    // A file held by a version of the review milestone.
+    let held = ready_file(&w, w.p1, "hero.mp4").await;
+    let slot = w.h.studio.slot(w.review, 0, "Hero", w.lena).await.unwrap();
+    let version =
+        w.h.studio
+            .version(NewVersion {
+                items: &[(slot, held)],
+                ..NewVersion::internal(w.review, 1, w.lena)
+            })
+            .await
+            .unwrap();
+    // A finished upload meant for that version, not attached yet.
+    let loose = ready_file(&w, w.p1, "hero_v2.mp4").await;
+    sqlx::query(
+        "insert into app.upload_sessions (studio_id, project_id, file_id, s3_upload_id, part_bytes, \
+         parts, created_by, expires_at, version_id, status, completed_at) \
+         values ($1, $2, $3, 'u-1', 16777216, 1, $4, now() + interval '7 days', $5, 'completed', now())",
+    )
+    .bind(w.h.studio.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(loose)
+    .bind(w.lena.as_uuid())
+    .bind(version)
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    let reprocess = format!("/api/projects/{}/files/{held}/reprocess", w.p1);
+    let delete = format!("/api/projects/{}/files/{loose}", w.p1);
+    assert_eq!(
+        call(&w, Method::POST, &reprocess, &fay_s, Some(json!({}))).await,
+        refused("not_your_job")
+    );
+    assert_eq!(
+        call(&w, Method::DELETE, &delete, &fay_s, None).await,
+        refused("not_your_job")
+    );
+    let (jobs, deleted): (i64, bool) = sqlx::query_as(
+        "select (select count(*) from app.jobs), \
+                (select deleted_at is not null from app.files where id = $1)",
+    )
+    .bind(loose)
+    .fetch_one(&w.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!((jobs, deleted), (0, false));
+    // Her milestone now: she may.
+    sqlx::query(
+        "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
+         values ($1, $2, $3, $4)",
+    )
+    .bind(w.review.as_uuid())
+    .bind(fay.as_uuid())
+    .bind(w.h.studio.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    let (status, body) = call(&w, Method::POST, &reprocess, &fay_s, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let res = w.h.call(Method::DELETE, &delete, Some(&fay_s), None).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+}
