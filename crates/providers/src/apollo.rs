@@ -86,8 +86,9 @@ pub enum ApolloError {
     /// Apollo refused the key for this call.
     #[error("Check the Apollo key")]
     KeyRefused,
-    /// The request went out but no answer came back (a timeout, a dropped connection): Apollo
-    /// may have done it. Never sent again (it would be paid twice).
+    /// The request went out but no answer came back (a timeout, a dropped connection, or a
+    /// server error to a call that spends credits): Apollo may have done it. Never sent again
+    /// (it would be paid twice).
     #[error("Apollo did not answer: {0}")]
     Unanswered(String),
 }
@@ -152,7 +153,20 @@ impl ApolloHttp {
         self
     }
 
+    /// A free read: a server error is worth trying again later ([`ApolloError::Unavailable`]).
     async fn send(&self, req: reqwest::RequestBuilder) -> Result<Value, ApolloError> {
+        self.send_as(req, false).await
+    }
+
+    /// `paid`: the call spends credits (`bulk_match`). Then a server error (5xx) may come after
+    /// Apollo matched and charged (its edge gave up, not its backend), so it is
+    /// [`ApolloError::Unanswered`]: never repeated. Only "too many requests" (retried here) and
+    /// a connection that never opened mean Apollo surely did nothing.
+    async fn send_as(
+        &self,
+        req: reqwest::RequestBuilder,
+        paid: bool,
+    ) -> Result<Value, ApolloError> {
         let mut tries = 0;
         loop {
             let res = req
@@ -217,6 +231,7 @@ impl ApolloHttp {
                 422 if detail.to_lowercase().contains("not contacts lists") => {
                     ApolloError::Rejected("That is not a contacts list.".into())
                 }
+                500..=599 if paid => ApolloError::Unanswered(format!("{status}")),
                 500..=599 => ApolloError::Unavailable(format!("{status}")),
                 _ => ApolloError::Rejected(format!("{status}: {detail}")),
             });
@@ -381,7 +396,7 @@ impl ApolloHttp {
         if let Some(url) = webhook_url {
             req = req.query(&[("reveal_phone_number", "true"), ("webhook_url", url)]);
         }
-        let body = self.send(req).await.map_err(|e| match e {
+        let body = self.send_as(req, true).await.map_err(|e| match e {
             ApolloError::Forbidden(_) => ApolloError::KeyRefused,
             ApolloError::UnknownList => ApolloError::Rejected("404".into()),
             ApolloError::Rejected(d) if d.to_lowercase().contains("credit") => {
@@ -635,6 +650,9 @@ mod tests {
             .into_response(),
             "/api/v1/contacts/search" => {
                 let v: Value = serde_json::from_str(&body).unwrap();
+                if v["contact_label_ids"] == json!(["down"]) {
+                    return (StatusCode::SERVICE_UNAVAILABLE, "down").into_response();
+                }
                 assert_eq!(v["contact_label_ids"], json!(["l1"]));
                 assert_eq!(v["per_page"], json!(100));
                 Json(json!({
@@ -657,6 +675,10 @@ mod tests {
                 }
                 if details.iter().any(|d| d["id"] == "locked") {
                     return (StatusCode::UNAUTHORIZED, "{}").into_response();
+                }
+                // Apollo's edge gives up after its backend may have matched (and charged).
+                if details.iter().any(|d| d["id"] == "edge") {
+                    return (StatusCode::BAD_GATEWAY, "bad gateway").into_response();
                 }
                 let matches: Vec<Value> = details
                     .iter()
@@ -828,6 +850,25 @@ mod tests {
             "Apollo is out of credits"
         );
         assert_eq!(ApolloError::KeyRefused.to_string(), "Check the Apollo key");
+    }
+
+    /// A 5xx to a `bulk_match` may come after Apollo matched and charged: it is "no answer",
+    /// never retried and never sent again by the job (review I-2). A free read is still worth
+    /// trying again later.
+    #[tokio::test]
+    async fn a_server_error_on_bulk_match_is_no_answer_and_is_not_sent_again() {
+        let (url, seen) = serve(0).await;
+        let a = ApolloHttp::with_base_url("k", url).with_retry(Duration::ZERO, 3);
+        let err = a
+            .bulk_match(&[detail("edge")], Some("https://portal.example/n/t"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ApolloError::Unanswered(_)), "{err:?}");
+        assert!(!err.is_transient(), "the job must not send it again");
+        assert_eq!(seen.queries.lock().unwrap().len(), 1, "sent once");
+        let read = a.contacts("down", 1).await.unwrap_err();
+        assert!(matches!(read, ApolloError::Unavailable(_)), "{read:?}");
+        assert!(read.is_transient());
     }
 
     #[tokio::test]

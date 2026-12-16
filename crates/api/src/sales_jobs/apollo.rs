@@ -9,10 +9,11 @@
 //!
 //! - Out of credits, a refused key, no key: the batch is given back and the press stops (the
 //!   import page says why).
-//! - Busy or not reachable (Apollo surely did nothing): the batch is given back and the job
-//!   tries again later.
-//! - No answer after sending (a timeout): Apollo may have done it, so nothing is sent again;
-//!   the leads keep waiting for numbers that may still come.
+//! - Busy ("too many requests" after the retries) or not reachable (the connection never
+//!   opened): Apollo surely did nothing, so the batch is given back and the job tries again later.
+//! - No answer after sending (a timeout, a dropped connection, a 5xx from Apollo): Apollo may
+//!   have done it, so nothing is sent again; the leads keep waiting for numbers that may still
+//!   come.
 //! - Any other refusal of one batch: its leads get nothing (no number) and the press goes on.
 
 use std::time::{Duration, Instant};
