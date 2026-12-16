@@ -35,8 +35,10 @@ export function isShort(today: Listed): boolean {
 // ---- Today as one queue (sales redesign, Part 3) ----
 
 const HEADINGS: Record<string, string> = {
-	due: 'Late and due',
-	timed: 'Call back at a set time',
+	replied: 'Replied',
+	// One name with Today's table (review 8.8).
+	due: 'Follow-ups due',
+	timed: 'Timed call-backs',
 	retry: 'Try again',
 	fresh: 'Fresh'
 };
@@ -60,6 +62,28 @@ export function progressLine(called: number, target: number): string {
 /** "17 to call today": who is still listed to call (the count that used to sit in the menu). */
 export function toCallLine(waiting: number): string {
 	return `${waiting} to call today`;
+}
+
+/** "14 leads ready": who is listed now, said apart from the day's goal (review 8.5). */
+export function readyLine(waiting: number): string {
+	return `${waiting} ${waiting === 1 ? 'lead' : 'leads'} ready`;
+}
+
+/** "Goal: 50 calls · 18 called": the day's goal, with how far the rep is. */
+export function goalLine(called: number, target: number): string {
+	return `Goal: ${target} ${target === 1 ? 'call' : 'calls'} · ${called} called`;
+}
+
+/** "+6 new leads added" when Today is read again with people it did not list before. */
+export function addedLine(added: number): string {
+	return added > 0 ? `+${added} new ${added === 1 ? 'lead' : 'leads'} added` : '';
+}
+
+/** How many of `now`'s people `before` did not list (both lists of person ids). */
+export function newlyListed(before: ReadonlySet<string>, now: Iterable<string>): number {
+	let n = 0;
+	for (const id of now) if (!before.has(id)) n++;
+	return n;
 }
 
 /** How full the thin bar is, 0 to 100. */
@@ -157,7 +181,7 @@ function bareReason(reason: string): string {
  *  called ("new" repeats the heading) and for a try (the detail says "try 2 of 5"). */
 export function rowDate(reason: string): string {
 	const r = bareReason(reason);
-	if (r === '' || r === 'new' || /^attempt \d+ of \d+$/.test(r)) return '';
+	if (r === '' || r === 'new' || /^attempt \d+ of \d+$/.test(r) || r.startsWith('Replied ')) return '';
 	return r === 'today' ? 'Today' : r;
 }
 
@@ -177,7 +201,11 @@ export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()
 		: '';
 	const note = lastNoteLine(row.last_note, 90);
 	const covering = COVERING.exec(row.reason)?.[1] ?? '';
-	const parts = fresh
+	// A reply says so first: "Replied on WhatsApp 1 day ago · Nord Home · “Is Thursday good?”".
+	const replied = reason.startsWith('Replied ') ? reason : '';
+	const parts = replied
+		? [replied, row.company_name, theirs, note ? `“${note}”` : '', covering]
+		: fresh
 		? [row.job_title, row.company_name, theirs, covering]
 		: [row.company_name, attempt ? `try ${attempt[1]} of ${attempt[2]}` : '', theirs, note ? `“${note}”` : '', covering];
 	return parts.filter(Boolean).join(' · ');

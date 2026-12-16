@@ -6,9 +6,12 @@ use chrono_tz::Tz;
 
 use super::settings::Hours;
 
-/// The four sections, in the order they are shown and walked.
+/// The five sections, in the order they are shown and walked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SectionKey {
+    /// People who wrote back (WhatsApp or email) and wait for an answer: first, because a reply
+    /// is the warmest lead (D1, owner 16 Dec).
+    Replied,
     /// Late and due follow-ups (no time, or a time on an earlier day).
     Due,
     /// Call-backs with a time today.
@@ -20,7 +23,8 @@ pub enum SectionKey {
 }
 
 impl SectionKey {
-    pub const ALL: [SectionKey; 4] = [
+    pub const ALL: [SectionKey; 5] = [
+        SectionKey::Replied,
         SectionKey::Due,
         SectionKey::Timed,
         SectionKey::Retry,
@@ -29,6 +33,7 @@ impl SectionKey {
 
     pub fn as_str(self) -> &'static str {
         match self {
+            SectionKey::Replied => "replied",
             SectionKey::Due => "due",
             SectionKey::Timed => "timed",
             SectionKey::Retry => "retry",
@@ -38,6 +43,7 @@ impl SectionKey {
 
     pub fn label(self) -> &'static str {
         match self {
+            SectionKey::Replied => "Replied",
             SectionKey::Due => "Follow-ups due",
             SectionKey::Timed => "Call back at a set time",
             SectionKey::Retry => "Try again",
@@ -84,6 +90,8 @@ pub fn reason_for(
     today: NaiveDate,
 ) -> Reason {
     match section {
+        // The words of a reply need its channel and moment: see `replied_text`.
+        SectionKey::Replied => Reason::Today,
         SectionKey::Due => match follow_up_on {
             Some(on) if on < today => Reason::Late((today - on).num_days()),
             _ => Reason::Today,
@@ -100,6 +108,21 @@ pub fn reason_for(
         },
         SectionKey::Fresh => Reason::New,
     }
+}
+
+/// "Replied on WhatsApp 1 day ago", "Replied by email 3 hours ago", "Replied on WhatsApp just now".
+pub fn replied_text(whatsapp: bool, at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    let how = if whatsapp { "on WhatsApp" } else { "by email" };
+    let mins = (now - at).num_minutes().max(0);
+    let ago = match mins {
+        0..=1 => "just now".to_string(),
+        2..=59 => format!("{mins} min ago"),
+        60..=119 => "1 hour ago".to_string(),
+        120..=1439 => format!("{} hours ago", mins / 60),
+        1440..=2879 => "1 day ago".to_string(),
+        _ => format!("{} days ago", mins / 1440),
+    };
+    format!("Replied {how} {ago}")
 }
 
 /// "3:30 pm", "11:05 am", "12:00 pm".
@@ -162,6 +185,17 @@ mod tests {
         assert_eq!(time_text(t(11, 5)), "11:05 am");
         assert_eq!(time_text(t(12, 0)), "12:00 pm");
         assert_eq!(time_text(t(0, 15)), "12:15 am");
+    }
+
+    #[test]
+    fn replied_words() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 16, 12, 0, 0).unwrap();
+        let ago = |m: i64| now - chrono::Duration::minutes(m);
+        assert_eq!(replied_text(true, ago(0), now), "Replied on WhatsApp just now");
+        assert_eq!(replied_text(true, ago(5), now), "Replied on WhatsApp 5 min ago");
+        assert_eq!(replied_text(false, ago(180), now), "Replied by email 3 hours ago");
+        assert_eq!(replied_text(true, ago(1500), now), "Replied on WhatsApp 1 day ago");
+        assert_eq!(replied_text(true, ago(4400), now), "Replied on WhatsApp 3 days ago");
     }
 
     #[test]

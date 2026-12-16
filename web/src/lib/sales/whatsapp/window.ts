@@ -11,8 +11,10 @@ export function minutesText(minutes: number): string {
 }
 
 /** The line above the box. */
-export function windowLine(w: WindowState): string {
-	return w.state === 'open' ? `You can write freely for ${minutesText(w.minutes_left)}` : 'Send a template to start';
+export function windowLine(w: WindowState, started = false): string {
+	if (w.state === 'open') return `You can write freely for ${minutesText(w.minutes_left)}`;
+	// Once there is a conversation, "to start" is wrong (review 6.3).
+	return started ? 'Only a template can be sent until they write back' : 'Send a template to start';
 }
 
 /** What a message's ticks show: one tick sent, two delivered, two blue read; a cross for failed. */

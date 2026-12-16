@@ -6534,6 +6534,10 @@ export interface components {
             company_id?: string | null;
             /** @description Or a company by name: the caller's own of that name, else a new one. */
             company_name?: string | null;
+            /** @description Refuse a number that is not a valid phone number (422 `phone_not_valid`) instead of
+             *     keeping it as typed: Add person asks first, then "Add anyway" sends it without this
+             *     (review 9.4). */
+            check_phones?: boolean;
             email?: string | null;
             job_title?: string | null;
             linkedin_url?: string | null;
@@ -11611,6 +11615,8 @@ export interface components {
              *     when the person belongs to a colleague the rep covers for.
              */
             reason: string;
+            /** @description A row of `replied` (D1): `whatsapp` or `email`, the channel of the newest reply. */
+            replied_on?: string | null;
             /** @description The status's key. */
             status: string;
             /** @description The status's shown code. */
@@ -12153,6 +12159,9 @@ export interface components {
         };
         WaTemplate: {
             active: boolean;
+            /** @description What it says once filled in for this person and rep (a thread's templates only), so the
+             *     rep reads the message before it goes (review 6.3). */
+            filled?: string | null;
             label: string;
             language: string;
             name: string;

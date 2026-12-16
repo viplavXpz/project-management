@@ -41,7 +41,7 @@
 	<span class="label">Do</span>
 	<div class="chips">
 		{#each ACTIONS as a (a)}
-			<button type="button" class="btn quiet" aria-pressed={action === a} onclick={() => (action = a)} data-testid="next-do-{a}">{ACTION_LABEL[a]}</button>
+			<button type="button" class="btn quiet choice" aria-pressed={action === a} onclick={() => (action = a)} data-testid="next-do-{a}">{ACTION_LABEL[a]}</button>
 		{/each}
 	</div>
 </div>

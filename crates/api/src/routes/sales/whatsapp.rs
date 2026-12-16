@@ -93,6 +93,9 @@ pub struct WaTemplate {
     pub params: Vec<String>,
     pub param_names: Vec<String>,
     pub active: bool,
+    /// What it says once filled in for this person and rep (a thread's templates only), so the
+    /// rep reads the message before it goes (review 6.3).
+    pub filled: Option<String>,
 }
 
 impl From<TemplateRow> for WaTemplate {
@@ -105,6 +108,7 @@ impl From<TemplateRow> for WaTemplate {
             params: t.params,
             param_names: t.param_names,
             active: t.active,
+            filled: None,
         }
     }
 }
@@ -291,10 +295,37 @@ async fn thread(
             true,
         )
         .err();
+        // Each template as it will read for this person, signed by this rep (the same fill as a send).
+        let rep_name: String =
+            sqlx::query_scalar("select display_name from app.users where id = $1")
+                .bind(p.user_id.as_uuid())
+                .fetch_optional(&mut *c)
+                .await?
+                .unwrap_or_default();
+        let company = match row.company_id {
+            Some(cid) => people::company(c, domain::sales::ids::SalesCompanyId(cid))
+                .await?
+                .map(|co| co.name),
+            None => None,
+        };
         let templates = templates::list(c, true)
             .await?
             .into_iter()
-            .map(WaTemplate::from)
+            .map(|t| {
+                let values = fill(
+                    &t.params,
+                    &FillPerson {
+                        name: &row.name,
+                        company: company.as_deref(),
+                    },
+                    &rep_name,
+                );
+                let filled = render_preview(&t.name, &t.preview, &t.params, &values);
+                WaTemplate {
+                    filled: Some(filled),
+                    ..WaTemplate::from(t)
+                }
+            })
             .collect();
         Ok(Ok(WaThread {
             messages: msgs,

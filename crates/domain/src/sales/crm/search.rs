@@ -8,8 +8,17 @@ pub const MAX_TERMS: usize = 5;
 /// The words of a query, lower-cased and ready for `like ... escape '\'`: `%`, `_` and `\` are
 /// escaped, a query longer than [`MAX_QUERY_CHARS`] is cut, and only the first [`MAX_TERMS`] words
 /// are kept. Quotes need no care here: every term is a bound parameter.
+///
+/// A query that is a phone number written with spaces ("+91 98765 00002") is one term, the spaces
+/// taken out, so it matches the stored number as Find does (review 9.7).
 pub fn terms(q: &str) -> Vec<String> {
     let cut: String = q.chars().take(MAX_QUERY_CHARS).collect();
+    if cut.split_whitespace().count() > 1 {
+        let compact: String = cut.chars().filter(|c| !c.is_whitespace()).collect();
+        if phone_digits(&compact).is_some() {
+            return vec![compact];
+        }
+    }
     cut.split_whitespace()
         .filter(|w| !w.chars().all(|c| c.is_control()))
         .take(MAX_TERMS)
@@ -45,6 +54,13 @@ pub fn phone_digits(term: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spaced_phone_number_is_one_term() {
+        assert_eq!(terms("+91 98765 00002"), ["+919876500002"]);
+        assert_eq!(terms("98765 00002"), ["9876500002"]);
+        assert_eq!(terms("Anita 98765"), ["anita", "98765"]);
+    }
 
     #[test]
     fn terms_split_and_lowercase() {

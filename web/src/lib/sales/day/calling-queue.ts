@@ -30,6 +30,9 @@ export interface QueueRow {
  *  covers for is left to the table. */
 export function queueReason(reason: string | null | undefined): string {
 	const bare = (reason ?? '').replace(/\s*·\s*covering for .+$/, '').trim();
+	// "Replied on WhatsApp 1 day ago" under the Replied heading: "WhatsApp, 1 day ago".
+	const replied = /^Replied (?:on WhatsApp|by email) (.+)$/.exec(bare);
+	if (replied) return `${bare.includes('WhatsApp') ? 'WhatsApp' : 'email'}, ${replied[1]}`;
 	const attempt = /^attempt (\d+) of (\d+)$/.exec(bare);
 	if (attempt) return `try ${attempt[1]} of ${attempt[2]}`;
 	if (bare === '' || bare === 'new') return '';
@@ -147,9 +150,12 @@ export function queueHref(personId: string): string {
 /** A Today row's main button (CRM feedback, 14 Dec): a due Email or WhatsApp next action opens
  *  the lead on that tab, ready to write, and never dials; anything else is Call. */
 export function actionHref(
-	row: { id: string; follow_up_on?: string | null; follow_up_action?: string | null },
+	row: { id: string; follow_up_on?: string | null; follow_up_action?: string | null; replied_on?: string | null },
 	today: string
 ): { href: string; label: 'Call' | 'Email' | 'WhatsApp' } {
+	// A reply is answered where it came (D1).
+	if (row.replied_on === 'whatsapp') return { href: `${queueHref(row.id)}&tab=whatsapp&compose=1`, label: 'WhatsApp' };
+	if (row.replied_on === 'email') return { href: `${queueHref(row.id)}&tab=email`, label: 'Email' };
 	const due = !!row.follow_up_on && row.follow_up_on <= today;
 	if (due && row.follow_up_action === 'email') return { href: `${queueHref(row.id)}&tab=email&compose=followup`, label: 'Email' };
 	if (due && row.follow_up_action === 'whatsapp') return { href: `${queueHref(row.id)}&tab=whatsapp&compose=1`, label: 'WhatsApp' };

@@ -12,9 +12,11 @@ import type { DoneItem, Today, TodayItem } from '../types';
 
 /** The headings of the groups, as the rep reads them (the server's own labels differ). */
 export const SECTION_LABELS: Record<string, string> = {
+	// D1 (owner, 16 Dec): people who wrote back, first.
+	replied: 'Replied',
 	due: 'Follow-ups due',
 	timed: 'Timed call-backs',
-	retry: 'Retries',
+	retry: 'Try again',
 	fresh: 'Fresh',
 	done: 'Done today'
 };
@@ -31,6 +33,8 @@ interface More {
 	/** The next action and what we wait for (CRM feedback, 14 Dec). */
 	follow_up_action?: string | null;
 	waiting_for?: string | null;
+	/** A row of Replied: the channel of the newest reply (D1). */
+	replied_on?: string | null;
 	tries?: number | null;
 	last_activity_at?: string | null;
 	last_call_at?: string | null;
@@ -157,7 +161,7 @@ export function filtersTaken(answer: { filtered?: boolean | null }, filtersSent:
 export const WHOLE_LIST_LINE = 'Save and next still follows the whole list.';
 export const NOT_YET_LINE = 'This server does not filter Today yet, so everybody is listed.';
 
-const ORDER = ['due', 'timed', 'retry', 'fresh', DONE_KEY];
+const ORDER = ['replied', 'due', 'timed', 'retry', 'fresh', DONE_KEY];
 
 /**
  * Today read again while a row of it was changed here: the rows keep their places so the list
