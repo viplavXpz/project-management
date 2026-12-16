@@ -300,3 +300,24 @@ export function healthParts({ system, jobs, notify }: HealthInput, now: Date = n
 	}
 	return out;
 }
+
+/** The problems a part of the list stands for (by the problems' ids). */
+const PART_PROBLEMS: Record<string, (id: string) => boolean> = {
+	check: (id) => id === 'watchdog',
+	disk: (id) => id === 'check-disk',
+	backups: (id) => id === 'check-backups' || id.startsWith('backup-') || id === 'backups-never' || id === 'archive' || id === 'archive-off' || id === 'check-archive',
+	jobs: (id) => id === 'check-jobs' || id.startsWith('job-'),
+	email: (id) => id === 'email-paused' || id === 'failed-messages' || id === 'unreachable' || id === 'check-email'
+};
+
+/**
+ * UX 2.5: one scale on the page. A part that is not fine takes the word and colour of its most
+ * serious problem card ("Act now", "Soon", "For information", as Setup says them), so the list
+ * and the cards never disagree. `null`: fine or switched off.
+ */
+export function partLevel(part: Part, problems: readonly Problem[]): Level | null {
+	if (part.state !== 'bad') return null;
+	const mine = PART_PROBLEMS[part.id];
+	const levels = problems.filter((p) => mine?.(p.id)).map((p) => p.level);
+	return levels.includes('now') ? 'now' : levels.includes('soon') ? 'soon' : levels.includes('fyi') ? 'fyi' : 'soon';
+}
