@@ -80,7 +80,11 @@
 			return {};
 		}
 	}
-	let chosen = $state<Record<string, boolean>>(typeof localStorage === 'undefined' ? {} : readGroups());
+	let chosen = $state<Record<string, boolean>>({});
+	// Read after hydration, so the server's page and the browser's first draw agree.
+	$effect(() => {
+		chosen = readGroups();
+	});
 	const folds = $derived(mode === 'settings' && !folded);
 	function isOpen(g: NavGroup): boolean {
 		if (!folds || !g.heading || g.items.some((i) => i.current)) return true;
