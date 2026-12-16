@@ -12,7 +12,6 @@
 //!
 //! Everything but the webhook needs `sales.import` (the sales lead, Admins); anyone else `404`.
 
-use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
 use axum::{
@@ -398,35 +397,24 @@ pub fn webhook_url(origin: &str, token: &str) -> String {
     format!("{}{NUMBERS_PATH}{token}", origin.trim_end_matches('/'))
 }
 
-/// Calls the webhook takes per second, and its burst (in memory, for the whole process).
-const HOOK_PER_SECOND: f64 = 5.0;
-const HOOK_BURST: f64 = 20.0;
-
-/// One call of the webhook, or `false` when the bucket is empty.
-fn hook_allowed(now: Instant) -> bool {
-    static BUCKET: LazyLock<Mutex<(f64, Instant)>> =
-        LazyLock::new(|| Mutex::new((HOOK_BURST, Instant::now())));
-    let mut b = BUCKET.lock().unwrap_or_else(|e| e.into_inner());
-    let elapsed = now.saturating_duration_since(b.1).as_secs_f64();
-    b.0 = (b.0 + elapsed * HOOK_PER_SECOND).min(HOOK_BURST);
-    if now > b.1 {
-        b.1 = now;
-    }
-    if b.0 >= 1.0 {
-        b.0 -= 1.0;
-        true
-    } else {
-        false
-    }
-}
-
 fn not_found() -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
+/// A failed call (a malformed or unknown token): `404`, or `429` once failures come faster than
+/// the bucket refills. Only failures count, so junk never crowds out Apollo's own callback
+/// (review of the lead page, minor 3).
+fn failed(state: &AppState) -> Response {
+    if state.sales.apollo.hook_failures.take(Instant::now()) {
+        not_found()
+    } else {
+        (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "1")]).into_response()
+    }
+}
+
 /// Apollo's numbers for one request, in one call or several. `200 {}` once read (a body with
 /// nobody in it changes nothing); `404` (no body) for any token that is not a live one; `429`
-/// when called too often.
+/// when such failed calls come too often (a live token is never slowed down).
 #[utoipa::path(
     post, path = "/api/sales/apollo/numbers/{token}", tag = "sales_imports",
     params(("token" = String, Path, description = "The request's secret")),
@@ -443,19 +431,16 @@ async fn numbers(
     Path(token): Path<String>,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    if !hook_allowed(Instant::now()) {
-        return Ok((StatusCode::TOO_MANY_REQUESTS, [("retry-after", "1")]).into_response());
-    }
     // Our tokens are 43 characters of URL-safe base64.
     if token.len() != 43
         || !token
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     {
-        return Ok(not_found());
+        return Ok(failed(&state));
     }
     let Ok(studio) = db::users::single_studio_id(&state.db).await else {
-        return Ok(not_found());
+        return Ok(failed(&state));
     };
     let hash = token_hash(&token);
     let now = state.clock.now();
@@ -475,7 +460,7 @@ async fn numbers(
     })
     .await?;
     match applied {
-        None => Ok(not_found()),
+        None => Ok(failed(&state)),
         Some(a) => {
             if found.is_empty() {
                 tracing::warn!(

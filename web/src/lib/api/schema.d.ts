@@ -3184,7 +3184,7 @@ export interface paths {
         /**
          * Apollo's numbers for one request, in one call or several. `200 {}` once read (a body with
          *     nobody in it changes nothing); `404` (no body) for any token that is not a live one; `429`
-         *     when called too often.
+         *     when such failed calls come too often (a live token is never slowed down).
          */
         post: operations["numbers"];
         delete?: never;

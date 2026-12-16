@@ -874,3 +874,32 @@ async fn a_late_job_never_continues_a_stale_press(pool: PgPool) {
     .unwrap();
     assert_eq!(stored, ("stopped".into(), Some("failed".into())));
 }
+
+/// Review of the lead page (minor 3): only failed calls (a malformed or unknown token) count
+/// against the webhook's bucket. Junk tokens posted faster than it refills get `429`; Apollo's
+/// own callback, a live token, still gets through and its numbers are kept.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn junk_tokens_never_crowd_out_apollos_callback(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported(pool, &f).await;
+    press(&l, json!({ "import_id": import, "phones": true })).await;
+    l.run_jobs().await;
+    let hooks = f.take_webhooks();
+    assert!(!hooks.is_empty());
+    let junk = format!(
+        "https://portal.example.com/api/sales/apollo/numbers/{}",
+        "x".repeat(43)
+    );
+    let mut last = StatusCode::OK;
+    for _ in 0..40 {
+        last = deliver(&l, &junk, &json!({})).await;
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS, "junk is slowed down");
+    for (url, body) in &hooks {
+        assert_eq!(deliver(&l, url, body).await, StatusCode::OK);
+    }
+    assert_eq!(
+        phones_of(&l, "ap0").await,
+        vec![("+919876220000".into(), true, true)]
+    );
+}
