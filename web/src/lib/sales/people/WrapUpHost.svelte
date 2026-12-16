@@ -1,9 +1,12 @@
 <script lang="ts">
 	/**
 	 * Mounted once in the signed-in layout for people in sales (contract C6). The outcome form is
-	 * part of the lead page now, so this host draws nothing: it keeps a "Call from my phone"
-	 * outcome across a reload, tells the rep when one was never saved, and takes the rep to the
-	 * lead whose outcome is still waiting (a reload, or signing in on another device), once.
+	 * part of the lead page, so this host keeps a "Call from my phone" outcome across a reload,
+	 * tells the rep when one was never saved, and says where an outcome still waits.
+	 *
+	 * Review 5.3: the page jumps back to the lead only in the tab the call started in, when that
+	 * tab is reloaded. Anywhere else (a typed address, a new tab, another device) a banner says
+	 * "Your call to Meena Iyer is not logged yet. Log it now." and the page stays where it is.
 	 * State lives in `wrapUp`.
 	 */
 	import { onMount } from 'svelte';
@@ -12,6 +15,22 @@
 	import { toast } from '$lib/ui/toast.svelte';
 	import { wrapUp } from '../wrapup.svelte';
 	import { restoreTarget } from './outcome';
+
+	/** The tab a call was started in (`sessionStorage` is one tab's). */
+	const TAB_KEY = 'xp.wrapup.tab';
+	const idOf = (p: { personId: string; callId?: string; key?: string }) => `${p.personId}:${p.callId ?? p.key ?? ''}`;
+
+	let ready = $state(false);
+	let restored = '';
+	let reloaded = false;
+
+	function tabStore(): Storage | null {
+		try {
+			return window.sessionStorage;
+		} catch {
+			return null;
+		}
+	}
 
 	onMount(() => {
 		const userId = (page.data.me as { user_id?: string } | undefined)?.user_id ?? '';
@@ -25,22 +44,88 @@
 		if (r.expired) {
 			toast(`Your call to ${r.expired.name ?? 'a person'} from your phone was never wrapped up. Add a note on their page if it matters.`, { tone: 'warning', ms: 0 });
 		}
+		const p = wrapUp.pending;
+		restored = p ? idOf(p) : '';
+		try {
+			const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+			reloaded = nav?.type === 'reload';
+		} catch {
+			reloaded = false;
+		}
+		ready = true;
 		return () => wrapUp.remember(null, '');
 	});
 
-	// Each waiting outcome takes the rep to its lead once; after that the rep may look around
-	// (Today shows the waiting outcome with a link back).
+	// Each waiting outcome is handled once per page load: a call started here marks this tab; a
+	// reload of that tab goes back to the lead.
 	let taken = '';
 	$effect(() => {
 		const p = wrapUp.pending;
+		if (!ready) return;
 		if (!p) {
 			taken = '';
 			return;
 		}
-		const id = `${p.personId}:${p.callId ?? ''}`;
+		const id = idOf(p);
 		if (taken === id) return;
-		const to = restoreTarget(p, page.url.pathname);
 		taken = id;
-		if (to) void goto(to);
+		if (id !== restored) {
+			// Started in this tab, now.
+			tabStore()?.setItem(TAB_KEY, id);
+			return;
+		}
+		const mine = tabStore()?.getItem(TAB_KEY) === id;
+		const to = restoreTarget(p, page.url.pathname);
+		if (to && mine && reloaded) void goto(to);
 	});
+
+	// The banner: an outcome waits and this page is not its lead (Today has its own line).
+	const pending = $derived(wrapUp.pending);
+	const leadHref = $derived(pending ? `/sales/people/${pending.personId}` : '');
+	const shown = $derived(
+		ready &&
+			pending !== null &&
+			!page.url.pathname.startsWith(leadHref) &&
+			!page.url.pathname.startsWith('/sales/today') &&
+			!page.url.pathname.startsWith('/sign-in')
+	);
 </script>
+
+{#if shown && pending}
+	<p class="waiting" role="status" data-testid="wrapup-banner">
+		{pending.name ? `Your call to ${pending.name} is not logged yet.` : 'A call is not logged yet.'}
+		<a href={leadHref} data-testid="wrapup-banner-open">Log it now</a>
+	</p>
+{/if}
+
+<style>
+	/* Over the page's foot, clear of the phone's bottom bar and the call card's corner. */
+	.waiting {
+		position: fixed;
+		left: 50%;
+		bottom: calc(var(--page-bottom, 0px) + var(--space-4));
+		transform: translateX(-50%);
+		z-index: var(--z-popover);
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-1) var(--space-3);
+		max-width: min(36rem, calc(100vw - 2 * var(--space-4)));
+		margin: 0;
+		padding: var(--space-2) var(--space-4);
+		border: 1px solid var(--control-line);
+		border-radius: var(--radius-card);
+		background: var(--surface-2);
+		color: var(--text-strong);
+		box-shadow: 0 6px 24px rgb(0 0 0 / 0.4);
+	}
+	a {
+		color: var(--text-strong);
+		font: var(--t-strong);
+		text-decoration: underline;
+		text-underline-offset: 3px;
+		min-height: 24px;
+		display: inline-flex;
+		align-items: center;
+	}
+</style>
