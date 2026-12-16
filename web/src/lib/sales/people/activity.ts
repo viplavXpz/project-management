@@ -307,3 +307,24 @@ export async function readOlder(
 	}
 	return out;
 }
+
+/**
+ * The history after the page read its first page again (a live hint, an edit, the rep's own
+ * note) for the same lead: the older pages already shown are kept, like the WhatsApp thread's
+ * (review minor 9). What the fresh first page holds is dropped from them, and so is anything
+ * newer than its oldest entry that it no longer holds (deleted); what a new entry pushed off the
+ * first page (`shown`, the first page as it was) joins them, so nothing goes missing. Their
+ * cursor stays; with none shown, or when the fresh page holds everything, the fresh page's.
+ */
+export function keepOlder(
+	fresh: TimelinePage,
+	shown: TimelineItem[],
+	older: TimelineItem[],
+	before: string | null
+): { older: TimelineItem[]; before: string | null } {
+	if (older.length === 0 || fresh.next_before === null) return { older: [], before: fresh.next_before };
+	const have = new Set(fresh.items.map((i) => i.id));
+	const oldest = fresh.items[fresh.items.length - 1];
+	const kept = [...shown, ...older].filter((i) => !have.has(i.id) && (!oldest || i.at <= oldest.at));
+	return { older: kept, before };
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WaThread } from '../whatsapp/types';
-import { readOlder } from './activity';
+import { keepOlder, readOlder } from './activity';
 import type { TimelinePage } from './types';
 
 /** A promise the test settles by hand, to play a slow network. */
@@ -74,5 +74,46 @@ describe('Show older on a page reused from lead to lead (review I-5)', () => {
 			whatsapp: () => Promise.reject(new Error('not asked'))
 		});
 		expect(none).toEqual({ timeline: null, whatsapp: null });
+	});
+});
+
+describe('a reload of the first page keeps the older pages shown (review minor 9)', () => {
+	const entry = (id: string, at: string): TimelinePage['items'][number] => ({
+		id,
+		at,
+		actor_id: null,
+		actor_name: null,
+		kind: 'note',
+		summary: id,
+		data: {},
+		ref_id: null
+	});
+	// First page e5..e4 (next: cursor-1), an older page e3..e2 shown (next: cursor-2).
+	const first = [entry('e5', '2026-12-15T10:00:00Z'), entry('e4', '2026-12-14T10:00:00Z')];
+	const older = [entry('e3', '2026-12-13T10:00:00Z'), entry('e2', '2026-12-12T10:00:00Z')];
+
+	it('keeps them, and what a new entry pushed off the first page, with their cursor', () => {
+		// A new note e6: the fresh first page is e6, e5; e4 fell off it.
+		const fresh: TimelinePage = { items: [entry('e6', '2026-12-16T10:00:00Z'), first[0]], next_before: 'cursor-0' };
+		const got = keepOlder(fresh, first, older, 'cursor-2');
+		expect(got.older.map((i) => i.id)).toEqual(['e4', 'e3', 'e2']);
+		expect(got.before).toBe('cursor-2');
+	});
+
+	it('drops an entry deleted from the first page, and never shows one twice', () => {
+		const fresh: TimelinePage = { items: [first[0], older[0]], next_before: 'cursor-x' };
+		const got = keepOlder(fresh, first, older, 'cursor-2');
+		expect(got.older.map((i) => i.id)).toEqual(['e2']);
+		expect(got.before).toBe('cursor-2');
+	});
+
+	it('with no older page shown, takes the fresh cursor', () => {
+		const fresh: TimelinePage = { items: first, next_before: 'cursor-new' };
+		expect(keepOlder(fresh, first, [], null)).toEqual({ older: [], before: 'cursor-new' });
+	});
+
+	it('when the fresh page holds everything, nothing older is left', () => {
+		const fresh: TimelinePage = { items: [first[0]], next_before: null };
+		expect(keepOlder(fresh, first, older, 'cursor-2')).toEqual({ older: [], before: null });
 	});
 });

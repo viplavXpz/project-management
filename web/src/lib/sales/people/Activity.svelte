@@ -30,6 +30,7 @@
 		byDay,
 		countByGroup,
 		horizonOf,
+		keepOlder,
 		mergeActivity,
 		readOlder,
 		recordings,
@@ -91,9 +92,23 @@
 	let older = $state<TimelineItem[]>([]);
 	let before = $state<string | null>(null);
 	let loadingOlder = $state(false);
+	// A new lead starts from its first page; the same lead read again (a live hint, an edit, the
+	// rep's own note) keeps the older pages shown (`keepOlder`).
+	let olderOf = '';
+	let firstShown: TimelineItem[] = [];
 	$effect(() => {
-		older = [];
-		before = timeline.next_before;
+		const page = timeline;
+		const id = personId;
+		untrack(() => {
+			if (id !== olderOf) {
+				older = [];
+				before = page.next_before;
+			} else {
+				({ older, before } = keepOlder(page, firstShown, older, before));
+			}
+			olderOf = id;
+			firstShown = page.items;
+		});
 	});
 	const entries = $derived([...timeline.items, ...older]);
 
@@ -321,6 +336,11 @@
 		});
 		if (r.status === 'ok') {
 			editing = null;
+			// An older entry is not read again with the first page: show the new words here.
+			const words = text.trim();
+			older = older.map((e) =>
+				e.id !== i.id ? e : e.kind === 'note' ? { ...e, summary: words } : { ...e, data: { ...e.data, remark: words } }
+			);
 			onchanged();
 		}
 	}
@@ -331,7 +351,10 @@
 			invalidate: false
 		});
 		asking = null;
-		if (r.status === 'ok') onchanged();
+		if (r.status === 'ok') {
+			older = older.filter((e) => e.id !== i.id);
+			onchanged();
+		}
 	}
 	function toggle(key: string) {
 		const next = new Set(expanded);
