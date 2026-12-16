@@ -576,7 +576,7 @@
 	extra={canImport && !preview && !legacy && !allMatching ? apolloFetch : undefined}
 />
 {#snippet apolloFetch()}
-	<ApolloFetchButton target={{ person_ids: selected }} onstarted={() => ((selected = []), void rows.refresh())} />
+	<ApolloFetchButton target={{ person_ids: selected }} notSetUp={data.apolloSetUp === false} onstarted={() => ((selected = []), void rows.refresh())} />
 {/snippet}
 
 <PersonForm bind:open={adding} onsaved={(id) => goto(`/sales/people/${id}`)} />
