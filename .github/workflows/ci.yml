@@ -28,8 +28,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Docker Hub refuses GitHub's shared runners (16 Dec 2026): every Docker Hub image comes
+      # through mirror.gcr.io, and Docker Hub itself is blocked on the runner.
+      - name: Docker Hub images through mirror.gcr.io
+        run: bash scripts/ci-dockerhub-mirror.sh
       - name: actionlint
-        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
+        run: docker run --rm -v "$PWD:/repo" -w /repo mirror.gcr.io/rhysd/actionlint:1.7.7 -color
       - name: shellcheck
         run: |
           shopt -s globstar nullglob
@@ -49,13 +53,15 @@ jobs:
       - name: Secret scan self-test
         run: pwsh -NoProfile -File scripts/secret-scan.ps1 -SelfTest
 
+  # Formatting, lints, and the tests of every crate but api; the api crate's tests (about 1300,
+  # nearly 16 minutes on one runner) run in rust-api, in two halves beside this job.
   rust:
     runs-on: ubuntu-24.04
     services:
-      # The dev/test Postgres (same version as production); repeated per job because actionlint
-      # does not read YAML aliases.
+      # The dev/test Postgres (same version as production, from Docker Hub's mirror on Google);
+      # repeated per job because actionlint does not read YAML aliases.
       postgres:
-        image: postgres:18.7
+        image: mirror.gcr.io/library/postgres:18.7
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres_dev
@@ -66,6 +72,8 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Docker Hub images through mirror.gcr.io
+        run: bash scripts/ci-dockerhub-mirror.sh
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: 1.97.0
@@ -88,9 +96,65 @@ jobs:
         run: |
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-client-18
-      - run: cargo test --locked --workspace
+      - name: Tests of every crate but api
+        run: cargo test --locked --workspace --exclude api
         env:
           PG_DUMP: /usr/lib/postgresql/18/bin/pg_dump
+
+  # The api crate's tests in two halves, one runner each. Half 1 runs the tests whose names
+  # contain one of API_TESTS_HALF_1 (libtest name filters); half 2 runs the api tests with exactly
+  # those filters as --skip. So every api test runs once, and a new test module lands in half 2
+  # without any change here. The list only balances the halves (about 640 tests each).
+  rust-api:
+    name: rust-api (${{ matrix.half }}/2)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
+    env:
+      API_TESTS_HALF_1: >-
+        sales:: invitations:: share_queue:: otp_sign_in:: roles_admin:: google_sign_in::
+        preview_as:: watchdog:: rounds:: qc::
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:18.7
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_dev
+        ports:
+          - 5544:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Docker Hub images through mirror.gcr.io
+        run: bash scripts/ci-dockerhub-mirror.sh
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.97.0
+      # Both halves build the same thing: one cache key, saved by half 1 only.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: rust-api
+          save-if: ${{ matrix.half == 1 }}
+      - name: Create roles and database
+        run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
+      - name: Apply migrations with the embedded migrate binary
+        run: cargo run --locked -q -p api --bin migrate
+      - name: Start and initialise Garage
+        run: sh deploy/garage/init.sh
+      - name: api tests, half ${{ matrix.half }} of 2
+        env:
+          HALF: ${{ matrix.half }}
+        run: |
+          read -ra filters <<<"$API_TESTS_HALF_1"
+          args=()
+          for f in "${filters[@]}"; do
+            if [ "$HALF" = 1 ]; then args+=("$f"); else args+=(--skip "$f"); fi
+          done
+          cargo test --locked -p api -- "${args[@]}"
 
   # Migrations applied on top of a database created and seeded by the PREVIOUS release, as a
   # deploy does (catches migrations that only work on an empty database).
@@ -98,7 +162,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:18.7
+        image: mirror.gcr.io/library/postgres:18.7
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres_dev
@@ -150,7 +214,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:18.7
+        image: mirror.gcr.io/library/postgres:18.7
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres_dev
@@ -164,6 +228,9 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Docker Hub images through mirror.gcr.io
+        working-directory: .
+        run: bash scripts/ci-dockerhub-mirror.sh
       # The API (built with the test-only endpoints) is started by Playwright, and the types
       # are generated from its OpenAPI contract: both need the Rust toolchain.
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
@@ -232,7 +299,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:18.7
+        image: mirror.gcr.io/library/postgres:18.7
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres_dev
@@ -243,7 +310,18 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Docker Hub images through mirror.gcr.io
+        run: bash scripts/ci-dockerhub-mirror.sh
+      # The BuildKit image, the Dockerfile frontend (# syntax=) and the FROM images come through
+      # mirror.gcr.io too; the builder is on the host network so Docker Hub stays blocked for it.
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        with:
+          driver-opts: |
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+            network=host
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: Create roles and database
         run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
       - name: Build the worker test image
@@ -270,7 +348,18 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Docker Hub images through mirror.gcr.io
+        run: bash scripts/ci-dockerhub-mirror.sh
+      # The BuildKit image, the Dockerfile frontend (# syntax=) and the FROM images come through
+      # mirror.gcr.io too; the builder is on the host network so Docker Hub stays blocked for it.
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        with:
+          driver-opts: |
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+            network=host
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: Build the API image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
@@ -334,14 +423,25 @@ jobs:
   # (the owner sets REGISTRY to ghcr.io/viplavxpz; release.sh pulls by the sha tag).
   publish:
     if: ${{ vars.REGISTRY != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [lint, rust, migrations-upgrade, web, worker-media, images]
+    needs: [lint, rust, rust-api, migrations-upgrade, web, worker-media, images]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Docker Hub images through mirror.gcr.io
+        run: bash scripts/ci-dockerhub-mirror.sh
+      # The BuildKit image, the Dockerfile frontend (# syntax=) and the FROM images come through
+      # mirror.gcr.io too; the builder is on the host network so Docker Hub stays blocked for it.
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        with:
+          driver-opts: |
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+            network=host
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ${{ vars.REGISTRY }}

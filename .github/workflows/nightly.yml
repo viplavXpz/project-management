@@ -6,8 +6,9 @@ on:
     - cron: "30 21 * * *"
   workflow_dispatch:
 
+# One run per ref at a time (a dispatch on a branch never holds up main's night, nor the reverse).
 concurrency:
-  group: nightly
+  group: nightly-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -22,13 +23,21 @@ env:
   INVARIANTS_SUPERUSER_PASSWORD: postgres_dev
 
 jobs:
-  # Every Playwright test (no @ci subset) against the dev server, with real Garage storage.
+  # Every Playwright test (no @ci subset) against the dev server, with real Garage storage, in 4
+  # shards on 4 runners: each shard builds its own stack (Postgres, Garage, API, dev servers) as
+  # the single job did, and runs a quarter of the tests (fullyParallel spreads single tests, not
+  # files). e2e-report merges the shards' blob reports into one HTML report.
   e2e-full:
+    name: e2e-full (${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     services:
       postgres:
-        image: postgres:18.7
+        image: mirror.gcr.io/library/postgres:18.7
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres_dev
@@ -42,10 +51,18 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Docker Hub refuses GitHub's shared runners (16 Dec 2026): every Docker Hub image comes
+      # through mirror.gcr.io, and Docker Hub itself is blocked on the runner.
+      - name: Docker Hub images through mirror.gcr.io
+        working-directory: .
+        run: bash scripts/ci-dockerhub-mirror.sh
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: 1.97.0
+      # The four shards build the same thing: one cache (this job's), saved by shard 1 only.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ matrix.shard == 1 }}
       - name: Create roles and database
         working-directory: .
         run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
@@ -59,14 +76,54 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - name: Browser tests, the whole suite
-        run: npx playwright test
+      - name: Browser tests, shard ${{ matrix.shard }} of 4
+        run: npx playwright test --shard=${{ matrix.shard }}/4 --reporter=blob,list
+      - name: Keep the blob report for e2e-report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: blob-report-${{ matrix.shard }}
+          path: web/blob-report
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Keep the failure traces
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: playwright-results
+          name: playwright-results-${{ matrix.shard }}
           path: web/test-results
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # One report for the whole suite: the four shards' blob reports merged (the run's summary lists
+  # every failure; the HTML report, with the failure traces, is the artifact playwright-report).
+  e2e-report:
+    if: ${{ !cancelled() }}
+    needs: e2e-full
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: blob-report-*
+          path: web/all-blob-reports
+          merge-multiple: true
+      - name: Merge the shards' reports
+        run: npx playwright merge-reports --reporter=html,github ./all-blob-reports
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-report
+          path: web/playwright-report
           retention-days: 7
           if-no-files-found: ignore
 
@@ -76,7 +133,7 @@ jobs:
     timeout-minutes: 60
     services:
       postgres:
-        image: postgres:18.7
+        image: mirror.gcr.io/library/postgres:18.7
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres_dev
@@ -87,7 +144,18 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Docker Hub images through mirror.gcr.io
+        run: bash scripts/ci-dockerhub-mirror.sh
+      # The BuildKit image, the Dockerfile frontend (# syntax=) and the FROM images come through
+      # mirror.gcr.io too; the builder is on the host network so Docker Hub stays blocked for it.
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        with:
+          driver-opts: |
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+            network=host
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: Create roles and database
         run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
       - name: Build the worker test image
