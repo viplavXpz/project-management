@@ -107,7 +107,7 @@ pub const PEOPLE: [Column; 27] = [
     col("tries", "Tries", Number),
     col("last_activity", "Last activity", Date),
     col("last_call", "Last call", Date),
-    see_all(col("owner", "Owner", Choice)),
+    see_all(col("owner", "Rep", Choice)),
     see_all(col("booked_by", "Booked by", Choice)),
     col("country", "Country", Choice),
     no_sort_filter(col("their_time", "Their time now", Text)),

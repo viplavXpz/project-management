@@ -283,8 +283,7 @@ test.describe('the sales lead, at a desk', () => {
 		const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'Download these rows (CSV)' }).click()]);
 		expect(download.suggestedFilename()).toMatch(/^sales-people-\d{8}\.csv$/);
 		const header = readFileSync((await download.path())!, 'utf8').split(/\r?\n/)[0];
-		// The server's CSV still heads the rep column "Owner" (crates/domain/.../table/columns.rs); the screen says "Rep".
-		expect(header.replace(/^\uFEFF/, '').replaceAll('"', '')).toBe('Name,Company,Job title,Status,Follow-up,Last note,Owner');
+		expect(header.replace(/^\uFEFF/, '').replaceAll('"', '')).toBe('Name,Company,Job title,Status,Follow-up,Last note,Rep');
 	});
 
 	test('no accessibility violations', async ({ page }) => {

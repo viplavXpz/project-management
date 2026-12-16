@@ -1084,7 +1084,7 @@ async fn the_export_has_labels_neutralises_formulas_and_is_audited(pool: PgPool)
     let mut lines = text.lines();
     assert_eq!(
         lines.next().unwrap(),
-        "\"Name\",\"Job title\",\"Status\",\"Follow-up\",\"Owner\",\"Tries\""
+        "\"Name\",\"Job title\",\"Status\",\"Follow-up\",\"Rep\",\"Tries\""
     );
     // The formula is neutralised, the follow-up has its time, the status is its label, the
     // lead sees every owner.
@@ -1103,7 +1103,7 @@ async fn the_export_has_labels_neutralises_formulas_and_is_audited(pool: PgPool)
     let (st, body, _) = get_text(&h, w.lead, "/api/sales/people/export").await;
     assert_eq!(st, StatusCode::OK);
     assert!(body.contains(
-        "\"Name\",\"Company\",\"Job title\",\"Status\",\"Follow-up\",\"Last note\",\"Owner\""
+        "\"Name\",\"Company\",\"Job title\",\"Status\",\"Follow-up\",\"Last note\",\"Rep\""
     ));
     for bad in ["columns=their_time", "columns=nothing", "columns=name,name"] {
         let (st, b) = get(&h, w.lead, &format!("/api/sales/people/export?{bad}")).await;

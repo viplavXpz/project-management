@@ -392,7 +392,7 @@ async fn choices(
     let sees_all = domain::can::can(&p, Cap::SalesSeeAll, None);
     if matches!(column.as_str(), "owner" | "booked_by") && !sees_all {
         let what = if column == "owner" {
-            "Owner"
+            "Rep"
         } else {
             "Booked by"
         };
