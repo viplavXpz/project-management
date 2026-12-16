@@ -138,9 +138,17 @@ export function restoreTarget(pending: { personId: string } | null, path: string
 
 /** One grey line under the chosen status, so a wrong tap is not a surprise (screen review 07):
  *  what saving it will do. Nothing for a status that only sets itself. */
-export function statusNote(def: { needs_follow_up: boolean; lane: 'working' | 'meeting' | 'closed' }): string {
+export function statusNote(def: { code?: string; needs_follow_up: boolean; lane: 'working' | 'meeting' | 'closed' }): string {
 	if (def.lane === 'closed') return 'Saving closes this lead and takes it out of your queue.';
-	if (def.lane === 'meeting') return 'You will be asked for the meeting day.';
-	if (def.needs_follow_up) return 'You will be asked for a day to call back.';
+	if (def.lane === 'meeting') return 'Pick the meeting day below.';
+	// The words follow the outcome (review 8.9): only a call-back is "to call back".
+	if (def.needs_follow_up) return def.code === 'CB' ? 'Pick the day to call back below.' : 'Pick the day to follow up below.';
 	return '';
+}
+
+/** The words of the save button (review 8.6): "Save change" when changing an outcome, "Save and
+ *  next" in the calling queue (it goes to the next lead), else "Save" (the page stays). */
+export function saveLabel(i: { editing: boolean; queued: boolean }): string {
+	if (i.editing) return 'Save change';
+	return i.queued ? 'Save and next' : 'Save';
 }

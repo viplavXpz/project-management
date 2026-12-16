@@ -225,9 +225,20 @@
 	let formDirty = $state(false);
 	// "Change" on your latest outcome in the history (CRM feedback, 14 Dec).
 	let changing = $state<TimelineItem | null>(null);
+	// It opens with the entry's own outcome, note and follow-up (review 8.6).
+	const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null);
 	const editing = $derived(
 		changing
-			? { entryId: changing.id, kind: changing.kind === 'call' ? ('call' as const) : ('status' as const), connected: changing.data?.connected === true }
+			? {
+					entryId: changing.id,
+					kind: changing.kind === 'call' ? ('call' as const) : ('status' as const),
+					connected: changing.data?.connected === true,
+					status: text(changing.data?.to),
+					remark: text(changing.data?.remark),
+					followUpOn: text(changing.data?.follow_up_on),
+					followUpTime: text(changing.data?.follow_up_time),
+					reason: text(changing.data?.lost_reason)
+				}
 			: null
 	);
 	const formOpen = $derived(pendingHere !== null || manual || changing !== null);

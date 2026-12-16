@@ -32,4 +32,5 @@ export function callKey(e: KeyLike): CallKey | null {
 export const CALL_KEY_TEXT: Record<CallKey, string> = { call: 'Alt+C', hangup: 'Alt+H', outcome: 'Alt+O' };
 
 /** The line that lists them with the other keys. */
-export const KEYS_LINE = 'Keys: Alt+C call · Alt+H hang up · Alt+O log an outcome · 1 to 6 choose what happened · Enter or Ctrl+Enter save and next';
+/** Ctrl+Enter only: plain Enter saves only in some cases, so it is not promised (review 8.9). */
+export const KEYS_LINE = 'Keys: Alt+C call · Alt+H hang up · Alt+O log an outcome · 1 to 6 choose what happened · Ctrl+Enter save';

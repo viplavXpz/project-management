@@ -367,6 +367,26 @@ textarea {
 	background: var(--surface-3);
 }
 
+/* A toggle in a row of choices (`.btn.quiet.choice` with `aria-pressed`): the chosen one is filled
+   light with a check mark, so it can be told apart on a dark dialog at a glance (review 8.4).
+   Not orange: the accent is only the main button. */
+.btn.choice[aria-pressed='true'],
+.btn.choice[aria-pressed='true']:hover:not(:disabled) {
+	background: var(--text-strong);
+	border-color: var(--text-strong);
+	color: var(--bg);
+}
+.btn.choice[aria-pressed='true']::before {
+	content: '✓';
+	font-weight: 700;
+	margin-inline-end: calc(-1 * var(--space-1));
+}
+.btn.choice[aria-pressed='true'] kbd {
+	color: var(--bg);
+	border-color: var(--bg);
+	background: transparent;
+}
+
 .btn.danger {
 	background: var(--danger);
 	color: var(--on-accent);
