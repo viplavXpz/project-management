@@ -1,3 +1,4 @@
+import { dayAt } from '$lib/format';
 /** What Parked closes leads with: the team's own closed statuses (UX review 7.9). Pure. */
 
 /** The closed statuses to offer, in the team's order, with the team's names; hidden ones left
@@ -11,11 +12,11 @@ export function closedOptions(
 		.map((s) => ({ value: s.code, label: s.label }));
 }
 
-/** Why a lead is in Parked, in words: "Tries ran out: 10 unanswered calls, the last on 12 Dec." */
+/** Why a lead is in Parked, in words: "Tries ran out: 10 unanswered calls, the last on Sat 12 Dec." */
 export function parkedWhy(tries: number, lastTryAt?: string | null): string {
 	const calls = tries === 1 ? '1 unanswered call' : `${tries} unanswered calls`;
 	if (!lastTryAt) return `Tries ran out: ${calls}.`;
 	const d = new Date(lastTryAt);
 	if (Number.isNaN(d.getTime())) return `Tries ran out: ${calls}.`;
-	return `Tries ran out: ${calls}, the last on ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}.`;
+	return `Tries ran out: ${calls}, the last on ${dayAt(d)}.`;
 }

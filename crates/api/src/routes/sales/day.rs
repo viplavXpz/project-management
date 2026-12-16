@@ -525,7 +525,7 @@ pub struct TodayItem {
     /// "2 days late", "today", "3:30 pm", "attempt 3 of 4", "new"; " · covering for <name>"
     /// when the person belongs to a colleague the rep covers for.
     pub reason: String,
-    /// The person's own clock now, "11:20 am".
+    /// The person's own clock now, "11:20" (24-hour).
     pub local_time: String,
     /// Inside working hours in the person's zone.
     pub inside_hours: bool,

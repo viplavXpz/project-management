@@ -1,6 +1,7 @@
 /** Words of the lead page's header and summary row (sales redesign, Part 3). Pure, so it runs in
  *  the unit tests. */
 import { lastNoteLine } from '../day/today';
+import { clock, dayAt, rowDay } from '$lib/format';
 import { localTime } from './local-time';
 import type { MenuItem } from '../types';
 
@@ -17,23 +18,11 @@ export function callTone(formOpen: boolean): 'main' | 'quiet' {
 	return formOpen ? 'quiet' : 'main';
 }
 
-const DAY_FORMAT: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short' };
-
-/** "Fri 11 Dec" for a calendar day `YYYY-MM-DD`. */
-function dayText(day: string): string {
-	const [y, m, d] = day.split('-').map(Number);
-	return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-GB', { ...DAY_FORMAT, timeZone: 'UTC' });
-}
-
-/** "3 pm", "3:30 pm" for "15:00:00" / "15:30". */
-function clockText(hhmm: string): string {
-	const [h, m] = hhmm.split(':').map(Number);
-	const h12 = h % 12 === 0 ? 12 : h % 12;
-	return `${h12}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h >= 12 ? 'pm' : 'am'}`;
-}
+/** "Fri 11 Dec" for a calendar day `YYYY-MM-DD` (the one short form, review 2.2). */
+const dayText = (day: string): string => rowDay(day);
 
 /** The lead's next step as a sentence (UI review finding 3): "First call", "Call back today at
- *  3 pm", "Call back on Fri 11 Dec", "Meeting on Fri 11 Dec, 9:00 am", "Try 3 of 5, due today",
+ *  15:00", "Call back on Fri 11 Dec", "Meeting on Fri 11 Dec, 09:00", "Try 3 of 5, due today",
  *  "Closed: Not interested". `today` is the rep's day (`YYYY-MM-DD`) and `zone` their time zone,
  *  which the meeting's moment is read in. Empty until the status's name is known. */
 export function nextStep(
@@ -56,20 +45,19 @@ export function nextStep(
 	if (p.meeting_at) {
 		const at = new Date(p.meeting_at);
 		if (!Number.isNaN(at.getTime())) {
-			const day = at.toLocaleDateString('en-GB', { ...DAY_FORMAT, timeZone: ctx.zone });
-			return `Meeting on ${day}, ${localTime(ctx.zone, at)}`;
+			return `Meeting on ${dayAt(at, ctx.zone)}, ${localTime(ctx.zone, at)}`;
 		}
 	}
 	const on = p.follow_up_on;
 	if (!on) return p.status === 'UNKNOWN' && !(p.tries && p.tries > 0) ? 'First call' : p.statusName;
-	const time = p.follow_up_time ? clockText(p.follow_up_time) : '';
+	const time = p.follow_up_time ? clock(p.follow_up_time) : '';
 	const when = on === ctx.today ? 'today' : `on ${dayText(on)}`;
 	if (p.status === 'NR' && p.tries && p.tries_max) {
 		return `Try ${p.tries + 1} of ${p.tries_max}, due ${on === ctx.today ? 'today' : dayText(on)}`;
 	}
 	const late = on < ctx.today ? ', late' : '';
 	const at = time ? ` at ${time}` : '';
-	// By its key, not its name: a studio that renamed Call back still reads "Call back today at 3 pm".
+	// By its key, not its name: a studio that renamed Call back still reads "Call back today at 15:00".
 	if (p.status === 'CB') return `Call back ${when}${at}${late}`;
 	return `${p.statusName}, follow up ${when}${at}${late}`;
 }

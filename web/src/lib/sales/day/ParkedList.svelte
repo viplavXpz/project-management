@@ -5,6 +5,7 @@
 	 * statuses (UX review 7.9; the status is the reason, D3). Each row says the last outcome, the
 	 * last note and why it was parked (7.5).
 	 */
+	import { dayAt } from '$lib/format';
 	import { onMount } from 'svelte';
 	import { loadStatuses } from '../people/statuses';
 	import { invalidate } from '$app/navigation';
@@ -128,8 +129,7 @@
 	// The newest note of the lead, when the server gives it (a field added for this page).
 	const noteOf = (i: ParkedItem) => (i as ParkedItem & { last_note?: string | null }).last_note ?? '';
 	const rowDetail = (i: ParkedItem) => [i.company_name, `Rep: ${i.owner_name ?? 'nobody'}`].filter(Boolean).join(' · ');
-	const when = (iso: string) =>
-		new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+	const when = (iso: string) => dayAt(iso);
 	const closeWhy = $derived(none ? 'Select leads to bring them back or close them.' : !closeAs ? 'Choose a closed status: it is recorded as the reason.' : '');
 </script>
 

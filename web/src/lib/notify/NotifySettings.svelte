@@ -209,7 +209,7 @@
 			{/snippet}
 		</Field>
 		<p class="note" data-testid="quiet-hours">
-			Quiet hours are fixed: 9 pm to 9 am, your time. Messages created then wait until 9 am. Sign-in codes and system alerts are never held.
+			Quiet hours are fixed: 21:00 to 09:00, your time. Messages created then wait until 09:00. Sign-in codes and system alerts are never held.
 		</p>
 	</section>
 

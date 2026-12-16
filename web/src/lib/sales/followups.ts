@@ -2,6 +2,7 @@
  *  follow-up after the brochure, the follow-up settings and who booked the meeting once a lead
  *  went to the closer. Pure, so it runs in the unit tests; the components draw it. */
 import type { Option } from '$lib/ui/types';
+import { clock, weekdayName } from '$lib/format';
 import { zonedToday } from './rep-zone';
 import type { PendingWrapUp } from './wrapup.svelte';
 
@@ -15,12 +16,6 @@ export function laterTodayBody(pending: Pick<PendingWrapUp, 'callId' | 'source' 
 	return body;
 }
 
-/** "2:07 pm" from "14:07:00". */
-function clock(time: string): string {
-	const [h, m] = time.split(':').map(Number);
-	const h12 = h % 12 === 0 ? 12 : h % 12;
-	return `${h12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
-}
 
 /** What the card says after "Later today": when the person is back on the rep's list. */
 export function laterTodayText(
@@ -31,9 +26,7 @@ export function laterTodayText(
 	if (!res.follow_up_on || !res.follow_up_time) return 'Call saved';
 	const at = clock(res.follow_up_time);
 	if (res.follow_up_on === zonedToday(zone, now)) return `Back on your list at ${at}`;
-	const [y, m, d] = res.follow_up_on.split('-').map(Number);
-	const day = new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
-	return `Back on your list ${day} at ${at}`;
+	return `Back on your list ${weekdayName(res.follow_up_on)} at ${at}`;
 }
 
 /** Why the WhatsApp follow-up did not go, in plain words. */

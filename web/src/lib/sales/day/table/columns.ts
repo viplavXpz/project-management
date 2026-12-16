@@ -5,6 +5,7 @@
  * draws it last, outside the view. A Today row has the People row's fields, so the People column
  * definitions read it as they read a person.
  */
+import { dayAndClock } from '$lib/format';
 import type { ColumnDef } from '$lib/ui/table/columns';
 import { type PersonRow, type PeopleContext, peopleColumns } from '$lib/sales/people/table/columns';
 import { showTheirTime } from '../today';
@@ -40,12 +41,9 @@ export function theirTime(row: Pick<TodayRow, 'local_time' | 'inside_hours'>, mi
 	return row.inside_hours ? row.local_time : `${row.local_time}, outside working hours`;
 }
 
-/** "Mon 14 Dec" or "Mon 14 Dec 10:30". */
+/** "Mon 14 Dec" or "Mon 14 Dec, 10:30" (the one short form, review 2.2). */
 export function followUpText(on: string | null | undefined, time?: string | null): string {
-	if (!on) return '';
-	const [y, m, d] = on.split('-').map(Number);
-	const day = new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-	return time ? `${day} ${time.slice(0, 5)}` : day;
+	return dayAndClock(on, time);
 }
 
 /** The columns a person starts with (screen review 07, ruling 4): who, where, why now and the last

@@ -1,4 +1,4 @@
-/** The person's own time of day, for the header ("her time 3:26 pm") and the working-hours cue. */
+/** The person's own time of day, for the header ("her time 15:26") and the working-hours cue. */
 
 function parts(zone: string, now: Date): { h: number; m: number } | null {
 	try {
@@ -17,14 +17,12 @@ function parts(zone: string, now: Date): { h: number; m: number } | null {
 	}
 }
 
-/** "3:26 pm" in `zone`; '' when the zone is not known. */
+/** "15:26" in `zone` (the app's one 24-hour clock, review 2.2); '' when the zone is not known. */
 export function localTime(zone: string | null | undefined, now: Date = new Date()): string {
 	if (!zone) return '';
 	const t = parts(zone, now);
 	if (!t) return '';
-	const suffix = t.h >= 12 ? 'pm' : 'am';
-	const h12 = t.h % 12 === 0 ? 12 : t.h % 12;
-	return `${h12}:${String(t.m).padStart(2, '0')} ${suffix}`;
+	return `${String(t.h).padStart(2, '0')}:${String(t.m).padStart(2, '0')}`;
 }
 
 function minutesOf(hhmm: string): number {

@@ -125,10 +125,9 @@ pub fn replied_text(whatsapp: bool, at: DateTime<Utc>, now: DateTime<Utc>) -> St
     format!("Replied {how} {ago}")
 }
 
-/// "3:30 pm", "11:05 am", "12:00 pm".
+/// "15:30", "11:05", "00:15": the app's one 24-hour clock (UX review 2.2).
 pub fn time_text(t: NaiveTime) -> String {
-    let (pm, h12) = t.hour12();
-    format!("{h12}:{:02} {}", t.minute(), if pm { "pm" } else { "am" })
+    format!("{:02}:{:02}", t.hour(), t.minute())
 }
 
 /// Is it inside working hours for someone in `zone` at `now`?

@@ -4,6 +4,7 @@
 	 * recording, played from our own storage. Loads when the tab opens; a live hint on
 	 * `sales_calls` reloads it.
 	 */
+	import { shortWhen } from '$lib/format';
 	import { onMount } from 'svelte';
 	import { onLive } from '$lib/live/connection.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -52,8 +53,7 @@
 		return onLive(['sales_calls'], () => void load());
 	});
 
-	const when = (iso: string) =>
-		new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+	const when = (iso: string) => shortWhen(iso);
 </script>
 
 {#if loaded && failed}

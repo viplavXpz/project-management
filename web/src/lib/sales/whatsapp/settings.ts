@@ -1,11 +1,12 @@
 /** The WhatsApp settings section: the number's health line and the template editor's rules. */
+import { dayAt } from '$lib/format';
 import { CODE_LABEL, CODES } from '../google/template-codes';
 import type { NumberHealth, WaTemplate } from './types';
 
 /** One sentence on the number's quality (Meta's rating), for the sales lead. */
 export function healthLine(h: NumberHealth): string {
 	if (!h.rating) return 'The number has not been checked yet.';
-	const when = h.checked_at ? ` Checked ${new Date(h.checked_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}.` : '';
+	const when = h.checked_at ? ` Checked ${dayAt(h.checked_at)}.` : '';
 	switch (h.rating) {
 		case 'GREEN':
 			return `The number's quality is good.${when}`;

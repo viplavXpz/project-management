@@ -4,6 +4,7 @@
 	 * templates. Without a Google connection it says so and offers Connect Google. Loads only when
 	 * opened; a live hint for the person reloads it (a reply that came in).
 	 */
+	import { shortWhen } from '$lib/format';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { api } from '$lib/api/client';
@@ -49,8 +50,7 @@
 		});
 	});
 
-	const when = (at: string) =>
-		new Date(at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
+	const when = (at: string) => shortWhen(at);
 	const personBlock = $derived(
 		view && !view.can_send && ['no_email', 'opted_out', 'bounced'].includes(view.why_not ?? '') ? WHY_NOT[view.why_not ?? ''] : null
 	);

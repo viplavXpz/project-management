@@ -2,6 +2,7 @@
  * Book meeting's rules: the default time, the date and time fields in a zone, the result view.
  * Kept free of Svelte so the unit tests run them.
  */
+import { clockAt } from '$lib/format';
 import type { MeetingList } from './types';
 
 /** Working hours in the person's own time (design §7.1 default). */
@@ -90,16 +91,9 @@ export function defaultStart(now: Date, personZone: string | null | undefined, m
 	return new Date(now.getTime() + 30 * 60000);
 }
 
-/** "3:30 pm" in `zone`. */
+/** "15:30" in `zone` (the app's one 24-hour clock, review 2.2). */
 export function clockIn(at: Date, zone?: string | null): string {
-	return new Intl.DateTimeFormat('en-GB', {
-		timeZone: zoneOrLocal(zone),
-		hour: 'numeric',
-		minute: '2-digit',
-		hour12: true
-	})
-		.format(at)
-		.replace(/\s?([AP]M)$/i, (_, x: string) => ` ${x.toLowerCase()}`);
+	return clockAt(at, zoneOrLocal(zone));
 }
 
 /** What the result view shows after booking. */

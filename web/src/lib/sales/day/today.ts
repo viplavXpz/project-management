@@ -1,4 +1,5 @@
 /** Words of the Today page (design §7.1). */
+import { dayAndClock } from '$lib/format';
 import { localTime } from '../people/local-time';
 
 /** "18 of 50 called today"; at the target, "50 of 50 called today. Target reached." */
@@ -108,11 +109,12 @@ export function statusName(defs: { code: string; label: string }[], code: string
 	return defs.find((d) => d.code === code)?.label ?? '';
 }
 
-/** Minutes after midnight of "11:20 am", or null. */
+/** Minutes after midnight of "11:20" (the 24-hour clock) or "11:20 am", or null. */
 export function clockMinutes(text: string): number | null {
-	const m = /^(\d{1,2}):(\d{2})\s*(am|pm)$/i.exec(text.trim());
+	const m = /^(\d{1,2}):(\d{2})\s*(am|pm)?$/i.exec(text.trim());
 	if (!m) return null;
-	return ((Number(m[1]) % 12) + (m[3].toLowerCase() === 'pm' ? 12 : 0)) * 60 + Number(m[2]);
+	const h = m[3] ? (Number(m[1]) % 12) + (m[3].toLowerCase() === 'pm' ? 12 : 0) : Number(m[1]);
+	return h * 60 + Number(m[2]);
 }
 
 /** Their time is worth a word only when it is not the rep's own (a minute apart is the same). */
@@ -136,18 +138,11 @@ export function triesLine(tries: number, max: number | null | undefined): string
 	return tries > 0 && max ? `${tries} of ${max}` : '';
 }
 
-/** What a person called today was set to: "Call back, follow up Mon 14 Dec 10:30". */
+/** What a person called today was set to: "Call back, follow up Mon 14 Dec, 10:30". */
 export function doneLine(d: { status_label?: string | null; follow_up_on?: string | null; follow_up_time?: string | null }): string {
 	if (!d.status_label) return '';
 	if (!d.follow_up_on) return d.status_label;
-	const [y, m, day] = d.follow_up_on.split('-').map(Number);
-	const when = new Date(Date.UTC(y, m - 1, day, 12)).toLocaleDateString('en-GB', {
-		weekday: 'short',
-		day: 'numeric',
-		month: 'short',
-		timeZone: 'UTC'
-	});
-	return `${d.status_label}, follow up ${when}${d.follow_up_time ? ` ${d.follow_up_time.slice(0, 5)}` : ''}`;
+	return `${d.status_label}, follow up ${dayAndClock(d.follow_up_on, d.follow_up_time)}`;
 }
 
 /** The first person in the queue other than `current`: where Save and next goes after an outcome

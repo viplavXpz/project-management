@@ -1,3 +1,4 @@
+import { dayAndClock } from '$lib/format';
 /**
  * The next action on a lead (CRM feedback, 14 Dec): what to do (Call, Email, WhatsApp; none is a
  * call), on which day, and what we are waiting for. It rides on the follow-up. Pure, so it runs in
@@ -35,19 +36,12 @@ export function waitingWords(w: string): string {
 	return w;
 }
 
-/** "Thu 18 Dec", "Thu 18 Dec 15:30". */
+/** "Thu 18 Dec", "Thu 18 Dec, 15:30" (the one short form, review 2.2). */
 function whenText(on: string, time: string | null | undefined): string {
-	const [y, m, d] = on.split('-').map(Number);
-	const day = new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-GB', {
-		weekday: 'short',
-		day: 'numeric',
-		month: 'short',
-		timeZone: 'UTC'
-	});
-	return time ? `${day} ${time.slice(0, 5)}` : day;
+	return dayAndClock(on, time);
 }
 
-/** "Email on Thu 18 Dec · waiting for a reply to my email", "Call on Thu 18 Dec 15:30"; empty
+/** "Email on Thu 18 Dec · waiting for a reply to my email", "Call on Thu 18 Dec, 15:30"; empty
  *  without a date. */
 export function nextActionText(p: NextActionFields): string {
 	if (!p.follow_up_on) return '';
@@ -64,7 +58,7 @@ export function dueAction(p: NextActionFields, today: string): NextAction | null
 
 /** The lead's next action in words worth saying instead of the status's own Next step: an Email
  *  or WhatsApp action, or one that says what we wait for. A plain call keeps the status's words
- *  ("Call back today at 3 pm"). */
+ *  ("Call back today at 15:00"). */
 export function speaksForItself(p: NextActionFields): boolean {
 	return !!p.follow_up_on && (actionOf(p.follow_up_action) !== 'call' || !!p.waiting_for?.trim());
 }

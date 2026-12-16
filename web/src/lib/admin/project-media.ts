@@ -1,18 +1,11 @@
 /** Wording for an archived project's media (Plan 8 H5): pure, so it is unit-tested. */
 
-import { STUDIO_ZONE } from '$lib/format';
+import { dayAt, STUDIO_ZONE } from '$lib/format';
 
-const DAY = new Intl.DateTimeFormat('en-GB', {
-	day: 'numeric',
-	month: 'short',
-	year: 'numeric',
-	timeZone: STUDIO_ZONE
-});
-
-/** "2 Dec 2026" in IST (the year too: a restore date can fall in the next year). */
+/** "Wed 2 Dec" in IST, with the year when it is another year (the one short form, review 2.2). */
 export function shortDay(instant: string): string {
 	const at = new Date(instant);
-	return Number.isNaN(at.getTime()) ? instant : DAY.format(at);
+	return Number.isNaN(at.getTime()) ? instant : dayAt(at, STUDIO_ZONE);
 }
 
 /** Bytes as "3.2 GB", "540 MB", "12 KB". */

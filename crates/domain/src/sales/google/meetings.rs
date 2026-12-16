@@ -77,13 +77,14 @@ pub fn copy_text(
     format!("{hello}, confirming our call on {when}.{join} — {rep}, Xperienz")
 }
 
-/// "Fri 11 Dec, 3:30 pm IST": a meeting time on the timeline, in the rep's zone.
+/// "Fri 11 Dec, 15:30 IST": a meeting time on the timeline, in the rep's zone (the app's one
+/// 24-hour clock, UX review 2.2; messages to the lead keep "3:30 pm", see `clock`).
 pub fn when_label(at: DateTime<Utc>, zone_name: &str) -> String {
     let t = at.with_timezone(&zone(zone_name));
     format!(
         "{}, {} {}",
         t.format("%a %-d %b"),
-        t.format("%-I:%M %P"),
+        t.format("%H:%M"),
         abbrev(&t)
     )
 }

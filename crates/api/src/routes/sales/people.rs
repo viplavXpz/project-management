@@ -292,7 +292,7 @@ pub struct PersonListItem {
     pub last_note: Option<String>,
     pub last_note_at: Option<DateTime<Utc>>,
     pub last_call_at: Option<DateTime<Utc>>,
-    /// The person's own clock now, "11:20 am".
+    /// The person's own clock now, "11:20" (24-hour).
     pub local_time: Option<String>,
     pub inside_hours: Option<bool>,
     pub email: Option<String>,

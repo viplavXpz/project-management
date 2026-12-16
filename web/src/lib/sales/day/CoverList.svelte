@@ -1,5 +1,6 @@
 <script lang="ts">
 	/** Cover for leave, as it runs now: "Rina covers Ravi · Running now", with End cover. */
+	import { rowDay } from '$lib/format';
 	import { sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import List from '$lib/ui/List.svelte';
@@ -25,8 +26,7 @@
 		if (result.status === 'error') attempt++;
 	}
 
-	const day = (d: string) =>
-		new Date(`${d}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+	const day = (d: string) => rowDay(d);
 </script>
 
 <FormMessage {message} {attempt} />

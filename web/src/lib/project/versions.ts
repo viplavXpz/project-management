@@ -4,6 +4,7 @@
  * keep the pages from offering what the API would refuse (capabilities come from `GET /api/me`,
  * the state rules mirror `domain::media`). No `$app` imports, so it is unit-tested in Node.
  */
+import { dayAt, STUDIO_ZONE } from '$lib/format';
 import { FILE_FAILURE_TEXT, failureSentence } from '$lib/admin/errors';
 import type { FileStudio, ItemStudio, VersionClient, VersionStudio } from '$lib/media/types';
 
@@ -63,12 +64,9 @@ export function clientReviewVersions<V extends { kind: string }>(versions: V[]):
 	return versions.filter((v) => v.kind !== 'final');
 }
 
-const DAY = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
-
-/** "2 Dec" (in the studio's time zone, like every other date in the portal). */
+/** "Wed 2 Dec" (in the studio's time zone; the one short form, review 2.2). */
 export function shortDay(instant: string): string {
-	const d = new Date(instant);
-	return Number.isNaN(d.getTime()) ? '' : DAY.format(d);
+	return dayAt(instant, STUDIO_ZONE);
 }
 
 export type StatusTone = 'busy' | 'ok' | 'bad';

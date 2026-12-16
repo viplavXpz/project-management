@@ -7,7 +7,7 @@
  */
 import type { ColumnDef } from '$lib/ui/table/columns';
 import type { Option } from '$lib/ui/types';
-import { instantDay } from '$lib/format';
+import { instantDay, rowDay } from '$lib/format';
 import type { CompanyItem } from '$lib/sales/people/types';
 
 /** A company row as the table holds it: the list's fields, and the table's additions (all optional, so the previous API still fills the page). */
@@ -68,11 +68,8 @@ export function countryChoices(): Option[] {
 export function dayText(value: string | null | undefined): string {
 	if (!value) return '';
 	const day = value.length === 10 ? value : (() => { try { return instantDay(value); } catch { return ''; } })();
-	const d = new Date(`${day}T12:00:00Z`);
-	if (!day || Number.isNaN(d.getTime())) return '';
-	const parts = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).formatToParts(d);
-	const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
-	return `${get('weekday')} ${get('day')} ${get('month')}`;
+	if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return '';
+	return rowDay(day);
 }
 
 /** "1 person", "4 people". */
@@ -114,7 +111,7 @@ export function companyColumns(o: CompanyColumnOptions): ColumnDef<CompanyRow>[]
 			text: (c) => (c.client_since ? 'Client' : 'Prospect'),
 			describe: (v) => (v === 'client' ? 'Client' : 'Prospect')
 		},
-		{ id: 'people', label: 'People', kind: 'number', sortable: server, filterable: server, editable: false, width: 120, minWidth: 110, defaultShown: true, align: 'end', field: 'people_count' },
+		{ id: 'people', label: 'Leads', kind: 'number', sortable: server, filterable: server, editable: false, width: 120, minWidth: 110, defaultShown: true, align: 'end', field: 'people_count' },
 		{ id: 'reps', label: 'Reps', kind: 'number', sortable: server, filterable: server, editable: false, width: 100, minWidth: 90, defaultShown: true, align: 'end', field: 'rep_count', text: (c) => (c.rep_count === undefined || c.rep_count === null ? '' : String(c.rep_count)) },
 		{
 			id: 'open_leads',
