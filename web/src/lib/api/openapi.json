@@ -9147,6 +9147,23 @@
             }
           }
         ],
+        "requestBody": {
+          "description": "Optional: approve with notes (D7)",
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ApproveBody"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "",
@@ -9157,6 +9174,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": ""
           },
           "404": {
             "description": ""
@@ -17482,6 +17502,21 @@
           "withdrawn"
         ]
       },
+      "ApproveBody": {
+        "type": "object",
+        "description": "D7 (owner decision, 16 Dec 2026): approve with the team's unsent comments as notes.",
+        "properties": {
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Every unsent comment the dialog showed: they go to the studio as notes with the approval,\nusing no new feedback round. Absent or empty: a plain approval (refused while drafts wait)."
+          }
+        },
+        "additionalProperties": false
+      },
       "ApprovedAnswer": {
         "type": "object",
         "required": [
@@ -20357,7 +20392,7 @@
               "string",
               "null"
             ],
-            "description": "The Lead's one sentence why: the studio note posted since the agreed day. `null` when the\nLead has not written one (the studio home asks for it)."
+            "description": "The Lead's one sentence why: the studio note posted since the agreed day. Always set:\nwithout it the client is not told about the lateness at all (UX review 11.2; the studio\nhome asks for it)."
           }
         }
       },
@@ -22026,6 +22061,13 @@
             "type": "integer",
             "format": "int64",
             "description": "Active client members with an active account; \"Also send to the client\" needs one."
+          },
+          "client_sees": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The studio person the client sees: the contact, else whoever started the project, else\nan Admin (UX review 11.1). None when nobody could be it, or when the caller may not see\nstudio names (`people.view_artist_names`)."
           },
           "contact": {
             "oneOf": [
@@ -25321,6 +25363,10 @@
               "side"
             ],
             "properties": {
+              "by_you": {
+                "type": "boolean",
+                "description": "The reader did it: the page says \"you\" (UX review 11.5)."
+              },
               "name": {
                 "type": "string"
               },
@@ -31645,9 +31691,14 @@
         "type": "object",
         "required": [
           "people",
-          "roles"
+          "roles",
+          "members_send"
         ],
         "properties": {
+          "members_send": {
+            "type": "boolean",
+            "description": "The project lets every member send their own comments (\"Anyone at the client\"), so the\npage can say what a colleague who only comments may do (UX review 12.2)."
+          },
           "people": {
             "type": "array",
             "items": {
@@ -31658,7 +31709,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RoleChoice"
-            }
+            },
+            "description": "Empty unless the caller may invite (`client.invite`): the page is read-only then."
           }
         }
       },
