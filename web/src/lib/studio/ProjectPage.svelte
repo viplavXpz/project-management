@@ -541,7 +541,8 @@
 	{/if}
 </section>
 
-<SidePanel {key} title={panelTitle} onclose={panel.close} footer={foot}>
+<!-- Lane E hook-up (5.7): Sharing and QC opens over the page; the menu keeps its labels. -->
+<SidePanel {key} title={panelTitle} onclose={panel.close} footer={foot} overlay={key === 'sharing'}>
 	{#if open}
 		{#key open.id}
 			<MilestonePanel
