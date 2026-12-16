@@ -128,9 +128,9 @@ export function mainGroups(me: Me, path: string, hasWork: boolean): NavGroup[] {
 	);
 }
 
-/** Menu labels that differ from a section's short name, so the menu matches the page's title.
- *  None now: "Reasons and waiting for" is both (15 Dec). */
-const MENU_LABEL: Record<string, string> = {};
+/** Menu labels that differ from a section's name: short, so the Settings menu fits a laptop
+ *  (review 3.2). */
+const MENU_LABEL: Record<string, string> = { reasons: 'Reasons' };
 
 /** Icons of the Sales settings sections, by slug. */
 const SECTION_ICON: Record<string, string> = {
@@ -145,7 +145,7 @@ const SECTION_ICON: Record<string, string> = {
 };
 
 /**
- * The Settings menu (spec Part 1, "Settings at its own addresses"): You, Studio, Sales, System,
+ * The Settings menu (spec Part 1, "Settings at its own addresses"): You, Studio, System, Sales,
  * each page by today's rights. Everyone, a client too (R14), has Notification settings (the bell's list is "Notifications": ruling 7).
  */
 export function settingsGroups(me: Me, path: string): NavGroup[] {
@@ -160,7 +160,8 @@ export function settingsGroups(me: Me, path: string): NavGroup[] {
 	// A preview is read-only and Clients is read by project.create (a changing right), so in a
 	// preview its page would only say Not found.
 	if (a.clients && !me.preview_of) studio.push({ id: 'clients', label: 'Clients', href: '/settings/clients', icon: 'building' });
-	if (a.calendar) studio.push({ id: 'calendar', label: 'Working days and holidays', href: '/settings/calendar', icon: 'calendar' });
+	// Short in the menu (review 3.2); the page says "Working days and holidays".
+	if (a.calendar) studio.push({ id: 'calendar', label: 'Holidays', href: '/settings/calendar', icon: 'calendar' });
 
 	// Today's /sales/settings pages sit in the sales area (Not found without `sales.use`) and their
 	// APIs need a sales user, so the sections need `sales.use` as well as `sales.settings`.
@@ -186,8 +187,9 @@ export function settingsGroups(me: Me, path: string): NavGroup[] {
 		[
 			{ heading: 'You', items: you },
 			{ heading: 'Studio', items: studio },
-			{ heading: 'Sales', items: sales },
-			{ heading: 'System', items: system }
+			// System before Sales (review 3.2): an Admin's Health and Audit are never under the fold.
+			{ heading: 'System', items: system },
+			{ heading: 'Sales', items: sales }
 		],
 		path
 	);
