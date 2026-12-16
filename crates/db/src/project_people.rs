@@ -640,6 +640,24 @@ pub async fn lead_of(
     Ok(row.map(|(id, name)| (UserId(id), name)))
 }
 
+/// The running projects `user` leads (UX 12.3): those whose client contact they are, and those they
+/// made that have no contact. A freelancer leads none (`app.contact_eligible`).
+pub async fn led_by(
+    conn: &mut PgConnection,
+    user: UserId,
+) -> Result<Vec<(ProjectId, String)>, sqlx::Error> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "select p.id, p.name from app.projects p \
+         where p.archived_at is null \
+           and (p.contact_user_id = $1 or (p.contact_user_id is null and p.created_by = $1)) \
+         order by lower(p.name), p.id",
+    )
+    .bind(user.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().map(|(id, n)| (ProjectId(id), n)).collect())
+}
+
 /// Take a studio person off the project by hand: their membership ends (and with it the access
 /// of an assigned-scope role) and their milestone and task assignments on the project go.
 /// `false` when they had no studio membership of the project.

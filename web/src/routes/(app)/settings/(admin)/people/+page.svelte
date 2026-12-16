@@ -473,7 +473,15 @@
 	{/if}
 </Dialog>
 
-<StaffChangeDialog bind:open={changeOpen} person={changeFor} kind={changeKind} roles={data.roles} {within} ondone={changed} />
+<StaffChangeDialog
+	bind:open={changeOpen}
+	person={changeFor}
+	kind={changeKind}
+	roles={data.roles}
+	{within}
+	staff={data.users.filter((u) => u.side === 'studio' && !u.is_freelancer && u.status === 'active' && data.roles.some((r) => r.id === u.role_id && r.side === 'studio' && r.builtin_key !== 'freelancer'))}
+	ondone={changed}
+/>
 
 {#if data.canInvite}
 	<InviteDialog bind:open={inviting} roles={data.roles} salesRoles={data.salesRoles} />
