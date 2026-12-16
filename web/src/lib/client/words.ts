@@ -165,9 +165,9 @@ export function things(home: ClientHome, projects: readonly { id: string; name: 
 			const more = home.needs_you.filter((c) => c.project_id === n.project_id && c.blocked_by_plan && c.can_act);
 			const title =
 				more.length === 1
-					? `Confirm the dates, and a new one for ${more[0].milestone_name}`
+					? `Answer a date change for ${more[0].milestone_name}, and confirm the dates`
 					: more.length > 1
-						? `Confirm the dates, and ${more.length} changes`
+						? `Answer ${more.length} date changes, and confirm the dates`
 						: 'Confirm the dates';
 			out.push({ key: n.key, title, detail, project: n.project_name, by, href: n.href, button: 'Open', name: `Open ${n.project_name}: ${title}`, urgency: n.urgency ?? undefined, due });
 		} else if (n.kind === 'decide_date_change') {
