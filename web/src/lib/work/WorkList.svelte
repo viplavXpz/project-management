@@ -259,14 +259,16 @@
 
 {#if total === 0}
 	<div data-testid="my-work-empty-wrap">
-		<List label="My work" hideLabel count={0}>
+		<List label="My work" hideLabel>
 			{#snippet empty()}
 				{#if hideFinished}
 					<EmptyState line="Nothing left to do: finished work is hidden." />
 				{:else}
 					<EmptyState
 						testid="my-work-empty"
-						line="Nothing assigned to you right now. A milestone, a task or a client comment from a Lead Artist shows up here."
+						line={accessEndsOn
+							? 'Nothing assigned to you right now. The jobs and client comments your Lead Artist gives you show up here.'
+							: 'Nothing assigned to you right now. Milestones, tasks, client comments and drafts to check that are given to you show up here.'}
 					/>
 				{/if}
 			{/snippet}
@@ -347,7 +349,7 @@
 
 {#if drafts.length}
 	<div data-testid="work-drafts">
-		<List label="Your drafts" count={drafts.length}>
+		<List label={drafts.every((d) => d.made_by_me) ? 'Your drafts' : 'Drafts to share or change'} count={drafts.length}>
 			{#each drafts as d (d.version_id)}
 				<ListRow
 					name="{d.milestone.name}, Draft {d.draft}"
