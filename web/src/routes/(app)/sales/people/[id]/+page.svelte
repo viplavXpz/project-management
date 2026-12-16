@@ -15,6 +15,10 @@
 	import { api } from '$lib/api/client';
 	import { onLive } from '$lib/live/connection.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { CHEVRON_DOWN } from '$lib/ui/icons';
+	import Menu from '$lib/ui/Menu.svelte';
+	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import Tabs from '$lib/ui/Tabs.svelte';
@@ -346,13 +350,7 @@
 			: { label: 'Send brochure', onselect: () => void brochure?.start() },
 		...(canMove ? [{ label: 'Move to…', onselect: () => (moving = true) }] : []),
 		...(canSetNext ? [{ label: 'Set next action', onselect: () => setNext() }] : []),
-		{
-			label: 'Add a number',
-			onselect: async () => {
-				await openTab('details', false);
-				details?.startAdd();
-			}
-		},
+		{ label: 'Add a number', onselect: () => details?.startAdd() },
 		{ type: 'separator' },
 		{
 			label: 'Do not contact settings',
@@ -363,10 +361,28 @@
 		}
 	]);
 
+	// WhatsApp and Email under one "Message" button (review 8.3): the header keeps two actions in
+	// view (Call, Log an outcome) and never wraps. A greyed item says why in its words.
+	const emailReason = $derived(person.email ? '' : 'no email address');
+	const messageItems = $derived<MenuEntry[]>([
+		!wa || wa.disabled
+			? { label: `WhatsApp (${(waReason ?? callReason ?? 'not possible').replace(/\.$/, '').toLowerCase()})`, disabled: true }
+			: { label: 'WhatsApp', onselect: () => void openWhatsApp() },
+		emailReason ? { label: `Email (${emailReason})`, disabled: true } : { label: 'Email', onselect: () => void openTab('email') }
+	]);
+	/** The due action leads the Message button's words: "WhatsApp" or "Email" instead of "Message". */
+	const messageText = $derived(due === 'whatsapp' ? 'WhatsApp' : due === 'email' ? 'Email' : 'Message');
+
 	const tabs = $derived([
 		{ value: 'details', label: 'Details' },
 		...(person.company_id
-			? [{ value: 'company', label: `Company · ${person.colleagues.length + 1} ${person.colleagues.length === 0 ? 'person' : 'people'}` }]
+			? [
+					{
+						value: 'company',
+						// Counted as the tab's list counts them: the other people there (review 8.9).
+						label: person.colleagues.length ? `Company · ${person.colleagues.length} ${person.colleagues.length === 1 ? 'other' : 'others'}` : 'Company'
+					}
+				]
 			: []),
 		{ value: 'calls', label: person.counts.calls ? `Calls ${person.counts.calls}` : 'Calls' },
 		{ value: 'whatsapp', label: 'WhatsApp' },
@@ -416,7 +432,7 @@
 	</div>
 {/if}
 <div class="lead">
-<PageHeader title={person.name} parent={queued ? { label: 'Today', href: '/sales/today' } : { label: 'People', href: '/sales/people' }} exact={queued} {menu}>
+<PageHeader title={person.name} parent={queued ? { label: 'Today', href: '/sales/today' } : { label: 'People', href: '/sales/people' }} exact={queued}>
 	{#snippet status()}
 		{#if label}<Status kind="neutral" text={label} />{/if}
 	{/snippet}
@@ -454,19 +470,14 @@
 				<button type="button" class="btn quiet" aria-expanded={formOpen} aria-keyshortcuts="Alt+O" title={`Log an outcome (${CALL_KEY_TEXT.outcome})`} onclick={openOutcome} data-testid="log-outcome">
 					Log an outcome
 				</button>
-				{#if waReason}<span class="call-reason" id="wa-reason-{person.id}" data-testid="wa-reason">{waReason}</span>{/if}
-				<button
-					type="button"
-					class="btn"
-					class:quiet={due !== 'whatsapp' || formOpen}
-					aria-disabled={!wa || wa.disabled ? 'true' : undefined}
-					aria-describedby={waReason ? `wa-reason-${person.id}` : callReason ? `call-reason-${person.id}` : undefined}
-					onclick={() => {
-						if (wa && !wa.disabled) void openWhatsApp();
-					}}
-					data-testid="person-whatsapp">WhatsApp</button
-				>
-				<button type="button" class="btn" class:quiet={due !== 'email' || formOpen} onclick={() => void openTab('email')} data-testid="person-email">Email</button>
+				<Menu label="{messageText} {person.name}" items={messageItems} align="end">
+					{#snippet trigger({ props })}
+						<button {...props} type="button" class="btn message" class:quiet={(due !== 'whatsapp' && due !== 'email') || formOpen} data-testid="person-message"
+							>{messageText} <Icon path={CHEVRON_DOWN} size={18} /></button
+						>
+					{/snippet}
+				</Menu>
+				<OverflowMenu label="More for {person.name}" items={menu} testid="person-more" />
 			</div>
 		</div>
 	{/snippet}
@@ -509,6 +520,8 @@
 		</div>
 	{/if}
 </dl>
+<!-- The numbers and the email, in the first screen (review 8.3); the rest is in Details. -->
+<PersonHeader bind:this={details} {person} part="contact" />
 <p class="keys" data-testid="keys-line">{KEYS_LINE}</p>
 <div class="meetings">
 	<MeetingLine
@@ -567,7 +580,7 @@
 	<Tabs bind:value={tab} {tabs} label="Person sections" steady>
 		{#snippet panel(value)}
 			{#if value === 'details'}
-				<PersonHeader bind:this={details} {person} />
+				<PersonHeader {person} part="fields" />
 			{:else if value === 'calls'}
 				<CallsTab personId={person.id} />
 			{:else if value === 'whatsapp'}
@@ -704,14 +717,18 @@
 		display: grid;
 		justify-items: end;
 		gap: var(--space-2);
-		max-width: 34rem;
+		max-width: 40rem;
 	}
+	/* Call, Log an outcome, Message and "…" on one row (review 8.3); a reason goes above them. */
 	.buttons {
 		display: flex;
 		flex-wrap: wrap;
 		justify-content: flex-end;
 		align-items: center;
 		gap: var(--space-2);
+	}
+	.buttons > :global(.btn) {
+		white-space: nowrap;
 	}
 	/* The call card stands here while a call is in hand (callHead; wide screens only): the slot
 	   keeps its room. */
@@ -751,11 +768,11 @@
 			display: none;
 		}
 	}
-	/* A phone: Call across the width, Log an outcome under it, WhatsApp and Email side by side. */
+	/* A phone: a 2 x 2 grid, Call and Log an outcome, then Message and "…" (review 8.3). */
 	@media (max-width: 767px) {
 		.head-actions {
 			width: 100%;
-			max-width: calc(100vw - 6rem);
+			max-width: calc(100vw - 2rem);
 			justify-items: stretch;
 		}
 		.buttons {
@@ -766,9 +783,9 @@
 		.buttons :global(.call-go) {
 			grid-column: 1 / -1;
 		}
-		.buttons > :global([data-testid='call-main']),
-		.buttons > :global([data-testid='log-outcome']) {
-			grid-column: 1 / -1;
+		.buttons > :global(.btn) {
+			width: 100%;
+			white-space: normal;
 		}
 	}
 	/* The history takes the width until the outcome panel opens beside it. */

@@ -11,7 +11,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import InlineEdit from '$lib/ui/InlineEdit.svelte';
 	import Select from '$lib/ui/Select.svelte';
-	import { countryNameOf } from './local-time';
+	import { countryOptions } from './local-time';
 	import { numberWaitLine } from '$lib/sales/imports/apollo-fetch';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { personPatcher } from './api';
@@ -20,8 +20,22 @@
 	import PhoneMenu from './PhoneMenu.svelte';
 	import type { PersonDetail } from './types';
 
-	let { person }: { person: PersonDetail } = $props();
-	const countryName = $derived(countryNameOf(person.country));
+	let { person, part = 'all' }: {
+		person: PersonDetail;
+		/** `contact`: the numbers and the email, drawn above the History (review 8.3); `fields`: the
+		 *  rest, in the Details tab; `all`: both. */
+		part?: 'all' | 'contact' | 'fields';
+	} = $props();
+	const countries = $derived(countryOptions(person.country));
+	let countryDraw = $state(0);
+	async function setCountry(code: string) {
+		if (!code || code === person.country) return;
+		const r = await mutator.run(() => patcher.patch({ country: code }), {
+			done: 'Country changed',
+			messages: PEOPLE_MESSAGES
+		});
+		if (r.status !== 'ok') countryDraw++;
+	}
 
 	const patcher = $derived(personPatcher(person.id, () => person.updated_at));
 	const ref = $derived({
@@ -130,7 +144,8 @@
 	const edits = { makeMain: (id: string) => void makeMain(id), correct: startCorrect, remove: (id: string) => void remove(id) };
 </script>
 
-<div class="head" data-testid="person-header">
+<div class="head" class:contact={part === 'contact'} data-testid={part === 'contact' ? 'person-contact' : 'person-header'}>
+	{#if part !== 'fields'}
 	<div class="numbers" role="group" aria-label="Numbers">
 		{#each person.phones as ph (ph.id)}
 			{@const phone = { id: ph.id, e164: ph.e164, is_main: ph.is_main, valid: ph.valid }}
@@ -147,8 +162,8 @@
 	{#if numberWaitLine(person.apollo_number)}
 		<p class="apollo" role="status" data-testid="apollo-number" data-state={person.apollo_number}>{numberWaitLine(person.apollo_number)}</p>
 	{/if}
-	{#if person.do_not_contact}<p class="flag" data-testid="dnc">Marked do not contact.</p>{/if}
-
+	{/if}
+	{#if part !== 'contact'}
 	<dl class="fields">
 		<div>
 			<dt>Name</dt>
@@ -189,8 +204,10 @@
 		<div>
 			<dt>Country</dt>
 			<dd>
-				<InlineEdit as="text" label="Country code" value={person.country ?? ''} required={false} placeholder="IN" maxlength={2} save={field('country')} messages={PEOPLE_MESSAGES} />
-				{#if countryName}<span class="country-name" data-testid="country-name">{countryName}</span>{/if}
+				<!-- By its name only ("India"), chosen from the list (typing jumps there). -->
+				{#key countryDraw}
+					<Select label="Country" value={person.country ?? ''} options={countries} placeholder="Add a country" onValueChange={setCountry} testid="edit-country" />
+				{/key}
 			</dd>
 		</div>
 	</dl>
@@ -227,6 +244,7 @@
 			/> No email</label
 		>
 	</fieldset>
+	{/if}
 </div>
 
 <Dialog bind:open={adding} title="Add a number" dismissible={!mutator.busy}>
@@ -257,7 +275,6 @@
 </Dialog>
 
 <style>
-	.country-name,
 	.dnc-note {
 		margin: 0;
 		font: var(--t-label);
@@ -269,6 +286,10 @@
 		gap: var(--space-4);
 		margin-bottom: var(--space-6);
 		min-width: 0;
+	}
+	.head.contact {
+		gap: var(--space-2);
+		margin-bottom: var(--space-4);
 	}
 	.numbers {
 		display: flex;
@@ -286,11 +307,6 @@
 	.apollo {
 		margin: 0;
 		color: var(--text-2);
-	}
-	.flag {
-		margin: 0;
-		color: var(--danger);
-		font: var(--t-strong);
 	}
 	.fields {
 		display: grid;

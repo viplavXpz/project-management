@@ -38,7 +38,7 @@ const HEADINGS: Record<string, string> = {
 	replied: 'Replied',
 	// One name with Today's table (review 8.8).
 	due: 'Follow-ups due',
-	timed: 'Call back at a set time',
+	timed: 'Timed call-backs',
 	retry: 'Try again',
 	fresh: 'Fresh'
 };

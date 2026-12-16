@@ -57,3 +57,26 @@ export function countryNameOf(code: string | null | undefined): string {
 		return '';
 	}
 }
+
+/** Codes Intl names that are not countries. */
+const NOT_COUNTRIES = new Set(['EU', 'EZ', 'UN', 'QO', 'ZZ', 'XA', 'XB', 'AA', 'QM', 'QN', 'QP', 'QQ', 'QR', 'QS', 'QT', 'QU', 'QV', 'QW', 'QX', 'QY', 'QZ', 'XC', 'XD', 'XE', 'XF', 'XG', 'XH', 'XI', 'XJ', 'XL', 'XM', 'XN', 'XO', 'XP', 'XQ', 'XR', 'XS', 'XT', 'XU', 'XV', 'XW', 'XX', 'XY', 'XZ']);
+
+let countryList: { value: string; label: string }[] | null = null;
+
+/** Every country by its name ("India"), for the lead's Country choice (review 8.3: the code and
+ *  the name are never shown one under the other). `keep` stays listed even when unknown. */
+export function countryOptions(keep: string | null | undefined): { value: string; label: string }[] {
+	if (!countryList) {
+		const out: { value: string; label: string }[] = [];
+		for (let a = 65; a <= 90; a++)
+			for (let b = 65; b <= 90; b++) {
+				const code = String.fromCharCode(a, b);
+				if (NOT_COUNTRIES.has(code)) continue;
+				const name = countryNameOf(code);
+				if (name) out.push({ value: code, label: name });
+			}
+		countryList = out.sort((x, y) => x.label.localeCompare(y.label));
+	}
+	const k = (keep ?? '').trim().toUpperCase();
+	return k && !countryList.some((o) => o.value === k) ? [{ value: k, label: k }, ...countryList] : countryList;
+}

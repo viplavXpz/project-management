@@ -16,7 +16,7 @@ export const SECTION_LABELS: Record<string, string> = {
 	replied: 'Replied',
 	due: 'Follow-ups due',
 	timed: 'Timed call-backs',
-	retry: 'Retries',
+	retry: 'Try again',
 	fresh: 'Fresh',
 	done: 'Done today'
 };
