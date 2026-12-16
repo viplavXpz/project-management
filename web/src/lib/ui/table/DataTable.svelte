@@ -377,7 +377,7 @@
 	type Place = { top: number; y: number; n: number };
 	let comeBack = $state<Place | null>(null);
 	snapshot<Place>({
-		id: `data-table:${label}`,
+		id: `data-table:${untrack(() => label)}`,
 		capture: () => ({ top: scroller?.scrollTop ?? 0, y: window.scrollY, n: rows.items.length }),
 		restore: (v) => (comeBack = v && (v.top > 0 || v.y > 0) ? v : null)
 	});

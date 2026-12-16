@@ -198,7 +198,7 @@
 	// back (the offline line under the menu says so too).
 	let waitingFor: URL | null = null;
 	beforeNavigate((nav) => {
-		if (!browser || navigator.onLine || nav.willUnload || nav.shallow || !nav.to || nav.type === 'enter') return;
+		if (!browser || navigator.onLine || nav.willUnload || nav.shallow || !nav.to) return;
 		nav.cancel();
 		waitingFor = nav.to.url;
 		toast("You're offline. The page opens when you're back online.", 'warning');
