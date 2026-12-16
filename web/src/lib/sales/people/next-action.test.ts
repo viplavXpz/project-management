@@ -9,7 +9,7 @@ describe('the next action in words', () => {
 	});
 	it('a call at a time, with nothing to wait for', () => {
 		expect(nextActionText({ follow_up_on: '2026-12-18', follow_up_time: '15:30:00', follow_up_action: null })).toBe(
-			'Call on Fri 18 Dec 15:30'
+			'Call on Fri 18 Dec, 15:30'
 		);
 	});
 	it('nothing without a date', () => {

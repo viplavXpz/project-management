@@ -21,6 +21,6 @@ describe('keepOf', () => {
 describe('the dialog words', () => {
 	it('say what moves and that it cannot be undone', () => {
 		expect(mergeTitle('Acme', 'ACME')).toBe('Merge Acme into ACME');
-		expect(mergeBody('Acme', 'ACME')).toBe("Acme's people, projects and sign-in people move to ACME. Acme is removed. This cannot be undone.");
+		expect(mergeBody('Acme', 'ACME')).toBe("Acme's people, projects and sign-in people move to ACME. Acme is removed. This can't be undone.");
 	});
 });

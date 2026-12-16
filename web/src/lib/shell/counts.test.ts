@@ -149,7 +149,8 @@ describe("a count's chip and words", () => {
 		expect(countView('parked', { parked: 1 })).toEqual({ chip: '1', words: '1 waiting', accent: false });
 		expect(countView('today', { today: { called: 18, target: 50, due: 0 } })).toBeNull();
 		expect(countView('today', { today: { called: 0, target: 50, due: 0 } })).toBeNull();
-		expect(countView('today', { today: { called: 0, target: 50, due: 3 } as never })).toEqual({ chip: '3', words: '3 due', accent: false });
+		// D9 (owner, 16 Dec): Today's chip says "due" itself, so it never reads as the page's headline.
+		expect(countView('today', { today: { called: 0, target: 50, due: 3 } as never })).toEqual({ chip: '3 due', words: '3 due', accent: false });
 		expect(countView('inbox', { inbox: 120 })?.chip).toBe('99+');
 		expect(countView('inbox', { inbox: 120 })?.words).toBe('120 waiting');
 	});

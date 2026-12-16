@@ -50,6 +50,8 @@ describe('what can be recorded now', () => {
 		const c = choicesOf(overview(), { record: true, sendPlan: true }, 2);
 		expect(c.map((x) => x.label)).toEqual([
 			'Yes to the plan',
+			// Review 10.3: a "No" to the plan can be recorded too.
+			'No, they want changes to the plan',
 			'Yes to Tue 29 Dec for Final delivery',
 			'No to Tue 29 Dec for Final delivery',
 			'Approved Hero film, Version 1',
@@ -59,7 +61,8 @@ describe('what can be recorded now', () => {
 		expect(plan.version).toBe(2);
 		// The internal milestone is never part of what the client agrees.
 		expect(plan.dates.map((d) => d.name)).toEqual(['Hero film', 'Final delivery']);
-		expect((c[3] as Extract<Choice, { kind: 'approve' }>).notMade).toBe(2);
+		expect(c[1].kind).toBe('plan_no');
+		expect((c[4] as Extract<Choice, { kind: 'approve' }>).notMade).toBe(2);
 	});
 
 	it('offers_nothing_without_the_right_or_in_the_archive', () => {

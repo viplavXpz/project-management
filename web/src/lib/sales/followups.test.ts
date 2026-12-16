@@ -31,15 +31,15 @@ describe('later today', () => {
 	it('says when the person comes back, on the rep clock', () => {
 		const now = new Date('2026-12-09T05:37:00Z'); // 11:07 in India
 		expect(laterTodayText({ follow_up_on: '2026-12-09', follow_up_time: '14:07:00' }, now, 'Asia/Kolkata')).toBe(
-			'Back on your list at 2:07 pm'
+			'Back on your list at 14:07'
 		);
 		expect(laterTodayText({ follow_up_on: '2026-12-10', follow_up_time: '09:00:00' }, now, 'Asia/Kolkata')).toBe(
-			'Back on your list Thursday at 9:00 am'
+			'Back on your list Thursday at 09:00'
 		);
 		// A London rep late on Wednesday: still Wednesday there.
 		const late = new Date('2026-12-09T23:30:00Z');
 		expect(laterTodayText({ follow_up_on: '2026-12-10', follow_up_time: '09:00:00' }, late, 'Europe/London')).toBe(
-			'Back on your list Thursday at 9:00 am'
+			'Back on your list Thursday at 09:00'
 		);
 		expect(laterTodayText({ follow_up_on: null, follow_up_time: null }, now, 'Asia/Kolkata')).toBe('Call saved');
 	});

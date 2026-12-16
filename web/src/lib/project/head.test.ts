@@ -40,7 +40,7 @@ describe('clientHead', () => {
 		expect(head.parent).toBeUndefined();
 	});
 	it('goes back to the list with two running projects, to the other one when archived', () => {
-		expect(clientHead(project, progress, [{ id: 'b', name: 'Beta' }]).parent).toEqual({ label: 'Projects', href: '/' });
+		expect(clientHead(project, progress, [{ id: 'b', name: 'Beta' }]).parent).toEqual({ label: 'Your projects', href: '/' });
 		expect(clientHead({ name: 'Alpha', archived: true } as never, progress, [{ id: 'b', name: 'Beta' }]).parent).toEqual({ label: 'Beta', href: '/projects/b' });
 	});
 });

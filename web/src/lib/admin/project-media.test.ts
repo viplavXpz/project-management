@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { filesText, keptLine, mediaDeletedLine, shortDay, sizeText } from './project-media';
 
 const base = {
@@ -11,21 +11,30 @@ const base = {
 };
 
 describe('project media wording', () => {
-	it('reads days in IST, with the year', () => {
+	// The one short day form (review 2.2) names the year only for another year than today's.
+	beforeAll(() => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-12-10T06:00:00Z'));
+	});
+	afterAll(() => vi.useRealTimers());
+
+	it('reads days in IST, with the year when it is another year', () => {
 		// 20:00 UTC on 1 Dec is 01:30 IST on 2 Dec.
-		expect(shortDay('2026-12-01T20:00:00Z')).toBe('2 Dec 2026');
+		expect(shortDay('2026-12-01T20:00:00Z')).toBe('Wed 2 Dec');
+		expect(shortDay('2027-01-01T06:00:00Z')).toBe('Fri 1 Jan 2027');
 	});
 
 	it('says who deleted and until when it can be restored (gate P-11: the year)', () => {
-		expect(mediaDeletedLine(base)).toBe('Media deleted on 2 Dec 2026 by Asha · Restore until 1 Jan 2027');
+		// The restore date falls in the next year, so it carries the year.
+		expect(mediaDeletedLine(base)).toBe('Media deleted on Wed 2 Dec by Asha · Restore until Fri 1 Jan 2027');
 	});
 
 	it('tells "being removed" from "removed" (gate P-11: the purged state)', () => {
 		expect(mediaDeletedLine({ ...base, restorable: false })).toBe(
-			'Media deleted on 2 Dec 2026 by Asha · Being removed from storage'
+			'Media deleted on Wed 2 Dec by Asha · Being removed from storage'
 		);
 		expect(mediaDeletedLine({ ...base, restorable: false, purged: true })).toBe(
-			'Media deleted on 2 Dec 2026 by Asha · Removed from storage'
+			'Media deleted on Wed 2 Dec by Asha · Removed from storage'
 		);
 	});
 
