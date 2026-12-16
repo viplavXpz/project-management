@@ -14,10 +14,10 @@ export const CATEGORIES: Record<CategoryKey, { label: string; description: strin
 		description: 'Answers about extra review rounds, and rounds that were not counted.',
 		side: 'client'
 	},
-	delivery: { label: 'Final files', description: 'Your final files are ready, or were taken back.', side: 'client' },
+	delivery: { label: 'Final files', description: 'Your final files are ready, or were replaced.', side: 'client' },
 	recorded_for_you: {
-		label: 'Decisions recorded for you',
-		description: 'The studio wrote down an answer you gave outside the portal.',
+		label: 'Your answers by phone or email',
+		description: 'The studio noted an answer you gave by phone, email or in a meeting.',
 		side: 'client'
 	},
 	studio_notes: { label: 'Notes from the studio', description: 'A note from your project contact.', side: 'client' },
