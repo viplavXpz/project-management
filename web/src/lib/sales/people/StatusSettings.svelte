@@ -221,9 +221,8 @@
 			<List label={label} count={group.length} columns={{ name: 'Name', detail: 'Set for this status', date: 'Short code', menu: true, dateWidth: '7rem' }} testid="status-list-{label === 'Active' ? 'active' : 'closed'}">
 				{#snippet side()}{#if label === 'Active'}<button type="button" class="btn quiet small" onclick={openNew} data-testid="new-status-add">Add a status</button>{/if}{/snippet}
 				{#each group as s (s.code)}
-					<div class="dim" class:hiddenrow={s.hidden}>
-						<ListRow name={s.label} detail={statusFlags(s)} date={s.short_code} dateWidth="7rem" menu={menu(s, list.indexOf(s))} onopen={() => openEdit(s)} dense testid="status-row-{s.code}" />
-					</div>
+					<!-- Lane E (13.4): the row is the list item itself, so the list is heard as a list. -->
+					<ListRow name={s.label} detail={statusFlags(s)} date={s.short_code} dateWidth="7rem" menu={menu(s, list.indexOf(s))} onopen={() => openEdit(s)} dense dim={s.hidden} testid="status-row-{s.code}" />
 				{/each}
 			</List>
 		{/snippet}
@@ -352,10 +351,7 @@
 	.addpick {
 		min-width: 14rem;
 	}
-	/* A hidden status is dimmed, and says "Hidden" in words too. */
-	.hiddenrow {
-		opacity: 0.6;
-	}
+	/* A hidden status is dimmed (ListRow's `dim`), and says "Hidden" in words too. */
 	.panel {
 		display: grid;
 		gap: var(--space-3);
