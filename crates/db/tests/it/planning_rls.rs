@@ -277,6 +277,77 @@ async fn milestone_constraints_hold(pool: PgPool) {
     );
 }
 
+/// Review of the lead page (minor 7): date order re-sorts a draft plan only. On a plan the client
+/// has (sent or confirmed) a date change leaves the positions alone: moving client milestones
+/// past each other there is `db::milestones::reorder`'s call (it takes the plan back), never a
+/// silent trigger's.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn date_order_resorts_a_draft_plan_only(pool: PgPool) {
+    let w = world(pool).await;
+    let model =
+        w.s.milestone(
+            w.p1,
+            2,
+            "Model review",
+            MilestoneKind::Review,
+            d(12, 10),
+            d(12, 12),
+        )
+        .await
+        .unwrap();
+    let positions = || {
+        let admin = w.db.admin.clone();
+        let (review, model) = (w.review.as_uuid(), model.as_uuid());
+        async move {
+            let r: i32 = sqlx::query_scalar("select position from app.milestones where id = $1")
+                .bind(review)
+                .fetch_one(&admin)
+                .await
+                .unwrap();
+            let m: i32 = sqlx::query_scalar("select position from app.milestones where id = $1")
+                .bind(model)
+                .fetch_one(&admin)
+                .await
+                .unwrap();
+            (r, m)
+        }
+    };
+    assert_eq!(positions().await, (0, 1), "date order");
+    let move_model = |start: NaiveDate, end: NaiveDate| {
+        let admin = w.db.admin.clone();
+        let model = model.as_uuid();
+        async move {
+            sqlx::query(
+                "update app.milestones set planned_start = $2, planned_end = $3 where id = $1",
+            )
+            .bind(model)
+            .bind(start)
+            .bind(end)
+            .execute(&admin)
+            .await
+            .unwrap();
+        }
+    };
+    for status in ["sent", "confirmed"] {
+        sqlx::query("update app.projects set plan_status = $2 where id = $1")
+            .bind(w.p1.as_uuid())
+            .bind(status)
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+        move_model(d(11, 20), d(11, 25)).await;
+        assert_eq!(positions().await, (0, 1), "{status}: not re-sorted");
+        move_model(d(12, 10), d(12, 12)).await;
+    }
+    sqlx::query("update app.projects set plan_status = 'draft' where id = $1")
+        .bind(w.p1.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    move_model(d(11, 20), d(11, 25)).await;
+    assert_eq!(positions().await, (1, 0), "draft: re-sorted");
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn an_agreed_date_changes_only_inside_a_declared_transaction(pool: PgPool) {
     let w = world(pool).await;
