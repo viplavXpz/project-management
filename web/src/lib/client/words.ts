@@ -232,16 +232,18 @@ export function deliveryLine(p: ClientProject, releasedOn: string | null | undef
 // ---- Project ---------------------------------------------------------------------------------
 
 /**
- * "Look review is running late: it was agreed for Tue 8 Dec. <the studio's reason> Delivery is
- * still planned for Wed 23 Dec." (UX review 11.2). `delivery`: the project's delivery date; it is
+ * "Look review is running late: it was agreed for Tue 8 Dec. <the studio's reason> We now
+ * expect it by Thu 10 Dec. Delivery is still planned for Wed 23 Dec." (UX review 11.2). `delivery`: the project's delivery date; it is
  * said only when it is another day, still ahead.
  */
 export function lateLine(late: NonNullable<ClientProject['late']>, today: string, delivery?: string | null): string {
 	const fact = `${late.milestone_name} is running late: it was agreed for ${rowDay(late.agreed_date, today)}.`;
 	const why = late.reason ? ` ${sentenceEnd(late.reason)}` : '';
+	// The studio's new date, when it gave one with the reason (and it is not past).
+	const expected = late.expected_on && late.expected_on >= today ? ` We now expect it by ${rowDay(late.expected_on, today)}.` : '';
 	const still =
 		delivery && delivery >= today && delivery !== late.agreed_date ? ` Delivery is still planned for ${rowDay(delivery, today)}.` : '';
-	return `${fact}${why}${still}`;
+	return `${fact}${why}${expected}${still}`;
 }
 
 /** A sentence that ends with a stop. */
