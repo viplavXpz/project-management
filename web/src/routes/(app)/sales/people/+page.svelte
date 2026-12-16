@@ -9,6 +9,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
+	import { listSearch } from '$lib/ui/table/address';
 	import { api, postJson } from '$lib/api/client';
 	import { rowDay } from '$lib/format';
 	import { onLive } from '$lib/live/connection.svelte';
@@ -142,7 +143,7 @@
 		stored = answer ? [...answer.views, ...answer.team] : [];
 		teamStartId = answer?.team_start_id ?? null;
 		const startRow = stored.find((v) => v.id === answer?.last_view_id) ?? stored.find((v) => v.id === answer?.team_start_id);
-		lookAt(new URLSearchParams(page.url.search), startRow);
+		lookAt(new URLSearchParams(listSearch()), startRow);
 	});
 
 	const changed = $derived(!sameView(view, saved));
@@ -274,7 +275,7 @@
 		untrack(() => {
 			if (written === null || search === written) return;
 			written = search;
-			lookAt(new URLSearchParams(page.url.search), stored.find((v) => v.id === currentId));
+			lookAt(new URLSearchParams(listSearch()), stored.find((v) => v.id === currentId));
 		});
 	});
 	$effect(() => {

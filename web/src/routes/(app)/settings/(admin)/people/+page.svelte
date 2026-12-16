@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { replaceState } from '$app/navigation';
+	import { replaceState, snapshot } from '$app/navigation';
 	import { api } from '$lib/api/client';
 	import { errorText } from '$lib/admin/errors';
 	import { afterSentence, beforeSentence, type PeopleNotice } from '$lib/admin/people-notices';
@@ -332,6 +332,12 @@
 	let query = $state('');
 	let seen = $state('');
 	let roleFilter = $state(page.url.searchParams.get('role') ?? '');
+	// Review 5.1: Back to this list (from a person's page) brings the search and filters back with it.
+	snapshot<{ query: string; seen: string; roleFilter: string }>({
+		id: 'settings-people-search',
+		capture: () => ({ query, seen, roleFilter }),
+		restore: (v) => ({ query, seen, roleFilter } = v)
+	});
 	const searching = $derived(data.users.length > SEARCH_FROM || !!roleFilter);
 	const cut = $derived(searching && (!!query.trim() || !!seen || !!roleFilter));
 	const found = $derived(

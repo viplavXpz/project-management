@@ -43,6 +43,7 @@
 	import { adminAccess } from '$lib/admin/access';
 	import { healthDot, refreshHealthDot } from '$lib/admin/health-dot.svelte';
 	import { page } from '$app/state';
+	import { listAddress } from '$lib/ui/table/address';
 	import Loading from '$lib/client/Loading.svelte';
 	import NavProgress from '$lib/ui/NavProgress.svelte';
 	import { trackBack } from '$lib/ui/back-history.svelte';
@@ -213,7 +214,7 @@
 	});
 
 	// "Back to app" from Settings: the last page outside it, in this tab.
-	afterNavigate(() => lastOutside.note(page.url.pathname + page.url.search));
+	afterNavigate(() => lastOutside.note(listAddress()));
 
 	// The setup checklist (studio side only: a client's is Not found): read once per page load,
 	// and again after the person leaves a Settings page, where every item is fixed (`rereadAfter`;

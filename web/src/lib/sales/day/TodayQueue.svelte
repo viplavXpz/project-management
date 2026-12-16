@@ -13,6 +13,7 @@
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { page } from '$app/state';
+	import { listSearch } from '$lib/ui/table/address';
 	import { replaceState } from '$app/navigation';
 	import { api } from '$lib/api/client';
 	import ActionButton from '$lib/ui/ActionButton.svelte';
@@ -162,7 +163,7 @@
 		untrack(() => {
 			if (openedWith === json) return;
 			openedWith = json;
-			views.open(new URLSearchParams(page.url.search), answer);
+			views.open(new URLSearchParams(listSearch()), answer);
 		});
 	});
 

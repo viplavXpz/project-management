@@ -46,7 +46,7 @@
 	import { createVirtualizer, defaultRangeExtractor } from '@tanstack/svelte-virtual';
 	import { get } from 'svelte/store';
 	import { tick, untrack, type Snippet } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, snapshot } from '$app/navigation';
 	import EmptyState from '../EmptyState.svelte';
 	import Popover from '../Popover.svelte';
 	import {
@@ -369,6 +369,31 @@
 		const items = $virt.getVirtualItems();
 		const last = items[items.length - 1];
 		if (last && last.index >= count - 30) untrack(() => void rows.loadMore());
+	});
+
+	// ---- Back keeps the place (review 5.1) -----------------------------------------------------
+	// Leaving for a row and coming Back: as many rows as were loaded are read again, then the grid
+	// (and on a phone the window) scrolls to where it was. Kept with the history entry.
+	type Place = { top: number; y: number; n: number };
+	let comeBack = $state<Place | null>(null);
+	snapshot<Place>({
+		id: `data-table:${label}`,
+		capture: () => ({ top: scroller?.scrollTop ?? 0, y: window.scrollY, n: rows.items.length }),
+		restore: (v) => (comeBack = v && (v.top > 0 || v.y > 0) ? v : null)
+	});
+	$effect(() => {
+		const want = comeBack;
+		if (!want) return;
+		if (rows.error) return void (comeBack = null);
+		if (!rows.ready || rows.loading) return;
+		if (rows.items.length < want.n && rows.hasMore) return void untrack(() => rows.loadMore());
+		comeBack = null;
+		void tick().then(() =>
+			requestAnimationFrame(() => {
+				if (scroller) scroller.scrollTop = want.top;
+				if (want.y > 0) window.scrollTo(0, want.y);
+			})
+		);
 	});
 
 	// ---- Cells: selection, editing, saving -----------------------------------------------------
