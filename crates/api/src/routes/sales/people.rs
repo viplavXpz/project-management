@@ -431,7 +431,7 @@ pub struct SentView {
 
 /// One of the studio's projects for the company, as sales sees it (name, stage, delivery).
 #[derive(Debug, Serialize, utoipa::ToSchema)]
-pub struct CompanyProjectView {
+pub struct LeadProjectView {
     pub name: String,
     /// `setting_up`, `in_production` or `delivered`.
     pub state: String,
@@ -458,7 +458,7 @@ pub struct LeadCompanyView {
     pub phone: Option<String>,
     pub founded_year: Option<i16>,
     /// The newest three of the studio's projects for it, as sales may see them.
-    pub projects: Vec<CompanyProjectView>,
+    pub projects: Vec<LeadProjectView>,
     /// How many projects there are in all.
     pub project_count: i64,
     /// The other reps' people there: name, job title and rep only.
@@ -674,7 +674,7 @@ async fn lead_company(
         projects: projects
             .into_iter()
             .take(3)
-            .map(|p| CompanyProjectView {
+            .map(|p| LeadProjectView {
                 name: p.name,
                 state: p.state,
                 delivery_on: p.delivery_on,
@@ -2364,7 +2364,7 @@ async fn statuses(
         LastNoteView,
         LastCallView,
         SentView,
-        CompanyProjectView,
+        LeadProjectView,
         LeadCompanyView,
         CountriesInUse,
         IdResponse,

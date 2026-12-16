@@ -230,17 +230,20 @@ fn company_facts(c: &ApolloContact, default_country: &str) -> Option<CompanyFact
             .or_else(|| clean(&o.sanitized_phone))
             .or_else(|| clean(&o.phone))
     };
-    let phone = phone_text(org)
-        .or_else(|| phone_text(acc))
-        .and_then(|t| {
-            parse_phone(&t, Some(country_code.as_deref().unwrap_or(default_country))).ok()
-        })
-        .map(|p| p.e164);
-    let founded_year = [org, acc]
+    // Each fact is read whole from the organization, then the account: junk on the
+    // organization ("n/a") must not hide a good value on the account.
+    let region = Some(country_code.as_deref().unwrap_or(default_country));
+    let phone = [org, acc]
         .into_iter()
-        .find_map(|o| o.founded_year.as_ref().and_then(value_text))
-        .and_then(|t| t.parse::<i16>().ok())
-        .filter(|y| (1600..=2100).contains(y));
+        .find_map(|o| phone_text(o).and_then(|t| parse_phone(&t, region).ok()))
+        .map(|p| p.e164);
+    let founded_year = [org, acc].into_iter().find_map(|o| {
+        o.founded_year
+            .as_ref()
+            .and_then(value_text)
+            .and_then(|t| t.parse::<i16>().ok())
+            .filter(|y| (1600..=2100).contains(y))
+    });
     let first_code = |f: fn(&ApolloOrganization) -> &Option<Vec<serde_json::Value>>| {
         [org, acc].into_iter().find_map(|o| {
             f(o).as_ref()
@@ -406,6 +409,17 @@ mod tests {
         assert_eq!(f.sic_code.as_deref(), Some("7371"));
         assert_eq!(f.naics_code, None);
         assert_eq!(row.time_zone, None);
+    }
+
+    #[test]
+    fn a_junk_switchboard_on_the_organization_falls_back_to_the_account() {
+        let row = from_contact(&contact(serde_json::json!({
+            "id": "ap9", "first_name": "Ravi",
+            "organization": {"name": "Acme", "phone": "n/a"},
+            "account": {"phone": "+91 98765 43210", "country": "India"}
+        })));
+        let f = row.company_facts.expect("facts");
+        assert_eq!(f.phone.as_deref(), Some("+919876543210"));
     }
 
     #[test]

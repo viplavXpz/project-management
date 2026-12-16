@@ -27068,7 +27068,7 @@
           "projects": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/CompanyProjectView"
+              "$ref": "#/components/schemas/LeadProjectView"
             },
             "description": "The newest three of the studio's projects for it, as sales may see them."
           },
@@ -27090,6 +27090,30 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "LeadProjectView": {
+        "type": "object",
+        "description": "One of the studio's projects for the company, as sales sees it (name, stage, delivery).",
+        "required": [
+          "name",
+          "state"
+        ],
+        "properties": {
+          "delivery_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "`setting_up`, `in_production` or `delivered`."
           }
         }
       },

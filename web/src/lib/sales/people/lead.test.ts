@@ -89,8 +89,12 @@ describe('review focus 5: Back on the lead page from a new tab or a notification
 		const { fileURLToPath } = await import('node:url');
 		const { backLink } = await import('$lib/ui/back');
 		const page = readFileSync(fileURLToPath(new URL('../../../routes/(app)/sales/people/[id]/+page.svelte', import.meta.url)), 'utf8');
-		// Leads (the glossary's name, review 2.1), outside the calling layout; opened from Today (?queue=today), Today (Task F3).
-		expect(page).toContain("parent={queued ? { label: 'Today', href: '/sales/today' } : { label: 'Leads', href: '/sales/people' }}");
+		// Leads (the glossary's name, review 2.1), outside the calling layout. Opened from Today
+		// (?queue=today) the queue bar replaces the crumb and its own back link goes to Today.
+		expect(page).toContain("<BackLink parent={{ label: 'Leads', href: '/sales/people' }} />");
+		expect(page).toMatch(/\{#if queued\}[\s\S]*<QueueBar[\s\S]*\{:else\}[\s\S]*<BackLink/);
+		const bar = readFileSync(fileURLToPath(new URL('../day/QueueBar.svelte', import.meta.url)), 'utf8');
+		expect(bar).toMatch(/<a class="back" href=\{backHref\}[^>]*>.*Today<\/a>/);
 		const origin = 'https://portal.example';
 		const parent = { label: 'Leads', href: '/sales/people' };
 		const here = `${origin}/sales/people/p1`;

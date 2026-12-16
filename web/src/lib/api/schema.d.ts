@@ -8207,11 +8207,19 @@ export interface components {
              */
             project_count: number;
             /** @description The newest three of the studio's projects for it, as sales may see them. */
-            projects: components["schemas"]["CompanyProjectView"][];
+            projects: components["schemas"]["LeadProjectView"][];
             /** @description The sales part's industry words, as typed (sales readers only). */
             segment?: string | null;
             sub_segment?: string | null;
             website?: string | null;
+        };
+        /** @description One of the studio's projects for the company, as sales sees it (name, stage, delivery). */
+        LeadProjectView: {
+            /** Format: date */
+            delivery_on?: string | null;
+            name: string;
+            /** @description `setting_up`, `in_production` or `delivered`. */
+            state: string;
         };
         LeadSettings: {
             board: components["schemas"]["BoardRules"];
