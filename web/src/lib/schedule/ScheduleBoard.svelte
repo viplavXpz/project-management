@@ -341,7 +341,7 @@
 				>
 				<span class="fixes">
 					{#each g.clashes as c (c.key)}
-						<button type="button" class="btn quiet small" aria-label="Reassign: {c.person}, {c.jobs.length} at once, {formatRange(c.start, c.end)}" onclick={() => resolveClash(c)}
+						<button type="button" class="btn quiet small" aria-label="Reassign {formatRange(c.start, c.end)}: {c.person}, {c.jobs.length} at once" onclick={() => resolveClash(c)}
 							>{g.clashes.length > 1 ? `Reassign ${formatRange(c.start, c.end)}` : 'Reassign'}</button
 						>
 					{/each}

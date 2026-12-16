@@ -45,7 +45,7 @@
 
 <div class="people" data-testid="company-people">
 	<List label="Leads" count={people.length} columns={showOwner ? { name: 'Lead', detail: 'Job title', next: 'Rep', date: anyDate ? 'Follow-up' : undefined, status: 'Status', statusWidth: '15rem' } : undefined}>
-		{#snippet side()}<button type="button" class="btn quiet" onclick={() => (adding = true)} data-testid="add-colleague" aria-label="Add a lead at {companyName}">Add lead</button>{/snippet}
+		{#snippet side()}<button type="button" class="btn quiet" onclick={() => (adding = true)} data-testid="add-colleague" aria-label="Add lead at {companyName}">Add lead</button>{/snippet}
 		{#snippet empty()}<EmptyState line="Nobody else at {companyName} yet." />{/snippet}
 		{#each people as p (p.id)}
 			<ListRow name={p.name} href="/sales/people/{p.id}" statusWidth="15rem" detail={p.job_title ?? ''} next={showOwner ? (p.owner_name ?? 'Nobody') : undefined} date={anyDate ? (p.follow_up_on ? `Follow-up ${rowDay(p.follow_up_on)}` : '') : undefined} testid="colleague-row">
