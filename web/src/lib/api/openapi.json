@@ -1397,6 +1397,49 @@
         ]
       }
     },
+    "/api/admin/users/{id}/leads": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "leads",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LedProject"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/admin/users/{id}/make-freelancer": {
       "post": {
         "tags": [
@@ -1440,7 +1483,7 @@
             "description": ""
           },
           "422": {
-            "description": "already_a_freelancer, role_not_allowed_for_freelancer, freelancer_requires_assigned_scope, end_date_required, access_end_invalid, move_leads_first, own_role, unknown_role, role_exceeds_actor, last_admin"
+            "description": "leads_projects, hand_over_not_eligible, already_a_freelancer, role_not_allowed_for_freelancer, freelancer_requires_assigned_scope, end_date_required, access_end_invalid, move_leads_first, own_role, unknown_role, role_exceeds_actor, last_admin"
           }
         },
         "security": [
@@ -2039,6 +2082,34 @@
             "description": "Always"
           }
         }
+      }
+    },
+    "/api/calendar/days": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "days",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkingDaysView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/companies": {
@@ -4128,7 +4199,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/PersonRef"
+                    "$ref": "#/components/schemas/AssignablePerson"
                   }
                 }
               }
@@ -6413,6 +6484,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CreatedMilestone"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/milestones/order": {
+      "put": {
+        "tags": [
+          "planning"
+        ],
+        "summary": "UX D4: how the plan's milestones are ordered. Choosing date order sorts them now, with the same\nrules as a reorder by hand (a sent plan is taken back when client milestones change places).",
+        "operationId": "set_order",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditResult"
                 }
               }
             }
@@ -17738,6 +17863,55 @@
           }
         }
       },
+      "AssignablePerson": {
+        "type": "object",
+        "description": "Someone a milestone or task can be given to (UX 10.1: with their role and how busy they are).",
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "properties": {
+          "access_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "A freelancer's last day."
+          },
+          "busy_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "On how many of the next 5 working days something is booked; absent for the caller.",
+            "minimum": 0
+          },
+          "free_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first of those days with nothing booked."
+          },
+          "name": {
+            "type": "string"
+          },
+          "role_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their role's name (\"Artist\")."
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "AssigneeBody": {
         "type": "object",
         "required": [
@@ -20594,6 +20768,14 @@
           "checked_last"
         ],
         "properties": {
+          "access_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "UX 10.1: a freelancer's last day."
+          },
           "busy_days": {
             "type": "integer",
             "format": "int32",
@@ -20621,6 +20803,13 @@
           "on_project": {
             "type": "boolean",
             "description": "On the project already. Anyone else gets access with the work, and loses it with the last\nof it."
+          },
+          "role_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "UX 10.1: the name of their role (\"Artist\")."
           },
           "suggested": {
             "type": "boolean",
@@ -25546,7 +25735,8 @@
           "resend_invitation",
           "fix_double_booking",
           "archive_project",
-          "record_answer"
+          "record_answer",
+          "assign_people"
         ]
       },
       "HomeProjectView": {
@@ -26552,6 +26742,23 @@
           }
         }
       },
+      "LedProject": {
+        "type": "object",
+        "description": "A running project someone leads (UX 12.3).",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "LeftOutView": {
         "type": "object",
         "required": [
@@ -26672,6 +26879,17 @@
             ],
             "format": "date",
             "description": "Required: the last day they can sign in (today, IST, or later)."
+          },
+          "hand_over_to": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserId",
+                "description": "UX 12.3: who takes over the projects the person leads (`GET …/leads`): freelancers do not\nrun projects. Required when they lead any (`422 leads_projects`)."
+              }
+            ]
           },
           "role_id": {
             "$ref": "#/components/schemas/RoleId"
@@ -29106,18 +29324,15 @@
       "OrderBody": {
         "type": "object",
         "required": [
-          "ids"
+          "order"
         ],
         "properties": {
-          "ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "List ids, highest priority first."
+          "order": {
+            "type": "string",
+            "description": "`date`: by start date, Final delivery last (sorted now and after every change); `manual`:\nas it stands, moved by hand."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "OverviewChange": {
         "type": "object",
@@ -29429,6 +29644,17 @@
           "number": {
             "type": "integer",
             "format": "int32"
+          },
+          "share_due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "UX 6.1: shared and still in its hold (it can be undone until then): when it goes."
+          },
+          "share_undo": {
+            "type": "boolean",
+            "description": "That share was asked by the caller, or the caller holds `version.share`: they may undo it."
           },
           "with_client": {
             "type": "boolean",
@@ -31552,6 +31778,23 @@
           }
         }
       },
+      "ProjectLead": {
+        "type": "object",
+        "description": "The person who leads a project.",
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "ProjectListDoc": {
         "oneOf": [
           {
@@ -31611,6 +31854,17 @@
           "milestones"
         ],
         "properties": {
+          "lead": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectLead",
+                "description": "UX 10.9: who leads the project (the client's contact at the studio, else whoever made it),\nfor callers who may see artist names."
+              }
+            ]
+          },
           "milestones": {
             "type": "array",
             "items": {
@@ -31924,7 +32178,8 @@
           "stage",
           "health",
           "turn",
-          "created_on"
+          "created_on",
+          "milestone_order"
         ],
         "properties": {
           "archived": {
@@ -31991,6 +32246,10 @@
               "string",
               "null"
             ]
+          },
+          "milestone_order": {
+            "type": "string",
+            "description": "UX D4: `date` (milestones follow their start dates, Final delivery last) or `manual`."
           },
           "name": {
             "type": "string"
@@ -35801,6 +36060,55 @@
           }
         }
       },
+      "ShareHold": {
+        "type": "object",
+        "description": "A share the caller asked for that has not gone to the client yet.",
+        "required": [
+          "project_id",
+          "project_name",
+          "milestone_id",
+          "milestone_name",
+          "version_id",
+          "number",
+          "due_at"
+        ],
+        "properties": {
+          "client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number the client will read, when it was shared before."
+          },
+          "due_at": {
+            "type": "string"
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The studio's number (\"Draft 2\")."
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "SharePending": {
         "type": "object",
         "description": "A share that waits for its time.",
@@ -36368,7 +36676,9 @@
           "today",
           "needs_you",
           "waiting",
-          "running"
+          "running",
+          "sharing",
+          "sees_all"
         ],
         "properties": {
           "needs_you": {
@@ -36384,6 +36694,17 @@
               "$ref": "#/components/schemas/RunningProject"
             },
             "description": "Every project that is not archived: late, at risk, on track, delivered; then by next date."
+          },
+          "sees_all": {
+            "type": "boolean",
+            "description": "UX 10.5: the caller's role reaches every project of the studio (not only the ones they are\non), so \"Running\" is the whole studio's."
+          },
+          "sharing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShareHold"
+            },
+            "description": "UX 6.1: the caller's own shares still in their hold, soonest first: each can be undone\n(`DELETE …/versions/{version_id}/share`) until `due_at`."
           },
           "today": {
             "type": "string",
@@ -36748,6 +37069,7 @@
           "extra_round",
           "unassigned_feedback",
           "version_ready_to_share",
+          "nobody_on_it",
           "client_late",
           "plan_not_sent",
           "client_not_signed_in",
@@ -36763,14 +37085,34 @@
         "required": [
           "user_id",
           "name",
-          "is_freelancer"
+          "is_freelancer",
+          "role_name",
+          "creator",
+          "contact",
+          "reaches_all"
         ],
         "properties": {
+          "contact": {
+            "type": "boolean",
+            "description": "The client's contact at the studio."
+          },
+          "creator": {
+            "type": "boolean",
+            "description": "They made the project."
+          },
           "is_freelancer": {
             "type": "boolean"
           },
           "name": {
             "type": "string"
+          },
+          "reaches_all": {
+            "type": "boolean",
+            "description": "Their role reaches every project (a Lead): nothing to take them off; they stay on it."
+          },
+          "role_name": {
+            "type": "string",
+            "description": "UX 10.7: their role's name (\"Lead Artist\")."
           },
           "user_id": {
             "type": "string",
@@ -39889,6 +40231,32 @@
             "type": "string",
             "format": "date",
             "description": "The Sunday that ends this week."
+          }
+        }
+      },
+      "WorkingDaysView": {
+        "type": "object",
+        "description": "The studio's working days and holidays, for anyone in the studio (UX 10.10: date pickers mark\nholidays the way the Schedule does). Clients get the uniform `404`.",
+        "required": [
+          "weekdays",
+          "holidays"
+        ],
+        "properties": {
+          "holidays": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          "weekdays": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "ISO weekdays, 1 = Monday ... 7 = Sunday, ascending."
           }
         }
       },
