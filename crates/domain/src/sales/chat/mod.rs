@@ -7,5 +7,7 @@ pub mod templates;
 pub mod window;
 
 pub use inbox::InboxFilter;
-pub use templates::{FillPerson, MergeVar, TemplateError, fill, render_preview, validate_template};
+pub use templates::{
+    FillPerson, MergeVar, TemplateError, fill, normalize_codes, render_preview, validate_template,
+};
 pub use window::{SendBlock, Window, check_send, window};
