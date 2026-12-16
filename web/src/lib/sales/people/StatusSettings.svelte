@@ -336,9 +336,10 @@
 		color: var(--text-2);
 		font-variant-numeric: tabular-nums;
 	}
+	/* An icon-sized target: 32, 44 on touch (review 4.4). */
 	.x {
-		min-width: 28px;
-		min-height: 28px;
+		min-width: var(--hit-icon);
+		min-height: var(--hit-icon);
 		border: 0;
 		border-radius: var(--radius-round);
 		background: none;

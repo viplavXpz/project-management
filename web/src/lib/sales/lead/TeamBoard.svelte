@@ -71,6 +71,12 @@
 </List>
 
 <style>
+	/* The flag's link is a compact target around the pill: 28, 36 on touch (review 4.4). */
+	.late {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--hit-s);
+	}
 	.what {
 		display: none;
 	}

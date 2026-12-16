@@ -192,8 +192,9 @@
 			grid-row: 1;
 			grid-column: 1 / -1;
 		}
+		/* A row's link is a compact target: 36 on touch (review 4.4). */
 		.label {
-			min-height: 28px;
+			min-height: var(--hit-s);
 		}
 		/* The project's name has a line of its own: a name never breaks one letter to a line. */
 		td:last-child {

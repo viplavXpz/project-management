@@ -46,8 +46,9 @@
 {/if}
 
 <style>
+	/* The compact button's size: 28, 36 on touch (review 4.1, 4.4). */
 	.assign.empty :global(.ui-inline) {
-		min-height: 32px;
+		min-height: var(--hit-s);
 		min-width: 0;
 		padding: 0 var(--space-3);
 		border: 1px solid var(--control-line);

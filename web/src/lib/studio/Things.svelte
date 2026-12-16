@@ -306,8 +306,9 @@
 		position: relative;
 		display: grid;
 		/* Every row has the same columns (each row is its own grid): a fixed one for the button and
-		   room for "⋯" even when a row has none, so the detail starts at the same place on every row. */
-		grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.6fr) 10rem var(--hit);
+		   room for "⋯" even when a row has none, so the detail starts at the same place on every row.
+		   Wide enough for the longest one-line button, "Record the client's answer" (review 4.1). */
+		grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.6fr) 14rem var(--hit);
 		align-items: center;
 		gap: 0 var(--space-4);
 		min-height: var(--row);
@@ -382,6 +383,10 @@
 	.action {
 		justify-self: end;
 		max-width: 100%;
+	}
+	/* A row's button is one line, never two (review 4.1). */
+	.action :global(.btn) {
+		white-space: nowrap;
 	}
 	.problem {
 		grid-column: 1 / -1;

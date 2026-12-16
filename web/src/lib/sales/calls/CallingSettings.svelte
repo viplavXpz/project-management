@@ -355,9 +355,10 @@
 		background: var(--surface-2);
 		color: var(--text-strong);
 	}
+	/* An icon-sized target: 32, 44 on touch (review 4.4). */
 	.x {
-		min-width: 24px;
-		min-height: 24px;
+		min-width: var(--hit-icon);
+		min-height: var(--hit-icon);
 		border: 0;
 		border-radius: var(--radius-round);
 		background: none;

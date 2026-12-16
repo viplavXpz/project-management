@@ -139,7 +139,11 @@
 		display: block;
 		color: var(--text);
 	}
+	/* A compact target: 28, 36 on touch (review 4.4). */
 	.people-link {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--hit-s);
 		margin-left: var(--space-2);
 	}
 	.tag-phone {
