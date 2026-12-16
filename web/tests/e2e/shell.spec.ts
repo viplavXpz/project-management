@@ -484,6 +484,14 @@ test('a call survives People, Settings, Back to app, Find and a lead, and on a p
 
 	await page.setViewportSize(PHONE);
 	await stillOn('a phone');
+	// On a phone the lead's own bar (Call · Log outcome · …) stands where the app's menu does: Back
+	// leads out of the lead, to the menu and its More.
+	await expect(page.getByTestId('lead-bar')).toBeVisible();
+	await expect(bottomBar(page)).toHaveCount(0);
+	await page.getByTestId('back-link').click();
+	await hydrated(page);
+	await expect(bottomBar(page)).toBeVisible();
+	await stillOn('Back from a lead on a phone');
 	await openMore(page);
 	await page.keyboard.press('Escape');
 	await expect(moreSheet(page)).toHaveCount(0);

@@ -251,13 +251,18 @@ function dayIn(zone: string, days = 0): string {
 	return new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 }
 
+/** The WhatsApp messages: the Inbox's thread, or on the lead's page the Activity list that holds them. */
+const waThread = (page: Page) => page.getByTestId('wa-thread').or(page.getByTestId('activity'));
+
 const personIdOf = (page: Page) => page.url().split('?')[0].split('/').pop()!;
 
-/** Press the page's main Call button: "Call +91…" (browser calling) or "Call from my phone". */
+/** Press the page's main Call button: "Call" (browser calling) or "Call from my phone". On a phone
+ *  the lead's bar shows just "Call", with the full words as its name. */
 async function startCall(page: Page): Promise<'browser' | 'phone'> {
 	const main = page.getByTestId('call-main');
 	await expect(main).toBeVisible();
-	const phone = /^Call from my phone/.test((await main.innerText()).trim());
+	const words = ((await main.getAttribute('aria-label')) ?? (await main.innerText())).trim();
+	const phone = /^Call from my phone/.test(words);
 	await main.click();
 	return phone ? 'phone' : 'browser';
 }
@@ -314,16 +319,16 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		const first = f.people.find((p) => p.owner_id === f.rep_a.id)!;
 		await page.goto(`/sales/people/${first.id}`);
 		await hydrated(page);
-		// The connect prompt lives in the Email tab (and the Book meeting dialog).
-		await page.getByRole('tab', { name: 'Email' }).click();
+		// The connect prompt lives in the Email box of Activity (and the Book meeting dialog).
+		await page.getByTestId('compose-email').click();
 		await expect(page.getByTestId('connect-google-button').first()).toBeVisible();
 		await rec.shot(page, 'email-tab-not-connected');
-		await rec.check(page, 'Person page, Email tab, not connected');
+		await rec.check(page, 'Person page, Email box, not connected');
 		await connectGoogle(page, f.rep_a.email, `/sales/people/${first.id}`);
 		await hydrated(page);
 		rec.note(`after Google consent the rep is back on ${page.url().replace(WEB, '')}`);
 		await rec.shot(page, 'back-from-google');
-		await page.getByRole('tab', { name: 'Email' }).click();
+		await page.getByTestId('compose-email').click();
 		await expect(page.getByTestId('email-tab')).toBeVisible();
 		await expect(page.getByTestId('connect-google-button')).toHaveCount(0);
 	});
@@ -490,21 +495,21 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 			await rec.shot(page, 'inbox-open');
 			await rec.check(page, 'Inbox, a row open');
 		} else {
-			// The rep works round it: the person's WhatsApp tab.
+			// The rep works round it: the person's WhatsApp box and the messages in Activity.
 			const badge = await mainNav(page).getByRole('link', { name: itemName('Inbox') }).getAttribute('aria-label').catch(() => '(none)');
 			rec.note(`Inbox tab count while the page is broken: ${badge}`);
 			await page.goto(`/sales/people/${second}?tab=whatsapp`);
 			await hydrated(page);
 		}
-		await expect(page.getByTestId('wa-thread')).toContainText('pricing');
+		await expect(waThread(page)).toContainText('pricing');
 		await rec.shot(page, 'whatsapp-thread');
-		await rec.check(page, broken ? 'Person page, WhatsApp tab' : 'Inbox, thread');
+		await rec.check(page, broken ? 'Person page, WhatsApp box' : 'Inbox, thread');
 	});
 
 	await test.step('answer on WhatsApp', async () => {
 		await page.getByTestId('wa-text').fill('Happy to. I will send the price sheet before our meeting.');
 		await page.getByTestId('wa-text').press('Enter');
-		await expect(page.getByTestId('wa-thread')).toContainText('price sheet');
+		await expect(waThread(page)).toContainText('price sheet');
 		await rec.shot(page, 'whatsapp-answered');
 		const inbox = (await (await page.request.get('/api/sales/inbox')).json()) as { items: { name: string; channels: { channel: string }[] }[] };
 		rec.note(`inbox after the WhatsApp answer: ${JSON.stringify(inbox.items.map((i) => [i.name, i.channels.map((c) => c.channel)]))}`);

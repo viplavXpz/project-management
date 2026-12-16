@@ -59,8 +59,8 @@
  * | lib/sales/day/HandOverDialog.svelte | sales: hand over |
  * | lib/sales/day/RepTable.svelte (R19) | sales: rep settings |
  * | lib/sales/people/StatusSettings.svelte | sales: status edit, status delete |
- * | lib/sales/people/PersonHeader.svelte (R19) | sales: add number, correct number |
- * | routes/(app)/sales/people/[id]/+page.svelte (the outcome sheet) | sales: outcome sheet (phone only: a laptop shows the form beside the page) |
+ * | lib/sales/people/PersonHeader.svelte (R19) | sales: add number (its menu's "Add a number…"), correct number |
+ * | routes/(app)/sales/people/[id]/+page.svelte (the outcome sheet; the Edit dialog, 16 Dec) | sales: outcome sheet (phone only: a laptop shows the form beside the page); sales: edit details |
  * | lib/upload/AddFiles.svelte | files: add files |
  * | lib/project/DeliveryList.svelte | files: delivery list |
  * | lib/work/PassOnDialog.svelte (R19) | files: pass on |
@@ -1002,16 +1002,32 @@ export const DIALOGS: DialogRow[] = [
 		key: 'add number',
 		file: 'lib/sales/people/PersonHeader.svelte (R19)',
 		who: "Sales lead, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
-		where: '/sales/people/{lead}, "Add a number"',
+		where: '/sales/people/{lead}, the number\'s menu > Add a number…',
 		shell: 'sidebar',
 		mainName: 'Add number (add-number-save)',
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.sales_lead.email);
 			await go(c.page, `/sales/people/${c.world.detail.sales_person}`);
-			return press(c.page.getByTestId('add-number'));
+			return numberMenu(c.page, 'Add a number…');
 		},
 		dialog: dialogNamed('Add a number'),
 		main: (d) => d.getByTestId('add-number-save')
+	},
+	{
+		family: 'sales',
+		key: 'edit details',
+		file: 'routes/(app)/sales/people/[id]/+page.svelte (the Edit dialog, 16 Dec)',
+		who: "Sales lead, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
+		where: '/sales/people/{lead}, the brief\'s Edit',
+		shell: 'sidebar',
+		mainName: 'Done (edit-done)',
+		open: async (c) => {
+			await signInAs(c.page, c.world.people.sales_lead.email);
+			await go(c.page, `/sales/people/${c.world.detail.sales_person}`);
+			return press(c.page.getByTestId('person-edit'));
+		},
+		dialog: dialogNamed(/^Edit /),
+		main: (d) => d.getByTestId('edit-done')
 	},
 	{
 		family: 'sales',
@@ -1128,13 +1144,16 @@ export const DIALOGS: DialogRow[] = [
 		key: 'inline edit sheet',
 		file: 'lib/ui/InlineEdit.svelte',
 		who: "Sales lead, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
-		where: "/sales/people/{lead}, Job title",
+		where: "/sales/people/{lead}, the brief's Edit, Job title",
 		shell: 'sidebar',
 		mainName: 'Save',
 		skip: { laptop: 'from 768 px a field is edited in place, not in a dialog' },
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.sales_lead.email);
 			await go(c.page, `/sales/people/${c.world.detail.sales_person}`);
+			// The details are edited in the Edit dialog now; on a phone the field opens its sheet over it.
+			await c.page.getByTestId('person-edit').click();
+			await expect(c.page.getByRole('dialog', { name: /^Edit / })).toBeVisible();
 			return press(c.page.getByTestId('edit-job-title').getByRole('button').first());
 		},
 		dialog: dialogNamed('Job title'),

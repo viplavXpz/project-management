@@ -151,7 +151,7 @@ test('an incoming ring shows the caller name', async ({ page, request }) => {
 	await expect(card.getByRole('button', { name: 'Decline' })).toBeVisible();
 });
 
-test('the Calls tab plays a recording @integration', async ({ page, request }) => {
+test('the Calls filter in Activity plays a recording @integration', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	const anita = anitaOf(f);
 	await callingOn(request, f.rep_a.id);
@@ -176,12 +176,12 @@ test('the Calls tab plays a recording @integration', async ({ page, request }) =
 		recording_url: url
 	});
 	await page.getByTestId('call-hang-up').click();
-	// The outcome form opens in the page by itself, with focus in it; the tabs sit under it.
+	// The outcome form opens in the page by itself, with focus in it; Activity sits under it.
 	const wrap = page.getByTestId('outcome-form');
 	await expect(wrap).toBeVisible({ timeout: 15_000 });
-	await page.getByRole('tab', { name: 'Calls' }).click();
-	await expect(page.getByTestId('calls-tab')).toContainText('Answered');
-	await page.getByRole('button', { name: 'Play' }).click({ timeout: 30_000 });
+	await page.getByTestId('activity-filter-calls').click();
+	await expect(page.getByTestId('activity')).toContainText('Answered');
+	await page.getByTestId('call-play').click({ timeout: 30_000 });
 	await expect(page.getByTestId('call-recording')).toBeVisible();
 });
 

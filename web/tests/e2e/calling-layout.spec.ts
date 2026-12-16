@@ -1,16 +1,18 @@
 /**
- * The calling layout (UI redesign Part 4, Task F3): a lead opened from Today (`?queue=today`)
- * shows Today's queue as a 280 px column at its left; Save and next goes to the queue's next lead;
- * the column follows Today's live hints; on a phone a line under the header; the phone offline
- * says so with Reconnect and Call from my phone; a call is never cut by moving from lead to lead;
- * the sidebar folds by itself under 1,500 px while the column is open. Plan Review Focus 4: the
- * next lead moved away, the last lead, the queue opened from anywhere else.
+ * The calling layout (UI redesign Part 4, Task F3; the queue became a bar on 16 Dec 2026): a lead
+ * opened from Today (`?queue=today`) shows Today's queue as a bar across the top ("Lead 3 of 14",
+ * Next, Skip, the whole list on demand under "All 14"); Save and next goes to the queue's next lead;
+ * the list follows Today's live hints; on a phone a short bar ("3 of 14 · Next: Arjun") and the
+ * lead's own action bar instead of the app's menu; the phone offline says so with Reconnect and
+ * Call from my phone; a call is never cut by moving from lead to lead; the sidebar no longer folds
+ * by itself. Plan Review Focus 4: the next lead moved away, the last lead, the queue opened from
+ * anywhere else.
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import { callingOn, fakeSoftphone } from './calls';
 import { pickOption } from './controls';
-import { bottomBar, goTo, itemName, mainNav } from './nav';
+import { goTo, itemName, mainNav } from './nav';
 import { reachable } from './reach';
 import { localContext, localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
@@ -41,9 +43,21 @@ async function noDialler(page: Page) {
 	});
 }
 
+const bar = (page: Page) => page.getByTestId('queue-bar');
+/** The whole list: a panel the bar's "All N" opens (and a row's click, Escape or a click away closes). */
 const column = (page: Page) => page.getByTestId('queue-column');
 const rows = (page: Page) => column(page).getByTestId('queue-row');
+/** A row of the list; open the list first (`openList`). */
 const rowOf = (page: Page, id: string) => column(page).locator(`[data-testid="queue-row"][data-id="${id}"]`);
+const count = (page: Page) => page.getByTestId('queue-count');
+async function openList(page: Page) {
+	if (!(await column(page).isVisible())) await page.getByTestId('queue-all').click();
+	await expect(column(page)).toBeVisible();
+}
+async function closeList(page: Page) {
+	if (await column(page).isVisible()) await page.keyboard.press('Escape');
+	await expect(column(page)).toBeHidden();
+}
 const leadId = (page: Page) => new URL(page.url()).pathname.split('/').pop()!;
 
 /** Every request that starts a browser call. */
@@ -67,7 +81,7 @@ async function sidebarFolded(page: Page): Promise<boolean> {
 	return (await page.locator('html').getAttribute('data-sidebar')) === 'folded';
 }
 
-test("from Today: Call on the second row opens the calling layout; Save and next follows the queue; a moved lead leaves it; the phone's line", async ({
+test("from Today: Call on the second row opens the calling layout; Save and next follows the queue; a moved lead leaves it; the phone's bar", async ({
 	page,
 	browser
 }) => {
@@ -84,42 +98,49 @@ test("from Today: Call on the second row opens the calling layout; Save and next
 	await expect(todayRows.nth(3)).toBeVisible();
 	await todayRows.nth(1).getByTestId('row-call').click();
 
-	// The lead opens with ?queue=today (the ?call=1 is dropped once the call is made) and the column
-	// lists Today's rows, row 2 the current one.
+	// The lead opens with ?queue=today (the ?call=1 is dropped once the call is made); the bar says
+	// "Lead 2 of N" and its list holds Today's rows, row 2 the current one.
 	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+\?queue=today$/);
 	await hydrated(page);
-	await expect(column(page)).toBeVisible();
+	await expect(bar(page)).toBeVisible();
 	const second = leadId(page);
+	await openList(page);
 	const ids = await rows(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-id') ?? ''));
 	expect(ids.length).toBeGreaterThanOrEqual(4);
 	expect(ids[1]).toBe(second);
 	await expect(rows(page).nth(1)).toHaveAttribute('aria-current', 'true');
 	await expect(page.locator('[aria-current="true"][data-testid="queue-row"]')).toHaveCount(1);
-	await expect(column(page).getByTestId('queue-count')).toHaveText(`2 of ${ids.length}`);
-	await expect(page.getByTestId('back-link')).toHaveText(/Back to Today/);
+	await closeList(page);
+	await expect(count(page)).toHaveText(`Lead 2 of ${ids.length}`);
+	await expect(page.getByTestId('queue-all')).toContainText(`All ${ids.length}`);
+	await expect(page.getByTestId('queue-back')).toHaveText(/Today/);
+	await expect(page.getByTestId('queue-back')).toHaveAttribute('href', '/sales/today');
+	await expect(page.getByTestId('back-link')).toHaveCount(0);
 	// R45: the calling layout is under Today in the menu, not Leads.
 	await expect(mainNav(page).getByRole('link', { name: itemName('Today') })).toHaveAttribute('aria-current', 'page');
 	await expect(mainNav(page).getByRole('link', { name: itemName('Leads') })).not.toHaveAttribute('aria-current', 'page');
-	// 280 px at the left of the lead's page.
-	const box = (await column(page).boundingBox())!;
-	expect(Math.round(box.width)).toBe(280);
+	// The bar stands across the top of the page, above the lead's name; Skip goes to the next row.
+	const topBar = (await bar(page).boundingBox())!;
 	const h1 = (await page.getByRole('heading', { level: 1 }).boundingBox())!;
-	expect(box.x + box.width).toBeLessThan(h1.x);
+	expect(topBar.y + topBar.height).toBeLessThanOrEqual(h1.y + 1);
+	await expect(page.getByTestId('queue-line')).toContainText('Next:');
+	await expect(page.getByTestId('queue-skip')).toHaveAttribute('href', new RegExp(`/sales/people/${ids[2]}\\?queue=today$`));
 
 	// The call from my phone (calling is not on for this rep): the outcome; Save and next (no
-	// answer) opens row 3, row 2 ticked, "3 of N".
+	// answer) opens row 3, row 2 ticked, "Lead 3 of N".
 	const form = page.getByTestId('outcome-form');
 	await expect(form).toBeVisible();
 	await page.getByTestId('toggle-no-answer').click();
 	await form.getByTestId('wrapup-save').click();
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${ids[2]}\\?queue=today$`));
+	await expect(count(page)).toHaveText(new RegExp(`^Lead 3 of ${ids.length}$`));
+	await openList(page);
 	await expect(rows(page).nth(2)).toHaveAttribute('aria-current', 'true');
 	await expect(rowOf(page, second)).toHaveAttribute('data-done', 'true');
 	await expect(rowOf(page, second)).toHaveAccessibleName(/, called$/);
-	await expect(column(page).getByTestId('queue-count')).toHaveText(new RegExp(`^3 of ${ids.length}$`));
 
 	// The sales lead moves row 4 to another rep in another browser: within the live refresh the
-	// column no longer lists it. (A sales lead cannot park a lead by hand: tries running out
+	// list no longer lists it. (A sales lead cannot park a lead by hand: tries running out
 	// park it. Moving it away is the lead's own act; both leave Today the same way.)
 	// Row 4, or the first row after it at another company than row 3's (a company moves whole).
 	const companyOf = new Map(f.people.map((p) => [p.id, p.company_id]));
@@ -138,20 +159,25 @@ test("from Today: Call on the second row opens the calling layout; Save and next
 	await ctx.close();
 	await expect(rowOf(page, fourth)).toHaveCount(0, { timeout: 15_000 });
 	const after = await rows(page).count();
-	await expect(column(page).getByTestId('queue-count')).toHaveText(`3 of ${after}`);
+	await closeList(page);
+	await expect(count(page)).toHaveText(`Lead 3 of ${after}`);
 
-	// At 390 px: no column; the line "3 of N · Next: …" under the header.
+	// At 390 px: a short bar "3 of N · Next: Name ›" above the name, no list; the lead's own
+	// action bar (Call · Log outcome · …) stands where the app's menu was.
 	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(page.getByTestId('queue-all')).toHaveCount(0);
 	await expect(column(page)).toHaveCount(0);
-	await expect(bottomBar(page).getByRole('link', { name: itemName('Today') })).toHaveAttribute('aria-current', 'page');
-	const line = page.getByTestId('queue-line');
-	await expect(line).toHaveText(new RegExp(`^3 of ${after} · Next: .+`));
+	await expect(page.getByTestId('lead-bar')).toBeVisible();
+	await expect(page.locator('nav[data-bottom-bar]')).toHaveCount(0);
+	await expect(count(page)).toHaveText(new RegExp(`^3 of ${after}$`));
+	await expect(page.getByTestId('queue-skip')).toHaveText(/^Next: \S+/);
+	await expect(page.getByTestId('queue-line')).toHaveCount(0);
 	const title = (await page.getByRole('heading', { level: 1 }).boundingBox())!;
-	const lineBox = (await line.boundingBox())!;
-	expect(lineBox.y).toBeGreaterThan(title.y + title.height - 1);
+	const barBox = (await bar(page).boundingBox())!;
+	expect(barBox.y + barBox.height).toBeLessThanOrEqual(title.y + 1);
 });
 
-test('opened from People (no ?queue): no column and no line', async ({ page }) => {
+test('opened from People (no ?queue): no queue bar and no list', async ({ page }) => {
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/people');
 	await hydrated(page);
@@ -160,9 +186,10 @@ test('opened from People (no ?queue): no column and no line', async ({ page }) =
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${mine.id}$`));
 	await hydrated(page);
 	await expect(page.getByRole('heading', { name: mine.name, level: 1 })).toBeVisible();
-	await expect(column(page)).toHaveCount(0);
-	await expect(page.getByTestId('queue-rail')).toHaveCount(0);
+	await expect(bar(page)).toHaveCount(0);
+	await expect(page.getByTestId('queue-all')).toHaveCount(0);
 	await expect(page.getByTestId('queue-line')).toHaveCount(0);
+	await expect(page.getByTestId('back-link')).toBeVisible();
 	expect(await sidebarFolded(page)).toBe(false);
 });
 
@@ -220,22 +247,22 @@ test('the phone offline: Call says so with Reconnect and Call from my phone; not
 	await expect(offline.getByRole('button', { name: 'Reconnect', exact: true })).toBeVisible();
 	await expect(offline.getByRole('button', { name: 'Call from my phone', exact: true })).toBeVisible();
 	await expect(page.getByTestId('call-card')).toHaveCount(0);
-	// R44: drawn at the queue column's foot, the column's width…
-	await expect(column(page)).toBeVisible();
-	const col = (await column(page).boundingBox())!;
+	// R44: drawn in the page right under the header (below Call), not over the queue bar…
+	await expect(bar(page)).toBeVisible();
+	const barBox = (await bar(page).boundingBox())!;
 	const drawn = (await offline.boundingBox())!;
-	expect(drawn.x).toBeGreaterThanOrEqual(col.x - 1);
-	expect(drawn.x + drawn.width).toBeLessThanOrEqual(col.x + col.width + 1);
-	expect(drawn.y + drawn.height).toBeLessThanOrEqual(col.y + col.height + 1);
-	// …but in the page right after the header: from Call, Tab reaches Reconnect before anything
-	// else on the page, and never passes through the queue column.
+	const callBox = (await call.boundingBox())!;
+	expect(drawn.y).toBeGreaterThanOrEqual(barBox.y + barBox.height - 1);
+	expect(drawn.y).toBeGreaterThanOrEqual(callBox.y + callBox.height - 1);
+	// …and in the page right after the header: from Call, Tab reaches Reconnect before anything
+	// else on the page (the header's Log outcome and menu first), and never passes through the queue bar.
 	await call.focus();
 	let reached = false;
 	for (let i = 0; i < 8 && !reached; i++) {
 		await page.keyboard.press('Tab');
 		const at = await page.evaluate(() => {
 			const el = document.activeElement as HTMLElement | null;
-			return { id: el?.dataset.testid ?? '', inQueue: !!el?.closest('[data-testid="queue-column"]') };
+			return { id: el?.dataset.testid ?? '', inQueue: !!el?.closest('[data-testid="queue-bar"], [data-testid="queue-column"]') };
 		});
 		expect(at.inQueue, `Tab ${i + 1} (${at.id})`).toBe(false);
 		reached = at.id === 'phone-reconnect';
@@ -280,7 +307,7 @@ test('the phone offline: Call says so with Reconnect and Call from my phone; not
 	expect(calls).toHaveLength(0);
 });
 
-test('a call survives a click in the column and Save and next; the call card announces states, not seconds (A11Y-4)', async ({
+test('a call survives a click in the queue list and Save and next; the call card announces states, not seconds (A11Y-4)', async ({
 	page,
 	request
 }) => {
@@ -297,8 +324,10 @@ test('a call survives a click in the column and Save and next; the call card ann
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${ids[0]}\\?queue=today$`));
 	// The queue was read before the call: the lead keeps its place (once called it leaves Today's
 	// sections; a read after the call would list it last, under "Done today").
+	await openList(page);
 	await expect(rows(page).first()).toHaveAttribute('data-id', ids[0]);
 	await expect(rows(page).first()).toHaveAttribute('aria-current', 'true');
+	await closeList(page);
 	const name = (await card.locator('.who').textContent())!.trim();
 	await page.evaluate(() => (window as unknown as { __ring: (s: string, n: string) => void }).__ring('', ''));
 	await expect(card).toContainText('On call');
@@ -326,14 +355,15 @@ test('a call survives a click in the column and Save and next; the call card ann
 	const t1 = await timer.textContent();
 	await expect(timer).not.toHaveText(t1!);
 
-	// A click on another lead in the column: the card stays, on the same call.
+	// A click on another lead in the list: the card stays, on the same call.
+	await openList(page);
 	await rowOf(page, ids[1]).click();
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${ids[1]}\\?queue=today$`));
 	await expect(card).toContainText('On call');
 	await expect(card).toContainText(name);
 	// Always back to Today in the calling layout, not to the lead before.
-	await expect(page.getByTestId('back-link')).toHaveText(/Back to Today/);
-	await expect(page.getByTestId('back-link')).toHaveAttribute('href', '/sales/today');
+	await expect(page.getByTestId('queue-back')).toHaveText(/Today/);
+	await expect(page.getByTestId('queue-back')).toHaveAttribute('href', '/sales/today');
 	// Another call cannot start meanwhile: the greyed Call says why, beside it (A11Y-5).
 	await expectGreyedWithReason(page, 'You are on a call');
 
@@ -346,7 +376,9 @@ test('a call survives a click in the column and Save and next; the call card ann
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${ids[2]}\\?queue=today$`));
 	await expect(card).toContainText('On call');
 	await expect(card).toContainText(name);
+	await openList(page);
 	await expect(rowOf(page, ids[1])).toHaveAttribute('data-done', 'true');
+	await closeList(page);
 
 	await page.getByTestId('call-hang-up').click();
 	await expect(card).toContainText(/Checking result|Call ended/);
@@ -360,9 +392,11 @@ async function expectGreyedWithReason(page: Page, reason: string) {
 	await expect(call).not.toHaveAttribute('title', /.+/);
 	const shown = page.getByTestId('call-reason');
 	await expect(shown).toBeVisible();
-	await expect(shown).toHaveText(reason);
+	// The reason may be followed, in the same line, by the way to the call it waits for ("Open Anita").
+	const start = new RegExp(`^${reason}`);
+	await expect(shown).toHaveText(start);
 	await expect(call).toHaveAttribute('aria-describedby', (await shown.getAttribute('id'))!);
-	await expect(call).toHaveAccessibleDescription(reason);
+	await expect(call).toHaveAccessibleDescription(start);
 	expect(await contrast(call)).toBeGreaterThanOrEqual(4.5);
 	expect(await contrast(shown)).toBeGreaterThanOrEqual(4.5);
 }
@@ -395,7 +429,7 @@ async function contrast(l: Locator): Promise<number> {
 	});
 }
 
-test('an unsaved outcome is not lost by a click in the column: the lead keeps it waiting, the next Call says why', async ({ page }) => {
+test('an unsaved outcome is not lost by moving on: the lead keeps it waiting, the next Call says why', async ({ page }) => {
 	await page.setViewportSize({ width: 1366, height: 768 });
 	await noDialler(page);
 	await signInAs(page, f.rep_a.email);
@@ -404,10 +438,17 @@ test('an unsaved outcome is not lost by a click in the column: the lead keeps it
 	await hydrated(page);
 	await page.getByTestId('call-main').click();
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
-	// The rep moves on in the column without saving.
-	await rowOf(page, ids[1]).click();
+	// With the outcome waiting the bar steps back: no list, no Skip (Save and next is the way on).
+	await expect(page.getByTestId('queue-all')).toHaveCount(0);
+	await expect(page.getByTestId('queue-skip')).toHaveCount(0);
+	// The rep moves on without saving (the address of the next lead; the waiting outcome is kept in
+	// this browser).
+	await page.goto(`/sales/people/${ids[1]}?queue=today`);
+	await hydrated(page);
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${ids[1]}\\?queue=today$`));
+	await openList(page);
 	await expect(rowOf(page, ids[0])).toContainText('No outcome yet');
+	await closeList(page);
 	await expectGreyedWithReason(page, 'Wrap up the last call first');
 	// An outcome logged by hand on this lead (Save and next) leaves the other lead's waiting.
 	await page.getByTestId('log-outcome').click();
@@ -416,6 +457,7 @@ test('an unsaved outcome is not lost by a click in the column: the lead keeps it
 	await byHand.getByTestId('chip-3 days').click();
 	await byHand.getByTestId('wrapup-save').click();
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${ids[2]}\\?queue=today$`));
+	await openList(page);
 	await expect(rowOf(page, ids[0])).toContainText('No outcome yet');
 	await expect(rowOf(page, ids[1])).toHaveAttribute('data-done', 'true');
 	// Back to it: the outcome is still waiting there.
@@ -444,31 +486,37 @@ test('Save and next on the last lead: "That was the last one for today." and the
 	const last = ids.at(-1)!;
 	await page.goto(`/sales/people/${last}?queue=today`);
 	await hydrated(page);
+	await openList(page);
 	await expect(rowOf(page, last)).toHaveAttribute('aria-current', 'true');
 	await expect(column(page).locator('[data-done="false"]')).toHaveCount(1);
-	await expect(column(page).getByTestId('queue-last')).toHaveCount(0);
+	await closeList(page);
+	await expect(page.getByTestId('queue-last')).toHaveCount(0);
 	await page.getByTestId('log-outcome').click();
 	const form = page.getByTestId('outcome-form');
 	await form.getByTestId('status-CB').click();
 	await form.getByTestId('chip-3 days').click();
 	await form.getByTestId('wrapup-save').click();
 	await expect(form).toHaveCount(0);
-	// The page stays on the last lead; the column says so and leads back to Today.
+	// The page stays on the last lead; the line under the bar says so and leads back to Today.
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${last}\\?queue=today$`));
-	await expect(rowOf(page, last)).toHaveAttribute('data-done', 'true');
-	const done = column(page).getByTestId('queue-last');
+	const done = page.getByTestId('queue-last');
 	await expect(done).toContainText('That was the last one for today.');
+	await openList(page);
+	await expect(rowOf(page, last)).toHaveAttribute('data-done', 'true');
+	await closeList(page);
 	await done.getByRole('link', { name: 'Back to Today' }).click();
 	await expect(page).toHaveURL(/\/sales\/today$/);
 });
 
-test('the open lead no longer in the list: the column says so and Save and next goes to the first lead not done', async ({ page, browser }) => {
+test('the open lead no longer in the list: the page says so and Save and next goes to the first lead not done', async ({ page, browser }) => {
 	await page.setViewportSize({ width: 1366, height: 768 });
 	await signInAs(page, f.rep_a.email);
 	const ids = await todayIds(page);
 	await page.goto(`/sales/people/${ids[1]}?queue=today`);
 	await hydrated(page);
+	await openList(page);
 	await expect(rowOf(page, ids[1])).toHaveAttribute('aria-current', 'true');
+	await closeList(page);
 	// The same rep in another tab sets a call-back in a week: the lead leaves Today meanwhile.
 	const ctx = await localContext(browser);
 	const other = await ctx.newPage();
@@ -477,9 +525,11 @@ test('the open lead no longer in the list: the column says so and Save and next 
 	const set = await other.request.post(`/api/sales/people/${ids[1]}/status`, { data: { code: 'CB', follow_up_on: week } });
 	expect(set.ok(), await set.text()).toBeTruthy();
 	await ctx.close();
-	await expect(column(page).getByTestId('queue-gone')).toHaveText("This lead is no longer in today's list.", { timeout: 15_000 });
+	await expect(page.getByTestId('queue-gone')).toHaveText("This lead is no longer in today's list.", { timeout: 15_000 });
+	await openList(page);
 	await expect(rowOf(page, ids[1])).toHaveCount(0);
-	await expect(column(page).getByTestId('queue-count')).toHaveCount(0);
+	await closeList(page);
+	await expect(count(page)).toHaveCount(0);
 	// Save and next: the first lead not done.
 	await page.getByTestId('log-outcome').click();
 	const form = page.getByTestId('outcome-form');
@@ -487,10 +537,11 @@ test('the open lead no longer in the list: the column says so and Save and next 
 	await form.getByTestId('chip-3 days').click();
 	await form.getByTestId('wrapup-save').click();
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${ids[0]}\\?queue=today$`));
+	await openList(page);
 	await expect(rowOf(page, ids[0])).toHaveAttribute('aria-current', 'true');
 });
 
-test('the sidebar folds by itself under 1,500 px while the column is open, and comes back', async ({ page }) => {
+test('the sidebar no longer folds by itself under 1,500 px when a lead is opened from Today (the queue is a bar)', async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await signInAs(page, f.rep_a.email);
 	const ids = await todayIds(page);
@@ -499,30 +550,20 @@ test('the sidebar folds by itself under 1,500 px while the column is open, and c
 	expect(await sidebarFolded(page)).toBe(false);
 	await page.goto(`/sales/people/${ids[0]}?queue=today`);
 	await hydrated(page);
-	await expect(column(page)).toBeVisible();
-	await expect.poll(() => sidebarFolded(page)).toBe(true);
-	// The column folded (for the session): the sidebar opens again; opened, it folds again.
-	await column(page).getByTestId('queue-fold').click();
-	await expect(column(page)).toHaveCount(0);
-	await expect(page.getByTestId('queue-rail')).toBeVisible();
-	await expect(page.getByTestId('queue-open')).toBeFocused();
-	await expect.poll(() => sidebarFolded(page)).toBe(false);
-	await page.reload();
-	await hydrated(page);
-	await expect(page.getByTestId('queue-rail')).toBeVisible();
-	await page.getByTestId('queue-open').click();
-	await expect(column(page)).toBeVisible();
-	await expect(column(page).getByTestId('queue-fold')).toBeFocused();
-	await expect.poll(() => sidebarFolded(page)).toBe(true);
-	// Leaving the calling layout: the sidebar comes back; the person's own fold was never touched.
+	await expect(bar(page)).toBeVisible();
+	// The menu keeps its words beside the bar; give a fold the time it would have taken.
+	await page.waitForTimeout(500);
+	expect(await sidebarFolded(page)).toBe(false);
+	await expect(mainNav(page).getByRole('link', { name: itemName('Today') })).toBeVisible();
+	// Leaving the lead for Today changes nothing either; the person's own fold was never touched.
 	await goTo(page, 'Today');
-	await expect.poll(() => sidebarFolded(page)).toBe(false);
+	expect(await sidebarFolded(page)).toBe(false);
 	expect(await page.evaluate(() => localStorage.getItem('xp.sidebar.folded'))).not.toBe('true');
-	// 1,500 px and wider: the column and the open sidebar side by side.
+	// 1,500 px and wider: the bar and the open sidebar side by side.
 	await page.setViewportSize({ width: 1600, height: 900 });
 	await page.goto(`/sales/people/${ids[0]}?queue=today`);
 	await hydrated(page);
-	await expect(column(page)).toBeVisible();
+	await expect(bar(page)).toBeVisible();
 	expect(await sidebarFolded(page)).toBe(false);
 });
 
@@ -533,20 +574,20 @@ for (const width of [1366, 390]) {
 		const ids = await todayIds(page);
 		await page.goto(`/sales/people/${ids[1]}?queue=today`);
 		await hydrated(page);
-		await expect(width > 400 ? column(page) : page.getByTestId('queue-line')).toBeVisible();
+		await expect(bar(page)).toBeVisible();
 		const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
 		expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' ')}`)).toEqual([]);
 	});
 }
 
 // R44 (as moved by screen review 07, ruling 2): the call card stands in the lead's header beside
-// Call, queue open or folded. Never over an outcome choice or Save.
+// Call, the queue's list open or closed. Never over an outcome choice or Save.
 for (const size of [
 	{ width: 1366, height: 768 },
 	{ width: 1280, height: 720 },
 	{ width: 1920, height: 1080 }
 ]) {
-	test(`R44: at ${size.width}x${size.height} the call card is never over an outcome choice or Save, queue open and folded`, async ({ page, request }) => {
+	test(`R44: at ${size.width}x${size.height} the call card is never over an outcome choice or Save, the queue list open or closed`, async ({ page, request }) => {
 		await page.setViewportSize(size);
 		await callingOn(request, f.rep_a.id);
 		await fakeSoftphone(page);
@@ -585,7 +626,7 @@ for (const size of [
 		const inHead = async (state: string) => {
 			const c = (await card.boundingBox())!;
 			const callBtn = (await page.getByTestId('call-main').boundingBox())!;
-			// The outcome card stands at the top of History (CRM feedback, 14 Dec).
+			// The outcome card stands at the top of Activity (16 Dec; the History before).
 			const aside = (await page.getByTestId('outcome-form').boundingBox())!;
 			expect(c.y, `${state}: in the header, above the outcome panel's choices`).toBeLessThan(aside.y + 1);
 			expect(c.y + c.height, `${state}: clear of the outcome panel`).toBeLessThanOrEqual(aside.y + 1);
@@ -594,22 +635,23 @@ for (const size of [
 			const ys = await Promise.all(['Mute', 'Keypad', 'Hang up'].map(async (n) => (await card.getByRole('button', { name: n }).boundingBox())!.y));
 			expect(Math.max(...ys) - Math.min(...ys), `${state}: one row`).toBeLessThan(2);
 		};
-		// Queue open: the card is not in the column.
-		await expect(column(page)).toBeVisible();
-		expect(await card.evaluate((e) => !!e.closest('[data-testid="queue-column"]'))).toBe(false);
-		await inHead('queue open');
-		// The list scrolls: the last row can be brought into reach.
-		const last = rows(page).last();
-		await last.scrollIntoViewIfNeeded();
-		expect(await reachable(last), 'last queue row').toBe(true);
-		await check('queue open');
+		// The card is not in the queue bar.
+		await expect(bar(page)).toBeVisible();
+		expect(await card.evaluate((e) => !!e.closest('[data-testid="queue-bar"]'))).toBe(false);
+		await inHead('list closed');
+		await check('list closed');
 
-		// Queue folded: the card keeps its place in the header.
+		// The list open (the bar is busy while an outcome waits, so only when it offers the list):
+		// its last row can be brought into reach, and the card keeps its place in the header.
 		await page.evaluate(() => window.scrollTo(0, 0));
-		await page.getByTestId('queue-fold').click();
-		await expect(page.getByTestId('queue-rail')).toBeVisible();
-		await inHead('queue folded');
-		await check('queue folded');
+		if (await page.getByTestId('queue-all').count()) {
+			await openList(page);
+			const last = rows(page).last();
+			await last.scrollIntoViewIfNeeded();
+			expect(await reachable(last), 'last queue row').toBe(true);
+			await inHead('list open');
+			await closeList(page);
+		}
 		await page.getByTestId('call-hang-up').click();
 	});
 }
