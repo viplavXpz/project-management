@@ -9,7 +9,7 @@
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { repZone } from '$lib/sales/rep-zone';
-	import { EMPTY_INPUT, MISSING_TEXT, buildStatusBody, followUpChips, reasonNeeded, type StatusInput } from '../status-picker';
+	import { EMPTY_INPUT, MISSING_TEXT, buildStatusBody, followUpChips, type StatusInput } from '../status-picker';
 	import type { SetStatusBody, StatusDef } from '../types';
 	import KeepNextAction from '../KeepNextAction.svelte';
 	import NextActionFields from '../NextActionFields.svelte';
@@ -34,7 +34,6 @@
 	let missing = $state('');
 	const chips = $derived(followUpChips(today));
 	const times = $derived(timeOptions([input.followUpTime, input.meetingTime].filter(Boolean)));
-	const needsReason = $derived(def.lane === 'closed' && reasonNeeded(from, def));
 
 	function submit(e: Event) {
 		e.preventDefault();
@@ -73,16 +72,6 @@
 			</div>
 		</div>
 	{/if}
-	{#if needsReason}
-		<div class="row">
-			<span class="label" id="why-label">Why it is not going ahead</span>
-			{#if lostReasons.length}
-				<div class="time wide"><Select bind:value={input.reason} label="Why it is not going ahead" placeholder="Choose a reason" options={lostReasons.map((r) => ({ value: r, label: r }))} /></div>
-			{:else}
-				<input class="input" aria-labelledby="why-label" bind:value={input.reason} maxlength="200" />
-			{/if}
-		</div>
-	{/if}
 	{#if missing}<p class="missing" role="alert">{missing}</p>{/if}
 	<div class="actions">
 		<button type="button" class="btn quiet" onclick={oncancel}>Cancel</button>
@@ -111,9 +100,6 @@
 	}
 	.time {
 		width: 9rem;
-	}
-	.time.wide {
-		width: min(100%, 18rem);
 	}
 	.missing {
 		margin: 0;

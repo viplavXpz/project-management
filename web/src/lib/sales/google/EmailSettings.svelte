@@ -1,23 +1,36 @@
 <script lang="ts">
 	/**
 	 * Settings > Sales > Email templates (`/settings/sales/email`, holders of `sales.settings`):
-	 * the email and brochure templates with the brochure file. Templates use
-	 * `{{first_name|there}}`, `{{company}}` and `{{rep_name}}`; the Insert buttons write them at the
-	 * cursor (First name, Company, My name) and a preview shows the template for a sample person. The person's own Google connection
+	 * the email and brochure templates with the brochure file. The person's own Google connection
 	 * is on Settings > You > Email and calendar (`GoogleConnection.svelte`).
+	 *
+	 * A list page, laid out like the WhatsApp templates (UI review 2.3): each template is a row
+	 * ("Offered?" Yes or Not offered), Edit opens a panel beside the list and its "Save template"
+	 * saves that template at once; the row menu switches it on or off and picks the follow-up
+	 * template at once. No page-wide Save bar. Codes show as chips ("First name") in the editors
+	 * (`CodeEditor`), stored as `{{first_name|there}}` like the WhatsApp ones; a preview shows the
+	 * template for a sample person. A template is never deleted, only switched off (the server).
 	 */
-	import { onMount, tick } from 'svelte';
+	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { api, sendJson } from '$lib/api/client';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Field from '$lib/ui/Field.svelte';
-	import Select from '$lib/ui/Select.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import List from '$lib/ui/List.svelte';
+	import ListRow from '$lib/ui/ListRow.svelte';
+	import Select from '$lib/ui/Select.svelte';
+	import SidePanel from '$lib/ui/SidePanel.svelte';
+	import Status from '$lib/ui/Status.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import { INSERTS, SAMPLE, fillSample, insertCode } from './template-codes';
+	import type { MenuEntry } from '$lib/ui/types';
+	import CodeEditor from './CodeEditor.svelte';
+	import CodeInserts from './CodeInserts.svelte';
+	import CodeText from './CodeText.svelte';
+	import { INSERTS, SAMPLE, fillSample, normalizeCodes } from './template-codes';
 	import type { TemplateRow } from './types';
-	import SaveBar from '$lib/ui/SaveBar.svelte';
-	import { isDirty, snapshot } from '../settings/dirty';
 
 	const KINDS = [
 		{ value: 'email', label: 'Email' },
@@ -27,99 +40,175 @@
 	const MAX_PDF = 15 * 1024 * 1024;
 
 	let templates = $state<TemplateRow[]>([]);
-	let message = $state('');
-	let sel = $state(0);
-	let baseline = $state<string | null>(null);
-	let saved = $state(false);
+	let loaded = $state(false);
+	let failed = $state(false);
 	const mutator = createMutator();
 
-	const dirty = $derived(isDirty(templates.map(({ file: _f, ...t }) => t), baseline));
-	$effect(() => {
-		if (dirty) saved = false;
-	});
-	const t = $derived(templates[sel]);
+	// The panel: a copy of one template (or a new one: `at` = -1) until it is saved.
+	let at = $state<number | null>(null);
+	let draft = $state<TemplateRow>(blank());
+	let before = '';
+	let message = $state('');
+	let attempt = $state(0);
+
+	const open = $derived(at !== null);
+	const dirty = $derived(open && JSON.stringify(editable(draft)) !== before);
 	const me = $derived(page.data.me?.display_name ?? 'you');
 	const sample = $derived(SAMPLE(me));
-
-	// The Insert buttons write into the field the person was last in (the message unless it was the
-	// subject), at its cursor.
-	let subjectEl = $state<HTMLInputElement>();
-	let bodyEl = $state<HTMLTextAreaElement>();
-	let last = $state<'subject' | 'body'>('body');
-	async function insert(code: string) {
-		const subject = last === 'subject';
-		const el = subject ? subjectEl : bodyEl;
-		const t = templates[sel];
-		if (!t) return;
-		const r = insertCode(subject ? t.subject : t.body, el?.selectionStart ?? null, el?.selectionEnd ?? null, code);
-		if (subject) t.subject = r.text;
-		else t.body = r.text;
-		await tick();
-		el?.focus();
-		el?.setSelectionRange(r.caret, r.caret);
-	}
-
 	const canEdit = $derived(!!page.data.me?.sales_caps?.includes('sales.settings') && !page.data.me?.preview_of);
 
+	// The insert chips write into the box the person was last in (the message unless it was the
+	// subject), where the caret was.
+	let subjectEd = $state<ReturnType<typeof CodeEditor>>();
+	let bodyEd = $state<ReturnType<typeof CodeEditor>>();
+	let last = $state<'subject' | 'body'>('body');
+
+	function blank(): TemplateRow {
+		return { id: '', kind: 'email', name: '', subject: '', body: '', link: null, active: true, file: null, for_follow_ups: false };
+	}
+
+	/** What the panel can change (the file is saved on its own, at once). */
+	function editable(t: TemplateRow) {
+		const { file: _f, ...rest } = $state.snapshot(t) as TemplateRow;
+		return rest;
+	}
+
+	/** Old WhatsApp-style `{first_name}` is read as `{{first_name}}`: one syntax everywhere. */
+	function tidy(rows: TemplateRow[]): TemplateRow[] {
+		return rows.map((t) => ({ ...t, subject: normalizeCodes(t.subject), body: normalizeCodes(t.body) }));
+	}
+
 	async function load() {
+		if (!canEdit) {
+			loaded = true;
+			return;
+		}
 		try {
-			if (canEdit) {
-				const t = await api(fetch, '/api/sales/email/templates');
-				if (t.ok) {
-					templates = (await t.json()) as TemplateRow[];
-					baseline = snapshot(templates.map(({ file: _f, ...r }) => r));
-				}
-			}
+			const res = await api(fetch, '/api/sales/email/templates');
+			if (!res.ok) throw new Error('templates');
+			templates = tidy((await res.json()) as TemplateRow[]);
+			failed = false;
 		} catch {
-			message = 'The email templates could not be loaded. Check your connection and try again.';
+			failed = true;
+		} finally {
+			loaded = true;
 		}
 	}
 
-	onMount(load);
+	onMount(() => void load());
 
-	function addTemplate() {
-		templates.push({ id: '', kind: 'email', name: '', subject: '', body: '', link: null, active: true, file: null });
-		sel = templates.length - 1;
+	function openAt(i: number) {
+		draft = $state.snapshot(i === -1 ? blank() : templates[i]) as TemplateRow;
+		before = JSON.stringify(editable(draft));
+		message = '';
+		last = 'body';
+		at = i;
 	}
 
-	async function save(event?: SubmitEvent) {
-		event?.preventDefault();
-		if (!dirty) return;
-		message = '';
-		saved = false;
+	async function close() {
+		if (dirty) {
+			const ok = await confirmAction({
+				title: 'Close without saving?',
+				body: 'What you changed in this template is not saved yet.',
+				confirmLabel: 'Close without saving',
+				cancelLabel: 'Keep editing',
+				danger: true
+			});
+			if (!ok) return;
+		}
+		at = null;
+	}
+
+	function problem(t: TemplateRow): string | null {
+		if (!t.name.trim()) return 'Give it a name your team will recognise.';
+		if (templates.some((o) => o.id !== t.id && o.name.trim().toLowerCase() === t.name.trim().toLowerCase())) return 'Another template has this name.';
+		const link = t.link?.trim();
+		if (t.kind === 'brochure' && link && !/^https?:\/\/\S+$/.test(link)) return 'The link must start with https://.';
+		return null;
+	}
+
+	/** One template to the server, saved at once; the list comes back. The saved row, or null. */
+	async function put(t: TemplateRow, done: string): Promise<{ row: TemplateRow | null; error: string }> {
 		const body = {
-			templates: templates.map((t) => ({
-				...(t.id ? { id: t.id } : {}),
-				kind: t.kind,
-				name: t.name.trim(),
-				subject: t.subject,
-				body: t.body,
-				link: t.link?.trim() ? t.link.trim() : null,
-				active: t.active,
-				for_follow_ups: !!t.for_follow_ups
-			}))
+			templates: [
+				{
+					...(t.id ? { id: t.id } : {}),
+					kind: t.kind,
+					name: t.name.trim(),
+					subject: t.subject,
+					body: t.body,
+					link: t.link?.trim() ? t.link.trim() : null,
+					active: t.active,
+					for_follow_ups: !!t.for_follow_ups
+				}
+			]
 		};
 		const r = await mutator.run<TemplateRow[]>(() => sendJson(fetch, 'PUT', '/api/sales/email/templates', body), {
-			done: 'Templates saved',
+			done,
 			invalidate: false,
 			messages: {
 				invalid_template: 'Each template needs a name; a link must start with https://.',
-				name_taken: 'Two templates have the same name.'
+				name_taken: 'Another template has this name.'
 			},
 			onOk: (data) => {
-				if (data) templates = data;
-				sel = Math.min(sel, Math.max(0, templates.length - 1));
-				baseline = snapshot(templates.map(({ file: _f, ...x }) => x));
-				saved = true;
+				if (data) templates = tidy(data);
 			}
 		});
-		message = messageOf(r);
+		if (r.status !== 'ok') return { row: null, error: messageOf(r) };
+		const row = templates.find((x) => (t.id ? x.id === t.id : x.kind === t.kind && x.name === t.name.trim())) ?? null;
+		return { row, error: '' };
 	}
 
-	async function upload(t: TemplateRow, input: HTMLInputElement) {
+	async function saveTemplate(event: SubmitEvent) {
+		event.preventDefault();
+		message = '';
+		const wrong = problem(draft);
+		if (wrong) {
+			message = wrong;
+			attempt++;
+			return;
+		}
+		const isNew = !draft.id;
+		const { row, error } = await put($state.snapshot(draft) as TemplateRow, 'Saved');
+		if (error) {
+			message = error;
+			attempt++;
+			return;
+		}
+		// A new brochure stays open, so its PDF can be added now that it exists.
+		if (isNew && row && row.kind === 'brochure') {
+			openAt(templates.indexOf(row));
+			return;
+		}
+		at = null;
+	}
+
+	async function setActive(i: number, active: boolean) {
+		await put({ ...$state.snapshot(templates[i]), active } as TemplateRow, active ? 'Offered to the team' : 'Not offered now');
+	}
+
+	async function useForFollowUps(i: number) {
+		await put({ ...$state.snapshot(templates[i]), for_follow_ups: true } as TemplateRow, 'Used for follow-ups now');
+	}
+
+	function menuFor(t: TemplateRow, i: number): MenuEntry[] {
+		const entries: MenuEntry[] = [{ label: 'Edit…', onselect: () => openAt(i) }];
+		if (t.kind === 'email' && !t.for_follow_ups) entries.push({ label: 'Use for follow-ups', onselect: () => void useForFollowUps(i) });
+		entries.push({ type: 'separator' });
+		entries.push(t.active ? { label: 'Stop offering', onselect: () => void setActive(i, false) } : { label: 'Offer it again', onselect: () => void setActive(i, true) });
+		return entries;
+	}
+
+	function kindLine(t: TemplateRow): string {
+		if (t.kind === 'brochure') return ['Brochure', t.file ? t.file.file_name : t.link ? 'a link' : 'no file yet'].join(' · ');
+		return t.for_follow_ups ? 'Email · used for follow-ups' : 'Email';
+	}
+
+	async function upload(input: HTMLInputElement) {
 		const file = input.files?.[0];
 		input.value = '';
-		if (!file) return;
+		const id = draft.id;
+		if (!file || !id) return;
 		if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
 			toast('Choose a PDF file.', 'error');
 			return;
@@ -130,7 +219,7 @@
 		}
 		const r = await mutator.run<TemplateRow>(
 			() =>
-				api(fetch, `/api/sales/email/templates/${t.id}/attachment?file_name=${encodeURIComponent(file.name)}`, {
+				api(fetch, `/api/sales/email/templates/${id}/attachment?file_name=${encodeURIComponent(file.name)}`, {
 					method: 'POST',
 					headers: { 'content-type': 'application/pdf' },
 					body: file
@@ -140,7 +229,10 @@
 				invalidate: false,
 				messages: { not_a_pdf: 'That file is not a PDF.', too_large: 'The file is larger than 15 MB.' },
 				onOk: (data) => {
-					if (data) t.file = data.file;
+					if (!data) return;
+					if (draft.id === id) draft.file = data.file;
+					const row = templates.find((x) => x.id === id);
+					if (row) row.file = data.file;
 				}
 			}
 		);
@@ -148,219 +240,117 @@
 	}
 
 	const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+	const firstLine = (s: string) => s.split('\n').find((l) => l.trim() !== '')?.trim() ?? '';
 </script>
 
 <section id="email" class="settings" aria-label="Email templates" data-testid="email-settings">
-
-	{#if canEdit}
-		<form class="templates" onsubmit={save} novalidate>
-			<div class="split">
-				<nav class="list" aria-label="Your templates" data-testid="email-template-list">
-					<div class="list-head">
-						<h2 class="lh">Templates <span class="count">{templates.length}</span></h2>
-						<button type="button" class="btn quiet small" onclick={addTemplate}>Add a template</button>
-					</div>
-					<ul>
-						{#each templates as x, i (x.id || `new-${i}`)}
-							<li>
-								<button type="button" class="pick" aria-current={i === sel ? 'true' : undefined} onclick={() => (sel = i)}>
-									<span class="pname">{x.name || 'New template'}</span>
-									<span class="pmeta">{x.kind === 'brochure' ? 'Brochure' : 'Email'} · {x.active ? 'In use' : 'Switched off'}</span>
-								</button>
-							</li>
-						{:else}
-							<li class="pmeta">No templates yet.</li>
-						{/each}
-					</ul>
-				</nav>
-				{#if t}
-					<fieldset class="template" data-testid="email-template-row">
-						<legend>{t.name || 'New template'}</legend>
-						<label class="check"><input type="checkbox" class="switch" role="switch" bind:checked={t.active} /> In use</label>
-						{#if t.kind === 'email'}
-							<!-- One per studio: ticking it unticks the others when saved (CRM feedback, 14 Dec). -->
-							<label class="check"
-								><input
-									type="checkbox"
-									checked={!!t.for_follow_ups}
-									onchange={(e) => {
-										const on = e.currentTarget.checked;
-										for (const o of templates) if (o !== t) o.for_follow_ups = false;
-										t.for_follow_ups = on;
-									}}
-									data-testid="template-follow-up"
-								/> Use for follow-ups</label
-							>
-						{/if}
-						<p class="hint">{t.active ? 'Reps can pick it.' : 'Reps cannot pick it while this is off.'}</p>
-						{#if !t.id}
-							<Field label="Kind">
-								{#snippet children(a)}
-									<Select bind:value={t.kind} options={KINDS} {...a.kit} />
-								{/snippet}
-							</Field>
-						{/if}
-						<Field label="Name">
-							{#snippet children(a)}<input class="input" type="text" maxlength="120" bind:value={t.name} {...a.input} />{/snippet}
-						</Field>
-						<div class="write">
-							<div class="fields">
-								<Field label="Subject" width="full">
-									{#snippet children(a)}<input class="input" type="text" maxlength="300" bind:value={t.subject} bind:this={subjectEl} onfocus={() => (last = 'subject')} {...a.input} />{/snippet}
-								</Field>
-								<Field label="Message" width="full">
-									{#snippet children(a)}<textarea class="input" rows="8" bind:value={t.body} bind:this={bodyEl} onfocus={() => (last = 'body')} {...a.input}></textarea>{/snippet}
-								</Field>
-								<div class="inserts" role="group" aria-label="Insert into {t.name || 'this template'}">
-									<span class="lbl">Insert at the cursor in the box you last clicked:</span>
-									{#each INSERTS as ins (ins.code)}
-										<button type="button" class="btn quiet small" onclick={() => void insert(ins.code)} data-testid="insert-{ins.label.toLowerCase().replace(' ', '-')}">{ins.label}</button>
-									{/each}
-								</div>
-								<p class="hint">{'{{first_name|there}}'} means the first name, or “there” when we do not have one. {'{{company}}'} and {'{{rep_name}}'} are filled in the same way. Leave them as they are.</p>
-							</div>
-							<div class="preview" data-testid="email-preview">
-								<p class="lbl">Preview for Anita at Brightleaf Appliances, from {me}</p>
-								<p class="subject">{fillSample(t.subject, sample) || 'No subject yet'}</p>
-								<p class="msg">{fillSample(t.body, sample) || 'No message yet'}</p>
-							</div>
-						</div>
-						{#if t.kind === 'brochure'}
-							<Field label="Link" optional hint="Added under the message. Use it with or without a PDF.">
-								{#snippet children(a)}<input class="input" type="url" bind:value={t.link} {...a.input} />{/snippet}
-							</Field>
-							{#if t.id}
-								<div class="file">
-									<span>{t.file ? `File: ${t.file.file_name} (${size(t.file.bytes)})` : 'No file yet'}</span>
-									<label class="btn quiet">
-										{t.file ? 'Replace the PDF' : 'Add a PDF'}
-										<input class="visually-hidden" type="file" accept="application/pdf" onchange={(e) => upload(t, e.currentTarget)} data-testid="brochure-file" />
-									</label>
-								</div>
-							{/if}
-						{/if}
-					</fieldset>
-				{/if}
-			</div>
-			<FormMessage {message} />
-			<SaveBar {dirty} busy={mutator.busy} {saved} testid="templates-save" />
-		</form>
-	{:else if message}
-		<FormMessage {message} />
+	{#if !canEdit}
+		<!-- Settings shows this section only to holders of sales.settings. -->
+	{:else if !loaded}
+		<p class="muted" role="status">Loading…</p>
+	{:else if failed}
+		<p class="muted" role="alert">We could not load the email templates. <button type="button" class="btn text small" onclick={load}>Try again</button></p>
+	{:else}
+		<List
+			label="Templates"
+			count={templates.length}
+			columns={{ name: 'Name', detail: 'Kind, and what it says', status: 'Offered?', menu: true, statusWidth: '9rem' }}
+			testid="email-template-list"
+		>
+			{#snippet side()}<button type="button" class="btn quiet small" onclick={() => openAt(-1)} data-testid="email-add">Add a template</button>{/snippet}
+			{#snippet empty()}<EmptyState line="No templates yet. Add one to let the team send it from a person's Email tab." />{/snippet}
+			{#each templates as t, i (t.id)}
+				<ListRow name={t.name} onopen={() => openAt(i)} selected={at === i} statusWidth="9rem" menu={menuFor(t, i)} testid="email-template-row">
+					{#snippet detail()}
+						<span class="two"><span>{kindLine(t)}</span>{#if firstLine(t.subject || t.body)}<span class="says"><CodeText text={firstLine(t.subject || t.body)} /></span>{/if}</span>
+					{/snippet}
+					{#snippet status()}{#if t.active}<span class="yes">Yes</span>{:else}<Status kind="neutral" text="Not offered" />{/if}{/snippet}
+				</ListRow>
+			{/each}
+		</List>
 	{/if}
 </section>
+
+<SidePanel key={at === null ? null : String(at)} title={at === -1 ? 'Add a template' : `Edit ${draft.name || 'template'}`} onclose={() => void close()} testid="email-panel">
+	<form id="email-template-form" class="ui-form panel" onsubmit={saveTemplate} novalidate>
+		<FormMessage {message} {attempt} />
+		{#if !draft.id}
+			<Field label="Kind">
+				{#snippet children(a)}<Select bind:value={draft.kind} options={KINDS} {...a.kit} />{/snippet}
+			</Field>
+		{/if}
+		<Field label="Name">
+			{#snippet children(a)}<input class="input" type="text" maxlength="120" bind:value={draft.name} {...a.input} data-testid="email-name" />{/snippet}
+		</Field>
+		<Field label="Subject" width="full">
+			{#snippet children(a)}<CodeEditor bind:this={subjectEd} bind:value={draft.subject} label="Subject" multiline={false} maxlength={300} onfocus={() => (last = 'subject')} {...a.input} testid="email-subject" />{/snippet}
+		</Field>
+		<Field label="Message" hint="An empty First name is sent as “there”." width="full">
+			{#snippet children(a)}<CodeEditor bind:this={bodyEd} bind:value={draft.body} label="Message" rows={8} onfocus={() => (last = 'body')} {...a.input} testid="email-body" />{/snippet}
+		</Field>
+		<CodeInserts codes={INSERTS} label="Insert into the {last === 'subject' ? 'subject' : 'message'}" oninsert={(code) => (last === 'subject' ? subjectEd : bodyEd)?.insert(code)} />
+		<div class="preview" data-testid="email-preview">
+			<p class="lbl">Preview for Anita at Brightleaf Appliances, from {me}</p>
+			<p class="subject">{fillSample(draft.subject, sample) || 'No subject yet'}</p>
+			<p class="msg">{fillSample(draft.body, sample) || 'No message yet'}</p>
+		</div>
+		{#if draft.kind === 'brochure'}
+			<Field label="Link" optional hint="Added under the message. Use it with or without a PDF.">
+				{#snippet children(a)}<input class="input" type="url" bind:value={draft.link} {...a.input} />{/snippet}
+			</Field>
+			{#if draft.id}
+				<div class="file">
+					<span>{draft.file ? `File: ${draft.file.file_name} (${size(draft.file.bytes)})` : 'No file yet'}</span>
+					<label class="btn quiet">
+						{draft.file ? 'Replace the PDF' : 'Add a PDF'}
+						<input class="visually-hidden" type="file" accept="application/pdf" onchange={(e) => upload(e.currentTarget)} data-testid="brochure-file" />
+					</label>
+				</div>
+			{/if}
+		{/if}
+		<label class="check"><input type="checkbox" class="switch" role="switch" bind:checked={draft.active} data-testid="email-active" /> The team can send it</label>
+		{#if draft.kind === 'email'}
+			<!-- One per studio: ticking it unticks the others when saved (CRM feedback, 14 Dec). -->
+			<label class="check"><input type="checkbox" bind:checked={draft.for_follow_ups} data-testid="template-follow-up" /> Use for follow-ups</label>
+		{/if}
+	</form>
+	{#snippet footer()}
+		<button type="button" class="btn quiet" onclick={() => void close()}>Cancel</button>
+		<button type="submit" form="email-template-form" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="templates-save">{mutator.busy ? 'Saving…' : 'Save template'}</button>
+	{/snippet}
+</SidePanel>
 
 <style>
 	.settings {
 		display: grid;
-		gap: var(--space-4);
+		gap: var(--space-3);
 		margin-top: 0;
 	}
-	.hint {
+	p {
 		margin: 0;
+	}
+	.muted {
 		color: var(--text-2);
 	}
-	.split {
+	.two {
 		display: grid;
-		grid-template-columns: 14rem minmax(0, 1fr);
-		gap: var(--space-5);
-		align-items: start;
-	}
-	.list ul {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-	}
-	.list-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-2);
-		margin-bottom: var(--space-2);
-	}
-	.lh {
-		margin: 0;
-		font: var(--t-strong);
-	}
-	.count {
-		color: var(--text-2);
-		font: var(--t-label);
-	}
-	.pick {
-		display: grid;
-		width: 100%;
-		min-height: var(--hit);
-		padding: var(--space-2) var(--space-3);
-		border: 0;
-		border-bottom: 1px solid var(--border);
-		background: none;
-		color: var(--text);
-		text-align: start;
-		cursor: pointer;
-	}
-	.pick:hover {
-		background: var(--surface-2);
-	}
-	.pick[aria-current='true'] {
-		background: var(--surface-3);
-	}
-	.pick:focus-visible {
-		outline: 2px solid var(--focus);
-		outline-offset: -2px;
-	}
-	.pname {
-		color: var(--text-strong);
-		font: var(--t-strong);
-	}
-	.pmeta {
-		color: var(--text-2);
-		font: var(--t-label);
-	}
-	/* The editor takes the width the list leaves; the preview sits under it (beside it there is
-	   no room for two columns of 480 px in the page's column). */
-	.templates {
-		display: grid;
-		gap: var(--space-4);
+		gap: 2px;
 		min-width: 0;
 	}
-	.write {
-		display: grid;
-		gap: var(--space-4);
-		min-width: 0;
+	.says {
+		color: var(--text-2);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
-	.fields {
+	.yes {
+		color: var(--text-2);
+	}
+	.panel {
 		display: grid;
 		gap: var(--space-3);
-		min-width: 0;
-	}
-	.template :global(.input) {
-		width: 100%;
-	}
-	@media (max-width: 899px) {
-		.split {
-			grid-template-columns: minmax(0, 1fr);
-		}
-	}
-	.template {
-		min-width: 0;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-card);
-		padding: var(--space-3) var(--space-4);
-		display: grid;
-		gap: var(--space-3);
-	}
-	legend {
-		font: var(--t-label);
-		padding: 0 var(--space-1);
-	}
-	.inserts {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-2);
 	}
 	.lbl {
-		margin: 0;
 		color: var(--text-2);
 		font: var(--t-label);
 	}
@@ -371,9 +361,6 @@
 		background: var(--surface-2);
 		border: 1px solid var(--border);
 		border-radius: var(--radius-card);
-	}
-	.preview p {
-		margin: 0;
 	}
 	.preview .subject {
 		color: var(--text-strong);
@@ -396,11 +383,5 @@
 		overflow: hidden;
 		clip: rect(0 0 0 0);
 		white-space: nowrap;
-	}
-	.actions {
-		display: flex;
-		justify-content: flex-end;
-		gap: var(--space-3);
-		flex-wrap: wrap;
 	}
 </style>

@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
-	 * Sales settings, the day (lane B, design §9.1–9.3): the retry rule and working hours, each
-	 * rep's target, days, time zone, what leads they take and when they are away. Cover for leave
-	 * and hand-over are on the Team page; roles are changed in Settings > People.
+	 * Sales settings, the day (lane B, design §9.1–9.3): the retry rule and working hours, the
+	 * same for every rep. Each rep's own day (target, days, time zone, countries, away) is set in
+	 * Settings > Team (UX review 7.7), so this page is one form under one Save (ruling 1.2).
 	 */
 	import { browser } from '$app/env';
 	import { page } from '$app/state';
@@ -15,8 +15,7 @@
 	import { isDirty, snapshot } from '../settings/dirty';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { rangeProblem, retryConsequence } from '../settings/words';
-	import RepTable from './RepTable.svelte';
-	import type { DaySettings, RepView } from './types';
+	import type { DaySettings } from './types';
 
 	const me = $derived(page.data.me);
 	const canSettings = $derived(!!me?.sales_caps?.includes('sales.settings'));
@@ -27,7 +26,6 @@
 	let alternate = $state(true);
 	let start = $state('09:00');
 	let end = $state('18:00');
-	let reps = $state<RepView[]>([]);
 	let baseline = $state<string | null>(null);
 	let message = $state('');
 	let attempt = $state(0);
@@ -39,10 +37,7 @@
 	}
 
 	async function load() {
-		const [s, r] = await Promise.all([
-			getJson<DaySettings>('/api/sales/settings/day'),
-			getJson<{ reps: RepView[] }>('/api/sales/reps')
-		]);
+		const s = await getJson<DaySettings>('/api/sales/settings/day');
 		if (s) {
 			maxTries = s.retry.max_tries;
 			gap = s.retry.gap_working_days;
@@ -51,13 +46,7 @@
 			end = s.hours.end.slice(0, 5);
 			baseline = snapshot(values());
 		}
-		reps = r?.reps ?? [];
 		loaded = true;
-	}
-
-	/** A change to a rep's row reloads the reps only: unsaved retry and hours edits stay. */
-	async function loadReps() {
-		reps = (await getJson<{ reps: RepView[] }>('/api/sales/reps'))?.reps ?? reps;
 	}
 
 	$effect(() => {
@@ -120,16 +109,10 @@
 			<SettingRow label="Working hours start">
 				{#snippet children(a)}<Select bind:value={start} options={timeOptions([start])} {...a.kit} testid="day-start" />{/snippet}
 			</SettingRow>
-			<SettingRow label="Working hours end" hint="The hours are each person's own time, in the time zone set for them under Reps.">
+			<SettingRow label="Working hours end" hint="The hours are each person's own time, in the time zone set for them in Settings > Team.">
 				{#snippet children(a)}<Select bind:value={end} options={timeOptions([end])} {...a.kit} testid="day-end" />{/snippet}
 			</SettingRow>
 		</form>
-
-		<h2 class="h reps-h">Reps</h2>
-		<p class="note reps-note">Changes to a rep's day (calls a day, working days, time zone) are saved at once from their menu. They do not wait for Save.</p>
-		{#if loaded}
-			<RepTable {reps} onchanged={loadReps} />
-		{/if}
 	</section>
 {/if}
 
@@ -146,16 +129,9 @@
 	.rule .h:first-child {
 		margin-top: 0;
 	}
-	.reps-h {
-		margin-top: 0;
-	}
-	.sum,
-	.note {
+	.sum {
 		margin: var(--space-3) 0 0;
 		color: var(--text-2);
 		max-width: 36rem;
-	}
-	.reps-note {
-		margin: 0 0 var(--space-3);
 	}
 </style>

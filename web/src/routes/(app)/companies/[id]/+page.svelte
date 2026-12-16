@@ -139,7 +139,7 @@
 {#each shown as section (section)}
 	{#if section === 'people'}
 		<CompanyPeople
-			people={(data.people?.people ?? []).map((p) => ({ id: p.id, name: p.name, job_title: p.job_title ?? null, status: '', status_label: p.status_label, main_phone: p.main_phone ?? null, follow_up_on: p.follow_up_on ?? null }))}
+			people={(data.people?.people ?? []).map((p) => ({ id: p.id, name: p.name, job_title: p.job_title ?? null, status: '', status_label: p.status_label, main_phone: p.main_phone ?? null, follow_up_on: p.follow_up_on ?? null, owner_name: (p as { owner_name?: string | null }).owner_name ?? null, lane: (p as { lane?: string }).lane, parked: (p as { parked?: boolean }).parked }))}
 			alsoHere={data.people?.also_here ?? []}
 			companyId={company.id}
 			companyName={company.name}

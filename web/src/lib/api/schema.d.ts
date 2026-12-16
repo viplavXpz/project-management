@@ -5361,6 +5361,8 @@ export interface components {
              */
             expected_called_by_now?: number | null;
             flags: components["schemas"]["RepFlag"][];
+            /** @description The sales lead, or an Admin who takes leads (not one of the day's callers by role). */
+            is_lead: boolean;
             /**
              * Format: date-time
              * @description The rep's newest call (any day); null when none.
@@ -5371,6 +5373,19 @@ export interface components {
             /** Format: int64 */
             meetings_week: number;
             name: string;
+            /**
+             * Format: int64
+             * @description People they own who are not closed.
+             */
+            open_leads: number;
+            /** Format: int64 */
+            owned_companies: number;
+            /**
+             * Format: int64
+             * @description Everyone they own, closed included (what "Move their leads to…" moves), and the
+             *     companies of those people.
+             */
+            owned_people: number;
             /**
              * Format: double
              * @description Pick-up rate over the last working days, 0 to 1.
@@ -5385,10 +5400,22 @@ export interface components {
         };
         BoardResponse: {
             alerts: components["schemas"]["Alert"][];
+            /**
+             * Format: int32
+             * @description The working days the pick-up rate is read over (the board's rule), for the column's name.
+             */
+            pickup_days: number;
             reps: components["schemas"]["BoardRep"][];
         };
         /** @description When the board flags a rep or raises an alert (design §9.4). */
         BoardRules: {
+            /**
+             * Format: int32
+             * @description A rep who has called fewer people than this percent of what they should have called by
+             *     now is flagged "Behind on calls" (UX review 7.1).
+             * @default 70
+             */
+            calls_behind_percent: number;
             /**
              * Format: int32
              * @description Fresh leads for fewer working days of team targets than this raise an alert.
@@ -6449,8 +6476,13 @@ export interface components {
             /** Format: uuid */
             id: string;
             job_title?: string | null;
+            /** @description The status's lane (`working`, `meeting`, `closed` ...); a late follow-up counts on `working`. */
+            lane: string;
             main_phone?: string | null;
             name: string;
+            /** @description The rep who owns the person; none: nobody yet. */
+            owner_name?: string | null;
+            parked: boolean;
             /** @description The status's name (never its code). */
             status_label: string;
         };
@@ -6688,6 +6720,8 @@ export interface components {
             to_date?: string | null;
         };
         CreateSalesCompany: {
+            /** @description True after "Looks like <company>" was shown and the caller chose to add this one anyway. */
+            add_anyway?: boolean | null;
             country?: string | null;
             location?: string | null;
             name: string;
@@ -8054,8 +8088,11 @@ export interface components {
         };
         LeadSettings: {
             board: components["schemas"]["BoardRules"];
-            /** @description Reasons for "not going ahead". */
-            lost_reasons: string[];
+            /**
+             * @description Reasons for "not going ahead". Since D3 (15 Dec) a closed status is the reason and no
+             *     screen edits this list: not sent (or empty) leaves it as it is.
+             */
+            lost_reasons?: string[];
             /** @description What a next action can be waiting for (CRM feedback, 14 Dec). Not sent: left as it is. */
             waiting_for?: string[];
         };
@@ -10274,7 +10311,7 @@ export interface components {
             takes?: components["schemas"]["Takes"];
         };
         /** @enum {string} */
-        RepFlag: "pickup_far_below_team" | "behind_on_follow_ups";
+        RepFlag: "behind_on_calls" | "pickup_far_below_team" | "behind_on_follow_ups";
         Reprocess: {
             /** @description EXR files only: `standard` (sRGB) or `aces_sdr`. */
             exr_view?: string | null;
@@ -12336,6 +12373,10 @@ export interface components {
             param_names: string[];
             /** @description What each body parameter is filled with: `first_name` | `company` | `rep_name`. */
             params: string[];
+            /**
+             * @description What it says, for the team's eyes, with codes such as `{{first_name}}` (the same codes as
+             *     email templates).
+             */
             preview: string;
         };
         WaTemplateIn: {
@@ -21665,7 +21706,7 @@ export interface operations {
                     "application/json": components["schemas"]["IdResponse"];
                 };
             };
-            /** @description duplicate (names the company) or with_sales_team */
+            /** @description duplicate or similar (name the company) or with_sales_team */
             409: {
                 headers: {
                     [name: string]: unknown;

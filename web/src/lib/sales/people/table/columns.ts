@@ -9,7 +9,6 @@
 import { instantDay, rowDay } from '$lib/format';
 import { waitingWords } from '../next-action';
 import { localTime } from '../local-time';
-import { reasonNeeded } from '../status-picker';
 import type { PersonItem, StatusDef } from '../types';
 import type { ColumnDef } from '$lib/ui/table/columns';
 import type { Option } from '$lib/ui/types';
@@ -353,9 +352,11 @@ export function pickableStatuses(defs: StatusDef[], current?: string): Option[] 
 	return statusOptions(defs.filter((d) => d.code !== 'CO' || d.code === current), current);
 }
 
-/** Does choosing this status ask for more (a follow-up day, a meeting time, a reason)? The same rules as the lead's page (`status-picker.ts`). */
-export function statusNeedsMore(def: StatusDef, from: string): boolean {
-	return def.needs_follow_up || def.lane === 'meeting' || reasonNeeded(from, def);
+/** Does choosing this status ask for more (a follow-up day, a meeting time)? The same rules as
+ *  the lead's page (`status-picker.ts`). A close asks nothing more: the closed status is the
+ *  reason (D3). `from` stays for the callers. */
+export function statusNeedsMore(def: StatusDef, _from: string): boolean {
+	return def.needs_follow_up || def.lane === 'meeting';
 }
 
 /** What `GET /api/sales/people/choices` answers (contract 5). */

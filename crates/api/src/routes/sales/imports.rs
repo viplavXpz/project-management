@@ -921,9 +921,52 @@ async fn count_all(
     let problems = issues
         .into_iter()
         .take(8)
-        .map(|(issue, n)| format!("{n} {}: {issue}", if n == 1 { "row" } else { "rows" }))
+        .map(|(issue, n)| {
+            let rows = st.issue_rows.get(&issue).map_or(&[][..], Vec::as_slice);
+            problem_line(&issue, n, rows)
+        })
         .collect();
     Ok((st.counts, problems))
+}
+
+/// What happens to a row with this problem (the import never stops for one).
+fn consequence(issue: &str) -> &'static str {
+    if issue == "Invalid email" {
+        "the email is left out; the person is still added"
+    } else if issue == "Not a phone number" {
+        "the number is left out; a person with no other number follows the choice about people without a number"
+    } else if issue == "Unknown status" {
+        "the status is left out; the person starts as a new lead"
+    } else if issue.ends_with("is not a time") {
+        "the time is left out; the person is still added"
+    } else if issue.ends_with("is not a date") {
+        "the date is left out; the person is still added"
+    } else {
+        "that cell is left out; the person is still added"
+    }
+}
+
+/// One problem as a sentence naming its rows: "Row 4: invalid email, the email is left out; the
+/// person is still added." (`rows` are the first few; `count` is all of them.)
+fn problem_line(issue: &str, count: i64, rows: &[i32]) -> String {
+    let mut named: Vec<String> = rows.iter().map(|n| n.to_string()).collect();
+    let more = count - named.len() as i64;
+    let who = if named.is_empty() {
+        format!("{count} {}", if count == 1 { "row" } else { "rows" })
+    } else if more > 0 {
+        format!("Rows {} and {more} more", named.join(", "))
+    } else if named.len() == 1 {
+        format!("Row {}", named[0])
+    } else {
+        let last = named.pop().unwrap_or_default();
+        format!("Rows {} and {last}", named.join(", "))
+    };
+    let mut chars = issue.chars();
+    let what = chars
+        .next()
+        .map(|c| c.to_lowercase().chain(chars).collect::<String>())
+        .unwrap_or_default();
+    format!("{who}: {what}, {}.", consequence(issue))
 }
 
 /// A mapping for the job: the one given (it must have one entry per column), else the one saved

@@ -3,13 +3,13 @@
 	 * Merge two companies of the same name. The one to keep stays; the other's people, projects and
 	 * sign-in people move to it and it is removed. Nothing moves until "Merge" is pressed.
 	 */
-	import { postJson } from '$lib/api/client';
+	import { api, postJson } from '$lib/api/client';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import { MERGE_MESSAGES, mergeBody, mergeTitle } from './merge';
+	import { MERGE_MESSAGES, countsLine, mergeBody, mergeTitle, type MergeCounts } from './merge';
 
-	let { open = $bindable(false), keep, remove, onmerged }: {
+	let { open = $bindable(false), keep: keepIn, remove: removeIn, onmerged }: {
 		open?: boolean;
 		keep: { id: string; name: string };
 		remove: { id: string; name: string };
@@ -20,8 +20,39 @@
 	let message = $state('');
 	const mutator = createMutator();
 
+	// "Keep the other one instead" swaps the two; it starts as given each time the dialog opens.
+	let swapped = $state(false);
+	const keep = $derived(swapped ? removeIn : keepIn);
+	const remove = $derived(swapped ? keepIn : removeIn);
+	let counts = $state<Record<string, MergeCounts>>({});
+
+	async function count(id: string): Promise<MergeCounts> {
+		const out: MergeCounts = {};
+		try {
+			const res = await api(fetch, `/api/companies/${id}/people`);
+			if (res.ok) {
+				const p = (await res.json()) as { people: unknown[]; also_here: unknown[] };
+				out.people = p.people.length + p.also_here.length;
+			}
+		} catch {
+			/* no count */
+		}
+		try {
+			const res = await api(fetch, `/api/companies/${id}/projects`);
+			if (res.ok) out.projects = ((await res.json()) as { projects: unknown[] }).projects.length;
+		} catch {
+			/* no count */
+		}
+		return out;
+	}
+
 	$effect(() => {
-		if (open) message = '';
+		if (!open) return;
+		message = '';
+		swapped = false;
+		counts = {};
+		const ids = [keepIn.id, removeIn.id].filter(Boolean);
+		for (const id of ids) void count(id).then((c) => (counts = { ...counts, [id]: c }));
 	});
 
 	async function merge(event: SubmitEvent) {
@@ -41,6 +72,11 @@
 <Dialog bind:open title={mergeTitle(remove.name, keep.name)} size="sm" dismissible={!mutator.busy}>
 	<form class="ui-form" onsubmit={merge} novalidate>
 		<p class="body" data-testid="merge-body">{mergeBody(remove.name, keep.name)}</p>
+		<ul class="counts" data-testid="merge-counts">
+			<li><strong>{keep.name}</strong> (kept): {countsLine(counts[keep.id])}</li>
+			<li><strong>{remove.name}</strong> (removed): {countsLine(counts[remove.id])}</li>
+		</ul>
+		<p class="swap"><button type="button" class="btn quiet" onclick={() => (swapped = !swapped)} data-testid="merge-swap">Keep the other one instead</button></p>
 		<FormMessage {message} />
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
@@ -53,5 +89,16 @@
 	.body {
 		margin: 0 0 var(--space-3);
 		color: var(--text);
+	}
+	.counts {
+		margin: 0 0 var(--space-2);
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: var(--space-1);
+		color: var(--text-2);
+	}
+	.swap {
+		margin: 0 0 var(--space-3);
 	}
 </style>

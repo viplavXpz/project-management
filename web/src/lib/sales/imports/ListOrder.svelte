@@ -8,7 +8,6 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
-	import { moveEntries } from '$lib/ui/menu-order';
 	import { refusal, saveOrder } from './api';
 	import { n } from './counts';
 	import { move } from './order';
@@ -61,7 +60,7 @@
 
 <section class="lists" aria-labelledby="lists-h" data-testid="list-order">
 	<h2 id="lists-h">Calling order of lists</h2>
-	<p class="hint">Each import makes one list. Fresh people are taken from the top list first. Move a list up or down from its menu.</p>
+	<p class="hint">Each import makes one list. Fresh people are taken from the top list first. Use the arrows to move a list up or down.</p>
 	<FormMessage {message} />
 	<p class="sr-only" role="status">{announce}</p>
 	<List label="Lists in order" count={shown.length} hideLabel>
@@ -69,10 +68,20 @@
 			<ListRow
 				name={l.name}
 				testid="list-row"
-				detail="{n(l.people)} {l.people === 1 ? 'person' : 'people'}, {n(l.unassigned)} not given out, {n(l.called)} called, {n(l.meetings)} in meetings"
-				menu={busy ? [] : moveEntries(i, shown.length, (by) => step(i, by))}
+				detail="{n(l.people)} {l.people === 1 ? 'person' : 'people'}, {n(l.unassigned)} waiting for a rep, {n(l.called)} called, {n(l.meetings)} in meetings"
+				statusWidth="5.5rem"
 			>
 				{#snippet lead()}<span class="rank">{i + 1}</span>{/snippet}
+				{#snippet status()}
+					<span class="arrows">
+						<button type="button" class="arrow" aria-label="Move {l.name} up" aria-disabled={busy || i === 0 ? 'true' : undefined} onclick={() => i > 0 && step(i, -1)} data-testid="list-up">
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 15l6-6 6 6" /></svg>
+						</button>
+						<button type="button" class="arrow" aria-label="Move {l.name} down" aria-disabled={busy || i === shown.length - 1 ? 'true' : undefined} onclick={() => i < shown.length - 1 && step(i, 1)} data-testid="list-down">
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6" /></svg>
+						</button>
+					</span>
+				{/snippet}
 			</ListRow>
 		{/each}
 		{#snippet empty()}<EmptyState line="No lists yet. A list is made by an import." />{/snippet}
@@ -92,5 +101,33 @@
 	}
 	.rank {
 		color: var(--text-2);
+	}
+	.arrows {
+		display: inline-flex;
+		gap: var(--space-1);
+	}
+	.arrow {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--hit-icon);
+		height: var(--hit-icon);
+		padding: 0;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-input);
+		background: none;
+		color: var(--text-strong);
+		cursor: pointer;
+	}
+	.arrow:hover {
+		background: var(--surface-2);
+	}
+	.arrow[aria-disabled='true'] {
+		opacity: 0.4;
+		cursor: default;
+	}
+	.arrow:focus-visible {
+		outline: 2px solid var(--focus);
+		outline-offset: 1px;
 	}
 </style>

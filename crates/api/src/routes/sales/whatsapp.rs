@@ -24,7 +24,8 @@ use domain::can::can;
 use domain::capability::Cap;
 use domain::sales::chat::refusal::{UNREACHABLE, refusal_message};
 use domain::sales::chat::{
-    FillPerson, SendBlock, Window, check_send, fill, render_preview, validate_template, window,
+    FillPerson, SendBlock, Window, check_send, fill, normalize_codes, render_preview,
+    validate_template, window,
 };
 use domain::sales::followups::WhatsAppFollowUpKey;
 use domain::sales::ids::SalesPersonId;
@@ -88,6 +89,8 @@ pub struct WaTemplate {
     pub name: String,
     pub language: String,
     pub label: String,
+    /// What it says, for the team's eyes, with codes such as `{{first_name}}` (the same codes as
+    /// email templates).
     pub preview: String,
     /// What each body parameter is filled with: `first_name` | `company` | `rep_name`.
     pub params: Vec<String>,
@@ -104,7 +107,8 @@ impl From<TemplateRow> for WaTemplate {
             name: t.name,
             language: t.language,
             label: t.label,
-            preview: t.preview,
+            // Old `{first_name}` previews read as `{{first_name}}`, the one syntax (review 2.3).
+            preview: normalize_codes(&t.preview),
             params: t.params,
             param_names: t.param_names,
             active: t.active,
@@ -800,7 +804,7 @@ async fn templates_put(
             name: t.name,
             language: t.language,
             label: t.label.trim().to_string(),
-            preview: t.preview,
+            preview: normalize_codes(&t.preview),
             params: t.params,
             param_names: t.param_names,
             active: t.active,

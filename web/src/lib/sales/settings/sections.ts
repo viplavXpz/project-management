@@ -17,12 +17,29 @@ const ALL: (SettingsSection & { allowed: (me: Me) => boolean })[] = [
 	{ slug: 'calling', label: 'Calling', allowed: (me) => !!me.sales_caps?.includes('sales.calling_admin') },
 	{ slug: 'whatsapp', label: 'WhatsApp', allowed: () => true },
 	{ slug: 'email', label: 'Email templates', allowed: () => true },
-	{ slug: 'board', label: 'Team board', allowed: () => true },
-	{ slug: 'reasons', label: 'Reasons and waiting for', allowed: () => true }
+	// The Team page's flag and warning rules (was "Team board", UX review 7.7).
+	{ slug: 'board', label: 'Flags and warnings', allowed: () => true },
+	// What a next action can wait for. The reasons for closing are the closed statuses now (D3).
+	{ slug: 'reasons', label: 'Waiting for', allowed: () => true }
 ];
 
-/** The pages whose changes are saved as they are made (no Save bar): the layout says so once, under the title. */
-export const SAVES_AT_ONCE: ReadonlySet<string> = new Set(['statuses', 'team', 'whatsapp']);
+/**
+ * How a Settings page saves (ruling 1.2, 16 Dec): a page is a list page or a form page, never
+ * both. On a list page every change saves at once (a row switch, add / remove / reorder, a
+ * row's Edit dialog or panel on its Save) and a toast says so, with Undo where the change can
+ * simply be reversed. On a form page nothing saves until the Save bar at the foot, switches
+ * included. No page needs a sentence to say which it is.
+ */
+export const SAVE_MODEL: Readonly<Record<string, 'list' | 'form'>> = {
+	statuses: 'list',
+	day: 'form',
+	team: 'list',
+	calling: 'list',
+	whatsapp: 'list',
+	email: 'list',
+	board: 'form',
+	reasons: 'list'
+};
 
 /** The sections this person may open, in menu order; none without `sales.settings`. */
 export function settingsSections(me: Me): SettingsSection[] {

@@ -1,8 +1,11 @@
 <script lang="ts">
-	/** Sales settings section: when the team board raises a flag, and the reasons offered when a lead is closed. */
+	/**
+	 * Settings > Sales > Flags and warnings (was "Team board"): when the Team page flags a rep and
+	 * when it warns about running out of leads. A form page (ruling 1.2): nothing saves until the
+	 * Save bar at the foot.
+	 */
+	// Unsaved changes (1.1): lane E's SaveBar registers the shared guard, so this page has none of its own.
 	import { api, sendJson } from '$lib/api/client';
-	import type { components } from '$lib/api/schema';
-	import Field from '$lib/ui/Field.svelte';
 	import SaveBar from '$lib/ui/SaveBar.svelte';
 	import UnitBox from '../settings/UnitBox.svelte';
 	import SettingRow from '../settings/SettingRow.svelte';
@@ -12,10 +15,7 @@
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { fromForm, toForm, SETTINGS_MESSAGES, type SettingsForm } from './settings';
 
-	type Settings = components['schemas']['LeadSettings'];
-
-	/** The two pages that share this form: when the board raises a flag, and the reasons list. */
-	let { part }: { part: 'board' | 'reasons' } = $props();
+	type Settings = Parameters<typeof toForm>[0];
 
 	let form = $state<SettingsForm | null>(null);
 	let baseline = $state<string | null>(null);
@@ -32,8 +32,9 @@
 
 	// The numbers each take a range; a value outside it is said beside the box and not sent.
 	const problems = $derived(
-		form && part === 'board'
+		form
 			? {
+					callsBehind: rangeProblem(form.callsBehind, 1, 100),
 					pickupPercent: rangeProblem(form.pickupPercent, 1, 100),
 					pickupDays: rangeProblem(form.pickupDays, 1, 14),
 					pickupMinDials: rangeProblem(form.pickupMinDials, 0, 10000),
@@ -60,7 +61,6 @@
 
 	// How many reps the saved rules flag now (quiet when the board cannot be read).
 	$effect(() => {
-		if (part !== 'board') return;
 		void (async () => {
 			try {
 				const res = await api(fetch, '/api/sales/board');
@@ -84,7 +84,7 @@
 		saved = false;
 		const result = await mutator.run<Settings>(() => sendJson(fetch, 'PUT', '/api/sales/settings/lead', fromForm(form!)), {
 			messages: SETTINGS_MESSAGES,
-			done: part === 'board' ? 'Team board settings saved' : 'Reasons saved',
+			done: 'Flags and warnings saved',
 			invalidate: false,
 			onOk: (data) => {
 				if (data) form = toForm(data);
@@ -96,22 +96,26 @@
 	}
 </script>
 
-<section aria-label={part === 'board' ? 'Team board' : 'Reasons and waiting for'} class="lead-settings" data-testid="lead-settings">
+<section aria-label="Flags and warnings" class="lead-settings" data-testid="lead-settings">
 	{#if failed}
-		<p class="muted">The team board settings could not be loaded.</p>
+		<p class="muted">These settings could not be loaded.</p>
 	{:else if form}
 		<form onsubmit={save} novalidate>
-			{#if part === 'board'}
-			<p class="intro">These rules decide when the Team page flags a rep who is behind, and warns about running out of leads. {preview}</p>
+			{#if preview}<p class="intro">{preview}</p>{/if}
 			<h2 class="h">Flag a rep</h2>
+			<div class="rows" data-testid="rule-calls">
+				<SettingRow label="Behind on calls when under" hint="As a percent of the people they should have called by this hour, 1 to 100. Not before 5 are expected." error={problems?.callsBehind || null}>
+					{#snippet children(a)}<UnitBox unit="% of expected" bind:value={form!.callsBehind} min={1} max={100} {...a.input} data-testid="board-calls-behind" />{/snippet}
+				</SettingRow>
+			</div>
 			<div class="rows" data-testid="rule-pickup">
-				<SettingRow label="Answer rate below" hint="As a percent of the team average, 1 to 100. A rate of 100 % would flag nearly everyone." error={problems?.pickupPercent || null}>
+				<SettingRow label="Pick-up rate below" hint="As a percent of the team's pick-up rate, 1 to 100. A rate of 100 % would flag nearly everyone." error={problems?.pickupPercent || null}>
 					{#snippet children(a)}<UnitBox unit="%" bind:value={form!.pickupPercent} min={1} max={100} {...a.input} data-testid="board-pickup-percent" />{/snippet}
 				</SettingRow>
 				<SettingRow label="Measured over the last" hint="1 to 14 working days." error={problems?.pickupDays || null}>
 					{#snippet children(a)}<UnitBox unit="working days" bind:value={form!.pickupDays} min={1} max={14} {...a.input} data-testid="board-pickup-days" />{/snippet}
 				</SettingRow>
-				<SettingRow label="Once they have made at least" hint="Fewest calls in that time before a rep can be flagged." error={problems?.pickupMinDials || null}>
+				<SettingRow label="Once they have made at least" hint="Fewest calls in that time before a rep can be flagged for the pick-up rate." error={problems?.pickupMinDials || null}>
 					{#snippet children(a)}<UnitBox unit="calls" bind:value={form!.pickupMinDials} min={0} {...a.input} data-testid="board-pickup-dials" />{/snippet}
 				</SettingRow>
 			</div>
@@ -127,16 +131,6 @@
 				</SettingRow>
 			</div>
 			{#if anyProblem}<p class="bad" role="alert">{anyProblem}</p>{/if}
-			{:else}
-			<h2 class="h">Why a lead is closed</h2>
-			<Field label="Reasons offered when a lead is closed" hint="One per line, 1 to 20 reasons. The order here is the order in the list. Removing or renaming a reason does not change leads already closed with it." width="full">
-				{#snippet children(a)}<textarea class="input" rows="7" bind:value={form!.reasons} {...a.input}></textarea>{/snippet}
-			</Field>
-			<h2 class="h">What a next action can wait for</h2>
-			<Field label="What a next action can be waiting for" hint="One per line, 1 to 20. Reps pick one when they set a next action, or type their own words." width="full">
-				{#snippet children(a)}<textarea class="input" rows="6" bind:value={form!.waiting} {...a.input} data-testid="waiting-for-list"></textarea>{/snippet}
-			</Field>
-			{/if}
 			<FormMessage {message} />
 			<SaveBar {dirty} busy={mutator.busy} {saved} testid="settings-save-bar" />
 		</form>

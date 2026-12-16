@@ -11765,7 +11765,7 @@
             }
           },
           "409": {
-            "description": "duplicate (names the company) or with_sales_team"
+            "description": "duplicate or similar (name the company) or with_sales_team"
           },
           "422": {
             "description": ""
@@ -18459,7 +18459,11 @@
           "meetings_week",
           "late_follow_ups",
           "flags",
-          "away_today"
+          "away_today",
+          "open_leads",
+          "owned_people",
+          "owned_companies",
+          "is_lead"
         ],
         "properties": {
           "away_today": {
@@ -18490,6 +18494,10 @@
               "$ref": "#/components/schemas/RepFlag"
             }
           },
+          "is_lead": {
+            "type": "boolean",
+            "description": "The sales lead, or an Admin who takes leads (not one of the day's callers by role)."
+          },
           "last_call_at": {
             "type": [
               "string",
@@ -18508,6 +18516,20 @@
           },
           "name": {
             "type": "string"
+          },
+          "open_leads": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People they own who are not closed."
+          },
+          "owned_companies": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "owned_people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Everyone they own, closed included (what \"Move their leads to…\" moves), and the\ncompanies of those people."
           },
           "pickup_rate_3d": {
             "type": "number",
@@ -18533,7 +18555,8 @@
         "type": "object",
         "required": [
           "reps",
-          "alerts"
+          "alerts",
+          "pickup_days"
         ],
         "properties": {
           "alerts": {
@@ -18541,6 +18564,12 @@
             "items": {
               "$ref": "#/components/schemas/Alert"
             }
+          },
+          "pickup_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The working days the pick-up rate is read over (the board's rule), for the column's name.",
+            "minimum": 0
           },
           "reps": {
             "type": "array",
@@ -18554,6 +18583,13 @@
         "type": "object",
         "description": "When the board flags a rep or raises an alert (design §9.4).",
         "properties": {
+          "calls_behind_percent": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A rep who has called fewer people than this percent of what they should have called by\nnow is flagged \"Behind on calls\" (UX review 7.1).",
+            "default": 70,
+            "minimum": 0
+          },
           "fresh_days": {
             "type": "integer",
             "format": "int32",
@@ -21894,7 +21930,9 @@
         "required": [
           "id",
           "name",
-          "status_label"
+          "status_label",
+          "lane",
+          "parked"
         ],
         "properties": {
           "follow_up_on": {
@@ -21914,6 +21952,10 @@
               "null"
             ]
           },
+          "lane": {
+            "type": "string",
+            "description": "The status's lane (`working`, `meeting`, `closed` ...); a late follow-up counts on `working`."
+          },
           "main_phone": {
             "type": [
               "string",
@@ -21922,6 +21964,16 @@
           },
           "name": {
             "type": "string"
+          },
+          "owner_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rep who owns the person; none: nobody yet."
+          },
+          "parked": {
+            "type": "boolean"
           },
           "status_label": {
             "type": "string",
@@ -22621,6 +22673,13 @@
           "name"
         ],
         "properties": {
+          "add_anyway": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True after \"Looks like <company>\" was shown and the caller chose to add this one anyway."
+          },
           "country": {
             "type": [
               "string",
@@ -26772,8 +26831,7 @@
       "LeadSettings": {
         "type": "object",
         "required": [
-          "board",
-          "lost_reasons"
+          "board"
         ],
         "properties": {
           "board": {
@@ -26784,7 +26842,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Reasons for \"not going ahead\"."
+            "description": "Reasons for \"not going ahead\". Since D3 (15 Dec) a closed status is the reason and no\nscreen edits this list: not sent (or empty) leaves it as it is."
           },
           "waiting_for": {
             "type": "array",
@@ -33479,6 +33537,7 @@
       "RepFlag": {
         "type": "string",
         "enum": [
+          "behind_on_calls",
           "pickup_far_below_team",
           "behind_on_follow_ups"
         ]
@@ -39388,7 +39447,8 @@
             "description": "What each body parameter is filled with: `first_name` | `company` | `rep_name`."
           },
           "preview": {
-            "type": "string"
+            "type": "string",
+            "description": "What it says, for the team's eyes, with codes such as `{{first_name}}` (the same codes as\nemail templates)."
           }
         }
       },

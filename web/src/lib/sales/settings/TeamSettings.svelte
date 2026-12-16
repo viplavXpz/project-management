@@ -1,42 +1,73 @@
 <script lang="ts">
 	/**
-	 * Settings > Team: everyone on the studio side with their one role. Each Admin has a "Takes
-	 * leads" switch (off by default: on, they appear among the reps, get a Today list and can be
-	 * given leads). Roles are changed in Settings > People, never here.
+	 * Settings > Team: everything set per person, on one page (UX review 7.7). Everyone on the
+	 * studio side with their one role; each Admin has a "Takes leads" switch (off by default: on,
+	 * they appear among the reps, get a Today list and can be given leads); each rep's day (calls a
+	 * day, working days, time zone, countries, away) from their row's menu; who closes deals after
+	 * a meeting. Roles are changed in Settings > People, never here.
+	 *
+	 * A list page (ruling 1.2): every change here saves at once, a switch on its flip, a dialog on
+	 * its Save, and a toast says so (the switch's toast has Undo).
 	 */
 	import { browser } from '$app/env';
 	import { page } from '$app/state';
 	import { api, sendJson } from '$lib/api/client';
+	import Dialog from '$lib/ui/Dialog.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
+	import Select from '$lib/ui/Select.svelte';
+	import type { MenuEntry } from '$lib/ui/types';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import type { TeamMember } from '../day/types';
-	import { closerLine, roleLine, splitTeam, takesLeadsError, takesLine } from './team-settings';
+	import RepTable from '../day/RepTable.svelte';
+	import { repLine } from '../day/repday';
+	import type { RepView, TeamMember } from '../day/types';
+	import { NOBODY, closerBody, closerOptions } from '../followups';
+	import { closerLine, refusedLine, roleLine, splitTeam, takesLine } from './team-settings';
+
+	interface FollowUps {
+		later_today_hours: number;
+		whatsapp_template: string;
+		closer_id: string | null;
+	}
 
 	let people = $state<TeamMember[]>([]);
+	let reps = $state<RepView[]>([]);
 	let loaded = $state(false);
 	let message = $state('');
 	let attempt = $state(0);
 	let busy = $state('');
-	let closer = $state<string | null | undefined>(undefined);
+	/** A "Takes leads" change the server refused, said on that person's row (1.3). */
+	let refused = $state<{ id: string; text: string } | null>(null);
+	let followUps = $state<FollowUps | null>(null);
 	const mutator = createMutator();
 	const split = $derived(splitTeam(people));
 	const canPeople = $derived(!!page.data.me?.studio_caps?.includes('users.manage'));
+	const canTeam = $derived(!!page.data.me?.sales_caps?.includes('sales.see_all'));
+	const closerName = $derived(
+		followUps ? (followUps.closer_id ? (people.find((p) => p.user_id === followUps!.closer_id)?.name ?? 'someone in sales') : null) : undefined
+	);
+	let repTable = $state<{ edit: (r: RepView) => void }>();
+
+	async function loadPeople() {
+		const res = await api(fetch, '/api/sales/reps/team');
+		people = res.ok ? ((await res.json()) as { people: TeamMember[] }).people : people;
+	}
+
+	async function loadReps() {
+		const res = await api(fetch, '/api/sales/reps');
+		reps = res.ok ? ((await res.json()) as { reps: RepView[] }).reps : reps;
+	}
 
 	async function load() {
-		const res = await api(fetch, '/api/sales/reps/team');
-		people = res.ok ? ((await res.json()) as { people: TeamMember[] }).people : [];
+		await Promise.all([loadPeople(), loadReps()]);
 		loaded = true;
 		try {
 			const f = await api(fetch, '/api/sales/settings/follow-ups');
-			if (f.ok) {
-				const id = ((await f.json()) as { closer_id: string | null }).closer_id;
-				closer = id ? (people.find((p) => p.user_id === id)?.name ?? 'someone in sales') : null;
-			}
+			if (f.ok) followUps = (await f.json()) as FollowUps;
 		} catch {
-			/* the line is left out */
+			/* the closer line is left out */
 		}
 	}
 
@@ -44,48 +75,120 @@
 		if (browser) void load();
 	});
 
-	async function setTakes(p: TeamMember, on: boolean) {
+	const repOf = (id: string) => reps.find((r) => r.user_id === id);
+
+	async function setTakes(p: TeamMember, on: boolean, input: HTMLInputElement) {
 		message = '';
+		refused = null;
 		busy = p.user_id;
 		const result = await mutator.run<{ on: boolean }>(
 			() => sendJson(fetch, 'PUT', `/api/sales/team/${p.user_id}/takes-leads`, { on }),
 			{
 				done: on ? `${p.name} takes leads now` : `${p.name} no longer takes leads`,
 				invalidate: false,
-				messages: { move_leads_first: takesLeadsError('move_leads_first') },
-				onOk: (data) => {
+				undo: async () => {
+					const res = await sendJson(fetch, 'PUT', `/api/sales/team/${p.user_id}/takes-leads`, { on: !on });
+					await Promise.all([loadPeople(), loadReps()]);
+					return res;
+				},
+				onOk: async (data) => {
 					p.takes_leads = data?.on ?? on;
+					await loadReps();
 				}
 			}
 		);
 		busy = '';
 		if (result.status === 'error') {
-			message = messageOf(result);
-			attempt++;
-			await load(); // draw the switch as the server holds it
+			// The value on the page did not change, so a redraw would not reset the switch: put it
+			// back by hand to what the server holds (1.3).
+			input.checked = !on;
+			if (result.code === 'move_leads_first') refused = { id: p.user_id, text: refusedLine(p.name, await openLeadsOf(p.user_id)) };
+			else {
+				message = messageOf(result);
+				attempt++;
+			}
+			await loadPeople();
 		}
+	}
+
+	/** How many open leads someone owns, from the team board (null when it cannot be read). */
+	async function openLeadsOf(id: string): Promise<number | null> {
+		if (!canTeam) return null;
+		try {
+			const res = await api(fetch, '/api/sales/board');
+			if (!res.ok) return null;
+			const b = (await res.json()) as { reps: { rep_id: string; open_leads?: number }[] };
+			return b.reps.find((r) => r.rep_id === id)?.open_leads ?? null;
+		} catch {
+			return null;
+		}
+	}
+
+	function menuFor(p: TeamMember): MenuEntry[] {
+		const out: MenuEntry[] = [];
+		const rep = repOf(p.user_id);
+		if (rep) out.push({ label: 'Change their day…', onselect: () => repTable?.edit(rep) });
+		if (canTeam && rep) out.push({ label: 'Move their leads to…', href: `/sales/team?move=${p.user_id}` });
+		if (canPeople) out.push({ label: 'Change role', href: '/settings/people' });
+		return out;
+	}
+
+	// Who closes deals after a meeting: its own small dialog, saved at once.
+	let closerOpen = $state(false);
+	let closerChoice = $state(NOBODY);
+	let closerMessage = $state('');
+	function openCloser() {
+		closerChoice = followUps?.closer_id ?? NOBODY;
+		closerMessage = '';
+		closerOpen = true;
+	}
+	async function saveCloser(e: SubmitEvent) {
+		e.preventDefault();
+		if (!followUps) return;
+		const body = { ...followUps, closer_id: closerBody(closerChoice) };
+		const result = await mutator.run<FollowUps>(() => sendJson(fetch, 'PUT', '/api/sales/settings/follow-ups', body), {
+			done: 'Closer saved',
+			invalidate: false,
+			messages: { closer_not_in_sales: 'Choose someone who works in sales.' },
+			onOk: (data) => {
+				followUps = data ?? body;
+				closerOpen = false;
+			}
+		});
+		closerMessage = messageOf(result);
 	}
 </script>
 
 <section aria-label="Team" data-testid="team-settings">
 	<p class="help">
-		Reps and the sales lead take leads by their role. An Admin can take leads too: switch it on and they appear among the reps, get a Today list and can be given leads.
-		The switch changes who is given leads. Roles are changed in
+		An Admin can take leads too: switch it on and they appear among the reps, get a Today list and can be given leads.
+		Roles are changed in
 		{#if canPeople}<a href="/settings/people">Settings &gt; People</a>{:else}Settings &gt; People{/if}.
 	</p>
-	{#if closer !== undefined}
-		<p class="help" data-testid="team-closer">{closerLine(closer)} Change it under <a href="/settings/sales/day">The day</a>.</p>
+	{#if closerName !== undefined}
+		<p class="help closer" data-testid="team-closer">
+			<span>{closerLine(closerName)}</span>
+			<button type="button" class="btn quiet small" onclick={openCloser} data-testid="team-closer-change">Change…</button>
+		</p>
 	{/if}
 	<FormMessage {message} {attempt} />
 	{#if loaded}
 		{#snippet rows(group: TeamMember[])}
 			{#each group as p (p.user_id)}
-				<ListRow
-					name={p.name}
-					detail={`${roleLine(p)}${p.email ? ` · ${p.email}` : ''}`}
-					action={canPeople ? { label: 'Change role', name: `Change role for ${p.name}`, href: '/settings/people' } : undefined}
-					testid="team-row"
-				>
+				{@const rep = repOf(p.user_id)}
+				{#snippet detail()}
+					<span class="detail">
+						<span>{roleLine(p)}{p.email ? ` · ${p.email}` : ''}</span>
+						{#if rep}<span class="day" data-testid="team-day">{repLine(rep)}{rep.away.length ? ` · away ${rep.away.length === 1 ? 'once' : `${rep.away.length} times`}` : ''}</span>{/if}
+						{#if refused?.id === p.user_id}
+							<span class="refused" role="alert" data-testid="takes-leads-refused">
+								{refused.text}
+								{#if canTeam}<a class="btn quiet small" href="/sales/team?move={p.user_id}">Move their leads…</a>{/if}
+							</span>
+						{/if}
+					</span>
+				{/snippet}
+				<ListRow name={p.name} {detail} menu={menuFor(p)} statusWidth="10rem" testid="team-row">
 					{#snippet status()}
 						{#if p.takes_leads !== undefined && p.takes_leads !== null}
 							<label class="check">
@@ -95,7 +198,7 @@
 									role="switch"
 									checked={p.takes_leads}
 									disabled={busy === p.user_id}
-									onchange={(e) => setTakes(p, e.currentTarget.checked)}
+									onchange={(e) => setTakes(p, e.currentTarget.checked, e.currentTarget)}
 									data-testid="takes-leads"
 								/>
 								Takes leads
@@ -116,8 +219,21 @@
 				{@render rows(split.others)}
 			</List>
 		{/if}
+		<RepTable bind:this={repTable} {reps} showList={false} onchanged={loadReps} />
 	{/if}
 </section>
+
+<Dialog bind:open={closerOpen} title="Who closes deals after a meeting">
+	<form class="ui-form" onsubmit={saveCloser} novalidate>
+		<FormMessage message={closerMessage} />
+		<Select bind:value={closerChoice} label="Closes deals after a meeting" options={closerOptions(reps)} testid="follow-up-closer" />
+		<p class="help">At “Discovery call done”, the lead and their company go to this person. Who booked the meeting stays on the lead and keeps the credit. A change applies from the next time a lead reaches “Discovery call done”.</p>
+		<div class="ui-dialog__actions">
+			<button type="button" class="btn quiet" onclick={() => (closerOpen = false)}>Cancel</button>
+			<button type="submit" class="btn primary" data-testid="closer-save">Save</button>
+		</div>
+	</form>
+</Dialog>
 
 <style>
 	.by-role {
@@ -126,5 +242,30 @@
 	.help {
 		margin: 0 0 var(--space-4);
 		color: var(--text-2);
+	}
+	.closer {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+		color: var(--text);
+	}
+	.detail {
+		display: grid;
+		gap: 2px;
+		min-width: 0;
+	}
+	.day {
+		font: var(--t-tiny);
+		color: var(--text-2);
+	}
+	.refused {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		margin-top: var(--space-1);
+		color: var(--danger);
+		white-space: normal;
 	}
 </style>

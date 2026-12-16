@@ -12,6 +12,7 @@
 	import { NETWORK_ERROR } from '$lib/ui/mutate.svelte';
 	import { fetchRefusal, moreLine, skippedLine, type FetchPreview, type FetchTarget, type FetchView } from './apollo-fetch';
 	import { n } from './counts';
+	import ApolloNotSetUp from './ApolloNotSetUp.svelte';
 
 	let {
 		target,
@@ -20,7 +21,7 @@
 		onstarted
 	}: {
 		target: FetchTarget;
-		/** Known up front (the import page): the button says so and does nothing. */
+		/** Known up front (from the setup checklist): the button is greyed and says why. */
 		notSetUp?: boolean;
 		look?: 'main' | 'quiet' | 'text';
 		onstarted?: (v: FetchView) => void;
@@ -85,16 +86,20 @@
 </script>
 
 <span class="apollo-fetch">
-	<ActionButton
-		{look}
-		action={{
-			label: 'Find numbers and emails',
-			onclick: () => void ask(),
-			busy: busy && !open,
-			reason: notSetUp ? 'Apollo is not set up' : undefined,
-			testid: 'apollo-fetch'
-		}}
-	/>
+	{#if notSetUp}
+		<button type="button" class="btn {look === 'main' ? '' : look}" aria-disabled="true" aria-describedby="apollo-off-why" data-testid="apollo-fetch">Find numbers and emails</button>
+		<span id="apollo-off-why"><ApolloNotSetUp /></span>
+	{:else}
+		<ActionButton
+			{look}
+			action={{
+				label: 'Find numbers and emails',
+				onclick: () => void ask(),
+				busy: busy && !open,
+				testid: 'apollo-fetch'
+			}}
+		/>
+	{/if}
 	{#if message && !open}<span class="msg" role="alert" data-testid="apollo-fetch-message">{message}</span>{/if}
 </span>
 

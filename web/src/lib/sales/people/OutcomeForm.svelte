@@ -63,7 +63,6 @@
 		buildStatusBody,
 		moreStatuses,
 		quickStatuses,
-		reasonNeeded,
 		type StatusInput
 	} from './status-picker';
 	import type { PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
@@ -131,7 +130,6 @@
 	}
 
 	let defs = $state<StatusDef[]>([]);
-	let reasons = $state<string[]>([]);
 	let waitingOptions = $state<string[]>([]);
 	let chosen = $state<StatusDef | null>(null);
 	let input = $state<StatusInput>({ ...EMPTY_INPUT });
@@ -154,7 +152,6 @@
 		void loadStatuses(fetch)
 			.then((s) => {
 				defs = s.statuses;
-				reasons = s.lost_reasons;
 				waitingOptions = s.waiting_for ?? [];
 			})
 			.catch(() => {});
@@ -219,7 +216,7 @@
 	const more = $derived(moreStatuses(defs).filter((d) => !quick.some((q) => q.code === d.code)));
 	const keys = $derived(statusKeys(quick.length));
 	const needsDetail = $derived(
-		chosen !== null && (chosen.needs_follow_up || chosen.lane === 'meeting' || (chosen.lane === 'closed' && reasonNeeded(person.status, chosen)))
+		chosen !== null && (chosen.needs_follow_up || chosen.lane === 'meeting')
 	);
 	const isCallBack = $derived(chosen?.code === 'CB');
 	const built = $derived(chosen ? buildStatusBody(chosen, $state.snapshot(input), person.status, zone) : null);
@@ -614,14 +611,6 @@
 							</div>
 						</div>
 					{/if}
-					{#if chosen.lane === 'closed' && reasonNeeded(person.status, chosen)}
-						<div class="row">
-							<label class="label" for="why-{person.id}">Why not going ahead</label>
-							<div class="time wide">
-								<Select id="why-{person.id}" bind:value={input.reason} placeholder="Choose a reason" options={reasons.map((r) => ({ value: r, label: r }))} testid="lost-reason" />
-							</div>
-						</div>
-					{/if}
 				</div>
 			{/if}
 
@@ -832,9 +821,6 @@
 	}
 	.time {
 		min-width: 9rem;
-	}
-	.time.wide {
-		min-width: 12rem;
 	}
 	.remarks {
 		flex: 1 1 10rem;

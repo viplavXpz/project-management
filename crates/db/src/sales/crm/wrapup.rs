@@ -12,7 +12,7 @@ use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::status::{StatusFail, check_reason, write_status};
+use super::status::{StatusFail, with_reason, write_status};
 use crate::sales::calls::{self, CallResult, Direction, NewCall};
 use crate::sales::{day, people, timeline};
 
@@ -184,8 +184,8 @@ pub async fn wrap_up(
         let def = people::status_def(conn, &req.code)
             .await?
             .ok_or(StatusError::UnknownStatus)?;
-        check_reason(&current, &def, req)?;
-        status_write = Some(apply_status(&def, req)?);
+        let req = with_reason(&current, &def, req)?;
+        status_write = Some(apply_status(&def, &req)?);
     }
     let after = status_write
         .as_ref()

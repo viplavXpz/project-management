@@ -874,12 +874,17 @@ fn field_name(w: &FieldWrite) -> &'static str {
     }
 }
 
+/// How many row numbers are kept per issue (the page names a few and says how many more).
+pub const ISSUE_ROWS_KEPT: usize = 5;
+
 /// What the preview counting needs to carry from chunk to chunk.
 #[derive(Debug, Default)]
 pub struct PreviewState {
     /// What earlier chunks would have created, so a person twice in the file counts once as new.
     pub seen: HashSet<String>,
     pub issues: HashMap<String, i64>,
+    /// The first few row numbers (in the file) behind each issue, so the page can name them.
+    pub issue_rows: HashMap<String, Vec<i32>>,
     pub counts: PreviewCounts,
 }
 
@@ -898,9 +903,13 @@ pub async fn count_chunk(
         .map(|(_, s)| map_staged(s, mapping, &names))
         .collect();
     let index = load_index(conn, job.studio(), &mapped).await?;
-    for row in &mapped {
+    for (row, (n, _)) in mapped.iter().zip(rows) {
         for i in &row.issues {
             *state.issues.entry(i.clone()).or_default() += 1;
+            let seen = state.issue_rows.entry(i.clone()).or_default();
+            if seen.len() < ISSUE_ROWS_KEPT {
+                seen.push(*n);
+            }
         }
         let keys = keys_of(row);
         let c = &mut state.counts;

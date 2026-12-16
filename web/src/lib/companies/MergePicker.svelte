@@ -5,6 +5,7 @@
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { stageText, type CompanyItem } from './company';
+	import { cleanName, likelyMatches } from './merge';
 
 	let { open = $bindable(false), company, onpick }: {
 		open?: boolean;
@@ -15,18 +16,22 @@
 
 	let q = $state('');
 	let found = $state<CompanyItem[]>([]);
+	/** Likely matches, shown while the search box is empty. */
+	let suggested = $state<CompanyItem[]>([]);
 	let failed = $state(false);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let asked = 0;
 
-	async function search(text: string) {
+	async function search(text: string, likely = false) {
 		const mine = ++asked;
 		try {
-			const res = await api(fetch, `/api/companies?${new URLSearchParams({ q: text, limit: '10' })}`);
+			// Empty box: look up the company's cleaned name only to find companies that look like it.
+			const res = await api(fetch, `/api/companies?${new URLSearchParams({ q: likely ? cleanName(company.name) || company.name : text, limit: '10' })}`);
 			if (!res.ok) throw new Error(String(res.status));
 			const page = (await res.json()) as { items: CompanyItem[] };
 			if (mine === asked) {
-				found = page.items.filter((c) => c.id !== company.id);
+				if (likely) suggested = likelyMatches(company, page.items);
+				else found = page.items.filter((c) => c.id !== company.id);
 				failed = false;
 			}
 		} catch {
@@ -36,28 +41,39 @@
 
 	$effect(() => {
 		if (!open) return;
-		q = company.name;
-		void search(company.name);
+		q = '';
+		found = [];
+		suggested = [];
+		void search('', true);
 	});
 
 	function typing() {
 		clearTimeout(timer);
+		if (!q.trim()) {
+			asked++;
+			found = [];
+			return;
+		}
 		timer = setTimeout(() => void search(q.trim()), 250);
 	}
+
+	const typed = $derived(q.trim() !== '');
+	const shown = $derived(typed ? found : suggested);
 </script>
 
 <Dialog bind:open title="Merge {company.name} with another company" size="sm">
 	<div class="picker">
 		<label>
-			<span class="label">Find the other company</span>
+			<span class="label">Search for the other company</span>
 			<input class="input" type="search" bind:value={q} oninput={typing} autocomplete="off" maxlength="100" data-testid="merge-search" />
 		</label>
 		<FormMessage message={failed ? 'The companies could not be loaded. Try again.' : ''} />
-		{#if found.length === 0 && !failed}
-			<EmptyState line="No other company matches." />
+		{#if !typed && suggested.length > 0}<p class="label" data-testid="merge-likely">Looks like {company.name}</p>{/if}
+		{#if shown.length === 0 && !failed}
+			<EmptyState line={typed ? 'No other company matches.' : 'No likely matches. Search by name.'} />
 		{:else}
 			<ul class="results">
-				{#each found as c (c.id)}
+				{#each shown as c (c.id)}
 					<li>
 						<button type="button" class="btn quiet" onclick={() => ((open = false), onpick(c))} data-testid="merge-pick">
 							<span>{c.name}</span> <span class="muted">{stageText(c)}</span>

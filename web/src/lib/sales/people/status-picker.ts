@@ -116,9 +116,8 @@ export function buildStatusBody(
 		body.meeting_at = instantAt(input.meetingDay, input.meetingTime, zone);
 		if (input.meetingRemarks.trim()) body.meeting_remarks = input.meetingRemarks.trim();
 	}
-	if (def.lane === 'closed' && reasonNeeded(from, def)) {
-		if (!input.reason.trim()) return { ok: false, error: 'reason_required' };
-	}
+	// No reason is asked for a close (owner's decision D3, 15 Dec): the closed status is the
+	// reason, and the server records its name. One typed by an older screen is still sent.
 	if (def.lane === 'closed' && input.reason.trim()) body.lost_reason = input.reason.trim();
 	return { ok: true, body };
 }

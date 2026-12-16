@@ -46,6 +46,10 @@ pub enum CreateError {
     /// Someone else holds it (409 `with_sales_team`, names nothing).
     #[error("with_sales_team")]
     WithSalesTeam,
+    /// A company the caller sees has the same name once case, punctuation and legal words (Ltd,
+    /// Pvt, Inc ...) are left out (409 `similar`, names it; "add anyway" skips this check).
+    #[error("similar")]
+    Similar(Uuid, String),
     #[error(transparent)]
     Db(#[from] sqlx::Error),
 }
@@ -109,6 +113,29 @@ async fn visible_company_named(
         "select id from app.companies where studio_id = $1 and lower(name) = lower(btrim($2)) \
          order by client_since is null, created_at, id limit 1",
     )
+    .bind(studio.as_uuid())
+    .bind(name)
+    .fetch_optional(conn)
+    .await
+}
+
+/// The company name as compared for "looks like": lower case, no punctuation, single spaces, and
+/// no trailing legal words (Pvt, Private, Ltd, Limited, Inc, LLC, LLP, Co, Corp, GmbH). SQL, so
+/// the stored name and the typed one are cleaned by the same rule.
+const CLEAN_NAME: &str = "regexp_replace(btrim(regexp_replace(regexp_replace(lower({}), '[^[:alnum:][:space:]]', '', 'g'), '\\s+', ' ', 'g')), '( (pvt|private|ltd|limited|inc|llc|llp|co|corp|gmbh))+$', '')";
+
+/// A company the caller sees whose cleaned name equals the cleaned `name` (not the same name).
+async fn similar_company_named(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    name: &str,
+) -> Result<Option<(Uuid, String)>, sqlx::Error> {
+    let stored = CLEAN_NAME.replace("{}", "c.name");
+    let typed = CLEAN_NAME.replace("{}", "$2");
+    sqlx::query_as(&format!(
+        "select c.id, c.name from app.companies c where c.studio_id = $1 and {typed} <> '' \
+         and {stored} = {typed} order by c.client_since is null, c.created_at, c.id limit 1"
+    ))
     .bind(studio.as_uuid())
     .bind(name)
     .fetch_optional(conn)
@@ -303,6 +330,8 @@ pub struct NewCompany {
     pub segment: Option<String>,
     pub sub_segment: Option<String>,
     pub notes: Option<String>,
+    /// The caller was told of a company with a near name and chose to add this one anyway.
+    pub add_anyway: bool,
 }
 
 /// A new company. The same name among what the caller sees is named, among what they do not
@@ -323,6 +352,11 @@ pub async fn create_company(
         .await?;
     if hidden {
         return Err(CreateError::WithSalesTeam);
+    }
+    if !new.add_anyway {
+        if let Some((id, name)) = similar_company_named(conn, actor.studio, &new.name).await? {
+            return Err(CreateError::Similar(id, name));
+        }
     }
     let made = crate::companies::NewCompany {
         name: new.name.clone(),

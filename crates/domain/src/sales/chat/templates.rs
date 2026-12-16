@@ -63,18 +63,71 @@ pub fn fill(params: &[String], person: &FillPerson, rep_name: &str) -> Vec<Strin
         .collect()
 }
 
-/// The thread's text for a template send: the template's preview with each `{field}` replaced
-/// by what it was filled with. (The approved wording lives at Meta; this is the closest we
-/// know.) With no preview, the template's name.
+/// Walk the codes of a template's text and replace each one `f` answers for; the rest stays as
+/// written. One syntax for email and WhatsApp (UI review 2.3): `{{first_name}}`, with an optional
+/// fallback `{{first_name|there}}`. The old WhatsApp form `{first_name}` (single braces, known
+/// codes only) is still read, so templates saved before the change keep working without a
+/// migration.
+fn map_codes(text: &str, mut f: impl FnMut(&str, Option<&str>) -> Option<String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let at = &rest[start..];
+        if let Some(after) = at.strip_prefix("{{") {
+            if let Some(end) = after.find("}}") {
+                let inner = &after[..end];
+                let (code, fallback) = match inner.split_once('|') {
+                    Some((n, fb)) => (n.trim(), Some(fb.trim())),
+                    None => (inner.trim(), None),
+                };
+                let whole = &at[..end + 4];
+                out.push_str(&f(code, fallback).unwrap_or_else(|| whole.to_string()));
+                rest = &at[whole.len()..];
+                continue;
+            }
+        } else if let Some(end) = at[1..].find('}') {
+            let code = &at[1..1 + end];
+            if MergeVar::parse(code).is_some() {
+                let whole = &at[..end + 2];
+                out.push_str(&f(code, None).unwrap_or_else(|| whole.to_string()));
+                rest = &at[whole.len()..];
+                continue;
+            }
+        }
+        out.push('{');
+        rest = &at[1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A template's text with every known code written the one way, `{{code}}` or
+/// `{{code|fallback}}` (old `{code}` included); unknown codes stay as written.
+pub fn normalize_codes(text: &str) -> String {
+    map_codes(text, |code, fallback| {
+        let v = MergeVar::parse(code)?;
+        Some(match fallback {
+            Some(fb) => format!("{{{{{}|{fb}}}}}", v.as_str()),
+            None => format!("{{{{{}}}}}", v.as_str()),
+        })
+    })
+}
+
+/// The thread's text for a template send: the template's preview with each code (`{{field}}`,
+/// or the old `{field}`) replaced by what it was filled with. (The approved wording lives at
+/// Meta; this is the closest we know.) With no preview, the template's name.
 pub fn render_preview(name: &str, preview: &str, params: &[String], values: &[String]) -> String {
     if preview.trim().is_empty() {
         return format!("Template: {name}");
     }
-    let mut out = preview.to_string();
-    for (p, v) in params.iter().zip(values) {
-        out = out.replace(&format!("{{{p}}}"), v);
-    }
-    out
+    map_codes(preview, |code, _| {
+        params
+            .iter()
+            .zip(values)
+            .find(|(p, _)| p.as_str() == code)
+            .map(|(_, v)| v.clone())
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,7 +149,9 @@ impl TemplateError {
                 "Use the template's exact name from WhatsApp: lower-case letters, digits and underscores.".into()
             }
             TemplateError::BadLanguage => "Use the language code from WhatsApp, such as en.".into(),
-            TemplateError::UnknownField(f) => format!("We cannot fill \"{f}\". Use first_name, company or rep_name."),
+            TemplateError::UnknownField(f) => {
+                format!("We cannot fill \"{f}\". Use First name, Company or My name.")
+            }
             TemplateError::NameCountMismatch => {
                 "Give a name for every field, or for none.".into()
             }

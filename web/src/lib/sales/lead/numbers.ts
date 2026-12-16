@@ -67,12 +67,12 @@ export const HELP: Record<string, string> = {
 	Calls: 'Every call made, answered or not',
 	'People called': 'Different people who were called',
 	'Pick-ups': 'Calls somebody answered',
-	'Pick-up rate': 'Answered calls out of people called',
+	'Pick-up rate': 'Answered calls out of all calls made',
 	'Talk time': 'Time spent on answered calls',
 	Meetings: 'Meetings booked',
 	'Discovery calls': 'Discovery calls held',
 	Onboarded: 'Leads whose company became a client',
-	'Not going ahead': 'Leads closed for a reason other than onboarding'
+	'Not going ahead': 'Leads closed after a meeting; the closed status is the reason'
 };
 
 /** A row's numbers with their labels: a phone shows the label beside each (the total too). `key`
@@ -135,4 +135,40 @@ export function rangeOk(from: string, to: string): boolean {
 	const b = Date.parse(`${to}T00:00:00Z`);
 	if (Number.isNaN(a) || Number.isNaN(b) || b < a) return false;
 	return (b - a) / 86_400_000 + 1 <= 400;
+}
+
+/** The quick choices above the days (UX review 7.4). */
+export const PRESETS = ['Today', 'This week', 'Last week', 'This month'] as const;
+export type Preset = (typeof PRESETS)[number];
+
+const dayOf = (d: Date): string => d.toISOString().slice(0, 10);
+
+/** The days of a quick choice, weeks from Monday, for `today` (`YYYY-MM-DD`). Pure. */
+export function presetRange(p: Preset, today: string): { from: string; to: string } {
+	const t = new Date(`${today}T00:00:00Z`);
+	const monday = new Date(t);
+	monday.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7));
+	switch (p) {
+		case 'Today':
+			return { from: today, to: today };
+		case 'This week':
+			return { from: dayOf(monday), to: today };
+		case 'Last week': {
+			const start = new Date(monday);
+			start.setUTCDate(monday.getUTCDate() - 7);
+			const end = new Date(monday);
+			end.setUTCDate(monday.getUTCDate() - 1);
+			return { from: dayOf(start), to: dayOf(end) };
+		}
+		case 'This month':
+			return { from: `${today.slice(0, 8)}01`, to: today };
+	}
+}
+
+/** Which quick choice the days are, if any (its chip shows pressed). */
+export function presetOf(from: string, to: string, today: string): Preset | null {
+	return PRESETS.find((p) => {
+		const r = presetRange(p, today);
+		return r.from === from && r.to === to;
+	}) ?? null;
 }

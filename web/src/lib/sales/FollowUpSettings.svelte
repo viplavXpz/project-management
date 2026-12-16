@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
 	 * Sales settings section: the follow-ups (the sales lead, Dec 2026). How many hours "Later
-	 * today" puts a call-back ahead, the WhatsApp template sent after the brochure, and who closes
-	 * deals after a meeting (nobody: leads stay with their rep).
+	 * today" puts a call-back ahead and the WhatsApp template sent after the brochure. Who closes
+	 * deals after a meeting is a per-person setting and is chosen in Settings > Team (UX review
+	 * 7.7); this form sends the saved closer back unchanged.
 	 */
 	import { api, sendJson } from '$lib/api/client';
 	import SettingRow from './settings/SettingRow.svelte';
@@ -11,7 +12,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import { isDirty, snapshot } from './settings/dirty';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import { NOBODY, closerBody, closerOptions, hoursProblem, templateOptions } from './followups';
+	import { NOBODY, closerBody, hoursProblem, templateOptions } from './followups';
 
 	interface Settings {
 		later_today_hours: number;
@@ -23,17 +24,11 @@
 		label: string;
 		active: boolean;
 	}
-	interface Rep {
-		user_id: string;
-		name: string;
-		is_lead: boolean;
-	}
 
 	let hours = $state(3);
 	let template = $state('');
 	let closer = $state(NOBODY);
 	let templates = $state<Template[]>([]);
-	let reps = $state<Rep[]>([]);
 	let loaded = $state(false);
 	let failed = $state(false);
 	let baseline = $state<string | null>(null);
@@ -55,10 +50,9 @@
 	$effect(() => {
 		void (async () => {
 			try {
-				const [s, t, r] = await Promise.all([
+				const [s, t] = await Promise.all([
 					api(fetch, '/api/sales/settings/follow-ups'),
-					api(fetch, '/api/sales/whatsapp/templates'),
-					api(fetch, '/api/sales/reps')
+					api(fetch, '/api/sales/whatsapp/templates')
 				]);
 				if (!s.ok) {
 					failed = true;
@@ -66,7 +60,6 @@
 				}
 				show((await s.json()) as Settings);
 				templates = t.ok ? ((await t.json()) as { templates: Template[] }).templates : [];
-				reps = r.ok ? ((await r.json()) as { reps: Rep[] }).reps : [];
 				loaded = true;
 			} catch {
 				failed = true;
@@ -116,10 +109,6 @@
 			<SettingRow label="WhatsApp sent after the brochure">
 				{#snippet children(a)}<Select bind:value={template} options={templateOptions(templates, template)} {...a.kit} testid="follow-up-template" />{/snippet}
 			</SettingRow>
-			<h3 class="sub">After a meeting</h3>
-			<SettingRow label="Closes deals after a meeting" hint="At “Discovery call done”, the lead and their company go to this person. Who booked the meeting stays on the lead and keeps the credit. A change applies from the next time a lead reaches “Discovery call done”.">
-				{#snippet children(a)}<Select bind:value={closer} options={closerOptions(reps)} {...a.kit} testid="follow-up-closer" />{/snippet}
-			</SettingRow>
 			<FormMessage {message} {attempt} />
 		</form>
 	{/if}
@@ -134,11 +123,6 @@
 	}
 	.title {
 		margin: 0;
-		font: var(--t-strong);
-		color: var(--text-strong);
-	}
-	.sub {
-		margin: var(--space-5) 0 0;
 		font: var(--t-strong);
 		color: var(--text-strong);
 	}

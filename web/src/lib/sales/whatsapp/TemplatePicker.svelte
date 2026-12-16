@@ -5,6 +5,7 @@
 	 * be sent, filled in for this person and signed by the rep (review 6.3); the raw text with its
 	 * codes only when the server did not fill it.
 	 */
+	import CodeText from '../google/CodeText.svelte';
 	import { FIELD_LABEL } from './settings';
 	import type { WaTemplate } from './types';
 
@@ -31,7 +32,7 @@
 					{#if t.filled}
 						<p class="preview" data-testid="wa-template-filled">{t.filled}</p>
 					{:else}
-						{#if t.preview}<p class="preview">{t.preview}</p>{/if}
+						{#if t.preview}<p class="preview"><CodeText text={t.preview} /></p>{/if}
 						{#if t.params.length}<p class="fills">Filled with: {t.params.map((p) => FIELD_LABEL[p] ?? p).join(', ')}</p>{/if}
 					{/if}
 				</div>

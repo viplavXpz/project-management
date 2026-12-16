@@ -1,4 +1,5 @@
 /** The WhatsApp settings section: the number's health line and the template editor's rules. */
+import { CODE_LABEL, CODES } from '../google/template-codes';
 import type { NumberHealth, WaTemplate } from './types';
 
 /** One sentence on the number's quality (Meta's rating), for the sales lead. */
@@ -22,13 +23,10 @@ export function healthWarns(h: NumberHealth): boolean {
 	return h.rating === 'YELLOW' || h.rating === 'RED';
 }
 
-export const FIELD_LABEL: Record<string, string> = {
-	first_name: 'First name',
-	company: 'Company',
-	rep_name: 'Rep name'
-};
+/** The same plain names as the email templates' chips (UI review 2.3: "My name", not "Rep name"). */
+export const FIELD_LABEL: Record<string, string> = CODE_LABEL;
 
-export const FIELDS = ['first_name', 'company', 'rep_name'] as const;
+export const FIELDS = CODES.map((c) => c.code);
 
 /** A blank template for the editor. */
 export function blankTemplate(): WaTemplate {
@@ -84,9 +82,14 @@ export function rowDetail(t: Pick<WaTemplate, 'language' | 'params'>): string {
 	return [languageName(t.language), fields.length ? `fills ${fields.join(', ')}` : ''].filter(Boolean).join(' · ');
 }
 
+/** The first line of what a template says. */
+export function firstLine(preview: string): string {
+	return preview.split('\n').find((l) => l.trim() !== '')?.trim() ?? '';
+}
+
 /** The first line of what a template says, for the list (cut at 90 characters). */
 export function previewLine(preview: string): string {
-	const first = preview.split('\n').find((l) => l.trim() !== '')?.trim() ?? '';
+	const first = firstLine(preview);
 	return first.length > 90 ? `${first.slice(0, 89)}…` : first;
 }
 

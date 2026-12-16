@@ -1,7 +1,9 @@
 <script lang="ts">
 	/** The day: the retry rule and each rep's day, then the follow-ups, under one Save at the foot
 	 *  that saves whichever form changed (one request each; each form shows its own errors). The
-	 *  Save is the shared bar: grey "Nothing has changed", orange when something has, then "Saved". */
+	 *  Save is the shared bar: grey "Nothing has changed", orange when something has, then "Saved".
+	 *  A form page (ruling 1.2): each rep's own day moved to Settings > Team (7.7). */
+	// Unsaved changes (1.1): lane E's SaveBar registers the shared guard, so this page has none of its own.
 	import DaySettings from '../day/DaySettings.svelte';
 	import FollowUpSettings from '../FollowUpSettings.svelte';
 	import SaveBar from '$lib/ui/SaveBar.svelte';
