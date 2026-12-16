@@ -14,7 +14,7 @@ export function companyPatcher(id: string, start: () => string) {
 		return res;
 	};
 	return {
-		/** Name, website, location, country. */
+		/** Name, website, location, country, LinkedIn, phone, founded year. */
 		patch: (fields: Record<string, unknown>) => send(`/api/companies/${id}`, fields),
 		/** Segment, sub-segment, notes. */
 		patchSales: (fields: Record<string, unknown>) => send(`/api/companies/${id}/sales`, fields),
@@ -33,6 +33,9 @@ export const COMPANY_PAGE_MESSAGES: Record<string, string> = {
 	invalid_website: 'That website does not look right. Check it, or leave it empty.',
 	invalid_location: 'That place is too long. Shorten it, or leave it empty.',
 	invalid_country: 'Use a two-letter country code, like IN.',
+	invalid_linkedin_url: 'That LinkedIn address is too long. Check it, or leave it empty.',
+	invalid_phone: 'That does not look like a phone number. Use the country code for a number outside India.',
+	invalid_founded_year: 'Use the year it was founded, like 2004, or leave it empty.',
 	forbidden: 'You do not have the right to change that.',
 	not_found: 'This company is not there any more.'
 };

@@ -84,7 +84,15 @@
 		...(onboardEntry ? [onboardEntry] : [])
 	]);
 
-	const hasDetails = $derived(company.can.edit_details || !!company.website || !!company.location);
+	const hasDetails = $derived(
+		company.can.edit_details || !!company.website || !!company.location || !!company.linkedin_url || !!company.phone || !!company.founded_year
+	);
+	/** The founded year as typed: a year, empty to clear; anything else the server refuses
+	 *  (`invalid_founded_year`, said under the field). */
+	const founded = (v: string) => {
+		const t = v.trim();
+		return patcher.patch({ founded_year: t === '' ? null : /^\d{4}$/.test(t) ? Number(t) : -1 });
+	};
 </script>
 
 <svelte:head><title>{company.name} · Xperienz</title></svelte:head>
@@ -133,6 +141,19 @@
 			<dt>Location</dt>
 			<dd><InlineEdit as="text" label="Location" value={company.location ?? ''} required={false} placeholder="Add location" readonly={!company.can.edit_details} save={detail('location')} messages={COMPANY_PAGE_MESSAGES} /></dd>
 		</div>
+		<!-- Apollo's free facts (16 Dec), or a person's own: a person's value is never replaced by an import. -->
+		<div>
+			<dt>LinkedIn</dt>
+			<dd><InlineEdit as="text" label="Company LinkedIn" value={company.linkedin_url ?? ''} required={false} placeholder="Add LinkedIn" readonly={!company.can.edit_details} save={detail('linkedin_url')} messages={COMPANY_PAGE_MESSAGES} testid="company-linkedin" /></dd>
+		</div>
+		<div>
+			<dt>Phone</dt>
+			<dd><InlineEdit as="text" label="Company phone" value={company.phone ?? ''} required={false} placeholder="Add phone" readonly={!company.can.edit_details} save={detail('phone')} messages={COMPANY_PAGE_MESSAGES} testid="company-phone" /></dd>
+		</div>
+		<div>
+			<dt>Founded</dt>
+			<dd><InlineEdit as="text" label="Founded year" value={company.founded_year ? String(company.founded_year) : ''} required={false} maxlength={4} placeholder="Add year" readonly={!company.can.edit_details} save={founded} messages={COMPANY_PAGE_MESSAGES} testid="company-founded" /></dd>
+		</div>
 	</dl>
 {/if}
 
@@ -149,8 +170,9 @@
 			<h2 id="sales-h" class="label">{SECTION_TITLE.sales}</h2>
 			<dl class="fields">
 				<div>
-					<dt>Segment</dt>
-					<dd><InlineEdit as="text" label="Segment" value={company.sales.segment ?? ''} required={false} placeholder="Add segment" readonly={!company.can.edit_sales} save={salesField('segment')} messages={COMPANY_PAGE_MESSAGES} /></dd>
+					<dt>Industry (segment)</dt>
+					<dd><InlineEdit as="text" label="Industry (segment)" value={company.sales.segment ?? ''} required={false} placeholder={company.industry ? `${company.industry} (from Apollo)` : 'Add industry'} readonly={!company.can.edit_sales} save={salesField('segment')} messages={COMPANY_PAGE_MESSAGES} testid="company-industry" /></dd>
+					{#if company.industry}<p class="from" data-testid="company-industry-apollo">Apollo says {company.industry}. What you type here is shown instead.</p>{/if}
 				</div>
 				<div>
 					<dt>Sub-segment</dt>
@@ -186,6 +208,11 @@
 	}
 	.wide {
 		grid-column: 1 / -1;
+	}
+	.from {
+		margin: var(--space-1) 0 0;
+		font: var(--t-tiny);
+		color: var(--text-2);
 	}
 	dt {
 		margin-bottom: var(--space-1);

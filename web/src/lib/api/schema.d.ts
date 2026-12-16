@@ -6562,10 +6562,23 @@ export interface components {
              */
             client_since?: string | null;
             country?: string | null;
+            /** Format: int32 */
+            founded_year?: number | null;
             /** Format: uuid */
             id: string;
+            /**
+             * @description The industry read from Apollo's NAICS / SIC codes; a typed segment (the sales part) wins
+             *     over it where both are shown.
+             */
+            industry?: string | null;
+            /**
+             * @description The company's LinkedIn, switchboard and founded year (Apollo's free answer or a
+             *     person's own; edited with `edit_details`).
+             */
+            linkedin_url?: string | null;
             location?: string | null;
             name: string;
+            phone?: string | null;
             sales?: null | components["schemas"]["CompanySalesView"];
             /**
              * Format: date-time
@@ -9296,8 +9309,20 @@ export interface components {
         };
         PatchCompanyBody: {
             country?: string | null;
+            /**
+             * Format: int32
+             * @description 1600 to 2100; `null` clears it.
+             */
+            founded_year?: number | null;
+            /** @description The company's LinkedIn address; an empty text clears it. */
+            linkedin_url?: string | null;
             location?: string | null;
             name?: string | null;
+            /**
+             * @description The switchboard, as typed (`+91 20 4000 1234`); kept in international form. An empty
+             *     text clears it; `422 invalid_phone` when it is not a number.
+             */
+            phone?: string | null;
             /**
              * Format: date-time
              * @description The company's `updated_at` as read; changed since answers `409 stale`.

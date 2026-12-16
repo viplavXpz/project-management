@@ -24,6 +24,12 @@ pub struct Company {
     pub client_since: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// The facts of 0103 (Apollo's free answer, or a person's own since 0104).
+    pub linkedin_url: Option<String>,
+    pub phone: Option<String>,
+    pub founded_year: Option<i16>,
+    pub naics_code: Option<String>,
+    pub sic_code: Option<String>,
 }
 
 impl Company {
@@ -43,7 +49,8 @@ pub struct CompanySales {
 }
 
 const COMPANY_COLS: &str = "c.id, c.name, c.website, c.location, c.country::text as country, \
-     c.client_since, c.created_at, c.updated_at";
+     c.client_since, c.created_at, c.updated_at, c.linkedin_url, c.phone, c.founded_year, \
+     c.naics_code, c.sic_code";
 
 /// Prospect (no project yet) or client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,6 +330,29 @@ pub async fn set_details(
             .bind(website)
             .bind(location)
             .bind(country)
+            .bind(now)
+            .execute(c)
+            .await
+            .map(|_| ())
+    })
+    .await
+}
+
+/// LinkedIn, switchboard and founded year, all three as they should be (0104).
+pub async fn set_facts(
+    conn: &mut PgConnection,
+    id: Uuid,
+    linkedin_url: Option<&str>,
+    phone: Option<&str>,
+    founded_year: Option<i16>,
+    now: DateTime<Utc>,
+) -> Result<(), Fail> {
+    guarded(conn, async |c| {
+        sqlx::query("select app.company_facts_set($1, $2, $3, $4, $5)")
+            .bind(id)
+            .bind(linkedin_url)
+            .bind(phone)
+            .bind(founded_year.map(i32::from))
             .bind(now)
             .execute(c)
             .await

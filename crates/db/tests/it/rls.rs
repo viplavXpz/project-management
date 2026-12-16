@@ -1147,6 +1147,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "company_delete_unused",
         "company_details",
         "company_duplicates",
+        // 0104: a person edits the company's LinkedIn, switchboard and founded year.
+        "company_facts_set",
         "company_import_create",
         "company_import_fill",
         // The lead page (0103): an import fills the company's Apollo facts where empty.

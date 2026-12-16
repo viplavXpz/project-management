@@ -22157,9 +22157,30 @@
               "null"
             ]
           },
+          "founded_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "industry": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The industry read from Apollo's NAICS / SIC codes; a typed segment (the sales part) wins\nover it where both are shown."
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The company's LinkedIn, switchboard and founded year (Apollo's free answer or a\nperson's own; edited with `edit_details`)."
           },
           "location": {
             "type": [
@@ -22169,6 +22190,12 @@
           },
           "name": {
             "type": "string"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "sales": {
             "oneOf": [
@@ -30328,6 +30355,21 @@
               "null"
             ]
           },
+          "founded_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "1600 to 2100; `null` clears it."
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The company's LinkedIn address; an empty text clears it."
+          },
           "location": {
             "type": [
               "string",
@@ -30339,6 +30381,13 @@
               "string",
               "null"
             ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The switchboard, as typed (`+91 20 4000 1234`); kept in international form. An empty\ntext clears it; `422 invalid_phone` when it is not a number."
           },
           "updated_at": {
             "type": "string",

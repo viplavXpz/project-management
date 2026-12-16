@@ -633,6 +633,69 @@ async fn a_merge_keeps_both_twenty_ids(pool: PgPool) {
     assert_eq!(found, Some(t.p));
 }
 
+/// A merge carries Apollo's facts (0104): the kept company's own value stays, an empty one is
+/// filled from the merged one. A rep who reaches the company edits them (company_facts_set).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_merge_keeps_the_facts_and_fills_the_empty_ones(pool: PgPool) {
+    let t = world(pool).await;
+    let mut c = t.db.admin.acquire().await.unwrap();
+    let q = fx::company(&mut c, t.w.studio, None, "Pine Labs")
+        .await
+        .unwrap()
+        .as_uuid();
+    drop(c);
+    sqlx::query(
+        "update app.companies set linkedin_url = 'https://li.example/keep', founded_year = 2004 \
+         where id = $1",
+    )
+    .bind(t.p)
+    .execute(&t.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "update app.companies set linkedin_url = 'https://li.example/gone', founded_year = 1999, \
+         phone = '+912040001234', naics_code = '335220' where id = $1",
+    )
+    .bind(q)
+    .execute(&t.db.admin)
+    .await
+    .unwrap();
+    with_user(&t.db.app, t.w.lead, async |c| {
+        co::merge(c, t.p, q, now()).await
+    })
+    .await
+    .unwrap();
+    let row: (Option<String>, Option<i16>, Option<String>, Option<String>) = sqlx::query_as(
+        "select linkedin_url, founded_year, phone, naics_code from app.companies where id = $1",
+    )
+    .bind(t.p)
+    .fetch_one(&t.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        row,
+        (
+            Some("https://li.example/keep".into()),
+            Some(2004),
+            Some("+912040001234".into()),
+            Some("335220".into())
+        )
+    );
+    // The sales lead edits them; an empty text clears.
+    with_user(&t.db.app, t.w.lead, async |c| {
+        co::set_facts(c, t.p, None, Some("+912040009999"), Some(2010), now()).await
+    })
+    .await
+    .unwrap();
+    let row: (Option<String>, Option<i16>, Option<String>) =
+        sqlx::query_as("select linkedin_url, founded_year, phone from app.companies where id = $1")
+            .bind(t.p)
+            .fetch_one(&t.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(row, (None, Some(2010), Some("+912040009999".into())));
+}
+
 // ---------------------------------------------------------------- the 0097 move
 
 fn url_with_db(base: &str, db: &str) -> String {

@@ -232,6 +232,14 @@ pub struct CompanyView {
     pub client_since: Option<DateTime<Utc>>,
     /// Admins and sales only: `null` for anyone else.
     pub sales: Option<CompanySalesView>,
+    /// The company's LinkedIn, switchboard and founded year (Apollo's free answer or a
+    /// person's own; edited with `edit_details`).
+    pub linkedin_url: Option<String>,
+    pub phone: Option<String>,
+    pub founded_year: Option<i16>,
+    /// The industry read from Apollo's NAICS / SIC codes; a typed segment (the sales part) wins
+    /// over it where both are shown.
+    pub industry: Option<String>,
     /// Send back with a change (`409 stale` when it changed since).
     pub updated_at: DateTime<Utc>,
     pub can: CompanyCan,
@@ -282,6 +290,14 @@ async fn view_of(
         country: company.country,
         client_since: company.client_since,
         sales,
+        industry: domain::sales::crm::industry::industry_label(
+            company.naics_code.as_deref(),
+            company.sic_code.as_deref(),
+        )
+        .map(str::to_string),
+        linkedin_url: company.linkedin_url,
+        phone: company.phone,
+        founded_year: company.founded_year,
         updated_at,
     }))
 }
@@ -399,6 +415,27 @@ pub struct PatchCompanyBody {
     pub website: Option<String>,
     pub location: Option<String>,
     pub country: Option<String>,
+    /// The company's LinkedIn address; an empty text clears it.
+    pub linkedin_url: Option<String>,
+    /// The switchboard, as typed (`+91 20 4000 1234`); kept in international form. An empty
+    /// text clears it; `422 invalid_phone` when it is not a number.
+    pub phone: Option<String>,
+    /// 1600 to 2100; `null` clears it.
+    #[serde(default, deserialize_with = "crate::routes::milestones::present")]
+    #[schema(value_type = Option<i16>)]
+    pub founded_year: Option<Option<i16>>,
+}
+
+/// A switchboard as typed, in international form (`None`: cleared). Read in the company's
+/// country, else India.
+fn phone_of(raw: &str, country: Option<&str>) -> Result<Option<String>, ApiError> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    domain::sales::phone::parse_phone(t, Some(country.unwrap_or("IN")))
+        .map(|p| Some(p.e164))
+        .map_err(|_| ApiError::Unprocessable("invalid_phone"))
 }
 
 #[utoipa::path(
@@ -440,6 +477,16 @@ async fn patch_one(
         .as_ref()
         .map(|_| country_of(&b.country))
         .transpose()?;
+    let linkedin_url = b
+        .linkedin_url
+        .as_ref()
+        .map(|_| short_text(&b.linkedin_url, "invalid_linkedin_url"))
+        .transpose()?;
+    if let Some(Some(y)) = b.founded_year
+        && !(1600..=2100).contains(&y)
+    {
+        return Err(ApiError::Unprocessable("invalid_founded_year"));
+    }
     let now = state.clock.now();
     let v = with_user(&state.db, p.user_id, async |c| {
         co::lock(c, id).await?;
@@ -462,6 +509,28 @@ async fn patch_one(
                     .unwrap_or(before.location.clone())
                     .as_deref(),
                 country.clone().unwrap_or(before.country.clone()).as_deref(),
+                now,
+            )
+            .await
+            .map_err(fail)?;
+        }
+        if linkedin_url.is_some() || b.phone.is_some() || b.founded_year.is_some() {
+            let phone = match &b.phone {
+                Some(raw) => phone_of(
+                    raw,
+                    country.clone().unwrap_or(before.country.clone()).as_deref(),
+                )?,
+                None => before.phone.clone(),
+            };
+            co::set_facts(
+                c,
+                id,
+                linkedin_url
+                    .clone()
+                    .unwrap_or(before.linkedin_url.clone())
+                    .as_deref(),
+                phone.as_deref(),
+                b.founded_year.unwrap_or(before.founded_year),
                 now,
             )
             .await
