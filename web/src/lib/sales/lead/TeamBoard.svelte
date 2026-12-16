@@ -57,6 +57,7 @@
 			testid="board-row"
 		>
 			{#snippet status()}
+				<span class="check">
 				{#if !rep.away_today && rep.flags.includes('behind_on_follow_ups')}
 					<a class="late" href={lateListHref(rep)} title="See {rep.name}'s late follow-ups">
 						<Status kind={checkKind(rep)} text={checkText(rep)} testid="board-check" />
@@ -65,6 +66,7 @@
 					<Status kind={checkKind(rep)} text={checkText(rep)} testid="board-check" />
 				{/if}
 				{#if checkReason(rep)}<span class="why" data-testid="board-check-why">{checkReason(rep)}</span>{/if}
+				</span>
 			{/snippet}
 		</ListRow>
 	{/each}
@@ -130,6 +132,14 @@
 	.late {
 		color: inherit;
 		text-decoration: none;
+	}
+	/* A long check ("Behind on calls, behind on follow-ups", 7.1) wraps inside its pill, so a
+	   phone row keeps room for the rep's name beside it. */
+	.check :global(.ui-pill) {
+		white-space: normal;
+		height: auto;
+		min-height: 22px;
+		padding-block: 2px;
 	}
 	.late:hover :global(.ui-pill) {
 		text-decoration: underline;
