@@ -374,7 +374,7 @@ test('the Admin role reads as fixed: its name too, since the API refuses a new o
 	await expect(page.getByTestId('builtin-fixed')).toHaveText('The Admin role cannot be changed.');
 	// UX 4.3: nothing can change, so there is no Save bar, only the way back.
 	await expect(page.getByRole('button', { name: 'Save role' })).toHaveCount(0);
-	await expect(page.getByRole('link', { name: 'Back to roles' })).toBeVisible();
+	await expect(page.locator('main').getByRole('link', { name: 'Back to roles', exact: true }).last()).toBeVisible();
 	// Another built-in role keeps its name editable.
 	await open(page, '/settings/roles');
 	await page.getByRole('link', { name: 'Artist', exact: true }).click();
