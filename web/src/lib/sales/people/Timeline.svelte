@@ -1,6 +1,9 @@
 <script lang="ts">
 	/** A person's timeline, newest first: notes, calls, status changes, owner changes. Your own
 	 *  entries have a "…" with Edit, Change and Delete (CRM feedback, 14 Dec). */
+	import EmptyState from '$lib/ui/EmptyState.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { MORE } from '$lib/ui/icons';
 	import { sendJson } from '$lib/api/client';
 	import { currentZone, formatInstant } from '$lib/format';
 	import { createMutator } from '$lib/ui/mutate.svelte';
@@ -66,7 +69,7 @@
 </script>
 
 {#if items.length === 0}
-	<p class="empty" data-testid="timeline-empty">Nothing yet. Add a note after your next call.</p>
+	<EmptyState testid="timeline-empty" line="Nothing yet. Add a note after your next call." />
 {:else}
 	<ol class="timeline" data-testid="timeline">
 		{#each items as i (i.id)}
@@ -90,11 +93,11 @@
 					{#if (can.editText || can.change || can.delete) && editing !== i.id}
 						<button
 							type="button"
-							class="btn quiet icon more"
+							class="btn icon more"
 							aria-label="More for this entry"
 							aria-expanded={open === i.id}
 							onclick={() => (open = open === i.id ? null : i.id)}
-							data-testid="entry-more">…</button
+							data-testid="entry-more"><Icon path={MORE} /></button
 						>
 					{/if}
 				</span>
@@ -121,10 +124,6 @@
 {/if}
 
 <style>
-	.empty {
-		margin: 0;
-		color: var(--text-2);
-	}
 	.edited {
 		color: var(--text-2);
 		font: var(--t-label);

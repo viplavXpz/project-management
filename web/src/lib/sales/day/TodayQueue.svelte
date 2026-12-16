@@ -10,6 +10,7 @@
 	 *
 	 * Phone (under 768 px): the rows of before: two short lines, a round 44 px Call at the right.
 	 */
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { page } from '$app/state';
@@ -313,7 +314,7 @@
 		actionsWidth={readonly ? 0 : 88}
 		{phoneRow}
 	>
-		{#snippet empty()}<p class="none" data-testid="today-empty">Nobody is waiting. New leads arrive here as they are given to you.</p>{/snippet}
+		{#snippet empty()}<EmptyState testid="today-empty" line="Nobody is waiting. New leads arrive here as they are given to you." />{/snippet}
 		{#snippet toolbar()}
 			{#if saved !== null}
 				<ViewSwitcher
@@ -354,10 +355,6 @@
 		margin: 0;
 		font: var(--t-label);
 		font-weight: 400;
-		color: var(--text-2);
-	}
-	.none {
-		margin: 0;
 		color: var(--text-2);
 	}
 	.more {

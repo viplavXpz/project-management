@@ -720,10 +720,12 @@
 	.now {
 		margin: 0 0 var(--space-6);
 	}
+	/* The same heading as "Now" above it (a List's): the plan is the page's main content, so it
+	   never reads as a small grey caption under a card (review 3.8). */
 	.plan-head h2 {
 		margin: 0;
-		font: var(--t-label);
-		color: var(--text-2);
+		font: var(--t-strong);
+		color: var(--text-strong);
 	}
 	.nothing {
 		margin: 0 0 var(--space-6);
@@ -838,6 +840,10 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0 var(--space-3);
+	}
+	/* The upload card under "Add a version" takes the row's whole width, not the button's (3.7). */
+	.add-link {
+		display: contents;
 	}
 	.new {
 		display: grid;

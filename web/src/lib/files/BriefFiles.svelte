@@ -5,6 +5,7 @@
 	 * helps, add. A client's note is fixed once the file is there, so it is asked before; the studio
 	 * can change a note later, and reads why a file could not be prepared.
 	 */
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { beforeNavigate, invalidateAll } from '$app/navigation';
 	import { api, sendJson } from '$lib/api/client';
@@ -192,7 +193,7 @@
 		</p>
 	{/if}
 	{#if files.length === 0}
-		<p class="empty" data-testid="brief-empty">{canUpload ? (studio ? 'No files yet. Add the brief, logos and references.' : 'No files yet. Add your brief, logos and references.') : 'No files yet.'}</p>
+		<EmptyState testid="brief-empty" line={canUpload ? (studio ? 'No files yet. Add the brief, logos and references.' : 'No files yet. Add your brief, logos and references.') : 'No files yet.'} />
 	{:else}
 		<!-- svelte-ignore a11y_no_redundant_roles -->
 		<ul role="list">

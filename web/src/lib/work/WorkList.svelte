@@ -270,7 +270,7 @@
 					<EmptyState
 						testid="my-work-empty"
 						line={accessEndsOn
-							? 'Nothing assigned to you right now. The jobs and client comments your Lead Artist gives you show up here.'
+							? 'Nothing assigned to you right now. The milestones, tasks and client comments your Lead Artist gives you show up here.'
 							: 'Nothing assigned to you right now. Milestones, tasks, client comments and drafts to check that are given to you show up here.'}
 					/>
 				{/if}
