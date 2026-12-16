@@ -17,12 +17,17 @@ async function axe(page: Page, what: string) {
 	expect(await withoutTopBarOverlap(page, results.violations), what).toEqual([]);
 }
 
-/** A control must be at least 44px tall and wide (the studio's own aim; WCAG 2.5.8 asks 24). */
-async function big(locator: Locator, what: string) {
+/**
+ * A control is at least the size scale's target (owner, 15 Dec: --hit 36 px, --hit-icon 32 px on a
+ * desktop, 44 px on touch), as ui-kit-redesign.spec.ts checks; WCAG 2.5.8 asks 24.
+ */
+async function big(locator: Locator, what: string, kind: 'control' | 'icon' = 'control') {
 	const box = await locator.boundingBox();
 	expect(box, what).not.toBeNull();
-	expect(box!.height, `${what} height`).toBeGreaterThanOrEqual(44 - 0.01);
-	expect(box!.width, `${what} width`).toBeGreaterThanOrEqual(44 - 0.01);
+	const phone = (locator.page().viewportSize()?.width ?? 1280) < 768;
+	const min = phone ? 44 : kind === 'icon' ? 32 : 36;
+	expect(box!.height, `${what} height`).toBeGreaterThanOrEqual(min - 0.01);
+	expect(box!.width, `${what} width`).toBeGreaterThanOrEqual(min - 0.01);
 }
 
 /** WCAG contrast of two computed `rgb()` colours. */
@@ -232,7 +237,7 @@ for (const [name, size] of [
 			const pop = page.getByRole('dialog', { name: 'More about delivery' });
 			await expect(pop).toBeVisible();
 			await expect(pop.getByRole('button', { name: 'Close' })).toBeVisible();
-			await big(pop.getByRole('button', { name: 'Close' }), 'popover close');
+			await big(pop.getByRole('button', { name: 'Close' }), 'popover close', 'icon');
 			await axe(page, 'open popover');
 			await page.keyboard.press('Escape');
 			await expect(pop).toBeHidden();
@@ -259,7 +264,7 @@ for (const [name, size] of [
 
 		test(`${name}: tooltip_shows_on_keyboard_focus_and_hides_on_escape`, async ({ page }) => {
 			const button = page.getByRole('button', { name: 'Copy the link' });
-			await big(button, 'tooltip button');
+			await big(button, 'tooltip button', 'icon');
 			// Reach it by keyboard (a programmatic focus is not "focus-visible"): focus the heading before it, then Tab.
 			await page.locator('#k-tip').evaluate((el) => {
 				el.tabIndex = -1;

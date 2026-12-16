@@ -41,7 +41,7 @@ test('a rep signs in and lands on Today with the five tabs', async ({ page, requ
 	await expect(page).toHaveURL(/\/sales\/today$/);
 	await hydrated(page);
 	// Numbers is there for a rep too: they see their own (fix round P9), as "My numbers".
-	await expectItems(page, ['Today', 'Inbox', 'People', 'Companies', 'My numbers']);
+	await expectItems(page, ['Today', 'Inbox', 'Leads', 'Companies', 'My numbers']);
 	await expect(mainNav(page).getByRole('link', { name: itemName('Today') })).toHaveAttribute('aria-current', 'page');
 	await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
 });
@@ -51,7 +51,7 @@ test('the sales lead sees every tab', async ({ page, request }) => {
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	await expectItems(page, ['Today', 'Inbox', 'People', 'Companies', 'Team', 'Numbers', 'Imports', 'Parked']);
+	await expectItems(page, ['Today', 'Inbox', 'Leads', 'Companies', 'Team board', 'Numbers', 'Imports', 'Parked']);
 	// Settings is the sidebar foot's, no longer a sales tab.
 	await expect(settingsItem(page)).toBeVisible();
 });

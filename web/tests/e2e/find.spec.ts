@@ -41,7 +41,7 @@ async function openFind(page: Page) {
 	await expect(field(page)).toBeFocused();
 }
 
-test('a rep finds Anita under People and Enter opens her; "numbers" opens My numbers', async ({ page }) => {
+test('a rep finds Anita under Leads and Enter opens her; "numbers" opens My numbers', async ({ page }) => {
 	await page.setViewportSize(DESKTOP);
 	await signInAs(page, world.people.rep.email);
 	await open(page, '/sales/today');
@@ -49,7 +49,7 @@ test('a rep finds Anita under People and Enter opens her; "numbers" opens My num
 	await expect(field(page)).toHaveAttribute('placeholder', 'Find a project, company, person or page');
 
 	await page.keyboard.type('ani');
-	const anita = findDialog(page).getByRole('group', { name: 'People' }).getByRole('option', { name: /^Anita Rao\b/ });
+	const anita = findDialog(page).getByRole('group', { name: 'Leads' }).getByRole('option', { name: /^Anita Rao\b/ });
 	await expect(anita).toBeVisible();
 	// The page Companies has "ani" inside a word: a menu page matches only at the start of a word,
 	// so it is not listed, and Enter opens the person.
@@ -97,11 +97,13 @@ test('arrows move through the list and Enter opens a project', async ({ page }) 
 	await signInAs(page, world.people.admin.email);
 	await open(page, '/');
 	await openFind(page);
-	// The Admin's two People pages (sales, and Settings) are both listed: the sales one under Pages,
-	// the Settings one in its own Settings group.
-	await page.keyboard.type('people');
-	await expect(findDialog(page).getByRole('group', { name: 'Pages' }).getByRole('option', { name: /^People\b/ })).toHaveCount(1);
-	await expect(findDialog(page).getByRole('group', { name: 'Settings' }).getByRole('option', { name: /^People\b/ })).toHaveCount(1);
+	// The Admin's sales Leads page is under Pages, and Settings' Staff page in its own Settings group
+	// (UX 2.1: the two "People" pages are now "Leads" and "Staff").
+	await page.keyboard.type('leads');
+	await expect(findDialog(page).getByRole('group', { name: 'Pages' }).getByRole('option', { name: /^Leads\b/ })).toHaveCount(1);
+	await field(page).fill('');
+	await page.keyboard.type('staff');
+	await expect(findDialog(page).getByRole('group', { name: 'Settings' }).getByRole('option', { name: /^Staff\b/ })).toHaveCount(1);
 	await field(page).fill('');
 	await page.keyboard.type('lumen');
 	const film = findDialog(page).getByRole('group', { name: 'Projects' }).getByRole('option', { name: /^Lumen film\b/ });
@@ -127,7 +129,7 @@ test('Escape closes Find and gives the focus back; Ctrl K inside a text field do
 	await page.setViewportSize(DESKTOP);
 	await signInAs(page, world.people.rep.email);
 	await open(page, '/sales/today');
-	await goTo(page, 'People');
+	await goTo(page, 'Leads');
 	await openFind(page);
 	await page.keyboard.press('Escape');
 	await expect(findDialog(page)).toHaveCount(0);
@@ -156,12 +158,12 @@ test('a failed request says Find is not answering', async ({ page }) => {
 	await open(page, '/sales/today');
 	await page.route('**/api/find?**', (route) => route.abort());
 	await openFind(page);
-	await page.keyboard.type('peo');
+	await page.keyboard.type('lea');
 	await expect(findDialog(page).getByTestId('find-failed')).toHaveText('Find is not answering. Try again.');
 	await expect(findDialog(page).getByTestId('find-failed')).toBeVisible();
 	await expect(announced(page)).toHaveText('Find is not answering. Try again.');
 	// The pages are matched in the page and still listed.
-	await expect(findDialog(page).getByRole('option', { name: /^People\b/ })).toBeVisible();
+	await expect(findDialog(page).getByRole('option', { name: /^Leads\b/ })).toBeVisible();
 });
 
 test('at 390 the magnifier opens Find over the bottom bar, and Escape gives the focus back', async ({ page }) => {

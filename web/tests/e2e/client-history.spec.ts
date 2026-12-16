@@ -134,12 +134,12 @@ test('client_sees_own_and_recorded_decisions_in_order @ci', async ({ page, brows
 	const today = day(todayIst());
 	const entries = history(page).getByRole('listitem');
 	await expect(entries).toHaveCount(2);
-	// Newest first: the recorded approval, then Riya's own confirmation.
+	// Newest first: the recorded approval, then Riya's own confirmation ("by you" to her: UX 11.5).
 	await expect(entries.nth(0)).toContainText(
 		'New date for Final delivery agreed: 20 Mar 2030 to 27 Mar 2030, by email. Added by the studio'
 	);
 	await expect(entries.nth(0)).toContainText('“Riya approved the new date by email.”');
-	await expect(entries.nth(1)).toContainText('Plan confirmed by Riya');
+	await expect(entries.nth(1)).toContainText('Plan confirmed by you');
 	await expect(entries.nth(1).locator('time')).toContainText(today);
 	await expect(entries.nth(1)).not.toContainText('Added by');
 	expect(await page.locator('body').innerText()).not.toContain('Lena');
@@ -197,7 +197,7 @@ test('reviewer_reads_who_confirms', async ({ page, browser }) => {
 	await signInAs(page, seed.client_email);
 	await open(page, projectPage());
 	// P-2: she was the only lead, so no active client lead remains: the studio is waiting.
-	await expect(page.getByTestId('action-plan')).toContainText('No one on your side can confirm the dates here. Ask the studio.');
+	await expect(page.getByTestId('action-plan')).toContainText('No one on your side can confirm the dates here. Ask Asha.');
 	await expect(page.getByRole('button', { name: /^Confirm/ })).toHaveCount(0);
 
 	// The plan is agreed (recorded); then the studio asks to move a date.
@@ -209,7 +209,7 @@ test('reviewer_reads_who_confirms', async ({ page, browser }) => {
 	});
 	expect(asked.status()).toBe(201);
 	await open(page, projectPage());
-	await expect(page.getByTestId('action-date-change')).toContainText('No one on your side can answer this here. Ask the studio.');
+	await expect(page.getByTestId('action-date-change')).toContainText('No one on your side can answer this here. Ask Asha.');
 	await expect(page.getByRole('button', { name: /^No, / })).toHaveCount(0);
 	await lead.context().close();
 });

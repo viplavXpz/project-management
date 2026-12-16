@@ -167,7 +167,7 @@ test('typed_words_then_one_click_on_a_channel_counts', async ({ page, request })
 	await openReview(page, f);
 	await page.getByTestId('client-said').click();
 	const dialog = page.getByRole('dialog', { name: "Record the client's answer" });
-	await dialog.getByRole('checkbox', { name: /^Changes to/ }).click();
+	await dialog.getByRole('radio', { name: /^Changes to/ }).click();
 	// Nothing to click first: the box has the focus.
 	await expect(dialog.getByTestId('said-paste')).toBeFocused();
 	await page.keyboard.type('Make the cap darker');

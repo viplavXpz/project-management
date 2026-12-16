@@ -80,9 +80,11 @@ test('client_your_action_lists_review_and_drafts', async ({ page }) => {
 	await expect(action).toContainText(/\d+ comments? not sent yet/);
 	await action.getByRole('link', { name: /^Review / }).click();
 	await expect(page).toHaveURL(new RegExp(`/projects/${f.project_id}/versions/${f.version_id}`));
-	// A reviewer who may send (default mode) reads the drafts line too; the project line counts rounds.
+	// A reviewer who may send (default mode) reads the drafts line too. UX 11.3: the rounds are said
+	// once: beside the Review button while a review waits (not again under the steps).
 	await open(page, `/projects/${f.project_id}`);
-	await expect(page.getByTestId('rounds-used')).toContainText('0 of 3 feedback rounds used');
+	await expect(page.getByTestId('rounds-near-review')).toContainText('You get 3 feedback rounds: each time you send changes uses one. None used yet.');
+	await expect(page.getByTestId('rounds-used')).toHaveCount(0);
 });
 
 test('home_says_how_late_the_client_is', async ({ page }) => {
@@ -110,11 +112,11 @@ test('settings_wording_and_limit_zero_help', async ({ page }) => {
 	await page.getByLabel('Who can send feedback').click();
 	await expect(page.getByRole('option', { name: 'Only client leads' })).toBeVisible();
 	await page.keyboard.press('Escape');
-	await expect(panelOf(page)).toContainText('Every feedback round needs your OK');
+	await expect(panelOf(page)).toContainText('Every review round needs your OK');
 	await open(page, '/projects/new');
-	await page.getByRole('button', { name: /^Change the template/ }).click();
+	await page.getByRole('button', { name: /^Change these/ }).click();
 	await page.getByLabel('Review rounds included').fill('0');
-	await expect(page.locator('main')).toContainText('Every feedback round needs your OK');
+	await expect(page.locator('main')).toContainText('Every review round needs your OK');
 });
 
 test('review_milestone_has_no_manual_status', async ({ page }) => {
@@ -164,7 +166,7 @@ test('release_gate_and_recorded_approval', async ({ page }) => {
 	await gate.getByRole('button', { name: "Record the client's answer" }).click();
 	// It is about that review and starts on the approval; how they told you is still asked.
 	const record = said(page);
-	await expect(record.getByRole('checkbox', { name: /^Approved Review fixture/ })).toBeChecked();
+	await expect(record.getByRole('radio', { name: /^Approved Review fixture/ })).toBeChecked();
 	await recordSaid(record, [], 'Call', 'Riya approved it on the call.');
 	// The final's own line.
 	await expect(page.locator('p.state', { hasText: /^\s*Delivered \d/ })).toBeVisible();

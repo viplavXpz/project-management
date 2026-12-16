@@ -33,8 +33,10 @@ test('the sales lead ticks leads and is told plainly that Apollo is not set up',
 	await expect(page.getByTestId('bulk-count')).toHaveText('1 selected');
 	const button = page.getByTestId('apollo-fetch');
 	await expect(button).toHaveText('Find numbers and emails');
-	await button.click();
-	await expect(page.getByText('Apollo is not set up.')).toBeVisible();
+	// UX 9.8: it says so before it is pressed: the button is off and the reason stands beside it.
+	await expect(button).toBeDisabled();
+	await expect(page.getByTestId('apollo-not-set-up')).toContainText('Apollo is not set up.');
+	await expect(button).toHaveAttribute('aria-describedby', 'apollo-off-why');
 	// Nothing was asked: no dialog with a cost.
 	await expect(page.getByTestId('apollo-fetch-cost')).toHaveCount(0);
 });

@@ -50,14 +50,17 @@ test('the board shows the reps in a row each', async ({ page }) => {
 	await expect(rows).toHaveCount(2);
 	await expect(rows.first()).toContainText('Ravi Rep');
 	await expect(rows.nth(1)).toContainText('Rina Rep');
-	await expect(rows.first().getByTestId('board-check')).toHaveText(/Nothing flagged|On track/);
+	// UX 7.1: a rep far behind on calls for the hour is flagged (the fixture's reps have made none,
+	// so whether they are behind depends on the time of day the test runs).
+	await expect(rows.first().getByTestId('board-check')).toHaveText(/Nothing flagged|On track|Behind on calls/);
 });
 
 test('the board has the columns Called, Pick-up, Meetings and Check (finding 14)', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/team');
 	await hydrated(page);
-	await expect(page.getByTestId('list-columns').locator('.col')).toHaveText(['Rep', 'Called', 'Pick-up', 'Meetings', 'Check', '', '']);
+	// UX 7.3: each measure says its time window.
+	await expect(page.getByTestId('list-columns').locator('.col')).toHaveText(['Rep', 'Called', 'Pick-up rate (last 3 days)', 'Meetings this week', 'Check', '']);
 	const row = page.getByTestId('board-row').filter({ hasText: 'Ravi Rep' });
 	await expect(row.locator('.detail')).toHaveText(/\d+ of \d+\s*$/);
 	await expect(row.locator('.next')).toHaveText(/\d+%$/);
@@ -77,7 +80,8 @@ test('a rep with too many late follow-ups is flagged @integration', async ({ pag
 	await lead.goto('/sales/team');
 	await hydrated(lead);
 	const row = lead.getByTestId('board-row').filter({ hasText: 'Ravi Rep' });
-	await expect(row.getByTestId('board-check')).toHaveText(/Behind on follow-ups/);
+	// UX 7.1: it may also be behind on calls; the follow-ups are named either way.
+	await expect(row.getByTestId('board-check')).toHaveText(/[Bb]ehind on follow-ups/);
 	await expect(lead.getByTestId('board-alerts')).toBeVisible();
 });
 

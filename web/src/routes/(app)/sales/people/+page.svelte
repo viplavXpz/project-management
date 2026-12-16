@@ -440,7 +440,7 @@
 			const body = await res.json().catch(() => null);
 			if (!res.ok) return toast(refusalSentence(body), 'error');
 			const n = (body as { restored?: number } | null)?.restored ?? result.changed;
-			toast(`Put back ${n} ${n === 1 ? 'person' : 'people'}.`);
+			toast(`Put back ${n} ${n === 1 ? 'lead' : 'leads'}.`);
 		} catch {
 			toast('We could not reach the server. Check your connection and try again.', 'error');
 		}

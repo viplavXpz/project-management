@@ -125,9 +125,9 @@ test('the lists are ordered with the keyboard', async ({ page }) => {
 	await expect(rows).toHaveCount(2);
 	const first = await rows.nth(0).locator('.name').innerText();
 	const second = await rows.nth(1).locator('.name').innerText();
-	// Move down on the first list's menu: it goes below the second, said aloud and shown.
-	await rows.nth(0).getByRole('button', { name: /^More for/ }).click();
-	await page.getByRole('menuitem', { name: 'Move down' }).click();
+	// UX 9.9: each row has its own up and down arrows. Down on the first list: it goes below the
+	// second, said aloud and shown.
+	await rows.nth(0).getByRole('button', { name: `Move ${first} down` }).press('Enter');
 	await expect(rows.nth(0).locator('.name')).toHaveText(second);
 	await expect(rows.nth(1).locator('.name')).toHaveText(first);
 	await expect(page.getByRole('status').filter({ hasText: 'moved down' })).toBeVisible();

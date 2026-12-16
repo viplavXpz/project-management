@@ -61,8 +61,8 @@ test('"Wrap up the last call first" links to the lead whose call waits', async (
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
 
 	// On to another lead inside the app (a reload would bring the rep back to the first one).
-	await goTo(page, 'People');
-	// People is a table now: the name in the row is the link.
+	await goTo(page, 'Leads');
+	// Leads (was People) is a table now: the name in the row is the link.
 	await page.getByTestId('table-row').filter({ hasText: second.name }).getByRole('link', { name: second.name, exact: true }).click();
 	await expect(page.getByRole('heading', { name: second.name, level: 1 })).toBeVisible();
 	await expect(page.getByTestId('call-main')).toHaveAttribute('aria-disabled', 'true');
@@ -134,21 +134,26 @@ test('Parked: the two controls do not move when the first lead is ticked', async
 	await expect(page.getByText('Select leads to bring them back or close them.')).toBeVisible();
 });
 
-test('a wide window: the page sits in the middle of the page area', async ({ page }) => {
+test('a wide window: every page starts at the same left edge, with spare width on the right', async ({ page }) => {
 	await page.setViewportSize({ width: 1920, height: 1080 });
 	await signInAs(page, world.people.admin.email);
-	// People is a table page (up to 1,600 px, so more columns fit): it fills most of a 1920 window,
-	// and stays centred in what is left.
+	// UX 3.1: two widths only (full for data tables, a reading width for the rest), and both start
+	// at the same left edge, so the title never jumps between neighbouring pages (it was each page
+	// centred on its own).
+	const lefts: Record<string, number> = {};
 	for (const path of ['/', '/projects', '/settings/notifications', '/sales/people']) {
 		await open(page, path);
+		const title = (await page.locator('#main h1').first().boundingBox())!;
+		lefts[path] = Math.round(title.x);
 		const gaps = await page.evaluate(() => {
 			const main = document.getElementById('main')!.getBoundingClientRect();
 			const area = document.getElementById('main')!.parentElement!.getBoundingClientRect();
 			return { left: Math.round(main.left - area.left), right: Math.round(area.right - main.right) };
 		});
-		if (path !== '/sales/people') expect(gaps.left, `${path}: spare width on both sides`).toBeGreaterThan(50);
-		expect(Math.abs(gaps.left - gaps.right), `${path}: ${JSON.stringify(gaps)}`).toBeLessThanOrEqual(2);
+		// Narrow pages leave the spare width on the right, not on both sides.
+		if (path !== '/sales/people') expect(gaps.right, `${path}: spare width on the right ${JSON.stringify(gaps)}`).toBeGreaterThan(50);
 	}
+	for (const [path, x] of Object.entries(lefts)) expect(Math.abs(x - lefts['/']), `${path}: ${JSON.stringify(lefts)}`).toBeLessThanOrEqual(2);
 	// With no spare width the page starts beside the sidebar, as before.
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await open(page, '/');

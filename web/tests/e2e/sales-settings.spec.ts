@@ -110,12 +110,12 @@ test('each Sales settings page names itself in its h1', async ({ page, request }
 	for (const [slug, title] of [
 		['statuses', 'Statuses'],
 		['day', 'The day'],
-		['team', 'Team'],
+		['team', 'Sales team'],
 		['calling', 'Calling'],
 		['whatsapp', 'WhatsApp'],
 		['email', 'Email templates'],
-		['board', 'Team board'],
-		['reasons', 'Reasons and waiting for']
+		['board', 'Flags and warnings'],
+		['reasons', 'Waiting for']
 	] as const) {
 		await page.goto(`/settings/sales/${slug}`);
 		await hydrated(page);
@@ -125,13 +125,13 @@ test('each Sales settings page names itself in its h1', async ({ page, request }
 	}
 });
 
-test('Team board: each rule is a row (label and hint left, number box right), and the saved numbers are the same', async ({ page, request }) => {
+test('Flags and warnings (was Team board): each rule is a row (label and hint left, number box right), and the saved numbers are the same', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await signInAs(page, f.lead.email);
 	await page.goto('/settings/sales/board');
 	await hydrated(page);
 	const pickup = page.getByTestId('rule-pickup');
-	await expect(pickup).toContainText('Answer rate below');
+	await expect(pickup).toContainText('Pick-up rate below');
 	await expect(pickup).toContainText('Measured over the last');
 	await expect(pickup).toContainText('Once they have made at least');
 	await expect(page.getByTestId('rule-late')).toContainText('Flag a rep with more than');
@@ -147,7 +147,7 @@ test('Team board: each rule is a row (label and hint left, number box right), an
 	await page.getByTestId('board-late').fill('7');
 	await page.getByTestId('board-fresh').fill('6');
 	await page.getByRole('button', { name: 'Save' }).click();
-	await expect(page.getByText('Team board settings saved')).toBeVisible();
+	await expect(page.getByText('Flags and warnings saved')).toBeVisible();
 	const saved = (await (await page.request.get('/api/sales/settings/lead')).json()) as { board: Record<string, number> };
 	expect(saved.board).toMatchObject({ pickup_ratio: 0.4, pickup_days: 4, pickup_min_dials: 80, late_follow_ups: 7, fresh_days: 6 });
 	// The same numbers come back through the controls.
@@ -162,6 +162,8 @@ test('Calling: the units are inside the boxes and the saved numbers are the same
 	await signInAs(page, f.lead.email);
 	await page.goto('/settings/sales/calling');
 	await hydrated(page);
+	// UX 1.2: a list page; the ring times and recordings are edited in a dialog whose Save saves them.
+	await page.getByTestId('calling-ring-change').click();
 	const box = (id: string) => page.getByTestId(id).locator('xpath=..');
 	await expect(box('calling-ring-owner')).toContainText('seconds');
 	await expect(box('calling-ring-other')).toContainText('seconds');
@@ -179,8 +181,9 @@ test('Calling: the units are inside the boxes and the saved numbers are the same
 	await page.getByTestId('calling-ring-other').fill('15');
 	await page.getByTestId('calling-ring-others').fill('2');
 	await page.getByTestId('calling-retention').fill('18');
-	await page.getByTestId('settings-save-bar-button').click();
-	await expect(page.getByTestId('settings-save-bar-line')).toHaveText('Saved');
+	await page.getByTestId('calling-ring-save').click();
+	await expect(page.getByRole('dialog', { name: 'Ring times and recordings' })).toBeHidden();
+	await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
 	const saved = (await (await page.request.get('/api/sales/settings/calling')).json()) as { retention_months: number; ring: { owner_seconds: number; other_seconds: number; others: number } };
 	expect(saved.ring).toMatchObject({ owner_seconds: 20, other_seconds: 15, others: 2 });
 	expect(saved.retention_months).toBe(18);
@@ -210,7 +213,8 @@ test('WhatsApp: a template is a row with its language by name, and its edit pane
 	await panel.getByTestId('wa-name').fill('intro_hindi');
 	await pickOption(panel.getByTestId('wa-language'), 'Hindi');
 	await panel.getByTestId('wa-label').fill('Intro in Hindi');
-	await panel.getByLabel('What it says').fill('Namaste {first_name}');
+	// The words are a chip editor now (UX 2.3), named by its field.
+	await panel.getByTestId('wa-preview').fill('Namaste');
 	await panel.getByRole('button', { name: 'Add a field' }).click();
 	await panel.getByTestId('wa-settings-save').click();
 	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
@@ -232,30 +236,40 @@ test('Email templates: Insert writes the codes at the cursor and the preview is 
 	await signInAs(page, f.lead.email);
 	await page.goto('/settings/sales/email');
 	await hydrated(page);
-	await page.getByRole('button', { name: 'Add a template' }).click();
-	const row = page.getByTestId('email-template-row').last();
-	await row.getByLabel('Name', { exact: true }).fill('Hello film');
-	await row.getByLabel('Subject').fill('Films for ');
-	await row.getByLabel('Message').fill('Hi ,');
-	// The cursor is in the Message after "Hi ".
-	await row.getByLabel('Message').focus();
-	await row.getByLabel('Message').evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(3, 3));
-	await row.getByTestId('insert-first-name').click();
-	await expect(row.getByLabel('Message')).toHaveValue('Hi {{first_name|there}},');
-	// Then the subject's own cursor: the end.
-	await row.getByLabel('Subject').focus();
-	await row.getByTestId('insert-company').click();
-	await expect(row.getByLabel('Subject')).toHaveValue('Films for {{company}}');
-	await row.getByLabel('Message').focus();
-	await row.getByLabel('Message').press('End');
-	await row.getByTestId('insert-my-name').click();
-	await expect(row.getByLabel('Message')).toHaveValue('Hi {{first_name|there}},{{rep_name}}');
-	const preview = row.getByTestId('email-preview');
+	// UX 1.2 and 2.3: a list page; a template is edited in a panel beside the list, its codes are
+	// chips in the subject and message, and its own "Save template" saves it at once.
+	await page.getByTestId('email-add').click();
+	const panel = page.getByTestId('email-panel');
+	await panel.getByTestId('email-name').fill('Hello film');
+	const subject = panel.getByTestId('email-subject');
+	const body = panel.getByTestId('email-body');
+	await subject.fill('Films for ');
+	await body.fill('Hi ,');
+	// The caret in the Message after "Hi ".
+	await body.evaluate((el) => {
+		const text = el.firstChild!;
+		const range = document.createRange();
+		range.setStart(text, 3);
+		range.collapse(true);
+		el.focus();
+		const sel = window.getSelection()!;
+		sel.removeAllRanges();
+		sel.addRange(range);
+	});
+	await panel.getByTestId('insert-first-name').click();
+	// Then the subject's own caret: the end.
+	await subject.click();
+	await page.keyboard.press('End');
+	await panel.getByTestId('insert-company').click();
+	await body.click();
+	await page.keyboard.press('Control+End');
+	await panel.getByTestId('insert-my-name').click();
+	const preview = panel.getByTestId('email-preview');
 	await expect(preview).toContainText('Preview for Anita at Brightleaf Appliances, from');
 	await expect(preview).toContainText('Films for Brightleaf Appliances');
 	await expect(preview).toContainText('Hi Anita,');
-	await page.getByTestId('templates-save-button').click();
-	await expect(page.getByText('Templates saved')).toBeVisible();
+	await panel.getByTestId('templates-save').click();
+	await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
 	const saved = (await (await page.request.get('/api/sales/email/templates')).json()) as { name: string; subject: string; body: string }[];
 	expect(saved.find((t) => t.name === 'Hello film')).toMatchObject({ subject: 'Films for {{company}}', body: 'Hi {{first_name|there}},{{rep_name}}' });
 });

@@ -32,7 +32,7 @@ async function open(page: Page, email: string, path = '/sales/people', { rows = 
 	await page.goto(path);
 	await page.locator('html[data-hydrated]').waitFor();
 	if (rows) await expect(page.getByTestId('table-row').first()).toBeVisible();
-	else await expect(page.getByRole('grid', { name: 'People' }).or(page.getByTestId('table-empty'))).toBeVisible();
+	else await expect(page.getByRole('grid', { name: 'Leads' }).or(page.getByTestId('table-empty'))).toBeVisible();
 }
 
 const head = (page: Page, col: string) => page.locator(`[role="columnheader"][data-col="${col}"]`);
@@ -42,13 +42,14 @@ const rowNamed = (page: Page, name: string) => page.getByTestId('table-row').fil
 test.describe('the sales lead, at a desk', () => {
 	test.use({ viewport: { width: 1440, height: 900 } });
 
-	test('the page is a table with the default columns, Owner among them, and the wide layout', async ({ page }) => {
+	test('the page is a table with the default columns, Rep among them, and the wide layout', async ({ page }) => {
 		await open(page, f.lead.email);
-		await expect(page.getByRole('grid', { name: 'People' })).toBeVisible();
-		for (const label of ['Name', 'Company', 'Job title', 'Status', 'Follow-up', 'Last note', 'Owner']) {
+		await expect(page.getByRole('grid', { name: 'Leads' })).toBeVisible();
+		// UX 2.1: the rep responsible for a lead is its "Rep" (was "Owner").
+		for (const label of ['Name', 'Company', 'Job title', 'Status', 'Follow-up', 'Last note', 'Rep']) {
 			await expect(page.getByRole('columnheader', { name: new RegExp(label) }).first()).toBeVisible();
 		}
-		await expect(page.getByTestId('page-meta')).toContainText('people');
+		await expect(page.getByTestId('page-meta')).toContainText('leads');
 		// At 1440 px the open sidebar and the page's padding leave about 1,125 px (the 1,600 px width is tested at 1920 below).
 		const width = await page.getByTestId('data-table').evaluate((e) => e.getBoundingClientRect().width);
 		expect(width).toBeGreaterThan(1000);
@@ -80,7 +81,7 @@ test.describe('the sales lead, at a desk', () => {
 	test('a bulk change of more than 1,000 says so; a partial change says who was left out', async ({ page }) => {
 		await open(page, f.lead.email);
 		await page.getByTestId('pick-row').nth(0).check();
-		// The bar has one button for each change (Change status, Set follow-up, Change owner, Move to a list).
+		// The bar has one button for each change (Change status, Set follow-up, Change rep, Move to a list).
 		await page.getByTestId('bulk-list').click();
 		const lists = page.getByRole('combobox', { name: 'New list' });
 		await pickOption(lists, /^(?!No list).+/);
@@ -95,14 +96,16 @@ test.describe('the sales lead, at a desk', () => {
 		reply = { status: 200, body: { changed: 37, requested: 40, left_out: [{ reason: 'not_yours', count: 3, message: 'are not yours' }], undo_id: null } };
 		await page.getByTestId('bulk-apply').click();
 		await page.getByRole('dialog').getByRole('button', { name: 'Change' }).click();
-		await expect(page.getByText('List changed for 37 people. 3 of 40 are not yours and were left as they are.')).toBeVisible();
+		await expect(page.getByText('List changed for 37 leads. 3 of 40 are not yours and were left as they are.')).toBeVisible();
 	});
 
-	test('the table is as wide as 1,600 px on a wide screen', async ({ page }) => {
+	test('the table runs on to the right, up to 1,600 px, on a wide screen', async ({ page }) => {
+		// UX 3.1: it starts at the left edge every page shares, so at 1920 it is wider than the
+		// 1,120 px frame but no longer centred to a full 1,600 px.
 		await page.setViewportSize({ width: 1920, height: 1000 });
 		await open(page, f.lead.email);
 		const width = await page.getByTestId('data-table').evaluate((e) => e.getBoundingClientRect().width);
-		expect(width).toBeGreaterThan(1500);
+		expect(width).toBeGreaterThan(1300);
 		expect(width).toBeLessThanOrEqual(1600);
 	});
 
@@ -139,7 +142,7 @@ test.describe('the sales lead, at a desk', () => {
 		const owner = cell(page, 0, 'owner');
 		const before = (await owner.innerText()).trim();
 		await owner.dblclick();
-		await page.getByRole('combobox', { name: 'Owner, edit' }).fill('Rep');
+		await page.getByRole('combobox', { name: 'Rep, edit' }).fill('Rep');
 		await page.keyboard.press('Enter');
 		const ask = page.getByRole('dialog');
 		await expect(ask).toContainText(/Moves \d+ (person|people) to /);
@@ -180,7 +183,7 @@ test.describe('the sales lead, at a desk', () => {
 		const reps = ((await (await page.request.get('/api/sales/reps')).json()) as { reps: { user_id: string; name: string }[] }).reps;
 		const to = reps.find((r) => r.user_id === f.rep_b.id)!;
 		await cell(page, 0, 'owner').dblclick();
-		await page.getByRole('combobox', { name: 'Owner, edit' }).fill(to.name);
+		await page.getByRole('combobox', { name: 'Rep, edit' }).fill(to.name);
 		await page.keyboard.press('Enter');
 		await expect(page.getByRole('dialog')).toContainText('Moves 1 person to');
 		await page.getByRole('dialog').getByRole('button', { name: 'Move' }).click();
@@ -237,18 +240,18 @@ test.describe('the sales lead, at a desk', () => {
 		await page.getByRole('button', { name: /^\w+day, \d+ \w+ \d{4}$/ }).and(page.locator(':not([disabled])')).nth(10).click();
 		await page.getByTestId('bulk-apply').click();
 		// The panel with the date picker is a dialog too; the question is the one that says "Change".
-		const ask = page.getByRole('dialog').filter({ hasText: /Change the follow-up of 2 people to / });
+		const ask = page.getByRole('dialog').filter({ hasText: /Change the follow-up of 2 leads to / });
 		await expect(ask).toBeVisible();
 		await ask.getByRole('button', { name: 'Change' }).click();
-		await expect(page.getByText(/Follow-up changed for 2 people/)).toBeVisible();
+		await expect(page.getByText(/Follow-up changed for 2 leads/)).toBeVisible();
 		expect(await followUps()).not.toEqual(was);
 		await page.getByRole('button', { name: 'Undo' }).click();
-		await expect(page.getByText(/Put back 2 people/)).toBeVisible();
+		await expect(page.getByText(/Put back 2 leads/)).toBeVisible();
 		// The exact follow-ups before (an empty one included) are back.
 		expect(await followUps()).toEqual(was);
 	});
 
-	test('bulk Change owner is the Owner choice, and the bar does not move when the count changes', async ({ page }) => {
+	test('bulk Change rep is the Rep choice, and the bar does not move when the count changes', async ({ page }) => {
 		await open(page, f.lead.email);
 		await page.getByTestId('pick-row').nth(0).check();
 		const edit = page.getByTestId('bulk-status');
@@ -256,9 +259,9 @@ test.describe('the sales lead, at a desk', () => {
 		await page.getByTestId('pick-row').nth(1).check();
 		const after = await edit.boundingBox();
 		expect(after!.x).toBe(at!.x);
-		// "Move to…" is now "Change owner".
+		// "Move to…" is now "Change rep" (UX 2.1; was "Change owner").
 		await page.getByTestId('bulk-owner').click();
-		await expect(page.getByLabel('New owner')).toBeVisible();
+		await expect(page.getByLabel('New rep')).toBeVisible();
 	});
 
 	test('the "..." menu has the team default and the CSV download; a view can be saved', async ({ page }) => {
@@ -280,7 +283,7 @@ test.describe('the sales lead, at a desk', () => {
 		const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'Download these rows (CSV)' }).click()]);
 		expect(download.suggestedFilename()).toMatch(/^sales-people-\d{8}\.csv$/);
 		const header = readFileSync((await download.path())!, 'utf8').split(/\r?\n/)[0];
-		expect(header.replace(/^\uFEFF/, '').replaceAll('"', '')).toBe('Name,Company,Job title,Status,Follow-up,Last note,Owner');
+		expect(header.replace(/^\uFEFF/, '').replaceAll('"', '')).toBe('Name,Company,Job title,Status,Follow-up,Last note,Rep');
 	});
 
 	test('no accessibility violations', async ({ page }) => {
@@ -293,12 +296,12 @@ test.describe('the sales lead, at a desk', () => {
 test.describe('a rep', () => {
 	test.use({ viewport: { width: 1440, height: 900 } });
 
-	test('has no Owner column, no download, and sees only their own people', async ({ page }) => {
+	test('has no Rep column, no download, and sees only their own people', async ({ page }) => {
 		await open(page, f.rep_a.email);
 		await expect(head(page, 'owner')).toHaveCount(0);
 		await expect(head(page, 'booked_by')).toHaveCount(0);
 		await page.getByRole('button', { name: 'Columns' }).click();
-		await expect(page.getByRole('checkbox', { name: 'Owner' })).toHaveCount(0);
+		await expect(page.getByRole('checkbox', { name: 'Rep' })).toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await expect(page.getByTestId('people-menu')).toHaveCount(0);
 		await page.getByTestId('people-search').fill('Kavi');
@@ -315,7 +318,7 @@ test.describe('a rep', () => {
 		for (const n of names) expect(f.people.find((p) => p.name === n)?.owner_id).toBe(f.rep_a.id);
 	});
 
-	test('a person in a meeting cannot be closed without a reason', async ({ page }) => {
+	test('a person in a meeting closed from the table records the closed status as the reason (D3)', async ({ page }) => {
 		const p = f.people.find((x) => x.owner_id === f.rep_a.id)!;
 		await signInAs(page, f.rep_a.email);
 		const defs = ((await (await page.request.get('/api/sales/statuses')).json()) as { statuses: { code: string; label: string; lane: string }[] }).statuses;
@@ -329,10 +332,13 @@ test.describe('a rep', () => {
 		await cell(page, 0, 'status').dblclick();
 		await page.getByRole('combobox', { name: 'Status, edit' }).fill(closed.label);
 		await page.keyboard.press('Enter');
-		const form = page.getByTestId('status-form');
-		await expect(form).toBeVisible();
-		await page.getByTestId('status-form-save').click();
-		await expect(form.getByRole('alert')).toHaveText('Say why it is not going ahead.');
+		// D3 (owner, 16 Dec): the closed status IS the reason, so no separate reason is asked; the
+		// server keeps the status's name as the reason, which Numbers count as "not going ahead".
+		await expect(page.getByTestId('status-form')).toHaveCount(0);
+		await expect(cell(page, 0, 'status')).toContainText(closed.label);
+		await expect
+			.poll(async () => (await (await page.request.get(`/api/sales/people/${p.id}`)).json()).status)
+			.toBe(closed.code);
 	});
 
 	test('"Company onboarded" is not offered in the Status picker', async ({ page }) => {
@@ -361,10 +367,13 @@ test.describe('the lead page', () => {
 		expect(res.ok()).toBeTruthy();
 		await page.goto(`/sales/people/${p.id}`);
 		await page.locator('html[data-hydrated]').waitFor();
-		await expect(page.getByTestId('wa-reason')).toHaveText('Opted out of WhatsApp');
-		await expect(page.getByTestId('person-whatsapp')).toHaveAttribute('aria-disabled', 'true');
-		await expect(page.getByTestId('person-whatsapp')).toHaveAttribute('aria-describedby', /wa-reason/);
-		await expect(page.getByTestId('person-whatsapp')).not.toHaveAttribute('title', /.+/);
+		// UX 8.3: WhatsApp and Email sit under one "Message" button; the greyed WhatsApp item says why
+		// in its own words.
+		await expect(page.getByTestId('person-message')).not.toHaveAttribute('title', /.+/);
+		await page.getByTestId('person-message').click();
+		const item = page.getByRole('menuitem', { name: 'WhatsApp (opted out of whatsapp)' });
+		await expect(item).toBeVisible();
+		await expect(item).toHaveAttribute('aria-disabled', 'true');
 		void request;
 	});
 });
@@ -372,14 +381,14 @@ test.describe('the lead page', () => {
 test.describe('on a phone', () => {
 	test.use({ viewport: { width: 390, height: 800 } });
 
-	test('keeps the two-line rows: no grid, no Columns, Add person as words', async ({ page }) => {
+	test('keeps the two-line rows: no grid, no Columns, Add lead as words', async ({ page }) => {
 		await signInAs(page, f.rep_a.email);
 		await page.goto('/sales/people');
 		await page.locator('html[data-hydrated]').waitFor();
 		await expect(page.getByTestId('phone-rows')).toBeVisible();
 		await expect(page.getByRole('grid')).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Columns' })).toHaveCount(0);
-		await expect(page.getByTestId('add-person')).toHaveText('Add person');
+		await expect(page.getByTestId('add-person')).toHaveText('Add lead');
 		const first = page.getByTestId('person-row').first();
 		await expect(first).toBeVisible();
 		await first.click();

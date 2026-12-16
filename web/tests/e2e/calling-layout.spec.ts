@@ -97,9 +97,9 @@ test("from Today: Call on the second row opens the calling layout; Save and next
 	await expect(page.locator('[aria-current="true"][data-testid="queue-row"]')).toHaveCount(1);
 	await expect(column(page).getByTestId('queue-count')).toHaveText(`2 of ${ids.length}`);
 	await expect(page.getByTestId('back-link')).toHaveText(/Back to Today/);
-	// R45: the calling layout is under Today in the menu, not People.
+	// R45: the calling layout is under Today in the menu, not Leads.
 	await expect(mainNav(page).getByRole('link', { name: itemName('Today') })).toHaveAttribute('aria-current', 'page');
-	await expect(mainNav(page).getByRole('link', { name: itemName('People') })).not.toHaveAttribute('aria-current', 'page');
+	await expect(mainNav(page).getByRole('link', { name: itemName('Leads') })).not.toHaveAttribute('aria-current', 'page');
 	// 280 px at the left of the lead's page.
 	const box = (await column(page).boundingBox())!;
 	expect(Math.round(box.width)).toBe(280);

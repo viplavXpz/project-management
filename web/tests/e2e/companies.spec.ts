@@ -65,7 +65,7 @@ test('a rep onboards their prospect: the address keeps its id and the page says 
 	await page.goto(`/companies/${company.id}`);
 	await hydrated(page);
 	await expect(page.getByTestId('company-stage')).toHaveText('Prospect');
-	await expect(page.getByRole('heading', { name: /^People( \d+)?$/ })).toBeVisible();
+	await expect(page.getByRole('heading', { name: /^Leads( \d+)?$/ })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Sales', exact: true })).toBeVisible();
 	// A rep sees no "Who can sign in".
 	await expect(page.getByRole('heading', { name: 'Who can sign in' })).toHaveCount(0);
@@ -105,7 +105,7 @@ test('the sales lead merges a duplicate, and the removed company\'s address answ
 	// The button reads "Merge…" and is named for the group ("Merge Twin Films").
 	await group.getByRole('button', { name: 'Merge Twin Films' }).click();
 	const dialog = page.getByRole('dialog', { name: /^Merge Twin Films into Twin Films$/ });
-	await expect(dialog).toContainText("Twin Films's people, projects and sign-in people move to Twin Films. Twin Films is removed. This cannot be undone.");
+	await expect(dialog).toContainText("Twin Films's people, projects and sign-in people move to Twin Films. Twin Films is removed. This can't be undone.");
 	await dialog.getByRole('button', { name: 'Merge' }).click();
 	await expect(dialog).toBeHidden();
 

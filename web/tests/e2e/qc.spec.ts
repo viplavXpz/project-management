@@ -85,7 +85,7 @@ test('ask_then_the_checker_comments_needs_work_and_new_files_start_the_check_ove
 
 	const check = await windowOf(browser, fx.emails[who.name]);
 	await openRoom(check.page);
-	await expect(check.page.getByText('Only the studio sees this')).toBeVisible();
+	await expect(check.page.getByText('studio only: the client never sees it')).toBeVisible();
 	await expect(check.page.getByTestId('qc-look')).toHaveText('Look at: The logo size, and the last second');
 	await check.page.screenshot({ path: 'test-results/shots/qc-room-1440.png' });
 	await check.page.setViewportSize({ width: 390, height: 844 });
@@ -176,7 +176,7 @@ test('a_full_time_artist_from_outside_the_project_opens_the_room_from_my_work_co
 	await check.page.locator('html[data-hydrated]').waitFor();
 	await check.page.getByTestId('check-open').click();
 	await expect(check.page).toHaveURL(new RegExp(`/projects/${fx.project}/versions/${draft}`));
-	await expect(check.page.getByText('Only the studio sees this')).toBeVisible();
+	await expect(check.page.getByText('studio only: the client never sees it')).toBeVisible();
 	// Comment, then answer: the access ends with the answer, so the page goes back to My work.
 	await check.page.getByTestId('qc-text').fill('The edge of the logo is soft');
 	await check.page.getByTestId('qc-add').click();

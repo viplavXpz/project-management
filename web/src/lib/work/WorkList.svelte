@@ -262,7 +262,9 @@
 
 {#if total === 0}
 	<div data-testid="my-work-empty-wrap">
-		<List label="My work" hideLabel>
+		<!-- `count={0}` is what draws the empty line (List shows `empty` at 0); the heading row, its
+		     count included, is hidden with `hideLabel`, so no "0" shows (review 5.8). -->
+		<List label="My work" hideLabel count={0}>
 			{#snippet empty()}
 				{#if hideFinished}
 					<EmptyState line="Nothing left to do: finished work is hidden." />

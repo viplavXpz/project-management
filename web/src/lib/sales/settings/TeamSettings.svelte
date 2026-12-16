@@ -163,7 +163,7 @@
 	<p class="help">
 		An Admin can take leads too: switch it on and they appear among the reps, get a Today list and can be given leads.
 		Roles are changed in
-		{#if canPeople}<a href="/settings/people">Settings &gt; People</a>{:else}Settings &gt; People{/if}.
+		{#if canPeople}<a href="/settings/people">Settings &gt; Staff</a>{:else}Settings &gt; Staff{/if}.
 	</p>
 	{#if closerName !== undefined}
 		<p class="help closer" data-testid="team-closer">

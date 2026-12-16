@@ -134,7 +134,7 @@ test('studio button starts the Google flow @ci', async ({ page }) => {
 	);
 	await open(page, '/sign-in?return_to=/projects/abc');
 	// The client tab is open first; the Google button is on the team tab.
-	await page.getByRole('tab', { name: 'I work at Xperienz' }).click();
+	await page.getByRole('tab', { name: 'Xperienz team' }).click();
 	// The browser itself goes there (a page load of the main frame), never the app's router asking
 	// for that address's data (`…/__data.json`), which would answer Not found.
 	const data: string[] = [];
@@ -161,11 +161,11 @@ test('an address no page answers is Not found, to a POST as much as to a GET @ci
 
 test('the client tab is open first; a refused Google account opens the team tab @ci', async ({ page }) => {
 	await open(page, '/sign-in');
-	await expect(page.getByRole('tab', { name: 'I am a client or freelancer' })).toHaveAttribute('data-state', 'active');
+	await expect(page.getByRole('tab', { name: 'Client or partner' })).toHaveAttribute('data-state', 'active');
 	await expect(page.getByLabel('Email or WhatsApp number')).toBeVisible();
 
 	await open(page, '/sign-in?error=not_invited');
-	await expect(page.getByRole('tab', { name: 'I work at Xperienz' })).toHaveAttribute('data-state', 'active');
+	await expect(page.getByRole('tab', { name: 'Xperienz team' })).toHaveAttribute('data-state', 'active');
 	await expect(page.getByText('That account has no access yet')).toBeVisible();
 });
 
