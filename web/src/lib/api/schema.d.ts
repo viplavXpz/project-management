@@ -6159,6 +6159,8 @@ export interface components {
             job_title?: string | null;
             main_phone?: string | null;
             name: string;
+            /** @description Their rep's name, on the lead page's company block (null: nobody yet, or not sent). */
+            owner_name?: string | null;
             /** @description The status's key. */
             status: string;
             /** @description The status's shown code. */
@@ -6385,6 +6387,44 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             website?: string | null;
+        };
+        /**
+         * @description What Apollo's free contact search says about a person's company (lead page, 16 Dec 2026).
+         *     Every field is optional; nothing here overwrites what a person typed.
+         */
+        CompanyFacts: {
+            /**
+             * @description ISO code of the company's country.
+             * @default null
+             */
+            country: string | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            founded_year: number | null;
+            /** @default null */
+            linkedin_url: string | null;
+            /**
+             * @description "Pune, Maharashtra, India": the company's own city, not the person's.
+             * @default null
+             */
+            location: string | null;
+            /**
+             * @description The first NAICS code (`335220`); the industry's words are read from it.
+             * @default null
+             */
+            naics_code: string | null;
+            /**
+             * @description The switchboard in international form.
+             * @default null
+             */
+            phone: string | null;
+            /**
+             * @description The first SIC code (`3634`), the fallback.
+             * @default null
+             */
+            sic_code: string | null;
         };
         CompanyItem: {
             /**
@@ -8071,6 +8111,24 @@ export interface components {
         };
         /** @enum {string} */
         Lane: "working" | "meeting" | "closed";
+        /** @description The lead's newest call, for the brief's "Last call": "No answer · yesterday 17:40". */
+        LastCallView: {
+            /** Format: date-time */
+            at: string;
+            /** @description The rep said it was answered (a wrap-up); null for a call with no wrap-up. */
+            connected?: boolean | null;
+            /** @description `in` or `out`, when it rang through us. */
+            direction?: string | null;
+            /** @description The status it left the lead in, by name. */
+            outcome?: string | null;
+            /** @description The call's own result (`answered`, `no_answer`, `busy`, ...), when it rang through us. */
+            result?: string | null;
+            /**
+             * Format: int32
+             * @description Seconds talked, when known.
+             */
+            talk_s?: number | null;
+        };
         /** @description The newest note or wrap-up remark of a person. */
         LastNoteView: {
             /** Format: date-time */
@@ -8093,6 +8151,41 @@ export interface components {
             state: components["schemas"]["ReviewState"];
             /** Format: uuid */
             version_id: string;
+        };
+        /**
+         * @description The lead's company on the brief: who they are, client or prospect, Apollo's free facts and
+         *     what the studio made for them.
+         */
+        LeadCompanyView: {
+            /** @description The other reps' people there: name, job title and rep only. */
+            also_here: components["schemas"]["AlsoHereView"][];
+            /**
+             * Format: date-time
+             * @description When it became a client (its first project); null: a prospect.
+             */
+            client_since?: string | null;
+            country?: string | null;
+            /** Format: int32 */
+            founded_year?: number | null;
+            /** Format: uuid */
+            id: string;
+            /** @description The industry in a few words from Apollo's NAICS/SIC codes, when known. */
+            industry?: string | null;
+            linkedin_url?: string | null;
+            location?: string | null;
+            name: string;
+            phone?: string | null;
+            /**
+             * Format: int64
+             * @description How many projects there are in all.
+             */
+            project_count: number;
+            /** @description The newest three of the studio's projects for it, as sales may see them. */
+            projects: components["schemas"]["CompanyProjectView"][];
+            /** @description The sales part's industry words, as typed (sales readers only). */
+            segment?: string | null;
+            sub_segment?: string | null;
+            website?: string | null;
         };
         LeadSettings: {
             board: components["schemas"]["BoardRules"];
@@ -8165,6 +8258,7 @@ export interface components {
             assignee?: string | null;
             /** Format: date */
             call_date?: string | null;
+            company_facts?: null | components["schemas"]["CompanyFacts"];
             company_name?: string | null;
             /** @description The company's number, in international form. */
             corporate_phone?: string | null;
@@ -8173,6 +8267,8 @@ export interface components {
             email?: string | null;
             /** Format: date */
             follow_up_date?: string | null;
+            /** @description The person's own one-line summary (Apollo's `headline`). */
+            headline?: string | null;
             /** @description Things worth telling the sales lead ("Invalid email"), in plain words. */
             issues: string[];
             job_title?: string | null;
@@ -8204,6 +8300,8 @@ export interface components {
             /** @description The status cell as written, read against the studio's statuses at write time. */
             status_text?: string | null;
             sub_segment?: string | null;
+            /** @description The person's IANA time zone, when the source gives a real one (Apollo's `time_zone`). */
+            time_zone?: string | null;
             website?: string | null;
         };
         MeResponse: {
@@ -9332,6 +9430,11 @@ export interface components {
         /** @description The person page. */
         PersonDetail: {
             /**
+             * Format: date-time
+             * @description When the lead was added here.
+             */
+            added_at: string;
+            /**
              * @description "Find numbers and emails" (Apollo): `waiting` ("Number on its way from Apollo") or `none`
              *     ("Apollo found no number": nothing came within 24 hours and the lead still has no valid
              *     number); null otherwise.
@@ -9343,6 +9446,7 @@ export interface components {
              */
             brochure_ready: boolean;
             colleagues: components["schemas"]["ColleagueView"][];
+            company?: null | components["schemas"]["LeadCompanyView"];
             /** Format: uuid */
             company_id?: string | null;
             company_name?: string | null;
@@ -9361,12 +9465,15 @@ export interface components {
             /** Format: date */
             follow_up_on?: string | null;
             follow_up_time?: string | null;
+            /** @description The person's own one-line summary (Apollo's headline). */
+            headline?: string | null;
             /** Format: uuid */
             id: string;
             job_title?: string | null;
             lane: string;
             /** Format: date-time */
             last_activity_at?: string | null;
+            last_call?: null | components["schemas"]["LastCallView"];
             last_note?: null | components["schemas"]["LastNoteView"];
             lead_category?: string | null;
             /** Format: date */
@@ -9399,6 +9506,8 @@ export interface components {
              */
             sdr_id?: string | null;
             sdr_name?: string | null;
+            /** @description The newest things sent to the lead (at most 3), for the brief. */
+            sent: components["schemas"]["SentView"][];
             /** @description The status's key. */
             status: string;
             /** @description The status's shown code. */
@@ -11113,6 +11222,16 @@ export interface components {
             thread_id: string;
             /** @description The address it went to. */
             to: string;
+        };
+        /** @description One thing sent to the lead, for the brief's "Sent" line. */
+        SentView: {
+            /** Format: date-time */
+            at: string;
+            brochure: boolean;
+            /** @description `email` or `whatsapp`. */
+            channel: string;
+            /** @description "Brochure (Studio reel)", a template's name, "“Subject”", "Message". */
+            what: string;
         };
         SetCallingUser: {
             enabled: boolean;

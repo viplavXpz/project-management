@@ -245,12 +245,15 @@ pub async fn company_open_leads(
     .await
 }
 
-/// The person page's extras: company and list names, the number of calls.
+/// The person page's extras: company and list names, the number of calls, the headline and
+/// when the lead was added.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct PersonExtras {
     pub company_name: Option<String>,
     pub list_name: Option<String>,
     pub calls: i64,
+    pub headline: Option<String>,
+    pub created_at: DateTime<Utc>,
 }
 
 pub async fn person_extras(
@@ -259,7 +262,8 @@ pub async fn person_extras(
 ) -> Result<Option<PersonExtras>, sqlx::Error> {
     sqlx::query_as(
         "select c.name as company_name, l.name as list_name, \
-           (select count(*) from app.sales_calls k where k.person_id = p.id) as calls \
+           (select count(*) from app.sales_calls k where k.person_id = p.id) as calls, \
+           p.headline, p.created_at \
          from app.sales_people p \
          left join app.companies c on c.id = p.company_id \
          left join app.sales_lists l on l.id = p.list_id \
@@ -313,6 +317,91 @@ pub async fn countries_in_use(conn: &mut PgConnection) -> Result<Vec<String>, sq
         "select distinct country::text from app.sales_people \
          where country is not null and studio_id = app.sales_studio_id() order by 1",
     )
+    .fetch_all(conn)
+    .await
+}
+
+/// The company facts the lead page's brief shows beside what `people::company`
+/// reads: Apollo's free facts (0103).
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct CompanyFacts {
+    pub linkedin_url: Option<String>,
+    pub phone: Option<String>,
+    pub founded_year: Option<i16>,
+    pub naics_code: Option<String>,
+    pub sic_code: Option<String>,
+}
+
+/// The company's facts, or `None` when the context may not see the company.
+pub async fn company_facts(
+    conn: &mut PgConnection,
+    company: SalesCompanyId,
+) -> Result<Option<CompanyFacts>, sqlx::Error> {
+    sqlx::query_as(
+        "select linkedin_url, phone, founded_year, naics_code, sic_code \
+         from app.companies where id = $1",
+    )
+    .bind(company.as_uuid())
+    .fetch_optional(conn)
+    .await
+}
+
+/// The person's newest call entry (a wrap-up, a logged outcome, a missed call), with the call's
+/// own result and talk time when there was a call row.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct LastCall {
+    pub at: DateTime<Utc>,
+    pub connected: Option<bool>,
+    /// The status it left the lead in, by name (as the entry stored it).
+    pub outcome: Option<String>,
+    pub result: Option<String>,
+    pub talk_s: Option<i32>,
+    pub direction: Option<String>,
+}
+
+pub async fn last_call(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+) -> Result<Option<LastCall>, sqlx::Error> {
+    sqlx::query_as(
+        "select t.at, (t.data ->> 'connected')::boolean as connected, \
+                nullif(btrim(coalesce(t.data ->> 'to_label', t.data ->> 'to')), '') as outcome, \
+                k.result, k.talk_s, k.direction \
+         from app.sales_timeline t \
+         left join app.sales_calls k on k.id = t.ref_id \
+         where t.person_id = $1 and t.kind = 'call' \
+         order by t.at desc, t.id desc limit 1",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(conn)
+    .await
+}
+
+/// Something sent to the person (a brochure, an email, a WhatsApp message), newest first.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct Sent {
+    pub at: DateTime<Utc>,
+    /// The timeline kind: `email` or `whatsapp`.
+    pub kind: String,
+    pub summary: String,
+    pub brochure: bool,
+}
+
+/// The newest `limit` things the studio sent the person, from the timeline.
+pub async fn recent_sends(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    limit: i64,
+) -> Result<Vec<Sent>, sqlx::Error> {
+    sqlx::query_as(
+        "select t.at, t.kind, t.summary, coalesce((t.data ->> 'brochure')::boolean, false) as brochure \
+         from app.sales_timeline t \
+         where t.person_id = $1 and t.kind in ('email', 'whatsapp') \
+           and t.data ->> 'direction' = 'out' \
+         order by t.at desc, t.id desc limit $2",
+    )
+    .bind(person.as_uuid())
+    .bind(limit)
     .fetch_all(conn)
     .await
 }

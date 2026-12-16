@@ -20944,6 +20944,13 @@
           "name": {
             "type": "string"
           },
+          "owner_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their rep's name, on the lead page's company block (null: nobody yet, or not sent)."
+          },
           "status": {
             "type": "string",
             "description": "The status's key."
@@ -21702,6 +21709,67 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "CompanyFacts": {
+        "type": "object",
+        "description": "What Apollo's free contact search says about a person's company (lead page, 16 Dec 2026).\nEvery field is optional; nothing here overwrites what a person typed.",
+        "properties": {
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO code of the company's country.",
+            "default": null
+          },
+          "founded_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "\"Pune, Maharashtra, India\": the company's own city, not the person's.",
+            "default": null
+          },
+          "naics_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first NAICS code (`335220`); the industry's words are read from it.",
+            "default": null
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The switchboard in international form.",
+            "default": null
+          },
+          "sic_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first SIC code (`3634`), the fallback.",
+            "default": null
           }
         }
       },
@@ -26755,6 +26823,55 @@
           "closed"
         ]
       },
+      "LastCallView": {
+        "type": "object",
+        "description": "The lead's newest call, for the brief's \"Last call\": \"No answer · yesterday 17:40\".",
+        "required": [
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "connected": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The rep said it was answered (a wrap-up); null for a call with no wrap-up."
+          },
+          "direction": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`in` or `out`, when it rang through us."
+          },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The status it left the lead in, by name."
+          },
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The call's own result (`answered`, `no_answer`, `busy`, ...), when it rang through us."
+          },
+          "talk_s": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds talked, when known."
+          }
+        }
+      },
       "LastNoteView": {
         "type": "object",
         "description": "The newest note or wrap-up remark of a person.",
@@ -26837,6 +26954,110 @@
           "version_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "LeadCompanyView": {
+        "type": "object",
+        "description": "The lead's company on the brief: who they are, client or prospect, Apollo's free facts and\nwhat the studio made for them.",
+        "required": [
+          "id",
+          "name",
+          "projects",
+          "project_count",
+          "also_here"
+        ],
+        "properties": {
+          "also_here": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlsoHereView"
+            },
+            "description": "The other reps' people there: name, job title and rep only."
+          },
+          "client_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it became a client (its first project); null: a prospect."
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "founded_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "industry": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The industry in a few words from Apollo's NAICS/SIC codes, when known."
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many projects there are in all."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanyProjectView"
+            },
+            "description": "The newest three of the studio's projects for it, as sales may see them."
+          },
+          "segment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sales part's industry words, as typed (sales readers only)."
+          },
+          "sub_segment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -27059,6 +27280,17 @@
             ],
             "format": "date"
           },
+          "company_facts": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CompanyFacts",
+                "description": "Facts about the company from the source (Apollo's free answer), stored where the company\nhas none yet."
+              }
+            ]
+          },
           "company_name": {
             "type": [
               "string",
@@ -27093,6 +27325,13 @@
               "null"
             ],
             "format": "date"
+          },
+          "headline": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's own one-line summary (Apollo's `headline`)."
           },
           "issues": {
             "type": "array",
@@ -27216,6 +27455,13 @@
               "string",
               "null"
             ]
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's IANA time zone, when the source gives a real one (Apollo's `time_zone`)."
           },
           "website": {
             "type": [
@@ -30521,9 +30767,16 @@
           "phones",
           "colleagues",
           "counts",
-          "brochure_ready"
+          "brochure_ready",
+          "added_at",
+          "sent"
         ],
         "properties": {
+          "added_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the lead was added here."
+          },
           "apollo_number": {
             "type": [
               "string",
@@ -30540,6 +30793,17 @@
             "items": {
               "$ref": "#/components/schemas/ColleagueView"
             }
+          },
+          "company": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LeadCompanyView",
+                "description": "The company, for the brief; null without one (or one the caller may not see)."
+              }
+            ]
           },
           "company_id": {
             "type": [
@@ -30604,6 +30868,13 @@
               "null"
             ]
           },
+          "headline": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's own one-line summary (Apollo's headline)."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -30623,6 +30894,17 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "last_call": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LastCallView",
+                "description": "The newest call, for the brief."
+              }
+            ]
           },
           "last_note": {
             "oneOf": [
@@ -30744,6 +31026,13 @@
               "string",
               "null"
             ]
+          },
+          "sent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SentView"
+            },
+            "description": "The newest things sent to the lead (at most 3), for the brief."
           },
           "status": {
             "type": "string",
@@ -35927,6 +36216,33 @@
           "to": {
             "type": "string",
             "description": "The address it went to."
+          }
+        }
+      },
+      "SentView": {
+        "type": "object",
+        "description": "One thing sent to the lead, for the brief's \"Sent\" line.",
+        "required": [
+          "at",
+          "channel",
+          "what",
+          "brochure"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "brochure": {
+            "type": "boolean"
+          },
+          "channel": {
+            "type": "string",
+            "description": "`email` or `whatsapp`."
+          },
+          "what": {
+            "type": "string",
+            "description": "\"Brochure (Studio reel)\", a template's name, \"“Subject”\", \"Message\"."
           }
         }
       },

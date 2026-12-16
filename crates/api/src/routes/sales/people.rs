@@ -355,6 +355,9 @@ pub struct ColleagueView {
     pub main_phone: Option<String>,
     /// The person's next follow-up day (the company page shows it on each row).
     pub follow_up_on: Option<NaiveDate>,
+    /// Their rep's name, on the lead page's company block (null: nobody yet, or not sent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
 }
 
 fn colleague_of(c: list::Colleague, names: &StatusNames) -> ColleagueView {
@@ -367,6 +370,21 @@ fn colleague_of(c: list::Colleague, names: &StatusNames) -> ColleagueView {
         status: c.status,
         main_phone: c.main_phone,
         follow_up_on: c.follow_up_on,
+        owner_name: None,
+    }
+}
+
+fn colleague_owned(c: list::CompanyPersonRow, names: &StatusNames) -> ColleagueView {
+    ColleagueView {
+        id: c.id,
+        name: c.name,
+        job_title: c.job_title,
+        status_code: names.code(&c.status),
+        status_label: names.label(&c.status),
+        status: c.status,
+        main_phone: c.main_phone,
+        follow_up_on: c.follow_up_on,
+        owner_name: c.owner_name,
     }
 }
 
@@ -382,6 +400,69 @@ pub struct LastNoteView {
     pub at: DateTime<Utc>,
     /// Who wrote it; null for the tool's own (an import).
     pub by: Option<String>,
+}
+
+/// The lead's newest call, for the brief's "Last call": "No answer · yesterday 17:40".
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct LastCallView {
+    pub at: DateTime<Utc>,
+    /// The rep said it was answered (a wrap-up); null for a call with no wrap-up.
+    pub connected: Option<bool>,
+    /// The call's own result (`answered`, `no_answer`, `busy`, ...), when it rang through us.
+    pub result: Option<String>,
+    /// Seconds talked, when known.
+    pub talk_s: Option<i32>,
+    /// `in` or `out`, when it rang through us.
+    pub direction: Option<String>,
+    /// The status it left the lead in, by name.
+    pub outcome: Option<String>,
+}
+
+/// One thing sent to the lead, for the brief's "Sent" line.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SentView {
+    pub at: DateTime<Utc>,
+    /// `email` or `whatsapp`.
+    pub channel: String,
+    /// "Brochure (Studio reel)", a template's name, "“Subject”", "Message".
+    pub what: String,
+    pub brochure: bool,
+}
+
+/// One of the studio's projects for the company, as sales sees it (name, stage, delivery).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct CompanyProjectView {
+    pub name: String,
+    /// `setting_up`, `in_production` or `delivered`.
+    pub state: String,
+    pub delivery_on: Option<NaiveDate>,
+}
+
+/// The lead's company on the brief: who they are, client or prospect, Apollo's free facts and
+/// what the studio made for them.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct LeadCompanyView {
+    pub id: Uuid,
+    pub name: String,
+    /// When it became a client (its first project); null: a prospect.
+    pub client_since: Option<DateTime<Utc>>,
+    pub website: Option<String>,
+    pub location: Option<String>,
+    pub country: Option<String>,
+    /// The sales part's industry words, as typed (sales readers only).
+    pub segment: Option<String>,
+    pub sub_segment: Option<String>,
+    /// The industry in a few words from Apollo's NAICS/SIC codes, when known.
+    pub industry: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub phone: Option<String>,
+    pub founded_year: Option<i16>,
+    /// The newest three of the studio's projects for it, as sales may see them.
+    pub projects: Vec<CompanyProjectView>,
+    /// How many projects there are in all.
+    pub project_count: i64,
+    /// The other reps' people there: name, job title and rep only.
+    pub also_here: Vec<AlsoHereView>,
 }
 
 /// The person page.
@@ -450,6 +531,16 @@ pub struct PersonDetail {
     /// ("Apollo found no number": nothing came within 24 hours and the lead still has no valid
     /// number); null otherwise.
     pub apollo_number: Option<String>,
+    /// The person's own one-line summary (Apollo's headline).
+    pub headline: Option<String>,
+    /// When the lead was added here.
+    pub added_at: DateTime<Utc>,
+    /// The newest call, for the brief.
+    pub last_call: Option<LastCallView>,
+    /// The newest things sent to the lead (at most 3), for the brief.
+    pub sent: Vec<SentView>,
+    /// The company, for the brief; null without one (or one the caller may not see).
+    pub company: Option<LeadCompanyView>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -484,7 +575,11 @@ async fn person_detail(
     let phones = people::phones(c, id).await?;
     let extras = list::person_extras(c, id).await?;
     let colleagues = match row.company_id {
-        Some(co) => list::company_people(c, SalesCompanyId(co), Some(id)).await?,
+        Some(co) => list::company_people_owned(c, SalesCompanyId(co))
+            .await?
+            .into_iter()
+            .filter(|x| x.id != id.as_uuid())
+            .collect(),
         None => Vec::new(),
     };
     let names = owner_names(c, p).await?;
@@ -499,7 +594,7 @@ async fn person_detail(
     detail.status_label = names.label(&row.status);
     detail.colleagues = colleagues
         .into_iter()
-        .map(|x| colleague_of(x, &names))
+        .map(|x| colleague_owned(x, &names))
         .collect();
     detail.last_note = list::last_notes(c, &[row.id])
         .await?
@@ -515,7 +610,85 @@ async fn person_detail(
     detail.brochure_ready = db::sales::google::templates::brochure_ready(c).await?;
     detail.apollo_number =
         db::sales::imports::apollo_fetch::number_wait(c, id.as_uuid(), now).await?;
+    detail.last_call = list::last_call(c, id).await?.map(|k| LastCallView {
+        at: k.at,
+        connected: k.connected,
+        result: k.result,
+        talk_s: k.talk_s,
+        direction: k.direction,
+        outcome: k.outcome,
+    });
+    detail.sent = list::recent_sends(c, id, 3)
+        .await?
+        .into_iter()
+        .map(|x| SentView {
+            at: x.at,
+            what: domain::sales::crm::brief::sent_what(&x.kind, &x.summary, x.brochure),
+            channel: x.kind,
+            brochure: x.brochure,
+        })
+        .collect();
+    if let Some(co) = row.company_id {
+        detail.company = lead_company(c, SalesCompanyId(co)).await?;
+    }
     Ok(Some(detail))
+}
+
+/// The brief's company block. `None` when the caller may not see the company.
+async fn lead_company(
+    c: &mut sqlx::PgConnection,
+    id: SalesCompanyId,
+) -> Result<Option<LeadCompanyView>, sqlx::Error> {
+    let Some(row) = people::company(c, id).await? else {
+        return Ok(None);
+    };
+    let facts = list::company_facts(c, id).await?;
+    let projects = db::companies::projects_for_sales(c, id.as_uuid()).await?;
+    let also_here = db::companies::colleagues(c, id.as_uuid()).await?;
+    let (linkedin_url, phone, founded_year, naics, sic) = facts
+        .map(|f| {
+            (
+                f.linkedin_url,
+                f.phone,
+                f.founded_year,
+                f.naics_code,
+                f.sic_code,
+            )
+        })
+        .unwrap_or_default();
+    Ok(Some(LeadCompanyView {
+        id: row.id,
+        name: row.name,
+        client_since: row.client_since,
+        website: row.website,
+        location: row.location,
+        country: row.country,
+        segment: row.segment,
+        sub_segment: row.sub_segment,
+        industry: domain::sales::crm::industry::industry_label(naics.as_deref(), sic.as_deref())
+            .map(str::to_string),
+        linkedin_url,
+        phone,
+        founded_year,
+        project_count: projects.len() as i64,
+        projects: projects
+            .into_iter()
+            .take(3)
+            .map(|p| CompanyProjectView {
+                name: p.name,
+                state: p.state,
+                delivery_on: p.delivery_on,
+            })
+            .collect(),
+        also_here: also_here
+            .into_iter()
+            .map(|x| AlsoHereView {
+                name: x.name,
+                job_title: x.job_title,
+                rep_name: x.rep_name,
+            })
+            .collect(),
+    }))
 }
 
 fn detail_of(
@@ -526,9 +699,17 @@ fn detail_of(
     see_all: bool,
 ) -> PersonDetail {
     let main_phone = phones.iter().find(|p| p.is_main).map(|p| p.e164.clone());
-    let (company_name, list_name, calls) = extras
-        .map(|e| (e.company_name, e.list_name, e.calls))
-        .unwrap_or((None, None, 0));
+    let (company_name, list_name, calls, headline, added_at) = extras
+        .map(|e| {
+            (
+                e.company_name,
+                e.list_name,
+                e.calls,
+                e.headline,
+                e.created_at,
+            )
+        })
+        .unwrap_or((None, None, 0, None, row.created_at));
     PersonDetail {
         id: row.id,
         name: row.name.clone(),
@@ -577,6 +758,11 @@ fn detail_of(
         counts: PersonCounts { calls },
         brochure_ready: false,
         apollo_number: None,
+        headline,
+        added_at,
+        last_call: None,
+        sent: Vec::new(),
+        company: None,
     }
 }
 
@@ -2176,6 +2362,10 @@ async fn statuses(
         PersonCounts,
         PersonDetail,
         LastNoteView,
+        LastCallView,
+        SentView,
+        CompanyProjectView,
+        LeadCompanyView,
         CountriesInUse,
         IdResponse,
         CreatePerson,
