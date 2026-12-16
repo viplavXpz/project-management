@@ -23,12 +23,14 @@
 	import { addRow, fromMilestones, isDirty, pastAgreed, payloadOf, shownToClient, type TableRow } from './plan-table';
 	import { askPlanChange } from './plan-change';
 
-	let { projectId, milestones, people, canAssign, planStatus, onclose, onlater }: {
+	let { projectId, milestones, people, canAssign, planStatus, byDate = false, onclose, onlater }: {
 		projectId: string;
 		milestones: StudioMilestone[];
 		people: Person[];
 		canAssign: boolean;
 		planStatus: string;
+		/** UX D4: the plan follows start dates (Final delivery last): rows are not moved by hand here. */
+		byDate?: boolean;
 		onclose: () => void;
 		/** An end chosen after the date agreed with the client: the page asks the client for it. */
 		onlater?: (milestoneId: string, to: string) => void;
@@ -213,7 +215,7 @@
 				<OverflowMenu
 					label="More for {name}"
 					items={[
-						...moveEntries(i, rows.length, (by) => move(i, by)),
+						...(byDate ? [] : moveEntries(i, rows.length, (by) => move(i, by))),
 						...(r.kind === 'delivery' && r.id
 							? []
 							: [{ label: day ? 'Agreed: ask the client to remove it' : 'Remove', danger: true, disabled: !!day, onselect: () => drop(i) }])
@@ -223,6 +225,7 @@
 			</li>
 		{/each}
 	</ul>
+	{#if byDate}<p class="small" data-testid="plan-by-date">The milestones follow their start dates, Final delivery last: they sort themselves when you save.</p>{/if}
 	<div class="tools">
 		<button type="button" class="btn quiet small start" onclick={add}>Add milestone</button>
 		{#if canAssign && people.length > 0}

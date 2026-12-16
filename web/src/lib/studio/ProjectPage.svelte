@@ -331,11 +331,24 @@
 		else reopenMessage = messageOf(result);
 	}
 
+	// ---- UX D4: milestones follow their start dates (Final delivery last) unless ordered by hand
+	const byDate = $derived(project.milestone_order === 'date');
+	async function setOrder(order: 'date' | 'manual') {
+		if (mutator.busy) return;
+		const asks = { what: 'move' as const, shown: true };
+		if (order === 'date' && !(await askPlanChange(plan.plan_status, asks))) return;
+		rowMessage = '';
+		const result = await mutator.run(() => sendJson(fetch, 'PUT', `${base}/milestones/order`, { order }), {
+			done: order === 'date' ? 'Milestones now follow their start dates.' : 'You can now move milestones by hand.'
+		});
+		rowMessage = messageOf(result, { confirmed: order === 'date' });
+	}
+
 	const menuOf = (m: StudioMilestone): MenuEntry[] => {
 		const i = milestones.indexOf(m);
 		const pending = data.dateChanges.find((c) => c.status === 'pending' && c.milestone_id === m.id);
 		return [
-			...(canEdit
+			...(canEdit && !byDate
 				? [
 						...moveEntries(i, milestones.length, (by) => void move(m, by))
 					]
@@ -418,6 +431,9 @@
 		...(allowed.media ? [{ label: 'Watermark', onselect: () => panel.open('media') }] : []),
 		...(allowed.delays ? [{ label: 'Client delays', onselect: () => panel.open('delays') }] : []),
 		{ label: 'Review rounds', onselect: () => panel.open('rounds') },
+		...(canEdit && !project.archived && milestones.length > 1
+			? [{ label: byDate ? 'Order milestones by hand' : 'Order milestones by start date', onselect: () => void setOrder(byDate ? 'manual' : 'date') }]
+			: []),
 		...(plan.plan_status === 'sent' && maySend ? [{ label: 'Send the plan again', onselect: () => void send() }] : []),
 		...(has('project.archive') ? [{ label: project.archived ? 'Bring back from the archive' : 'Archive project', onselect: () => void archive() }] : [])
 	]);
@@ -496,7 +512,7 @@
 		{/if}
 	</div>
 	<div class="plan-notes">
-		<p data-testid="plan-status">{planLine}</p>
+		<p data-testid="plan-status">{planLine}{#if milestones.length > 1}<span class="order" data-testid="plan-order">{byDate ? ' · By start date, Final delivery last' : ' · In your own order'}</span>{/if}</p>
 		<p class="client-note" data-testid="client-note">
 			{#if project.studio_note}Note to the client: “{project.studio_note.body}”{:else}No note to the client.{/if}
 			{#if has('studio_note.post') && !data.previewing}
@@ -509,7 +525,7 @@
 	{/if}
 	<FormMessage message={rowMessage} />
 	{#if editing}
-		<PlanTable projectId={id} {milestones} people={data.people} canAssign={has('task.assign')} planStatus={plan.plan_status}
+		<PlanTable projectId={id} {milestones} people={data.people} canAssign={has('task.assign')} planStatus={plan.plan_status} {byDate}
 			onclose={() => void closeEditor()}
 			onlater={(mid, to) => {
 				const m = milestones.find((x) => x.id === mid);

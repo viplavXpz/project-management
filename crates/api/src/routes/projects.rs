@@ -128,6 +128,8 @@ pub struct ProjectSummaryStudio {
     /// The IST day the project was created. A recorded agreement may date from up to a year
     /// before it (owner answer P-1).
     pub created_on: NaiveDate,
+    /// UX D4: `date` (milestones follow their start dates, Final delivery last) or `manual`.
+    pub milestone_order: String,
 }
 
 /// The agreed date that was missed: the client's one sentence about lateness (owner answer 5).
@@ -234,6 +236,7 @@ pub(crate) fn studio_view(
         feedback_send_mode: row.feedback_send_mode,
         share_by: row.share_by,
         qc_required: row.qc_required,
+        milestone_order: row.milestone_order,
         plan_status: plan_status_of(&row.plan_status),
         archived: row.archived_at.is_some(),
         stage: c.stage,

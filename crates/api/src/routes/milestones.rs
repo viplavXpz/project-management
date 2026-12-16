@@ -52,6 +52,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{id}/milestones", get(list).post(create))
         .route("/api/projects/{id}/milestones/reorder", post(reorder))
+        .route("/api/projects/{id}/milestones/order", axum::routing::put(set_order))
         .route("/api/projects/{id}/assignable-people", get(assignable))
         .route(
             "/api/projects/{id}/milestones/{mid}",
@@ -683,6 +684,8 @@ async fn reorder(
     let plan_status = with_user(&state.db, p.user_id, async |c| {
         let out = db::milestones::reorder(c, project, &ids, now).await?;
         let plan_status = edit_result(out)?;
+        // UX D4: putting rows in order by hand is the order by hand from now on.
+        db::projects::set_milestone_order(c, project, "manual").await?;
         record(
             c,
             audit(
@@ -691,6 +694,73 @@ async fn reorder(
                 None,
                 project,
                 json!({ "count": ids.len() }),
+                now,
+            ),
+        )
+        .await?;
+        Ok::<_, ApiError>(plan_status)
+    })
+    .await?;
+    Ok(Json(EditResult { plan_status }))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OrderBody {
+    /// `date`: by start date, Final delivery last (sorted now and after every change); `manual`:
+    /// as it stands, moved by hand.
+    pub order: String,
+}
+
+/// UX D4: how the plan's milestones are ordered. Choosing date order sorts them now, with the same
+/// rules as a reorder by hand (a sent plan is taken back when client milestones change places).
+#[utoipa::path(
+    put, path = "/api/projects/{id}/milestones/order", tag = "planning",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    request_body = OrderBody,
+    responses((status = 200, body = EditResult), (status = 404), (status = 422))
+)]
+async fn set_order(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<OrderBody>, JsonRejection>,
+) -> Result<Json<EditResult>, ApiError> {
+    let project = parse_project_id(&raw)?;
+    require_in(&p, Cap::MilestoneEdit, project)?;
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    if body.order != "date" && body.order != "manual" {
+        return Err(ApiError::Unprocessable("bad_order"));
+    }
+    let now = state.clock.now();
+    let plan_status = with_user(&state.db, p.user_id, async |c| {
+        let Some(row) = db::projects::get_studio(c, project).await? else {
+            return Err(ApiError::NotFound);
+        };
+        let mut plan_status = PlanStatus::parse(&row.plan_status).unwrap_or(PlanStatus::Draft);
+        if body.order == "date" {
+            let mut rows = db::milestones::list_studio(c, project).await?;
+            rows.sort_by_key(|m| {
+                (
+                    m.kind == MilestoneKind::Delivery,
+                    m.planned_start,
+                    m.planned_end,
+                    m.position,
+                )
+            });
+            let ids: Vec<MilestoneId> = rows.iter().map(|m| m.id).collect();
+            plan_status = edit_result(db::milestones::reorder(c, project, &ids, now).await?)?;
+        }
+        db::projects::set_milestone_order(c, project, &body.order).await?;
+        record(
+            c,
+            audit(
+                &p,
+                "milestone.order_set",
+                None,
+                project,
+                json!({ "order": body.order }),
                 now,
             ),
         )
@@ -889,7 +959,7 @@ async fn set_status(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list, assignable, create, update, remove, reorder, assign, set_status),
+    paths(list, assignable, create, update, remove, reorder, set_order, assign, set_status),
     components(schemas(
         PersonRef,
         AssignablePerson,
@@ -902,6 +972,7 @@ async fn set_status(
         UpdateMilestone,
         ExpectedDates,
         ReorderBody,
+        OrderBody,
         AssigneesBody,
         StatusBody,
         AccessEnds

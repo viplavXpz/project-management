@@ -55,3 +55,54 @@ create policy freelancer_own_jobs_delete on app.version_items as restrictive for
 
 create policy freelancer_no_brief on app.files as restrictive for insert to xp_app
     with check (purpose <> 'brief' or not (select app.current_user_is_freelancer()));
+
+-- ---------------------------------------------------------------------------------------------
+-- UX review 15 Dec, owner decision D4: milestones follow their start dates, Final delivery last;
+-- the order by hand stays as an option. New projects start in date order; projects that exist
+-- keep the order they have (`manual`) until someone chooses date order: a sent plan is never
+-- reordered under the client.
+-- ---------------------------------------------------------------------------------------------
+
+alter table app.projects add column milestone_order text not null default 'manual'
+    check (milestone_order in ('date', 'manual'));
+alter table app.projects alter column milestone_order set default 'date';
+grant update (milestone_order) on app.projects to xp_app;
+
+-- Put the milestones of `p_project` in date order: start, then end, Final delivery last. Only the
+-- positions change. Security definer: it runs at the end of a transaction that already wrote the
+-- project's milestones (a date, a new milestone), and moves rows that writer may not reach itself.
+create function app.milestones_in_date_order(p_project uuid) returns void
+language sql volatile security definer
+set search_path = app, pg_temp
+as $$
+    with ordered as (
+        select id, (row_number() over (
+                    order by (kind = 'delivery'), planned_start, planned_end, position, id) - 1)::int as pos
+        from app.milestones where project_id = p_project)
+    update app.milestones m set position = o.pos
+    from ordered o
+    where m.id = o.id and m.position <> o.pos
+$$;
+revoke all on function app.milestones_in_date_order(uuid) from public;
+grant execute on function app.milestones_in_date_order(uuid) to xp_app;
+
+-- At the end of the transaction (after every row of a plan table or a template is written), a
+-- project in date order is sorted again. Position-only updates do not fire it.
+create function app.keep_date_order() returns trigger
+language plpgsql security definer
+set search_path = app, pg_temp
+as $$
+begin
+    if exists (select 1 from app.projects p
+               where p.id = new.project_id and p.milestone_order = 'date' and p.archived_at is null) then
+        perform app.milestones_in_date_order(new.project_id);
+    end if;
+    return null;
+end
+$$;
+revoke all on function app.keep_date_order() from public;
+
+create constraint trigger milestones_date_order
+    after insert or update of planned_start, planned_end, kind on app.milestones
+    deferrable initially deferred
+    for each row execute function app.keep_date_order();
