@@ -257,7 +257,12 @@ test('the form has no accessibility violations at desktop and phone width', asyn
 		expect(axe.violations.map((v) => v.id), `${width}px`).toEqual([]);
 		// Save it, so the next width starts clean.
 		await page.getByTestId('toggle-no-answer').click();
+		// Wait for the save itself: the form closes before the answer comes, and opening the lead
+		// again at once (at the phone's width) could cut the save short or meet the page's own move
+		// to the next person.
+		const saved = page.waitForResponse((r) => r.request().method() === 'POST' && /\/wrap-up$/.test(new URL(r.url()).pathname));
 		await page.getByTestId('wrapup-save').click();
+		expect((await saved).ok(), 'the call is saved').toBe(true);
 		await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 	}
 });

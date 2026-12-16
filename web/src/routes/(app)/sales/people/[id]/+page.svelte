@@ -790,8 +790,12 @@
 			grid-template-columns: 1.3fr 1fr var(--hit);
 			gap: var(--space-2);
 			align-items: center;
-			min-height: var(--bottom-bar);
-			padding: 6px 12px calc(6px + env(safe-area-inset-bottom));
+			/* Exactly the bottom menu's height, whatever the font: the call strip, the toasts and the
+			   page's end room (`.pspace`) all stand on `--bottom-bar-space`, so a bar that grew with
+			   its content (CI's Linux fonts: 7 px) left them off it. */
+			box-sizing: border-box;
+			height: calc(var(--bottom-bar) + env(safe-area-inset-bottom));
+			padding: 0 12px env(safe-area-inset-bottom);
 			border-top: 1px solid var(--border);
 			background: var(--surface-1);
 		}

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page, type Request, type Response, type Route, type TestInfo } from '@playwright/test';
@@ -71,6 +71,11 @@ function fileOnDisk(info: TestInfo, name: string, size: number, seedByte = 7): s
 	// An MP4 header, so the name and the bytes agree when the worker sniffs the file.
 	data.write('\0\0\0\x18ftypisom', 0, 'latin1');
 	writeFileSync(path, data);
+	// Files of one name and size in different folders are told apart by their date (the uploader's
+	// MEDIA-15 rule). Two files written back to back can share a millisecond on a fast disk, so each
+	// seed gets its own date.
+	const when = new Date(Date.now() - seedByte * 60_000);
+	utimesSync(path, when, when);
 	return path;
 }
 
