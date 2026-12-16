@@ -9,7 +9,8 @@
 	 * ids and names). The server cannot know the width, so it draws both and CSS shows the one that
 	 * fits; in the browser the width is known before hydration, and the other is dropped then.
 	 */
-	import { afterNavigate, goto, invalidateAll } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
+	import { toast } from '$lib/ui/toast.svelte';
 	import { browser } from '$app/env';
 	import { onMount, untrack } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
@@ -189,6 +190,26 @@
 			if (shownData !== null && shownData !== d && drawsCounts && !data.me.preview_of) counts.soon();
 			shownData = d;
 		});
+	});
+
+	// Review 5.5: with no connection, moving to another page would fail and draw the bare error page
+	// without the menu. The page stays, a line says why, and the move happens once the connection is
+	// back (the offline line under the menu says so too).
+	let waitingFor: URL | null = null;
+	beforeNavigate((nav) => {
+		if (!browser || navigator.onLine || nav.willUnload || nav.shallow || !nav.to || nav.type === 'enter') return;
+		nav.cancel();
+		waitingFor = nav.to.url;
+		toast("You're offline. The page opens when you're back online.", 'warning');
+	});
+	onMount(() => {
+		const online = () => {
+			const to = waitingFor;
+			waitingFor = null;
+			if (to) void goto(to);
+		};
+		window.addEventListener('online', online);
+		return () => window.removeEventListener('online', online);
 	});
 
 	// "Back to app" from Settings: the last page outside it, in this tab.
