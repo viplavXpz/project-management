@@ -1446,6 +1446,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "keep_date_order",
             // UX 11.6 (0101): the notifier's read of who signs (xp_notifier only).
             "notify_project_signer",
+            // Review of the lead page (minor 6): the date-order sort runs from its trigger, as
+            // the owner; xp_app may not reorder a project's milestones through it.
+            "milestones_in_date_order",
         ];
         assert_eq!(
             app_exec,
@@ -1492,6 +1495,84 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(token_cols, 0);
+}
+
+/// Review of the lead page (minor 6): every SECURITY DEFINER function of the migrations is revoked
+/// from PUBLIC by name, as the pattern goes. 0030's default privilege is a backstop for the
+/// schema owner's own functions, not the rule (a function made by another role would keep
+/// PUBLIC's EXECUTE). Read from the migration files: a database made by `xp_migrator` cannot
+/// show the difference.
+#[test]
+fn definer_functions_are_revoked_from_public_in_their_migrations() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "sql"))
+        .collect();
+    files.sort();
+    // Lower case, without `--` comments (a comment may stand between two statements).
+    let all: String = files
+        .iter()
+        .flat_map(|p| {
+            std::fs::read_to_string(p)
+                .unwrap()
+                .lines()
+                .map(|l| l.split("--").next().unwrap_or("").to_lowercase())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    // The names a statement revokes from public: `revoke ... app.name(...) ... from public;`,
+    // or a `'app.name(...)'` listed in a block that runs `revoke all on function %s from public`.
+    let mut revoked = std::collections::BTreeSet::new();
+    let names_in = |text: &str, out: &mut std::collections::BTreeSet<String>| {
+        let mut rest = text;
+        while let Some(i) = rest.find("app.") {
+            rest = &rest[i + 4..];
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if rest[name.len()..].trim_start().starts_with('(') {
+                out.insert(name);
+            }
+        }
+    };
+    for stmt in all.split(';') {
+        let stmt = stmt.trim();
+        if stmt.starts_with("revoke") && stmt.contains("from public") {
+            names_in(stmt, &mut revoked);
+        }
+    }
+    for block in all.split("do $$").skip(1) {
+        let block = block.split("end\n$$").next().unwrap_or(block);
+        if block.contains("revoke all on function %s from public") {
+            names_in(block, &mut revoked);
+        }
+    }
+    let mut definers = std::collections::BTreeSet::new();
+    for head in all.split("function app.").skip(1) {
+        let name: String = head
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        // The header: up to the body's opening quote.
+        let header = head.split("$$").next().unwrap_or(head);
+        if header.contains("security definer") && !header.contains(';') {
+            definers.insert(name);
+        }
+    }
+    assert!(
+        definers.len() > 100,
+        "{} definer functions found",
+        definers.len()
+    );
+    let missing: Vec<_> = definers.difference(&revoked).collect();
+    assert!(
+        missing.is_empty(),
+        "SECURITY DEFINER functions never revoked from PUBLIC: {missing:?}"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
