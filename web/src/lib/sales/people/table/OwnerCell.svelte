@@ -34,7 +34,7 @@
 </script>
 
 {#if !asking}
-	<ChoiceCell value={row.owner_id ?? ''} {options} emptyLabel="Unassigned" label="Owner, edit" onsave={(v) => void pick(v)} oncancel={editor.cancel} />
+	<ChoiceCell value={row.owner_id ?? ''} {options} emptyLabel="Unassigned" label="Rep, edit" onsave={(v) => void pick(v)} oncancel={editor.cancel} />
 {:else}
 	<span class="sr-only" role="status">Asking first…</span>
 {/if}

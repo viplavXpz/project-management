@@ -777,6 +777,11 @@
 		.pspace {
 			height: calc(var(--bottom-bar) + env(safe-area-inset-bottom));
 		}
+		/* With the keyboard up the bar is hidden; the room at the foot is what the keyboard covers
+		   (as the app's bottom bar does), so the last field can be scrolled up above it. */
+		:global(html[data-keyboard]) .pspace {
+			height: max(var(--keyboard-cover, 0px), calc(var(--bottom-bar) + env(safe-area-inset-bottom)));
+		}
 		.pbar {
 			position: fixed;
 			inset: auto 0 0;

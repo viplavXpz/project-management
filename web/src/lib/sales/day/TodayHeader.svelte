@@ -16,16 +16,18 @@
 
 <span class="line">
 	{#if waiting !== null}<span class="words strong" data-testid="today-waiting">{readyLine(waiting)}</span>{/if}
-	<span class="words" data-testid="today-progress">{goalLine(called, target)}</span>
-	<span
-		class="bar"
-		role="progressbar"
-		aria-label="Called today"
-		aria-valuemin="0"
-		aria-valuemax={target}
-		aria-valuenow={Math.min(called, target)}
-		data-testid="today-bar"
-	><span class="fill" style:width="{progressPercent(called, target)}%"></span></span>
+	<span class="goal">
+		<span class="words" data-testid="today-progress">{goalLine(called, target)}</span>
+		<span
+			class="bar"
+			role="progressbar"
+			aria-label="Called today"
+			aria-valuemin="0"
+			aria-valuemax={target}
+			aria-valuenow={Math.min(called, target)}
+			data-testid="today-bar"
+		><span class="fill" style:width="{progressPercent(called, target)}%"></span></span>
+	</span>
 </span>
 <span class="added" role="status" data-testid="today-added">{addedLine(added)}</span>
 {#if viewing}
@@ -39,6 +41,12 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
+	}
+	.goal {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		min-width: 0;
 	}
 	.words {
 		flex: none;
@@ -71,6 +79,14 @@
 	.strong {
 		color: var(--text-strong);
 		font: var(--t-strong);
+	}
+	/* On a phone "14 leads ready" has its own row: with the goal line and the bar it ran 6 px past the page. */
+	@media (max-width: 767px) {
+		.line {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: var(--space-1);
+		}
 	}
 	.viewing {
 		display: block;

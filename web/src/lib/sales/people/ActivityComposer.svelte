@@ -76,7 +76,6 @@
 				class="opt"
 				class:off={off(m.value) !== ''}
 				aria-pressed={mode === m.value}
-				title={off(m.value) ? `${m.label}: ${off(m.value)}` : undefined}
 				onclick={() => (mode = m.value)}
 				data-testid="compose-{m.value}">{m.label}</button
 			>

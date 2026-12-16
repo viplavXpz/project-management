@@ -385,6 +385,13 @@
 		min-width: var(--hit-s);
 		padding: 0 var(--space-3);
 	}
+	/* On a phone the stage's controls are all 44 px (the touch --hit); the compact size is 36 there. */
+	@media (pointer: coarse), (max-width: 767px) {
+		.btn.small {
+			min-height: var(--hit);
+			min-width: var(--hit);
+		}
+	}
 	.ctl {
 		display: inline-flex;
 		align-items: center;

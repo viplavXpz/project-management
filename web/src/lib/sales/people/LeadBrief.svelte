@@ -518,6 +518,11 @@
 		white-space: nowrap;
 	}
 	.r a {
+		/* A link of its own in a row: at least 24 px tall (WCAG 2.5.8), so the rows' names are not
+		   targets that crowd each other. */
+		display: inline-flex;
+		align-items: center;
+		min-height: 24px;
 		text-decoration: none;
 	}
 	.r a:hover b {
