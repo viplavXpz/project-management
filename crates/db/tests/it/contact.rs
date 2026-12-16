@@ -463,6 +463,49 @@ async fn contact_must_reach_the_project(pool: PgPool) {
     );
 }
 
+/// Review of the lead page (also noted): the last fallback, "an Admin of the studio, else any
+/// eligible studio-wide person" (0101), asks that person to reach the project too, as the named
+/// contact and the creator must (0027's S-3 rule: the reach check stays explicit so a later change
+/// to eligibility cannot reopen it). Simulated here by loosening eligibility in this test's own
+/// database to any role that posts studio notes, assigned ones included.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_last_fallback_reaches_the_project_too(pool: PgPool) {
+    let w = world(pool).await;
+    let pia = assigned_poster(&w).await;
+    sqlx::query(
+        "create or replace function app.contact_eligible_raw(p_user uuid, p_studio uuid) \
+         returns boolean language sql stable security definer set search_path = app, pg_temp as $$ \
+             select exists (select 1 from app.users u \
+                 join app.studio_memberships m on m.user_id = u.id and m.studio_id = u.studio_id \
+                 join app.role_capabilities rc on rc.role_id = m.role_id and rc.studio_id = m.studio_id \
+                 where u.id = p_user and u.studio_id = p_studio and u.side = 'studio' \
+                   and u.status = 'active' and not m.is_freelancer \
+                   and rc.cap_key = 'studio_note.post') $$",
+    )
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    // Lena (studio-wide) is gone; Pia posts studio notes but is not on the project.
+    w.s.set_user_status(w.lena, UserStatus::Deactivated)
+        .await
+        .unwrap();
+    set_contact(&w, None).await;
+    let raw: Option<Uuid> = sqlx::query_scalar("select app.contact_person_raw($1)")
+        .bind(w.project.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(raw, None, "never someone who does not reach the project");
+    // Once assigned, she does.
+    w.s.assign(w.project, pia).await.unwrap();
+    let raw: Option<Uuid> = sqlx::query_scalar("select app.contact_person_raw($1)")
+        .bind(w.project.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(raw, Some(pia.as_uuid()));
+}
+
 /// Gate S-2: inside a change window a client may update project rows; the guard still refuses a
 /// changed contact with 42501 and nothing changes.
 #[sqlx::test(migrator = "db::MIGRATOR")]
