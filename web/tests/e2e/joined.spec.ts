@@ -118,6 +118,9 @@ test('check_and_share_on_the_home_opens_the_room_with_share_in_it', async ({ pag
 });
 
 test('visible_words_are_in_the_names_and_nobody_asks_without_the_right', async ({ page, request }) => {
+	// Many page loads, two axe scans and three sign-ins in one test: on the dev server's cold first
+	// visits it ran into the 60 s budget while waiting for the network to settle.
+	test.slow();
 	await seed(request);
 	const fx = await (await request.post(`${API}/api/test/client-home-fixture`, { data: { size: 'small' } })).json();
 	const f = await reviewFixture(request, { state: 'assigned', kind: 'image' });

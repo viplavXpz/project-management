@@ -200,9 +200,10 @@ test('extra_round_at_limit_the_client_lead_sends_and_the_studio_accepts', async 
 	await open(page, f);
 	await expect(page.getByTestId('review-lead')).toContainText('This would be an extra feedback round');
 	await send(page).click();
-	await expect(sendDialog(page).getByTestId('send-cost')).toContainText(/Extra round: .* has to say yes first/);
+	// A colleague's comment is not ticked by itself: the cost line shows once something is chosen.
 	const tick = sendDialog(page).getByRole('checkbox').first();
 	if (!(await tick.isChecked())) await tick.check();
+	await expect(sendDialog(page).getByTestId('send-cost')).toContainText(/Extra round: .* has to say yes first/);
 	await sendNow(page);
 	await expect(actions(page)).toContainText(/has to say yes to the extra round first/);
 	// CLIENT-8: no further round while it waits.

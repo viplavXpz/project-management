@@ -262,13 +262,13 @@ async function expectSettingsRoundTrip(page: Page, shell: Shell) {
 	await expect(mainNav(page)).toHaveCount(0);
 	const links = nav.getByRole('link');
 	await expect(links.first()).toHaveAccessibleName('Back to app');
-	await expect(nav.getByRole('link', { name: 'Notification settings', exact: true })).toBeVisible();
-	await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
 	// UX 3.2: in Settings every group but the open page's folds; its heading opens it.
 	const toggles = nav.getByTestId('settings-group-toggle');
 	for (let i = 0; i < (await toggles.count()); i++) {
 		if ((await toggles.nth(i).getAttribute('aria-expanded')) === 'false') await toggles.nth(i).click();
 	}
+	await expect(nav.getByRole('link', { name: 'Notification settings', exact: true })).toBeVisible();
+	await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
 	if (shell.settingsHeadings) {
 		await expectHeadings(nav, shell.settingsHeadings, SETTINGS_HEADINGS);
 		for (const [i, h] of shell.settingsHeadings.slice(1).entries()) {
@@ -299,6 +299,8 @@ async function expectPhoneShell(page: Page, shell: Shell) {
 	const labels = labelsOf(shell.groups);
 	// The person's first three items (fewer when they have fewer), then More.
 	const shown = labels.slice(0, Math.min(3, labels.length));
+	// UX 5.6: someone who takes leads always has Today on the bar, in the third place when the studio's items come first.
+	if (shown.length === 3 && labels.includes('Today') && !shown.includes('Today')) shown[2] = 'Today';
 	const inBar = itemLinks(bar);
 	await expect(inBar).toHaveCount(shown.length);
 	for (const [i, label] of shown.entries()) await expect(inBar.nth(i)).toHaveAccessibleName(itemName(label));

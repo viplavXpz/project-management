@@ -60,7 +60,9 @@ test('three_comments_and_send_on_a_laptop', async ({ page, request }) => {
 	}
 	await expect(page.getByTestId('tap-hint')).toHaveCount(0);
 	await expect(page.getByTestId('mark')).toHaveCount(3);
-	await expect(page.getByTestId('send-feedback')).toHaveText('Send 3 comments');
+	// D7: the button says what sending costs; its name still says what goes.
+	await expect(page.getByTestId('send-feedback')).toHaveText('Send for changes (uses a round)');
+	await expect(page.getByTestId('send-feedback')).toHaveAccessibleName(/^Send 3 comments: /);
 	await page.getByTestId('send-feedback').click();
 	await expect(sendDialog(page).getByTestId('send-cost')).toContainText('Uses round 1 of 3');
 	await page.getByTestId('send-confirm').click();

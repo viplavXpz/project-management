@@ -179,6 +179,11 @@ test('the Calls filter in Activity plays a recording @integration', async ({ pag
 	// The outcome form opens in the page by itself, with focus in it; Activity sits under it.
 	const wrap = page.getByTestId('outcome-form');
 	await expect(wrap).toBeVisible({ timeout: 15_000 });
+	// Activity lists a call once its outcome is saved (one history, no separate call list): answer it.
+	await wrap.getByTestId('status-CB').click();
+	await wrap.getByTestId('chip-3 days').click();
+	await wrap.getByTestId('wrapup-save').click();
+	await expect(wrap).toHaveCount(0);
 	await page.getByTestId('activity-filter-calls').click();
 	await expect(page.getByTestId('activity')).toContainText('Answered');
 	await page.getByTestId('call-play').click({ timeout: 30_000 });

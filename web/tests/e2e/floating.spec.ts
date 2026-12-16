@@ -269,6 +269,9 @@ test('during a call on a phone the call strip sits on the bottom bar and every r
 	const card = page.getByTestId('call-card');
 	await expect(card).toBeVisible();
 	await page.setViewportSize(PHONE);
+	// On a phone the lead's own bar stands where the app's menu was: Back to Leads, then the menu's Today.
+	await page.getByTestId('back-link').click();
+	await expect(page).toHaveURL(/\/sales\/people$/);
 	await goTo(page, 'Today');
 	await expect(card).toBeVisible();
 
@@ -387,9 +390,17 @@ test("#2: at 390 the call strip gives the name and the state a line of their own
 			expect(bb.y, `${what}: ${(await b.innerText()).trim()} is under the name and the state`).toBeGreaterThanOrEqual(Math.max(w.y + w.height, l.y + l.height) - 1);
 			expect(await reachable(b), `${what}: ${(await b.innerText()).trim()}`).toBe(true);
 		}
-		const bar = await box(footBar(page), 'the bottom bar');
-		const strip = await box(card, 'the strip');
-		expect(Math.abs(strip.y + strip.height - bar.y), `${what}: the strip still sits on the bottom bar`).toBeLessThanOrEqual(1);
+		// The window has just narrowed: the strip and the bar settle into place (poll, never a fixed wait).
+		await expect
+			.poll(
+				async () => {
+					const bar = await box(footBar(page), 'the bottom bar');
+					const strip = await box(card, 'the strip');
+					return Math.abs(strip.y + strip.height - bar.y);
+				},
+				{ message: `${what}: the strip still sits on the bottom bar` }
+			)
+			.toBeLessThanOrEqual(1);
 	};
 	// Ringing: "Calling…" beside the name (the name is not said twice).
 	// What is drawn is the short form (aria-hidden); the long form with the name stays in the live

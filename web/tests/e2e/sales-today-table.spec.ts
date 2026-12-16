@@ -32,7 +32,13 @@ const rowNames = async (page: Page) => (await page.locator('[data-testid="table-
  */
 async function toTodayInTheApp(page: Page, waitingId: string) {
 	void waitingId;
-	// The menu's Today link (on a phone the call page hides the bottom bar, so it is followed without a pointer).
+	// The menu's Today link. On a phone the lead's own action bar stands where the app's menu was, and
+	// the outcome sheet covers the page, so Back to Leads (a client-side move: the outcome still waits)
+	// is followed without a pointer, and the menu is there.
+	if ((await page.locator('a[href="/sales/today"]').count()) === 0) {
+		await page.evaluate(() => document.querySelector<HTMLAnchorElement>('[data-testid="back-link"]')?.click());
+		await page.locator('a[href="/sales/today"]').first().waitFor({ state: 'attached' });
+	}
 	await page.evaluate(() => document.querySelector<HTMLAnchorElement>('a[href="/sales/today"]')?.click());
 	await expect(page).toHaveURL(/\/sales\/today/);
 	await hydrated(page);

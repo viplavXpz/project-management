@@ -99,32 +99,29 @@ test("from Today: Call on the second row opens the calling layout; Save and next
 	await todayRows.nth(1).getByTestId('row-call').click();
 
 	// The lead opens with ?queue=today (the ?call=1 is dropped once the call is made); the bar says
-	// "Lead 2 of N" and its list holds Today's rows, row 2 the current one.
+	// "Lead 2 of N", and its list holds Today's rows.
 	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+\?queue=today$/);
 	await hydrated(page);
 	await expect(bar(page)).toBeVisible();
 	const second = leadId(page);
-	await openList(page);
-	const ids = await rows(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-id') ?? ''));
+	const ids = await todayIds(page);
 	expect(ids.length).toBeGreaterThanOrEqual(4);
 	expect(ids[1]).toBe(second);
-	await expect(rows(page).nth(1)).toHaveAttribute('aria-current', 'true');
-	await expect(page.locator('[aria-current="true"][data-testid="queue-row"]')).toHaveCount(1);
-	await closeList(page);
 	await expect(count(page)).toHaveText(`Lead 2 of ${ids.length}`);
-	await expect(page.getByTestId('queue-all')).toContainText(`All ${ids.length}`);
 	await expect(page.getByTestId('queue-back')).toHaveText(/Today/);
 	await expect(page.getByTestId('queue-back')).toHaveAttribute('href', '/sales/today');
 	await expect(page.getByTestId('back-link')).toHaveCount(0);
 	// R45: the calling layout is under Today in the menu, not Leads.
 	await expect(mainNav(page).getByRole('link', { name: itemName('Today') })).toHaveAttribute('aria-current', 'page');
 	await expect(mainNav(page).getByRole('link', { name: itemName('Leads') })).not.toHaveAttribute('aria-current', 'page');
-	// The bar stands across the top of the page, above the lead's name; Skip goes to the next row.
+	// The bar stands across the top of the page, above the lead's name.
 	const topBar = (await bar(page).boundingBox())!;
 	const h1 = (await page.getByRole('heading', { level: 1 }).boundingBox())!;
 	expect(topBar.y + topBar.height).toBeLessThanOrEqual(h1.y + 1);
 	await expect(page.getByTestId('queue-line')).toContainText('Next:');
-	await expect(page.getByTestId('queue-skip')).toHaveAttribute('href', new RegExp(`/sales/people/${ids[2]}\\?queue=today$`));
+	// While this lead's call waits for its outcome, the list and Skip step back: Save and next is the way on.
+	await expect(page.getByTestId('queue-all')).toHaveCount(0);
+	await expect(page.getByTestId('queue-skip')).toHaveCount(0);
 
 	// The call from my phone (calling is not on for this rep): the outcome; Save and next (no
 	// answer) opens row 3, row 2 ticked, "Lead 3 of N".
@@ -134,8 +131,12 @@ test("from Today: Call on the second row opens the calling layout; Save and next
 	await form.getByTestId('wrapup-save').click();
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${ids[2]}\\?queue=today$`));
 	await expect(count(page)).toHaveText(new RegExp(`^Lead 3 of ${ids.length}$`));
+	// The new lead has no call waiting: the list is there, row 3 the current one, row 2 ticked; Skip goes to row 4.
+	await expect(page.getByTestId('queue-skip')).toHaveAttribute('href', new RegExp(`/sales/people/${ids[3]}\\?queue=today$`));
 	await openList(page);
 	await expect(rows(page).nth(2)).toHaveAttribute('aria-current', 'true');
+	await expect(page.locator('[aria-current="true"][data-testid="queue-row"]')).toHaveCount(1);
+	await expect(page.getByTestId('queue-all')).toContainText(`All ${ids.length}`);
 	await expect(rowOf(page, second)).toHaveAttribute('data-done', 'true');
 	await expect(rowOf(page, second)).toHaveAccessibleName(/, called$/);
 

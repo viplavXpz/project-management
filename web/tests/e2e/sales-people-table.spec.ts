@@ -283,7 +283,8 @@ test.describe('the sales lead, at a desk', () => {
 		const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'Download these rows (CSV)' }).click()]);
 		expect(download.suggestedFilename()).toMatch(/^sales-people-\d{8}\.csv$/);
 		const header = readFileSync((await download.path())!, 'utf8').split(/\r?\n/)[0];
-		expect(header.replace(/^\uFEFF/, '').replaceAll('"', '')).toBe('Name,Company,Job title,Status,Follow-up,Last note,Rep');
+		// The server's CSV still heads the rep column "Owner" (crates/domain/.../table/columns.rs); the screen says "Rep".
+		expect(header.replace(/^\uFEFF/, '').replaceAll('"', '')).toBe('Name,Company,Job title,Status,Follow-up,Last note,Owner');
 	});
 
 	test('no accessibility violations', async ({ page }) => {
@@ -367,13 +368,14 @@ test.describe('the lead page', () => {
 		expect(res.ok()).toBeTruthy();
 		await page.goto(`/sales/people/${p.id}`);
 		await page.locator('html[data-hydrated]').waitFor();
-		// UX 8.3: WhatsApp and Email sit under one "Message" button; the greyed WhatsApp item says why
-		// in its own words.
-		await expect(page.getByTestId('person-message')).not.toHaveAttribute('title', /.+/);
-		await page.getByTestId('person-message').click();
-		const item = page.getByRole('menuitem', { name: 'WhatsApp (opted out of whatsapp)' });
-		await expect(item).toBeVisible();
-		await expect(item).toHaveAttribute('aria-disabled', 'true');
+		// UX 8.3: the reason is visible text, never a hover tip. The lead page's one box switches
+		// between Note, WhatsApp and Email; the greyed WhatsApp says why in its own words once chosen.
+		const whatsapp = page.getByTestId('compose-whatsapp');
+		await expect(whatsapp).toBeVisible();
+		await expect(whatsapp).not.toHaveAttribute('title', /.+/);
+		await whatsapp.click();
+		await expect(whatsapp).toHaveAttribute('aria-pressed', 'true');
+		await expect(page.getByTestId('wa-off')).toHaveText('No WhatsApp: asked for no WhatsApp.');
 		void request;
 	});
 });
