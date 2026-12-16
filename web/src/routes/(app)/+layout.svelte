@@ -499,12 +499,16 @@
 		flex: 1;
 		min-width: 0;
 	}
-	/* Two widths, wide (1,120 px) and reading (720 px), each centred in the page area (the owner,
-	   12 Dec 2026: a wide monitor must not leave all its spare width on the right). With no spare
-	   width a page starts 32 px from the sidebar (16 px on a phone). */
+	/* One left edge for every page (review 3.1). The frame is the wide width (1,120 px) centred in
+	   the page area (the owner, 12 Dec 2026: a wide monitor must not leave all its spare width on
+	   the right); every page starts at the frame's left edge, whatever its own width. A reading page
+	   (720 px), a settings list (56 rem) and a narrow form end sooner; a table (up to 1,600 px) and
+	   the calling layout run on to the right as far as the area allows. With no spare width a page
+	   starts 32 px from the sidebar (16 px on a phone). */
 	:where(.side) .content {
-		max-width: calc(var(--page) + 2 * var(--space-6));
-		margin: 0 auto;
+		--frame: calc(var(--page) + 2 * var(--space-6));
+		max-width: var(--frame);
+		margin: 0 0 0 max(0px, calc((100% - var(--frame)) / 2));
 		padding: var(--space-5) var(--space-6) var(--space-8);
 	}
 	:where(.side) .content.read {
@@ -515,7 +519,7 @@
 	:where(.side) .content.list {
 		max-width: calc(56rem + 2 * var(--space-6));
 	}
-	/* A table page: 1,600 px, so more columns fit before the table scrolls sideways. */
+	/* A table page: up to 1,600 px, so more columns fit before the table scrolls sideways. */
 	:where(.side) .content.table {
 		max-width: calc(1600px + 2 * var(--space-6));
 	}
@@ -525,7 +529,8 @@
 	}
 	@media (max-width: 767px) {
 		:where(.side) .content {
-			max-width: calc(var(--page) + 2 * var(--space-4));
+			--frame: calc(var(--page) + 2 * var(--space-4));
+			max-width: var(--frame);
 			padding: var(--space-4) var(--space-4) var(--space-7);
 		}
 		:where(.side) .content.read {
@@ -585,7 +590,7 @@
 	:where(.side) :global(.live-status p),
 	:where(.side) :global(.wa-notice .inner) {
 		max-width: calc(var(--page) + 2 * var(--space-6));
-		margin: 0;
+		margin: 0 0 0 max(0px, calc((100% - var(--page) - 2 * var(--space-6)) / 2));
 		padding-inline: var(--space-6);
 	}
 	@media (max-width: 767px) {

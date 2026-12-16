@@ -244,9 +244,9 @@
 </div>
 
 <style>
+	/* Narrow, on the page's left edge like every page (review 3.1). */
 	.narrow {
 		max-width: 32rem;
-		margin: 0 auto;
 		/* On a phone the bottom bar never covers Create. */
 		padding-bottom: var(--bottom-bar-space, 0px);
 	}

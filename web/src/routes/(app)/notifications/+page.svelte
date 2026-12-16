@@ -139,6 +139,11 @@
 	.page {
 		max-width: var(--read);
 	}
+	/* A client's pages are one centred 720 px column under the top bar (review 3.1, CL-11). */
+	:global([data-shell='top']) .page {
+		max-width: 720px;
+		margin: 0 auto;
+	}
 	.pointer {
 		margin: 0 0 var(--space-3);
 		color: var(--text-2);

@@ -32,15 +32,13 @@
 </article>
 
 <style>
+	/* One article layout (review 3.1, VI-29): the same as "Correcting a recorded decision". */
 	.doc {
 		max-width: 46rem;
-		margin: var(--space-6) auto;
-		padding: 0 var(--space-4);
+		line-height: 1.55;
 	}
 	h2 {
 		color: var(--text-strong);
-	}
-	h2 {
-		margin-top: var(--space-6);
+		margin-top: var(--space-5, 2rem);
 	}
 </style>

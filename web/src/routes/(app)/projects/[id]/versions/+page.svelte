@@ -155,7 +155,6 @@
 	}
 	.client {
 		max-width: 720px;
-		margin: 0 auto;
 	}
 	section {
 		margin-bottom: var(--space-6);

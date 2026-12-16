@@ -24,11 +24,15 @@
 </div>
 
 <style>
+	/* Under the top bar (a client) the page is the client's centred column, as the other client
+	   pages; beside the sidebar it starts at the page's left edge (review 3.1). */
+	:global([data-shell='top']) .page {
+		margin: 0 auto;
+	}
 	.page {
 		display: grid;
 		gap: var(--space-5);
 		max-width: var(--read);
-		margin: 0 auto;
 		padding-bottom: var(--page-bottom, 0px);
 	}
 	.allows h2 {
