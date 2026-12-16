@@ -52,7 +52,7 @@ pub struct CallsDeps {
 }
 
 /// The variables calling needs; without any of them calling is off.
-pub const REQUIRED: [&str; 7] = [
+pub const REQUIRED: [&str; 8] = [
     "EXOTEL_VOIP_ACCOUNT_SID",
     "EXOTEL_VOIP_CUSTOMER_ID",
     "EXOTEL_VOIP_API_KEY",
@@ -60,6 +60,8 @@ pub const REQUIRED: [&str; 7] = [
     "EXOTEL_VOIP_APP_ID",
     "EXOTEL_VOIP_APP_SECRET",
     "EXOTEL_VOIP_WEBHOOK_KEY",
+    // Exotel sends the SIP password encrypted; without this key the browser cannot register.
+    "EXOTEL_VOIP_SIP_KEY",
 ];
 
 /// The required variables `get` does not give (or gives blank), by name. Never their values.
@@ -264,14 +266,15 @@ mod tests {
                 "EXOTEL_VOIP_CUSTOMER_ID",
                 "EXOTEL_VOIP_API_KEY",
                 "EXOTEL_VOIP_API_TOKEN",
-                "EXOTEL_VOIP_WEBHOOK_KEY"
+                "EXOTEL_VOIP_WEBHOOK_KEY",
+                "EXOTEL_VOIP_SIP_KEY"
             ]
         );
         #[cfg(not(feature = "test-endpoints"))]
         {
             let off = CallsDeps::from_lookup(some);
             assert!(!off.on());
-            assert_eq!(off.missing.len(), 4);
+            assert_eq!(off.missing.len(), 5);
         }
     }
 }

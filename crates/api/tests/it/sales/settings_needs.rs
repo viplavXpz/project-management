@@ -52,7 +52,8 @@ async fn calling_settings_name_what_the_server_misses_and_me_says_when_calling_i
             "EXOTEL_VOIP_API_KEY",
             "EXOTEL_VOIP_API_TOKEN",
             "EXOTEL_VOIP_APP_SECRET",
-            "EXOTEL_VOIP_WEBHOOK_KEY"
+            "EXOTEL_VOIP_WEBHOOK_KEY",
+            "EXOTEL_VOIP_SIP_KEY"
         ])
     );
     let (_, me) = send(&h, w.rep_a, Method::GET, "/api/me", None).await;

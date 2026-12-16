@@ -247,6 +247,20 @@ fn start_refusal(status: u16) -> Option<&'static str> {
     })
 }
 
+/// Exotel's own reason in an error answer (its `Error` or message field), for the server log.
+/// Only those fields are read, so no token or password can end up in the log.
+fn exotel_reason(body: &Value) -> String {
+    let found = ["Error", "error", "Message", "message", "Reason", "reason"]
+        .iter()
+        .find_map(|k| body.get(*k).filter(|v| !v.is_null()));
+    let raw = match found {
+        Some(Value::String(s)) => s.clone(),
+        Some(v) => v.to_string(),
+        None => "no reason given".to_string(),
+    };
+    raw.chars().take(300).collect()
+}
+
 /// Plain words for the admin when Exotel refuses to set a rep up (guide §4.1).
 fn provision_refusal(status: u16, body: &Value) -> Option<String> {
     Some(match status {
@@ -333,6 +347,13 @@ impl ExotelCalls {
             if (200..300).contains(&status) {
                 return Ok(body);
             }
+            tracing::warn!(
+                status,
+                method = %method,
+                path = %path.split('?').next().unwrap_or(path),
+                reason = %exotel_reason(&body),
+                "exotel answered with an error"
+            );
             return Err(HttpError::Status(Failed { status, body }));
         }
     }
@@ -574,6 +595,8 @@ impl CallProvider for ExotelCalls {
                 self.timeout,
             )
             .await;
+        // The mapping read back after a create, or after a 400/409 ("rep exists already").
+        let mut mapping: Option<Value> = None;
         if let Err(e) = created {
             match e {
                 HttpError::Network(e) => return Err(CallError::Transient(e)),
@@ -583,15 +606,15 @@ impl CallProvider for ExotelCalls {
                         f.status
                     )));
                 }
-                // A 400 may mean the rep exists already: go on when the read-back finds them.
-                HttpError::Status(f) if f.status == 400 => {
-                    let exists = self
+                // A 400 or 409 may mean the rep exists already (409: "user with same
+                // appUserId or email already exist"): go on when the read-back finds them.
+                HttpError::Status(f) if f.status == 400 || f.status == 409 => {
+                    mapping = self
                         .user_mapping(&token, email)
                         .await
                         .ok()
-                        .and_then(|d| text(d.get("SipId")))
-                        .is_some();
-                    if !exists {
+                        .filter(|d| text(d.get("SipId")).is_some());
+                    if mapping.is_none() {
                         return Err(CallError::Refused(
                             provision_refusal(f.status, &f.body).unwrap_or_default(),
                         ));
@@ -604,49 +627,66 @@ impl CallProvider for ExotelCalls {
                 }
             }
         }
-        // Browser only: the phone device off, the browser on (D-013).
-        let devices = self
-            .icore(
-                reqwest::Method::PUT,
-                &format!(
-                    "/v2/integrations/{}/apps/{}/users/{}/devices",
-                    enc(&self.cfg.customer_id),
-                    enc(&self.cfg.app_id),
-                    enc(email)
-                ),
-                Some(&token),
-                Some(&json!({ "phone": false, "sip": true })),
-                self.timeout,
-            )
-            .await;
-        let browser_only = devices.as_ref().ok().and_then(|b| {
-            let d = b.get("data")?.get("devices")?;
-            let sip = d.get("sip")?.get("enabled")?.as_bool()?;
-            let phone = d
-                .get("phone")
-                .and_then(|p| p.get("enabled"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            Some(sip && !phone)
-        });
-        let mapping = self.user_mapping(&token, email).await.ok();
+        if mapping.is_none() {
+            mapping = self.user_mapping(&token, email).await.ok();
+        }
         let sip_id = mapping.as_ref().and_then(|d| text(d.get("SipId")));
         let device = |k: &str| {
             mapping
                 .as_ref()
                 .and_then(|d| d.get(k))
+                .filter(|v| !v.is_null())
                 .map(|v| v.to_string())
         };
-        let warning = if devices.is_err() || browser_only == Some(false) {
-            Some(
-                "Exotel may still ring this rep's mobile. Check the rep's devices at Exotel."
-                    .into(),
-            )
-        } else if matches!((device("SipDeviceID"), device("ActiveDeviceId")), (Some(s), Some(a)) if s != a)
-        {
-            Some("Exotel's active device for this rep is not the browser.".into())
+        // A fresh mapping already has the browser (SIP) device active: nothing to switch.
+        let sip_active = matches!((device("SipDeviceID"), device("ActiveDeviceId")), (Some(s), Some(a)) if s == a);
+        let (browser_only, warning) = if sip_active {
+            (Some(true), None)
         } else {
-            None
+            // Browser only: the phone device off, the browser on (D-013). Exotel answers 404
+            // at this address on some accounts, so a failure is only a soft warning.
+            let devices = self
+                .icore(
+                    reqwest::Method::PUT,
+                    &format!(
+                        "/v2/integrations/{}/apps/{}/users/{}/devices",
+                        enc(&self.cfg.customer_id),
+                        enc(&self.cfg.app_id),
+                        enc(email)
+                    ),
+                    Some(&token),
+                    Some(&json!({ "phone": false, "sip": true })),
+                    self.timeout,
+                )
+                .await;
+            let browser_only = devices.as_ref().ok().and_then(|b| {
+                let d = b.get("data")?.get("devices")?;
+                let sip = d.get("sip")?.get("enabled")?.as_bool()?;
+                let phone = d
+                    .get("phone")
+                    .and_then(|p| p.get("enabled"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                Some(sip && !phone)
+            });
+            let warning = if devices.is_err() {
+                Some(
+                    "Could not confirm that this rep rings in the browser only. Check the \
+                     rep's devices at Exotel."
+                        .to_string(),
+                )
+            } else if browser_only == Some(false) {
+                Some(
+                    "Exotel may still ring this rep's mobile. Check the rep's devices at Exotel."
+                        .to_string(),
+                )
+            } else if matches!((device("SipDeviceID"), device("ActiveDeviceId")), (Some(s), Some(a)) if s != a)
+            {
+                Some("Exotel's active device for this rep is not the browser.".to_string())
+            } else {
+                None
+            };
+            (browser_only, warning)
         };
         Ok(ProvisionedUser {
             provider_user: email.to_string(),
@@ -1135,7 +1175,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn provisioning_creates_the_user_and_switches_the_phone_off() {
+    async fn provisioning_skips_the_device_call_when_the_browser_is_already_active() {
         let (base, seen) = mock(|m, p| {
             if p == "/v2/integrations/token" {
                 return ok(json!({ "Data": "t" }));
@@ -1143,12 +1183,6 @@ mod tests {
             if m == "GET" && p.starts_with("/v2/integrations/usermapping") {
                 return ok(json!({ "Data": { "SipId": "sip:ravi1", "SipDeviceID": "d2",
                                             "ActiveDeviceId": "d2" } }));
-            }
-            if p.ends_with("/devices") {
-                return ok(
-                    json!({ "data": { "devices": { "phone": { "enabled": false },
-                                                         "sip": { "enabled": true } } } }),
-                );
             }
             ok(json!({ "Data": [] }))
         })
@@ -1172,15 +1206,137 @@ mod tests {
                      "Email": "ravi@xperie.nz", "ExotelAccountSid": "xplo1",
                      "ExotelUserName": "Ravi Rep", "VirtualNumber": "08040000000" }])
         );
+        assert!(
+            !seen.iter().any(|s| s.method == "PUT"),
+            "no device call when the browser is active"
+        );
+    }
+
+    #[tokio::test]
+    async fn provisioning_switches_the_phone_off_when_the_browser_is_not_active() {
+        let (base, seen) = mock(|m, p| {
+            if p == "/v2/integrations/token" {
+                return ok(json!({ "Data": "t" }));
+            }
+            if m == "GET" && p.starts_with("/v2/integrations/usermapping") {
+                return ok(json!({ "Data": { "SipId": "sip:ravi1", "SipDeviceID": "d2",
+                                            "ActiveDeviceId": "d1" } }));
+            }
+            if p.ends_with("/devices") {
+                return ok(
+                    json!({ "data": { "devices": { "phone": { "enabled": false },
+                                                         "sip": { "enabled": true } } } }),
+                );
+            }
+            ok(json!({ "Data": [] }))
+        })
+        .await;
+        let user = client(&base)
+            .provision_user("viplav+calls@xperie.nz", "Ravi Rep")
+            .await
+            .unwrap();
+        assert_eq!(user.provider_user, "viplav+calls@xperie.nz");
+        assert_eq!(user.browser_only, Some(true));
+        let seen = seen.lock().unwrap().clone();
         let devices = seen
             .iter()
             .find(|s| s.method == "PUT")
             .expect("devices switched");
         assert_eq!(
             devices.path_and_query,
-            "/v2/integrations/cust/apps/app/users/ravi%40xperie.nz/devices"
+            "/v2/integrations/cust/apps/app/users/viplav%2Bcalls%40xperie.nz/devices"
         );
         assert_eq!(devices.body, json!({ "phone": false, "sip": true }));
+    }
+
+    #[tokio::test]
+    async fn a_404_from_the_device_call_is_only_a_soft_warning() {
+        let (base, _) = mock(|m, p| {
+            if p == "/v2/integrations/token" {
+                return ok(json!({ "Data": "t" }));
+            }
+            if m == "GET" && p.starts_with("/v2/integrations/usermapping") {
+                return ok(json!({ "Data": { "SipId": "sip:ravi1" } }));
+            }
+            if p.ends_with("/devices") {
+                return Some((StatusCode::NOT_FOUND, vec![], b"{}".to_vec()));
+            }
+            ok(json!({ "Data": [] }))
+        })
+        .await;
+        let user = client(&base)
+            .provision_user("ravi@xperie.nz", "Ravi Rep")
+            .await
+            .unwrap();
+        assert_eq!(user.sip_id.as_deref(), Some("sip:ravi1"));
+        assert_eq!(user.browser_only, None);
+        assert!(user.warning.unwrap().contains("Could not confirm"));
+    }
+
+    #[tokio::test]
+    async fn a_409_for_a_rep_exotel_already_has_is_accepted() {
+        let (base, seen) = mock(|m, p| {
+            if p == "/v2/integrations/token" {
+                return ok(json!({ "Data": "t" }));
+            }
+            if m == "POST" && p == "/v2/integrations/usermapping" {
+                return Some((
+                    StatusCode::CONFLICT,
+                    vec![],
+                    json!({ "Error": "user with same appUserId: r@x.nz or email: r@x.nz already exist in this app: app" })
+                        .to_string()
+                        .into_bytes(),
+                ));
+            }
+            if m == "GET" && p.starts_with("/v2/integrations/usermapping") {
+                return ok(json!({ "Data": { "SipId": "sip:ravi1", "SipDeviceID": "d2",
+                                            "ActiveDeviceId": "d2" } }));
+            }
+            ok(json!({}))
+        })
+        .await;
+        let user = client(&base)
+            .provision_user("r@x.nz", "Ravi Rep")
+            .await
+            .unwrap();
+        assert_eq!(user.sip_id.as_deref(), Some("sip:ravi1"));
+        assert_eq!(user.warning, None);
+        let reads = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| s.method == "GET")
+            .count();
+        assert_eq!(reads, 1);
+    }
+
+    #[tokio::test]
+    async fn a_409_with_no_rep_to_read_back_is_still_refused() {
+        let (base, _) = mock(|m, p| {
+            if p == "/v2/integrations/token" {
+                return ok(json!({ "Data": "t" }));
+            }
+            if m == "POST" {
+                return Some((StatusCode::CONFLICT, vec![], b"{}".to_vec()));
+            }
+            Some((StatusCode::NOT_FOUND, vec![], b"{}".to_vec()))
+        })
+        .await;
+        assert!(matches!(
+            client(&base).provision_user("r@x.nz", "Ravi Rep").await,
+            Err(CallError::Refused(m)) if m.contains("409")
+        ));
+    }
+
+    #[test]
+    fn exotel_reason_is_short_and_reads_only_the_error_field() {
+        let long = "x".repeat(500);
+        assert_eq!(
+            exotel_reason(&json!({ "Error": "nope", "Data": "secret" })),
+            "nope"
+        );
+        assert_eq!(exotel_reason(&json!({ "message": long })).len(), 300);
+        assert_eq!(exotel_reason(&json!({})), "no reason given");
     }
 
     #[tokio::test]
