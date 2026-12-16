@@ -204,6 +204,18 @@
 			};
 		});
 	});
+	/** What the form held right after "Change" filled it in: only a change from that is unsaved
+	 *  (integration of lane A's prefill with lane E's guard). */
+	const snapshotNow = () => JSON.stringify([chosen?.code ?? null, $state.snapshot(input), remark.trim(), later, picked]);
+	let filledAs = $state<string | null>(null);
+	$effect(() => {
+		const e = editing;
+		void form;
+		void defs.length;
+		if (!e) return;
+		// Runs after the fill above (effects run in order): note what it set.
+		filledAs = untrack(snapshotNow);
+	});
 	// The "Call back on…" choice of the no-answer form.
 	$effect(() => {
 		if (form === 'no_answer' && callBackOpen) {
@@ -230,7 +242,9 @@
 		undecided && !saving ? 'Say how the call went first.' : saveWhy({ form, ready, saving, missing: built && !built.ok && !laterNow ? MISSING_TEXT[built.error] : null })
 	);
 	const whyShown = $derived(why !== '' && why !== error);
-	const dirty = $derived(chosen !== null || remark.trim() !== '' || later);
+	const dirty = $derived(
+		editing ? filledAs !== null && snapshotNow() !== filledAs : chosen !== null || remark.trim() !== '' || later
+	);
 	$effect(() => {
 		isDirty = dirty;
 	});
