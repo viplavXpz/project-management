@@ -62,6 +62,28 @@ export function toCallLine(waiting: number): string {
 	return `${waiting} to call today`;
 }
 
+/** "14 leads ready": who is listed now, said apart from the day's goal (review 8.5). */
+export function readyLine(waiting: number): string {
+	return `${waiting} ${waiting === 1 ? 'lead' : 'leads'} ready`;
+}
+
+/** "Goal: 50 calls · 18 called": the day's goal, with how far the rep is. */
+export function goalLine(called: number, target: number): string {
+	return `Goal: ${target} ${target === 1 ? 'call' : 'calls'} · ${called} called`;
+}
+
+/** "+6 new leads added" when Today is read again with people it did not list before. */
+export function addedLine(added: number): string {
+	return added > 0 ? `+${added} new ${added === 1 ? 'lead' : 'leads'} added` : '';
+}
+
+/** How many of `now`'s people `before` did not list (both lists of person ids). */
+export function newlyListed(before: ReadonlySet<string>, now: Iterable<string>): number {
+	let n = 0;
+	for (const id of now) if (!before.has(id)) n++;
+	return n;
+}
+
 /** How full the thin bar is, 0 to 100. */
 export function progressPercent(called: number, target: number): number {
 	if (target <= 0 || called <= 0) return 0;

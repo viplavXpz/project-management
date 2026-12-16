@@ -1,14 +1,22 @@
 <script lang="ts">
-	/** The line under Today's title: "18 of 50 called" with a thin progress bar, and the banner
-	 *  when the sales lead is looking at a rep's day. */
-	import { progressLine, progressPercent, toCallLine, viewingLine } from './today';
+	/** The line under Today's title (review 8.5): "14 leads ready", then the day's goal apart from
+	 *  it, "Goal: 50 calls · 18 called", with a thin progress bar; "+6 new leads added" when Today
+	 *  was topped up; and the banner when the sales lead is looking at a rep's day. */
+	import { addedLine, goalLine, progressPercent, readyLine, viewingLine } from './today';
 
-	let { called, target, waiting = null, viewing = null }: { called: number; target: number; waiting?: number | null; viewing?: string | null } = $props();
+	let { called, target, waiting = null, viewing = null, added = 0 }: {
+		called: number;
+		target: number;
+		waiting?: number | null;
+		viewing?: string | null;
+		/** People listed since the page last read Today (a top-up, a hand-over). */
+		added?: number;
+	} = $props();
 </script>
 
 <span class="line">
-	{#if waiting !== null}<span class="words strong" data-testid="today-waiting">{toCallLine(waiting)}</span>{/if}
-	<span class="words" data-testid="today-progress">{progressLine(called, target)}</span>
+	{#if waiting !== null}<span class="words strong" data-testid="today-waiting">{readyLine(waiting)}</span>{/if}
+	<span class="words" data-testid="today-progress">{goalLine(called, target)}</span>
 	<span
 		class="bar"
 		role="progressbar"
@@ -19,6 +27,7 @@
 		data-testid="today-bar"
 	><span class="fill" style:width="{progressPercent(called, target)}%"></span></span>
 </span>
+<span class="added" role="status" data-testid="today-added">{addedLine(added)}</span>
 {#if viewing}
 	<span class="viewing" role="status" data-testid="today-viewing">{viewingLine(viewing)}. Read only.</span>
 {/if}
@@ -49,6 +58,15 @@
 		height: 100%;
 		/* Not the accent: orange is only the page's main button (Start calling). */
 		background: var(--text-strong);
+	}
+	.added:empty {
+		margin: 0;
+	}
+	.added {
+		display: block;
+		width: fit-content;
+		margin-top: var(--space-1);
+		color: var(--text-strong);
 	}
 	.strong {
 		color: var(--text-strong);
