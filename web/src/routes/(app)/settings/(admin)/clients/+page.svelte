@@ -70,7 +70,7 @@
 	{/each}
 </List>
 
-<Dialog bind:open={adding} title="Add client" size="sm">
+<Dialog bind:open={adding} title="Add client" size="sm" dirty={name.trim() !== ''}>
 	<form onsubmit={add} novalidate>
 		<Field label="Company name">
 			{#snippet children(a)}<input class="input" type="text" maxlength="120" bind:value={name} autocomplete="off" {...a.input} />{/snippet}

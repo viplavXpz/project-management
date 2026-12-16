@@ -99,9 +99,14 @@
 		return r;
 	}
 
+	// Lane E hook-up (1.1): the status dialog asks before Escape or Back throws away a change.
+	let openedAs = $state('');
+	const draftDirty = $derived(panel && JSON.stringify($state.snapshot(draft)) !== openedAs);
+
 	function openNew() {
 		editing = null;
 		draft = blank();
+		openedAs = JSON.stringify(draft);
 		codeTouched = false;
 		panelError = '';
 		panel = true;
@@ -110,6 +115,7 @@
 	function openEdit(s: StatusRow) {
 		editing = s;
 		draft = { label: s.label, short_code: s.short_code, lane: s.lane, needs_follow_up: s.needs_follow_up, quick_button: s.quick_button, hidden: s.hidden };
+		openedAs = JSON.stringify(draft);
 		panelError = '';
 		panel = true;
 	}
@@ -232,7 +238,7 @@
 	{/if}
 </section>
 
-<Dialog bind:open={panel} title={editing ? `Edit ${editing.label}` : 'Add a status'}>
+<Dialog bind:open={panel} title={editing ? `Edit ${editing.label}` : 'Add a status'} dirty={draftDirty}>
 	<FormMessage message={panelError} />
 	<form class="ui-form panel" onsubmit={(e) => { e.preventDefault(); void done(); }} novalidate>
 		<Field label="Name">
