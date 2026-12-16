@@ -109,7 +109,7 @@
 				<!-- On a phone the tag sits under the title, in the detail; from 768 px it is its own column. -->
 				<span class="tag-phone">{r.is_builtin ? 'Built-in' : 'Custom'}</span>
 				{#if r.member_count > 0 && data.side === 'studio'}
-					<a class="people-link" href={`/settings/people?role=${r.id}`} aria-label={`See the ${r.member_count} ${r.member_count === 1 ? 'person' : 'people'} with ${r.name}`}>See who</a>
+					<a class="people-link" href={`/settings/people?role=${r.id}`} aria-label={`See who has ${r.name} (${r.member_count} ${r.member_count === 1 ? 'person' : 'people'})`}>See who</a>
 				{/if}
 			{/snippet}
 			{#snippet status()}<span class="tag-wide">{#if r.is_builtin}<Status kind="neutral" text="Built-in" />{:else}<span class="kind">Custom</span>{/if}</span>{/snippet}

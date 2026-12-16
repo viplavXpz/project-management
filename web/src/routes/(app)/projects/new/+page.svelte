@@ -191,7 +191,7 @@
 			<div class="defaults" role="group" aria-labelledby="defaults-h">
 				<div class="defaults-head">
 					<h2 id="defaults-h">Kind of job and feedback rounds</h2>
-					<button type="button" class="btn quiet small" aria-label="Change the template, feedback rounds and who can send" onclick={() => (more = true)}>Change these</button>
+					<button type="button" class="btn quiet small" aria-label="Change these: template, feedback rounds and who can send" onclick={() => (more = true)}>Change these</button>
 				</div>
 				<dl>
 					<div><dt>Plan</dt><dd>{template ? `${template.name} plan` : 'No template'}</dd></div>
