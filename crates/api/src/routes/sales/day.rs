@@ -538,12 +538,14 @@ pub struct TodayItem {
     /// (CRM feedback, 14 Dec): the row's main button follows it.
     pub follow_up_action: Option<String>,
     pub waiting_for: Option<String>,
+    /// A row of `replied` (D1): `whatsapp` or `email`, the channel of the newest reply.
+    pub replied_on: Option<String>,
     #[serde(flatten)]
     pub more: TodayMore,
 }
 
-/// One section of Today: `due`, `timed`, `retry` or `fresh`, at most 100 items and the true
-/// total.
+/// One section of Today: `replied`, `due`, `timed`, `retry` or `fresh`, at most 100 items and
+/// the true total.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct TodaySection {
     pub key: String,
@@ -669,7 +671,7 @@ fn shape_today(
     rep_name: String,
     now: DateTime<Utc>,
 ) -> TodayResponse {
-    use domain::sales::day::today::{SectionKey, reason_for, time_text};
+    use domain::sales::day::today::{SectionKey, reason_for, replied_text, time_text};
     let rep_zone = domain::sales::day::zone_or_default(Some(&data.rep_day.time_zone), None);
     let sections = data
         .ordered(now)
@@ -689,15 +691,24 @@ fn shape_today(
                         r.time_zone.as_deref(),
                         r.country.as_deref(),
                     );
-                    let mut reason = reason_for(
-                        key,
-                        r.follow_up_on,
-                        r.follow_up_time,
-                        r.tries,
-                        data.rule.max_tries,
-                        data.today,
-                    )
-                    .text();
+                    let replied = match (key, r.replied_at) {
+                        (SectionKey::Replied, Some(at)) => {
+                            Some((r.replied_whatsapp.unwrap_or(true), at))
+                        }
+                        _ => None,
+                    };
+                    let mut reason = match replied {
+                        Some((wa, at)) => replied_text(wa, at, now),
+                        None => reason_for(
+                            key,
+                            r.follow_up_on,
+                            r.follow_up_time,
+                            r.tries,
+                            data.rule.max_tries,
+                            data.today,
+                        )
+                        .text(),
+                    };
                     if r.covered {
                         let who = r.owner_name.as_deref().unwrap_or("a colleague");
                         reason.push_str(&format!(" · covering for {who}"));
@@ -710,11 +721,20 @@ fn shape_today(
                         status: r.status.clone(),
                         status_code: extras.names.code(&r.status),
                         status_label: extras.names.label(&r.status),
-                        last_note: extras
-                            .notes
-                            .get(&r.person_id)
-                            .map(|n| one_line(&n.text))
-                            .filter(|t| !t.is_empty()),
+                        // A reply's own words are its last note (D1).
+                        last_note: r
+                            .reply_preview
+                            .as_deref()
+                            .filter(|_| replied.is_some())
+                            .map(one_line)
+                            .filter(|t| !t.is_empty())
+                            .or_else(|| {
+                                extras
+                                    .notes
+                                    .get(&r.person_id)
+                                    .map(|n| one_line(&n.text))
+                                    .filter(|t| !t.is_empty())
+                            }),
                         reason,
                         local_time: time_text(now.with_timezone(&zone).time()),
                         inside_hours: db::sales::day::today::row_inside_hours(r, now, &data.hours),
@@ -729,6 +749,8 @@ fn shape_today(
                         follow_up_time: r.follow_up_time,
                         follow_up_action: r.follow_up_action.clone(),
                         waiting_for: r.waiting_for.clone(),
+                        replied_on: replied
+                            .map(|(wa, _)| if wa { "whatsapp" } else { "email" }.to_string()),
                         more: more_of(r.person_id, extras),
                     }
                 })

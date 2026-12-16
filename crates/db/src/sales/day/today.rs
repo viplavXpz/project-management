@@ -42,6 +42,11 @@ pub struct TodayRow {
     /// The next action with the follow-up and what we are waiting for (CRM feedback, 14 Dec).
     pub follow_up_action: Option<String>,
     pub waiting_for: Option<String>,
+    /// A reply waiting for an answer (the `replied` section, D1): its newest moment, whether it
+    /// came on WhatsApp (else by email), and its first words.
+    pub replied_at: Option<DateTime<Utc>>,
+    pub replied_whatsapp: Option<bool>,
+    pub reply_preview: Option<String>,
 }
 
 /// One section of Today.
@@ -85,20 +90,28 @@ with base as (
     select p.id, p.name, p.company_id, p.owner_id, p.status, p.lane, p.follow_up_on,
            p.follow_up_time, p.next_try_at, p.tries, p.time_zone, p.country::text as country,
            p.list_id, p.lead_date, p.last_call_at, p.last_try_at, p.job_title, p.follow_up_action,
-           p.waiting_for, false as covered
+           p.waiting_for, p.needs_whatsapp_at, p.needs_email_at,
+           coalesce(p.needs_whatsapp_last_at, p.needs_whatsapp_at) as wa_at,
+           coalesce(p.needs_email_last_at, p.needs_email_at) as mail_at,
+           p.needs_preview, false as covered
     from app.sales_people p
     where p.studio_id = $1 and p.owner_id = $2 and p.lane <> 'closed' and p.parked_at is null
     union all
     select p.id, p.name, p.company_id, p.owner_id, p.status, p.lane, p.follow_up_on,
            p.follow_up_time, p.next_try_at, p.tries, p.time_zone, p.country::text as country,
            p.list_id, p.lead_date, p.last_call_at, p.last_try_at, p.job_title, p.follow_up_action,
-           p.waiting_for, true as covered
+           p.waiting_for, p.needs_whatsapp_at, p.needs_email_at,
+           coalesce(p.needs_whatsapp_last_at, p.needs_whatsapp_at) as wa_at,
+           coalesce(p.needs_email_last_at, p.needs_email_at) as mail_at,
+           p.needs_preview, true as covered
     from app.sales_people p
     where p.id in (select app.sales_cover_person_ids($2)) and p.owner_id is distinct from $2
 ),
 sectioned as (
     select b.*, l.priority as list_priority,
            case
+             when b.needs_whatsapp_at is not null or b.needs_email_at is not null
+               then 'replied'
              when b.follow_up_on <= $3 and (b.follow_up_time is null or b.follow_up_on < $3)
                then 'due'
              when b.follow_up_on = $3 and b.follow_up_time is not null then 'timed'
@@ -117,7 +130,8 @@ sectioned as (
 /// The order of the rows inside a section (the same for every section's own key).
 macro_rules! rank_order {
     () => {
-        "case when s.section = 'due' then s.follow_up_on end,
+        "case when s.section = 'replied' then least(s.needs_whatsapp_at, s.needs_email_at) end,
+                        case when s.section = 'due' then s.follow_up_on end,
                         case when s.section = 'timed' then s.follow_up_time end,
                         case when s.section = 'retry' then s.next_try_at end,
                         case when s.section = 'fresh' then coalesce(s.list_priority, 2147483647) end,
@@ -134,12 +148,17 @@ select r.section, r.total, r.id as person_id, r.name, c.name as company_name, r.
        r.follow_up_on, r.follow_up_time, r.next_try_at, r.tries, r.time_zone, r.country,
        (select ph.e164 from app.sales_phones ph where ph.person_id = r.id and ph.is_main) as main_phone,
        r.last_try_at, r.covered, u.display_name as owner_name, r.job_title, r.follow_up_action,
-       r.waiting_for
+       r.waiting_for,
+       case when r.section = 'replied' then greatest(r.wa_at, r.mail_at) end as replied_at,
+       case when r.section = 'replied'
+            then r.wa_at is not null and (r.mail_at is null or r.wa_at >= r.mail_at) end
+         as replied_whatsapp,
+       case when r.section = 'replied' then r.needs_preview end as reply_preview
 from ranked r
 left join app.companies c on c.id = r.company_id
 left join app.users u on u.id = r.owner_id and r.covered
 where r.rn <= $5
-order by case r.section when 'due' then 1 when 'timed' then 2 when 'retry' then 3 else 4 end, r.rn
+order by case r.section when 'replied' then 0 when 'due' then 1 when 'timed' then 2 when 'retry' then 3 else 4 end, r.rn
 "
     };
 }
@@ -187,12 +206,15 @@ where s.section is not null
 );
 
 /// How many follow-ups on a rep's Today are due now: the `due` section, and the timed call-backs
-/// of today whose time has come. `$1`..`$4` as for [`TODAY_SQL`], `$5` the rep's clock now.
+/// of today whose time has come. `$1`..`$4` as for [`TODAY_SQL`], `$5` the rep's clock now. A
+/// follow-up listed under Replied still counts (the reply has its own count in the Inbox).
 pub const DUE_NOW_SQL: &str = concat!(
     today_cte!(),
     "
 select count(*) from sectioned s
-where s.section = 'due' or (s.section = 'timed' and s.follow_up_time <= $5)
+where s.section is not null
+  and ((s.follow_up_on <= $3 and (s.follow_up_time is null or s.follow_up_on < $3))
+       or (s.follow_up_on = $3 and s.follow_up_time <= $5))
 "
 );
 

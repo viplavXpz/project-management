@@ -8,6 +8,7 @@
 import type { ColumnDef } from '$lib/ui/table/columns';
 import { type PersonRow, type PeopleContext, peopleColumns } from '$lib/sales/people/table/columns';
 import { showTheirTime } from '../today';
+import { waitingWords } from '$lib/sales/people/next-action';
 import type { TodayRow } from './rows';
 
 /** "attempt 3 of 4" reads "try 3 of 4"; "today" reads "Today"; who the rep covers for stays. */
@@ -17,6 +18,20 @@ export function whyNow(reason: string): string {
 	const attempt = /^attempt (\d+) of (\d+)$/.exec(bare);
 	const word = attempt ? `try ${attempt[1]} of ${attempt[2]}` : bare === 'new' ? 'New lead' : bare === 'today' ? 'Today' : bare;
 	return [word, covering].filter(Boolean).join(' · ');
+}
+
+/** The Why now cell (review 8.8): the reason, then what the follow-up is (Email, WhatsApp) and
+ *  what it waits for, as the phone's rows say it: "Today · Email · waiting for a reply to my
+ *  email". A reply says only itself. */
+export function whyNowCell(r: Pick<TodayRow, 'reason' | 'follow_up_action' | 'waiting_for' | 'replied_on'>): string {
+	const parts = [whyNow(r.reason)];
+	if (!r.replied_on) {
+		if (r.follow_up_action === 'email') parts.push('Email');
+		else if (r.follow_up_action === 'whatsapp') parts.push('WhatsApp');
+		const w = r.waiting_for?.trim();
+		if (w) parts.push(`waiting for ${waitingWords(w)}`);
+	}
+	return parts.filter(Boolean).join(' · ');
 }
 
 /** Their clock, only when it is not the rep's own; "outside working hours" says so. */
@@ -44,14 +59,14 @@ export function todayColumns(ctx: PeopleContext, mine: () => string): ColumnDef<
 		id: 'why_now',
 		label: 'Why now',
 		kind: 'text',
-		width: 150,
+		width: 240,
 		minWidth: 100,
 		sortable: false,
 		filterable: false,
 		editable: false,
 		defaultShown: true,
 		field: 'reason',
-		text: (r) => whyNow(r.reason)
+		text: (r) => whyNowCell(r)
 	};
 	const at = list.findIndex((c) => c.id === 'last_note');
 	list.splice(at < 0 ? list.length : at, 0, why);

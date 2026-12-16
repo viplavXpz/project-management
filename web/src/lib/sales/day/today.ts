@@ -35,7 +35,9 @@ export function isShort(today: Listed): boolean {
 // ---- Today as one queue (sales redesign, Part 3) ----
 
 const HEADINGS: Record<string, string> = {
-	due: 'Late and due',
+	replied: 'Replied',
+	// One name with Today's table (review 8.8).
+	due: 'Follow-ups due',
 	timed: 'Call back at a set time',
 	retry: 'Try again',
 	fresh: 'Fresh'
@@ -179,7 +181,7 @@ function bareReason(reason: string): string {
  *  called ("new" repeats the heading) and for a try (the detail says "try 2 of 5"). */
 export function rowDate(reason: string): string {
 	const r = bareReason(reason);
-	if (r === '' || r === 'new' || /^attempt \d+ of \d+$/.test(r)) return '';
+	if (r === '' || r === 'new' || /^attempt \d+ of \d+$/.test(r) || r.startsWith('Replied ')) return '';
 	return r === 'today' ? 'Today' : r;
 }
 
@@ -199,7 +201,11 @@ export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()
 		: '';
 	const note = lastNoteLine(row.last_note, 90);
 	const covering = COVERING.exec(row.reason)?.[1] ?? '';
-	const parts = fresh
+	// A reply says so first: "Replied on WhatsApp 1 day ago · Nord Home · “Is Thursday good?”".
+	const replied = reason.startsWith('Replied ') ? reason : '';
+	const parts = replied
+		? [replied, row.company_name, theirs, note ? `“${note}”` : '', covering]
+		: fresh
 		? [row.job_title, row.company_name, theirs, covering]
 		: [row.company_name, attempt ? `try ${attempt[1]} of ${attempt[2]}` : '', theirs, note ? `“${note}”` : '', covering];
 	return parts.filter(Boolean).join(' · ');
