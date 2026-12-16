@@ -12,12 +12,15 @@ export function firstName(name: string): string {
 	return name.trim().split(/\s+/)[0] ?? name;
 }
 
-/** What the studio is told about the project's contact, or null when all is well. */
+/** What the studio is told about the project's contact, or null when all is well. `shown` is the
+ *  person the client sees instead (whoever started the project, else an Admin: review 11.1). */
 export function contactWarning(
-	contact: { name: string; active: boolean; eligible: boolean } | null | undefined
+	contact: { name: string; active: boolean; eligible: boolean } | null | undefined,
+	shown?: string | null
 ): string | null {
-	if (!contact) return 'No client contact: the client sees no name or button.';
-	if (!contact.active) return `${contact.name} is deactivated: choose another contact.`;
-	if (!contact.eligible) return `${contact.name} can no longer be the contact: choose another.`;
+	const instead = shown ? ` Until then the client sees ${shown}.` : ' The client sees no name or button.';
+	if (!contact) return `No client contact chosen.${instead}`;
+	if (!contact.active) return `${contact.name} is deactivated: choose another contact.${instead}`;
+	if (!contact.eligible) return `${contact.name} can no longer be the contact: choose another.${instead}`;
 	return null;
 }

@@ -46,7 +46,7 @@ pub struct ProjectLabel {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReminderWhat {
-    /// "your feedback on {milestone} V{n}"
+    /// "your feedback on {milestone}, Version {n}"
     Feedback { milestone: String, version: i32 },
     /// "confirming the plan"
     Plan,
@@ -493,8 +493,8 @@ fn plural(n: i64, one: &str, many: &str) -> String {
 pub fn reminder_what_text(what: &ReminderWhat, cannot_act: bool) -> String {
     let (mine, theirs) = match what {
         ReminderWhat::Feedback { milestone, version } => (
-            format!("your feedback on {milestone} V{version}"),
-            format!("feedback on {milestone} V{version}"),
+            format!("your feedback on {milestone}, Version {version}"),
+            format!("feedback on {milestone}, Version {version}"),
         ),
         ReminderWhat::Plan => ("confirming the plan".to_string(), "the plan".to_string()),
         ReminderWhat::DateChange { milestone } => (
@@ -515,9 +515,9 @@ pub fn reminder_body(what: &ReminderWhat, cannot_act: bool) -> String {
         return "Nobody on your side can do this in the portal yet. Please ask a client lead, or the studio, to do it.".to_string();
     }
     match what {
-        ReminderWhat::Feedback { .. } => "Please send your feedback in the portal.",
-        ReminderWhat::Plan => "Please check the dates and confirm the plan in the portal.",
-        ReminderWhat::DateChange { .. } => "Please approve or decline the new date in the portal.",
+        ReminderWhat::Feedback { .. } => "Please approve it, or send your changes, in the portal.",
+        ReminderWhat::Plan => "Please check the dates and confirm them in the portal.",
+        ReminderWhat::DateChange { .. } => "Please answer Yes or No to the new date in the portal.",
     }
     .to_string()
 }
@@ -589,9 +589,9 @@ pub fn reminder_action(what: &ReminderWhat, cannot_act: bool) -> String {
 /// The ask of a reminder's sentence before its day: "Please send your feedback".
 pub fn reminder_ask(what: &ReminderWhat) -> &'static str {
     match what {
-        ReminderWhat::Feedback { .. } => "Please send your feedback",
-        ReminderWhat::Plan => "Please check the dates and confirm the plan",
-        ReminderWhat::DateChange { .. } => "Please approve or decline the new date",
+        ReminderWhat::Feedback { .. } => "Please approve it, or send your changes",
+        ReminderWhat::Plan => "Please check the dates and confirm them",
+        ReminderWhat::DateChange { .. } => "Please answer Yes or No to the new date",
     }
 }
 
@@ -1150,6 +1150,37 @@ pub fn email_html_facts(
     url: &str,
     footer: &str,
 ) -> String {
+    email_html_card(title, body, facts, button_label, url, footer, None)
+}
+
+/// The sign-off under a client email (UX review 11.6): the studio person the client sees for
+/// the project (the contact, else whoever started it, else an Admin), so every client email
+/// comes from a named person.
+pub fn sign_off(name: &str) -> String {
+    format!("{name}, Xperienz")
+}
+
+/// [`email_html`] signed by the project's studio person (client emails, UX review 11.6).
+pub fn email_html_signed(
+    title: &str,
+    body: &str,
+    button_label: &str,
+    url: &str,
+    footer: &str,
+    signer: Option<&str>,
+) -> String {
+    email_html_card(title, body, &[], button_label, url, footer, signer)
+}
+
+fn email_html_card(
+    title: &str,
+    body: &str,
+    facts: &[(String, String)],
+    button_label: &str,
+    url: &str,
+    footer: &str,
+    signer: Option<&str>,
+) -> String {
     let own = origin_of(url);
     let mut card = format!(
         "<h1 style=\"margin:0 0 16px;font-size:22px;line-height:1.3;font-weight:bold;color:#1a1a1a\">{}</h1>",
@@ -1161,6 +1192,12 @@ pub fn email_html_facts(
     card.push_str(&facts_html(facts));
     if !url.is_empty() {
         card.push_str(&button(button_label, url));
+    }
+    if let Some(name) = signer.map(str::trim).filter(|n| !n.is_empty()) {
+        card.push_str(&format!(
+            "<p style=\"margin:24px 0 0;font-size:15px;line-height:1.6;color:#3d3a36\">{}</p>",
+            escape_html(&sign_off(name))
+        ));
     }
     let footer = if footer.is_empty() {
         String::new()
@@ -1198,19 +1235,19 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             due_on,
         } => (
             format!(
-                "{}: {milestone} V{version} is ready for your review",
+                "{}: {milestone}, Version {version} is ready for you",
                 project.name
             ),
-            due_on.map_or_else(
-                || "Please send your feedback.".to_string(),
-                |d| format!("Please send your feedback by {}.", day(d)),
+            format!(
+                "Have a look, then approve it or send your changes{}.\nIf you approve it, we move on to the next step. If you send changes, we make them and show you a new version; sending uses one of your feedback rounds.",
+                due_on.map_or_else(String::new, |d| format!(" by {}", day(d)))
             ),
             wa(
                 "xp_review_ready",
                 vec![
                     first,
                     project.name.clone(),
-                    format!("{milestone} V{version}"),
+                    format!("{milestone}, Version {version}"),
                     due_on.map_or_else(
                         || "as soon as you can".to_string(),
                         |d| format!("by {}", day(d)),
@@ -1234,8 +1271,8 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             },
             {
                 let mut body = due_on.map_or_else(
-                    || "Check the dates and confirm the plan.".to_string(),
-                    |d| format!("Check the dates and confirm the plan by {}.", day(d)),
+                    || "Check the dates and confirm them.".to_string(),
+                    |d| format!("Check the dates and confirm them by {}.", day(d)),
                 );
                 if !dates.is_empty() {
                     let lines: Vec<String> = dates
@@ -1244,6 +1281,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                         .collect();
                     body.push_str(&format!(" The plan: {}.", lines.join("; ")));
                 }
+                body.push_str("\nOnce you confirm, we keep to these dates and ask you before changing any.");
                 body
             },
             wa(
@@ -1265,10 +1303,11 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 day(*new)
             ),
             format!(
-                "Currently planned for {}. Reason: \"{}\". Approve or decline it {}.",
+                "It is planned for {} now. Reason: \"{}\". Answer Yes or No {}.\nIf you say no, {milestone} stays on {}.",
                 day(*from),
                 sentence(reason),
-                answer_by(*due_on)
+                answer_by(*due_on),
+                day(*from)
             ),
             wa(
                 "xp_date_change_request",
@@ -1334,12 +1373,15 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 "{}: the studio reopened the review of {milestone}",
                 project.name
             ),
-            String::new(),
+            "You can look at it again, then approve it or send your changes.".to_string(),
             None,
         ),
         F::FinalsReleased { project, label } => (
             format!("{}: your final files are ready to download", project.name),
-            format!("{}.", sentence(label)),
+            format!(
+                "{}.\nThey are under Files in your project: press Download beside each file.",
+                sentence(label)
+            ),
             wa(
                 "xp_finals_ready",
                 vec![first, project.name.clone(), label.clone()],
@@ -1350,8 +1392,11 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             label,
             reason,
         } => (
-            format!("{}: the studio took back {label}", project.name),
-            format!("The studio took back {label}: {}.", sentence(reason)),
+            format!("{}: {label} was replaced", project.name),
+            format!(
+                "We took {label} back to replace it: {}.\nThe Files tab in your project shows the files to use; we tell you when the new ones are ready.",
+                sentence(reason)
+            ),
             wa(
                 "xp_finals_withdrawn",
                 vec![first, label.clone(), project.name.clone(), reason.clone()],
