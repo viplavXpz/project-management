@@ -559,6 +559,11 @@ pub struct CompanyPersonView {
     pub status_label: String,
     pub main_phone: Option<String>,
     pub follow_up_on: Option<NaiveDate>,
+    /// The rep who owns the person; none: nobody yet.
+    pub owner_name: Option<String>,
+    /// The status's lane (`working`, `meeting`, `closed` ...); a late follow-up counts on `working`.
+    pub lane: String,
+    pub parked: bool,
 }
 
 /// Someone there who works with another rep: name, job title and their rep only.
@@ -596,7 +601,7 @@ async fn people(
         }
         let names = db::sales::people::status_names(c).await?;
         let mine =
-            db::sales::crm::list::company_people(c, domain::sales::ids::SalesCompanyId(id), None)
+            db::sales::crm::list::company_people_owned(c, domain::sales::ids::SalesCompanyId(id))
                 .await?;
         let others = co::colleagues(c, id).await?;
         Ok::<_, ApiError>(CompanyPeople {
@@ -609,6 +614,9 @@ async fn people(
                     status_label: names.label(&x.status),
                     main_phone: x.main_phone,
                     follow_up_on: x.follow_up_on,
+                    owner_name: x.owner_name,
+                    lane: x.lane,
+                    parked: x.parked,
                 })
                 .collect(),
             also_here: others

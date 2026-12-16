@@ -195,6 +195,41 @@ pub async fn company_people(
     .await
 }
 
+/// One person at a company with who owns them and whether they are being worked or parked.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct CompanyPersonRow {
+    pub id: Uuid,
+    pub name: String,
+    pub job_title: Option<String>,
+    pub status: String,
+    pub main_phone: Option<String>,
+    pub follow_up_on: Option<chrono::NaiveDate>,
+    /// The rep who owns the person (none: nobody yet).
+    pub owner_name: Option<String>,
+    /// `working`, `meeting`, `closed` ... (the status's lane).
+    pub lane: String,
+    pub parked: bool,
+}
+
+/// The people at a company the caller sees (at most 200, by name), with owner, lane and parked.
+pub async fn company_people_owned(
+    conn: &mut PgConnection,
+    company: SalesCompanyId,
+) -> Result<Vec<CompanyPersonRow>, sqlx::Error> {
+    sqlx::query_as(
+        "select p.id, p.name, p.job_title, p.status, p.follow_up_on, \
+           (select ph.e164 from app.sales_phones ph where ph.person_id = p.id and ph.is_main limit 1) as main_phone, \
+           (select u.display_name from app.users u where u.id = p.owner_id) as owner_name, \
+           p.lane, (p.parked_at is not null) as parked \
+         from app.sales_people p \
+         where p.company_id = $1 \
+         order by lower(p.name), p.id limit 200",
+    )
+    .bind(company.as_uuid())
+    .fetch_all(conn)
+    .await
+}
+
 /// A company's people still to work, as the Companies list counts them (not parked, stage not
 /// closed), among the people the caller may see.
 pub async fn company_open_leads(
