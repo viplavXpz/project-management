@@ -34,13 +34,19 @@ for host in docker.io index.docker.io registry-1.docker.io registry.hub.docker.c
 	printf '0.0.0.0 %s\n:: %s\n' "$host" "$host" | sudo tee -a /etc/hosts >/dev/null
 done
 
+taken=
 for _ in $(seq 1 30); do
-	if docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -q 'mirror.gcr.io'; then
-		echo "Docker Hub pulls go through $mirror; Docker Hub itself is blocked on this runner."
-		docker info --format 'registry mirrors: {{json .RegistryConfig.Mirrors}}'
-		exit 0
-	fi
+	if docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -q 'mirror.gcr.io'; then taken=1; break; fi
 	sleep 1
 done
-echo "the Docker daemon did not take the registry mirror; see $conf" >&2
-exit 1
+docker info --format 'docker {{.ServerVersion}}, storage {{.Driver}}, {{json .DriverStatus}}, mirrors {{json .RegistryConfig.Mirrors}}'
+[[ -n "$taken" ]] || { echo "the Docker daemon did not take the registry mirror; see $conf" >&2; exit 1; }
+
+# Proof: a Docker Hub name pulls although Docker Hub is unreachable, so it came from the mirror.
+if ! docker pull -q hello-world:latest; then
+	echo "a Docker Hub image did not come through $mirror; the daemon's log:" >&2
+	sudo journalctl -u docker --no-pager -n 80 >&2 || true
+	exit 1
+fi
+docker rmi -f hello-world:latest >/dev/null
+echo "Docker Hub pulls go through $mirror; Docker Hub itself is blocked on this runner."
