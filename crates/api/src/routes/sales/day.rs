@@ -912,7 +912,8 @@ async fn today(
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct TopUpQueued {
-    /// The top-up is on its way; Today refreshes when it lands.
+    /// True: the top-up is on its way (202); Today refreshes when it lands. False: asked less than
+    /// ten minutes ago, not now (200).
     pub queued: bool,
 }
 
@@ -921,8 +922,8 @@ pub struct TopUpQueued {
     security(("session" = [])),
     responses(
         (status = 202, body = TopUpQueued),
-        (status = 404, description = "not_found"),
-        (status = 429, description = "rate_limited: asked less than ten minutes ago")
+        (status = 200, body = TopUpQueued, description = "Not now: asked less than ten minutes ago (`queued: false`). A plain success, so the browser logs no error on every visit (review 13.4)."),
+        (status = 404, description = "not_found")
     )
 )]
 async fn ask_top_up(
@@ -930,7 +931,7 @@ async fn ask_top_up(
     SalesUser(p): SalesUser,
 ) -> Result<(axum::http::StatusCode, Json<TopUpQueued>), ApiError> {
     let now = state.clock.now();
-    with_user(&state.db, p.user_id, async |c| {
+    let queued = with_user(&state.db, p.user_id, async |c| {
         let rep = require_rep(c, p.studio_id, p.user_id.as_uuid()).await?;
         // Fresh leads are for reps; the sales lead assigns herself by hand.
         if rep.is_lead {
@@ -943,8 +944,9 @@ async fn ask_top_up(
             .bind(now)
             .fetch_one(&mut *c)
             .await?;
+        // Asked less than ten minutes ago: "not now", as a plain answer (review 13.4).
         if !asked {
-            return Err(ApiError::RateLimited);
+            return Ok::<_, ApiError>(false);
         }
         let key = format!(
             "{}:{}:{}",
@@ -961,13 +963,15 @@ async fn ask_top_up(
             now,
         )
         .await?;
-        Ok::<_, ApiError>(())
+        Ok::<_, ApiError>(true)
     })
     .await?;
-    Ok((
-        axum::http::StatusCode::ACCEPTED,
-        Json(TopUpQueued { queued: true }),
-    ))
+    let status = if queued {
+        axum::http::StatusCode::ACCEPTED
+    } else {
+        axum::http::StatusCode::OK
+    };
+    Ok((status, Json(TopUpQueued { queued })))
 }
 
 // ---------------------------------------------------------------------------------------

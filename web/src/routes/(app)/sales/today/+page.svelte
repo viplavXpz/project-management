@@ -26,7 +26,7 @@
 	// asks for nothing (the API answers a write in a preview with 403: FIND-2).
 	const takesLeads = $derived(!data.me?.sales_caps?.includes('sales.see_all'));
 	// Changing tabs opens this page again, so the tab remembers when it asked (the server answers
-	// 429 inside the ten minutes).
+	// "not now", `queued: false`, inside the ten minutes).
 	const TOP_UP_MS = 10 * 60_000;
 	let asked = false;
 	$effect(() => {
