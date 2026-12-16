@@ -7,6 +7,9 @@
 	 * UI redesign (review finding 11): each template is a row (what the team sees, its language by
 	 * name, "The team can send it") and pressing it opens an edit panel beside the list, like the
 	 * statuses. The panel's "Save template" saves the whole list in one request, as before.
+	 *
+	 * "What it says" uses the same codes and chips as email templates (UI review 2.3), and the
+	 * "Offered?" column says Yes or Not offered (7.10).
 	 */
 	import { onMount } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
@@ -20,7 +23,11 @@
 	import SidePanel from '$lib/ui/SidePanel.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
-	import { blankTemplate, FIELD_LABEL, FIELDS, healthAdvice, healthLine, healthWarns, previewLine, languageOptions, rowDetail, templateProblem } from './settings';
+	import CodeEditor from '../google/CodeEditor.svelte';
+	import CodeInserts from '../google/CodeInserts.svelte';
+	import CodeText from '../google/CodeText.svelte';
+	import { CODES, codeText } from '../google/template-codes';
+	import { blankTemplate, FIELD_LABEL, FIELDS, firstLine, healthAdvice, healthLine, healthWarns, languageOptions, rowDetail, templateProblem } from './settings';
 	import type { NumberHealth, WaTemplate, WaTemplates } from './types';
 
 	let templates = $state<WaTemplate[]>([]);
@@ -35,6 +42,9 @@
 	let before = '';
 	let message = $state('');
 	let attempt = $state(0);
+	let says = $state<ReturnType<typeof CodeEditor>>();
+	/** WhatsApp fills an empty field itself ("there", "your company", "the team"): no fallback. */
+	const WA_INSERTS = CODES.map((c) => ({ label: c.label, code: codeText(c.code) }));
 
 	const open = $derived(at !== null);
 	const problem = $derived(open ? templateProblem(draft, at === -1 ? [...templates, draft] : templates.map((t, i) => (i === at ? draft : t))) : null);
@@ -170,9 +180,9 @@
 					testid="wa-template-row"
 				>
 					{#snippet detail()}
-						<span class="two"><span>{rowDetail(t)}</span>{#if previewLine(t.preview)}<span class="says">{previewLine(t.preview)}</span>{/if}</span>
+						<span class="two"><span>{rowDetail(t)}</span>{#if firstLine(t.preview)}<span class="says"><CodeText text={firstLine(t.preview)} /></span>{/if}</span>
 					{/snippet}
-					{#snippet status()}{#if !t.active}<Status kind="neutral" text="Not offered" />{/if}{/snippet}
+					{#snippet status()}{#if t.active}<span class="yes">Yes</span>{:else}<Status kind="neutral" text="Not offered" />{/if}{/snippet}
 				</ListRow>
 			{/each}
 		</List>
@@ -191,9 +201,10 @@
 		<Field label="What the team sees">
 			{#snippet children(a)}<input class="input" bind:value={draft.label} {...a.input} data-testid="wa-label" />{/snippet}
 		</Field>
-		<Field label="What it says" hint={'For the team\'s eyes. Use {first_name}, {company} and {rep_name}.'} width="full">
-			{#snippet children(a)}<textarea class="input" rows="3" bind:value={draft.preview} {...a.input}></textarea>{/snippet}
+		<Field label="What it says" hint="For the team's eyes: the wording WhatsApp approved. An empty first name is sent as “there”." width="full">
+			{#snippet children(a)}<CodeEditor bind:this={says} bind:value={draft.preview} label="What it says" rows={3} maxlength={1024} {...a.input} testid="wa-preview" />{/snippet}
 		</Field>
+		<CodeInserts codes={WA_INSERTS} label="Insert into what it says" oninsert={(code) => says?.insert(code)} />
 		<fieldset class="fields">
 			<legend>Fields, in order</legend>
 			{#each draft.params as _p, j (j)}
@@ -252,6 +263,9 @@
 	}
 	.warn {
 		color: var(--warning);
+	}
+	.yes {
+		color: var(--text-2);
 	}
 	.panel {
 		display: grid;

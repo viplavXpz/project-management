@@ -4,6 +4,7 @@
 	 * inside them it sits behind "Send a template instead". Each row shows what the template says
 	 * and what it will be filled with.
 	 */
+	import CodeText from '../google/CodeText.svelte';
 	import { FIELD_LABEL } from './settings';
 	import type { WaTemplate } from './types';
 
@@ -27,7 +28,7 @@
 			<li>
 				<div class="what">
 					<strong>{t.label}</strong>
-					{#if t.preview}<p class="preview">{t.preview}</p>{/if}
+					{#if t.preview}<p class="preview"><CodeText text={t.preview} /></p>{/if}
 					{#if t.params.length}<p class="fills">Filled with: {t.params.map((p) => FIELD_LABEL[p] ?? p).join(', ')}</p>{/if}
 				</div>
 				<button type="button" class="btn quiet" disabled={sending} aria-label={`Send the ${t.label} template`} onclick={() => onpick(t.name)}>

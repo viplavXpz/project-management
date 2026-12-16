@@ -1,0 +1,22 @@
+<script lang="ts">
+	/** A template's text to read, its codes as the same chips the editor shows ("First name"). */
+	import { CODE_LABEL, pieces } from './template-codes';
+
+	let { text }: { text: string } = $props();
+</script>
+
+{#each pieces(text) as p, i (i)}{#if 'text' in p}{p.text}{:else}<span class="code-chip">{CODE_LABEL[p.code]}</span>{/if}{/each}
+
+<style>
+	.code-chip {
+		display: inline-block;
+		padding: 0 var(--space-1);
+		background: var(--surface-3);
+		color: var(--text-strong);
+		border: 1px solid var(--control-line);
+		border-radius: var(--radius-s);
+		font: var(--t-tiny);
+		line-height: 1.4;
+		white-space: nowrap;
+	}
+</style>
