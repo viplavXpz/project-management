@@ -4,7 +4,7 @@
 	"Edit the plan" and gives way to the normal rows again.
 -->
 <script lang="ts">
-	import { tick, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { codeText } from '$lib/admin/errors';
 	import { sendJson } from '$lib/api/client';
@@ -121,6 +121,10 @@
 		}
 		onclose();
 	}
+	// UX 13.2: the editor opens on its first field, so the keyboard and screen readers are in it.
+	onMount(() => {
+		document.querySelector<HTMLElement>('[data-testid="plan-table"] [data-row="0"] input')?.focus();
+	});
 	let leaving = false;
 	beforeNavigate((nav) => {
 		if (leaving || nav.shallow || !dirty) return;

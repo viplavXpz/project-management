@@ -21,11 +21,13 @@
 	} from '$lib/ui/record-rules';
 	import { noteAfter } from './said';
 
-	let { min, reader = 'The client', touched = $bindable(false) }: {
+	let { min, reader = 'The client', hideReader = false, touched = $bindable(false) }: {
 		/** The earliest day they may have said it (the project's creation less a year). */
 		min?: string;
 		/** Who reads the note: "Kestrel". */
 		reader?: string;
+		/** UX 10.8: the dialog says who sees it once, at its foot: this line only says where the note goes. */
+		hideReader?: boolean;
 		/** Something was chosen or typed here (for the question before closing). */
 		touched?: boolean;
 	} = $props();
@@ -125,7 +127,7 @@
 			aria-describedby="{uid}-note-hint{problems.note ? ` ${uid}-note-err` : ''}"
 		></textarea>
 		<p class="small" id="{uid}-note-hint">
-			{reader} sees this note in the history.{#if length >= NOTE_COUNTER_FROM}
+			{hideReader ? 'The note goes in the history with their answer.' : `${reader} sees this note in the history.`}{#if length >= NOTE_COUNTER_FROM}
 				<span class:over={length > MAX_NOTE} aria-live="polite">{length} of {MAX_NOTE} characters</span>{/if}
 		</p>
 		{#if problems.note}<p class="err" id="{uid}-note-err" role="alert">{say(problems.note)}</p>{/if}

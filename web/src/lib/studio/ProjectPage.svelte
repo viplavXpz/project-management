@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { goto, invalidate, invalidateAll } from '$app/navigation';
+	import { afterNavigate, goto, invalidate, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { sendJson } from '$lib/api/client';
 	import { addYears, formatInstant, rowDay } from '$lib/format';
@@ -144,6 +144,13 @@
 	let planMessage = $state('');
 	let told = $state('');
 	let editing = $state(false);
+	let editButton = $state<HTMLButtonElement>();
+	/** UX 13.2: back from the editor, the keyboard is on "Edit the plan" again. */
+	async function closeEditor() {
+		editing = false;
+		await tick();
+		editButton?.focus();
+	}
 	const unsent = $derived(plan.plan_status === 'draft' && milestones.length > 0);
 	const maySend = $derived(has('plan.send') && !project.archived);
 	const canRecordPlan = $derived(canRecord && (plan.plan_status === 'sent' || has('plan.send')));
@@ -154,6 +161,10 @@
 		const onhash = () => void followHash();
 		window.addEventListener('hashchange', onhash);
 		return () => window.removeEventListener('hashchange', onhash);
+	});
+	// A link to this page from this page (`#edit-plan` after "No" to the plan) fires no hashchange.
+	afterNavigate((nav) => {
+		if (nav.type !== 'enter' && nav.to?.url.hash) void followHash();
 	});
 	// A refusal to send is about the plan as it was: any change to it clears the sentence.
 	$effect(() => {
@@ -428,6 +439,13 @@
 			document.getElementById(`milestone-${target}`)?.scrollIntoView({ block: 'center' });
 			if (m && panel.id !== m) panel.open(m);
 		} else if (hash === 'studio-note-editor') note = { id, name: project.name };
+		// UX 10.3: "No" to the plan, recorded from anywhere, lands here with the plan open for changes.
+		else if (hash === 'edit-plan' && canEdit && !project.archived && !data.previewing) {
+			editing = true;
+			panel.close();
+			await tick();
+			document.getElementById('plan')?.scrollIntoView({ block: 'start' });
+		}
 		else if (hash === 'client-said' && canRecord && !data.previewing) clientSaid();
 	}
 	/** The panel's one Save, only when there is something to save (a new thing always has it). */
@@ -441,7 +459,7 @@
 	{id}
 	{head}
 	menu={data.previewing ? [] : menu}
-	onsaid={canRecord && !data.previewing && !risky?.actions.includes('record_answer') ? () => clientSaid() : undefined}
+	onsaid={canRecord && !data.previewing ? () => clientSaid() : undefined}
 />
 
 {#if project.archived}
@@ -474,7 +492,7 @@
 		<h2 tabindex="-1">Milestones</h2>
 		<span class="gap"></span>
 		{#if canEdit && !project.archived && !editing && milestones.length > 0}
-			<button type="button" class="btn quiet small" disabled={!ready} onclick={() => ((editing = true), panel.close())}>Edit the plan</button>
+			<button type="button" class="btn quiet small" bind:this={editButton} disabled={!ready} onclick={() => ((editing = true), panel.close())}>Edit the plan</button>
 		{/if}
 	</div>
 	<div class="plan-notes">
@@ -492,7 +510,7 @@
 	<FormMessage message={rowMessage} />
 	{#if editing}
 		<PlanTable projectId={id} {milestones} people={data.people} canAssign={has('task.assign')} planStatus={plan.plan_status}
-			onclose={() => (editing = false)}
+			onclose={() => void closeEditor()}
 			onlater={(mid, to) => {
 				const m = milestones.find((x) => x.id === mid);
 				if (m) request(m, 'move', to);

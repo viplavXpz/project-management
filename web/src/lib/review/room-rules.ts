@@ -524,7 +524,9 @@ export function studioBar(i: StudioBarInput): Bar {
 				: i.unassigned < 10
 					? { key: 'give_all', label: giveLabel(what === 'all' ? i.unassigned : give, i.person ? firstName(i.person) : '') }
 					: { key: 'choose', label: 'Choose who gets them' };
-		return { note, main, second: said, menu };
+		// UX 3.4: beside the long "Assign all N comments…" the record button would run off a 1366
+		// screen: it stands in "..." then.
+		return main ? { note, main, menu: withSaid } : { note, second: said, menu };
 	}
 	if (i.mine > 0 && i.mayUpload) {
 		return { note: [`${i.mineDone} of ${i.mine} done`], main: { key: 'upload', label: 'Upload' }, menu: withSaid };
