@@ -582,7 +582,7 @@ pub async fn ensure_company(
 }
 
 /// The row's company facts (Apollo's free answer) onto the company, each where it has none,
-/// through the definer function of 0103.
+/// through the definer function of 0104.
 async fn fill_company_facts(
     conn: &mut PgConnection,
     ctx: &Ctx<'_>,

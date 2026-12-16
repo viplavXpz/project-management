@@ -1,4 +1,4 @@
--- Company facts (0103), part two (16 Dec 2026, the owner's answers on the lead page):
+-- Company facts (0104), part two (16 Dec 2026, the owner's answers on the lead page):
 --
 -- * app.company_merge (0097) carries the facts across a merge: the surviving company's own
 --   value when it has one, else the merged one's. The rest of the function is as 0097 wrote it.
@@ -107,7 +107,7 @@ begin
     set website = coalesce(nullif(btrim(k.website), ''), v_remove.website),
         location = coalesce(nullif(btrim(k.location), ''), v_remove.location),
         country = coalesce(k.country, v_remove.country),
-        -- 0104: the facts of 0103, keep's when it has them, else remove's.
+        -- 0105: the facts of 0104, keep's when it has them, else remove's.
         linkedin_url = coalesce(nullif(btrim(k.linkedin_url), ''), v_remove.linkedin_url),
         phone = coalesce(nullif(btrim(k.phone), ''), v_remove.phone),
         founded_year = coalesce(k.founded_year, v_remove.founded_year),

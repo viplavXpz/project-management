@@ -322,7 +322,7 @@ pub async fn countries_in_use(conn: &mut PgConnection) -> Result<Vec<String>, sq
 }
 
 /// The company facts the lead page's brief shows beside what `people::company`
-/// reads: Apollo's free facts (0103).
+/// reads: Apollo's free facts (0104).
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct CompanyFacts {
     pub linkedin_url: Option<String>,

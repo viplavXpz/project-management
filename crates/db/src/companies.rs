@@ -24,7 +24,7 @@ pub struct Company {
     pub client_since: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
-    /// The facts of 0103 (Apollo's free answer, or a person's own since 0104).
+    /// The facts of 0104 (Apollo's free answer, or a person's own since 0105).
     pub linkedin_url: Option<String>,
     pub phone: Option<String>,
     pub founded_year: Option<i16>,
@@ -338,7 +338,7 @@ pub async fn set_details(
     .await
 }
 
-/// LinkedIn, switchboard and founded year, all three as they should be (0104).
+/// LinkedIn, switchboard and founded year, all three as they should be (0105).
 pub async fn set_facts(
     conn: &mut PgConnection,
     id: Uuid,

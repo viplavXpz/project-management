@@ -633,7 +633,7 @@ async fn a_merge_keeps_both_twenty_ids(pool: PgPool) {
     assert_eq!(found, Some(t.p));
 }
 
-/// A merge carries Apollo's facts (0104): the kept company's own value stays, an empty one is
+/// A merge carries Apollo's facts (0105): the kept company's own value stays, an empty one is
 /// filled from the merged one. A rep who reaches the company edits them (company_facts_set).
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_merge_keeps_the_facts_and_fills_the_empty_ones(pool: PgPool) {
