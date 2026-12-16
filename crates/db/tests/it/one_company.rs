@@ -696,6 +696,92 @@ async fn a_merge_keeps_the_facts_and_fills_the_empty_ones(pool: PgPool) {
     assert_eq!(row, (None, Some(2010), Some("+912040009999".into())));
 }
 
+/// An import made prospect B (its one person has since moved to another company); the sales
+/// lead merged B into prospect A, which was there before (typed notes, nobody at it yet).
+/// Undoing the import takes its person away but never A: the merge does not hand B's "made by
+/// this import" mark to A (review I-6, migration 0106).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn undoing_an_import_spares_the_company_it_was_merged_into(pool: PgPool) {
+    let t = world(pool).await;
+    let mut c = t.db.admin.acquire().await.unwrap();
+    let a = fx::company(&mut c, t.w.studio, None, "Acme")
+        .await
+        .unwrap()
+        .as_uuid();
+    let b = fx::company(&mut c, t.w.studio, None, "ACME Inc")
+        .await
+        .unwrap()
+        .as_uuid();
+    drop(c);
+    sqlx::query("update app.company_sales set notes = 'met at the expo' where company_id = $1")
+        .bind(a)
+        .execute(&t.db.admin)
+        .await
+        .unwrap();
+    let job: Uuid = sqlx::query_scalar(
+        "insert into app.sales_import_jobs \
+           (studio_id, source, list_id, list_name, file_name, state, started_by, created_at) \
+         values ($1, 'sheet', $2, 'Hot', 'acme.csv', 'done', $3, now()) returning id",
+    )
+    .bind(t.w.studio.as_uuid())
+    .bind(t.w.list_hot.as_uuid())
+    .bind(t.w.lead.as_uuid())
+    .fetch_one(&t.db.admin)
+    .await
+    .unwrap();
+    let made = person_at(&t.db, t.w.studio, b, None, "Ira Import").await;
+    for sql in [
+        "insert into app.sales_people_imports (person_id, job_id, studio_id, created) \
+         values ($1, $2, $3, true)",
+        "insert into app.sales_import_companies (company_id, job_id, studio_id) \
+         select company_id, $2, $3 from app.sales_people where id = $1",
+    ] {
+        sqlx::query(sql)
+            .bind(made)
+            .bind(job)
+            .bind(t.w.studio.as_uuid())
+            .execute(&t.db.admin)
+            .await
+            .unwrap();
+    }
+    sqlx::query("update app.sales_people set company_id = $2 where id = $1")
+        .bind(made)
+        .bind(t.p)
+        .execute(&t.db.admin)
+        .await
+        .unwrap();
+    with_user(&t.db.app, t.w.lead, async |c| {
+        co::merge(c, a, b, now()).await
+    })
+    .await
+    .unwrap();
+    let marks: i64 =
+        sqlx::query_scalar("select count(*) from app.sales_import_companies where company_id = $1")
+            .bind(a)
+            .fetch_one(&t.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(marks, 0, "A was not made by the import");
+    let undone = with_user(&t.db.app, t.w.lead, async |c| {
+        let job = db::sales::imports::jobs::get(c, job).await?.unwrap();
+        db::sales::imports::undo::undo(c, &job, now()).await
+    })
+    .await
+    .unwrap();
+    assert_eq!((undone.removed, undone.companies_removed), (1, 0));
+    let notes: Option<String> =
+        sqlx::query_scalar("select notes from app.company_sales where company_id = $1")
+            .bind(a)
+            .fetch_one(&t.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        notes.as_deref(),
+        Some("met at the expo"),
+        "A and its notes stay"
+    );
+}
+
 // ---------------------------------------------------------------- the 0097 move
 
 fn url_with_db(base: &str, db: &str) -> String {
