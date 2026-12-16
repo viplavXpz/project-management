@@ -133,7 +133,7 @@
 				</div>
 			{/if}
 			{#each groups as g, i (i)}
-				{#if folded && i > 0}<div class="sep" aria-hidden="true"></div>{/if}
+				{#if folded && i > 0}<div class="sep" class:area={!!g.area && g.area !== groups[i - 1]?.area} aria-hidden="true"></div>{/if}
 				{#if g.heading && folds && !g.items.some((it) => it.current)}
 					{@const open = isOpen(g)}
 					<div class="grp-h" data-keep-with-next>
@@ -142,7 +142,7 @@
 						</button>
 					</div>
 				{:else if g.heading}
-					<p class="grp" class:sr-only={folded} id="{uid}-g{i}" data-keep-with-next>{g.heading}</p>
+					<p class="grp" class:sr-only={folded} class:area={i > 0 && !!g.area && g.area !== groups[i - 1]?.area} id="{uid}-g{i}" data-keep-with-next>{g.heading}</p>
 				{/if}
 				<ul id="{uid}-l{i}" aria-labelledby={g.heading ? `${uid}-g${i}` : undefined} hidden={!isOpen(g)}>
 					{#each g.items as item (item.id)}
@@ -348,6 +348,14 @@
 		margin-top: var(--space-2);
 		padding-top: var(--space-3);
 		border-top: 1px solid var(--border);
+	}
+	/* Where studio work ends and sales starts (review 5.6): a stronger line, more room. */
+	.menu > ul + .grp.area {
+		margin-top: var(--space-3);
+		border-top: 1px solid var(--control-line);
+	}
+	.sep.area {
+		background: var(--control-line);
 	}
 	/* A Settings group's heading is its fold button (review 3.2). */
 	.grp-h {

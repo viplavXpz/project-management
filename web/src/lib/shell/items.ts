@@ -44,10 +44,13 @@ export interface NavGroup {
 	/** Empty when the person has only one group. */
 	heading: string;
 	items: NavItem[];
+	/** Which half of the product the group is in: the menu draws a stronger line where studio
+	 *  work ends and sales starts (review 5.6). */
+	area?: 'studio' | 'sales';
 }
 
 type Draft = Omit<NavItem, 'current'>;
-type DraftGroup = { heading: string; items: Draft[] };
+type DraftGroup = { heading: string; items: Draft[]; area?: 'studio' | 'sales' };
 
 /** The path without its query or fragment. */
 function pathOf(address: string): string {
@@ -71,7 +74,8 @@ function finish(groups: DraftGroup[], address: string): NavGroup[] {
 	}
 	return kept.map((g) => ({
 		heading: kept.length > 1 ? g.heading : '',
-		items: g.items.map((item) => ({ ...item, current: item === open }))
+		items: g.items.map((item) => ({ ...item, current: item === open })),
+		...(g.area ? { area: g.area } : {})
 	}));
 }
 
@@ -120,9 +124,11 @@ export function mainGroups(me: Me, path: string, hasWork: boolean): NavGroup[] {
 
 	return finish(
 		[
-			{ heading: 'Studio', items: studio },
-			{ heading: 'Sales', items: sales },
-			{ heading: 'Sales team', items: salesTeam }
+			{ heading: 'Studio', items: studio, area: 'studio' },
+			// Review 5.6: "My calls" (the person's own selling) and "Sales team" (running the team),
+			// not "Sales" and "Sales team", which read as the same thing.
+			{ heading: 'My calls', items: sales, area: 'sales' },
+			{ heading: 'Sales team', items: salesTeam, area: 'sales' }
 		],
 		path
 	);
@@ -215,9 +221,15 @@ export function inSettings(path: string): boolean {
 	return under(pathOf(path), '/settings');
 }
 
-/** The phone's bottom bar: the person's first three items (R22); More holds the rest. */
+/** The phone's bottom bar: the person's first three items (R22); More holds the rest. Someone
+ *  who takes leads always has Today there, in the third place when the studio's items come first
+ *  (review 5.6: an Admin who sells had Today two taps away). */
 export function barItems(groups: NavGroup[]): NavItem[] {
-	return groups.flatMap((g) => g.items).slice(0, 3);
+	const all = groups.flatMap((g) => g.items);
+	const first = all.slice(0, 3);
+	const today = all.find((i) => i.id === 'today' && i.href === '/sales/today');
+	if (!today || first.includes(today) || first.length < 3) return first;
+	return [...first.slice(0, 2), today];
 }
 
 /** "Xperienz Sales" for someone whose items are all sales items, else "Xperienz". */
