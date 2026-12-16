@@ -28,13 +28,14 @@
 		<aside class="art">
 			<p class="logo"><Brand size={40} /></p>
 			<div>
-				<h2>Films made with you, step by step.</h2>
-				<p>Review drafts, follow your project and approve in one place.</p>
+				<h2>Xperienz client portal</h2>
+				<p>Films made with you, step by step. Review drafts, follow your project and approve in one place.</p>
 			</div>
 		</aside>
 		<main class="form">
 			<div class="center">
 				<p class="logo small"><Brand size={40} /></p>
+				<p class="tagline small">Xperienz client portal: review and approve your films.</p>
 				{@render children()}
 			</div>
 		</main>
@@ -111,6 +112,11 @@
 		min-width: 0;
 		margin: 0 auto;
 	}
+	.tagline.small {
+		display: none;
+		margin: calc(-1 * var(--space-3)) 0 var(--space-5);
+		color: var(--text-2);
+	}
 	.logo.small {
 		display: none;
 		color: var(--text-strong);
@@ -129,7 +135,8 @@
 			justify-content: flex-start;
 			padding: var(--space-5) var(--space-4);
 		}
-		.logo.small {
+		.logo.small,
+		.tagline.small {
 			display: block;
 		}
 	}
