@@ -64,10 +64,18 @@ export function resultLine(r: FetchResult): string {
 	return `${emails} ${plural(r.numbers_found, 'number', 'numbers')} found, ${n(r.numbers_waiting)} on their way, ${n(r.numbers_none)} not found.`;
 }
 
+/**
+ * Why "Find both" is off: Apollo sends the numbers to this app's public address minutes later,
+ * and this copy has none (a local or plain-http address), so numbers would be paid for and lost.
+ */
+export const PHONES_OFF =
+	'Numbers can only be found on the live portal: Apollo sends them to its public address. Emails only works here.';
+
 const REFUSALS: Record<string, string> = {
 	apollo_not_set_up: 'Apollo is not set up.',
 	too_many: `That is more than ${FETCH_CAP} leads. Select fewer and try again.`,
-	nothing_to_find: 'These leads already have an email and a number, or are waiting for one.'
+	nothing_to_find: 'These leads already have an email and a number, or are waiting for one.',
+	apollo_webhook_unreachable: PHONES_OFF
 };
 
 /** A refusal code as a sentence. */
@@ -91,6 +99,8 @@ export interface FetchPreview extends FetchCost {
 	sentence: string;
 	cap: number;
 	too_many: boolean;
+	/** False on a copy Apollo cannot reach (local, plain http): emails only. */
+	phones_reachable: boolean;
 }
 
 /** A press and its progress. */

@@ -10920,7 +10920,7 @@
         "tags": [
           "sales_imports"
         ],
-        "summary": "Press \"Find numbers and emails\": the leads go to Apollo in the background, in batches of 10.",
+        "summary": "Press \"Find numbers and emails\": the leads go to Apollo in the background, in batches of 10.\nNumbers come back to `{APP_ORIGIN}/api/sales/apollo/numbers/…`, so asking for them needs a\npublic https origin: elsewhere `409 apollo_webhook_unreachable` before anything is spent.",
         "operationId": "start",
         "requestBody": {
           "content": {
@@ -10947,7 +10947,7 @@
             "description": "not_found"
           },
           "409": {
-            "description": "apollo_not_set_up"
+            "description": "apollo_not_set_up | apollo_webhook_unreachable"
           },
           "422": {
             "description": "too_many | nothing_to_find"
@@ -24637,7 +24637,8 @@
           "sentence",
           "cap",
           "too_many",
-          "rates"
+          "rates",
+          "phones_reachable"
         ],
         "properties": {
           "cap": {
@@ -24669,6 +24670,10 @@
           "phone_credits": {
             "type": "integer",
             "format": "int64"
+          },
+          "phones_reachable": {
+            "type": "boolean",
+            "description": "Apollo can post numbers back to this copy (`APP_ORIGIN` is public https). False on a\nlocal or plain-http copy: numbers would be paid for and never arrive, so only \"Emails\nonly\" is offered (a phones press is `409 apollo_webhook_unreachable`)."
           },
           "rates": {
             "$ref": "#/components/schemas/ApolloCredits"

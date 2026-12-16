@@ -57,11 +57,19 @@ fn fake() -> FakeApollo {
     f
 }
 
-/// A lane whose Apollo is `fake`, with the test list imported (people without a number kept).
+/// A lane whose Apollo is `fake`, with the test list imported (people without a number kept),
+/// on a public https address (Apollo can reach its webhook there).
 async fn imported(pool: PgPool, fake: &FakeApollo) -> (Lane, Uuid) {
-    let mut l = setup(pool)
-        .await
-        .with_apollo(ApolloDeps::with_client(Arc::new(fake.clone())));
+    imported_on(pool, fake, "https://portal.example.com").await
+}
+
+/// [`imported`] with the app at `origin`.
+async fn imported_on(pool: PgPool, fake: &FakeApollo, origin: &str) -> (Lane, Uuid) {
+    let mut l = setup(pool).await;
+    let mut config = (*l.h.state.config).clone();
+    config.app_origin = origin.into();
+    l.h.state.config = Arc::new(config);
+    let mut l = l.with_apollo(ApolloDeps::with_client(Arc::new(fake.clone())));
     // The jobs run on the harness's state: the same Apollo there.
     l.h.state.sales = Arc::new(SalesDeps {
         apollo: ApolloDeps::with_client(Arc::new(fake.clone())),
@@ -188,6 +196,37 @@ async fn the_button_needs_the_key_and_sales_import(pool: PgPool) {
     assert!(bulk_calls(&f).is_empty());
 }
 
+/// On a copy Apollo cannot reach (a local or plain-http `APP_ORIGIN`), numbers would be paid
+/// for and never arrive: a phones press is refused before anything is spent, the preview says
+/// so, and emails only still works (review I-3).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn numbers_need_a_public_address(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported_on(pool, &f, "http://localhost:5173").await;
+    let (st, p) = preview(&l, json!({ "import_id": import })).await;
+    assert_eq!(
+        (st, p["phones_reachable"].as_bool()),
+        (StatusCode::OK, Some(false)),
+        "{p}"
+    );
+    let (st, e) = press(&l, json!({ "import_id": import, "phones": true })).await;
+    assert_eq!(
+        (st, e["error"].as_str()),
+        (StatusCode::CONFLICT, Some("apollo_webhook_unreachable")),
+        "{e}"
+    );
+    l.run_jobs().await;
+    assert!(bulk_calls(&f).is_empty(), "nothing spent");
+    let (st, v) = press(&l, json!({ "import_id": import, "phones": false })).await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    l.run_jobs().await;
+    assert!(
+        bulk_calls(&f).iter().all(|c| !c.ends_with(":phones")),
+        "{:?}",
+        bulk_calls(&f)
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_preview_counts_and_prices(pool: PgPool) {
     let f = fake();
@@ -219,6 +258,7 @@ async fn the_preview_counts_and_prices(pool: PgPool) {
         (p["cap"].as_i64(), p["too_many"].as_bool()),
         (Some(500), Some(false))
     );
+    assert_eq!(p["phones_reachable"], true, "a public https address");
     // A selection over 500 is refused.
     let many: Vec<Uuid> = (0..501).map(|_| Uuid::now_v7()).collect();
     let (st, p) = preview(&l, json!({ "person_ids": many })).await;

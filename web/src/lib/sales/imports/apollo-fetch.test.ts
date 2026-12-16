@@ -37,6 +37,10 @@ describe('the Apollo fetch words', () => {
 		expect(fetchRefusal('too_many')).toBe('That is more than 500 leads. Select fewer and try again.');
 		expect(fetchRefusal('nothing_to_find')).toBe('These leads already have an email and a number, or are waiting for one.');
 		expect(fetchRefusal('whatever')).toBe('Something went wrong. Try again.');
+		// A copy Apollo cannot reach (review I-3): numbers would be paid for and never arrive.
+		expect(fetchRefusal('apollo_webhook_unreachable')).toBe(
+			'Numbers can only be found on the live portal: Apollo sends them to its public address. Emails only works here.'
+		);
 	});
 
 	it('says what the lead is waiting for', () => {

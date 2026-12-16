@@ -3126,7 +3126,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Press "Find numbers and emails": the leads go to Apollo in the background, in batches of 10. */
+        /**
+         * Press "Find numbers and emails": the leads go to Apollo in the background, in batches of 10.
+         *     Numbers come back to `{APP_ORIGIN}/api/sales/apollo/numbers/…`, so asking for them needs a
+         *     public https origin: elsewhere `409 apollo_webhook_unreachable` before anything is spent.
+         */
         post: operations["start"];
         delete?: never;
         options?: never;
@@ -7376,6 +7380,12 @@ export interface components {
             need_phone: number;
             /** Format: int64 */
             phone_credits: number;
+            /**
+             * @description Apollo can post numbers back to this copy (`APP_ORIGIN` is public https). False on a
+             *     local or plain-http copy: numbers would be paid for and never arrive, so only "Emails
+             *     only" is offered (a phones press is `409 apollo_webhook_unreachable`).
+             */
+            phones_reachable: boolean;
             rates: components["schemas"]["ApolloCredits"];
             /** @description "12 leads have no email, 30 have no number. Up to … (Apollo charges only for what it finds)." */
             sentence: string;
@@ -21262,7 +21272,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description apollo_not_set_up */
+            /** @description apollo_not_set_up | apollo_webhook_unreachable */
             409: {
                 headers: {
                     [name: string]: unknown;

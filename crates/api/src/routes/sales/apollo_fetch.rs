@@ -99,6 +99,10 @@ pub struct FetchPreview {
     /// A selection larger than `cap`: refused.
     pub too_many: bool,
     pub rates: ApolloCredits,
+    /// Apollo can post numbers back to this copy (`APP_ORIGIN` is public https). False on a
+    /// local or plain-http copy: numbers would be paid for and never arrive, so only "Emails
+    /// only" is offered (a phones press is `409 apollo_webhook_unreachable`).
+    pub phones_reachable: bool,
 }
 
 /// A press and its progress.
@@ -232,6 +236,7 @@ async fn preview(
         cap: MAX_PER_PRESS as i64,
         too_many: too_many(&t),
         rates,
+        phones_reachable: state.config.public_origin(),
     }))
 }
 
@@ -250,13 +255,15 @@ async fn require_import(c: &mut sqlx::PgConnection, id: Uuid) -> Result<(), ApiE
 }
 
 /// Press "Find numbers and emails": the leads go to Apollo in the background, in batches of 10.
+/// Numbers come back to `{APP_ORIGIN}/api/sales/apollo/numbers/…`, so asking for them needs a
+/// public https origin: elsewhere `409 apollo_webhook_unreachable` before anything is spent.
 #[utoipa::path(
     post, path = "/api/sales/apollo/fetch", tag = "sales_imports", security(("session" = [])),
     request_body = FetchBody,
     responses(
         (status = 202, body = FetchView),
         (status = 404, description = "not_found"),
-        (status = 409, description = "apollo_not_set_up"),
+        (status = 409, description = "apollo_not_set_up | apollo_webhook_unreachable"),
         (status = 422, description = "too_many | nothing_to_find")
     )
 )]
@@ -268,6 +275,10 @@ async fn start(
     user.require(Cap::SalesImport)?;
     let Json(body) = body.map_err(ApiError::bad_json)?;
     require_apollo(&state)?;
+    if body.phones && !state.config.public_origin() {
+        // Apollo would reveal (and charge for) numbers it can never post back here.
+        return Err(ApiError::Conflict("apollo_webhook_unreachable"));
+    }
     let t = target(body.import_id, body.person_ids)?;
     if too_many(&t) {
         return Err(ApiError::Unprocessable("too_many"));

@@ -10,7 +10,7 @@
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import { NETWORK_ERROR } from '$lib/ui/mutate.svelte';
-	import { fetchRefusal, moreLine, skippedLine, type FetchPreview, type FetchTarget, type FetchView } from './apollo-fetch';
+	import { PHONES_OFF, fetchRefusal, moreLine, skippedLine, type FetchPreview, type FetchTarget, type FetchView } from './apollo-fetch';
 	import { n } from './counts';
 	import ApolloNotSetUp from './ApolloNotSetUp.svelte';
 
@@ -114,6 +114,7 @@
 		{/if}
 		{#if skippedLine(preview.skipped)}<p class="note">{skippedLine(preview.skipped)}</p>{/if}
 		{#if moreLine(preview.more, preview.cap)}<p class="note">{moreLine(preview.more, preview.cap)}</p>{/if}
+		{#if !nothing && !preview.phones_reachable}<p class="note" data-testid="apollo-fetch-phones-off">{PHONES_OFF}</p>{/if}
 		{#if message}<p class="msg" role="alert">{message}</p>{/if}
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn quiet" onclick={() => (open = false)} data-testid="apollo-fetch-cancel">Cancel</button>
@@ -128,7 +129,16 @@
 						testid: 'apollo-fetch-emails'
 					}}
 				/>
-				<ActionButton look="main" action={{ label: 'Find both', onclick: () => void press(true), busy, testid: 'apollo-fetch-both' }} />
+				<ActionButton
+					look="main"
+					action={{
+						label: 'Find both',
+						onclick: () => void press(true),
+						busy,
+						reason: preview.phones_reachable ? undefined : PHONES_OFF,
+						testid: 'apollo-fetch-both'
+					}}
+				/>
 			{/if}
 		</div>
 	{/if}
