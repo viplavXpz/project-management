@@ -278,7 +278,9 @@ async fn the_picker_counts_days_and_names_no_project(pool: PgPool) {
     assert_eq!(row("Mia"), json!(["2026-12-01", 0, true, false]));
     assert_eq!(row("Omar"), json!(["2026-12-02", 1, true, false]));
     assert_eq!(row("Kavya"), json!(["2026-12-05", 2, false, false]));
-    assert_eq!(row("Lena"), json!([null, 5, false, true]));
+    // UX 10.1: a role that reaches every project counts as "on" this one only with work here;
+    // Lena's booked days are on another project.
+    assert_eq!(row("Lena"), json!([null, 5, false, false]));
     let suggested: Vec<bool> = people
         .iter()
         .map(|p| p["suggested"].as_bool().unwrap())
@@ -290,8 +292,10 @@ async fn the_picker_counts_days_and_names_no_project(pool: PgPool) {
     }
     assert!(!text.contains(&other.to_string()) && !text.contains(&ms.to_string()));
     let keys: Vec<&String> = people[0].as_object().unwrap().keys().collect();
-    // `checked_last` is for QC.
-    assert_eq!(keys.len(), 8, "{keys:?}");
+    // `checked_last` is for QC; UX 10.1 adds the role's name (a freelancer's last day only when
+    // there is one).
+    assert_eq!(keys.len(), 9, "{keys:?}");
+    assert!(keys.iter().any(|k| *k == "role_name"), "{keys:?}");
 
     // The database function alone: the same limits, and nothing for a client or an outsider.
     let spans =

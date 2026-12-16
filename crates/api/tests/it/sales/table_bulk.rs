@@ -201,30 +201,27 @@ async fn status_rules_refuse_the_whole_request_with_the_single_changes_codes(poo
         assert_eq!(st1, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(b1["code"], code);
     }
-    // Leaving a meeting for a closed status needs a reason, for the one at the meeting: the
-    // whole request is refused and the other person is not changed either.
+    // D3 (owner, 15 Dec): leaving a meeting for a closed status needs no reason any more: the
+    // closed status is the reason, recorded for the one at the meeting. A reason that is given
+    // is kept.
     let (st, b) = bulk(
         &h,
         w.rep_a,
         json!({ "ids": [a1, at_ms], "change": { "kind": "status", "code": "NI" } }),
     )
     .await;
-    assert_eq!(
-        (st, b["code"].clone()),
-        (StatusCode::UNPROCESSABLE_ENTITY, json!("reason_required")),
-        "{b}"
-    );
-    assert_eq!(snap(&h, a1).await.status, "UNKNOWN", "all or none");
-    assert_eq!(snap(&h, at_ms).await.status, "MS");
-    // With a reason, a date or a time it goes through.
-    let (st, b) = bulk(
-        &h,
-        w.rep_a,
-        json!({ "ids": [a1, at_ms], "change": { "kind": "status", "code": "NI", "lost_reason": "No budget" } }),
-    )
-    .await;
     assert_eq!(st, StatusCode::OK, "{b}");
     assert_eq!(b["changed"], 2);
+    assert_eq!(snap(&h, a1).await.status, "NI");
+    assert_eq!(snap(&h, at_ms).await.status, "NI");
+    let reason: Option<String> =
+        sqlx::query_scalar("select lost_reason from app.sales_people where id = $1")
+            .bind(at_ms.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(reason.as_deref(), Some("Not interested"));
+    // With a date and a time it goes through.
     let (st, b) = bulk(
         &h,
         w.rep_a,

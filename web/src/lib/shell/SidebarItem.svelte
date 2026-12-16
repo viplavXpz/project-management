@@ -72,14 +72,10 @@
 		height: 16px;
 		padding: 0 4px;
 		border-radius: var(--radius-round);
+		/* Dark on the light dot and on the orange one alike; 12 px, the smallest text (system 3.6). */
 		color: var(--bg);
 		font: var(--t-tiny);
-		font-size: 11px;
-		line-height: 12px;
 		text-align: center;
-	}
-	.rail-count.accent {
-		color: var(--on-accent);
 	}
 	.rail-count::after {
 		content: attr(data-chip);

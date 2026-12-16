@@ -6525,7 +6525,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OrderBody"
+                "$ref": "#/components/schemas/MilestoneOrderBody"
               }
             }
           },
@@ -28350,6 +28350,19 @@
         ],
         "description": "Documentation-only union: the studio shape for studio users, the client shape for clients."
       },
+      "MilestoneOrderBody": {
+        "type": "object",
+        "required": [
+          "order"
+        ],
+        "properties": {
+          "order": {
+            "type": "string",
+            "description": "`date`: by start date, Final delivery last (sorted now and after every change); `manual`:\nas it stands, moved by hand."
+          }
+        },
+        "additionalProperties": false
+      },
       "MilestoneReviewClient": {
         "type": "object",
         "description": "One milestone's review as client users read it.",
@@ -29728,15 +29741,18 @@
       "OrderBody": {
         "type": "object",
         "required": [
-          "order"
+          "ids"
         ],
         "properties": {
-          "order": {
-            "type": "string",
-            "description": "`date`: by start date, Final delivery last (sorted now and after every change); `manual`:\nas it stands, moved by hand."
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "List ids, highest priority first."
           }
-        },
-        "additionalProperties": false
+        }
       },
       "OverviewChange": {
         "type": "object",

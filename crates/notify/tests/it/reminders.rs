@@ -702,7 +702,8 @@ async fn the_contact_is_the_one_of_the_day_of_sending(pool: PgPool) {
     assert!(all.len() > sent.len());
     for m in &all[sent.len()..] {
         let html = m.html.as_deref().unwrap_or_default();
-        assert!(html.contains("The studio can help"), "{html}");
+        // UX review 11.1: the person the client sees once Lena is not the contact (the Admin).
+        assert!(html.contains("Ada can help"), "{html}");
         assert!(!html.contains("Lena"), "{html}");
     }
 }

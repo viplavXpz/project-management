@@ -161,12 +161,21 @@ async fn home_lists_things_not_turns(pool: PgPool) {
     assert_eq!(home["today"], "2026-12-01");
     assert_eq!(
         kinds(&home["needs_you"]),
-        // Beta's two agreed days passed; only the look review is still open.
+        // Beta's two agreed days passed; only the look review is still open. UX 10.5: client
+        // reviews starting within a week with nobody on them are rows too, by their start.
         vec![
+            pair("nobody_on_it", "Beta"),
             pair("late_work", "Beta"),
-            pair("unassigned_feedback", "Beta")
+            pair("unassigned_feedback", "Beta"),
+            pair("nobody_on_it", "Epsilon"),
+            pair("nobody_on_it", "Alpha"),
+            pair("nobody_on_it", "Gamma"),
         ]
     );
+    for row in of_kind(&home["needs_you"], "nobody_on_it") {
+        assert_eq!(row["actions"], json!(["assign_people"]), "{row}");
+        assert!(row["milestone_name"].is_string(), "{row}");
+    }
     // Due first; one project's rows of a day keep the client's own order.
     assert_eq!(
         kinds(&home["waiting"]),
@@ -1033,10 +1042,10 @@ async fn at_risk_never_reaches_a_client(pool: PgPool) {
     assert_eq!(studio["health"], "at_risk");
     assert_eq!(studio["health_reason"]["code"], "date_change_waiting");
     assert_eq!(studio["health_reason"]["milestone_name"], "Final delivery");
-    // Beta's agreed look review date passed and the studio has the feedback: late for both.
-    let late = json!({
-        "milestone_name": "Look review", "agreed_date": "2026-11-25", "reason": null
-    });
+    // Beta's agreed look review date passed and the studio has the feedback: late for the
+    // studio. UX review 11.2: the client is told only with the studio's reason, and the Lead
+    // has not written one here, so the client is told nothing (and keeps the agreed dates).
+    let late = Value::Null;
 
     // Every GET of the contract a client can call, with every id filled in from the world.
     let doc = w.get("/api/openapi.json", &w.riya).await;
@@ -1091,7 +1100,7 @@ async fn at_risk_never_reaches_a_client(pool: PgPool) {
             .unwrap()
     };
     assert!(of("Alpha").get("late").is_none(), "{list}");
-    assert_eq!(of("Beta")["late"], late);
+    assert!(of("Beta").get("late").is_none(), "{list}");
     let one = w.get(&format!("/api/projects/{}", w.w.beta), &w.riya).await;
     assert_eq!(one["late"], late);
 

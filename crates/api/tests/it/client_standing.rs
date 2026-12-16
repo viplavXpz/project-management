@@ -87,6 +87,32 @@ fn entries(body: &Value) -> &Vec<Value> {
     body["recent_history"].as_array().unwrap()
 }
 
+/// Takes out every `added_by` that names `contact`: the one studio person a client reads by
+/// name (UX review 11.1). Any other name stays, for the caller to catch.
+fn strip_added_by(v: &mut Value, contact: &str) {
+    match v {
+        Value::Object(o) => {
+            if o.get("added_by") == Some(&json!(contact)) {
+                o.remove("added_by");
+            }
+            o.values_mut().for_each(|x| strip_added_by(x, contact));
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| strip_added_by(x, contact)),
+        _ => {}
+    }
+}
+
+/// The history with the reader's own "by you" mark left out (UX review 11.5).
+fn without_by_you(v: &Value) -> Value {
+    let mut v = v.clone();
+    for e in v.as_array_mut().unwrap() {
+        if let Some(by) = e.get_mut("by").and_then(Value::as_object_mut) {
+            by.remove("by_you");
+        }
+    }
+    v
+}
+
 fn ids(v: &Value) -> Vec<Value> {
     v.as_array()
         .unwrap()
@@ -132,8 +158,14 @@ async fn recorded_entry_in_recent_carries_on_behalf_without_recorder(pool: PgPoo
     assert_eq!(keys, vec!["agreed_on", "note", "via"], "no recorder");
     assert_eq!(behalf["via"], json!("call"));
     assert_eq!(behalf["note"], json!("Agreed on the review call."));
-    // No studio person is named or identified anywhere in the response.
-    let text = body.to_string();
+    // UX review 11.1: the client always sees a studio person (here Lena, who started the
+    // project), and may read that it was she who wrote the answer down. No other studio person
+    // is named, and no studio person is identified, anywhere in the response.
+    assert_eq!(body["contact"]["name"], json!("Lena"));
+    let mut rest = body.clone();
+    rest.as_object_mut().unwrap().remove("contact");
+    strip_added_by(&mut rest, "Lena");
+    let text = rest.to_string();
     let studio: Vec<uuid::Uuid> =
         sqlx::query_scalar("select id from app.users where side = 'studio'")
             .fetch_all(&w.h.db.admin)
@@ -172,7 +204,12 @@ async fn withdrawn_finals_listed_with_reason_no_name(pool: PgPool) {
             || keys == vec!["client_number", "label", "reason", "withdrawn_on"],
         "{keys:?}"
     );
-    assert!(!body.to_string().contains("Lena"));
+    // Never who took it back (the client's studio contact, UX review 11.1, is named only as that).
+    assert!(!finals[0].to_string().contains("Lena"));
+    let mut rest = body.clone();
+    rest.as_object_mut().unwrap().remove("contact");
+    strip_added_by(&mut rest, "Lena");
+    assert!(!rest.to_string().contains("Lena"), "{rest}");
     // A project with nothing taken back says so with an empty list, never a missing key.
     assert_eq!(w.progress(w.w.alpha).await["withdrawn_finals"], json!([]));
 }
@@ -281,9 +318,21 @@ async fn invited_later_sees_full_history(pool: PgPool) {
         .await;
     assert_eq!(status, StatusCode::OK);
     let riya_progress = w.progress(w.w.alpha).await;
-    for key in ["recent_history", "latest_seen", "next_from_us", "needs_you"] {
+    for key in ["latest_seen", "next_from_us", "needs_you"] {
         assert_eq!(nia_progress[key], riya_progress[key], "{key}");
     }
+    // The same entries; only the reader's own acts say "you" (UX review 11.5), so Riya's read
+    // marks hers and Nia's does not.
+    assert_eq!(
+        without_by_you(&nia_progress["recent_history"]),
+        without_by_you(&riya_progress["recent_history"])
+    );
+    assert!(
+        !nia_progress["recent_history"]
+            .to_string()
+            .contains("by_you"),
+        "Nia did none of them"
+    );
     let recent = entries(&nia_progress);
     assert!(
         recent

@@ -567,13 +567,19 @@ async fn record_plan_update_keeps_earlier_agreed_dates(pool: PgPool) {
     .unwrap();
     assert!(matches!(added, db::milestones::EditOutcome::Applied { .. }));
     let mut shown = seen(&w);
-    shown.push(SeenDate {
-        milestone: extra,
-        due: d(12, 15),
-        name: None,
-    });
-    let RecordConfirmOutcome::Confirmed { version, locked } = record(&w, None, &shown).await else {
-        panic!("not confirmed")
+    // UX D4: the plan is in date order with Final delivery last, so the new review is shown
+    // before the delivery.
+    shown.insert(
+        1,
+        SeenDate {
+            milestone: extra,
+            due: d(12, 15),
+            name: None,
+        },
+    );
+    let outcome = record(&w, None, &shown).await;
+    let RecordConfirmOutcome::Confirmed { version, locked } = outcome else {
+        panic!("not confirmed: {outcome:?}")
     };
     assert_eq!(version, 2);
     assert_eq!(locked, vec![extra], "only the new milestone gets a date");

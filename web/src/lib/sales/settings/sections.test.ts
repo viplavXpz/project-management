@@ -10,7 +10,8 @@ const admin = {
 describe('settings sections', () => {
 	it('lists_the_eight_sections_in_order_for_an_admin', () => {
 		expect(settingsSections(admin).map((s) => s.label)).toEqual([
-			'Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email templates', 'Team board', 'Reasons and waiting for'
+			// The glossary's names (review 2.1): Sales team, Flags and warnings; D3: Waiting for alone.
+			'Statuses', 'The day', 'Sales team', 'Calling', 'WhatsApp', 'Email templates', 'Flags and warnings', 'Waiting for'
 		]);
 	});
 
@@ -29,7 +30,7 @@ describe('settings sections', () => {
 
 	it('finds_a_section_only_when_it_may_be_seen', () => {
 		expect(findSection(lead, 'calling')).toBeNull();
-		expect(findSection(admin, 'team')?.label).toBe('Team');
+		expect(findSection(admin, 'team')?.label).toBe('Sales team');
 		expect(findSection(admin, 'nope')).toBeNull();
 	});
 });

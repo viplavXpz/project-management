@@ -226,8 +226,10 @@ describe('Save and next says why it is grey (A11Y-5)', () => {
 
 describe('the line under a chosen status', () => {
 	it('says what saving will do', () => {
-		expect(statusNote({ needs_follow_up: true, lane: 'working' })).toBe('You will be asked for a day to call back.');
-		expect(statusNote({ needs_follow_up: false, lane: 'meeting' })).toBe('You will be asked for the meeting day.');
+		// Review 8.9: the words follow the outcome; only a call-back is "to call back".
+		expect(statusNote({ needs_follow_up: true, lane: 'working' })).toBe('Pick the day to follow up below.');
+		expect(statusNote({ code: 'CB', needs_follow_up: true, lane: 'working' })).toBe('Pick the day to call back below.');
+		expect(statusNote({ needs_follow_up: false, lane: 'meeting' })).toBe('Pick the meeting day below.');
 		expect(statusNote({ needs_follow_up: false, lane: 'closed' })).toContain('takes it out of your queue');
 		expect(statusNote({ needs_follow_up: false, lane: 'working' })).toBe('');
 	});

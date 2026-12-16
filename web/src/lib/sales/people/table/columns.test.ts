@@ -164,7 +164,7 @@ describe('words', () => {
 		expect(statusNeedsMore(statuses[0], 'CB')).toBe(false);
 		expect(statusNeedsMore(statuses[1], 'NEW')).toBe(true); // a day
 		expect(statusNeedsMore(statuses[2], 'NEW')).toBe(true); // a meeting time
-		expect(statusNeedsMore(statuses[3], 'MS')).toBe(true); // a reason after a meeting
+		expect(statusNeedsMore(statuses[3], 'MS')).toBe(false); // D3: the closed status is the reason
 		expect(statusNeedsMore(statuses[3], 'CB')).toBe(false);
 		expect(statusNeedsMore(statuses[4], 'MS')).toBe(false); // onboarded needs none
 	});

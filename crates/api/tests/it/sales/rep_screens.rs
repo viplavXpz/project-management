@@ -50,7 +50,8 @@ async fn the_lead_page_has_the_last_note_the_try_limit_the_status_by_name_and_th
     let b = get_person(&h, w.rep_a, p).await;
     assert!(b["last_note"].is_null(), "{b}");
     assert_eq!(b["status"], "UNKNOWN");
-    assert_eq!(b["status_code"], "UNKNOWN");
+    // UX review 2.4: the shown code of "New lead" is NEW; its key stays UNKNOWN.
+    assert_eq!(b["status_code"], "NEW");
     assert_eq!(b["status_label"], "New lead");
     // The studio's retry rule: five tries by default.
     assert_eq!(b["tries_max"], 5);

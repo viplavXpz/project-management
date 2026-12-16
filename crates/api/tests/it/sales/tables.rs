@@ -1184,7 +1184,8 @@ async fn today_takes_filters_inside_each_section_and_no_sort(pool: PgPool) {
         .iter()
         .map(|s| s["key"].as_str().unwrap())
         .collect();
-    assert_eq!(keys, ["due", "timed", "retry", "fresh"]);
+    // D1: Replied comes first.
+    assert_eq!(keys, ["replied", "due", "timed", "retry", "fresh"]);
     let names = |b: &Value, key: &str| -> Vec<String> {
         b["sections"]
             .as_array()
@@ -1232,8 +1233,9 @@ async fn today_takes_filters_inside_each_section_and_no_sort(pool: PgPool) {
     );
     // The new fields ride on the items; tries_max at the top.
     assert_eq!(b["tries_max"], 5);
-    assert_eq!(b["sections"][0]["items"][0]["tries"], 3);
-    assert_eq!(b["sections"][0]["items"][0]["lane"], "working");
+    // Section 1 is "due" (Replied, D1, is first and empty).
+    assert_eq!(b["sections"][1]["items"][0]["tries"], 3);
+    assert_eq!(b["sections"][1]["items"][0]["lane"], "working");
     // Another rep's data stays out of a rep's Today, filtered or not.
     let (_, other) = get(&h, w.rep_b, "/api/sales/today?f=tries:gte:0").await;
     assert!(
@@ -1715,7 +1717,8 @@ async fn today_with_filters_answers_and_a_bad_rep_id_is_still_a_400(pool: PgPool
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{b}");
-    assert_eq!(b["sections"][0]["items"][0]["name"], "Due One");
+    // Section 1 is "due" (Replied, D1, is first and empty).
+    assert_eq!(b["sections"][1]["items"][0]["name"], "Due One");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

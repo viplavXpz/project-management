@@ -215,6 +215,8 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
             "health_reason",
             "id",
             "job_type",
+            // UX D4.
+            "milestone_order",
             "name",
             "plan_status",
             "plan_update",

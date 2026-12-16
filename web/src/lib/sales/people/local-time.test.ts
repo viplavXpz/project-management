@@ -6,13 +6,13 @@ const now = new Date('2026-12-01T09:56:00Z');
 
 describe('localTime', () => {
 	it('reads the time of day in the zone, in the portal wording', () => {
-		expect(localTime('Asia/Kolkata', now)).toBe('3:26 pm');
-		expect(localTime('Europe/London', now)).toBe('9:56 am');
-		expect(localTime('America/New_York', now)).toBe('4:56 am');
+		expect(localTime('Asia/Kolkata', now)).toBe('15:26');
+		expect(localTime('Europe/London', now)).toBe('09:56');
+		expect(localTime('America/New_York', now)).toBe('04:56');
 	});
 	it('handles midnight and noon', () => {
-		expect(localTime('UTC', new Date('2026-12-01T00:05:00Z'))).toBe('12:05 am');
-		expect(localTime('UTC', new Date('2026-12-01T12:00:00Z'))).toBe('12:00 pm');
+		expect(localTime('UTC', new Date('2026-12-01T00:05:00Z'))).toBe('00:05');
+		expect(localTime('UTC', new Date('2026-12-01T12:00:00Z'))).toBe('12:00');
 	});
 	it('is empty for an unknown zone', () => {
 		expect(localTime('Mars/Base', now)).toBe('');

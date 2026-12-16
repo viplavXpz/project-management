@@ -120,7 +120,7 @@ describe('linkName', () => {
 	it('names the place each item is fixed in', () => {
 		expect(linkName(GOOGLE(), ALL)).toBe('Open Email and calendar');
 		expect(linkName(CALLING_REPS(), ALL)).toBe('Open Calling');
-		expect(linkName(INVITE(), ALL)).toBe('Open People');
+		expect(linkName(INVITE(), ALL)).toBe('Open Staff');
 	});
 	it('none for what only the server owner can change', () => {
 		for (const id of ['calling_server', 'whatsapp_real', 'email_notices', 'ai_helper']) expect(linkName(SERVER(id, false), ALL), id).toBeNull();
@@ -129,7 +129,7 @@ describe('linkName', () => {
 	it('I1: none for a page the person may not open (its path is not in their Settings menu)', () => {
 		const people = (h: string) => h.startsWith('/settings/people');
 		expect(linkName(CALLING_REPS(), people)).toBeNull();
-		expect(linkName(INVITE(), people)).toBe('Open People');
+		expect(linkName(INVITE(), people)).toBe('Open Staff');
 	});
 });
 

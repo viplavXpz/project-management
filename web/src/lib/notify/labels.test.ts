@@ -31,7 +31,7 @@ describe('category labels', () => {
 describe('switch and bell wording', () => {
 	it('names a switch by channel and category', () => {
 		expect(switchLabel('email', 'reviews')).toBe('Email for Reviews');
-		expect(switchLabel('whatsapp', 'recorded_for_you')).toBe('WhatsApp for Decisions recorded for you');
+		expect(switchLabel('whatsapp', 'recorded_for_you')).toBe('WhatsApp for Your answers by phone or email');
 	});
 	it('says how many are unread', () => {
 		expect(bellLabel(0)).toBe('Notifications');
@@ -45,6 +45,7 @@ describe('ago', () => {
 		expect(ago('2026-12-05T09:59:50Z', now)).toBe('just now');
 		expect(ago('2026-12-05T09:55:00Z', now)).toBe('5 min ago');
 		expect(ago('2026-12-05T07:00:00Z', now)).toBe('3 h ago');
-		expect(ago('2026-12-02T07:00:00Z', now, 'Asia/Kolkata')).toBe('2 Dec');
+		// The one short day form (review 2.2): the weekday too, the year only for another year.
+		expect(ago('2026-12-02T07:00:00Z', now, 'Asia/Kolkata')).toBe('Wed 2 Dec');
 	});
 });

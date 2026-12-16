@@ -209,7 +209,7 @@ async fn the_plan_message_says_the_clients_dates_only(pool: PgPool) {
         .unwrap();
     assert!(
         mail.text
-            .contains("confirm the plan by Thu 3 Dec. The plan: Lighting: Thu 10 Dec."),
+            .contains("confirm them by Thu 3 Dec. The plan: Lighting: Thu 10 Dec."),
         "{}",
         mail.text
     );
@@ -247,11 +247,13 @@ async fn a_question_about_the_plan_reaches_the_contact(pool: PgPool) {
         .await
         .unwrap()
     };
-    // No contact: the studio people who can send the plan.
+    // No contact named: UX review 11.1, the person the client sees hears it (nobody started
+    // the project here, so the Admin).
     ask("See https://evil.example now").await;
     fanout(&w, t0()).await;
     let all = notices(&w).await;
-    assert_eq!(all.len(), 2, "Admin and Lead: {all:?}");
+    assert_eq!(all.len(), 1, "the Admin: {all:?}");
+    assert_eq!(notices_of(&all, w.admin).len(), 1, "{all:?}");
     assert!(all.iter().all(|n| n.2 == "plan_question"));
     assert_eq!(
         all[0].3,
@@ -268,7 +270,7 @@ async fn a_question_about_the_plan_reaches_the_contact(pool: PgPool) {
         .unwrap();
     ask("Can Friday move?").await;
     fanout(&w, t0()).await;
-    assert_eq!(notices_of(&notices(&w).await, w.lead).len(), 2);
+    assert_eq!(notices_of(&notices(&w).await, w.lead).len(), 1);
     assert_eq!(notices_of(&notices(&w).await, w.admin).len(), 1);
     // Closed before the messages went: they do not go.
     sqlx::query("update app.projects set plan_status = 'draft' where id = $1")
@@ -281,5 +283,5 @@ async fn a_question_about_the_plan_reaches_the_contact(pool: PgPool) {
         .await
         .unwrap();
     let r = deliver(&w, t0()).await;
-    assert_eq!((r.sent, r.cancelled), (0, 3));
+    assert_eq!((r.sent, r.cancelled), (0, 2));
 }

@@ -448,7 +448,8 @@ async fn later_today_inside_working_hours_comes_back_three_hours_on(pool: PgPool
     let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
     assert_eq!(names(&today, "timed"), ["Anita Rao"], "{today}");
     let i = item(&today, "Anita Rao");
-    assert_eq!(i["reason"], "2:07 pm");
+    // The app's one 24-hour clock (UX review 2.2).
+    assert_eq!(i["reason"], "14:07");
     assert_eq!(i["due_at"], json!(ist((2026, 12, 9), 14, 7)));
     // The remark is on the timeline with the call.
     assert_eq!(

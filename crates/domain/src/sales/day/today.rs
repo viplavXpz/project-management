@@ -177,13 +177,14 @@ mod tests {
         assert_eq!(r(SectionKey::Due, Some(today), None, 0), "today");
         assert_eq!(
             r(SectionKey::Timed, Some(today), Some(t(15, 30)), 0),
-            "3:30 pm"
+            "15:30"
         );
         assert_eq!(r(SectionKey::Retry, None, None, 2), "attempt 3 of 4");
         assert_eq!(r(SectionKey::Fresh, None, None, 0), "new");
-        assert_eq!(time_text(t(11, 5)), "11:05 am");
-        assert_eq!(time_text(t(12, 0)), "12:00 pm");
-        assert_eq!(time_text(t(0, 15)), "12:15 am");
+        // The app's one 24-hour clock (UX review 2.2).
+        assert_eq!(time_text(t(11, 5)), "11:05");
+        assert_eq!(time_text(t(12, 0)), "12:00");
+        assert_eq!(time_text(t(0, 15)), "00:15");
     }
 
     #[test]

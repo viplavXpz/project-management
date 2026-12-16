@@ -86,11 +86,12 @@ describe('buildStatusBody', () => {
 		const r = buildStatusBody(MS, { ...EMPTY_INPUT, meetingDay: '2026-12-10', meetingTime: '15:30' }, 'CB');
 		expect(r.ok && r.body.meeting_at).toBe('2026-12-10T10:00:00.000Z');
 	});
-	it('needs a reason when leaving a meeting for not interested', () => {
-		expect(buildStatusBody(NI, EMPTY_INPUT, 'MS')).toEqual({ ok: false, error: 'reason_required' });
+	// D3 (owner, 15 Dec): the closed status is the reason, so leaving a meeting for a closed status
+	// asks for nothing more; a reason typed by an older screen is still sent.
+	it('needs no reason when leaving a meeting for not interested: the closed status is the reason', () => {
+		expect(buildStatusBody(NI, EMPTY_INPUT, 'MS')).toEqual({ ok: true, body: { code: 'NI' } });
 		const r = buildStatusBody(NI, { ...EMPTY_INPUT, reason: ' Budget ' }, 'MS');
 		expect(r).toEqual({ ok: true, body: { code: 'NI', lost_reason: 'Budget' } });
-		// Not needed from an ordinary status, but kept if given.
 		expect(buildStatusBody(NI, EMPTY_INPUT, 'CB')).toEqual({ ok: true, body: { code: 'NI' } });
 	});
 	it('ignores a follow-up date for a status that does not keep one', () => {

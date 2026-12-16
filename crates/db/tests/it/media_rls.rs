@@ -97,6 +97,13 @@ async fn world(pool: PgPool) -> World {
     let omar = s.client(falcon, "Omar", "omar@falcon.com").await.unwrap();
     let p1 = s.project(kestrel, "KES-1", "Alpha").await.unwrap();
     let p2 = s.project(falcon, "FAL-1", "Beta").await.unwrap();
+    // UX D4: a new project keeps its milestones in date order and renumbers them; these tests
+    // place milestones at chosen positions, so their projects keep the order by hand.
+    sqlx::query("update app.projects set milestone_order = 'manual' where id = any($1)")
+        .bind(vec![p1.as_uuid(), p2.as_uuid()])
+        .execute(&db.admin)
+        .await
+        .unwrap();
     s.assign(p1, artist).await.unwrap();
     for (project, user) in [(p1, riya), (p1, dev), (p2, omar)] {
         s.member(project, user, Some(client_role), MemberStatus::Active)

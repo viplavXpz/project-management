@@ -85,7 +85,7 @@ describe('notes and words', () => {
 		expect(theirTime({ local_time: '2:40 pm', inside_hours: false }, '11:20 am')).toBe('2:40 pm, outside working hours');
 	});
 	it('a follow-up day', () => {
-		expect(followUpText('2026-12-14', '10:30:00')).toBe('Mon 14 Dec 10:30');
+		expect(followUpText('2026-12-14', '10:30:00')).toBe('Mon 14 Dec, 10:30');
 		expect(followUpText(null)).toBe('');
 	});
 });

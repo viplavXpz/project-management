@@ -379,9 +379,11 @@ fn powers_table() {
             ClientPowers::default()
         );
     }
+    // UX review 12.2: "Anyone at the client" lets the reviewer send her own comments; asking
+    // for a round beyond the agreed ones stays with `extra_round.request`.
     assert_eq!(
         client_powers(&reviewer, p, SendMode::AnyMember),
-        powers(true, true, false, true)
+        powers(true, true, false, false)
     );
     assert_eq!(
         client_powers(&reviewer, p, SendMode::ClientLeadOnly),
@@ -449,7 +451,11 @@ fn round_counting_table() {
     let p = ProjectId::new();
     let reviewer_any = client_powers(&client_with(CLIENT_REVIEWER, p), p, SendMode::AnyMember);
     assert_eq!(may_send(&reviewer_any, SendKind::Included), Ok(()));
-    assert_eq!(may_send(&reviewer_any, SendKind::Extra), Ok(()));
+    // UX review 12.2: an extra round is the client lead's to ask for.
+    assert_eq!(
+        may_send(&reviewer_any, SendKind::Extra),
+        Err("extra_round_needs_lead")
+    );
     let reviewer_lead_only = client_powers(
         &client_with(CLIENT_REVIEWER, p),
         p,

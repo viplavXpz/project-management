@@ -133,7 +133,8 @@ describe('history_lines_per_audience', () => {
 			happened_on: '2026-12-03',
 			facts: { client_number: 1 }
 		});
-		expect(line(released, 'client')).toEqual({ text: 'Final files delivered: Final 1' });
+		// UX review 11.5: the client's words, "Final files (set 1)", and "replaced" rather than "taken back".
+		expect(line(released, 'client')).toEqual({ text: 'Final files (set 1) delivered' });
 		const withdrawn = client({
 			kind: 'finals_withdrawn',
 			by: { side: 'studio' },
@@ -141,11 +142,11 @@ describe('history_lines_per_audience', () => {
 			facts: { client_number: 1, reason: 'Wrong colour grade, corrected files follow.' }
 		});
 		expect(line(withdrawn, 'client')).toEqual({
-			text: 'Final 1 taken back by the studio',
+			text: 'Final files (set 1) were replaced',
 			detail: '“Wrong colour grade, corrected files follow.”'
 		});
 		const labelled = client({ kind: 'finals_released', by: { side: 'studio' }, facts: { client_number: 2, label: 'Hero shots' } });
-		expect(line(labelled, 'client').text).toBe('Final files delivered: Final 2: Hero shots');
+		expect(line(labelled, 'client').text).toBe('Final files (set 2): Hero shots delivered');
 	});
 
 	it('names the recorder for the studio and tells client people from studio people (P-11)', () => {

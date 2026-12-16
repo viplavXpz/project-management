@@ -49,6 +49,7 @@ export const LABELS: Record<string, string> = {
 	'milestone.created': 'Added a milestone',
 	'milestone.deleted': 'Deleted a milestone',
 	'milestone.reordered': 'Reordered milestones',
+	'milestone.order_set': 'Changed how the milestones are ordered (by date or by hand)',
 	'task.created': 'Added a task',
 	'task.deleted': 'Deleted a task',
 	'studio_note.posted': 'Posted a studio note',
@@ -157,6 +158,7 @@ export const LABELS: Record<string, string> = {
 	'sales.calling_user_changed': "Changed a rep's calling setup",
 	'sales.import_started': 'Started an import of sales leads',
 	'sales.import_undone': 'Undid an import of sales leads',
+	'sales.apollo_fetch_started': 'Asked Apollo for missing emails or phone numbers',
 	'sales.onboarded': 'Onboarded a sales company as a client',
 	'sales.exported': 'Exported the sales numbers',
 

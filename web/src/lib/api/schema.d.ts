@@ -8583,6 +8583,13 @@ export interface components {
         MilestoneKind: "review" | "internal" | "delivery";
         /** @description Documentation-only union: the studio shape for studio users, the client shape for clients. */
         MilestoneListDoc: components["schemas"]["MilestoneStudioView"][] | components["schemas"]["MilestoneClientView"][];
+        MilestoneOrderBody: {
+            /**
+             * @description `date`: by start date, Final delivery last (sorted now and after every change); `manual`:
+             *     as it stands, moved by hand.
+             */
+            order: string;
+        };
         /** @description One milestone's review as client users read it. */
         MilestoneReviewClient: {
             /** Format: int32 */
@@ -9102,11 +9109,8 @@ export interface components {
             file_id?: string | null;
         };
         OrderBody: {
-            /**
-             * @description `date`: by start date, Final delivery last (sorted now and after every change); `manual`:
-             *     as it stands, moved by hand.
-             */
-            order: string;
+            /** @description List ids, highest priority first. */
+            ids: string[];
         };
         /** @description A date change waiting for the client. */
         OverviewChange: {
@@ -18140,7 +18144,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["OrderBody"];
+                "application/json": components["schemas"]["MilestoneOrderBody"];
             };
         };
         responses: {

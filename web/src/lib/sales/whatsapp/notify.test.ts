@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { inboxTitle, replyNotice } from './notify';
 
 describe('inbox notices', () => {
+	// Review 5.2: the count goes in front of the page's own title, never instead of it.
 	it('the_title_shows_the_count_only_when_something_waits', () => {
-		expect(inboxTitle(3)).toBe('Inbox (3)');
-		expect(inboxTitle(0)).toBeNull();
+		expect(inboxTitle(3, 'Meena Iyer · Sales')).toBe('(3) Meena Iyer · Sales');
+		expect(inboxTitle(0, 'Meena Iyer · Sales')).toBe('Meena Iyer · Sales');
+		// A count already in front is replaced, and gone at 0.
+		expect(inboxTitle(5, '(3) Meena Iyer · Sales')).toBe('(5) Meena Iyer · Sales');
+		expect(inboxTitle(0, '(3) Meena Iyer · Sales')).toBe('Meena Iyer · Sales');
 	});
 
 	it('a_toast_in_front_and_a_browser_notice_in_the_background', () => {

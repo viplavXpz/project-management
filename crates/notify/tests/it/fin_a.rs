@@ -251,7 +251,8 @@ async fn first_messages_name_the_same_due_day(pool: PgPool) {
     let mail = w.email.sent();
     let m = mail
         .iter()
-        .find(|m| m.subject.contains("ready for your review"))
+        // UX review 11.6: "… is ready for you".
+        .find(|m| m.subject.contains("is ready for you"))
         .unwrap();
     assert!(m.text.contains("Thu 3 Dec"), "{}", m.text);
     assert_eq!(said(&w, d(12, 2)).await.needs_you, Some(d(12, 3)));

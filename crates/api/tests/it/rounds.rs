@@ -509,7 +509,13 @@ pub(crate) mod slice_b {
             .unwrap();
         w.draft(w.items[0], w.kiran).await;
         assert_eq!(w.panel(&w.kiran_s).await["round_next"]["extra"], true);
-        let (status, body) = w.send(&w.kiran_s, &[]).await;
+        // UX review 12.2: asking for a round beyond the agreed ones is the client lead's; the
+        // reviewer who wrote the comment cannot send it as an extra round.
+        assert_eq!(
+            w.send(&w.kiran_s, &[]).await,
+            unprocessable("extra_round_needs_lead")
+        );
+        let (status, body) = w.send(&w.riya_s, &[]).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["extra"], true);
         let studio = w.panel(&w.lena_s).await;
@@ -575,7 +581,7 @@ pub(crate) mod slice_b {
         );
         // A second extra round, accepted: it counts.
         w.draft(w.items[1], w.kiran).await;
-        w.send(&w.kiran_s, &[]).await;
+        assert_eq!(w.send(&w.riya_s, &[]).await.0, StatusCode::OK);
         let request = w.panel(&w.lena_s).await["request_id"]
             .as_str()
             .unwrap()
@@ -601,16 +607,22 @@ pub(crate) mod slice_b {
             .execute(&w.h.db.admin)
             .await
             .unwrap();
+        // UX review 12.2: "Anyone at the client" lets the reviewer send her own comments, but
+        // asking for a round beyond the agreed ones stays with the client lead.
         assert_eq!(
             w.panel(&w.kiran_s).await["powers"],
-            json!({"comment": true, "send": true, "approve": false, "request_extra": true})
+            json!({"comment": true, "send": true, "approve": false, "request_extra": false})
         );
         w.draft(w.items[0], w.kiran).await;
         assert_eq!(w.send(&w.kiran_s, &[]).await.0, StatusCode::OK);
         // Owner answer 1 (2 Dec 2026): only once the studio started is the next send a new round.
         w.start_work().await;
         w.draft(w.items[0], w.kiran).await;
-        let (status, body) = w.send(&w.kiran_s, &[]).await;
+        assert_eq!(
+            w.send(&w.kiran_s, &[]).await,
+            unprocessable("extra_round_needs_lead")
+        );
+        let (status, body) = w.send(&w.riya_s, &[]).await;
         assert_eq!(
             (status, body["extra"].clone()),
             (StatusCode::OK, json!(true))
@@ -627,9 +639,10 @@ pub(crate) mod slice_b {
         );
         w.draft(w.items[1], w.kiran).await;
         assert_eq!(w.send(&w.kiran_s, &[]).await, unprocessable("cannot_send"));
+        // UX review 12.2: a send-only role sends nobody's comments but its own (it writes none).
         assert_eq!(
             w.send(&w.sender_s, &[]).await,
-            unprocessable("extra_round_needs_lead")
+            unprocessable("not_your_comments")
         );
         // CLIENT-8: not while the first extra round waits; once the studio answered, she can.
         assert_eq!(

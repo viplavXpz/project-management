@@ -964,9 +964,19 @@ async fn studio_people_on_a_project_can_be_listed_and_removed(pool: PgPool) {
     let list = format!("{project}/studio-people");
     let (status, body) = call(h, Method::GET, &list, &w.asha_s, None).await;
     assert_eq!(status, StatusCode::OK);
+    // UX 10.7: each person's role, and whether they lead the project (its contact), made it,
+    // or reach every project by their role.
     assert_eq!(
         body,
-        json!([{"user_id": wk.arjun, "name": "Arjun", "is_freelancer": false}])
+        json!([{
+            "user_id": wk.arjun,
+            "name": "Arjun",
+            "is_freelancer": false,
+            "role_name": "Artist (limited)",
+            "contact": false,
+            "creator": false,
+            "reaches_all": false
+        }])
     );
     // Clients never see it.
     assert_eq!(

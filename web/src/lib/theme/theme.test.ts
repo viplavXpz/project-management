@@ -85,7 +85,11 @@ describe('theme', () => {
 
 	it('the_input_look_has_its_own_name_so_a_label_is_never_drawn_as_a_box', () => {
 		expect(tokens).not.toMatch(/^\.field\b/m);
-		const other = files.filter((f) => /<(?!input|select|textarea)[a-z]+\s[^<>]*class="input\b/.test(f.text)).map((f) => f.name);
+		// A contenteditable `role="textbox"` (the template editor's codes as chips, review 2.3) is a
+		// real input, so it may wear the input look.
+		const other = files
+			.filter((f) => [...f.text.matchAll(/<(?!input|select|textarea)[a-z]+\s[^<>]*>/g)].some((m) => /class="input\b/.test(m[0]) && !/role="textbox"/.test(m[0])))
+			.map((f) => f.name);
 		expect(other).toEqual([]);
 	});
 

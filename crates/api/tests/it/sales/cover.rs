@@ -102,7 +102,8 @@ async fn during_cover_the_covering_rep_sees_and_can_wrap_up_the_due_people_only(
     assert_eq!(body["covering_name"], json!("Rina Rep"));
 
     let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
-    assert_eq!(totals(&today), [1, 1, 1, 0], "{today}");
+    // D1: Replied comes first (nobody replied here).
+    assert_eq!(totals(&today), [0, 1, 1, 1, 0], "{today}");
     assert_eq!(
         item(&today, "Due")["reason"],
         json!("today · covering for Ravi Rep")
@@ -172,7 +173,7 @@ async fn ownership_does_not_change_and_after_the_cover_they_are_gone_again(pool:
         StatusCode::NOT_FOUND
     );
     let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
-    assert_eq!(totals(&today), [0, 0, 0, 0]);
+    assert_eq!(totals(&today), [0, 0, 0, 0, 0]);
     let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
     assert_eq!(
         item(&today, "Due")["reason"],

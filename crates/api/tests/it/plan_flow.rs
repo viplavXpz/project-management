@@ -326,11 +326,24 @@ async fn milestone_crud_reorder_and_status_are_audited(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
     let (_, list) = call(&w, Method::GET, &base, &w.lena_s, None).await;
-    assert_eq!(
-        list[0]["name"], "Grading",
-        "the last milestone is now first"
-    );
-    assert_eq!(list[3]["name"], "Modelling");
+    let got: Vec<String> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(got, ids, "the last milestone is now first");
+    // UX D4: a new project starts in date order; putting rows in order by hand makes it the
+    // order by hand from then on, so the order given stays.
+    let (_, project) = call(
+        &w,
+        Method::GET,
+        &format!("/api/projects/{}", w.p1),
+        &w.lena_s,
+        None,
+    )
+    .await;
+    assert_eq!(project["milestone_order"], "manual");
     assert_eq!(
         call(
             &w,

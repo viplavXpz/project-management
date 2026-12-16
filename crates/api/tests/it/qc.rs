@@ -963,20 +963,35 @@ async fn my_work_lists_the_drafts_that_came_back(pool: PgPool) {
             .0,
         StatusCode::OK
     );
-    for (s, mine, may) in [(&fon_s, true, false), (&t.w.arun_s, false, true)] {
-        let rows = t.drafts(s).await;
+    // UX 10.4: the colleague who passed it is not told it is theirs to share; the maker sees it,
+    // and the Lead, who may share it, has it.
+    for (s, mine, may) in [(&fon_s, true, false), (&t.w.lena_s, false, true)] {
+        let rows: Vec<Value> = t
+            .drafts(s)
+            .await
+            .into_iter()
+            .filter(|r| r["version_id"] == json!(v))
+            .collect();
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0]["state"], "passed");
         assert_eq!(rows[0]["made_by_me"], mine);
         assert_eq!(rows[0]["may_share"], may);
     }
+    assert!(t.drafts(&t.w.arun_s).await.is_empty(), "the checker");
     // Its share waits: nothing to do.
     let uri = t.w.vv(v, "share");
     let (status, body) = t.w.call(Method::POST, &uri, &t.w.arun_s, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(t.drafts(&t.w.arun_s).await.is_empty());
     t.w.call(Method::DELETE, &uri, &t.w.arun_s, None).await;
-    assert_eq!(t.drafts(&t.w.arun_s).await.len(), 1);
+    // Taken back, it waits to be shared again: on the Lead's list (UX 10.4: not the checker's).
+    assert!(t.drafts(&t.w.arun_s).await.is_empty());
+    let lenas = t.drafts(&t.w.lena_s).await;
+    assert_eq!(
+        lenas.iter().filter(|r| r["version_id"] == json!(v)).count(),
+        1,
+        "{lenas:?}"
+    );
     // A newer draft takes its place.
     version(&t.w, 4, t.arun, &[]).await;
     assert!(t.drafts(&t.w.arun_s).await.is_empty());

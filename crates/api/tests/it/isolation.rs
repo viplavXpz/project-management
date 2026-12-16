@@ -445,6 +445,8 @@ async fn studio_project_detail_includes_code_and_company_but_client_detail_does_
             "turn": "studio",
             "share_by": "artist",
             "qc_required": false,
+            // UX D4: a new project's milestones follow their start dates.
+            "milestone_order": "date",
         })
     );
 
@@ -482,6 +484,7 @@ async fn admin_sees_all_projects_of_studio_but_not_other_studios(pool: PgPool) {
             "feedback_send_mode",
             "health",
             "id",
+            "milestone_order",
             "name",
             "plan_status",
             "qc_required",

@@ -25,8 +25,12 @@ async fn review_ready_reaches_senders_and_approvers(pool: PgPool) {
     assert_eq!(all.len(), 2, "{all:?}");
     let riya = &notices_of(&all, w.riya)[0];
     assert_eq!(riya.2, "review_ready");
-    assert_eq!(riya.3, "Kestrel film: Lighting V3 is ready for your review");
-    assert_eq!(riya.4, "Please send your feedback by Fri 4 Dec.");
+    // UX review 11.6: "Version 3" and the two answers, as the portal says them.
+    assert_eq!(riya.3, "Kestrel film: Lighting, Version 3 is ready for you");
+    assert_eq!(
+        riya.4,
+        "Have a look, then approve it or send your changes by Fri 4 Dec.\nIf you approve it, we move on to the next step. If you send changes, we make them and show you a new version; sending uses one of your feedback rounds."
+    );
     assert_eq!(
         riya.5,
         format!("/projects/{}/versions/{}", w.project, w.version)

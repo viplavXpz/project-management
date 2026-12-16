@@ -2319,13 +2319,22 @@ mod tests {
             label: "Final 1".into(),
             reason: "A frame was missing.".into(),
         });
-        assert_eq!(c.body, "The studio took back Final 1: A frame was missing.");
+        // UX review 11.6: the portal's words and what happens next.
+        assert_eq!(
+            c.body,
+            "We took Final 1 back to replace it: A frame was missing.\nThe Files tab in your project shows the files to use; we tell you when the new ones are ready."
+        );
         assert!(!c.body.contains(".."));
         let c = compose_client(&EventFacts::FinalsReleased {
             project: lumen(),
             label: "Final 1.".into(),
         });
-        assert_eq!(c.body, "Final 1.");
+        // UX review 11.6: what happens next, in the portal's words; still no double stop.
+        assert_eq!(
+            c.body,
+            "Final 1.\nThey are under Files in your project: press Download beside each file."
+        );
+        assert!(!c.body.contains(".."));
     }
 
     #[test]
@@ -2357,9 +2366,10 @@ mod tests {
             reason: "Late pack shots.".into(),
             due_on: None,
         });
+        // UX review 11.6: the portal's Yes or No, and what a No means.
         assert_eq!(
             c.body,
-            "Currently planned for Sat 12 Dec. Reason: \"Late pack shots\". Approve or decline it in the portal."
+            "It is planned for Sat 12 Dec now. Reason: \"Late pack shots\". Answer Yes or No in the portal.\nIf you say no, Lighting stays on Sat 12 Dec."
         );
     }
 
@@ -2629,9 +2639,10 @@ mod tests {
         let (c, t) = hero(d(12, 5), Some(d(12, 22)));
         assert_eq!(c.title, "Due Mon 7 Dec: review Hero film by 18:00 IST");
         assert_eq!(t.when, "due Mon 7 Dec");
+        // UX review 11.6: approving is an answer too.
         assert_eq!(
             c.body,
-            "Lumen film: Please send your feedback by Mon 7 Dec, 18:00 IST."
+            "Lumen film: Please approve it, or send your changes by Mon 7 Dec, 18:00 IST."
         );
         let (c, _) = hero(d(12, 6), None);
         assert_eq!(c.title, "Tomorrow: review Hero film by 18:00 IST");
@@ -2847,12 +2858,16 @@ mod tests {
             "Asha",
             1,
         );
-        assert_eq!(c.title, "Lumen film: Lighting V3 is ready for your review");
-        assert_eq!(c.body, "Please send your feedback by Tue 1 Dec.");
+        // UX review 11.6: "Version 3", as the portal says it.
+        assert_eq!(c.title, "Lumen film: Lighting, Version 3 is ready for you");
+        assert_eq!(
+            c.body,
+            "Have a look, then approve it or send your changes by Tue 1 Dec.\nIf you approve it, we move on to the next step. If you send changes, we make them and show you a new version; sending uses one of your feedback rounds."
+        );
         let wa = c.whatsapp.unwrap();
         assert_eq!(
             wa.params,
-            vec!["Asha", "Lumen film", "Lighting V3", "by Tue 1 Dec"]
+            vec!["Asha", "Lumen film", "Lighting, Version 3", "by Tue 1 Dec"]
         );
         let c = compose(
             &EventFacts::FeedbackArrived {

@@ -106,7 +106,11 @@ async fn plan_sent_to_confirmers(pool: PgPool) {
     let n = of_event(&all, w.riya, "plan_sent")[0];
     assert_eq!(n.3, "Kestrel film: the plan is ready for you to confirm");
     // QA-10: due two working days after sending (Tue 1 Dec -> Thu 3 Dec).
-    assert_eq!(n.4, "Check the dates and confirm the plan by Thu 3 Dec.");
+    // UX review 11.6: the portal's words, and what confirming means.
+    assert_eq!(
+        n.4,
+        "Check the dates and confirm them by Thu 3 Dec.\nOnce you confirm, we keep to these dates and ask you before changing any."
+    );
     // SPEC-9: the plan on the project page.
     assert_eq!(n.5, format!("/projects/{}#plan", w.project));
     assert_eq!(all.len(), 2);
@@ -157,7 +161,8 @@ async fn date_change_request_to_deciders_with_reason(pool: PgPool) {
     );
     assert_eq!(
         n.4,
-        "Currently planned for Thu 10 Dec. Reason: \"The pack shots arrived late\". Approve or decline it by Thu 3 Dec."
+        // UX review 11.6: the portal's Yes or No, and what a No means.
+        "It is planned for Thu 10 Dec now. Reason: \"The pack shots arrived late\". Answer Yes or No by Thu 3 Dec.\nIf you say no, Lighting stays on Thu 10 Dec."
     );
 }
 
@@ -276,7 +281,11 @@ async fn finals_released_to_downloaders(pool: PgPool) {
     assert_eq!(ids(&all, "finals_released"), set(&[w.riya, w.lou]));
     let n = of_event(&all, w.riya, "finals_released")[0];
     assert_eq!(n.3, "Kestrel film: your final files are ready to download");
-    assert_eq!(n.4, "Final 1.");
+    // UX review 11.6: where the files are, in the portal's words.
+    assert_eq!(
+        n.4,
+        "Final 1.\nThey are under Files in your project: press Download beside each file."
+    );
     assert_eq!(n.5, format!("/projects/{}/delivery", w.project));
 }
 
@@ -300,8 +309,12 @@ async fn finals_withdrawn_says_took_back_with_reason(pool: PgPool) {
     let all = notices(&w).await;
     assert_eq!(ids(&all, "finals_withdrawn"), set(&[w.riya, w.lou]));
     let n = of_event(&all, w.riya, "finals_withdrawn")[0];
-    assert_eq!(n.3, "Kestrel film: the studio took back Final 1");
-    assert_eq!(n.4, "The studio took back Final 1: A frame was missing.");
+    // UX review 11.5, 11.6: "replaced", as the portal says it, and what happens next.
+    assert_eq!(n.3, "Kestrel film: Final 1 was replaced");
+    assert_eq!(
+        n.4,
+        "We took Final 1 back to replace it: A frame was missing.\nThe Files tab in your project shows the files to use; we tell you when the new ones are ready."
+    );
 }
 
 /// A final without a file label is still announced, as the client sees it: "Final {number}".
@@ -336,9 +349,16 @@ async fn finals_without_a_label_are_called_final_n(pool: PgPool) {
     fanout(&w, t0()).await;
     let all = notices(&w).await;
     let released = of_event(&all, w.riya, "finals_released")[0];
-    assert_eq!(released.4, "Final 2.");
+    // UX review 11.5: an unlabelled set is "Final files (set 2)", as the portal says it.
+    assert_eq!(
+        released.4,
+        "Final files (set 2).\nThey are under Files in your project: press Download beside each file."
+    );
     let withdrawn = of_event(&all, w.riya, "finals_withdrawn")[0];
-    assert_eq!(withdrawn.3, "Kestrel film: the studio took back Final 2");
+    assert_eq!(
+        withdrawn.3,
+        "Kestrel film: Final files (set 2) was replaced"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1350,6 +1370,9 @@ async fn client_texts_carry_no_studio_data(pool: PgPool) {
     }
     assert!(texts.len() > 30, "{}", texts.len());
     for t in &texts {
+        // UX review 11.1, 11.6: a client email is signed by the studio person the client sees
+        // (here "Ada Admin": no contact is named), so that one name is allowed; nothing else.
+        let t = &t.replace("Ada Admin", "");
         for bad in [
             "Ada",
             "Lena",

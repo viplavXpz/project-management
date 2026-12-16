@@ -308,9 +308,11 @@ async fn digest_is_the_studio_home_by_email(pool: PgPool) {
 
     let s = sections(&w, w.lead, d(12, 8)).await;
     let texts: Vec<&str> = s.needs_you.iter().map(|l| l.text.as_str()).collect();
-    assert_eq!(texts.len(), 3, "{texts:?}");
+    assert_eq!(texts.len(), 4, "{texts:?}");
     // What costs most first: the review nobody can answer is overdue, Grade is due tomorrow.
+    // UX 10.5: a client review that starts with nobody on it comes first, by its start.
     for (text, start) in texts.iter().zip([
+        "Kestrel film: nobody is on Grade yet",
         "Kestrel film: not signed in yet: Lou Lane",
         "Kestrel film: assign 1 comment on Grade V2",
         "Kestrel film: the plan is not sent",
@@ -327,7 +329,7 @@ async fn digest_is_the_studio_home_by_email(pool: PgPool) {
     assert!(
         text.starts_with(
             "Needs you
-- Kestrel film: not signed in yet"
+- Kestrel film: nobody is on Grade yet"
         ),
         "{text}"
     );

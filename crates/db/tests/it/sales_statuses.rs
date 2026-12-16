@@ -34,7 +34,8 @@ async fn shown(db: &TestDb, w: &SalesWorld, key: &str) -> Option<String> {
 async fn every_status_has_a_shown_code_unique_in_the_studio(pool: PgPool) {
     let (db, w) = setup(pool).await;
     assert_eq!(shown(&db, &w, "CB").await.as_deref(), Some("CB"));
-    assert_eq!(shown(&db, &w, "UNKNOWN").await.as_deref(), Some("UNKNOWN"));
+    // UX review 2.4 (0099): "New lead" is shown as NEW; its key stays UNKNOWN.
+    assert_eq!(shown(&db, &w, "UNKNOWN").await.as_deref(), Some("NEW"));
     // The one seeded key longer than twelve.
     assert_eq!(
         shown(&db, &w, "DC_IRRELEVANT").await.as_deref(),

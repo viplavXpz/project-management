@@ -709,7 +709,7 @@ async fn reorder(
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct OrderBody {
+pub struct MilestoneOrderBody {
     /// `date`: by start date, Final delivery last (sorted now and after every change); `manual`:
     /// as it stands, moved by hand.
     pub order: String,
@@ -721,14 +721,14 @@ pub struct OrderBody {
     put, path = "/api/projects/{id}/milestones/order", tag = "planning",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id")),
-    request_body = OrderBody,
+    request_body = MilestoneOrderBody,
     responses((status = 200, body = EditResult), (status = 404), (status = 422))
 )]
 async fn set_order(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path(raw): Path<String>,
-    body: Result<Json<OrderBody>, JsonRejection>,
+    body: Result<Json<MilestoneOrderBody>, JsonRejection>,
 ) -> Result<Json<EditResult>, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::MilestoneEdit, project)?;
@@ -977,7 +977,7 @@ async fn set_status(
         UpdateMilestone,
         ExpectedDates,
         ReorderBody,
-        OrderBody,
+        MilestoneOrderBody,
         AssigneesBody,
         StatusBody,
         AccessEnds

@@ -128,19 +128,22 @@ describe('client bar by state', () => {
 	});
 	it('comments waiting: who wrote them and what it costs', () => {
 		const b = bar({ panel: panel({ drafts: ['a', 'b', 'c'], unsent: [mine, { ...dev, done: true }] }), ticked: 3 });
-		expect(b.main).toEqual({ key: 'send', label: 'Send 3 comments' });
+		// D7 (owner, 16 Dec): "Send for changes" says what it costs (its name keeps the count), and
+		// Approve stays beside it, approving with the comments as notes.
+		expect(b.main).toEqual({ key: 'send', label: 'Send for changes (uses a round)', name: 'Send 3 comments: send for changes (uses a round)' });
+		expect(b.second).toEqual({ key: 'approve', label: 'Approve with these notes (no new round)' });
 		expect(b.note).toEqual(['2 by Dev, 1 by you. Dev is done']);
 		// The cost stands over the button in full words, from the real numbers (ruling 6).
 		expect(b.lead).toEqual([
 			'Sending uses 1 of your 3 feedback rounds. 2 left after this.',
-			'To approve this version, send or delete your comments first',
+			'Or approve it now: your comments go to the studio as notes, and no feedback round is used.',
 			// The answer-by date (ruling 5).
 			'Feedback due Fri 4 Dec'
 		]);
 	});
 	it('counts only what starts ticked (M4)', () => {
 		const b = bar({ panel: panel({ drafts: ['a', 'b', 'c'], unsent: [mine, dev] }), ticked: 1 });
-		expect(b.main?.label).toBe('Send 1 comment');
+		expect(b.main?.name).toBe('Send 1 comment: send for changes (uses a round)');
 		expect(b.note[0]).toContain('Dev is still writing');
 	});
 	it('only a colleague wrote and not everything was opened: quiet (S3)', () => {
@@ -150,13 +153,14 @@ describe('client bar by state', () => {
 	});
 	it('only "Not yet" answers (M10)', () => {
 		const b = bar({ panel: panel({ drafts: ['a'], unsent: [mine] }), ticked: 1, tickedBack: 1 });
-		expect(b.main?.label).toBe('Send 1 change back');
+		expect(b.main?.name).toBe('Send 1 change back: send for changes (uses a round)');
 	});
 	it('a reviewer tells the lead, and may send too', () => {
 		const b = bar({ panel: panel({ drafts: ['a'], unsent: [mine], powers: reviewer, ready: toRiya }), ticked: 1 });
 		expect(b.main?.label).toBe("I'm done, tell Riya");
-		expect(b.second).toEqual({ key: 'send', label: 'Send 1', name: 'Send 1 comment' });
-		expect(b.note[1]).toBe('Riya or you can send.');
+		// UX review 12.2: a reviewer sends only their own comments; the lead sends the rest.
+		expect(b.second).toEqual({ key: 'send', label: 'Send my 1 comment', name: 'Send my 1 comment to the studio' });
+		expect(b.note[1]).toBe('You can send yours. Riya sends the rest.');
 		// A reviewer cannot approve here, so no sentence about approving.
 		expect(b.lead).toEqual(['Sending uses 1 of your 3 feedback rounds. 2 left after this.', 'Feedback due Fri 4 Dec']);
 	});
@@ -197,7 +201,7 @@ describe('client bar by state', () => {
 		// The last round says so; the answer-by date joins the lines over the button.
 		expect(bar({ panel: panel({ ...one, round_next: { number: 3, limit: 3, extra: false } }), ticked: 1, due: 'Feedback due Fri 4 Dec' }).lead).toEqual([
 			'Sending uses 1 of your 3 feedback rounds. None left after this.',
-			'To approve this version, send or delete your comments first',
+			'Or approve it now: your comments go to the studio as notes, and no feedback round is used.',
 			'Feedback due Fri 4 Dec'
 		]);
 		expect(roundCostSentence({ round_next: { number: 1, limit: 1, extra: false } })).toBe('Sending uses 1 of your 1 feedback round. None left after this.');

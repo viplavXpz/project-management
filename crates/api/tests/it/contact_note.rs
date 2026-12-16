@@ -402,7 +402,13 @@ async fn progress_carries_the_contact_only(pool: PgPool) {
     let uri = format!("/api/projects/{}/progress", w.project);
     let (status, none) = w.call(Method::GET, &uri, &w.riya_s, None).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(none.get("contact").is_none(), "no contact, no key: {none}");
+    // UX review 11.1: with no contact named, the client still sees a studio person (the
+    // project's starter, else an Admin: here Asha), by name and email only.
+    assert_eq!(
+        none["contact"],
+        json!({ "name": "Asha", "email": "asha@xperie.nz" }),
+        "{none}"
+    );
     let (status, _) = w.put_contact(&w.asha_s, Some(w.lena.as_uuid())).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, got) = w.call(Method::GET, &uri, &w.riya_s, None).await;
@@ -416,13 +422,14 @@ async fn progress_carries_the_contact_only(pool: PgPool) {
     assert_eq!(keys, vec!["email", "name"]);
     assert_eq!(got["contact"]["name"], "Lena Lead");
     assert!(!got.to_string().contains(&w.lena.as_uuid().to_string()));
-    // A deactivated contact disappears from the client's page.
+    // A deactivated contact disappears from the client's page: the fallback shows instead.
     w.h.studio
         .set_user_status(w.lena, UserStatus::Deactivated)
         .await
         .unwrap();
     let (_, gone) = w.call(Method::GET, &uri, &w.riya_s, None).await;
-    assert!(gone.get("contact").is_none());
+    assert_eq!(gone["contact"]["name"], "Asha", "{gone}");
+    assert!(!gone.to_string().contains("Lena"));
 }
 
 /// Gate C-4: the refusal order (R-S2-3). `invalid_note` comes first; then a switched-off feature

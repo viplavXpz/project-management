@@ -162,11 +162,11 @@ mod tests {
     fn a_meeting_time_reads_in_the_reps_zone() {
         assert_eq!(
             when_label(at(10, 0), "Asia/Kolkata"),
-            "Fri 11 Dec, 3:30 pm IST"
+            "Fri 11 Dec, 15:30 IST"
         );
         assert_eq!(
             when_label(at(10, 0), "Asia/Dubai"),
-            "Fri 11 Dec, 2:00 pm GMT+4"
+            "Fri 11 Dec, 14:00 GMT+4"
         );
     }
 

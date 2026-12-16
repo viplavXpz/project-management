@@ -622,9 +622,15 @@ async fn admin_clears_sign_in_lock(pool: PgPool) {
         Some(&device),
     )
     .await;
-    let code = code_in(&emails(&h, before + 1).await.last().unwrap().text);
-    let (status, _) = verify(&h, &r, &code).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    let mails = emails(&h, before + 1).await;
+    let code = code_in(&mails.last().unwrap().text);
+    let (status, body) = verify(&h, &r, &code).await;
+    // Which mails were read, should the code be another's (a flake seen under load, 16 Dec).
+    let subjects: Vec<_> = mails
+        .iter()
+        .map(|m| (m.to.clone(), m.subject.clone()))
+        .collect();
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body} {subjects:?}");
     // A new browser is no longer slowed either.
     let before = h.email.sent().len();
     let r = request(&h, "riya@kestrel.com", "203.0.113.91").await;
