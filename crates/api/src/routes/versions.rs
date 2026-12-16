@@ -602,7 +602,7 @@ async fn writable(
 
 /// UX review 12.1: whatever their role holds, a freelancer writes versions (and their items) only
 /// on a milestone she works on: one of its people, holding one of its jobs, or holding a comment
-/// on it. Migration 0101 holds the same rule in the database; this gives the clear answer
+/// on it. Migration 0100 holds the same rule in the database; this gives the clear answer
 /// `422 not_your_job` first. Staff are not affected.
 pub(crate) async fn own_job(c: &mut PgConnection, milestone: MilestoneId) -> Result<(), ApiError> {
     let ok: bool = sqlx::query_scalar(
@@ -620,7 +620,7 @@ pub(crate) async fn own_job(c: &mut PgConnection, milestone: MilestoneId) -> Res
 }
 
 /// UX review 12.1: brief files show to the client at once, so a freelancer does not upload them
-/// (a staff member does). Migration 0101 holds the same rule in the database.
+/// (a staff member does). Migration 0100 holds the same rule in the database.
 pub(crate) async fn not_freelancer_brief(c: &mut PgConnection) -> Result<(), ApiError> {
     let freelancer: bool = sqlx::query_scalar("select app.current_user_is_freelancer()")
         .fetch_one(c)
