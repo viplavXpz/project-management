@@ -92,6 +92,8 @@ export interface ImportPersonLine {
 	name: string;
 	company_name: string | null;
 	status: string;
+	/** The status's name ("New lead"); `status` is its key. */
+	status_label?: string;
 	phone: string | null;
 	assigned: boolean;
 }
