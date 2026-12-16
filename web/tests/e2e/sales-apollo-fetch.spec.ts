@@ -1,7 +1,8 @@
 /**
  * "Find numbers and emails" (Apollo, 15 Dec 2026). Written with the feature, NOT run yet (the
- * browser tests wipe the shared test database). The stack runs without APOLLO_API_KEY, so these
- * check what a person sees then: the sales lead's bulk bar offers the button and says plainly
+ * browser tests wipe the shared test database). The stack runs without an Apollo key whatever the
+ * shell holds (playwright.config.ts sets APOLLO_API_KEY blank for its API), so these never reach
+ * Apollo or spend credits, and they check what a person sees then: the sales lead's bulk bar offers the button and says plainly
  * that Apollo is not set up; a rep never sees it. The press itself, the job and the webhook are
  * covered by the API tests (`crates/api/tests/it/sales/apollo_fetch.rs`) with the fake Apollo.
  */
