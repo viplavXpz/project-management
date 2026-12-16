@@ -5077,6 +5077,14 @@ export interface components {
         };
         /** @enum {string} */
         ApprovalStatus: "pending" | "approved" | "declined" | "withdrawn";
+        /** @description D7 (owner decision, 16 Dec 2026): approve with the team's unsent comments as notes. */
+        ApproveBody: {
+            /**
+             * @description Every unsent comment the dialog showed: they go to the studio as notes with the approval,
+             *     using no new feedback round. Absent or empty: a plain approval (refused while drafts wait).
+             */
+            notes?: string[];
+        };
         ApprovedAnswer: {
             milestone_done: boolean;
         };
@@ -6000,8 +6008,9 @@ export interface components {
             agreed_date: string;
             milestone_name: string;
             /**
-             * @description The Lead's one sentence why: the studio note posted since the agreed day. `null` when the
-             *     Lead has not written one (the studio home asks for it).
+             * @description The Lead's one sentence why: the studio note posted since the agreed day. Always set:
+             *     without it the client is not told about the lateness at all (UX review 11.2; the studio
+             *     home asks for it).
              */
             reason?: string | null;
         };
@@ -6558,6 +6567,12 @@ export interface components {
              * @description Active client members with an active account; "Also send to the client" needs one.
              */
             client_logins: number;
+            /**
+             * @description The studio person the client sees: the contact, else whoever started the project, else
+             *     an Admin (UX review 11.1). None when nobody could be it, or when the caller may not see
+             *     studio names (`people.view_artist_names`).
+             */
+            client_sees?: string | null;
             contact?: null | components["schemas"]["ContactPerson"];
             /** @description `CLIENT_NOTIFICATIONS`: whether "Also send to the client" is offered. */
             note_sending: boolean;
@@ -7641,6 +7656,8 @@ export interface components {
         };
         /** @description Who acted, as the client reads it: a client person by name, or "the studio". */
         HistoryActorClient: {
+            /** @description The reader did it: the page says "you" (UX review 11.5). */
+            by_you?: boolean;
             name: string;
             /** @enum {string} */
             side: "client";
@@ -9730,7 +9747,13 @@ export interface components {
             waiting: components["schemas"]["StudioItem"][];
         };
         ProjectPeopleClient: {
+            /**
+             * @description The project lets every member send their own comments ("Anyone at the client"), so the
+             *     page can say what a colleague who only comments may do (UX review 12.2).
+             */
+            members_send: boolean;
             people: components["schemas"]["ProjectPersonClient"][];
+            /** @description Empty unless the caller may invite (`client.invite`): the page is read-only then. */
             roles: components["schemas"]["RoleChoice"][];
         };
         /** @description Documentation-only: the studio or the client shape, by audience. */
@@ -19870,7 +19893,12 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description Optional: approve with notes (D7) */
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["ApproveBody"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -19879,6 +19907,12 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApprovedAnswer"];
                 };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {

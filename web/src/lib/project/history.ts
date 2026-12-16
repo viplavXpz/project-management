@@ -71,6 +71,11 @@ function finalName(f: FinalsFacts): string {
 	return f.label ? `Final ${f.client_number}: ${f.label}` : `Final ${f.client_number}`;
 }
 
+/** The same set of finals in the client's words (UX review 11.5): "Final files (set 1)". */
+function clientFinalName(f: FinalsFacts): string {
+	return f.label ? `Final files (set ${f.client_number}): ${f.label}` : `Final files (set ${f.client_number})`;
+}
+
 /** What a decided date change asked for, with the verb ("agreed" or "declined"). */
 function changeText(f: DateChangeFacts, verb: string, today: string): string {
 	switch (f.change_kind) {
@@ -189,7 +194,10 @@ function clientLine(e: HistoryEntryClient, today: string): HistoryLine {
 	const who = ob
 		? `${viaPhrase(ob.via)}. Added by ${how?.added_by ?? 'the studio'}${added}`
 		: e.by.side === 'client'
-			? `by ${e.by.name}`
+			? // The reader's own act says "you" (UX review 11.5).
+				'by_you' in e.by && e.by.by_you
+				? 'by you'
+				: `by ${e.by.name}`
 			: 'by the studio';
 	const note = quoted(ob?.note);
 	switch (e.kind) {
@@ -203,10 +211,11 @@ function clientLine(e: HistoryEntryClient, today: string): HistoryLine {
 			return line(`${changeText(f, verb, today).replace(' → ', ' to ')}, ${who}`, reasonAndNote(f.reason, ob?.note));
 		}
 		case 'finals_released':
-			return line(`Final files delivered: ${finalName(e.facts as FinalsFacts)}`);
+			return line(`${clientFinalName(e.facts as FinalsFacts)} delivered`);
 		case 'finals_withdrawn': {
 			const f = e.facts as FinalsFacts;
-			return line(`${finalName(f)} taken back by the studio`, quoted(f.reason));
+			// UX review 11.5: "replaced", not studio jargon about taking files back.
+			return line(`${clientFinalName(f)} were replaced`, quoted(f.reason));
 		}
 		default:
 			return reviewLine(e.kind, e.facts as ReviewEventFacts, who, 'the studio', note) ?? line('');

@@ -373,7 +373,12 @@ struct SendPlan<'a> {
     approvals: Vec<(VersionItemId, SlotId, FileId)>,
     round: RoundPlan,
     now: DateTime<Utc>,
+    /// D7: the comments go as notes with the client's approval: a new round is not counted.
+    notes: bool,
 }
+
+/// Why a round of notes sent with an approval is not counted (D7).
+pub const NOTES_NOT_COUNTED: &str = "Notes sent with the approval: no feedback round used.";
 
 /// What the comments of a send do (decided under the project lock).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -476,8 +481,9 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
         sqlx::query(
             "insert into app.rounds (id, studio_id, project_id, milestone_id, version_id, number, \
              extra, sent_by, sent_at, feedback_due_on, arrived_on, comment_count, approved_count, \
-             on_behalf_id) \
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+             on_behalf_id, counted, not_counted_reason, not_counted_by, not_counted_at) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
+             $17, $18)",
         )
         .bind(id.as_uuid())
         .bind(p.t.studio.as_uuid())
@@ -493,6 +499,10 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
         .bind(i32::try_from(p.comments.len()).unwrap_or(i32::MAX))
         .bind(i32::try_from(p.approvals.len()).unwrap_or(i32::MAX))
         .bind(record_id.map(|r| r.as_uuid()))
+        .bind(!p.notes)
+        .bind(p.notes.then_some(NOTES_NOT_COUNTED))
+        .bind(p.notes.then(|| p.by.as_uuid()))
+        .bind(p.notes.then_some(now))
         .execute(&mut *c)
         .await?;
         round = Some((id, number));
@@ -1046,7 +1056,8 @@ pub async fn logged_batch(
 /// A client's Send feedback (D2–D9). Refusals: `nothing_to_send`, `cannot_send`,
 /// `extra_round_needs_lead`, `cannot_approve`, `item_not_in_version`, `not_current_review`,
 /// `review_approved`, `project_archived`, `not_shown` (a chosen draft the dialog did not show),
-/// `pending_comments` (the approvals would complete the review while drafts are left out).
+/// `pending_comments` (the approvals would complete the review while drafts are left out),
+/// `not_your_comments` (someone who may not approve chose a colleague's comment, UX review 12.2).
 pub async fn send(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -1103,6 +1114,23 @@ pub async fn send(
             (kept, left)
         }
     };
+    // UX review 12.2: "Anyone at the client" lets every member send feedback, meaning their
+    // own. Sending a colleague's comments, or the lead's checks, is the lead's to do: someone
+    // who may not approve sends only the comments they wrote themselves.
+    let verdicts = if powers.approve { verdicts } else { Vec::new() };
+    if !powers.approve && !drafts.is_empty() {
+        let ids: Vec<Uuid> = drafts.iter().map(|(id, _)| id.as_uuid()).collect();
+        let others: i64 = sqlx::query_scalar(
+            "select count(*) from app.comments where id = any($1) and author_id <> $2",
+        )
+        .bind(&ids)
+        .bind(by.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+        if others > 0 {
+            return Ok(SendOutcome::Refused("not_your_comments"));
+        }
+    }
     if drafts.is_empty() && verdicts.is_empty() && input.approve_items.is_empty() {
         return Ok(SendOutcome::Refused("nothing_to_send"));
     }
@@ -1169,6 +1197,7 @@ pub async fn send(
         approvals,
         round,
         now,
+        notes: false,
     };
     allowing_review_write(conn, async |c| write_send(c, &plan).await).await
 }
@@ -1247,6 +1276,7 @@ pub async fn record_feedback(
         approvals,
         round,
         now,
+        notes: false,
     };
     write_send(conn, &plan).await
 }
@@ -1315,6 +1345,69 @@ pub async fn client_started(
         .bind(version.as_uuid())
         .fetch_one(conn)
         .await
+}
+
+/// D7 (owner decision, 16 Dec 2026): "Approve with these notes (no new round)". The team's
+/// unsent comments (`expected`: every draft the dialog showed) go to the studio as notes, in the
+/// open round when there is one, else in a new round that is not counted; then the version is
+/// approved as [`approve_version`] does, in the same transaction. The caller holds
+/// `version.approve` and `send` (its powers). Refusals: those of a send and of an approval, and
+/// `batch_changed` when the drafts are not the ones shown.
+pub async fn approve_with_notes(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    by: UserId,
+    powers: ClientPowers,
+    version: VersionId,
+    expected: &[CommentId],
+    now: DateTime<Utc>,
+) -> Result<ApproveOutcome, sqlx::Error> {
+    if !powers.send || !powers.approve {
+        return Ok(ApproveOutcome::Refused("cannot_send"));
+    }
+    let Some(t) = lock_target(conn, project, version, false).await? else {
+        return Ok(ApproveOutcome::NotFound);
+    };
+    let now = crate::history::after_lock(conn, project, now).await?;
+    let Some(facts) = review_facts(conn, version).await? else {
+        return Ok(ApproveOutcome::NotFound);
+    };
+    if let Err(code) = client_may_comment(&facts) {
+        return Ok(ApproveOutcome::Refused(code));
+    }
+    let (drafts, verdicts) = client_batch(conn, version).await?;
+    let ids: Vec<CommentId> = drafts.iter().map(|(id, _)| *id).collect();
+    if set(&ids) != set(expected) {
+        return Ok(ApproveOutcome::Refused("batch_changed"));
+    }
+    if !drafts.is_empty() {
+        if let Err(code) = domain::review::may_send_round(&facts) {
+            return Ok(ApproveOutcome::Refused(code));
+        }
+        let round = match joinable_round(conn, version).await? {
+            Some(open) => RoundPlan::Join(open),
+            None => RoundPlan::New { extra: false },
+        };
+        let plan = SendPlan {
+            project,
+            version,
+            by,
+            who: Who::Client,
+            t,
+            comments: drafts,
+            verdicts,
+            approvals: Vec::new(),
+            round,
+            now,
+            notes: true,
+        };
+        if let SendOutcome::Refused(code) =
+            allowing_review_write(conn, async |c| write_send(c, &plan).await).await?
+        {
+            return Ok(ApproveOutcome::Refused(code));
+        }
+    }
+    approve_inner(conn, project, by, version, None, now).await
 }
 
 async fn approve_inner(

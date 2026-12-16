@@ -54,6 +54,8 @@
 	let next = $state({ number: 1, limit: 3, extra: false });
 	let message = $state('');
 	let note = $state('');
+	/** The checks this send carries: the lead's, so none for someone who sends only their own. */
+	let shownVerdicts = $state<string[]>([]);
 
 	$effect.pre(() => {
 		// Only an opening takes the panel: one read again behind the open dialog changes nothing here.
@@ -64,13 +66,19 @@
 		});
 	});
 
+	/** Someone who may not approve sends only their own comments (UX review 12.2; the server agrees). */
+	const ownOnly = $derived(!(shown?.panel ?? panel).powers.approve);
 	function show(p: RoundPanelClient, keep: Record<string, boolean>) {
-		const start = new Set(startTicked(p.unsent, disagreed));
+		const own = !p.powers.approve;
+		const mine = new Set(p.unsent.filter((u) => u.mine).flatMap((u) => u.drafts));
+		const start = own ? mine : new Set(startTicked(p.unsent, disagreed));
 		// When nothing would start ticked, the sender still opened this on purpose: all of it is one tick away.
-		ticks = Object.fromEntries(p.drafts.map((id) => [id, keep[id] ?? start.has(id)]));
+		ticks = Object.fromEntries(p.drafts.map((id) => [id, own ? mine.has(id) && (keep[id] ?? true) : (keep[id] ?? start.has(id))]));
 		joins = p.joins_round ?? null;
 		next = p.round_next;
 		shown = { panel: p, ids: [...p.drafts], verdicts: [...p.verdicts] };
+		if (own) shownVerdicts = [];
+		else shownVerdicts = [...p.verdicts];
 		if (Object.keys(keep).length === 0) message = note = '';
 	}
 
@@ -89,7 +97,7 @@
 	});
 	const chosen = $derived((shown?.ids ?? []).filter((id) => ticks[id]));
 	const behind = $derived([...new Set(groups.filter((g) => !g.mine && g.drafts.some((id) => !ticks[id])).map((g) => g.name))]);
-	const verdicts = $derived(shown?.verdicts ?? []);
+	const verdicts = $derived(shownVerdicts);
 	const nothing = $derived(chosen.length === 0 && verdicts.length === 0 && approve.length === 0);
 	const cost = $derived(roundCost({ joins_round: joins, round_next: next }, studio));
 	const title = $derived(
@@ -156,7 +164,7 @@
 				{#each g.drafts as id (id)}
 					<li>
 						<label>
-							<input type="checkbox" bind:checked={ticks[id]} />
+							<input type="checkbox" bind:checked={ticks[id]} disabled={ownOnly && !g.mine} />
 							<span>
 								<span class="words">{words(id)}</span>
 								<span class="where">{where(id)}</span>
@@ -180,7 +188,12 @@
 			<ul class="plain">{#each approve as i (i.id)}<li>{i.name}</li>{/each}</ul>
 		</section>
 	{/if}
-	{#if chosen.length > 0 && behind.length > 0}
+	{#if ownOnly && groups.some((g) => !g.mine)}
+		{@const leads = shown?.panel.ready.leads ?? []}
+		<p class="small" data-testid="own-only">
+			You send your own comments. {leads.length ? `${nameList(leads)} ${leads.length === 1 ? 'sends' : 'send'}` : 'A client lead sends'} the rest.
+		</p>
+	{:else if chosen.length > 0 && behind.length > 0}
 		<p class="small" data-testid="left-behind">
 			{nameList(behind)} can add {behind.length === 1 ? 'the rest' : 'theirs'} to this round until the studio starts.
 		</p>

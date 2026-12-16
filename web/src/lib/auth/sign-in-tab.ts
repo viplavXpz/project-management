@@ -45,3 +45,6 @@ export function isTeamAddress(value: string, domains: string[]): boolean {
     domain !== "" && domains.some((d) => d.trim().toLowerCase() === domain)
   );
 }
+
+/** The one "no code?" wait time, the same on the sign-in page and the code page (D6). */
+export const NO_CODE_WAIT_TEXT = 'No code after 2 minutes? Check your spam folder.';

@@ -794,32 +794,58 @@ pub struct ApprovedAnswer {
     pub milestone_done: bool,
 }
 
+/// D7 (owner decision, 16 Dec 2026): approve with the team's unsent comments as notes.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApproveBody {
+    /// Every unsent comment the dialog showed: they go to the studio as notes with the approval,
+    /// using no new feedback round. Absent or empty: a plain approval (refused while drafts wait).
+    #[serde(default)]
+    pub notes: Vec<Uuid>,
+}
+
 #[utoipa::path(
     post, path = "/api/projects/{id}/versions/{vid}/approve", tag = "review",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id"),
            ("vid" = uuid::Uuid, Path, description = "Version id")),
-    responses((status = 200, body = ApprovedAnswer), (status = 404), (status = 422))
+    request_body(content = Option<ApproveBody>, description = "Optional: approve with notes (D7)"),
+    responses((status = 200, body = ApprovedAnswer), (status = 400), (status = 404), (status = 422))
 )]
 async fn approve(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path((raw, raw_v)): Path<(String, String)>,
+    body: Result<Json<ApproveBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let (project, version) = ids(&raw, &raw_v)?;
     require_in(&p, Cap::VersionApprove, project)?;
+    // No body (the plain Approve) is a plain approval.
+    let notes: Vec<CommentId> = match body {
+        Ok(Json(b)) => b.notes.into_iter().map(CommentId).collect(),
+        Err(JsonRejection::MissingJsonContentType(_)) => Vec::new(),
+        Err(e) => return Err(ApiError::bad_json(e)),
+    };
     let now = state.clock.now();
-    with_user(
-        &state.db,
-        p.user_id,
-        async |c| match db::rounds::approve_version(c, project, p.user_id, version, now).await? {
+    with_user(&state.db, p.user_id, async |c| {
+        let outcome = if notes.is_empty() {
+            db::rounds::approve_version(c, project, p.user_id, version, now).await?
+        } else {
+            let mode = db::rounds::send_mode(c, project)
+                .await?
+                .ok_or(ApiError::NotFound)?;
+            let powers = client_powers(&p, project, mode);
+            db::rounds::approve_with_notes(c, project, p.user_id, powers, version, &notes, now)
+                .await?
+        };
+        match outcome {
             ApproveOutcome::Approved { milestone_done } => {
                 Ok(Json(ApprovedAnswer { milestone_done }).into_response())
             }
             ApproveOutcome::Refused(code) => Err(ApiError::Unprocessable(code)),
             ApproveOutcome::NotFound => Err(ApiError::NotFound),
-        },
-    )
+        }
+    })
     .await
 }
 
@@ -1254,6 +1280,7 @@ async fn not_counted(
         ApprovalCheck,
         BatchChanged,
         ApprovedAnswer,
+        ApproveBody,
         RecordedVerdict,
         RecordFeedbackBody,
         RecordApprovalBody,

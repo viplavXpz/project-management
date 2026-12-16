@@ -214,6 +214,7 @@
 						{questions}
 						{contactName}
 						{today}
+						due={n.due_on}
 						ready={ready && !readOnly}
 						busy={m.busy}
 						confirming={working === 'plan'}

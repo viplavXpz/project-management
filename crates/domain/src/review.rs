@@ -387,8 +387,10 @@ pub struct ClientPowers {
 }
 
 /// D2/D3/D6: `send = feedback.send || (any_member && comment.create)`;
-/// `request_extra = extra_round.request || (any_member && comment.create)`;
-/// `approve = version.approve`. Studio people and previews have no client powers (the studio's
+/// `request_extra = extra_round.request`; `approve = version.approve`. "Anyone at the client"
+/// (the setting's words: who can send feedback) lets every member send their own comments; asking
+/// the studio for a round beyond the agreed ones stays with those who hold `extra_round.request`
+/// (UX review 12.2). Sending a colleague's comments needs `approve` (`db::rounds::send`). Studio people and previews have no client powers (the studio's
 /// recorded decisions go through `client_decision.record`, outside this function).
 pub fn client_powers(p: &Principal, project: ProjectId, mode: SendMode) -> ClientPowers {
     if p.side != Side::Client || p.preview_of.is_some() {
@@ -401,7 +403,7 @@ pub fn client_powers(p: &Principal, project: ProjectId, mode: SendMode) -> Clien
         comment,
         send: has(Cap::FeedbackSend) || any_member,
         approve: has(Cap::VersionApprove),
-        request_extra: has(Cap::ExtraRoundRequest) || any_member,
+        request_extra: has(Cap::ExtraRoundRequest),
     }
 }
 

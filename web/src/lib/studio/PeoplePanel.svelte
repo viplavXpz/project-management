@@ -208,7 +208,7 @@
 		}
 	}
 
-	const warning = $derived(contact ? contactWarning(contact.contact) : '');
+	const warning = $derived(contact ? contactWarning(contact.contact, contact.client_sees) : '');
 	const contactOptions = $derived((contact?.candidates ?? []).map((c) => ({ value: c.user_id, label: c.name })));
 	const contactId = $derived(contact?.contact?.user_id ?? '');
 </script>

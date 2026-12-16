@@ -114,7 +114,7 @@
 					<span class="detail">{settings.whatsapp.phone ? `ends in ${settings.whatsapp.phone.slice(-4)}` : ''}</span>
 					<!-- The reason stands right under the switch it explains. -->
 					{#if waWhy}
-						<span id="wa-status" class="detail why" data-testid="wa-status">{whatsappStatus(settings)}{#if !settings.whatsapp.phone} {client ? 'Ask your contact at the studio to add your phone number.' : 'Ask an Admin to add your phone number.'}{/if}</span>
+						<span id="wa-status" class="detail why" data-testid="wa-status">{whatsappStatus(settings)}{#if !settings.whatsapp.phone}{' '}{client ? 'Ask your contact at the studio to add your phone number.' : 'Ask an Admin to add your phone number.'}{/if}</span>
 					{/if}
 				</div>
 				<span class="state" id="wa-state" aria-hidden="true">{settings.whatsapp.on && settings.whatsapp.available ? 'On' : 'Off'}</span>
@@ -168,7 +168,11 @@
 									{@const sw = switchState(row, ch, settings)}
 									<td data-channel={ch}>
 										<span class="cell-label" aria-hidden="true">{CHANNEL_LABEL[ch]}</span>
-										{#if sw}
+										{#if sw && sw.on && sw.disabled}
+											<!-- Locked on: the words say so, not a greyed switch that reads as off (UX review 11.8). -->
+											<span class="locked" aria-describedby={sw.reason ? `why-${row.key}-${ch}` : undefined}>Always on</span>
+											{#if sw.reason}<span class="reason" id={`why-${row.key}-${ch}`}>{sw.reason}</span>{/if}
+										{:else if sw}
 											<input
 												type="checkbox"
 												role="switch"
@@ -176,10 +180,11 @@
 												checked={sw.on}
 												disabled={sw.disabled || readOnly}
 												aria-label={switchLabel(ch, row.key)}
-												aria-describedby={sw.reason ? `why-${row.key}-${ch}` : undefined}
+												aria-describedby={ch === 'whatsapp' && !settings.whatsapp.available ? 'wa-status' : sw.reason ? `why-${row.key}-${ch}` : undefined}
 												onchange={(e) => setPref(row, ch, e.currentTarget)}
 											/>
-											{#if sw.reason}
+											<!-- No number: said once, under the WhatsApp line above, not on every row (UX review 11.8). -->
+											{#if sw.reason && !(ch === 'whatsapp' && !settings.whatsapp.available)}
 												<span class="reason" id={`why-${row.key}-${ch}`}>{sw.reason}</span>
 											{/if}
 										{:else}
@@ -278,6 +283,14 @@
 		margin-inline-start: auto;
 		font: var(--t-label);
 		color: var(--text-strong);
+		/* "Off" never breaks into "O / ff" (UX review 11.8). */
+		white-space: nowrap;
+		flex: none;
+	}
+	.locked {
+		font: var(--t-label);
+		color: var(--text-strong);
+		white-space: nowrap;
 	}
 	.detail {
 		color: var(--text-2);

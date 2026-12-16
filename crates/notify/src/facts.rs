@@ -1360,11 +1360,12 @@ pub async fn load(
             let (Some(p), Some(label)) = (project, label) else {
                 return Ok(None);
             };
-            // A final without a file label is "Final {number}", as the client sees it.
+            // A final without a file label is "Final files (set {number})", as the client sees it
+            // (UX review 11.5).
             let Some(text) = str_at(&row.data, &["label"]).or_else(|| {
                 at(&row.data, &["client_number"])
                     .and_then(Value::as_i64)
-                    .map(|n| format!("Final {n}"))
+                    .map(|n| format!("Final files (set {n})"))
             }) else {
                 return Ok(None);
             };

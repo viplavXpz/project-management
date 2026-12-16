@@ -312,6 +312,8 @@
 
 	let panel = $state<RoundPanel | null>(null);
 	let contact = $state<ClientContact | null>(null);
+	/** The client's answer day: at the top of the comments on a phone (UX review 11.7). */
+	let dueText = $state('');
 	const clientPanel = $derived(panel && !isStudioPanel(panel) ? panel : null);
 	let actions: ReviewActions | undefined = $state();
 
@@ -1179,6 +1181,7 @@
 					{/if}
 					<OverflowMenu label="More for {label}" items={menu} testid="room-menu" />
 				</div>
+				{#if phone && dueText && clientPanel && clientPanel.drafts.length > 0}<p class="line" data-testid="client-due-top">{dueText}</p>{/if}
 				{#if stateLine}<p class="line" data-testid="studio-state">{stateLine}</p>{/if}
 				{#if data.side === 'studio' && data.previewing}<p class="line" data-testid="preview-note">You're previewing, so comments can be read but not changed.</p>{/if}
 				{#each board ? board.requests : requests as r (r.id)}
@@ -1215,7 +1218,7 @@
 						{numbers}
 						{changes}
 						{mayAnswer}
-						hint={commentHint(data.side, !!clientPanel?.powers.comment, store.comments.length)}
+						hint={commentHint(data.side, !!clientPanel?.powers.comment, store.comments.length, clientPanel?.approved ? { contact: contact?.name } : null)}
 						rows={board?.comments}
 						rounds={board?.rounds ?? [...waitingRounds].map((id) => ({ id, number: 0, milestone_name: '', extra_status: 'pending' }))}
 						people={data.side === 'studio' ? data.people : null}
@@ -1255,6 +1258,7 @@
 					bind:this={actions}
 					bind:panel
 					bind:contact
+					bind:dueText
 					projectId={data.id}
 					projectName={data.project.name}
 					versionId={data.version.id}

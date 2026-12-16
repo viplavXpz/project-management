@@ -291,6 +291,7 @@ fn build_email(
     payload: &Value,
     to: &str,
     reply_to: Option<String>,
+    signer: Option<&str>,
 ) -> EmailMessage {
     let origin = &cfg.app_origin;
     // The studio inbox's copy of a WhatsApp reply (S3): no person's notice, mute or link.
@@ -316,8 +317,11 @@ fn build_email(
         )
     };
     let settings = links::settings_url(origin);
+    let sign = signer.map_or_else(String::new, |n| {
+        format!("\n\n{}", domain::notify::wording::sign_off(n))
+    });
     let text_body = format!(
-        "{}\n\nOpen it in the portal: {open}\n\nNotification settings: {settings}\n",
+        "{}\n\nOpen it in the portal: {open}{sign}\n\nNotification settings: {settings}\n",
         text(payload, "email_text")
     );
     let mut stop_url = None;
@@ -361,12 +365,13 @@ fn build_email(
     if let Some(url) = stop_url {
         footer.push_str(&format!(" · Stop these emails: {url}"));
     }
-    let html = domain::notify::wording::email_html(
+    let html = domain::notify::wording::email_html_signed(
         &text(payload, "title"),
         &text(payload, "body"),
         "Open in the portal",
         &open,
         &footer,
+        signer,
     );
     EmailMessage {
         to: to.to_string(),
@@ -487,8 +492,9 @@ pub async fn deliver_once(
     {
         let mut conn = db.acquire().await?;
         let mut windows: std::collections::HashMap<StudioId, Vec<Uuid>> = Default::default();
-        // Each project's contact email for the Reply-To, read once per pass.
-        let mut reply_tos: std::collections::HashMap<ProjectId, Option<String>> =
+        // Each project's studio person (name to sign with, email for the Reply-To), read once
+        // per pass.
+        let mut signers: std::collections::HashMap<ProjectId, Option<(String, Option<String>)>> =
             Default::default();
         for mut send in claimed {
             if send.attempts > MAX_ATTEMPTS {
@@ -564,7 +570,7 @@ pub async fn deliver_once(
                     None => Outcome::Failed("no_inbox".into()),
                     Some(to) => {
                         let message =
-                            Message::Email(build_email(cfg, &send, &send.payload, to, None));
+                            Message::Email(build_email(cfg, &send, &send.payload, to, None, None));
                         ready.push(Ready {
                             send,
                             contact,
@@ -620,24 +626,31 @@ pub async fn deliver_once(
             }
             // S1-R9 + Plan 6: a client's reply to a project email reaches the project's contact
             // Lead; studio people, and projects without a contact, reply to the studio inbox.
-            let reply_to = match (send.channel, contact.side, send.project) {
-                (Channel::Email, Side::Client, Some(p)) => match reply_tos.get(&p) {
+            // UX review 11.6: the same person signs the client's email.
+            let signer = match (send.channel, contact.side, send.project) {
+                (Channel::Email, Side::Client, Some(p)) => match signers.get(&p) {
                     Some(c) => c.clone(),
                     None => {
-                        let c = db::notify_side::project_contact(&mut conn, p)
-                            .await?
-                            .and_then(|(_, email)| email);
-                        reply_tos.insert(p, c.clone());
+                        let c = db::notify_side::project_signer(&mut conn, p).await?;
+                        signers.insert(p, c.clone());
                         c
                     }
                 },
                 _ => None,
             };
+            let reply_to = signer.as_ref().and_then(|(_, email)| email.clone());
+            let signed_by = signer.as_ref().map(|(name, _)| name.as_str());
             let message = match send.channel {
-                Channel::Email => contact
-                    .email
-                    .as_deref()
-                    .map(|to| Message::Email(build_email(cfg, &send, &send.payload, to, reply_to))),
+                Channel::Email => contact.email.as_deref().map(|to| {
+                    Message::Email(build_email(
+                        cfg,
+                        &send,
+                        &send.payload,
+                        to,
+                        reply_to,
+                        signed_by,
+                    ))
+                }),
                 _ => contact
                     .phone
                     .as_deref()

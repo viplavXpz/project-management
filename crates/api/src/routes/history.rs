@@ -293,7 +293,12 @@ impl From<db::history::HistoryKind> for HistoryKind {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(tag = "side", rename_all = "snake_case")]
 pub enum HistoryActorClient {
-    Client { name: String },
+    Client {
+        name: String,
+        /// The reader did it: the page says "you" (UX review 11.5).
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        by_you: bool,
+    },
     Studio,
 }
 
@@ -467,6 +472,7 @@ pub(crate) fn client_entry(
     let by = match row.actor_side {
         Side::Client => HistoryActorClient::Client {
             name: client_name(&row),
+            by_you: row.actor == Some(me),
         },
         Side::Studio => HistoryActorClient::Studio,
     };

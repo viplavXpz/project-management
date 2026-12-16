@@ -37,6 +37,14 @@ export function versionName(n: { milestone_name?: string | null; client_number?:
 	return n.client_number ? `${n.milestone_name}, Version ${n.client_number}` : (n.milestone_name ?? 'the new version');
 }
 
+/**
+ * What to do with a version, without doubling "review" (UX review 11.5): "Review Hero film,
+ * Version 2", but "Layout review, Version 1 is ready for you".
+ */
+export function reviewTitle(n: { milestone_name?: string | null; client_number?: number | null }): string {
+	return /\breview$/i.test((n.milestone_name ?? '').trim()) ? `${versionName(n)} is ready for you` : `Review ${versionName(n)}`;
+}
+
 /** What a date change asks, as a question. */
 export function changeQuestion(c: { change_kind?: string | null; milestone_name?: string | null; to?: string | null }, today: string): string {
 	const name = c.milestone_name ?? '';
@@ -63,8 +71,10 @@ export function turnSentence(n: NeedItem, today: string): string {
 		}
 		case 'decide_date_change':
 			return `Your turn: ${changeQuestion(n, today)}`;
-		default:
-			return `Your turn: review ${versionName(n)}`;
+		default: {
+			const t = reviewTitle(n);
+			return `Your turn: ${t.startsWith('Review ') ? `review ${versionName(n)}` : t}`;
+		}
 	}
 }
 
@@ -155,9 +165,9 @@ export function things(home: ClientHome, projects: readonly { id: string; name: 
 			const more = home.needs_you.filter((c) => c.project_id === n.project_id && c.blocked_by_plan && c.can_act);
 			const title =
 				more.length === 1
-					? `Confirm the dates, and a new one for ${more[0].milestone_name}`
+					? `Answer a date change for ${more[0].milestone_name}, and confirm the dates`
 					: more.length > 1
-						? `Confirm the dates, and ${more.length} changes`
+						? `Answer ${more.length} date changes, and confirm the dates`
 						: 'Confirm the dates';
 			out.push({ key: n.key, title, detail, project: n.project_name, by, href: n.href, button: 'Open', name: `Open ${n.project_name}: ${title}`, urgency: n.urgency ?? undefined, due });
 		} else if (n.kind === 'decide_date_change') {
@@ -167,7 +177,7 @@ export function things(home: ClientHome, projects: readonly { id: string; name: 
 			const title = q[0].toUpperCase() + q.slice(1);
 			out.push({ key: n.key, title, detail, project: n.project_name, by, href: n.href, button: 'Answer', name: `Answer ${n.project_name}: ${title}`, urgency: n.urgency ?? undefined, due });
 		} else {
-			const title = `Review ${versionName(n)}`;
+			const title = reviewTitle(n);
 			out.push({ key: n.key, title, detail, project: n.project_name, by, href: n.href, button: 'Review', name: `Review ${n.project_name}: ${versionName(n)}`, urgency: n.urgency ?? undefined, due });
 		}
 	}
@@ -201,7 +211,9 @@ export function projectStatus(
 	needs: readonly NeedItem[],
 	filesReady: boolean
 ): { kind: StatusKind; text: string } {
-	if (p.late) return { kind: 'late', text: 'Late' };
+	// UX review 11.2: amber and in plain words, never a bare red "Late" (the server only sends
+	// lateness with the studio's reason).
+	if (p.late) return { kind: 'at_risk', text: 'Running late' };
 	const mine = needs.filter((n) => n.project_id === p.id);
 	if (mine.some((n) => n.can_act)) return { kind: 'with_client', text: 'Waiting for you' };
 	const who = mine.find((n) => n.waits_for?.length)?.waits_for;
@@ -211,20 +223,29 @@ export function projectStatus(
 	return { kind: 'in_progress', text: 'With the studio' };
 }
 
-/** "We deliver Tue 22 Dec": the project's one delivery fact. A late project says which step was agreed for which day, and the Lead's reason when there is one. */
+/** "We deliver Tue 22 Dec": the project's one delivery fact. It stays the subtitle when a step runs late (the late line says that, under it). */
 export function deliveryLine(p: ClientProject, releasedOn: string | null | undefined, today: string): string {
 	if (releasedOn) return `Delivered ${rowDay(releasedOn, today)}`;
-	if (p.late) return lateLine(p.late, today);
 	return p.delivery_date ? `We deliver ${rowDay(p.delivery_date, today)}` : 'Delivery date to be agreed';
 }
 
 // ---- Project ---------------------------------------------------------------------------------
 
-/** "Hero film was agreed for Mon 30 Nov." then the Lead Artist's sentence, when there is one. */
-export function lateLine(late: NonNullable<ClientProject['late']>, today: string): string {
-	const fact = `${late.milestone_name} was agreed for ${rowDay(late.agreed_date, today)}.`;
-	return late.reason ? `${fact} ${late.reason}` : fact;
+/**
+ * "Look review is running late: it was agreed for Tue 8 Dec. <the studio's reason> Delivery is
+ * still planned for Wed 23 Dec." (UX review 11.2). `delivery`: the project's delivery date; it is
+ * said only when it is another day, still ahead.
+ */
+export function lateLine(late: NonNullable<ClientProject['late']>, today: string, delivery?: string | null): string {
+	const fact = `${late.milestone_name} is running late: it was agreed for ${rowDay(late.agreed_date, today)}.`;
+	const why = late.reason ? ` ${sentenceEnd(late.reason)}` : '';
+	const still =
+		delivery && delivery >= today && delivery !== late.agreed_date ? ` Delivery is still planned for ${rowDay(delivery, today)}.` : '';
+	return `${fact}${why}${still}`;
 }
+
+/** A sentence that ends with a stop. */
+const sentenceEnd = (t: string): string => (/[.!?…”"]$/.test(t.trim()) ? t.trim() : `${t.trim()}.`);
 
 /** "Next from us: Extra review, Tue 22 Dec". */
 export function nextLine(n: NonNullable<ClientProgress['next_from_us']>, today: string): string {
@@ -236,32 +257,36 @@ export function nextLine(n: NonNullable<ClientProgress['next_from_us']>, today: 
 	return `Next from us: ${n.milestone_name}, ${when}`;
 }
 
-/** The state of one step. `need`: the review that waits on it, when there is one. */
+/**
+ * The one state of a step (UX review 11.3), in client words: what waits on whom first (with you,
+ * an extra round, approved, done), else how firm its date is ("Confirmed", "Proposed", "Waiting
+ * for your yes"). `need`: the review that waits on it; `asked`: the studio asks to change its
+ * date.
+ */
 export function stepStatus(
 	row: Timeline,
-	o: { late: boolean; need?: NeedItem; asks?: string; delivered?: boolean }
+	o: { late: boolean; need?: NeedItem; asks?: string; delivered?: boolean; asked?: boolean }
 ): { kind: StatusKind; text: string } {
-	if (o.late) return { kind: 'late', text: 'Late' };
+	if (o.late) return { kind: 'at_risk', text: 'Running late' };
 	switch (row.state) {
 		case 'with_you':
 			if (o.need && !o.need.can_act) {
 				const who = o.need.waits_for ?? [];
 				return { kind: 'with_client', text: who.length ? `With ${orNames(who)}` : 'With your team' };
 			}
-			return { kind: 'with_client', text: 'Waiting for you' };
-		case 'with_studio':
-			return row.version?.state === 'extra_pending'
-				? { kind: 'in_progress', text: `Waiting for ${o.asks ?? 'the studio'}'s answer` }
-				: { kind: 'in_progress', text: 'With the studio' };
+			return { kind: 'with_client', text: 'With you' };
 		case 'approved':
 			return { kind: 'done', text: 'Approved' };
 		case 'done':
 			return { kind: 'done', text: row.kind === 'delivery' && o.delivered ? 'Delivered' : 'Done' };
-		case 'in_progress':
-			return { kind: 'in_progress', text: 'In progress' };
-		default:
-			return { kind: 'not_started', text: 'Not started' };
 	}
+	if (row.state === 'with_studio' && row.version?.state === 'extra_pending')
+		return { kind: 'in_progress', text: `Waiting for ${o.asks ?? 'the studio'}'s answer` };
+	// The shape says whether work has started; the words say how firm the date is.
+	const kind: StatusKind = row.state === 'not_started' ? 'not_started' : 'in_progress';
+	if (!row.due_on) return { kind, text: row.state === 'not_started' ? 'Not started' : 'With the studio' };
+	if (o.asked) return { kind: 'with_client', text: 'Waiting for your yes' };
+	return { kind, text: row.agreed ? 'Confirmed' : 'Proposed' };
 }
 
 /**
@@ -292,9 +317,12 @@ export function roundsLine(p: { rounds_used: number; round_limit: number; extra_
 	return `${used} of ${p.round_limit} feedback ${p.round_limit === 1 ? 'round' : 'rounds'} used${extra}${asked ? `. ${extraAsked(asked)}` : ''}`;
 }
 
-/** "Feedback rounds: 1 of 3 used", for the line beside the Review button. */
+/** "Feedback rounds: 1 of 3 used", for the line beside the Review button. Before the first one it
+ *  says what a round is (UX review 11.5). */
 export function roundsNear(p: { rounds_used: number; round_limit: number; extra_rounds: number }): string {
 	const used = Math.min(p.round_limit, Math.max(0, p.rounds_used - p.extra_rounds));
+	if (used === 0 && p.extra_rounds === 0)
+		return `You get ${p.round_limit} feedback ${p.round_limit === 1 ? 'round' : 'rounds'}: each time you send changes uses one. None used yet.`;
 	return `Feedback rounds: ${used} of ${p.round_limit} used${p.extra_rounds > 0 ? `, and ${p.extra_rounds} extra` : ''}`;
 }
 
@@ -305,10 +333,14 @@ export const extraWaits = (progress: ClientProgress, review: { milestones: { sta
 /** "Extra round asked, Lena will answer". */
 export const extraAsked = (who: string): string => `Extra round asked, ${who} will answer`;
 
-/** What a client person may do, in plain words. Custom roles keep their own name. */
-export function roleWords(p: { role_name: string; can_confirm: boolean }): string {
-	if (p.role_name === 'Client lead') return 'Can comment, approve and confirm dates';
-	if (p.role_name === 'Client reviewer') return 'Can comment';
+/**
+ * What a client person may do, in plain words. Custom roles keep their own name. `membersSend`:
+ * the project lets every member send their own comments (UX review 12.2: the words match what
+ * the server allows).
+ */
+export function roleWords(p: { role_name: string; can_confirm: boolean }, membersSend = false): string {
+	if (p.role_name === 'Client lead') return 'Can comment, send, approve and confirm dates';
+	if (p.role_name === 'Client reviewer') return membersSend ? 'Can comment and send their own comments' : 'Can comment';
 	return p.role_name;
 }
 
@@ -324,10 +356,10 @@ export function mailTo(contact: Contact, subject: string): string | null {
 	return email ? `mailto:${email}?subject=${encodeURIComponent(subject)}` : null;
 }
 
-/** "Final 1: Hero cut, taken back by the studio on 3 Dec: “reason”". It never says who. */
+/** "Final files (set 1): Hero cut were replaced on 3 Dec: “reason”" (UX review 11.5). It never says who. */
 export function withdrawnFinalLine(f: ClientProgress['withdrawn_finals'][number], today: string): string {
-	const name = f.label ? `Final ${f.client_number}: ${f.label}` : `Final ${f.client_number}`;
-	return `${name}, taken back by the studio on ${dayText(f.withdrawn_on, today)}: “${f.reason}”`;
+	const name = f.label ? `Final files (set ${f.client_number}): ${f.label}` : `Final files (set ${f.client_number})`;
+	return `${name} were replaced on ${dayText(f.withdrawn_on, today)}: “${f.reason}”`;
 }
 
 // ---- Review 06 (13 Dec): the date question, the help, the people ----------------------------------
@@ -401,14 +433,14 @@ export function helpAnswers(rounds?: { limit: number } | null): Answer[] {
 			question: 'What does approving do?',
 			text: [
 				'Approving tells the studio you are happy with this version. The studio moves on to the next step. If it is the final review, it is your sign-off for delivery.',
-				'You can only approve when you have no comments waiting. Send them or delete them first.'
+				'Have small comments that are not sent yet? Choose "Approve with these notes": they go to the studio with your approval and use no feedback round. For bigger changes, choose "Send for changes" instead.'
 			]
 		},
 		{
 			id: 'dates',
-			question: 'What does confirming the dates lock?',
+			question: 'What does confirming the dates mean?',
 			text: [
-				'Confirming says you agree to the dates the studio has planned. After that, the studio asks you before it moves any date, and you answer Yes or No each time.',
+				'Confirming says you agree to the dates the studio has planned. We keep to them, and ask you before changing any: you answer Yes or No each time.',
 				'If you confirmed by mistake, write to the studio soon after and they can help.'
 			]
 		},

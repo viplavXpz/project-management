@@ -230,6 +230,19 @@ pub async fn project_contact(
     Ok(row.map(|(u, e)| (UserId(u), e)))
 }
 
+/// The studio person a project's client emails are signed by and replied to: the contact, else
+/// whoever started the project, else an Admin (UX review 11.1/11.6, migration 0102). Name and
+/// email.
+pub async fn project_signer(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Option<(String, Option<String>)>, sqlx::Error> {
+    sqlx::query_as("select display_name, email from app.notify_project_signer($1)")
+        .bind(project.as_uuid())
+        .fetch_optional(conn)
+        .await
+}
+
 /// Every active studio principal of `studio` (for studio-global rules: the digest, alerts,
 /// double-booking). Sorted by user id.
 pub async fn studio_principals(

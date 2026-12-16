@@ -64,6 +64,7 @@
 		me = '',
 		panel = $bindable(null),
 		contact = $bindable(null),
+		dueText = $bindable(''),
 		waitingRounds,
 		onadd,
 		onwrite,
@@ -101,6 +102,8 @@
 		me?: string;
 		panel?: RoundPanel | null;
 		contact?: ClientContact | null;
+		/** The client's answer day, for the page to show at the top on a phone (UX review 11.7). */
+		dueText?: string;
 		/** Rounds whose comments wait for an answer to an extra round. */
 		waitingRounds?: ReadonlySet<string>;
 		/** "Add something?": the comment box for the whole item. */
@@ -456,8 +459,14 @@
 	let phone = $state(false);
 	const tuck = $derived(phone && !!studioFacts && !!bar?.main && bar.second?.key === 'said');
 	const menu = $derived<MenuEntry[]>([...(tuck && bar?.second ? [bar.second] : []), ...(bar?.menu ?? [])].map((b) => ({ label: b.label, onselect: () => run(b.key) })));
-	const note = $derived((bar?.note ?? []).join('\n'));
-	const lead = $derived(bar?.lead ?? []);
+	// UX review 11.7: on a phone the client's fixed foot is one line and the buttons; the answer day
+	// goes to the top of the comments (the page shows `dueText`), what approving means to its dialog.
+	const short = $derived(phone && client ? (bar?.short ?? '') : '');
+	const note = $derived(short || (bar?.note ?? []).join('\n'));
+	const lead = $derived(short ? [] : (bar?.lead ?? []));
+	$effect(() => {
+		dueText = client ? barWords || due : '';
+	});
 	// On a phone the bar has no room for a draft's whole state beside two buttons: it stands above the bar.
 	onMount(() => {
 		const q = matchMedia('(max-width: 767px)');
@@ -521,6 +530,8 @@
 		panel={client}
 		missing={[...missing, ...waiting.map((c) => ({ id: c.id, body: c.body, item: c.slot_name }))]}
 		{unopened}
+		{comments}
+		onsend={() => void openSend()}
 		onapproved={changed}
 	/>
 {:else if studio && studioFacts}

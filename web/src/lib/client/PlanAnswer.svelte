@@ -10,6 +10,8 @@
 	import type { ClientPlan, DateChange } from '$lib/project/types';
 	import { keepDraft, readDraft } from '$lib/review/draft-store';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { CHECK } from '$lib/ui/icons';
 	import { onMount } from 'svelte';
 	import { askSentence, changeQuestion, confirmSummary } from './words';
 	import type { PlanQuestion } from './types';
@@ -17,7 +19,7 @@
 	type Row = NonNullable<ClientPlan['snapshot']>['milestones'][number];
 	type Ask = { need: NeedItem; change: DateChange };
 
-	let { id, userId, rows, newNames, asks, questions, contactName, today, ready, busy, confirming, main, onconfirm, onquestion }: {
+	let { id, userId, rows, newNames, asks, questions, contactName, today, due = null, ready, busy, confirming, main, onconfirm, onquestion }: {
 		id: string;
 		userId: string;
 		/** The client's own milestones of the sent plan (never an internal one). */
@@ -29,6 +31,8 @@
 		questions: PlanQuestion[];
 		contactName: string;
 		today: string;
+		/** The day the answer is wanted by. */
+		due?: string | null;
 		ready: boolean;
 		busy: boolean;
 		confirming: boolean;
@@ -54,8 +58,10 @@
 			today
 		)
 	);
-	/** Rows with no question: they do not change. */
+	/** Rows with no question: they do not change. New steps are listed apart, as added (11.3). */
 	const others = $derived(rows.filter((r) => !askOf(r)));
+	const added = $derived(others.filter((r) => newNames.includes(r.name)));
+	const kept = $derived(others.filter((r) => !newNames.includes(r.name)));
 
 	function confirm() {
 		if (busy) return;
@@ -108,6 +114,7 @@
 		<p class="why">The studio's reason: “{c.reason}”</p>
 		<div class="two">
 			{#each [true, false] as yes (yes)}
+				<!-- A card per answer; the chosen one has a check mark and the accent edge (11.4). -->
 				<button
 					type="button"
 					id="{uid}-{c.id}-{yes ? 'yes' : 'no'}"
@@ -118,6 +125,7 @@
 						answers[c.id] = yes;
 						missing = '';
 					}}
+					><span class="tick" aria-hidden="true">{#if answers[c.id] === yes}<Icon path={CHECK} size={16} />{/if}</span
 					>{c.kind === 'move' ? `${yes ? 'Yes' : 'No'}, ${rowDay(yes ? c.to_date : c.from_date, today)}` : yes ? 'Yes' : 'No, keep it'}</button
 				>
 			{/each}
@@ -133,14 +141,29 @@
 {#each loose as a (a.change.id)}
 	<div class="lead">{@render question(a)}</div>
 {/each}
-{#if others.length > 0}
-	<h3 class="rest">{asks.length > 0 ? 'Other dates (no change)' : 'The dates'}</h3>
+{#if added.length > 0}
+	<h3 class="rest">Added</h3>
 	<!-- svelte-ignore a11y_no_redundant_roles -->
-	<ul role="list" class="dates" aria-label={asks.length > 0 ? 'Other dates, no change' : 'The dates'}>
-		{#each others as row (row.position)}
+	<ul role="list" class="dates" aria-label="Added steps">
+		{#each added as row (row.position)}
 			<li>
 				<div class="line">
-					<span class="name">{row.name}{#if newNames.includes(row.name)}<span class="new">New</span>{/if}</span>
+					<span class="name">{row.name}<span class="new">New</span></span>
+					<strong class="num">{rowDay(row.due_date, today)}</strong>
+				</div>
+			</li>
+		{/each}
+	</ul>
+{/if}
+{#if kept.length > 0}
+	{@const changing = asks.length > 0 || added.length > 0}
+	<h3 class="rest">{changing ? 'Other dates (no change)' : 'The dates'}</h3>
+	<!-- svelte-ignore a11y_no_redundant_roles -->
+	<ul role="list" class="dates" aria-label={changing ? 'Other dates, no change' : 'The dates'}>
+		{#each kept as row (row.position)}
+			<li>
+				<div class="line">
+					<span class="name">{row.name}</span>
 					<strong class="num">{rowDay(row.due_date, today)}</strong>
 				</div>
 			</li>
@@ -154,21 +177,27 @@
 			{#if summary.missing > 0}
 				Choose Yes or No for {summary.missing === 1 ? 'the question' : `each of the ${summary.missing} questions`} first.
 			{:else}
-				Confirming locks the plan{summary.lines.length ? `: ${summary.lines.join('; ')}` : ''}.
+				{summary.lines.length ? `${summary.lines.join('; ')}. ` : ''}We'll keep to these dates and ask you before changing any.
 			{/if}
 		</p>
 	{/if}
+	<!-- While "Ask for other dates" is open, sending that is the main thing (11.4). -->
 	<button
 		type="button"
 		class="btn"
-		class:quiet={!main}
+		class:quiet={!main || asking}
 		disabled={!ready}
 		aria-disabled={busy || summary.missing > 0 ? 'true' : undefined}
 		data-testid="confirm-plan"
 		onclick={confirm}>{confirming ? 'Confirming' : 'Confirm these dates'}</button
 	>
 	<FormMessage message={missing} {attempt} />
-	<p>After this, we ask you before moving a date.</p>
+	{#if asks.length === 0}<p>After this, we keep to these dates and ask you before changing any.</p>{/if}
+	<p data-testid="no-answer">
+		{due
+			? `If we don't hear from you by ${rowDay(due, today)}, the studio plans around it and your delivery date may move.`
+			: "If we don't hear from you, the studio plans around it and your delivery date may move."}
+	</p>
 </div>
 
 {#each questions as q (q.id)}
@@ -277,11 +306,23 @@
 	.pick {
 		padding: 0 var(--space-2);
 	}
-	/* Chosen: a fill and a white edge, so it is not colour alone. */
+	.pick {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--space-1);
+	}
+	.tick {
+		display: inline-flex;
+		width: 16px;
+		flex: none;
+	}
+	/* Chosen: an accent fill and edge and a check mark, so it is not colour alone. */
 	.pick[aria-pressed='true'] {
-		background: var(--surface-3);
-		border-color: var(--text-strong);
-		box-shadow: inset 0 0 0 1px var(--text-strong);
+		background: color-mix(in srgb, var(--accent) 18%, var(--surface-2, transparent));
+		border-color: var(--accent);
+		box-shadow: inset 0 0 0 1px var(--accent);
+		color: var(--text-strong);
 	}
 	.go {
 		display: grid;
