@@ -47,7 +47,7 @@
 
 <Menu label={`Menu for ${column.label}`} {items} align="end">
 	{#snippet trigger({ props })}
-		<button {...props} type="button" class="menu-btn" data-testid={`col-menu-${column.id}`}><Icon path={CHEVRON_DOWN} size={16} /></button>
+		<button {...props} type="button" class="menu-btn" tabindex={-1} data-head-key data-testid={`col-menu-${column.id}`}><Icon path={CHEVRON_DOWN} size={16} /></button>
 	{/snippet}
 </Menu>
 

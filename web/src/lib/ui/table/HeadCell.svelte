@@ -1,8 +1,12 @@
 <script lang="ts" generics="Row">
 	/**
 	 * One column heading: click sorts (up, down, off), the small menu, the edge that resizes
-	 * (drag it, or focus it and press the left and right arrows; Shift for bigger steps), and the
-	 * heading itself can be dragged onto another to reorder (the Columns list does it by keyboard).
+	 * (drag it; from the keyboard the menu's Wider and Narrower), and the heading itself can be
+	 * dragged onto another to reorder (the Columns list does it by keyboard).
+	 *
+	 * Review 13.1: none of its controls is a Tab stop of its own. The grid is one Tab stop; Up from
+	 * the first row reaches the headings, Left and Right move along them, Down goes back to the rows
+	 * (DataTable's `headKey`). Every control carries `data-head-key` for that.
 	 */
 	import Icon from '../Icon.svelte';
 	import { CHEVRON_DOWN, CHEVRON_UP } from '../icons';
@@ -83,7 +87,7 @@
 	}}
 >
 	{#if sortEnabled && column.sortable}
-		<button type="button" class="label" class:end={column.align === 'end'} onclick={() => onsort('cycle')} data-testid={`sort-${column.id}`}>
+		<button type="button" class="label" class:end={column.align === 'end'} tabindex={-1} data-head-key onclick={() => onsort('cycle')} data-testid={`sort-${column.id}`}>
 			<span class="text">{column.label}</span>
 			{#if dir}<Icon path={dir === 'asc' ? CHEVRON_UP : CHEVRON_DOWN} size={16} />{/if}
 			<span class="sr-only">{dir === 'asc' ? ', sorted up' : dir === 'desc' ? ', sorted down' : ', not sorted. Press to sort'}</span>
@@ -112,7 +116,7 @@
 		aria-valuenow={base}
 		aria-valuemin={column.minWidth}
 		aria-valuemax={MAX_WIDTH}
-		tabindex="0"
+		tabindex="-1"
 		onpointerdown={down}
 		onkeydown={key}
 		data-testid={`grip-${column.id}`}

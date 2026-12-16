@@ -443,6 +443,26 @@
 			openActive();
 			return;
 		}
+		const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+		// Review 13.1: the row's own button (Today's Call) is a key, not a Tab stop: Shift+Enter.
+		if (plain && e.shiftKey && e.key === 'Enter' && hasAct) {
+			const btn = el.closest('[role="row"]')?.querySelector<HTMLElement>('.act a[href], .act button:not([disabled])');
+			if (btn) {
+				e.preventDefault();
+				btn.click();
+			}
+			return;
+		}
+		// Up from the first row reaches the column headings.
+		if (plain && !e.shiftKey && e.key === 'ArrowUp' && el.dataset.r === '0') {
+			const col = shown[Number(el.dataset.c)]?.def.id;
+			const target = scroller?.querySelector<HTMLElement>(`.headrow [data-col="${col}"] [data-head-key]`);
+			if (target) {
+				e.preventDefault();
+				target.focus();
+			}
+			return;
+		}
 		const action = gridKey(e, { editing: false, editable: sel.editable });
 		if (!action) return;
 		if (action.type === 'edit' && action.typed !== '' && shown[sel.active?.col ?? 0]?.def.kind === 'yes_no') return;
@@ -452,6 +472,43 @@
 		if (effect.type === 'moved') void focusActive();
 		else if (effect.type === 'tick' && sel.active) toggleRow(rows.items[sel.active.row].id);
 		else if (effect.type === 'open') openActive();
+	}
+
+	// ---- The headings by keyboard (review 13.1) -------------------------------------------------
+	// The grid is one Tab stop: the headings' controls are reached with Up from the first row, then
+	// Left and Right move along them, Home and End go to the ends, Down goes back to the rows.
+	function headKey(e: KeyboardEvent) {
+		const list = Array.from(scroller?.querySelectorAll<HTMLElement>('.headrow [data-head-key]') ?? []);
+		const at = e.target as HTMLElement;
+		const i = list.indexOf(at);
+		if (i < 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+		const go = (n: number) => {
+			e.preventDefault();
+			list[Math.max(0, Math.min(list.length - 1, n))]?.focus();
+		};
+		if (e.key === 'ArrowRight') return go(i + 1);
+		if (e.key === 'ArrowLeft') return go(i - 1);
+		if (e.key === 'Home') return go(0);
+		if (e.key === 'End') return go(list.length - 1);
+		// A heading's menu opens with Down itself; from any other control Down goes to the rows.
+		if (e.key === 'ArrowDown' && !at.hasAttribute('aria-haspopup')) {
+			e.preventDefault();
+			const id = at.closest<HTMLElement>('[data-col]')?.dataset.col;
+			const c = Math.max(0, shown.findIndex((s) => s.def.id === id));
+			if (rows.items.length > 0) {
+				sel.select(0, c);
+				void focusActive();
+			}
+		}
+	}
+
+	/** The row's own buttons stay out of the Tab order (Shift+Enter presses the first). */
+	function untab(node: HTMLElement) {
+		const apply = () => node.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex]').forEach((el) => el.setAttribute('tabindex', '-1'));
+		apply();
+		const seen = new MutationObserver(apply);
+		seen.observe(node, { subtree: true, childList: true });
+		return { destroy: () => seen.disconnect() };
 	}
 
 	function openActive() {
@@ -585,7 +642,7 @@
 	</div>
 
 	{#if !phone && rows.items.length > 0}
-		<KeysHint text={keysLine({ editable: editable && !!onedit, selectable, rowNoun })} />
+		<KeysHint text={keysLine({ editable: editable && !!onedit, selectable, rowNoun, rowAction: hasAct })} />
 	{/if}
 
 	<FilterBar
@@ -616,7 +673,7 @@
 		</ul>
 		<div bind:this={sentinel} class="sentinel"></div>
 	{:else if rows.items.length > 0}
-		<span id={keysId} class="sr-only">{editable ? `Arrows move. Enter edits the cell, or opens the ${rowNoun} when the cell cannot be edited. Ctrl+Enter opens the ${rowNoun}. Space ticks the row.` : `Arrows move. Enter or Ctrl+Enter opens the ${rowNoun}. Space ticks the row.`}</span>
+		<span id={keysId} class="sr-only">{editable ? `Arrows move. Enter edits the cell, or opens the ${rowNoun} when the cell cannot be edited. Ctrl+Enter opens the ${rowNoun}. Space ticks the row.` : `Arrows move. Enter or Ctrl+Enter opens the ${rowNoun}. Space ticks the row.`}{hasAct ? ` Shift+Enter presses the ${rowNoun}'s button.` : ''} Up from the first row reaches the column headings.</span>
 		<!-- svelte-ignore a11y_interactive_supports_focus -->
 		<div
 			bind:this={scroller}
@@ -634,11 +691,14 @@
 			style:--sticky-left={`${stickyLeft + (shown[0]?.width ?? 0)}px`}
 			{onkeydown}
 		>
-			<div class="headrow" role="row" aria-rowindex="1" style:grid-template-columns={template} style:width={`${totalWidth}px`}>
+			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+			<div class="headrow" role="row" aria-rowindex="1" style:grid-template-columns={template} style:width={`${totalWidth}px`} onkeydown={headKey}>
 				{#if selectable}
 					<div class="tickhead" role="columnheader">
 						<input
 							type="checkbox"
+							tabindex={-1}
+							data-head-key
 							aria-label="Select the rows that are loaded"
 							checked={allLoaded}
 							indeterminate={someLoaded}
@@ -743,7 +803,7 @@
 								</div>
 							{/each}
 							{#if hasAct}
-								<div class="cell act" role="gridcell">
+								<div class="cell act" role="gridcell" use:untab>
 									{#if rowActions}{@render rowActions(row)}{/if}
 								</div>
 							{/if}
