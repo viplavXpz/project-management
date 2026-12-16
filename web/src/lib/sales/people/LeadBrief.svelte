@@ -85,8 +85,9 @@
 	const industry = $derived(co ? industryText(co) : '');
 	const place = $derived(co?.location?.trim() ?? '');
 	const hasMeeting = $derived(!!person.meeting_at || !!person.meeting_id);
+	// The headline only when it says more than the role (it often starts with it).
 	const headline = $derived(
-		person.headline && person.headline.trim().toLowerCase() !== (person.job_title ?? '').trim().toLowerCase() ? person.headline.trim() : ''
+		person.headline && !person.headline.toLowerCase().includes((person.job_title ?? '').trim().toLowerCase() || '\u0000') ? person.headline.trim() : ''
 	);
 	// The people there: the caller's own (with status and rep), then the other reps' (rep only).
 	const PEOPLE_SHOWN = 4;
@@ -127,7 +128,7 @@
 			<div class="fact">
 				<div class="k">Last call</div>
 				<div class="v n" data-testid="last-call">
-					{#if last}{last.result} <span class="s">· {last.when}</span>{:else}<span class="s">None yet</span>{/if}
+					{#if last}{last.result}{' '}<span class="s">{`· ${last.when}`}</span>{:else}<span class="s">None yet</span>{/if}
 				</div>
 			</div>
 			<div class="fact">
@@ -161,7 +162,7 @@
 		<h2 id="brief-person-h">{firstName(person.name) || 'The person'}<span class="sp"></span><button type="button" class="link" onclick={() => onedit()} data-testid="person-edit">Edit</button></h2>
 		<dl class="kv">
 			<dt>Role</dt>
-			<dd class="wrap">{person.job_title || '—'}{#if headline}<span class="s"> · {headline}</span>{/if}</dd>
+			<dd class="wrap">{person.job_title || '—'}{#if headline}<span class="s">{` · ${headline}`}</span>{/if}</dd>
 			{#if theirTime}
 				<dt>Local time</dt>
 				<dd data-testid="their-time">{theirTime}</dd>
@@ -199,7 +200,7 @@
 				{/if}
 				{#if site || place}
 					<dt>Website</dt>
-					<dd class="wrap">{#if site}<a href={site} target="_blank" rel="noopener noreferrer">{siteText(co.website)}</a>{/if}{#if site && place} · {/if}{place}</dd>
+					<dd class="wrap">{#if site}<a href={site} target="_blank" rel="noopener noreferrer">{siteText(co.website)}</a>{/if}{#if site && place}{' · '}{/if}{place}</dd>
 				{/if}
 				{#if co.founded_year}
 					<dt>Founded</dt>

@@ -105,7 +105,7 @@
 			{#if phone}
 				<a class="next-link" href={queueHref(at.next.id)} aria-label="Next: {at.next.name}" data-testid="queue-skip">Next: {at.next.name.split(' ')[0]} <Icon path={CHEVRON_RIGHT} size={16} /></a>
 			{:else}
-				<span class="next" data-testid="queue-line">Next: <b>{at.next.name}</b>{#if at.next.company} · {at.next.company}{/if}</span>
+				<span class="next" data-testid="queue-line">Next: <b>{at.next.name}</b>{#if at.next.company}{` · ${at.next.company}`}{/if}</span>
 				{#if !busy}
 					<a class="btn quiet small" href={queueHref(at.next.id)} aria-label="Skip to {at.next.name}" data-testid="queue-skip">Skip <Icon path={CHEVRON_RIGHT} size={16} /></a>
 				{/if}

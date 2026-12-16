@@ -490,7 +490,7 @@
 
 <OnboardFor bind:companyId={onboarding} ondone={() => (chosen = null)} />
 
-<section class="form" bind:this={root} data-toast-clear aria-labelledby="outcome-h" data-testid="outcome-form">
+<section class="form" class:bare bind:this={root} data-toast-clear aria-labelledby="outcome-h" data-testid="outcome-form">
 	<div class="top">
 		<h2 id="outcome-h" tabindex="-1" bind:this={heading} class:sr-only={bare}>
 			{#if editing}
@@ -686,6 +686,19 @@
 		border-radius: var(--radius-card);
 		background: var(--surface-1);
 	}
+	/* In the phone's sheet: no card inside the card (review p04). */
+	.form.bare {
+		border: 0;
+		background: transparent;
+	}
+	.form.bare .middle,
+	.form.bare .top,
+	.form.bare .foot {
+		padding-inline: 0;
+	}
+	.form.bare .foot {
+		background: transparent;
+	}
 	.top {
 		flex: none;
 		display: flex;
@@ -810,6 +823,10 @@
 	}
 	.status kbd.num {
 		display: inline-grid;
+	}
+	/* The chosen status is filled light: its key in the dark (never an empty circle). */
+	.status[aria-pressed='true'] kbd.num {
+		color: var(--bg);
 	}
 	/* At the top of Activity (16 Dec, design D) the card is narrow: two columns, the key at the
 	   right of each status. */

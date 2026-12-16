@@ -151,6 +151,17 @@
 		border-radius: var(--radius-input);
 		background: var(--surface-2);
 	}
+	/* WhatsApp and Email need the box's width: the switch stands on its own row above them. */
+	.box:not([data-mode='note']) {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.box:not([data-mode='note']) .seg {
+		grid-column: 1;
+		justify-self: end;
+	}
+	.box:not([data-mode='note']) .body {
+		grid-row: 2;
+	}
 	.opt {
 		min-height: var(--hit-s);
 		padding: 0 var(--space-2);

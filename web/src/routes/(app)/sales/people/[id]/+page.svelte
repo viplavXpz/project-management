@@ -264,11 +264,24 @@
 		manual = false;
 		changing = null;
 	}
-	// The card opens at the top of Activity: bring it into view (a laptop; a phone has its sheet).
-	$effect(() => {
-		if (!formOpen || narrow) return;
-		untrack(() => document.querySelector('[data-testid="activity"]')?.scrollIntoView({ block: 'nearest' }));
-	});
+	/** The outcome card fits the window from where it stands (1366 x 768 with Save in view): its
+	 *  middle scrolls if it must. Followed as the page scrolls (the card holds at the top). */
+	function fitToWindow(node: HTMLElement) {
+		const fit = () => {
+			const top = Math.max(0, node.getBoundingClientRect().top);
+			const foot = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--page-bottom')) || 0;
+			node.style.setProperty('--outcome-max', `${Math.max(320, window.innerHeight - top - 16 - foot)}px`);
+		};
+		fit();
+		addEventListener('resize', fit);
+		addEventListener('scroll', fit, { passive: true });
+		return {
+			destroy() {
+				removeEventListener('resize', fit);
+				removeEventListener('scroll', fit);
+			}
+		};
+	}
 
 	// ---- From Today: the queue bar ----
 	const queued = $derived(inQueue(page.url.searchParams));
@@ -365,7 +378,7 @@
 {#snippet outcomeCard()}
 	<!-- One card for the call (CRM feedback, 14 Dec): the result, the outcome, the next action and
 	     the note. R44: a floating call card stands beside it, never over its choices or Save. -->
-	<div class="outcome" use:callBeside={true}>
+	<div class="outcome" use:callBeside={true} use:fitToWindow>
 		<OutcomeForm {person} {editing} onwhatsapp={openWhatsApp} pending={pendingHere} next={queued ? queueNext : undefined} onsave={queued ? (id) => feed.saving(id) : undefined} onclose={closeForm} />
 	</div>
 {/snippet}
@@ -538,10 +551,11 @@
 			class:quiet={callTone(formOpen) === 'quiet' || writes}
 			aria-disabled={callReason ? 'true' : undefined}
 			aria-describedby={callReason ? `call-reason-${person.id}` : undefined}
+			aria-label={callWords}
 			onclick={pressCall}
 			data-testid="call-main"
 		>
-			<Icon path={PHONE} size={18} />{callWords}
+			<Icon path={PHONE} size={18} />Call
 		</button>
 		<button type="button" class="btn quiet" onclick={openOutcome} data-testid="log-outcome">Log outcome</button>
 		<OverflowMenu label="More for {person.name}" items={menu} testid="person-more" />
@@ -618,6 +632,9 @@
 	.acts > :global(.btn) {
 		white-space: nowrap;
 	}
+	.acts :global(.btn.icon) {
+		border: 1px solid var(--control-line);
+	}
 	.call {
 		gap: var(--space-2);
 	}
@@ -687,7 +704,6 @@
 	/* The outcome card at the top of Activity holds in view while the page scrolls; its middle
 	   scrolls if it must, Save stays at its foot. */
 	.outcome {
-		--outcome-max: calc(100dvh - 2 * var(--space-3) - var(--page-bottom, 0px) - var(--call-pin, 0px));
 		position: sticky;
 		top: calc(var(--top) + var(--space-3) + var(--call-pin, 0px));
 		z-index: 1;

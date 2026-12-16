@@ -392,9 +392,9 @@
 					{@const rec = i.callId ? recs.get(i.callId) : undefined}
 					<li class="ev" data-kind={i.group} data-testid={i.entry ? 'timeline-entry' : 'activity-item'}>
 						<span class="ic" aria-hidden="true"><Icon path={ICON[i.icon]} size={14} /></span>
-						<span class="t">{i.title}{#if i.callId && i.title === 'Answered' && talkText(talk.get(i.callId))}<span class="d"> · {talkText(talk.get(i.callId))}</span>{/if}{#if i.detail}<span class="d"> · {i.detail}</span>{/if}{#if i.entry?.edited}<span class="d"> (edited)</span>{/if}</span>
+						<span class="t">{i.title}{#if i.callId && i.title === 'Answered' && talkText(talk.get(i.callId))}<span class="d">{` · ${talkText(talk.get(i.callId))}`}</span>{/if}{#if i.detail}<span class="d">{` · ${i.detail}`}</span>{/if}{#if i.entry?.edited}<span class="d">{' (edited)'}</span>{/if}</span>
 						<span class="when num" title={formatInstant(i.at)}>
-							{clockAt(i.at, zone)}{#if i.who} · {firstName(i.who)}{/if}
+							{clockAt(i.at, zone)}{#if i.who}{` · ${firstName(i.who)}`}{/if}
 							{#if can && (can.editText || can.change || can.delete) && editing !== i.entry?.id}
 								<button
 									type="button"
@@ -488,13 +488,15 @@
 	}
 	.head {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-3);
+		gap: var(--space-2) var(--space-3);
 		min-height: var(--hit-s);
 	}
 	h2 {
 		margin: 0;
 		font: var(--t-strong);
+		white-space: nowrap;
 	}
 	.filters {
 		display: flex;
@@ -581,6 +583,15 @@
 		color: var(--text-2);
 		white-space: nowrap;
 	}
+	/* Your entries' "…" is quiet until the row is pointed at or focused. */
+	.ev .more {
+		opacity: 0.55;
+	}
+	.ev:hover .more,
+	.ev:focus-within .more,
+	.more[aria-expanded='true'] {
+		opacity: 1;
+	}
 	.more {
 		width: 24px;
 		height: 24px;
@@ -662,6 +673,14 @@
 		margin-top: var(--space-2);
 	}
 	@media (max-width: 767px) {
+		/* The tab already says Activity: the heading stays for screen readers only. */
+		h2 {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
 		.head {
 			flex-wrap: wrap;
 		}

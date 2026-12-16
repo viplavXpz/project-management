@@ -33,11 +33,11 @@
 	<Menu items={entries} label="Options for {phone.e164}">
 		{#snippet trigger({ props })}
 			<button {...props} type="button" class="num-btn" data-testid="phone-menu">
-				{display ?? phone.e164}<span class="caret" aria-hidden="true"> ▾</span>
+				{display ?? phone.e164}{#if big && phone.is_main}<span class="main in">main</span>{/if}<span class="caret" aria-hidden="true">{' ▾'}</span>
 			</button>
 		{/snippet}
 	</Menu>
-	{#if phone.is_main}<span class="main">main</span>{/if}
+	{#if phone.is_main && !big}<span class="main">main</span>{/if}
 </span>
 
 <style>
@@ -74,6 +74,10 @@
 	.big .num-btn {
 		font: 600 17px/24px var(--font);
 		white-space: nowrap;
+	}
+	.main.in {
+		margin-left: 6px;
+		font-weight: 500;
 	}
 	.big .caret {
 		font-size: 12px;
