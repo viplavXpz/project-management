@@ -250,7 +250,8 @@ async fn connected_without_a_status_or_ms_without_a_time_is_422_and_nothing_is_s
             "{code}"
         );
     }
-    // Leaving a meeting for NI needs the reason, and nothing is saved without it.
+    // D3 (owner, 15 Dec): leaving a meeting for NI needs no reason: the closed status is the
+    // reason, recorded as such.
     let q = person_of(
         &h,
         &w,
@@ -268,11 +269,17 @@ async fn connected_without_a_status_or_ms_without_a_time_is_422_and_nothing_is_s
         json!({ "source": "phone", "connected": true, "status": { "code": "NI" } }),
     )
     .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (status, reason): (String, Option<String>) =
+        sqlx::query_as("select status, lost_reason from app.sales_people where id = $1")
+            .bind(q.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
     assert_eq!(
-        (st, r["code"].as_str()),
-        (StatusCode::UNPROCESSABLE_ENTITY, Some("reason_required"))
+        (status.as_str(), reason.as_deref()),
+        ("NI", Some("Not interested"))
     );
-    assert_eq!(state(&h, q).await, ("MS".into(), 0, None, 0, 0));
     // With a time the meeting is saved.
     let (st, r) = wrap(
         &h,

@@ -125,7 +125,11 @@ async fn client_history_says_recorded_by_the_studio(pool: PgPool) {
     assert_eq!(released["facts"]["client_number"], 1);
 
     let confirmed = &list[1];
-    assert_eq!(confirmed["by"], json!({ "side": "client", "name": "Riya" }));
+    // The reader's own act says "you" on the client's page (UX review 11.5).
+    assert_eq!(
+        confirmed["by"],
+        json!({ "side": "client", "name": "Riya", "by_you": true })
+    );
     assert_eq!(confirmed["facts"], json!({ "version": 1 }));
     assert_eq!(confirmed["at"], "2026-12-01T09:00:00Z");
     assert!(confirmed.get("on_behalf").is_none());

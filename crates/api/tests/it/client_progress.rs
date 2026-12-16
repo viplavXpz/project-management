@@ -231,10 +231,24 @@ async fn progress_has_no_studio_ids(pool: PgPool) {
         for p in projects {
             let (status, body) = w.progress(session, p).await;
             assert_eq!(status, StatusCode::OK);
+            // UX review 11.1: the client always sees one studio person, by name and email only;
+            // no other studio name, and no studio id at all.
+            assert!(body["contact"]["name"].is_string(), "{body}");
+            let mut keys: Vec<&str> = body["contact"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            keys.sort_unstable();
+            assert_eq!(keys, vec!["email", "name"]);
             let text = body.to_string();
             for id in &studio {
                 assert!(!text.contains(&id.to_string()), "studio id {id} in {text}");
             }
+            let mut rest = body.clone();
+            rest.as_object_mut().unwrap().remove("contact");
+            let text = rest.to_string();
             for name in &names {
                 assert!(
                     !text.contains(name.as_str()),

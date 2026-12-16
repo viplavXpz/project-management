@@ -36,6 +36,19 @@ async fn board(h: &Harness, user: UserId) -> (StatusCode, Value) {
     (res.status(), body_json(res).await)
 }
 
+/// A rep's flags without "Behind on calls" (UX review 7.1), for a test about another flag: by
+/// mid-morning a rep who has called one person or none is behind on calls as well.
+fn flags_but_calls(r: &Value) -> Value {
+    json!(
+        r["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| *f != "behind_on_calls")
+            .collect::<Vec<_>>()
+    )
+}
+
 fn rep(b: &Value, id: UserId) -> &Value {
     b["reps"]
         .as_array()
@@ -175,7 +188,11 @@ async fn an_away_rep_is_marked_and_not_flagged(pool: PgPool) {
     let (_, b) = board(&h, w.lead).await;
     let a = rep(&b, w.rep_a);
     assert_eq!(a["late_follow_ups"], 6);
-    assert_eq!(a["flags"], json!(["behind_on_follow_ups"]));
+    // UX review 7.1: nobody called today, so behind on calls too; calls come first.
+    assert_eq!(
+        a["flags"],
+        json!(["behind_on_calls", "behind_on_follow_ups"])
+    );
     assert_eq!(a["away_today"], false);
     let away = rep(&b, w.rep_b);
     assert_eq!(away["away_today"], true);
@@ -220,8 +237,10 @@ async fn a_rep_with_few_dials_is_not_flagged_for_pickup(pool: PgPool) {
     }
     drop(c);
     let (_, b) = board(&h, w.lead).await;
-    assert_eq!(rep(&b, w.rep_a)["flags"], json!([]));
-    assert_eq!(rep(&b, w.rep_b)["flags"], json!([]));
+    assert_eq!(flags_but_calls(rep(&b, w.rep_a)), json!([]));
+    assert_eq!(flags_but_calls(rep(&b, w.rep_b)), json!([]));
+    // UX review 7.1: one person called by mid-morning is behind on calls, whatever the dials.
+    assert_eq!(rep(&b, w.rep_a)["flags"], json!(["behind_on_calls"]));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -251,8 +270,12 @@ async fn a_rep_far_below_the_team_is_flagged(pool: PgPool) {
     }
     drop(c);
     let (_, b) = board(&h, w.lead).await;
-    assert_eq!(rep(&b, w.rep_a)["flags"], json!(["pickup_far_below_team"]));
-    assert_eq!(rep(&b, w.rep_b)["flags"], json!([]));
+    // UX review 7.1: calls first (one person called by mid-morning), then pick-up.
+    assert_eq!(
+        rep(&b, w.rep_a)["flags"],
+        json!(["behind_on_calls", "pickup_far_below_team"])
+    );
+    assert_eq!(flags_but_calls(rep(&b, w.rep_b)), json!([]));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

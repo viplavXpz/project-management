@@ -195,15 +195,17 @@ async fn sections_hold_the_right_people_in_order(pool: PgPool) {
     full_day(&h, &w).await;
     let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(totals(&body), [3, 2, 3, 4]);
+    // D1 (owner, 16 Dec): Replied comes first; nobody replied here.
+    assert_eq!(totals(&body), [0, 3, 2, 3, 4]);
     let keys: Vec<&str> = body["sections"]
         .as_array()
         .unwrap()
         .iter()
         .map(|s| s["key"].as_str().unwrap())
         .collect();
-    assert_eq!(keys, ["due", "timed", "retry", "fresh"]);
-    assert_eq!(body["sections"][0]["label"], json!("Follow-ups due"));
+    assert_eq!(keys, ["replied", "due", "timed", "retry", "fresh"]);
+    assert_eq!(body["sections"][0]["label"], json!("Replied"));
+    assert_eq!(body["sections"][1]["label"], json!("Follow-ups due"));
     assert_eq!(names(&body, "due"), ["Late Three", "Late Two", "Due Today"]);
     assert_eq!(names(&body, "timed"), ["Timed Early", "Timed Late"]);
     assert_eq!(
@@ -230,10 +232,11 @@ async fn sections_hold_the_right_people_in_order(pool: PgPool) {
     assert_eq!(late["status"], json!("CB"));
     assert_eq!(late["company_name"], json!("Late Three Co"));
     assert_eq!(late["main_phone"], json!("+919876501234"));
-    assert_eq!(late["local_time"], json!("10:00 am"));
+    // The app's one 24-hour clock (UX review 2.2).
+    assert_eq!(late["local_time"], json!("10:00"));
     assert_eq!(late["inside_hours"], json!(true));
     assert_eq!(item(&body, "Due Today")["reason"], json!("today"));
-    assert_eq!(item(&body, "Timed Late")["reason"], json!("3:30 pm"));
+    assert_eq!(item(&body, "Timed Late")["reason"], json!("15:30"));
     assert_eq!(
         item(&body, "Retry Tonight")["reason"],
         json!("attempt 4 of 5")
@@ -242,7 +245,7 @@ async fn sections_hold_the_right_people_in_order(pool: PgPool) {
     let ny = item(&body, "Fresh Cold");
     assert_eq!(
         (&ny["local_time"], &ny["inside_hours"]),
-        (&json!("11:30 pm"), &json!(false))
+        (&json!("23:30"), &json!(false))
     );
 }
 
@@ -281,7 +284,7 @@ async fn a_closed_or_parked_person_is_never_listed(pool: PgPool) {
     .await;
     let (status, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(totals(&body), [0, 0, 0, 0], "{body}");
+    assert_eq!(totals(&body), [0, 0, 0, 0, 0], "{body}");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -351,7 +354,10 @@ async fn the_lead_can_read_a_reps_today_and_a_rep_cannot_read_anothers(pool: PgP
     assert_eq!(status, StatusCode::NOT_FOUND, "an artist has no day");
     // The lead's own day is theirs, empty here.
     let (status, body) = send(&h, Method::GET, "/api/sales/today", w.lead, None).await;
-    assert_eq!((status, totals(&body)), (StatusCode::OK, vec![0, 0, 0, 0]));
+    assert_eq!(
+        (status, totals(&body)),
+        (StatusCode::OK, vec![0, 0, 0, 0, 0])
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -427,7 +433,7 @@ async fn a_section_is_capped_at_100_with_the_true_total(pool: PgPool) {
     .await
     .unwrap();
     let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
-    assert_eq!(totals(&body), [0, 0, 0, 105]);
+    assert_eq!(totals(&body), [0, 0, 0, 0, 105]);
     assert_eq!(names(&body, "fresh").len(), 100);
     assert_eq!(names(&body, "fresh")[0], "Fresh 001");
 }
