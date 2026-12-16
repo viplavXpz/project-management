@@ -6,7 +6,11 @@
 	import { useUnsaved } from '$lib/ui/unsaved.svelte';
 	import { PEOPLE_MESSAGES } from './messages';
 
-	let { personId }: { personId: string } = $props();
+	let { personId, bare = false }: {
+		personId: string;
+		/** Inside the Activity box (16 Dec): no heading of its own, two rows, Ctrl+Enter adds. */
+		bare?: boolean;
+	} = $props();
 	const mutator = useMutator();
 	let text = $state('');
 	let error = $state('');
@@ -34,8 +38,8 @@
 	}
 	useUnsaved(() => text.trim() !== '' && !mutator.busy, 'Your note is not saved yet.');
 
-	async function add(e: SubmitEvent) {
-		e.preventDefault();
+	async function add(e?: SubmitEvent) {
+		e?.preventDefault();
 		error = '';
 		const body = text.trim();
 		if (!body) {
@@ -54,13 +58,30 @@
 	}
 </script>
 
-<form class="note" onsubmit={add}>
-	<label for="note-text" class="label">Add a note</label>
-	<textarea id="note-text" class="input" rows="3" bind:value={text} oninput={keep} maxlength="4000" data-testid="note-text"></textarea>
+<form class="note" class:bare onsubmit={add}>
+	<label for="note-text" class="label" class:sr-only={bare}>Add a note</label>
+	<textarea
+		id="note-text"
+		class="input"
+		rows={bare ? 2 : 3}
+		bind:value={text}
+		oninput={keep}
+		onkeydown={(e) => {
+			if (bare && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+				e.preventDefault();
+				void add();
+			}
+		}}
+		maxlength="4000"
+		placeholder={bare ? 'Write a note…' : undefined}
+		data-testid="note-text"
+	></textarea>
 	{#if error}<FormMessage message={error} />{/if}
-	<div class="actions">
-		<button type="submit" class="btn quiet" aria-disabled={mutator.busy} data-testid="note-add">Add note</button>
-	</div>
+	{#if !bare || text.trim() !== '' || error}
+		<div class="actions">
+			<button type="submit" class="btn quiet" class:small={bare} aria-disabled={mutator.busy} data-testid="note-add">Add note</button>
+		</div>
+	{/if}
 </form>
 
 <style>
@@ -77,6 +98,14 @@
 	textarea {
 		width: 100%;
 		resize: vertical;
+	}
+	.note.bare {
+		margin: 0;
+		max-width: none;
+	}
+	.bare textarea {
+		min-height: 0;
+		resize: none;
 	}
 	.actions {
 		display: flex;

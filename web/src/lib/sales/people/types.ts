@@ -68,6 +68,58 @@ export interface Colleague {
 	job_title: string | null;
 	status: string;
 	main_phone: string | null;
+	/** The status's name (the server sends it with the lead page's colleagues). */
+	status_label?: string;
+	/** Their rep (the lead page's company block); absent: not sent. */
+	owner_name?: string | null;
+}
+
+/** The lead's newest call, for the brief's "Last call". */
+export interface LastCall {
+	at: string;
+	/** Said answered in its wrap-up; null for a call with no wrap-up. */
+	connected: boolean | null;
+	/** The call's own result when it rang through us (`answered`, `no_answer`, `busy`...). */
+	result: string | null;
+	talk_s: number | null;
+	direction: 'in' | 'out' | null;
+	/** The status it left the lead in, by name. */
+	outcome: string | null;
+}
+
+/** One thing sent to the lead, for the brief's "Sent". */
+export interface SentItem {
+	at: string;
+	channel: 'email' | 'whatsapp' | string;
+	what: string;
+	brochure: boolean;
+}
+
+/** One of the studio's projects for the company, as sales sees it. */
+export interface CompanyProject {
+	name: string;
+	state: 'setting_up' | 'in_production' | 'delivered' | string;
+	delivery_on: string | null;
+}
+
+/** The lead's company on the brief (16 Dec): Apollo's free facts, client or prospect, the work. */
+export interface LeadCompany {
+	id: string;
+	name: string;
+	client_since: string | null;
+	website: string | null;
+	location: string | null;
+	country: string | null;
+	segment: string | null;
+	sub_segment: string | null;
+	/** From Apollo's NAICS/SIC codes. */
+	industry: string | null;
+	linkedin_url: string | null;
+	phone: string | null;
+	founded_year: number | null;
+	projects: CompanyProject[];
+	project_count: number;
+	also_here: AlsoHere[];
 }
 
 export interface PersonDetail extends PersonItem {
@@ -101,6 +153,13 @@ export interface PersonDetail extends PersonItem {
 	/** "Find numbers and emails" (Apollo): `waiting` while a number is on its way, `none` when
 	 *  Apollo found none (and the lead still has no valid number). */
 	apollo_number?: 'waiting' | 'none' | null;
+	/** The lead page's brief (16 Dec). Optional: an older API sends none of them. */
+	headline?: string | null;
+	/** When the lead was added here. */
+	added_at?: string;
+	last_call?: LastCall | null;
+	sent?: SentItem[];
+	company?: LeadCompany | null;
 }
 
 export interface TimelineItem {

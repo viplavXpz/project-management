@@ -17,15 +17,21 @@
 	import { personPatcher } from './api';
 	import { PEOPLE_MESSAGES, PHONE_MESSAGES } from './messages';
 	import { numberEditItems, zoneOptions } from './numbers';
+	import Popover from '$lib/ui/Popover.svelte';
+	import { groupNumber } from './brief';
 	import PhoneMenu from './PhoneMenu.svelte';
 	import type { PersonDetail } from './types';
 
 	let { person, part = 'all' }: {
 		person: PersonDetail;
-		/** `contact`: the numbers and the email, drawn above the History (review 8.3); `fields`: the
-		 *  rest, in the Details tab; `all`: both. */
-		part?: 'all' | 'contact' | 'fields';
+		/** `contact`: the numbers and the email in a row; `main`: the lead page's header (16 Dec):
+		 *  the main number large with its menu, "+1 more number" for the others; `fields`: the
+		 *  details to edit (the Edit dialog); `all`: the row and the fields. */
+		part?: 'all' | 'contact' | 'fields' | 'main';
 	} = $props();
+	const main = $derived(person.phones.find((p) => p.is_main) ?? person.phones[0]);
+	const others = $derived(person.phones.filter((p) => p.id !== main?.id));
+	let othersOpen = $state(false);
 	const countries = $derived(countryOptions(person.country));
 	let countryDraw = $state(0);
 	async function setCountry(code: string) {
@@ -144,8 +150,42 @@
 	const edits = { makeMain: (id: string) => void makeMain(id), correct: startCorrect, remove: (id: string) => void remove(id) };
 </script>
 
-<div class="head" class:contact={part === 'contact'} data-testid={part === 'contact' ? 'person-contact' : 'person-header'}>
-	{#if part !== 'fields'}
+<div class="head" class:contact={part === 'contact'} class:main-only={part === 'main'} data-testid={part === 'contact' || part === 'main' ? 'person-contact' : 'person-header'}>
+	{#if part === 'main'}
+		<div class="num1" role="group" aria-label="Numbers">
+			{#if main}
+				{@const phone = { id: main.id, e164: main.e164, is_main: main.is_main, valid: main.valid }}
+				<PhoneMenu
+					person={ref}
+					{phone}
+					big
+					display={groupNumber(main.e164)}
+					more={[...numberEditItems(phone, edits), { label: 'Add a number…', onselect: startAdd }]}
+				/>
+			{:else}
+				<span class="none">No number yet</span>
+				<button type="button" class="btn quiet small" onclick={startAdd} data-testid="add-number">Add a number</button>
+			{/if}
+			{#if others.length}
+				<Popover bind:open={othersOpen} label="Other numbers" align="end" titled>
+					{#snippet trigger({ props })}
+						<button {...props} type="button" class="others" data-testid="other-numbers">+{others.length} more {others.length === 1 ? 'number' : 'numbers'}</button>
+					{/snippet}
+					<div class="list">
+						{#each others as ph (ph.id)}
+							{@const phone = { id: ph.id, e164: ph.e164, is_main: ph.is_main, valid: ph.valid }}
+							<PhoneMenu person={ref} {phone} display={groupNumber(ph.e164)} more={numberEditItems(phone, edits)} />
+						{/each}
+						<button type="button" class="btn quiet small" onclick={() => { othersOpen = false; startAdd(); }} data-testid="add-number">Add a number</button>
+					</div>
+				</Popover>
+			{/if}
+		</div>
+		{#if numberWaitLine(person.apollo_number)}
+			<p class="apollo" role="status" data-testid="apollo-number" data-state={person.apollo_number}>{numberWaitLine(person.apollo_number)}</p>
+		{/if}
+	{/if}
+	{#if part === 'all' || part === 'contact'}
 	<div class="numbers" role="group" aria-label="Numbers">
 		{#each person.phones as ph (ph.id)}
 			{@const phone = { id: ph.id, e164: ph.e164, is_main: ph.is_main, valid: ph.valid }}
@@ -163,7 +203,7 @@
 		<p class="apollo" role="status" data-testid="apollo-number" data-state={person.apollo_number}>{numberWaitLine(person.apollo_number)}</p>
 	{/if}
 	{/if}
-	{#if part !== 'contact'}
+	{#if part === 'all' || part === 'fields'}
 	<dl class="fields">
 		<div>
 			<dt>Name</dt>
@@ -290,6 +330,47 @@
 	.head.contact {
 		gap: var(--space-2);
 		margin-bottom: var(--space-4);
+	}
+	.head.main-only {
+		gap: 0;
+		margin: 0;
+		justify-items: end;
+	}
+	.num1 {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+	}
+	.others {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--text-2);
+		font: var(--t-tiny);
+		cursor: pointer;
+	}
+	.others:hover {
+		color: var(--text-strong);
+		text-decoration: underline;
+	}
+	.list {
+		display: grid;
+		gap: var(--space-1);
+		justify-items: start;
+	}
+	.main-only .apollo {
+		font: var(--t-tiny);
+	}
+	@media (max-width: 767px) {
+		.head.main-only {
+			justify-items: start;
+		}
+		.num1 {
+			flex-direction: row;
+			flex-wrap: wrap;
+			align-items: baseline;
+			gap: var(--space-2);
+		}
 	}
 	.numbers {
 		display: flex;

@@ -63,7 +63,7 @@
 	import MoreSheet from '$lib/shell/MoreSheet.svelte';
 	import Find from '$lib/shell/Find.svelte';
 	import { callingLayout, fold } from '$lib/shell/fold.svelte';
-	import { inCallingLayout, queueFoldKept } from '$lib/sales/day/calling-queue';
+	import { leadBar } from '$lib/shell/lead-bar.svelte';
 	import { counts, countLabel, moreMark } from '$lib/shell/counts.svelte';
 	import { lastOutside } from '$lib/shell/last-outside.svelte';
 	import { settingsLabel } from '$lib/shell/words';
@@ -103,10 +103,10 @@
 	let innerWidth = $state(browser ? window.innerWidth : 0);
 	let panelOpen = $state(sidePanelOpen());
 	// Before hydration, so a window that folds it never draws it open first.
-	// Before hydration the page has not said yet whether its queue column is open: the address does.
+	// The lead page's queue is a bar across the top since 16 Dec (the menu keeps its words), so a
+	// lead opened from Today no longer folds the sidebar by itself.
 	if (browser) {
-		const calling = callingLayout.open || (inCallingLayout(page.url) && !queueFoldKept());
-		fold.watch(window.innerWidth, { panelOpen: sidePanelOpen(), calling });
+		fold.watch(window.innerWidth, { panelOpen: sidePanelOpen(), calling: callingLayout.open });
 	}
 	$effect(() => {
 		const reasons = { panelOpen, calling: callingLayout.open };
@@ -433,7 +433,8 @@
 				{/if}
 				{@render children()}
 			</main>
-			{#if wide !== true}
+			{#if wide !== true && !leadBar.open}
+				<!-- A lead's own bar (Call · Log outcome · …) takes this place while the lead is open. -->
 				<div class="phone-only">
 					<BottomBar items={barItems(groups)} counts={counts.value} onmore={() => (moreOpen = true)} {moreOpen} {more} bind:moreButton />
 				</div>

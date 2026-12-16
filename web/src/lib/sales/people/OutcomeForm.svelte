@@ -677,6 +677,7 @@
 	/* The panel fits the window it stands in (1366 x 768 with its Save in view): a heading, a middle
 	   that scrolls only if it must, and a foot with Save and next that never leaves. */
 	.form {
+		container: outcome / inline-size;
 		display: flex;
 		flex-direction: column;
 		min-width: 0;
@@ -810,6 +811,24 @@
 	.status kbd.num {
 		display: inline-grid;
 	}
+	/* At the top of Activity (16 Dec, design D) the card is narrow: two columns, the key at the
+	   right of each status. */
+	@container outcome (max-width: 600px) {
+		.statuses {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 5px;
+		}
+		.status {
+			min-height: 32px;
+			padding-inline: 9px;
+			font: var(--t-label);
+			font-weight: 600;
+		}
+		.status kbd.num {
+			order: 2;
+			margin-left: auto;
+		}
+	}
 	@media (hover: none) {
 		kbd.hint,
 		.save kbd,
@@ -852,9 +871,13 @@
 	.save {
 		flex: 1 1 auto;
 	}
+	/* A phone's sheet: one status a row, full width, never cut (design D). */
 	@media (max-width: 767px) {
 		.statuses {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.status {
+			min-height: var(--hit);
 		}
 		.actions .btn {
 			flex: 1 1 100%;
