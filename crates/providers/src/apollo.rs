@@ -214,12 +214,19 @@ impl ApolloHttp {
             if status.is_success() {
                 return Ok(body);
             }
+            // Apollo's words are read here to sort the refusal, never kept: they can echo what
+            // was sent (names, LinkedIn addresses), and the error reaches logs and job errors
+            // (review of the lead page, minor 4). Only the status and Apollo's error code stay.
             let detail = body
                 .get("error")
                 .or_else(|| body.get("message"))
                 .and_then(Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| text.chars().take(200).collect());
+                .unwrap_or(&text)
+                .to_lowercase();
+            let rejected = match error_code(&body) {
+                Some(code) => format!("{} {code}", status.as_u16()),
+                None => status.as_u16().to_string(),
+            };
             return Err(match status.as_u16() {
                 401 => ApolloError::Forbidden("Apollo did not accept the key.".into()),
                 402 => ApolloError::OutOfCredits,
@@ -229,15 +236,32 @@ impl ApolloHttp {
                         .into(),
                 ),
                 404 => ApolloError::UnknownList,
-                422 if detail.to_lowercase().contains("not contacts lists") => {
+                422 if detail.contains("not contacts lists") => {
                     ApolloError::Rejected("That is not a contacts list.".into())
                 }
                 500..=599 if paid => ApolloError::Unanswered(format!("{status}")),
                 500..=599 => ApolloError::Unavailable(format!("{status}")),
-                _ => ApolloError::Rejected(format!("{status}: {detail}")),
+                // A paid call refused for want of credits, in words rather than a 402.
+                _ if paid && detail.contains("credit") => ApolloError::OutOfCredits,
+                _ => ApolloError::Rejected(rejected),
             });
         }
     }
+}
+
+/// Apollo's error code from a refusal's body (`error_code`, else `code`), when it reads as one: a
+/// short word of letters, digits, `_`, `-` or `.`. Never free text.
+fn error_code(body: &Value) -> Option<&str> {
+    ["error_code", "code"]
+        .iter()
+        .filter_map(|k| body.get(*k).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|c| {
+            !c.is_empty()
+                && c.len() <= 64
+                && c.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        })
 }
 
 /// Wait without a runtime of our own (this crate does not depend on tokio): a thread sleeps and
@@ -402,9 +426,6 @@ impl ApolloHttp {
         let body = self.send_as(req, true).await.map_err(|e| match e {
             ApolloError::Forbidden(_) => ApolloError::KeyRefused,
             ApolloError::UnknownList => ApolloError::Rejected("404".into()),
-            ApolloError::Rejected(d) if d.to_lowercase().contains("credit") => {
-                ApolloError::OutOfCredits
-            }
             other => other,
         })?;
         let matches = body
@@ -696,6 +717,26 @@ mod tests {
                     )
                         .into_response();
                 }
+                // Apollo's refusal may echo what it was sent (names, LinkedIn addresses).
+                if details.iter().any(|d| d["id"] == "echo") {
+                    return (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "{\"error\":\"Could not match Anita Rao (linkedin.com/in/anita-rao)\",\
+                         \"error_code\":\"invalid_details\"}",
+                    )
+                        .into_response();
+                }
+                if details.iter().any(|d| d["id"] == "echo-plain") {
+                    return (StatusCode::BAD_REQUEST, "Anita Rao anita@kestrel.example")
+                        .into_response();
+                }
+                if details.iter().any(|d| d["id"] == "no-credits") {
+                    return (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "{\"error\":\"You have insufficient credits\"}",
+                    )
+                        .into_response();
+                }
                 if details.iter().any(|d| d["id"] == "locked") {
                     return (StatusCode::UNAUTHORIZED, "{}").into_response();
                 }
@@ -896,6 +937,38 @@ mod tests {
             "Apollo is out of credits"
         );
         assert_eq!(ApolloError::KeyRefused.to_string(), "Check the Apollo key");
+    }
+
+    /// Review of the lead page (minor 4): Apollo's refusal can echo the request's details (names,
+    /// LinkedIn addresses); only the status and Apollo's error code are kept, so none of it
+    /// reaches the logs or the job's errors. A refusal for want of credits still reads as such.
+    #[tokio::test]
+    async fn a_refusal_keeps_the_status_and_code_never_apollos_text() {
+        let (url, _) = serve(0).await;
+        let a = ApolloHttp::with_base_url("k", url).with_retry(Duration::ZERO, 0);
+        let err = a.bulk_match(&[detail("echo")], None).await.unwrap_err();
+        assert_eq!(err, ApolloError::Rejected("422 invalid_details".into()));
+        let err = a
+            .bulk_match(&[detail("echo-plain")], None)
+            .await
+            .unwrap_err();
+        assert_eq!(err, ApolloError::Rejected("400".into()));
+        for e in [
+            &err,
+            &a.bulk_match(&[detail("echo")], None).await.unwrap_err(),
+        ] {
+            let shown = format!("{e} {e:?}");
+            assert!(
+                !shown.contains("Anita") && !shown.contains("linkedin"),
+                "{shown}"
+            );
+        }
+        assert_eq!(
+            a.bulk_match(&[detail("no-credits")], None)
+                .await
+                .unwrap_err(),
+            ApolloError::OutOfCredits
+        );
     }
 
     /// A 5xx to a `bulk_match` may come after Apollo matched and charged: it is "no answer",
