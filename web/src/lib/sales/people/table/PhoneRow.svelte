@@ -4,7 +4,7 @@
 	 * the link; the first line also holds the status, the second the company, job title and the
 	 * follow-up. No grid, no editing: the lead's page does that.
 	 */
-	import Status from '$lib/ui/Status.svelte';
+	import LeadStatus from './LeadStatus.svelte';
 	import { type PersonRow, isLate, phoneSecondLine } from './columns';
 
 	let { row, statusLabel, today, owner = '' }: {
@@ -21,11 +21,7 @@
 <a class="row" href="/sales/people/{row.id}" data-testid="person-row">
 	<span class="top">
 		<span class="name">{row.name}</span>
-		{#if isLate(row, today)}
-			<Status kind="late" text="Late: {statusLabel}" />
-		{:else}
-			<Status kind="neutral" text={statusLabel} />
-		{/if}
+		<LeadStatus label={statusLabel} late={isLate(row, today)} />
 	</span>
 	<span class="sub">
 		{sub}
