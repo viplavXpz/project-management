@@ -333,10 +333,14 @@ export const extraWaits = (progress: ClientProgress, review: { milestones: { sta
 /** "Extra round asked, Lena will answer". */
 export const extraAsked = (who: string): string => `Extra round asked, ${who} will answer`;
 
-/** What a client person may do, in plain words. Custom roles keep their own name. */
-export function roleWords(p: { role_name: string; can_confirm: boolean }): string {
-	if (p.role_name === 'Client lead') return 'Can comment, approve and confirm dates';
-	if (p.role_name === 'Client reviewer') return 'Can comment';
+/**
+ * What a client person may do, in plain words. Custom roles keep their own name. `membersSend`:
+ * the project lets every member send their own comments (UX review 12.2: the words match what
+ * the server allows).
+ */
+export function roleWords(p: { role_name: string; can_confirm: boolean }, membersSend = false): string {
+	if (p.role_name === 'Client lead') return 'Can comment, send, approve and confirm dates';
+	if (p.role_name === 'Client reviewer') return membersSend ? 'Can comment and send their own comments' : 'Can comment';
 	return p.role_name;
 }
 

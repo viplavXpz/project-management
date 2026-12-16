@@ -136,7 +136,7 @@
 			<li data-testid="project-person">
 				<span class="avatar" aria-hidden="true">{initials(p.name)}</span>
 				<strong>{p.name}{#if p.name === myName}<em class="you"> (You)</em>{/if}</strong>
-				<span>{roleWords(p)}{invitedWords(p.status)}</span>
+				<span>{roleWords(p, data.people.members_send)}{invitedWords(p.status)}</span>
 			</li>
 		{/each}
 		{#each pending as n, i (i)}
@@ -175,9 +175,9 @@
 						/>{/snippet}
 				</Field>
 				{#if plain && deciding}
-					<label class="tick"><input type="checkbox" bind:checked={decides} /> Can also approve and confirm dates</label>
+					<label class="tick"><input type="checkbox" bind:checked={decides} /> Can also approve, confirm dates and send everyone's comments</label>
 				{:else}
-					<p>They will be able to {deciding ? 'comment, approve and confirm dates' : 'comment'}.</p>
+					<p>They will be able to {deciding ? 'comment, send, approve and confirm dates' : data.people.members_send ? 'comment and send their own comments' : 'comment'}.</p>
 				{/if}
 				<FormMessage {message} />
 				<div class="row">
@@ -186,7 +186,10 @@
 				</div>
 			</form>
 		{:else}
-			<p class="adds" id="add-help">They get an email with an invitation. They can comment; you choose if they can also approve and confirm dates.</p>
+			<p class="adds" id="add-help">
+				They get an email with an invitation. They can comment{data.people.members_send ? ' and send their own comments' : ''}; you choose if they
+				can also approve, confirm dates and send everyone's comments.
+			</p>
 			<button type="button" class="btn quiet" disabled={!ready} bind:this={opener} onclick={open} aria-describedby="add-help"><Icon path={PLUS} />Add a colleague</button>
 		{/if}
 	{/if}
