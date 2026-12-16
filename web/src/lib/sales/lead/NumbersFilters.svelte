@@ -2,7 +2,8 @@
 	/** The Numbers page's controls: the days, how to cut them, and the CSV of the same cut. */
 	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
 	import Field from '$lib/ui/Field.svelte';
-	import { CUTS, query, rangeOk, type By } from './numbers';
+	import { istToday } from '$lib/format';
+	import { CUTS, PRESETS, presetOf, presetRange, query, rangeOk, type By, type Preset } from './numbers';
 
 	let {
 		from = $bindable(''),
@@ -30,6 +31,15 @@
 	const valid = $derived(rangeOk(from, to));
 	const csv = $derived(`/api/sales/numbers.csv?${query({ from, to, by, repId })}`);
 
+	const today = istToday();
+	const preset = $derived(presetOf(from, to, today));
+	function choose(p: Preset) {
+		const r = presetRange(p, today);
+		from = r.from;
+		to = r.to;
+		onchange();
+	}
+
 	function picked(r: { start: string; end: string }) {
 		if (!r.start || !r.end) return;
 		from = r.start;
@@ -47,6 +57,15 @@
 				<DateRangePicker bind:value={range} label="Days" {...a.kit} onValueChange={picked} />
 			{/snippet}
 		</Field>
+	</div>
+	<!-- The usual periods in one press (UX review 7.4). -->
+	<div class="cell cut" role="group" aria-label="Quick days">
+		<span class="cut-label" aria-hidden="true">Quick</span>
+		<div class="cuts">
+			{#each PRESETS as p (p)}
+				<button type="button" class="cut-btn" aria-pressed={preset === p} onclick={() => choose(p)} data-testid="numbers-preset">{p}</button>
+			{/each}
+		</div>
 	</div>
 	{#if canCut}
 		<!-- The cuts are in plain sight: Week and Rep first, as buttons (nobody has to open a list to

@@ -59,7 +59,8 @@
 		</thead>
 		<tbody>
 			{#each numbers.rows as r (r.key)}
-				<tr data-testid="numbers-row">
+				<!-- Cut by rep, everyone who takes leads has a row; one with no calls is dimmed, never left out (7.2). -->
+				<tr data-testid="numbers-row" class:zero={r.dials === 0 && r.meetings === 0}>
 					<th scope="row" data-label={cutLabel(numbers.by)}>{rowLabel(numbers.by, r)}</th>
 					{#each cells(r) as c (c.label)}<td class="num" class:key={c.key} data-label={c.label}>{c.value}</td>{/each}
 					{#if withList}<td class="num" data-label="Per 100 people">{per100(r)}</td>{/if}
@@ -100,6 +101,10 @@
 {/if}
 
 <style>
+	tr.zero > :global(th),
+	tr.zero > :global(td) {
+		color: var(--text-2);
+	}
 	.numbers {
 		margin-bottom: var(--space-5);
 	}

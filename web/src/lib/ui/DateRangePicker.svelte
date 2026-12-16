@@ -6,7 +6,8 @@
 	 * The value is `{ start, end }`, each a plain studio day `YYYY-MM-DD` (IST) or '' for none. The
 	 * range includes both days. Choose the first day, then the last (a second press on the same
 	 * day makes a one-day range); the popover closes when both are set. Keyboard and "Today"
-	 * work as in `DatePicker`. Weeks start on Monday.
+	 * work as in `DatePicker`. Weeks start on Monday. It opens on the month of the last day (the
+	 * recent end of a report period), and the chosen days read as one band.
 	 *
 	 * ```svelte
 	 * <DateRangePicker bind:value={window} label="Delivery window" />
@@ -120,7 +121,7 @@
 					set(next);
 					if (next.start && next.end) open = false;
 				}}
-				placeholder={start ?? toDate(today)}
+				placeholder={end ?? start ?? toDate(today)}
 				minValue={minDate}
 				maxValue={maxDate}
 				locale="en-IN"
@@ -128,7 +129,7 @@
 				weekdayFormat="short"
 				fixedWeeks
 				calendarLabel={label}
-				class="ui-cal"
+				class="ui-cal ui-cal--range"
 			>
 				{#snippet children({ months, weekdays })}
 					<RangeCalendar.Header class="ui-cal__head">

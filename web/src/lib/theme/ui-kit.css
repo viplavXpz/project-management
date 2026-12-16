@@ -460,6 +460,22 @@ input.ui-field {
 .ui-cal__day[data-highlighted]:not([data-selected]) {
 	background: var(--surface-3);
 }
+/* A chosen range reads as one band (UX review 7.4): the days between the first and the last are a
+   light, square-cornered fill that meets its neighbours; the ends keep their rounded outer side. */
+.ui-cal--range .ui-cal__day[data-selected]:not([data-selection-start]):not([data-selection-end]) {
+	border-radius: 0;
+	background: var(--surface-3);
+	color: var(--text-strong);
+	font-weight: 400;
+}
+.ui-cal--range .ui-cal__day[data-selection-start]:not([data-selection-end]) {
+	border-top-right-radius: 0;
+	border-bottom-right-radius: 0;
+}
+.ui-cal--range .ui-cal__day[data-selection-end]:not([data-selection-start]) {
+	border-top-left-radius: 0;
+	border-bottom-left-radius: 0;
+}
 .ui-cal__day[data-disabled],
 .ui-cal__day[data-unavailable] {
 	color: var(--text-2);

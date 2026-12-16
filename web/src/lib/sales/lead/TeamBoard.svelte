@@ -3,17 +3,20 @@
 	 * The team (design §9.4): a boxed list, a row per rep with the columns Called, Pick-up, Meetings and
 	 * Check (the Check in words). The name opens the
 	 * rep's day; "Behind on follow-ups" opens their late list; the "…" menu has cover for leave,
-	 * move their leads and open their day.
+	 * move their leads and open their day (cover is rare: only in the menu, UX review 7.8).
+	 * The server sends the rows worst first, the viewer's own row last. The Called bar marks
+	 * where "expected by now" falls (7.1).
 	 */
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import { teamMenu } from '../day/team';
-	import { calledPercent, checkKind, checkReason, checkText, lastCallText, lateListHref, repColumns, repHref, type BoardRep, type BoardRepExtra } from './board';
+	import { calledPercent, checkKind, checkReason, checkText, expectedPercent, lastCallText, lateListHref, pickupHeading, repColumns, repHref, type BoardRep, type BoardRepExtra } from './board';
 
-	let { reps, oncover, onmove }: {
+	let { reps, pickupDays = 3, oncover, onmove }: {
 		reps: (BoardRep & BoardRepExtra)[];
+		pickupDays?: number;
 		oncover: (repId: string) => void;
 		onmove: (repId: string) => void;
 	} = $props();
@@ -22,7 +25,7 @@
 <List
 	label="Team today"
 	count={reps.length}
-	columns={{ name: 'Rep', detail: 'Called', next: 'Pick-up', date: 'Meetings', status: 'Check', action: '', menu: true, statusWidth: '13rem' }}
+	columns={{ name: 'Rep', detail: 'Called', next: pickupHeading(pickupDays), date: 'Meetings this week', status: 'Check', menu: true, statusWidth: '13rem' }}
 	testid="team-board"
 >
 	{#snippet empty()}
@@ -34,19 +37,21 @@
 		{#snippet detail()}
 			<span class="called">
 				<span><span class="what">Called </span>{n.called}</span>
-				<span class="bar" aria-hidden="true"><span class="fill" style:width="{calledPercent(rep)}%"></span></span>
+				<span class="bar" aria-hidden="true"
+					><span class="fill" style:width="{calledPercent(rep)}%"></span
+					>{#if expectedPercent(rep) !== null}<span class="expected" style:left="{expectedPercent(rep)}%" title="Expected by now"></span>{/if}</span
+				>
 				{#if lastCallText(rep.last_call_at)}<span class="last">Last call {lastCallText(rep.last_call_at)}</span>{/if}
 			</span>
 		{/snippet}
-		{#snippet next()}<span class="ui-cell-text"><span class="what">Pick-up </span>{n.pickup}</span>{/snippet}
-		{#snippet date()}<span class="ui-cell-text"><span class="what">Meetings </span>{n.meetings}</span>{/snippet}
+		{#snippet next()}<span class="ui-cell-text"><span class="what">{pickupHeading(pickupDays)} </span>{n.pickup}</span>{/snippet}
+		{#snippet date()}<span class="ui-cell-text"><span class="what">Meetings this week </span>{n.meetings}</span>{/snippet}
 		<ListRow
 			name={rep.name}
 			href={repHref(rep)}
 			{detail}
 			{next}
 			{date}
-			action={{ label: 'Set up cover', name: `Set up cover for ${rep.name}`, onclick: () => oncover(rep.rep_id), testid: 'board-cover' }}
 			menu={teamMenu(rep, { cover: oncover, move: onmove })}
 			statusWidth="13rem"
 			testid="board-row"
@@ -84,6 +89,7 @@
 	}
 	/* A thin bar under the number: how far through the day's target. The words say the same. */
 	.bar {
+		position: relative;
 		display: block;
 		height: 4px;
 		max-width: 8rem;
@@ -95,6 +101,15 @@
 		display: block;
 		height: 100%;
 		background: var(--text-2);
+	}
+	/* Where "expected by now" falls: a short upright tick across the bar. */
+	.expected {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: 2px;
+		margin-left: -1px;
+		background: var(--text-strong);
 	}
 	.last,
 	.why {
