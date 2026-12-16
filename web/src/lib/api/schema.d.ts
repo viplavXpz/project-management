@@ -11714,7 +11714,10 @@ export interface components {
             total: number;
         };
         TopUpQueued: {
-            /** @description The top-up is on its way; Today refreshes when it lands. */
+            /**
+             * @description True: the top-up is on its way (202); Today refreshes when it lands. False: asked less than
+             *     ten minutes ago, not now (200).
+             */
             queued: boolean;
         };
         /** @enum {string} */
@@ -24386,6 +24389,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Not now: asked less than ten minutes ago (`queued: false`). A plain success, so the browser logs no error on every visit (review 13.4). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopUpQueued"];
+                };
+            };
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -24396,13 +24408,6 @@ export interface operations {
             };
             /** @description not_found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description rate_limited: asked less than ten minutes ago */
-            429: {
                 headers: {
                     [name: string]: unknown;
                 };

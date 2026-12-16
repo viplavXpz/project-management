@@ -15826,6 +15826,16 @@
         ],
         "operationId": "ask_top_up",
         "responses": {
+          "200": {
+            "description": "Not now: asked less than ten minutes ago (`queued: false`). A plain success, so the browser logs no error on every visit (review 13.4).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopUpQueued"
+                }
+              }
+            }
+          },
           "202": {
             "description": "",
             "content": {
@@ -15838,9 +15848,6 @@
           },
           "404": {
             "description": "not_found"
-          },
-          "429": {
-            "description": "rate_limited: asked less than ten minutes ago"
           }
         },
         "security": [
@@ -37738,7 +37745,7 @@
         "properties": {
           "queued": {
             "type": "boolean",
-            "description": "The top-up is on its way; Today refreshes when it lands."
+            "description": "True: the top-up is on its way (202); Today refreshes when it lands. False: asked less than\nten minutes ago, not now (200)."
           }
         }
       },
