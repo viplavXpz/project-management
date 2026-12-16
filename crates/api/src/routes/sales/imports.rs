@@ -1578,6 +1578,7 @@ async fn list_rename(
         RenameBody,
         Target,
         domain::sales::imports::MappedRow,
+        domain::sales::imports::CompanyFacts,
         Decision,
         PreviewCounts
     ))

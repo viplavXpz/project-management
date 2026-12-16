@@ -68,7 +68,15 @@ impl ApolloDeps {
                     "email": format!("sample{i}@sample-co.example"),
                     "country": "India",
                     "mobile_phone": format!("+91 98765 0{i}000"),
-                    "organization": {"name": "Sample Co Pvt Ltd", "website_url": "https://sample-co.example"}
+                    "headline": "Head of Sales at Sample Co",
+                    "time_zone": "Asia/Kolkata",
+                    "organization": {
+                        "name": "Sample Co Pvt Ltd", "website_url": "https://sample-co.example",
+                        "linkedin_url": "https://www.linkedin.com/company/sample-co",
+                        "primary_phone": {"number": "+91 20 4000 1234", "sanitized_number": "+912040001234"},
+                        "founded_year": 2004, "city": "Pune", "state": "Maharashtra", "country": "India",
+                        "naics_codes": ["33522"], "sic_codes": ["3634"]
+                    }
                 })
             })
             .collect();

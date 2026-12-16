@@ -1217,10 +1217,17 @@ fn apollo_contact(i: usize, email: &str, mobile: Option<String>) -> Value {
         "email": email,
         "country": "India",
         "linkedin_url": format!("https://linkedin.example/in/contact{i}"),
+        "headline": format!("Buyer at Apollo Co {}", i % 10),
         "organization": {
             "name": format!("Apollo Co {} Pvt Ltd", i % 10),
             "website_url": format!("https://apolloco{}.example", i % 10),
-            "phone": "+91 20 4000 9999"
+            "phone": "+91 20 4000 9999",
+            // The free facts the lead page's brief shows (16 Dec): never the paid ones.
+            "linkedin_url": format!("https://linkedin.example/company/apolloco{}", i % 10),
+            "founded_year": 2004,
+            "city": "Pune", "state": "Maharashtra", "country": "India",
+            "naics_codes": ["33522"], "sic_codes": ["3634"],
+            "logo_url": "https://logos.example/apolloco.png"
         }
     });
     if let Some(m) = mobile {
@@ -1319,6 +1326,25 @@ async fn an_apollo_import_brings_the_list_in_with_its_apollo_ids(pool: PgPool) {
     assert_eq!(
         main_phone(&l, "contact0.a@apolloco.example").await,
         "+919876020000"
+    );
+    // The company took Apollo's free facts, its own city among them; the person their headline.
+    assert_eq!(
+        l.count(
+            "select count(*) from app.companies where name like 'Apollo Co %' \
+             and founded_year = 2004 and naics_code = '33522' and sic_code = '3634' \
+             and linkedin_url like 'https://linkedin.example/company/apolloco%' \
+             and location = 'Pune, Maharashtra, India' and country = 'IN'"
+        )
+        .await,
+        10
+    );
+    assert_eq!(
+        l.count(
+            "select count(*) from app.sales_people \
+             where headline like 'Buyer at Apollo Co %' and data_source = 'Apollo'"
+        )
+        .await,
+        140
     );
     // Two pages were read, and only the reading calls were made: never a reveal or an enrich.
     let calls = fake.calls();

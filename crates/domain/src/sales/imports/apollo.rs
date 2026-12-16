@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::rows::{MappedRow, clean_email, country_from_location};
+use super::rows::{CompanyFacts, MappedRow, clean_email, country_from_location};
 use crate::sales::phone::parse_phone;
 
 /// A contact of a saved Apollo list. Every field is optional: Apollo's answers vary.
@@ -28,8 +28,15 @@ pub struct ApolloContact {
     pub do_not_call: Option<bool>,
     pub phone_numbers: Vec<ApolloPhone>,
     pub organization: Option<ApolloOrganization>,
+    /// The company as saved in the Apollo account (a contact search answers it beside, or
+    /// instead of, `organization`).
+    pub account: Option<ApolloOrganization>,
     pub organization_name: Option<String>,
     pub website_url: Option<String>,
+    /// The person's own one-line summary.
+    pub headline: Option<String>,
+    /// An IANA zone ("Asia/Kolkata").
+    pub time_zone: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -52,6 +59,18 @@ pub struct ApolloOrganization {
     pub phone: Option<String>,
     pub sanitized_phone: Option<String>,
     pub industry: Option<String>,
+    pub linkedin_url: Option<String>,
+    /// `{ "number": "...", "sanitized_number": "..." }`, or a plain string: read loosely.
+    pub primary_phone: Option<serde_json::Value>,
+    /// A number, or a number as text: read loosely.
+    pub founded_year: Option<serde_json::Value>,
+    pub city: Option<String>,
+    pub state: Option<String>,
+    pub country: Option<String>,
+    pub raw_address: Option<String>,
+    /// Strings or numbers: read loosely.
+    pub naics_codes: Option<Vec<serde_json::Value>>,
+    pub sic_codes: Option<Vec<serde_json::Value>>,
 }
 
 impl ApolloPhone {
@@ -131,6 +150,9 @@ pub fn from_contact(c: &ApolloContact) -> MappedRow {
         data_source: Some("Apollo".into()),
         apollo_id: clean(&c.id).or_else(|| clean(&c.contact_id)),
         do_not_contact: c.do_not_contact == Some(true) || c.do_not_call == Some(true),
+        headline: clean(&c.headline),
+        time_zone: clean(&c.time_zone).filter(|z| z.parse::<chrono_tz::Tz>().is_ok()),
+        company_facts: company_facts(c, default_country),
         ..MappedRow::default()
     };
     if let Some(raw) = clean(&c.email) {
@@ -162,6 +184,76 @@ pub fn from_contact(c: &ApolloContact) -> MappedRow {
         }
     }
     row
+}
+
+/// A loose JSON value as text: a string as it is, a number in digits.
+fn value_text(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// The company's facts from the contact's `organization`, each missing one from its `account`.
+/// Free data only (no enrichment): city, country, LinkedIn, switchboard, founded year, and the
+/// first NAICS and SIC codes. `None` when Apollo said nothing about the company.
+fn company_facts(c: &ApolloContact, default_country: &str) -> Option<CompanyFacts> {
+    let empty = ApolloOrganization::default();
+    let org = c.organization.as_ref().unwrap_or(&empty);
+    let acc = c.account.as_ref().unwrap_or(&empty);
+    let pick =
+        |f: fn(&ApolloOrganization) -> &Option<String>| clean(f(org)).or_else(|| clean(f(acc)));
+    let (city, state, country) = (pick(|o| &o.city), pick(|o| &o.state), pick(|o| &o.country));
+    let location = [city, state, country.clone()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let location = (!location.is_empty()).then_some(location);
+    let country_code = country
+        .as_deref()
+        .and_then(country_from_location)
+        .map(str::to_string);
+    let phone_text = |o: &ApolloOrganization| -> Option<String> {
+        let primary = o.primary_phone.as_ref().and_then(|v| match v {
+            serde_json::Value::Object(m) => ["sanitized_number", "number"]
+                .into_iter()
+                .find_map(|k| m.get(k).and_then(value_text)),
+            other => value_text(other),
+        });
+        primary
+            .or_else(|| clean(&o.sanitized_phone))
+            .or_else(|| clean(&o.phone))
+    };
+    let phone = phone_text(org)
+        .or_else(|| phone_text(acc))
+        .and_then(|t| {
+            parse_phone(&t, Some(country_code.as_deref().unwrap_or(default_country))).ok()
+        })
+        .map(|p| p.e164);
+    let founded_year = [org, acc]
+        .into_iter()
+        .find_map(|o| o.founded_year.as_ref().and_then(value_text))
+        .and_then(|t| t.parse::<i16>().ok())
+        .filter(|y| (1600..=2100).contains(y));
+    let first_code = |f: fn(&ApolloOrganization) -> &Option<Vec<serde_json::Value>>| {
+        [org, acc].into_iter().find_map(|o| {
+            f(o).as_ref()
+                .and_then(|codes| codes.iter().find_map(value_text))
+                .filter(|t| t.chars().all(|ch| ch.is_ascii_digit()))
+        })
+    };
+    let facts = CompanyFacts {
+        location,
+        country: country_code,
+        linkedin_url: pick(|o| &o.linkedin_url),
+        phone,
+        founded_year,
+        naics_code: first_code(|o| &o.naics_codes),
+        sic_code: first_code(|o| &o.sic_codes),
+    };
+    (!facts.is_empty()).then_some(facts)
 }
 
 fn full_name(c: &ApolloContact) -> Option<String> {
@@ -252,6 +344,60 @@ mod tests {
         })));
         assert_eq!(row.phone, None);
         assert_eq!(row.raw_phone.as_deref(), Some("12345"));
+    }
+
+    #[test]
+    fn the_companys_free_facts_are_read_from_the_organization_then_the_account() {
+        let row = from_contact(&contact(serde_json::json!({
+            "id": "ap7", "first_name": "Priya", "country": "India", "city": "Mumbai",
+            "headline": "Brand Manager at Brightleaf", "time_zone": "Asia/Kolkata",
+            "organization": {
+                "name": "Brightleaf Appliances", "website_url": "http://brightleaf.example",
+                "linkedin_url": "http://www.linkedin.com/company/brightleaf",
+                "primary_phone": {"number": "+91 20 4000 1234", "sanitized_number": "+912040001234"},
+                "founded_year": 2004, "city": "Pune", "state": "Maharashtra", "country": "India",
+                "naics_codes": ["33522"], "sic_codes": [3634], "logo_url": "https://x.example/l.png"
+            },
+            "account": {"founded_year": "1999", "linkedin_url": "http://other.example"}
+        })));
+        let f = row.company_facts.expect("facts");
+        assert_eq!(f.location.as_deref(), Some("Pune, Maharashtra, India"));
+        assert_eq!(f.country.as_deref(), Some("IN"));
+        assert_eq!(
+            f.linkedin_url.as_deref(),
+            Some("http://www.linkedin.com/company/brightleaf")
+        );
+        assert_eq!(f.phone.as_deref(), Some("+912040001234"));
+        assert_eq!(f.founded_year, Some(2004));
+        assert_eq!(f.naics_code.as_deref(), Some("33522"));
+        assert_eq!(f.sic_code.as_deref(), Some("3634"));
+        assert_eq!(row.headline.as_deref(), Some("Brand Manager at Brightleaf"));
+        assert_eq!(row.time_zone.as_deref(), Some("Asia/Kolkata"));
+        // The person's own city stays the person's.
+        assert_eq!(row.location.as_deref(), Some("Mumbai, India"));
+    }
+
+    #[test]
+    fn the_account_fills_what_the_organization_lacks_and_junk_is_dropped() {
+        let row = from_contact(&contact(serde_json::json!({
+            "id": "ap8", "first_name": "Ravi", "time_zone": "Mars/Olympus",
+            "organization": {"name": "Acme", "founded_year": "n/a", "naics_codes": null},
+            "account": {"founded_year": "1999", "city": "Delhi", "sic_codes": ["7371"]}
+        })));
+        let f = row.company_facts.expect("facts");
+        assert_eq!(f.founded_year, Some(1999));
+        assert_eq!(f.location.as_deref(), Some("Delhi"));
+        assert_eq!(f.sic_code.as_deref(), Some("7371"));
+        assert_eq!(f.naics_code, None);
+        assert_eq!(row.time_zone, None);
+    }
+
+    #[test]
+    fn no_company_facts_when_apollo_says_nothing() {
+        let row = from_contact(&contact(
+            serde_json::json!({"id": "ap9", "first_name": "Ravi", "organization": {"name": "Acme"}}),
+        ));
+        assert_eq!(row.company_facts, None);
     }
 
     #[test]
