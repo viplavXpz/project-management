@@ -26,7 +26,7 @@ use crate::capability::Cap;
 use crate::principal::Principal;
 
 /// The server settings a detail may name. Nothing else is ever written into a detail.
-pub const SETTING_NAMES: [&str; 12] = [
+pub const SETTING_NAMES: [&str; 13] = [
     "EXOTEL_VOIP_ACCOUNT_SID",
     "EXOTEL_VOIP_CUSTOMER_ID",
     "EXOTEL_VOIP_API_KEY",
@@ -34,6 +34,7 @@ pub const SETTING_NAMES: [&str; 12] = [
     "EXOTEL_VOIP_APP_ID",
     "EXOTEL_VOIP_APP_SECRET",
     "EXOTEL_VOIP_WEBHOOK_KEY",
+    "EXOTEL_VOIP_SIP_KEY",
     "WHATSAPP_PROVIDER",
     "NOTIFY_EMAIL",
     "EMAIL_PROVIDER",

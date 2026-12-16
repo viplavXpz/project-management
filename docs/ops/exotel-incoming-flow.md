@@ -12,8 +12,8 @@ Exotel asks the portal who to ring next, once per attempt, through a **Connect**
 
 The two addresses (replace `<key>` with the webhook key):
 
-- Ring order: `https://xperienz.xplorazzi.com/api/hooks/calls/exotel/route?key=<key>`
-- Call updates: `https://xperienz.xplorazzi.com/api/hooks/calls/exotel?key=<key>`
+- Ring order: `https://studio.xperie.nz/api/hooks/calls/exotel/route?key=<key>`
+- Call updates: `https://studio.xperie.nz/api/hooks/calls/exotel?key=<key>`
 
 ## Steps in the Exotel dashboard
 
@@ -50,4 +50,10 @@ Try `sip`, then `sipuser`, then `appuser` (restart the portal after each change)
 
 ## Environment variables
 
-Required: `EXOTEL_VOIP_ACCOUNT_SID`, `EXOTEL_VOIP_CUSTOMER_ID`, `EXOTEL_VOIP_API_KEY`, `EXOTEL_VOIP_API_TOKEN`, `EXOTEL_VOIP_APP_ID`, `EXOTEL_VOIP_APP_SECRET`, `EXOTEL_VOIP_WEBHOOK_KEY`. Also used: `EXOTEL_VOIP_CUSTOMER_SECRET`, `EXOTEL_VOIP_VIRTUAL_NUMBER` (needed to set reps up). Optional: `EXOTEL_VOIP_BASE_URL`, `EXOTEL_VOIP_WSS_HOST`, `EXOTEL_VOIP_VOICE_BASE_URL`, `EXOTEL_VOIP_INBOUND_DEST_FORMAT`, `EXOTEL_VOIP_SIP_KEY` (the key Exotel's browser SDK package publishes for reading a rep's phone login; without it the login is passed on as Exotel gives it).
+Required: `EXOTEL_VOIP_ACCOUNT_SID`, `EXOTEL_VOIP_CUSTOMER_ID`, `EXOTEL_VOIP_API_KEY`, `EXOTEL_VOIP_API_TOKEN`, `EXOTEL_VOIP_APP_ID`, `EXOTEL_VOIP_APP_SECRET`, `EXOTEL_VOIP_WEBHOOK_KEY`, `EXOTEL_VOIP_SIP_KEY`. Also used: `EXOTEL_VOIP_CUSTOMER_SECRET`, `EXOTEL_VOIP_VIRTUAL_NUMBER` (needed to set reps up). Optional: `EXOTEL_VOIP_BASE_URL`, `EXOTEL_VOIP_WSS_HOST`, `EXOTEL_VOIP_VOICE_BASE_URL`, `EXOTEL_VOIP_INBOUND_DEST_FORMAT`.
+
+`EXOTEL_VOIP_SIP_KEY` is required: Exotel returns the rep's SIP password AES-256-CFB-encrypted (32 hex IV, then the ciphertext) and this is the hex key that opens it (published with Exotel's browser SDK package). Without it the browser phone gets 401 on REGISTER and shows "phone offline, reconnecting".
+
+## A stale Exotel app user
+
+If Exotel already holds a user for a rep's email in the app but it is stale (wrong or dead), the API cannot fix it: `DELETE /v2/integrations/usermapping?user_id=` answers 410, and a `PUT` with a new `ExotelUserId` answers "Failed to update user in CCM". Ask Exotel support to delete or relink the user, or set the rep up under another email, for example a `+calls` alias (`name+calls@xperie.nz`). The portal keeps the Exotel user id it set the rep up with (`provider_user`), which can differ from the rep's own email, and re-setting up keeps using it.
