@@ -1703,6 +1703,8 @@
 			z-index: 20;
 			padding-top: 56px;
 			box-shadow: var(--shadow-float);
+			/* A taller foot (D7's two buttons on two lines) scrolls inside the drawer, never the page. */
+			overflow-y: auto;
 		}
 	}
 </style>

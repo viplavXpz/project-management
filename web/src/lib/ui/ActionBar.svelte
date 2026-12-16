@@ -84,6 +84,9 @@
 	}
 	.buttons {
 		display: flex;
+		/* Two long labels (D7's "Send for changes (uses a round)" beside "Approve with these notes
+		   (no new round)") take two lines in a narrow column rather than run out of it. */
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
 	}
