@@ -148,6 +148,10 @@ fn create_fail(e: CreateError) -> Fail {
             json!({ "error": "duplicate", "code": "duplicate", "id": id }),
         ),
         CreateError::WithSalesTeam => coded(StatusCode::CONFLICT, "with_sales_team"),
+        CreateError::Similar(id, name) => Fail::Coded(
+            StatusCode::CONFLICT,
+            json!({ "error": "similar", "code": "similar", "id": id, "name": name }),
+        ),
         CreateError::Db(d) => d.into(),
     }
 }
@@ -1755,6 +1759,8 @@ pub struct CreateSalesCompany {
     pub segment: Option<String>,
     pub sub_segment: Option<String>,
     pub notes: Option<String>,
+    /// True after "Looks like <company>" was shown and the caller chose to add this one anyway.
+    pub add_anyway: Option<bool>,
 }
 
 #[utoipa::path(
@@ -1762,7 +1768,7 @@ pub struct CreateSalesCompany {
     security(("session" = [])),
     request_body = CreateSalesCompany,
     responses((status = 201, body = IdResponse),
-              (status = 409, description = "duplicate (names the company) or with_sales_team"),
+              (status = 409, description = "duplicate or similar (name the company) or with_sales_team"),
               (status = 422))
 )]
 async fn create_company(
@@ -1783,6 +1789,7 @@ async fn create_company(
             Some(n) => record::clean_text(n, NOTE_MAX_CHARS)
                 .map_err(|Invalid| unprocessable("invalid_notes"))?,
         },
+        add_anyway: b.add_anyway.unwrap_or(false),
     };
     let actor = actor_of(&p);
     let now = state.clock.now();
