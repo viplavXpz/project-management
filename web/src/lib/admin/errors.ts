@@ -13,7 +13,7 @@ export const MESSAGES: Record<string, string> = {
 	freelancer_requires_assigned_scope:
 		'Freelancers can only have a role that works on assigned projects.',
 	role_not_allowed_for_freelancer: 'A freelancer cannot have a sales role. Freelancers only see the projects they are on.',
-	move_leads_first: 'Move their leads first, on the Team page (Sales team in the sidebar).',
+	move_leads_first: 'Move their leads first, on the Team board (under Sales team in the menu).',
 	not_a_freelancer: 'This person is not a freelancer, so there is nothing to change. Reload the page.',
 	already_a_freelancer: 'This person is already a freelancer. Reload the page.',
 	email_required: 'Add an email for this person first. Staff sign in with Google.',
@@ -85,7 +85,7 @@ export const MESSAGES: Record<string, string> = {
 		'Plan the work to finish by that date first, then ask the client to move it earlier.',
 	invalid_reason: 'Give the client a short reason (up to 500 characters).',
 	invalid_note: 'Keep the note short (200 characters for the client note, 500 for other notes), on one line.',
-	invalid_job_type: 'Keep the kind of job to 60 characters, on one line.',
+	invalid_job_type: 'Keep the kind of project to 60 characters, on one line.',
 
 	// Media: sharing, release, watermarks, downloads, briefs, admin jobs (Plan 3, Task 13).
 	final_not_shareable: 'Final files are delivered to the client, not shared for review.',
@@ -102,7 +102,7 @@ export const MESSAGES: Record<string, string> = {
 	not_own_brief: 'You can only change or remove brief files you uploaded yourself.',
 	brief_note_locked: "A brief file's note can't be changed after it is uploaded. Upload it again with the new note.",
 	file_in_version: "This file is part of a version, so it can't be removed.",
-	invalid_job_status: 'Choose a job status from the list.',
+	invalid_job_status: 'Choose a status from the list.',
 	job_not_replayable: 'Only failed or dead jobs can be run again. This one has already been queued.',
 
 	preview_read_only:
@@ -117,10 +117,10 @@ export const MESSAGES: Record<string, string> = {
 	is_staff: 'That address belongs to someone in the studio team, so they can’t be invited as a client.',
 	belongs_to_other_company:
 		'That address belongs to a person at another client company, so they can’t join this project.',
-	user_deactivated: 'That person’s account is deactivated. Reactivate them in Settings > People first.',
+	user_deactivated: 'That person’s account is deactivated. Reactivate them in Settings > Staff first.',
 	already_member: 'That person is already on this project. Use Change role to give them another role.',
 	workspace_address:
-		'That is a studio address. Studio team members are invited from Settings > People and sign in with Google.',
+		'That is a studio address. Studio staff are invited from Settings > Staff and sign in with Google.',
 	has_signed_in:
 		'This person has already signed in, so they can’t be deleted. Deactivate them instead.',
 	preview_role_studio_only:
@@ -156,7 +156,7 @@ export const MESSAGES: Record<string, string> = {
 	file_purpose_mismatch:
 		'That file was uploaded for a different use (review, final files or brief), so it can’t go here.',
 	not_your_job:
-		'Freelancers upload only to their own jobs. Ask the Lead Artist to give you this job first.',
+		'Freelancers upload only to their own milestones. Ask the Lead Artist to give you this milestone first.',
 	freelancer_brief:
 		'Brief files go straight to the client, so a staff member adds them. Send the file to your Lead Artist.',
 	version_frozen:
@@ -559,7 +559,8 @@ Object.assign(MESSAGES, {
 	contact_not_eligible: 'That person cannot be the client contact. Choose a studio lead who can post notes.',
 	note_sending_off: 'Sending notes to the client is not switched on yet.',
 	nothing_to_send: 'Write a note first: an empty note cannot be sent.',
-	no_client_login: 'Nobody at the client has a login on this project yet, so there is nobody to send it to.'
+	no_client_login: 'Nobody at the client has a login on this project yet, so there is nobody to send it to.',
+	invalid_expected_on: 'Pick an expected date from today on, and write the reason with it.'
 });
 // E2E fix FX2
 Object.assign(MESSAGES, {

@@ -521,7 +521,7 @@
 		</p>
 	</div>
 	{#if plan.plan_status === 'confirmed' && plan.snapshot?.on_behalf}
-		<p class="small" data-testid="plan-record-note">Note for the record: “{plan.snapshot.on_behalf.note}”</p>
+		<p class="note-line" data-testid="plan-record-note">Note for the record: “{plan.snapshot.on_behalf.note}”</p>
 	{/if}
 	<FormMessage message={rowMessage} />
 	{#if editing}
@@ -594,7 +594,7 @@
 		</List>
 		{#if canEdit && !project.archived}
 			<button type="button" class="btn quiet small add" disabled={!ready} onclick={() => panel.open('new')}><Icon path={PLUS} size={18} />Add milestone</button>
-			{#if !hasDelivery}<p class="small">The plan needs its final delivery before it can be sent.</p>{/if}
+			{#if !hasDelivery}<p class="note-line">The plan needs its final delivery before it can be sent.</p>{/if}
 		{/if}
 	{/if}
 
@@ -608,7 +608,7 @@
 			{/if}
 			<FormMessage message={planMessage} />
 			{#if noConfirmer && canRecordPlan && milestones.length > 0}
-				<p class="small" data-testid="record-nudge">Nobody at {client} can sign in to confirm. Use "Record the client's answer" when they agree, or invite someone under People.</p>
+				<p class="note-line" data-testid="record-nudge">Nobody at {client} can sign in to confirm. Use "Record the client's answer" when they agree, or invite someone under Team.</p>
 			{/if}
 		</div>
 	{/if}
@@ -798,10 +798,11 @@
 		align-items: start;
 		gap: 0 var(--space-4);
 	}
-	.links a {
+	/* The row's links and buttons keep their own sizes (compact 28, 36 on touch: review 4.1, 4.4). */
+	.links a:not(.btn) {
 		display: inline-flex;
 		align-items: center;
-		min-height: 32px;
+		min-height: var(--hit-s);
 	}
 	.fold {
 		min-height: 0;
@@ -822,7 +823,9 @@
 		flex: 1 1 20rem;
 		margin: 0;
 	}
-	.small {
+	/* A grey note under the plan. Not `.small`: that name is also the compact button's, and a page
+	   style under it dimmed "Edit the plan" and "Add milestone" (UX review 4.1). */
+	.note-line {
 		margin: var(--space-2) 0;
 		font: var(--t-label);
 		font-weight: 400;
@@ -835,13 +838,6 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0 var(--space-3);
-	}
-	/* "Add a version" is a small quiet link beside the row's files, not a second outlined button on every row. */
-	.add-link :global(.btn) {
-		border-color: transparent;
-		background: none;
-		color: var(--text-2);
-		text-decoration: underline;
 	}
 	.new {
 		display: grid;

@@ -300,7 +300,8 @@
 		{onviewchange}
 		{rows}
 		label="Today"
-		noun="people"
+		noun="leads"
+		singular="lead"
 		rowHref={readonly ? undefined : (r) => queueHref(r.id)}
 		selectable={false}
 		sortable={false}

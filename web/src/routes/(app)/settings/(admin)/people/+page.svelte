@@ -368,10 +368,10 @@
 </script>
 
 <svelte:head>
-	<title>People · Settings · Xperienz</title>
+	<title>Staff · Settings · Xperienz</title>
 </svelte:head>
 
-<PageHeader title="People">
+<PageHeader title="Staff">
 	{#snippet side()}
 		{#if data.canInvite}<button type="button" class="btn" onclick={() => (inviting = true)}>Invite</button>{/if}
 	{/snippet}
@@ -535,7 +535,11 @@
 		min-width: 10rem;
 	}
 	/* The role is words, never cut: "Artist (limited)" wraps rather than ending in dots. */
+	/* A compact target: 28, 36 on touch (review 4.4). */
 	.role {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--hit-s);
 		overflow-wrap: anywhere;
 		hyphens: auto;
 	}

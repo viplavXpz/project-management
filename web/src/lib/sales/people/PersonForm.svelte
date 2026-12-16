@@ -140,7 +140,7 @@
 	}
 </script>
 
-<Dialog bind:open title={companyName ? `Add someone at ${companyName}` : 'Add a person'} dismissible={!busy} dirty={typed}>
+<Dialog bind:open title={companyName ? `Add a lead at ${companyName}` : 'Add a lead'} dismissible={!busy} dirty={typed}>
 	<form class="form" onsubmit={save} aria-busy={busy} novalidate>
 		<Field label="Name" width="full" error={errors.name}>
 			{#snippet children(a)}<input class="input" bind:value={name} autocomplete="off" {...a.input} data-testid="new-name" />{/snippet}
@@ -174,10 +174,10 @@
 			{#if nextOn}<NextActionFields bind:action={nextAction} bind:waitingFor={nextWaiting} options={waitingOptions} />{/if}
 		</fieldset>
 		{#if error}<FormMessage message={error} />{/if}
-		{#if existing}<p><a href="/sales/people/{existing}" data-testid="open-existing">Open this person</a></p>{/if}
+		{#if existing}<p><a href="/sales/people/{existing}" data-testid="open-existing">Open this lead</a></p>{/if}
 		<div class="actions">
 			<button type="button" class="btn quiet" onclick={() => void cancel()}>Cancel</button>
-			<button type="submit" class="btn" aria-disabled={busy} data-testid="new-save">{busy ? 'Adding…' : anyway ? 'Add anyway' : 'Add person'}</button>
+			<button type="submit" class="btn" aria-disabled={busy} data-testid="new-save">{busy ? 'Adding…' : anyway ? 'Add anyway' : 'Add lead'}</button>
 		</div>
 	</form>
 </Dialog>

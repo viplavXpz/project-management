@@ -18,7 +18,7 @@
 </script>
 
 <div class="page">
-	<ProjectHeadPanel id={data.id} {head} section="People" previewing={data.previewing} />
+	<ProjectHeadPanel id={data.id} {head} section="Team" previewing={data.previewing} />
 	<div class="people">
 		<PeoplePanel
 			projectId={data.id}

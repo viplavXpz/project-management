@@ -104,7 +104,7 @@
 {#if isSales}
 	<p class="muted" data-testid="sales-role-note">
 		This is a sales role. Its permissions are fixed and cannot be changed or copied. People with it see Sales only, not studio
-		projects. Give it to someone in <a href="/settings/people">People</a>.
+		projects. Give it to someone in <a href="/settings/people">Staff</a>.
 	</p>
 	<p class="muted">{data.role?.member_count ?? 0} {data.role?.member_count === 1 ? 'person' : 'people'} hold it.</p>
 	<div class="buttons">

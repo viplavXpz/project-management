@@ -9,7 +9,7 @@ export function refusedLine(name: string, open?: number | null): string {
 
 export function takesLeadsError(code: string): string {
 	return code === 'move_leads_first'
-		? 'Move their leads first, on the Team page (the row menu, Move their leads to…).'
+		? 'Move their leads first, on the Team board (the row menu, Move their leads to…).'
 		: 'Not saved. Try again.';
 }
 

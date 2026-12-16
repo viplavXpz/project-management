@@ -72,7 +72,7 @@
 			{#if item.company_name}<p class="muted">{item.company_name}</p>{/if}
 		</div>
 		<div class="actions">
-			{#if !item.unassigned}<a class="btn quiet" href={`/sales/people/${item.person_id}`}>Open person</a>{/if}
+			{#if !item.unassigned}<a class="btn quiet" href={`/sales/people/${item.person_id}`}>Open lead</a>{/if}
 			{#if item.unassigned}
 				<button type="button" class="btn" disabled={busy} onclick={claim} data-testid="inbox-claim">Claim</button>
 			{:else}

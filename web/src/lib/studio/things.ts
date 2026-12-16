@@ -257,7 +257,7 @@ export function actionLabel(a: HomeAction, t: Thing): string {
 			return 'Invite again';
 		case 'fix_double_booking':
 			// The Schedule opens on this clash: its dialog gives one of the jobs to someone who is free.
-			return 'Give a job to someone else';
+			return 'Reassign';
 		case 'archive_project':
 			return 'Archive';
 		case 'record_answer':

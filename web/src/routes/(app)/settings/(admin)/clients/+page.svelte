@@ -42,24 +42,24 @@
 </script>
 
 <svelte:head>
-	<title>Clients · Settings · Xperienz</title>
+	<title>Client companies · Settings · Xperienz</title>
 </svelte:head>
 
-<PageHeader title="Clients" meta="Client people are invited from their project.">
-	{#snippet side()}<button type="button" class="btn" onclick={() => (adding = true)}>Add client</button>{/snippet}
+<PageHeader title="Client companies" meta="Companies you make projects for. Their people are invited from each project.">
+	{#snippet side()}<button type="button" class="btn" onclick={() => (adding = true)}>Add company</button>{/snippet}
 </PageHeader>
 
 {#if searching}
 	<div class="search" role="search">
 		<label>
-			<span class="sr-only">Search clients</span>
-			<input class="input" type="search" placeholder="Search clients" autocomplete="off" bind:value={query} />
+			<span class="sr-only">Search companies</span>
+			<input class="input" type="search" placeholder="Search companies" autocomplete="off" bind:value={query} />
 		</label>
 	</div>
 {/if}
 
-<List label="Client companies" count={shown.length} hideLabel filtered={searching && query.trim() ? { note: `Showing ${shown.length} of ${data.companies.length}`, onclear: () => (query = '') } : undefined} columns={{ name: 'Client', detail: 'Projects' }}>
-	{#snippet empty()}<EmptyState line="No clients yet." action={{ label: 'Add client', onclick: () => (adding = true) }} />{/snippet}
+<List label="Client companies" count={shown.length} hideLabel filtered={searching && query.trim() ? { note: `Showing ${shown.length} of ${data.companies.length}`, onclear: () => (query = '') } : undefined} columns={{ name: 'Company', detail: 'Projects' }}>
+	{#snippet empty()}<EmptyState line="No client companies yet." action={{ label: 'Add company', onclick: () => (adding = true) }} />{/snippet}
 	{#each shown as c (c.id)}
 		<ListRow
 			name={c.name}
@@ -70,7 +70,7 @@
 	{/each}
 </List>
 
-<Dialog bind:open={adding} title="Add client" size="sm" dirty={name.trim() !== ''}>
+<Dialog bind:open={adding} title="Add company" size="sm" dirty={name.trim() !== ''}>
 	<form onsubmit={add} novalidate>
 		<Field label="Company name">
 			{#snippet children(a)}<input class="input" type="text" maxlength="120" bind:value={name} autocomplete="off" {...a.input} />{/snippet}
@@ -78,7 +78,7 @@
 		<FormMessage {message} />
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn quiet" onclick={() => (adding = false)}>Cancel</button>
-			<button type="submit" class="btn" aria-disabled={mutator.busy || !name.trim() ? 'true' : undefined}>Add client</button>
+			<button type="submit" class="btn" aria-disabled={mutator.busy || !name.trim() ? 'true' : undefined}>Add company</button>
 		</div>
 	</form>
 </Dialog>

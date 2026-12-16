@@ -218,7 +218,7 @@ export function block(items: SetupItem[], hidden: boolean, viewer: Viewer): Bloc
 const PLACE: Record<string, string> = {
 	'/settings/email': 'Email and calendar',
 	'/settings/sales/calling': 'Calling',
-	'/settings/people': 'People'
+	'/settings/people': 'Staff'
 };
 
 /** The item's link on the Setup page, named for the place ("Open Calling"); null when only the

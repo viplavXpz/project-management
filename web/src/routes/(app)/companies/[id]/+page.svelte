@@ -32,7 +32,7 @@
 	const salesField = (name: string) => (value: string) => patcher.patchSales({ [name]: value });
 	const readsSales = $derived(!!company.sales);
 	const parent = $derived(
-		readsSales ? { label: 'Companies', href: '/sales/companies' } : (data.me.studio_caps ?? []).includes('project.create') ? { label: 'Clients', href: '/settings/clients' } : undefined
+		readsSales ? { label: 'Companies', href: '/sales/companies' } : (data.me.studio_caps ?? []).includes('project.create') ? { label: 'Client companies', href: '/settings/clients' } : undefined
 	);
 
 	// ---- rename ----

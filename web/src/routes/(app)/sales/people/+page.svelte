@@ -101,14 +101,14 @@
 		// The previous server sorts by name only, whatever is asked: no other heading offers a sort.
 		}).map((c) => ({ ...c, ...(drawn[c.id] ?? {}), ...(legacy && c.id !== 'name' ? { sortable: false } : {}) }))
 	);
-	const base = $derived(builtIn('All people', columns));
+	const base = $derived(builtIn('All leads', columns));
 
 	// ---- Views ---------------------------------------------------------------------------------
 	let stored = $state<ViewRow[]>([]);
 	let teamStartId = $state<string | null>(null);
 	let currentId = $state<string | null>(null);
-	let saved = $state<View>({ name: 'All people', columns: [], sort: null, filters: [] });
-	let view = $state<View>({ name: 'All people', columns: [], sort: null, filters: [] });
+	let saved = $state<View>({ name: 'All leads', columns: [], sort: null, filters: [] });
+	let view = $state<View>({ name: 'All leads', columns: [], sort: null, filters: [] });
 	let droppedCount = $state(0);
 	let busy = $state(false);
 	let q = $state('');
@@ -232,10 +232,10 @@
 				stored = stored.map((v) => (v.id === row.id ? started : { ...v, starts_here: false }));
 				teamStartId = row.id;
 				saved = copy(view);
-				toast(`${row.name} is where new people start.`);
+				toast(`${row.name} is where the team starts.`);
 				return;
 			}
-			const made = await createView(view.name || 'All people', view, true);
+			const made = await createView(view.name || 'All leads', view, true);
 			const shared = await patchView(made.id, { starts_here: true });
 			stored = [...stored.map((v) => ({ ...v, starts_here: false })), shared];
 			teamStartId = shared.id;
@@ -371,8 +371,8 @@
 			? [
 					{
 						id: 'owner',
-						label: 'Owner',
-						actionLabel: 'Change owner',
+						label: 'Rep',
+						actionLabel: 'Change rep',
 						kind: 'choice',
 						options: repOptions,
 						emptyLabel: 'Nobody (unassigned)',
@@ -473,7 +473,7 @@
 	const note = $derived(legacy ? legacyNote(unsupported) : '');
 </script>
 
-<svelte:head><title>People · Sales</title></svelte:head>
+<svelte:head><title>Leads · Sales</title></svelte:head>
 
 {#snippet statusCell(c: CellContext<PersonRow>)}
 	<StatusCell row={c.row} statuses={data.statuses} today={today()} />
@@ -500,9 +500,9 @@
 	<PhoneRow {row} statusLabel={data.statuses.find((s) => s.code === row.status)?.label ?? row.status_label ?? row.status} today={today()} owner={seeAll ? ownerText(row) : ''} />
 {/snippet}
 
-<PageHeader title="People" meta={rows.ready && view.filters.length === 0 ? countText(rows, 'people', 'person', !!q.trim()) : ''}>
+<PageHeader title="Leads" meta={rows.ready && view.filters.length === 0 ? countText(rows, 'leads', 'lead', !!q.trim()) : ''}>
 	{#snippet side()}
-		<button type="button" class="btn" onclick={() => (adding = true)} data-testid="add-person">Add person</button>
+		<button type="button" class="btn" onclick={() => (adding = true)} data-testid="add-person">Add lead</button>
 	{/snippet}
 </PageHeader>
 
@@ -512,8 +512,9 @@
 	{view}
 	onviewchange={(v) => (view = v)}
 	{rows}
-	label="People"
-	noun="people"
+	label="Leads"
+	noun="leads"
+	singular="lead"
 	rowHref={(r) => `/sales/people/${r.id}`}
 	selectable={bulkFields.length > 0}
 	bind:selected
@@ -524,20 +525,20 @@
 	{menu}
 	{toolbar}
 	viewbar={changed ? viewbar : undefined}
-	emptyLine={q.trim() ? 'Nobody matches that search.' : 'No people yet.'}
+	emptyLine={q.trim() ? 'Nobody matches that search.' : 'No leads yet.'}
 >
 </DataTable>
 
 {#snippet toolbar()}
 	<label class="search">
-		<span class="sr-only">Search people</span>
+		<span class="sr-only">Search leads</span>
 		<input type="search" class="input" placeholder="Name, company, email, number" maxlength="100" bind:value={qText} oninput={typing} data-testid="people-search" />
 	</label>
 	{#if !legacy}
 		<ViewSwitcher
 			views={items}
 			{currentId}
-			builtInName="All people"
+			builtInName="All leads"
 			{changed}
 			canShare={canSettings && !preview}
 			{droppedCount}
@@ -559,7 +560,7 @@
 	<ViewChanged current={items.find((v) => v.id === currentId)} canShare={canSettings && !preview} {busy} {onsave} ondiscard={() => (view = copy(saved))} {onsaveas} />
 {/snippet}
 {#snippet menu()}
-	{#if menuItems.length}<OverflowMenu label="More for People" items={menuItems} testid="people-menu" />{/if}
+	{#if menuItems.length}<OverflowMenu label="More for Leads" items={menuItems} testid="people-menu" />{/if}
 {/snippet}
 
 {#if note}<p class="note" role="status" data-testid="legacy-note">{note}</p>{/if}
@@ -569,7 +570,7 @@
 	matching={rows.matching}
 	{allMatching}
 	fields={bulkFields}
-	noun="people"
+	noun="leads"
 	onselectall={() => (allMatching = true)}
 	onclear={() => ((selected = []), (allMatching = false))}
 	onapply={applyBulk}

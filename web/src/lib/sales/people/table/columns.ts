@@ -178,8 +178,9 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 			id: 'status',
 			label: 'Status',
 			kind: 'choice',
-			width: 170,
-			minWidth: 120,
+			// Wide enough for a whole status name and a "Late" beside it (UX review 3.5).
+			width: 230,
+			minWidth: 150,
 			defaultShown: true,
 			options: statusOptions(ctx.statuses),
 			value: (r): StatusValue => ({ code: r.status, follow_up_on: r.follow_up_on, follow_up_time: r.follow_up_time }),
@@ -246,7 +247,7 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 		list.push(
 			base({
 				id: 'owner',
-				label: 'Owner',
+				label: 'Rep',
 				kind: 'choice',
 				width: 160,
 				minWidth: 110,

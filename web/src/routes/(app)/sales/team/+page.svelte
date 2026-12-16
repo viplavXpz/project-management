@@ -89,9 +89,9 @@
      finds the rep missing sets it again afterwards. -->
 <svelte:window onclickcapture={() => (problem = '')} />
 
-<svelte:head><title>Team · Sales</title></svelte:head>
+<svelte:head><title>Team board · Sales</title></svelte:head>
 
-<PageHeader title="Team" meta="How each rep's day is going." />
+<PageHeader title="Team board" meta="How each rep's day is going." />
 <AlertList alerts={board.alerts} />
 <FormMessage message={problem} {attempt} />
 <TeamBoard reps={board.reps} pickupDays={(board as BoardResponse & { pickup_days?: number }).pickup_days} oncover={(id) => open(id, 'cover')} onmove={(id) => open(id, 'move')} />

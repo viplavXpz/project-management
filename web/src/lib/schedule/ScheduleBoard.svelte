@@ -317,8 +317,8 @@
 		{#each showAllClashes ? clashes : clashes.slice(0, 3) as c (c.key)}
 			<li class="clash" data-testid="clash-row">
 				<span class="who">{c.person}</span>
-				<span class="what">{c.jobs.length} jobs, {formatRange(c.start, c.end)}<span class="jobs">{jobNames(c)}</span></span>
-				<button type="button" class="btn quiet small" aria-label="Give a job away: {c.person}, {c.jobs.length} jobs, {formatRange(c.start, c.end)}" onclick={() => resolveClash(c)}>Give a job away</button>
+				<span class="what">{c.jobs.length} at once, {formatRange(c.start, c.end)}<span class="jobs">{jobNames(c)}</span></span>
+				<button type="button" class="btn quiet small" aria-label="Reassign: {c.person}, {c.jobs.length} at once, {formatRange(c.start, c.end)}" onclick={() => resolveClash(c)}>Reassign</button>
 			</li>
 		{/each}
 		{#if clashes.length > 3 && !showAllClashes}
@@ -426,7 +426,8 @@
 		gap: var(--space-2) var(--space-4);
 		margin-bottom: var(--space-3);
 	}
-	.controls .btn {
+	/* Text buttons at the default size; an icon button keeps the icon size (32, 44 on touch: 4.1). */
+	.controls .btn:not(.icon) {
 		min-height: var(--hit);
 	}
 	.nav {

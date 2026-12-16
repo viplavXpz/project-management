@@ -11,7 +11,7 @@ export type Section = 'people' | 'sales' | 'projects' | 'sign_in';
 
 /** The words above each section. */
 export const SECTION_TITLE: Record<Section, string> = {
-	people: 'People',
+	people: 'Leads',
 	sales: 'Sales',
 	projects: 'Projects',
 	sign_in: 'Who can sign in'

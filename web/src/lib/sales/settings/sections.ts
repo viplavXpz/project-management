@@ -13,7 +13,7 @@ const ALL: (SettingsSection & { allowed: (me: Me) => boolean })[] = [
 	{ slug: 'statuses', label: 'Statuses', allowed: () => true },
 	{ slug: 'day', label: 'The day', allowed: () => true },
 	// Who is in sales and which Admins take leads; roles are changed in Settings > People.
-	{ slug: 'team', label: 'Team', allowed: () => true },
+	{ slug: 'team', label: 'Sales team', allowed: () => true },
 	{ slug: 'calling', label: 'Calling', allowed: (me) => !!me.sales_caps?.includes('sales.calling_admin') },
 	{ slug: 'whatsapp', label: 'WhatsApp', allowed: () => true },
 	{ slug: 'email', label: 'Email templates', allowed: () => true },

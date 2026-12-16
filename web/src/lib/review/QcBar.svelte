@@ -151,7 +151,7 @@
 	<ActionBar
 		label="Check"
 		note={`Asked by ${qc.asked_by}`}
-		main={{ label: 'Passed', onclick: () => void answer(true), busy: sending, testid: 'qc-pass' }}
+		main={{ label: 'Pass', onclick: () => void answer(true), busy: sending, testid: 'qc-pass' }}
 		second={{ label: 'Needs work', onclick: () => void answer(false), testid: 'qc-needs' }}
 		testid="qc-actions"
 	/>

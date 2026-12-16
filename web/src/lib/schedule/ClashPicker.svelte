@@ -52,7 +52,7 @@
 	}
 </script>
 
-<Dialog bind:open title={`${clash.person}: ${clash.jobs.length} jobs, ${formatRange(clash.start, clash.end)}`} size="md">
+<Dialog bind:open title={`${clash.person}: ${clash.jobs.length} at once, ${formatRange(clash.start, clash.end)}`} size="md">
 	<ul class="jobs" data-testid="clash-jobs">
 		{#each jobs as bar (bar.key)}
 			{@const people = bar.canAssign ? free(bar) : []}
@@ -74,7 +74,7 @@
 		{/each}
 	</ul>
 	{#if live.length > jobs.length}<p class="meta">And {live.length - jobs.length} more. Give some of these away first.</p>{/if}
-	{#if ended > 0}<p class="meta">{ended === 1 ? '1 job here has' : `${ended} jobs here have`} ended already, so {ended === 1 ? 'it is' : 'they are'} not offered.</p>{/if}
+	{#if ended > 0}<p class="meta">{ended === 1 ? '1 of these has' : `${ended} of these have`} ended already, so {ended === 1 ? 'it is' : 'they are'} not offered.</p>{/if}
 	<FormMessage {message} {attempt} />
 	<div class="ui-dialog__actions">
 		<button type="button" class="btn quiet" onclick={() => (open = false)}>Close</button>

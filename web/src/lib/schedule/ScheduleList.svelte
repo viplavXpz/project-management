@@ -106,7 +106,7 @@
 		</p>
 	{/if}
 	{#if trayCount > 0}
-		<p class="to-unassigned"><a href="#list-unassigned" data-testid="to-unassigned">Unassigned ({trayCount}): jobs nobody owns</a></p>
+		<p class="to-unassigned"><a href="#list-unassigned" data-testid="to-unassigned">Unassigned ({trayCount}): milestones and tasks nobody is on</a></p>
 	{/if}
 	{#if groups.length === 0}
 		<p class="muted">Nothing planned in these weeks.</p>

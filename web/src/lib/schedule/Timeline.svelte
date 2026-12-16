@@ -360,7 +360,7 @@
 							{/if}
 							{#if row.pastAccess}
 								<div class="row-note warn" data-testid="past-access">
-									{row.pastAccess} {row.pastAccess === 1 ? 'job runs' : 'jobs run'} past that day
+									{row.pastAccess} {row.pastAccess === 1 ? 'milestone or task runs' : 'milestones or tasks run'} past that day
 								</div>
 							{/if}
 							{#if row.overbooked.length}

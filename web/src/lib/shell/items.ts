@@ -108,12 +108,12 @@ export function mainGroups(me: Me, path: string, hasWork: boolean): NavGroup[] {
 	const salesTeam: Draft[] = [];
 	if (tabs.has('/sales/today')) sales.push({ id: 'today', label: 'Today', href: '/sales/today', icon: 'phone-call', count: 'today' });
 	if (tabs.has('/sales/inbox')) sales.push({ id: 'inbox', label: 'Inbox', href: '/sales/inbox', icon: 'inbox', count: 'inbox' });
-	if (tabs.has('/sales/people')) sales.push({ id: 'people', label: 'People', href: '/sales/people', icon: 'users' });
+	if (tabs.has('/sales/people')) sales.push({ id: 'people', label: 'Leads', href: '/sales/people', icon: 'users' });
 	if (tabs.has('/sales/companies')) sales.push({ id: 'companies', label: 'Companies', href: '/sales/companies', icon: 'building' });
 	if (tabs.has('/sales/numbers') && !team) {
 		sales.push({ id: 'my-numbers', label: 'My numbers', href: '/sales/numbers', icon: 'chart-bar' });
 	}
-	if (tabs.has('/sales/team')) salesTeam.push({ id: 'team', label: 'Team', href: '/sales/team', icon: 'users-group' });
+	if (tabs.has('/sales/team')) salesTeam.push({ id: 'team', label: 'Team board', href: '/sales/team', icon: 'users-group' });
 	if (tabs.has('/sales/numbers') && team) {
 		salesTeam.push({ id: 'numbers', label: 'Numbers', href: '/sales/numbers', icon: 'chart-bar' });
 	}
@@ -136,7 +136,7 @@ export function mainGroups(me: Me, path: string, hasWork: boolean): NavGroup[] {
 
 /** Menu labels that differ from a section's name: short, so the Settings menu fits a laptop
  *  (review 3.2). */
-const MENU_LABEL: Record<string, string> = { reasons: 'Reasons' };
+const MENU_LABEL: Record<string, string> = {};
 
 /** Icons of the Sales settings sections, by slug. */
 const SECTION_ICON: Record<string, string> = {
@@ -161,11 +161,11 @@ export function settingsGroups(me: Me, path: string): NavGroup[] {
 	if (usesSales(me)) you.push({ id: 'email', label: 'Email and calendar', href: '/settings/email', icon: 'mail' });
 
 	const studio: Draft[] = [];
-	if (a.people) studio.push({ id: 'people', label: 'People', href: '/settings/people', icon: 'users' });
+	if (a.people) studio.push({ id: 'people', label: 'Staff', href: '/settings/people', icon: 'users' });
 	if (a.roles) studio.push({ id: 'roles', label: 'Roles', href: '/settings/roles', icon: 'shield' });
 	// A preview is read-only and Clients is read by project.create (a changing right), so in a
 	// preview its page would only say Not found.
-	if (a.clients && !me.preview_of) studio.push({ id: 'clients', label: 'Clients', href: '/settings/clients', icon: 'building' });
+	if (a.clients && !me.preview_of) studio.push({ id: 'clients', label: 'Client companies', href: '/settings/clients', icon: 'building' });
 	// Short in the menu (review 3.2); the page says "Working days and holidays".
 	if (a.calendar) studio.push({ id: 'calendar', label: 'Holidays', href: '/settings/calendar', icon: 'calendar' });
 

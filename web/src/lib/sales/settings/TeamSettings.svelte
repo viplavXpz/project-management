@@ -211,7 +211,7 @@
 			{/each}
 		{/snippet}
 		<List label="Sales team" count={split.sales.length} testid="team-settings-list">
-			{#snippet empty()}<EmptyState line="Nobody has a sales role yet. Give someone the Sales rep role in Settings > People." />{/snippet}
+			{#snippet empty()}<EmptyState line="Nobody has a sales role yet. Give someone the Sales rep role in Settings > Staff." />{/snippet}
 			{@render rows(split.sales)}
 		</List>
 		{#if split.others.length > 0}

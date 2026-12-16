@@ -66,7 +66,7 @@ export interface FindRow {
 	/** Unique with `kind` in one list (a page's is its address). */
 	id: string;
 	/** Its group's heading on screen. */
-	group: 'Pages' | 'Settings' | 'Projects' | 'Companies' | 'People' | 'Studio people';
+	group: 'Pages' | 'Settings' | 'Projects' | 'Companies' | 'Leads' | 'Staff';
 	name: string;
 	/** What it is, after the name ("" for none). */
 	detail: string;
@@ -105,8 +105,8 @@ export function flat(result: FindResults, found: NavItem[]): FindRow[] {
 			icon: 'building'
 		})),
 		// A lead is "Lead" and a colleague "Colleague", so the two are told apart (review 3, no. 5).
-		...result.people.map((p): FindRow => ({ kind: 'person', id: p.id, group: 'People', name: p.name, detail: join('Lead', p.company, p.status_label), icon: 'users' })),
-		...result.staff.map((s): FindRow => ({ kind: 'staff', id: s.id, group: 'Studio people', name: s.name, detail: join('Colleague', s.role), icon: 'users-group' })),
+		...result.people.map((p): FindRow => ({ kind: 'person', id: p.id, group: 'Leads', name: p.name, detail: join('Lead', p.company, p.status_label), icon: 'users' })),
+		...result.staff.map((s): FindRow => ({ kind: 'staff', id: s.id, group: 'Staff', name: s.name, detail: join('Staff', s.role), icon: 'users-group' })),
 		...found.filter(inSettings).map(page)
 	];
 }

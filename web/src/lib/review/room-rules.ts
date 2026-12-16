@@ -465,7 +465,7 @@ export interface StudioBarInput {
 }
 
 /** The button that writes down what a client said outside the portal (a call, an email, a message). */
-export const SAID_LABEL = 'Record client reply…';
+export const SAID_LABEL = 'Record the client\'s answer…';
 
 export function studioBar(i: StudioBarInput): Bar {
 	const p = i.panel;

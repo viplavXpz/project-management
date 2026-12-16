@@ -14,10 +14,10 @@ type Me = { sales_caps?: string[] };
 const TABS: { label: string; path: string; cap: string }[] = [
 	{ label: 'Today', path: '/sales/today', cap: 'sales.use' },
 	{ label: 'Inbox', path: '/sales/inbox', cap: 'sales.use' },
-	{ label: 'People', path: '/sales/people', cap: 'sales.use' },
+	{ label: 'Leads', path: '/sales/people', cap: 'sales.use' },
 	{ label: 'Companies', path: '/sales/companies', cap: 'sales.use' },
 	// The board API needs `sales.see_all`; Numbers is for everyone (a rep sees their own).
-	{ label: 'Team', path: '/sales/team', cap: 'sales.see_all' },
+	{ label: 'Team board', path: '/sales/team', cap: 'sales.see_all' },
 	{ label: 'Numbers', path: '/sales/numbers', cap: 'sales.use' },
 	{ label: 'Imports', path: '/sales/imports', cap: 'sales.import' },
 	{ label: 'Parked', path: '/sales/parked', cap: 'sales.assign' },

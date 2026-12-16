@@ -94,7 +94,7 @@
 			{/snippet}
 		</Field>
 	{/if}
-	<Field label="Kind of job" optional width="full">
+	<Field label="Kind of project" optional width="full">
 		{#snippet children(a)}<input class="input" type="text" maxlength="60" bind:value={f.jobType} {...a.input} />{/snippet}
 	</Field>
 	<Field

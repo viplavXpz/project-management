@@ -339,7 +339,7 @@
 	const theirTime = $derived(person.time_zone ? localTime(person.time_zone) : '');
 	const showTime = $derived(theirTime !== '' && clockMinutes(theirTime) !== null && showTheirTime(theirTime, localTime(repZone.zone)));
 	const metaParts = $derived(
-		[canSeeAll ? `Owner: ${ownerText(person)}` : '', sdrText(person), person.location ?? ''].filter(Boolean)
+		[canSeeAll ? `Rep: ${ownerText(person)}` : '', sdrText(person), person.location ?? ''].filter(Boolean)
 	);
 
 	const menu = $derived<MenuEntry[]>([
@@ -432,7 +432,7 @@
 	</div>
 {/if}
 <div class="lead">
-<PageHeader title={person.name} parent={queued ? { label: 'Today', href: '/sales/today' } : { label: 'People', href: '/sales/people' }} exact={queued}>
+<PageHeader title={person.name} parent={queued ? { label: 'Today', href: '/sales/today' } : { label: 'Leads', href: '/sales/people' }} exact={queued}>
 	{#snippet status()}
 		{#if label}<Status kind="neutral" text={label} />{/if}
 	{/snippet}

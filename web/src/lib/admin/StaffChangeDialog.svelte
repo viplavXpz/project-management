@@ -129,11 +129,11 @@
 				<p class="note" data-testid="staff-change-body">{kind === 'staff' ? staffBody(person.email ?? '') : freelancerBody}</p>
 				<!-- UX 12.3: what the change does to their projects, not only to their sign-in. -->
 				{#if kind === 'staff'}
-					<p class="note" data-testid="staff-change-projects">They keep the jobs they have. As staff they can also run projects of their own.</p>
+					<p class="note" data-testid="staff-change-projects">They keep the milestones and tasks they have. As staff they can also run projects of their own.</p>
 				{:else if led === null}
 					<p class="note" role="status">Checking which projects they lead…</p>
 				{:else if led.length === 0}
-					<p class="note" data-testid="freelancer-projects">They lead no project. They keep the jobs they have, and see only the projects they work on.</p>
+					<p class="note" data-testid="freelancer-projects">They lead no project. They keep the milestones and tasks they have, and see only the projects they work on.</p>
 				{:else}
 					<p class="note" data-testid="freelancer-projects">
 						{person.display_name} leads {led.length === 1 ? '1 project' : `${led.length} projects`}: {led.map((x) => x.name).join(', ')}. Freelancers can't run
