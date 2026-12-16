@@ -20601,6 +20601,14 @@
             "type": "string",
             "format": "date"
           },
+          "expected_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day the studio now expects it, when it gave one with the reason and it is not past\n(UX review 11.2: \"We now expect it by Thu 17 Dec\")."
+          },
           "milestone_name": {
             "type": "string"
           },
@@ -22488,6 +22496,10 @@
           "name"
         ],
         "properties": {
+          "check_phones": {
+            "type": "boolean",
+            "description": "Refuse a number that is not a valid phone number (422 `phone_not_valid`) instead of\nkeeping it as typed: Add person asks first, then \"Add anyway\" sends it without this\n(review 9.4)."
+          },
           "company_id": {
             "type": [
               "string",
@@ -29018,6 +29030,14 @@
           "body": {
             "type": "string"
           },
+          "expected_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "When the studio now expects a late step (UX review 11.2): the client's \"Running late\"\nline says it. Only with words, and not before today (IST): `422 invalid_expected_on`."
+          },
           "send_to_client": {
             "type": "boolean",
             "description": "\"Also send to the client\". Absent means false."
@@ -30924,7 +30944,7 @@
               "string",
               "null"
             ],
-            "description": "The person's own clock now, \"11:20 am\"."
+            "description": "The person's own clock now, \"11:20\" (24-hour)."
           },
           "location": {
             "type": [
@@ -37878,7 +37898,7 @@
               },
               "local_time": {
                 "type": "string",
-                "description": "The person's own clock now, \"11:20 am\"."
+                "description": "The person's own clock now, \"11:20\" (24-hour)."
               },
               "main_phone": {
                 "type": [
@@ -37896,6 +37916,13 @@
               "reason": {
                 "type": "string",
                 "description": "\"2 days late\", \"today\", \"3:30 pm\", \"attempt 3 of 4\", \"new\"; \" · covering for <name>\"\nwhen the person belongs to a colleague the rep covers for."
+              },
+              "replied_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A row of `replied` (D1): `whatsapp` or `email`, the channel of the newest reply."
               },
               "status": {
                 "type": "string",
@@ -38156,7 +38183,7 @@
       },
       "TodaySection": {
         "type": "object",
-        "description": "One section of Today: `due`, `timed`, `retry` or `fresh`, at most 100 items and the true\ntotal.",
+        "description": "One section of Today: `replied`, `due`, `timed`, `retry` or `fresh`, at most 100 items and\nthe true total.",
         "required": [
           "key",
           "label",
@@ -39423,6 +39450,13 @@
         "properties": {
           "active": {
             "type": "boolean"
+          },
+          "filled": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it says once filled in for this person and rep (a thread's templates only), so the\nrep reads the message before it goes (review 6.3)."
           },
           "label": {
             "type": "string"

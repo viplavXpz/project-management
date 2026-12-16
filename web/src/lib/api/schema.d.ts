@@ -6033,6 +6033,12 @@ export interface components {
         ClientLate: {
             /** Format: date */
             agreed_date: string;
+            /**
+             * Format: date
+             * @description The day the studio now expects it, when it gave one with the reason and it is not past
+             *     (UX review 11.2: "We now expect it by Thu 17 Dec").
+             */
+            expected_on?: string | null;
             milestone_name: string;
             /**
              * @description The Lead's one sentence why: the studio note posted since the agreed day. Always set:
@@ -6657,16 +6663,18 @@ export interface components {
         };
         CreatePerson: {
             /**
+             * @description Refuse a number that is not a valid phone number (422 `phone_not_valid`) instead of
+             *     keeping it as typed: Add person asks first, then "Add anyway" sends it without this
+             *     (review 9.4).
+             */
+            check_phones?: boolean;
+            /**
              * Format: uuid
              * @description An existing company of the caller's.
              */
             company_id?: string | null;
             /** @description Or a company by name: the caller's own of that name, else a new one. */
             company_name?: string | null;
-            /** @description Refuse a number that is not a valid phone number (422 `phone_not_valid`) instead of
-             *     keeping it as typed: Add person asks first, then "Add anyway" sends it without this
-             *     (review 9.4). */
-            check_phones?: boolean;
             email?: string | null;
             job_title?: string | null;
             linkedin_url?: string | null;
@@ -8828,6 +8836,12 @@ export interface components {
         };
         NoteBody: {
             body: string;
+            /**
+             * Format: date
+             * @description When the studio now expects a late step (UX review 11.2): the client's "Running late"
+             *     line says it. Only with words, and not before today (IST): `422 invalid_expected_on`.
+             */
+            expected_on?: string | null;
             /** @description "Also send to the client". Absent means false. */
             send_to_client?: boolean;
         };
@@ -9444,7 +9458,7 @@ export interface components {
             /** Format: uuid */
             list_id?: string | null;
             list_name?: string | null;
-            /** @description The person's own clock now, "11:20 am". */
+            /** @description The person's own clock now, "11:20" (24-hour). */
             local_time?: string | null;
             location?: string | null;
             main_phone?: string | null;
@@ -11809,7 +11823,7 @@ export interface components {
             job_title?: string | null;
             /** @description The first line of the newest note or wrap-up remark. */
             last_note?: string | null;
-            /** @description The person's own clock now, "11:20 am". */
+            /** @description The person's own clock now, "11:20" (24-hour). */
             local_time: string;
             main_phone?: string | null;
             name: string;
@@ -11909,8 +11923,8 @@ export interface components {
             tries_max?: number | null;
         };
         /**
-         * @description One section of Today: `due`, `timed`, `retry` or `fresh`, at most 100 items and the true
-         *     total.
+         * @description One section of Today: `replied`, `due`, `timed`, `retry` or `fresh`, at most 100 items and
+         *     the true total.
          */
         TodaySection: {
             /**
@@ -12364,8 +12378,10 @@ export interface components {
         };
         WaTemplate: {
             active: boolean;
-            /** @description What it says once filled in for this person and rep (a thread's templates only), so the
-             *     rep reads the message before it goes (review 6.3). */
+            /**
+             * @description What it says once filled in for this person and rep (a thread's templates only), so the
+             *     rep reads the message before it goes (review 6.3).
+             */
             filled?: string | null;
             label: string;
             language: string;
