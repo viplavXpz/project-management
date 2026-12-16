@@ -429,14 +429,14 @@ export function helpAnswers(rounds?: { limit: number } | null): Answer[] {
 			question: 'What does approving do?',
 			text: [
 				'Approving tells the studio you are happy with this version. The studio moves on to the next step. If it is the final review, it is your sign-off for delivery.',
-				'You can only approve when you have no comments waiting. Send them or delete them first.'
+				'Have small comments that are not sent yet? Choose "Approve with these notes": they go to the studio with your approval and use no feedback round. For bigger changes, choose "Send for changes" instead.'
 			]
 		},
 		{
 			id: 'dates',
-			question: 'What does confirming the dates lock?',
+			question: 'What does confirming the dates mean?',
 			text: [
-				'Confirming says you agree to the dates the studio has planned. After that, the studio asks you before it moves any date, and you answer Yes or No each time.',
+				'Confirming says you agree to the dates the studio has planned. We keep to them, and ask you before changing any: you answer Yes or No each time.',
 				'If you confirmed by mistake, write to the studio soon after and they can help.'
 			]
 		},

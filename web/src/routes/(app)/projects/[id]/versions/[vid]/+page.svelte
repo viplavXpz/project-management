@@ -1214,7 +1214,7 @@
 						{numbers}
 						{changes}
 						{mayAnswer}
-						hint={commentHint(data.side, !!clientPanel?.powers.comment, store.comments.length)}
+						hint={commentHint(data.side, !!clientPanel?.powers.comment, store.comments.length, clientPanel?.approved ? { contact: contact?.name } : null)}
 						rows={board?.comments}
 						rounds={board?.rounds ?? [...waitingRounds].map((id) => ({ id, number: 0, milestone_name: '', extra_status: 'pending' }))}
 						people={data.side === 'studio' ? data.people : null}

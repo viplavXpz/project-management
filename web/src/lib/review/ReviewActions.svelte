@@ -521,6 +521,8 @@
 		panel={client}
 		missing={[...missing, ...waiting.map((c) => ({ id: c.id, body: c.body, item: c.slot_name }))]}
 		{unopened}
+		{comments}
+		onsend={() => void openSend()}
 		onapproved={changed}
 	/>
 {:else if studio && studioFacts}

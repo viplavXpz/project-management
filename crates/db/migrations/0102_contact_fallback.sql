@@ -1,4 +1,5 @@
--- UX review 15 Dec, item 11.1: clients always see a studio person.
+-- UX review 15 Dec: item 11.1 (clients always see a studio person) and owner decision D7
+-- (approve with notes, at the end).
 --
 -- Until now a project with no client contact (or one who can no longer be it) showed the client
 -- no studio person at all: "ask your contact at the studio" led nowhere, and client emails were
@@ -103,3 +104,11 @@ as $$
 $$;
 revoke all on function app.notify_project_signer(uuid) from public;
 grant execute on function app.notify_project_signer(uuid) to xp_notifier;
+
+------------------------------------------------------------------------------------------
+-- D7 (owner decision, 16 Dec 2026): "Approve with these notes (no new round)". The client's
+-- unsent comments go to the studio with the approval in a round that is not counted, written
+-- at insert (the update policy stays studio-only). The API is the only path that sets these,
+-- always together (`db::rounds::approve_with_notes`); the table's checks keep them consistent.
+------------------------------------------------------------------------------------------
+grant insert (not_counted_reason, not_counted_by, not_counted_at) on app.rounds to xp_app;

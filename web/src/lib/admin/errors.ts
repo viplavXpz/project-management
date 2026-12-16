@@ -440,6 +440,8 @@ Object.assign(MESSAGES, {
 	send_comments_first: 'Send your comments first, or approve after the studio answers.',
 	already_not_counted: 'This round is already marked as not counted.',
 	batch_changed: 'Your team changed the drafts. Check the list again before sending.',
+	// UX review 12.2: someone who may not approve sends only their own comments.
+	not_your_comments: 'You can send only the comments you wrote. Your client lead sends the rest.',
 	// Review status, sharing and release
 	client_reviewing:
 		'The client has started reviewing this version, so it can no longer be taken back.',
