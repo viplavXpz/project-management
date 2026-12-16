@@ -91,7 +91,7 @@ pub async fn colleagues(
         .bind(project.as_uuid())
         .bind(today)
         .bind(last)
-        .fetch_all(conn)
+        .fetch_all(&mut *conn)
         .await?;
         for (user, kind, status, placeholder, from, to) in rows {
             let source = match kind.as_deref().map(MilestoneKind::parse) {
