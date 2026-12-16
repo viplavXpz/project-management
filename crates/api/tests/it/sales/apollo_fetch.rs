@@ -852,3 +852,25 @@ async fn a_press_whose_job_died_lets_go_of_its_leads(pool: PgPool) {
     assert_eq!(st, StatusCode::ACCEPTED, "{v}");
     assert_eq!(v["total"], 18);
 }
+
+/// Review of the lead page (minor 2): a press that reads as stopped (its job showed no sign of
+/// life for an hour) has let go of its leads, so its job, only delayed, must not go on sending
+/// them: another press may hold them now, and both would be charged. It stops as failed instead.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_late_job_never_continues_a_stale_press(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported(pool, &f).await;
+    let (_, v) = press(&l, json!({ "import_id": import, "phones": true })).await;
+    l.h.clock
+        .set(l.h.clock.now() + chrono::Duration::hours(1) + chrono::Duration::minutes(1));
+    l.run_jobs().await;
+    assert!(bulk_calls(&f).is_empty(), "{:?}", bulk_calls(&f));
+    let stored: (String, Option<String>) = sqlx::query_as(
+        "select state, stop_reason from app.sales_apollo_fetches where id = $1::uuid",
+    )
+    .bind(v["id"].as_str().unwrap())
+    .fetch_one(&l.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(stored, ("stopped".into(), Some("failed".into())));
+}

@@ -528,6 +528,34 @@ pub async fn stop(
     }
 }
 
+/// A press still `running` whose job showed no sign of life for [`STALE_AFTER_MINUTES`] (it reads
+/// as stopped, and its unsent leads are free for another press) is stopped as `failed` now:
+/// its job, only late, must not go on sending leads another press may hold (review of the lead
+/// page, minor 2). `true` when it was stale.
+pub async fn stop_if_stale(
+    conn: &mut PgConnection,
+    fetch_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let studio: Option<Uuid> = sqlx::query_scalar(
+        "update app.sales_apollo_fetches set state = 'stopped', stop_reason = 'failed', \
+         finished_at = $2 where id = $1 and state = 'running' and heartbeat_at <= $3 \
+         returning studio_id",
+    )
+    .bind(fetch_id)
+    .bind(now)
+    .bind(now - Duration::minutes(STALE_AFTER_MINUTES))
+    .fetch_optional(&mut *conn)
+    .await?;
+    match studio {
+        Some(s) => {
+            live::hint_all(conn, StudioId(s), SalesTopic::Board, None).await?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
 /// Every lead went to Apollo: the press is done (its numbers may still be on their way).
 pub async fn finish(
     conn: &mut PgConnection,

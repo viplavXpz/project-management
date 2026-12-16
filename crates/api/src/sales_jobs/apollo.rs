@@ -100,7 +100,7 @@ pub async fn run_batches(
             let Some(fetch) = fetch_db::get(c, fetch_id).await? else {
                 return Ok::<_, sqlx::Error>(None);
             };
-            if fetch.state != "running" {
+            if fetch.state != "running" || fetch_db::stop_if_stale(c, fetch_id, now).await? {
                 return Ok(None);
             }
             let leads = fetch_db::next_batch(c, fetch_id, now).await?;
