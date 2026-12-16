@@ -326,6 +326,12 @@ export function clientBar(i: ClientBarInput): Bar {
 			key: 'send',
 			label: i.tickedBack === n ? `Send ${count(n, 'change')} back` : `Send ${count(n, 'comment')}`
 		};
+		if (!p.powers.approve && p.round_next.extra && !p.powers.request_extra) {
+			// UX review 12.2: the included rounds are used up and only those who may ask for an extra
+			// round can send now (the server refuses the rest): said before, never after a press.
+			const asker = leads.length ? nameList(leads) : 'Your client lead';
+			return { note: [first, `The included rounds are used up. ${asker} can ask ${studio} for an extra round.`], main: tell, menu: [] };
+		}
 		if (!p.powers.approve) {
 			// What the send costs and by when stand over the buttons, full size.
 			const lead = [roundCostSentence(p, studio), ...(i.due ? [i.due] : [])];
