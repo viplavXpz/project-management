@@ -14,7 +14,7 @@ export const TARGETS: { value: Target; label: string }[] = [
 	{ value: 'email', label: 'Email' },
 	{ value: 'linkedin_url', label: 'LinkedIn link' },
 	{ value: 'website', label: 'Company website' },
-	{ value: 'location', label: 'Location' },
+	{ value: 'location', label: 'Location or country' },
 	{ value: 'segment', label: 'Segment' },
 	{ value: 'sub_segment', label: 'Sub-segment' },
 	{ value: 'lead_date', label: 'Lead date' },

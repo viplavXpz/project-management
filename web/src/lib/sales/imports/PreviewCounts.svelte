@@ -3,9 +3,10 @@
 	import { countsSentence } from './counts';
 	import type { Counts } from './types';
 
-	let { counts, problems, keepWithoutNumber = $bindable(false) }: {
+	let { counts, problems = [], keepWithoutNumber = $bindable(false) }: {
 		counts: Counts;
-		problems: string[];
+		/** Drawn here when given; the import page draws them itself, below the columns. */
+		problems?: string[];
 		keepWithoutNumber: boolean;
 	} = $props();
 </script>

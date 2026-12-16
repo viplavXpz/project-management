@@ -147,6 +147,9 @@ const ALIASES: &[(&str, Target)] = &[
     ("linkedin", Target::LinkedinUrl),
     ("linkedin url", Target::LinkedinUrl),
     ("city", Target::Location),
+    // A Country column is read as the location: the person's country is taken from its last part.
+    ("country", Target::Location),
+    ("country/region", Target::Location),
     ("source", Target::DataSource),
     ("apollo contact id", Target::ApolloId),
     ("apollo record id", Target::ApolloId),
