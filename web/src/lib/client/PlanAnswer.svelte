@@ -114,7 +114,7 @@
 		<p class="why">The studio's reason: “{c.reason}”</p>
 		<div class="two">
 			{#each [true, false] as yes (yes)}
-				<!-- A card per answer; the chosen one has a check mark and the accent edge (11.4). -->
+				<!-- A card per answer; the chosen one has a check mark and a strong edge (11.4). -->
 				<button
 					type="button"
 					id="{uid}-{c.id}-{yes ? 'yes' : 'no'}"
@@ -317,11 +317,12 @@
 		width: 16px;
 		flex: none;
 	}
-	/* Chosen: an accent fill and edge and a check mark, so it is not colour alone. */
+	/* Chosen: the "on" look of a switch (a strong edge, a lighter fill) and a check mark, so it is
+	   not colour alone. Orange stays the main button's alone (system 3.2). */
 	.pick[aria-pressed='true'] {
-		background: color-mix(in srgb, var(--accent) 18%, var(--surface-2, transparent));
-		border-color: var(--accent);
-		box-shadow: inset 0 0 0 1px var(--accent);
+		background: var(--surface-3);
+		border-color: var(--text-strong);
+		box-shadow: inset 0 0 0 1px var(--text-strong);
 		color: var(--text-strong);
 	}
 	.go {
