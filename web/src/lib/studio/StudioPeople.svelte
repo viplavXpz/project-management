@@ -26,6 +26,8 @@
 			people={head.projectPeople}
 			studioPeople={head.studioPeople}
 			contact={head.contact}
+			lead={head.lead}
+			me={page.data.me?.user_id ?? ''}
 			decisionWaits={head.decisionWaits}
 			canRecord={canRecordPlan}
 			ready={ready && !data.previewing}

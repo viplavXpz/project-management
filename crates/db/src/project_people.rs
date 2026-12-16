@@ -554,41 +554,90 @@ pub async fn set_role(
 // Studio people on a project (review P-4)
 // ---------------------------------------------------------------------------------------------
 
-/// A studio person with access to the project because they are assigned work there.
+/// A studio person on the project: a member (roles that reach only assigned projects), someone
+/// given work there whose role reaches every project, or the person who made it (UX 10.7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StudioMemberRow {
     pub user_id: UserId,
     pub name: String,
     pub is_freelancer: bool,
+    /// The name of their role ("Lead Artist").
+    pub role_name: String,
+    /// They made the project.
+    pub creator: bool,
+    /// The client's contact at the studio.
+    pub contact: bool,
+    /// Their role reaches every project: they have no membership here to remove.
+    pub reaches_all: bool,
 }
 
-/// Studio people whose access to the project comes from a membership (roles that reach only
-/// assigned projects). Roles reaching every project have no membership to remove.
+/// The studio people of `project`: whoever made it first, then people whose role reaches every
+/// project (the Leads working on it), then the rest by name. Only members (`!reaches_all`) can be
+/// taken off by hand.
 pub async fn list_studio_members(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Vec<StudioMemberRow>, sqlx::Error> {
-    let rows: Vec<(Uuid, String, bool)> = sqlx::query_as(
-        "select u.id, u.display_name, m.is_freelancer \
-         from app.project_members pm \
-         join app.users u on u.id = pm.user_id and u.studio_id = pm.studio_id \
+    let rows: Vec<(Uuid, String, bool, String, bool, bool, bool)> = sqlx::query_as(
+        "with pr as (select created_by, contact_user_id from app.projects where id = $1), \
+              people as ( \
+                select pm.user_id from app.project_members pm \
+                 where pm.project_id = $1 and pm.role_id is null and pm.status = 'active' \
+                union select a.user_id from app.milestone_assignees a where a.project_id = $1 \
+                union select t.assignee_user_id from app.tasks t \
+                 where t.project_id = $1 and t.assignee_user_id is not null \
+                union select created_by from pr where created_by is not null) \
+         select u.id as user_id, u.display_name as name, m.is_freelancer, r.name as role_name, \
+                coalesce(u.id = pr.created_by, false) as creator, \
+                coalesce(u.id = pr.contact_user_id, false) as contact, \
+                r.project_scope = 'all' as reaches_all \
+         from people x \
+         join app.users u on u.id = x.user_id \
          join app.studio_memberships m on m.user_id = u.id \
          join app.roles r on r.id = m.role_id \
-         where pm.project_id = $1 and pm.role_id is null and pm.status = 'active' \
-           and u.side = 'studio' and u.status <> 'deactivated' and r.project_scope = 'assigned' \
-         order by lower(u.display_name), u.id",
+         cross join pr \
+         where u.side = 'studio' and u.status <> 'deactivated' \
+           and (r.project_scope = 'all' \
+                or exists (select 1 from app.project_members pm \
+                           where pm.project_id = $1 and pm.user_id = u.id \
+                             and pm.role_id is null and pm.status = 'active')) \
+         order by creator desc, reaches_all desc, lower(u.display_name), u.id",
     )
     .bind(project.as_uuid())
     .fetch_all(conn)
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name, is_freelancer)| StudioMemberRow {
-            user_id: UserId(id),
-            name,
-            is_freelancer,
-        })
+        .map(
+            |(id, name, is_freelancer, role_name, creator, contact, reaches_all)| StudioMemberRow {
+                user_id: UserId(id),
+                name,
+                is_freelancer,
+                role_name,
+                creator,
+                contact,
+                reaches_all,
+            },
+        )
         .collect())
+}
+
+/// Who leads `project` for the people working on it (UX 10.9): the client's contact at the
+/// studio, else whoever made it; an active studio person, or nobody.
+pub async fn lead_of(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Option<(UserId, String)>, sqlx::Error> {
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "select u.id, u.display_name from app.projects p \
+         join app.users u on u.id = coalesce(p.contact_user_id, p.created_by) \
+                         and u.studio_id = p.studio_id \
+         where p.id = $1 and u.side = 'studio' and u.status = 'active'",
+    )
+    .bind(project.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(|(id, name)| (UserId(id), name)))
 }
 
 /// Take a studio person off the project by hand: their membership ends (and with it the access

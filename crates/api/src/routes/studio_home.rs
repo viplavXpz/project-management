@@ -253,6 +253,17 @@ pub struct ProjectOverview {
     pub waiting: Vec<StudioItem>,
     /// In plan order.
     pub milestones: Vec<OverviewMilestone>,
+    /// UX 10.9: who leads the project (the client's contact at the studio, else whoever made it),
+    /// for callers who may see artist names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lead: Option<ProjectLead>,
+}
+
+/// The person who leads a project.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ProjectLead {
+    pub user_id: Uuid,
+    pub name: String,
 }
 
 #[utoipa::path(
@@ -287,10 +298,17 @@ async fn overview(
         let extras = db::studio_home::milestone_extras(c, project).await?;
         let changes = db::date_changes::list(c, project).await?;
         let holds = db::share_queue::pending_of(c, project).await?;
-        Ok(Some((row, home, note, milestones, extras, changes, holds)))
+        let lead = if see_names {
+            db::project_people::lead_of(c, project).await?
+        } else {
+            None
+        };
+        Ok(Some((
+            row, home, note, milestones, extras, changes, holds, lead,
+        )))
     })
     .await?;
-    let (row, mut home, note, milestones, extras, changes, holds) =
+    let (row, mut home, note, milestones, extras, changes, holds, lead) =
         found.ok_or(ApiError::NotFound)?;
     let may_undo_any = can(&p, Cap::VersionShare, Some(project));
     let facts = home
@@ -406,6 +424,10 @@ async fn overview(
         needs_you: home.needs_you,
         waiting: home.waiting,
         milestones,
+        lead: lead.map(|(id, name)| ProjectLead {
+            user_id: id.as_uuid(),
+            name,
+        }),
     }))
 }
 
@@ -416,6 +438,7 @@ async fn overview(
     components(schemas(
         StudioHomeView,
         ShareHold,
+        ProjectLead,
         StudioItem,
         StudioItemKind,
         HomeAction,

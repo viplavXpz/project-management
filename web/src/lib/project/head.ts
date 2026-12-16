@@ -19,6 +19,8 @@ export interface StudioHead {
 	projectPeople: PeopleStudio | null;
 	studioPeople: StudioProjectPerson[] | null;
 	contact: ContactView | null;
+	/** UX 10.9: who leads the project (the client's contact at the studio, else its maker). */
+	lead: { user_id: string; name: string } | null;
 	planStatus: StudioPlan['plan_status'];
 	/** A plan or a date change waits for the client's decision. */
 	decisionWaits: boolean;
@@ -43,6 +45,7 @@ export function studioHead(p: {
 		projectPeople: p.projectPeople,
 		studioPeople: p.studioPeople,
 		contact: p.contact,
+		lead: p.overview.lead ?? null,
 		planStatus: p.plan.plan_status,
 		decisionWaits: p.plan.plan_status === 'sent' || p.dateChanges.some((c) => c.status === 'pending'),
 		openComments: Object.fromEntries(p.overview.milestones.filter((m) => (m.comments?.open ?? 0) > 0).map((m) => [m.id, m.comments!.open]))

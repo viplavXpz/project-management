@@ -5,6 +5,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { goto, invalidate, invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import { sendJson } from '$lib/api/client';
 	import { addYears, formatInstant, rowDay } from '$lib/format';
 	import ProjectMedia from '$lib/admin/ProjectMedia.svelte';
@@ -75,6 +76,11 @@
 	const canRequest = $derived(has('date_change.request'));
 	const recordMin = $derived(project.created_on ? addYears(project.created_on, -1) : undefined);
 	const noConfirmer = $derived(!!data.projectPeople && !data.projectPeople.has_confirmer);
+	/** UX 10.9 / 12.1: a freelancer (the only studio person with an end date) works on her own jobs only. */
+	const myId = $derived<string>(page.data.me?.user_id ?? '');
+	const freelancer = $derived(!!page.data.me?.access_ends_on);
+	/** May add a version to this milestone: a freelancer only to a job that is hers (the server's rule). */
+	const mayAddTo = (r: Row) => has('version.upload') && !project.archived && !data.previewing && (!freelancer || (r.people ?? []).some((x) => x.user_id === myId));
 
 	// ---- the one side panel
 	let panelDirty = $state(false);
@@ -110,7 +116,12 @@
 
 	// ---- "Now"
 	// What puts the delivery at risk (an unanswered date move) comes first and carries the one main button.
-	const waitingRows = $derived<Thing[]>(overview.waiting.map((t) => ({ ...t, actions: canRecord ? t.actions : t.actions.filter((a) => a !== 'record_answer') })));
+	// UX 10.9: what waits on the client is shown to whoever can do something about it (record the
+	// answer, or invite the client's people), not to a freelancer who can do neither.
+	const seesClientChase = $derived(canRecord || has('client.invite'));
+	const waitingRows = $derived<Thing[]>(
+		seesClientChase ? overview.waiting.map((t) => ({ ...t, actions: canRecord ? t.actions : t.actions.filter((a) => a !== 'record_answer') })) : []
+	);
 	const risky = $derived(project.health !== 'on_track' && project.health_reason?.code === 'date_change_waiting' ? waitingRows.find((t) => t.kind === 'decide_date_change') : undefined);
 	const now = $derived<Thing[]>([
 		...(risky ? [risky] : []),
@@ -442,6 +453,10 @@
 
 <BriefUpload projectId={id} />
 
+{#if freelancer && overview.lead && overview.lead.user_id !== myId}
+	<p class="your-lead" data-testid="your-lead">Your lead: <strong>{overview.lead.name}</strong>. They plan this project and deal with {client}.</p>
+{/if}
+
 {#if now.length > 0}
 	<section class="now" data-testid="now">
 		<List label="Now" count={now.length}>
@@ -508,7 +523,7 @@
 					{/snippet}
 					{#snippet status()}<StatusCell milestone={m} row={r} projectId={id} canEdit={has('task.edit') && !project.archived} />{/snippet}
 				</ListRow>
-				{#if showsWork(r, m.kind, has('version.upload') && !project.archived && !data.previewing) && (has('version.view_internal') || has('version.view_shared'))}
+				{#if showsWork(r, m.kind, mayAddTo(r)) && (has('version.view_internal') || has('version.view_shared'))}
 					<li class="more" data-testid="milestone-work" aria-label="Work on {m.name}">
 						<div>
 							{#if r.latest_version}
@@ -524,7 +539,7 @@
 								<a href="/projects/{id}/files#finals">Final files</a>
 							{:else}
 								{#if r.latest_version}<a class="btn quiet small" href="/projects/{id}/versions/{r.latest_version.id}" aria-label="Open {m.name}">{(r.comments?.open ?? 0) > 0 ? 'Open the comments' : 'Open'}</a>{/if}
-								{#if has('version.upload') && !project.archived && !data.previewing}<span class="add-link"><AddFiles project={id} milestoneId={m.id} milestoneName={m.name} label="Add a version" small /></span>{/if}
+								{#if mayAddTo(r)}<span class="add-link"><AddFiles project={id} milestoneId={m.id} milestoneName={m.name} label="Add a version" small /></span>{/if}
 							{/if}
 						</div>
 					</li>
@@ -659,6 +674,13 @@
 <style>
 	.archived {
 		margin: 0 0 var(--space-5);
+	}
+	.your-lead {
+		margin: 0 0 var(--space-5);
+		color: var(--text-2);
+	}
+	.your-lead strong {
+		color: var(--text-strong);
 	}
 	.now {
 		margin: 0 0 var(--space-6);

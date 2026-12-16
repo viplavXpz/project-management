@@ -24,7 +24,7 @@
 	const caps = $derived(projectCaps(page.data.me ?? null, id));
 	const project = $derived(head.project);
 	const canRecord = $derived(caps.has('client_decision.record') && !project.archived);
-	const hasPeople = $derived(!!(head.projectPeople || head.studioPeople || head.contact));
+	const hasPeople = $derived(!!(head.projectPeople || head.studioPeople || head.contact || head.lead));
 
 	let said = $state(false);
 

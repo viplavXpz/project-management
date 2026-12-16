@@ -17,7 +17,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 		const project = (await get<ClientProject>(''))!;
 		const head = await loadStudioHead(get, caps, !!me.preview_of);
 		// Nobody is shown a page of people they may not see: back to the overview.
-		if (!head.projectPeople && !head.studioPeople && !head.contact) redirect(307, `/projects/${params.id}`);
+		if (!head.projectPeople && !head.studioPeople && !head.contact && !head.lead) redirect(307, `/projects/${params.id}`);
 		return {
 			side: 'studio' as const,
 			id: params.id,

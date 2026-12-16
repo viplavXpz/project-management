@@ -728,6 +728,19 @@ async fn create(
         if let Some(t) = &template {
             db::templates::mark_used(c, t.id, now).await?;
         }
+        // UX 10.6: an artist (a role that reaches only its own projects) who makes a project does
+        // its work: they are on every milestone from the start, not "Not assigned" three times.
+        if p
+            .studio_role
+            .as_ref()
+            .is_some_and(|r| r.scope == ProjectScope::Assigned)
+        {
+            for m in db::milestones::list_studio(c, id).await? {
+                // A refusal here (it cannot be one: they just joined) leaves the row unassigned.
+                let _ = db::milestones::set_assignees(c, m.id, &[p.user_id], today, p.user_id, now)
+                    .await?;
+            }
+        }
         record(
             c,
             AuditEntry {
