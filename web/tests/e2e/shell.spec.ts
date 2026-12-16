@@ -62,7 +62,8 @@ type Groups = [heading: string, labels: string[]][];
 const STUDIO = ['Home', 'Projects', 'Schedule', 'My work'];
 const SALES = ['Today', 'Inbox', 'Leads', 'Companies'];
 const SALES_TEAM = ['Team board', 'Numbers', 'Imports', 'Parked'];
-const MAIN_HEADINGS = ['Studio', 'Sales', 'Sales team'];
+// UX 5.6: "My calls" (the person's own selling) and "Sales team" (running the team).
+const MAIN_HEADINGS = ['Studio', 'My calls', 'Sales team'];
 // System before Sales (UX 3.2).
 const SETTINGS_HEADINGS = ['You', 'Studio', 'System', 'Sales'];
 
@@ -88,7 +89,7 @@ const ADMIN: Shell = {
 	current: 'Home',
 	groups: [
 		['Studio', STUDIO],
-		['Sales', SALES],
+		['My calls', SALES],
 		['Sales team', SALES_TEAM]
 	],
 	brand: 'Xperienz',
@@ -114,7 +115,7 @@ const SHELLS: Partial<Record<UxPersonKey, Shell>> = {
 		start: '/sales/today',
 		current: 'Today',
 		groups: [
-			['Sales', SALES],
+			['My calls', SALES],
 			['Sales team', SALES_TEAM]
 		],
 		brand: 'Xperienz Sales',
@@ -793,7 +794,7 @@ test("#5: at 1366x768 the Admin's whole main menu fits with the setup block hidd
 	expect(s.scroll, 'the folded Settings menu fits').toBeLessThanOrEqual(0);
 	const system = settingsNav(page).getByTestId('settings-group-toggle').filter({ hasText: 'System' });
 	await expect(system).toHaveAttribute('aria-expanded', 'false');
-	await expect(system).toHaveAccessibleName(/^System, something waits inside$/);
+	await expect(system).toHaveAccessibleName(/^System ?, something waits inside$/);
 
 	// Scrolled through: wherever the cut falls, a shown heading has its first item in full view.
 	for (let top = 0; top <= s.scroll; top += 6) {

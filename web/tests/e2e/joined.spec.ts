@@ -47,7 +47,7 @@ test('fix_on_the_home_opens_the_double_booking', async ({ page, request }) => {
 	await expect(page).toHaveURL(/\/schedule/);
 	const jobs = page.getByTestId('clash-jobs');
 	await expect(jobs).toBeVisible();
-	await expect(page.getByRole('dialog', { name: /^Meera: \d+ jobs/ })).toBeVisible();
+	await expect(page.getByRole('dialog', { name: /^Meera: \d+ at once/ })).toBeVisible();
 	await expect(jobs.getByTestId('give-job').first()).toBeVisible();
 	// Closed, it stays closed: the address no longer asks for it.
 	await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
@@ -61,7 +61,7 @@ test('a_client_with_one_running_project_is_not_led_in_a_circle', async ({ page, 
 	const mine: { id: string; name: string }[] = await (await page.request.get('/api/projects')).json();
 	expect(mine.length).toBeGreaterThan(1);
 	await page.goto(`/projects/${fx.projects.alpha}`);
-	await expect(page.getByRole('link', { name: 'Back to Projects', exact: true })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Back to Your projects', exact: true })).toBeVisible();
 	await signInAs(page, fx.lead_email);
 	for (const p of mine.filter((x) => x.id !== fx.projects.alpha)) {
 		expect((await page.request.post(`/api/projects/${p.id}/archive`)).ok()).toBeTruthy();
@@ -69,7 +69,7 @@ test('a_client_with_one_running_project_is_not_led_in_a_circle', async ({ page, 
 	await signInAs(page, fx.client_lead_email);
 	await page.goto(`/projects/${fx.projects.alpha}`);
 	await ready(page);
-	await expect(page.getByRole('link', { name: 'Back to Projects', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Back to Your projects', exact: true })).toHaveCount(0);
 	// From an archived one the way back is the running one, by its name.
 	await page.goto(`/projects/${fx.projects.beta}`);
 	await page.getByRole('link', { name: 'Back to Alpha', exact: true }).click();
@@ -155,7 +155,13 @@ test('visible_words_are_in_the_names_and_nobody_asks_without_the_right', async (
 	for (const path of ['', '/versions', '/files']) {
 		await page.goto(`/projects/${f.project_id}${path}`);
 		await ready(page);
-		await page.waitForLoadState('networkidle');
+		// A version's picture on the in-memory store is a `memory://` link the browser never finishes
+		// (see above), so the network is never idle there: wait for the page's own reads instead.
+		if (loads) await page.waitForLoadState('networkidle');
+		else {
+			await page.waitForLoadState('load');
+			await page.waitForTimeout(1_500);
+		}
 	}
 	expect(refused).toEqual([]);
 });

@@ -90,6 +90,9 @@ test('a sales lead sees "Setup: 0 of 2", opens the three rows, and once Google i
 
 	// Google is connected in another tab while this one stays in Settings: the block says so once
 	// the person leaves Settings (no reload here).
+	// UX 3.2: the You group is folded while Setup (System) is open; its heading opens it.
+	const you = settingsNav(page).getByTestId('settings-group-toggle').filter({ hasText: 'You' });
+	if ((await you.count()) > 0 && (await you.getAttribute('aria-expanded')) === 'false') await you.click();
 	await page.getByRole('link', { name: 'Notification settings', exact: true }).first().click();
 	await page.waitForURL((u) => u.pathname === '/settings/notifications');
 	const other = await context.newPage();

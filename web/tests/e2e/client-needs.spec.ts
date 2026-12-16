@@ -277,7 +277,8 @@ test('next_from_us_and_the_version_stand_once', async ({ page }) => {
 	await expect(page.getByTestId('next-from-us')).toHaveCount(0);
 	const step = page.getByTestId('step').filter({ hasText: 'Hero film' });
 	await expect(step.getByRole('link', { name: 'Hero film, Version 1' })).toHaveAttribute('href', /\/versions\/[0-9a-f-]{36}$/);
-	await expect(step).toContainText('Waiting for you');
+	// UX 11.3: one status per row, in the client's words.
+	await expect(step.getByTestId('step-status')).toHaveText('With you');
 });
 
 test('home_skip_link_jumps_past_needs_you', async ({ page }) => {
