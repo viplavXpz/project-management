@@ -31,6 +31,8 @@
 				uploadBrief: boolean;
 				editAnyNote: boolean;
 			};
+			/** UX 12.1 / 10.9: a freelancer adds no brief files and delivers nothing. */
+			freelancer?: boolean;
 		};
 	} = $props();
 
@@ -48,10 +50,15 @@
 	{#if data.previewing}
 		<p data-testid="preview-note">You're previewing, so files can be viewed but not uploaded, delivered, downloaded or removed.</p>
 	{/if}
-	<BriefFiles id={data.id} files={data.brief} studio canUpload={data.can.uploadBrief} editAnyNote={data.can.editAnyNote} archived={data.archived} readOnly={data.previewing} />
+	<BriefFiles id={data.id} files={data.brief} studio canUpload={data.can.uploadBrief} editAnyNote={data.can.editAnyNote} archived={data.archived} readOnly={data.previewing}
+		whyNoUpload={data.freelancer ? 'Brief files go straight to the client, so a staff member adds them. Send new files to your Lead Artist.' : null} />
 	<section id="finals" aria-labelledby="finals-h" data-guide="final-files">
 		<h2 id="finals-h" tabindex="-1">Final files</h2>
-		<p class="steps" data-testid="delivery-steps">Add the files, check them, then deliver them to the client. Nothing is sent until you press Deliver.</p>
+		{#if data.can.release}
+			<p class="steps" data-testid="delivery-steps">Add the files, check them, then deliver them to the client. Nothing is sent until you press Deliver.</p>
+		{:else}
+			<p class="steps" data-testid="delivery-steps">Add the files and check them. The Lead Artist delivers final files to the client.</p>
+		{/if}
 		{#if !data.previewing && data.can.upload && !data.archived}
 			<UnfinishedUploads project={data.id} purposes={['final']} describe={describeUpload} />
 		{/if}

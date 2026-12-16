@@ -24,7 +24,7 @@
 	import NoteDialog from './NoteDialog.svelte';
 	import { messageFor } from './message';
 	import { sendPlan } from './send-plan';
-	import { actionLabel, lateText, rowActions, subjectOf, thingFacts, thingSentence, thingTitle, thingTone, thingToneWord, withHeadings, type HomeAction, type Thing } from './things';
+	import { actionLabel, lateText, rowActions, subjectOf, thingFacts, thingSentence, thingTitle, thingTone, thingToneWord, withHeadings, groupByKind, type HomeAction, type Thing } from './things';
 
 	let { label, rows, today, inList = false, showProject = true, limit, waiting = [], planHere, readOnly = false, lead = false, headings = false, waitingButton = 'reminder', testid }: {
 		/** Names the list. */
@@ -54,7 +54,9 @@
 
 	const mutator = useMutator();
 	let all = $state(false);
-	const shown = $derived(limit && !all ? rows.slice(0, limit) : rows);
+	// UX 10.2: with headings, one group per kind (never "Comments to assign" twice).
+	const ordered = $derived(headings ? groupByKind(rows) : rows);
+	const shown = $derived(limit && !all ? ordered.slice(0, limit) : ordered);
 	const laid = $derived(withHeadings(shown, headings ? 4 : Infinity));
 	const waitingKeys = $derived(new Set(waiting.map((w) => w.key)));
 

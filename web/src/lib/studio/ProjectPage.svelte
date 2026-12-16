@@ -674,6 +674,12 @@
 	#plan :global(.date > span) {
 		display: block;
 	}
+	/* UX 3.3: read-only dates stand as tall as the date button, so the line under them never overlaps. */
+	#plan :global(.date > .inline > span) {
+		display: flex;
+		align-items: center;
+		min-height: var(--hit);
+	}
 	/* Close under the dates it belongs to. */
 	#plan :global(.date > span.agreed) {
 		margin-top: calc(-1 * var(--space-2));

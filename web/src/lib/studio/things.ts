@@ -190,6 +190,21 @@ export function kindHeading(t: Pick<Thing, 'kind'>): string {
 	}
 }
 
+/**
+ * UX 10.2: rows of one kind together, so a heading never shows twice. A kind's group stands where
+ * its first (most pressing) row stood in the server's order; inside it the server's order stays.
+ */
+export function groupByKind<T extends Pick<Thing, 'kind'>>(rows: T[]): T[] {
+	const groups = new Map<string, T[]>();
+	for (const r of rows) {
+		const h = kindHeading(r);
+		const g = groups.get(h);
+		if (g) g.push(r);
+		else groups.set(h, [r]);
+	}
+	return [...groups.values()].flat();
+}
+
 /** The rows in the server's order with a heading wherever the kind changes; none when the list is short or all one kind. */
 export function withHeadings<T extends Pick<Thing, 'kind'>>(rows: T[], minRows = 4): ({ heading: string; count: number } | { row: T })[] {
 	const kinds = new Set(rows.map((r) => kindHeading(r)));

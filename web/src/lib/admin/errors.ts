@@ -155,6 +155,10 @@ export const MESSAGES: Record<string, string> = {
 		'The file that arrived is not the size that was announced, so the upload was cancelled. Please upload the file again.',
 	file_purpose_mismatch:
 		'That file was uploaded for a different use (review, final files or brief), so it can’t go here.',
+	not_your_job:
+		'Freelancers upload only to their own jobs. Ask the Lead Artist to give you this job first.',
+	freelancer_brief:
+		'Brief files go straight to the client, so a staff member adds them. Send the file to your Lead Artist.',
 	version_frozen:
 		'This version has been shown to the client, so its files can’t change any more. Make a new version instead.',
 	slot_not_found: 'That item doesn’t belong to this milestone. Reload the page and try again.',
