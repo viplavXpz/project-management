@@ -10,8 +10,11 @@ use crate::sales::phone::parse_phone;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ApolloContact {
+    /// The contact's own id in the account (a list imported again finds its people by it).
     pub id: Option<String>,
     pub contact_id: Option<String>,
+    /// The Apollo person behind the contact: what `bulk_match` and its webhook know them by.
+    pub person_id: Option<String>,
     pub first_name: Option<String>,
     pub last_name: Option<String>,
     pub last_name_obfuscated: Option<String>,
@@ -149,6 +152,7 @@ pub fn from_contact(c: &ApolloContact) -> MappedRow {
         location,
         data_source: Some("Apollo".into()),
         apollo_id: clean(&c.id).or_else(|| clean(&c.contact_id)),
+        apollo_person_id: clean(&c.person_id),
         do_not_contact: c.do_not_contact == Some(true) || c.do_not_call == Some(true),
         headline: clean(&c.headline),
         time_zone: clean(&c.time_zone).filter(|z| z.parse::<chrono_tz::Tz>().is_ok()),
@@ -298,12 +302,24 @@ mod tests {
         assert_eq!(row.name.as_deref(), Some("Anita Rao"));
         assert_eq!(row.email.as_deref(), Some("anita@brightleaf.example"));
         assert_eq!(row.apollo_id.as_deref(), Some("ap1"));
+        assert_eq!(row.apollo_person_id, None, "no person id given");
         assert_eq!(row.data_source.as_deref(), Some("Apollo"));
         assert_eq!(row.location.as_deref(), Some("Pune, India"));
         assert_eq!(
             row.company_name.as_deref(),
             Some("Brightleaf Appliances Pvt Ltd")
         );
+    }
+
+    /// The contact search answers the contact's own id and, beside it, the person's: both are
+    /// kept, the person's for "Find numbers and emails" (review I-4).
+    #[test]
+    fn the_person_id_is_kept_beside_the_contact_id() {
+        let row = from_contact(&contact(serde_json::json!({
+            "id": "66f0c0ffee", "person_id": " 5f1e2d3c ", "first_name": "Anita"
+        })));
+        assert_eq!(row.apollo_id.as_deref(), Some("66f0c0ffee"));
+        assert_eq!(row.apollo_person_id.as_deref(), Some("5f1e2d3c"));
     }
 
     #[test]

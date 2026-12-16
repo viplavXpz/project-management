@@ -116,12 +116,12 @@ export interface FetchView extends FetchProgress, FetchResult {
 /** Whose leads a press takes. */
 export type FetchTarget = { import_id: string } | { person_ids: string[] };
 
-/** "3 leads are left out: they came from a file or are marked do not contact." */
+/** "3 leads are left out: they came from a file, are marked do not contact, or need their Apollo list imported again." */
 export function skippedLine(skipped: number): string {
 	if (!skipped) return '';
 	return skipped === 1
-		? '1 lead is left out: it came from a file or is marked do not contact.'
-		: `${n(skipped)} leads are left out: they came from a file or are marked do not contact.`;
+		? '1 lead is left out: it came from a file, is marked do not contact, or needs its Apollo list imported again.'
+		: `${n(skipped)} leads are left out: they came from a file, are marked do not contact, or need their Apollo list imported again.`;
 }
 
 /** "The first 500 are taken now. Press again for the other 242." */

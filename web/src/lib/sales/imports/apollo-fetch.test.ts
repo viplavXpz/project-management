@@ -51,8 +51,10 @@ describe('the Apollo fetch words', () => {
 
 	it('says who is left out and what is left for later', () => {
 		expect(skippedLine(0)).toBe('');
-		expect(skippedLine(1)).toBe('1 lead is left out: it came from a file or is marked do not contact.');
-		expect(skippedLine(3)).toBe('3 leads are left out: they came from a file or are marked do not contact.');
+		expect(skippedLine(1)).toBe('1 lead is left out: it came from a file, is marked do not contact, or needs its Apollo list imported again.');
+		expect(skippedLine(3)).toBe(
+			'3 leads are left out: they came from a file, are marked do not contact, or need their Apollo list imported again.'
+		);
 		expect(moreLine(0)).toBe('');
 		expect(moreLine(242)).toBe('The first 500 are taken now. Press again for the other 242.');
 	});

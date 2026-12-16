@@ -7391,7 +7391,9 @@ export interface components {
             sentence: string;
             /**
              * Format: int64
-             * @description Left out: no Apollo id (they came from a file) or do-not-contact.
+             * @description Left out: no Apollo id (they came from a file), do-not-contact, or nothing Apollo can
+             *     match them by surely (imported before Apollo's person id was kept, with no LinkedIn
+             *     address: import their list again).
              */
             skipped: number;
             /**
@@ -8278,7 +8280,10 @@ export interface components {
         };
         /** @description A row after mapping. Stored as JSON in the staged rows, so every field is plain. */
         MappedRow: {
+            /** @description The contact's own id in Apollo (how a list imported again finds its people). */
             apollo_id?: string | null;
+            /** @description The Apollo person behind the contact (what `bulk_match` matches on). Apollo lists only. */
+            apollo_person_id?: string | null;
             assignee?: string | null;
             /** Format: date */
             call_date?: string | null;

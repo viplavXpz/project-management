@@ -24685,7 +24685,7 @@
           "skipped": {
             "type": "integer",
             "format": "int64",
-            "description": "Left out: no Apollo id (they came from a file) or do-not-contact."
+            "description": "Left out: no Apollo id (they came from a file), do-not-contact, or nothing Apollo can\nmatch them by surely (imported before Apollo's person id was kept, with no LinkedIn\naddress: import their list again)."
           },
           "taken": {
             "type": "integer",
@@ -27297,7 +27297,15 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The contact's own id in Apollo (how a list imported again finds its people)."
+          },
+          "apollo_person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Apollo person behind the contact (what `bulk_match` matches on). Apollo lists only."
           },
           "assignee": {
             "type": [

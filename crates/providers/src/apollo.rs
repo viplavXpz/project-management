@@ -44,10 +44,11 @@ pub struct ApolloPage {
     pub total: Option<u64>,
 }
 
-/// A person to match, by the Apollo id an import kept, with what else we know (Apollo matches
-/// on these when the id alone does not find the person).
+/// A person to match, by the Apollo person id an import kept, with what else we know (Apollo
+/// matches on these when the id alone does not find the person).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MatchDetail {
+    /// Apollo's *person* id (never a contact's own id). Empty: none known, no `id` is sent.
     pub apollo_id: String,
     pub first_name: Option<String>,
     pub last_name: Option<String>,
@@ -374,7 +375,9 @@ impl ApolloHttp {
             .iter()
             .map(|p| {
                 let mut d = serde_json::Map::new();
-                d.insert("id".into(), json!(p.apollo_id));
+                if !p.apollo_id.trim().is_empty() {
+                    d.insert("id".into(), json!(p.apollo_id.trim()));
+                }
                 for (k, v) in [
                     ("first_name", &p.first_name),
                     ("last_name", &p.last_name),
@@ -428,6 +431,8 @@ type FakeList = (ApolloList, Vec<Value>);
 type FakePerson = (String, Option<String>, Vec<String>);
 /// A `bulk_match` the fake was asked: whether it asked for numbers, and the Apollo ids.
 pub type MatchRequest = (bool, Vec<String>);
+/// The same, with everything it told Apollo about each person.
+pub type MatchCall = (bool, Vec<MatchDetail>);
 
 /// A stand-in for tests and the dev server: lists, contacts and matchable people given up
 /// front, a log of every call made (to prove an import only ever reads), and the webhooks a
@@ -438,6 +443,7 @@ pub struct FakeApollo {
     people: Arc<Mutex<Vec<FakePerson>>>,
     webhooks: Arc<Mutex<Vec<(String, Value)>>>,
     match_requests: Arc<Mutex<Vec<MatchRequest>>>,
+    match_details: Arc<Mutex<Vec<MatchCall>>>,
     calls: Arc<Mutex<Vec<String>>>,
     fail: Arc<Mutex<Option<ApolloError>>>,
 }
@@ -480,6 +486,14 @@ impl FakeApollo {
     /// Every `bulk_match`: whether it asked for numbers, and the Apollo ids it named.
     pub fn match_requests(&self) -> Vec<MatchRequest> {
         self.match_requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Every `bulk_match` with everything it told Apollo about each person.
+    pub fn match_details(&self) -> Vec<MatchCall> {
+        self.match_details
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
@@ -557,6 +571,10 @@ impl Apollo for FakeApollo {
                 webhook_url.is_some(),
                 people.iter().map(|p| p.apollo_id.clone()).collect(),
             ));
+        self.match_details
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((webhook_url.is_some(), people.to_vec()));
         if let Some(e) = self.failure() {
             return Err(e);
         }
@@ -570,7 +588,11 @@ impl Apollo for FakeApollo {
             .clone();
         let found: Vec<Option<&FakePerson>> = people
             .iter()
-            .map(|d| known.iter().find(|(id, _, _)| *id == d.apollo_id))
+            .map(|d| {
+                known
+                    .iter()
+                    .find(|(id, _, _)| !d.apollo_id.is_empty() && *id == d.apollo_id)
+            })
             .collect();
         if let Some(url) = webhook_url {
             let body = json!({
@@ -621,6 +643,7 @@ mod tests {
         limited: Arc<AtomicUsize>,
         limit_first: usize,
         queries: Arc<Mutex<Vec<String>>>,
+        bodies: Arc<Mutex<Vec<Value>>>,
     }
 
     async fn handle(
@@ -680,10 +703,11 @@ mod tests {
                 if details.iter().any(|d| d["id"] == "edge") {
                     return (StatusCode::BAD_GATEWAY, "bad gateway").into_response();
                 }
+                s.bodies.lock().unwrap().push(v.clone());
                 let matches: Vec<Value> = details
                     .iter()
                     .map(|d| {
-                        if d["id"] == "unknown" {
+                        if d["id"] == "unknown" || d.get("id").is_none() {
                             Value::Null
                         } else {
                             json!({"id": format!("person-{}", d["id"].as_str().unwrap()),
@@ -831,6 +855,28 @@ mod tests {
             Err(ApolloError::Rejected(_))
         ));
         assert_eq!(seen.queries.lock().unwrap().len(), 2);
+    }
+
+    /// Without a person id no `id` goes to Apollo (a contact's own id would be read as a person's).
+    #[tokio::test]
+    async fn bulk_match_sends_no_id_when_no_person_id_is_known() {
+        let (url, seen) = serve(0).await;
+        let a = ApolloHttp::with_base_url("k", url).with_retry(Duration::ZERO, 0);
+        let by_linkedin = MatchDetail {
+            linkedin_url: Some("https://www.linkedin.com/in/anita".into()),
+            ..MatchDetail::default()
+        };
+        let got = a
+            .bulk_match(&[detail("p1"), by_linkedin], None)
+            .await
+            .unwrap();
+        assert_eq!(got.len(), 2);
+        let body = seen.bodies.lock().unwrap()[0].clone();
+        assert_eq!(body["details"][0]["id"], "p1");
+        assert_eq!(
+            body["details"][1],
+            json!({ "linkedin_url": "https://www.linkedin.com/in/anita" })
+        );
     }
 
     #[tokio::test]

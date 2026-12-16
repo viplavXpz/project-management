@@ -9,7 +9,7 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use domain::clock::Clock;
-use providers::apollo::{ApolloError, FakeApollo};
+use providers::apollo::{ApolloError, FakeApollo, MatchDetail};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -17,10 +17,12 @@ use uuid::Uuid;
 use super::imports::{Lane, setup};
 
 /// Lead `i` of the test list: the first 13 have no email, the odd ones a mobile; Lead23 is
-/// do-not-contact.
+/// do-not-contact. As in Apollo's contact search, the contact's own id (`c{i}`) is not the
+/// person's (`ap{i}`, what `bulk_match` and the webhook know them by).
 fn contact(i: usize) -> Value {
     let mut c = json!({
-        "id": format!("ap{i}"),
+        "id": format!("c{i}"),
+        "person_id": format!("ap{i}"),
         "first_name": format!("Lead{i:02}"),
         "last_name": "Fetch",
         "title": "Buyer",
@@ -87,7 +89,7 @@ async fn imported_on(pool: PgPool, fake: &FakeApollo, origin: &str) -> (Lane, Uu
 }
 
 async fn pid(l: &Lane, apollo_id: &str) -> Uuid {
-    sqlx::query_scalar("select id from app.sales_people where apollo_id = $1")
+    sqlx::query_scalar("select id from app.sales_people where apollo_person_id = $1")
         .bind(apollo_id)
         .fetch_one(&l.h.db.admin)
         .await
@@ -95,7 +97,7 @@ async fn pid(l: &Lane, apollo_id: &str) -> Uuid {
 }
 
 async fn email_of(l: &Lane, apollo_id: &str) -> Option<String> {
-    sqlx::query_scalar("select email::text from app.sales_people where apollo_id = $1")
+    sqlx::query_scalar("select email::text from app.sales_people where apollo_person_id = $1")
         .bind(apollo_id)
         .fetch_one(&l.h.db.admin)
         .await
@@ -106,7 +108,7 @@ async fn email_of(l: &Lane, apollo_id: &str) -> Option<String> {
 async fn phones_of(l: &Lane, apollo_id: &str) -> Vec<(String, bool, bool)> {
     sqlx::query_as(
         "select ph.e164, ph.is_main, ph.valid from app.sales_phones ph \
-         join app.sales_people p on p.id = ph.person_id where p.apollo_id = $1 \
+         join app.sales_people p on p.id = ph.person_id where p.apollo_person_id = $1 \
          order by ph.created_at, ph.id",
     )
     .bind(apollo_id)
@@ -284,7 +286,7 @@ async fn emails_fill_only_empty_fields(pool: PgPool) {
         (Some("running"), Some(18))
     );
     sqlx::query(
-        "update app.sales_people set email = 'typed@fetchco.example' where apollo_id = 'ap12'",
+        "update app.sales_people set email = 'typed@fetchco.example' where apollo_person_id = 'ap12'",
     )
     .execute(&l.h.db.admin)
     .await
@@ -342,7 +344,7 @@ async fn numbers_arrive_through_the_webhook(pool: PgPool) {
     // ap2's only number is one nobody could read (kept, not valid, and the main one).
     sqlx::query(
         "insert into app.sales_phones (studio_id, person_id, e164, is_main, raw, valid) \
-         select studio_id, id, '12345', true, '12345', false from app.sales_people where apollo_id = 'ap2'",
+         select studio_id, id, '12345', true, '12345', false from app.sales_people where apollo_person_id = 'ap2'",
     )
     .execute(&l.h.db.admin)
     .await
@@ -662,7 +664,7 @@ async fn a_rep_sees_the_wait_on_their_lead(pool: PgPool) {
     press(&l, json!({ "import_id": import, "phones": true })).await;
     l.run_jobs().await;
     // ap0 goes to rep A (people are handed out one by one; a company has no owner).
-    sqlx::query("update app.sales_people set owner_id = $1 where apollo_id = 'ap0'")
+    sqlx::query("update app.sales_people set owner_id = $1 where apollo_person_id = 'ap0'")
         .bind(l.w.rep_a.as_uuid())
         .execute(&l.h.db.admin)
         .await
@@ -726,6 +728,105 @@ async fn an_unanswered_call_is_never_sent_again(pool: PgPool) {
     );
     // Its numbers may still come: the leads wait.
     assert_eq!(number_line(&l, &l.lead, "ap0").await, "waiting");
+}
+
+/// Apollo matches `details[].id` as a *person* id: the press sends the person id an import kept,
+/// never the contact's own id (review I-4).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_press_names_people_by_their_apollo_person_id(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported(pool, &f).await;
+    press(&l, json!({ "import_id": import, "phones": true })).await;
+    l.run_jobs().await;
+    let sent: Vec<String> = f
+        .match_requests()
+        .into_iter()
+        .flat_map(|(_, ids)| ids)
+        .collect();
+    assert_eq!(sent.len(), 18, "{sent:?}");
+    assert!(sent.iter().all(|id| id.starts_with("ap")), "{sent:?}");
+    assert_eq!(
+        email_of(&l, "ap0").await.as_deref(),
+        Some("found0@fetchco.example")
+    );
+}
+
+/// A lead imported before the person id was kept has only the contact id. Apollo is then told
+/// its LinkedIn address alone, so it can only match that very person (never a namesake at the
+/// same company); without one the lead is left out (review I-4).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_without_a_person_id_goes_by_linkedin_alone(pool: PgPool) {
+    let f = fake();
+    let (l, import) = imported(pool, &f).await;
+    sqlx::query(
+        "update app.sales_people set apollo_person_id = null, \
+           linkedin_url = case when apollo_id = 'c0' then 'https://www.linkedin.com/in/lead00' end \
+         where apollo_id in ('c0', 'c2')",
+    )
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    let (_, p) = preview(&l, json!({ "import_id": import })).await;
+    assert_eq!(
+        (p["skipped"].as_i64(), p["taken"].as_i64()),
+        (Some(2), Some(17)),
+        "c2 (no person id, no LinkedIn) is left out: {p}"
+    );
+    press(&l, json!({ "import_id": import, "phones": true })).await;
+    l.run_jobs().await;
+    let details: Vec<MatchDetail> = f.match_details().into_iter().flat_map(|(_, d)| d).collect();
+    assert_eq!(details.len(), 17);
+    let by_linkedin: Vec<&MatchDetail> =
+        details.iter().filter(|d| d.apollo_id.is_empty()).collect();
+    assert_eq!(
+        by_linkedin,
+        vec![&MatchDetail {
+            linkedin_url: Some("https://www.linkedin.com/in/lead00".into()),
+            ..MatchDetail::default()
+        }],
+        "no id, no name, no company: only the LinkedIn address"
+    );
+    assert!(
+        details
+            .iter()
+            .all(|d| d.apollo_id != "c0" && d.apollo_id != "c2")
+    );
+}
+
+/// Importing the list again gives a lead from before 16 Dec its person id (found by its contact
+/// id); a person id already kept is never replaced (review I-4).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn importing_the_list_again_fills_the_person_id(pool: PgPool) {
+    let f = fake();
+    let (l, _) = imported(pool, &f).await;
+    sqlx::query(
+        "update app.sales_people set apollo_person_id = case apollo_id \
+           when 'c0' then null when 'c1' then 'kept-1' else apollo_person_id end",
+    )
+    .execute(&l.h.db.admin)
+    .await
+    .unwrap();
+    let (st, p) = l.preview_apollo(&l.lead, "l1").await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    let (st, s) = l
+        .start(p["token"].as_str().unwrap(), "Fetch list", true)
+        .await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{s}");
+    l.run_jobs().await;
+    let ids: Vec<(String, Option<String>)> = sqlx::query_as(
+        "select apollo_id, apollo_person_id from app.sales_people \
+         where apollo_id in ('c0', 'c1') order by apollo_id",
+    )
+    .fetch_all(&l.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        ids,
+        vec![
+            ("c0".into(), Some("ap0".into())),
+            ("c1".into(), Some("kept-1".into()))
+        ]
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

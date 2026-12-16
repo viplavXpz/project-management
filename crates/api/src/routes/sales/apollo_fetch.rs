@@ -83,7 +83,9 @@ pub struct FetchBody {
 pub struct FetchPreview {
     /// Leads of the import or selection the caller can see.
     pub leads: i64,
-    /// Left out: no Apollo id (they came from a file) or do-not-contact.
+    /// Left out: no Apollo id (they came from a file), do-not-contact, or nothing Apollo can
+    /// match them by surely (imported before Apollo's person id was kept, with no LinkedIn
+    /// address: import their list again).
     pub skipped: i64,
     /// Taken by a press (at most `cap`).
     pub taken: i64,

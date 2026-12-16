@@ -42,7 +42,9 @@ pub struct Lead {
 pub struct Eligible {
     /// Leads of the target the caller can see.
     pub considered: i64,
-    /// Left out: no Apollo id (they came from a file), or do-not-contact.
+    /// Left out: no Apollo id (they came from a file), nothing Apollo can match them by surely
+    /// (no person id and no LinkedIn address: imported before 16 Dec, import the list again), or
+    /// do-not-contact.
     pub skipped: i64,
     /// Leads that need something, past the first [`MAX_PER_PRESS`] (an import's next press).
     pub more: i64,
@@ -66,13 +68,16 @@ pub async fn eligible(
     };
     let rows: Vec<(Uuid, bool, bool, bool)> = sqlx::query_as(
         "with target as ( \
-           select p.id, p.name, p.email, p.apollo_id, p.do_not_contact from app.sales_people p \
+           select p.id, p.name, p.email, p.apollo_id, p.apollo_person_id, p.linkedin_url, \
+             p.do_not_contact from app.sales_people p \
            where ($1::uuid is not null \
                   and p.id in (select pi.person_id from app.sales_people_imports pi where pi.job_id = $1)) \
               or ($2::uuid[] is not null and p.id = any($2)) \
          ) \
          select t.id, \
-           (t.apollo_id is not null and btrim(t.apollo_id) <> '' and not t.do_not_contact), \
+           (t.apollo_id is not null and btrim(t.apollo_id) <> '' and not t.do_not_contact \
+            and (btrim(coalesce(t.apollo_person_id, '')) <> '' \
+                 or btrim(coalesce(t.linkedin_url, '')) <> '')), \
            (t.email is null and not exists ( \
               select 1 from app.sales_apollo_fetch_people fp \
               join app.sales_apollo_fetches f on f.id = fp.fetch_id \
@@ -215,7 +220,8 @@ pub struct BatchLead {
     pub person_id: Uuid,
     pub want_email: bool,
     pub want_phone: bool,
-    pub apollo_id: String,
+    /// Apollo's person id ("": only a contact id is known; Apollo then goes by LinkedIn alone).
+    pub apollo_person_id: String,
     pub name: String,
     pub company: Option<String>,
     pub website: Option<String>,
@@ -238,7 +244,7 @@ pub async fn next_batch(
                fp.want_email and p.email is null as want_email, \
                fp.want_phone and not exists ( \
                  select 1 from app.sales_phones ph where ph.person_id = p.id and ph.valid) as want_phone, \
-               coalesce(p.apollo_id, '') as apollo_id, p.name, \
+               coalesce(p.apollo_person_id, '') as apollo_person_id, p.name, \
                c.name as company, c.website, p.linkedin_url \
              from app.sales_apollo_fetch_people fp \
              join app.sales_people p on p.id = fp.person_id \
@@ -258,7 +264,7 @@ pub async fn next_batch(
         }
         let (keep, drop): (Vec<BatchLead>, Vec<BatchLead>) = rows
             .into_iter()
-            .partition(|r| (r.want_email || r.want_phone) && !r.apollo_id.trim().is_empty());
+            .partition(|r| (r.want_email || r.want_phone) && matchable(r));
         if !drop.is_empty() {
             let ids: Vec<Uuid> = drop.iter().map(|r| r.person_id).collect();
             sqlx::query(
@@ -287,6 +293,15 @@ pub async fn next_batch(
                 .collect());
         }
     }
+}
+
+/// Apollo can be told who the lead is surely: by its person id, or else by its LinkedIn address
+/// alone (never by name and company, which can match a namesake).
+fn matchable(l: &BatchLead) -> bool {
+    !l.apollo_person_id.trim().is_empty()
+        || l.linkedin_url
+            .as_deref()
+            .is_some_and(|u| !u.trim().is_empty())
 }
 
 /// Take a batch for Apollo, just before the call: its leads count as sent (never sent again,
@@ -564,8 +579,9 @@ struct Waiting {
     fetch_id: Uuid,
     started_by: Uuid,
     person_id: Uuid,
+    /// The person Apollo matched (from its answer), else the one the import kept.
     apollo_person_id: Option<String>,
-    apollo_id: Option<String>,
+    lead_person_id: Option<String>,
     country: Option<String>,
     owner_id: Option<Uuid>,
 }
@@ -583,7 +599,8 @@ pub async fn apply_numbers(
     now: DateTime<Utc>,
 ) -> Result<NumbersApplied, sqlx::Error> {
     let waiting: Vec<Waiting> = sqlx::query_as(
-        "select fp.fetch_id, f.started_by, fp.person_id, fp.apollo_person_id, p.apollo_id, \
+        "select fp.fetch_id, f.started_by, fp.person_id, fp.apollo_person_id, \
+           p.apollo_person_id as lead_person_id, \
            p.country::text as country, p.owner_id \
          from app.sales_apollo_fetch_people fp \
          join app.sales_apollo_fetches f on f.id = fp.fetch_id \
@@ -598,7 +615,7 @@ pub async fn apply_numbers(
         let named: Vec<&(String, Vec<String>)> = numbers
             .iter()
             .filter(|(id, _)| {
-                Some(id) == w.apollo_person_id.as_ref() || Some(id) == w.apollo_id.as_ref()
+                Some(id) == w.apollo_person_id.as_ref() || Some(id) == w.lead_person_id.as_ref()
             })
             .collect();
         if named.is_empty() {

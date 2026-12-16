@@ -59,10 +59,21 @@ fn split_name(name: &str) -> (Option<String>, Option<String>) {
     (first, (!rest.is_empty()).then(|| rest.join(" ")))
 }
 
+/// What Apollo is told about a lead: its person id with the rest, or (only a contact id known,
+/// an import before 16 Dec) its LinkedIn address alone, so Apollo can match that very person and
+/// never a namesake at the same company (review I-4). The contact id is never sent: Apollo reads
+/// `details[].id` as a person id.
 fn detail(l: &BatchLead) -> MatchDetail {
+    let person = l.apollo_person_id.trim();
+    if person.is_empty() {
+        return MatchDetail {
+            linkedin_url: l.linkedin_url.clone(),
+            ..MatchDetail::default()
+        };
+    }
     let (first_name, last_name) = split_name(&l.name);
     MatchDetail {
-        apollo_id: l.apollo_id.trim().to_string(),
+        apollo_id: person.to_string(),
         first_name,
         last_name,
         organization_name: l.company.clone(),
@@ -296,6 +307,38 @@ fn run(state: AppState, ctx: JobCtx) -> BoxFuture<Result<(), JobError>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lead(person: &str, linkedin: Option<&str>) -> BatchLead {
+        BatchLead {
+            person_id: Uuid::nil(),
+            want_email: true,
+            want_phone: false,
+            apollo_person_id: person.into(),
+            name: "Anita Rao".into(),
+            company: Some("Dev Co".into()),
+            website: Some("https://dev.example".into()),
+            linkedin_url: linkedin.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn apollo_is_told_the_person_id_or_the_linkedin_address_alone() {
+        let d = detail(&lead(" p1 ", Some("https://www.linkedin.com/in/anita")));
+        assert_eq!(d.apollo_id, "p1");
+        assert_eq!(
+            (d.first_name.as_deref(), d.organization_name.as_deref()),
+            (Some("Anita"), Some("Dev Co"))
+        );
+        // Only a contact id was kept: no id, no name, no company (a namesake could match).
+        let d = detail(&lead("", Some("https://www.linkedin.com/in/anita")));
+        assert_eq!(
+            d,
+            MatchDetail {
+                linkedin_url: Some("https://www.linkedin.com/in/anita".into()),
+                ..MatchDetail::default()
+            }
+        );
+    }
 
     #[test]
     fn names_split_for_apollo() {

@@ -46,7 +46,11 @@ pub struct MappedRow {
     pub meeting_time: Option<NaiveTime>,
     pub meeting_remarks: Option<String>,
     pub assignee: Option<String>,
+    /// The contact's own id in Apollo (how a list imported again finds its people).
     pub apollo_id: Option<String>,
+    /// The Apollo person behind the contact (what `bulk_match` matches on). Apollo lists only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apollo_person_id: Option<String>,
     pub do_not_contact: bool,
     /// Things worth telling the sales lead ("Invalid email"), in plain words.
     pub issues: Vec<String>,

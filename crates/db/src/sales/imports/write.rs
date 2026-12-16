@@ -640,9 +640,9 @@ pub async fn create_person(
            (studio_id, company_id, name, job_title, email, linkedin_url, location, country, \
             time_zone, status, lane, follow_up_on, meeting_at, meeting_remarks, lead_date, \
             data_source, lead_category, list_id, apollo_id, do_not_contact, created_at, updated_at, \
-            headline) \
+            headline, apollo_person_id) \
          values ($1, $2, $3, $4, $5::text::public.citext, $6, $7, $8::text::char(2), $9, $10, $11, \
-                 $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $21, $22) \
+                 $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $21, $22, $23) \
          returning id, owner_id",
     )
     .bind(studio.as_uuid())
@@ -667,6 +667,7 @@ pub async fn create_person(
     .bind(row.do_not_contact)
     .bind(ctx.now)
     .bind(&row.headline)
+    .bind(&row.apollo_person_id)
     .fetch_one(&mut *conn)
     .await?;
 
@@ -864,7 +865,10 @@ pub async fn merge_into(
            do_not_contact = do_not_contact or $12, \
            company_id = coalesce(company_id, $13), \
            list_id = $14, updated_at = $15, \
-           headline = coalesce(nullif(btrim(headline), ''), $16, headline) \
+           headline = coalesce(nullif(btrim(headline), ''), $16, headline), \
+           apollo_person_id = case \
+             when apollo_person_id is null and coalesce(apollo_id, $11) = $18 then $17 \
+             else apollo_person_id end \
          where id = $1",
     )
     .bind(person)
@@ -883,6 +887,9 @@ pub async fn merge_into(
     .bind(ctx.list_id)
     .bind(ctx.now)
     .bind(&row.headline)
+    // Apollo's person id, only when the lead is that very contact (its contact id is the row's).
+    .bind(&row.apollo_person_id)
+    .bind(&row.apollo_id)
     .execute(&mut *conn)
     .await?;
     for w in &writes {
