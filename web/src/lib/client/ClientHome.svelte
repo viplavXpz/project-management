@@ -60,12 +60,12 @@
 			<section id="needs-you" aria-label="Things for you">
 				<List label="Things for you" hideLabel count={rows.length}>
 					{#each rows as t, i (t.key)}
-						<!-- Rows of one project stand together: the project is named once, and an answer day the row above already gave is not said again. -->
+						<!-- Rows of one project stand together; each still names its project (UX review 11.8), and an answer day the row above already gave is not said again. -->
 						{@const prev = i > 0 ? rows[i - 1] : null}
 						{@const together = !!prev && prev.project === t.project}
 						<li class="need" class:together data-testid="need" data-key={t.key}>
 							<div class="what">
-								{#if !together}<span class="project">{t.project}</span>{/if}
+								<span class="project">{t.project}</span>
 								<strong>{t.title}</strong>
 								{#if t.by}<span>{t.by}</span>{/if}
 								{#if t.urgency}<DayBar urgency={t.urgency} today={home.today} size="mini" due={together && prev?.due === t.due ? '' : t.due} />{/if}

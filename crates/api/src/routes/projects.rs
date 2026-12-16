@@ -135,8 +135,9 @@ pub struct ProjectSummaryStudio {
 pub struct ClientLate {
     pub milestone_name: String,
     pub agreed_date: NaiveDate,
-    /// The Lead's one sentence why: the studio note posted since the agreed day. `null` when the
-    /// Lead has not written one (the studio home asks for it).
+    /// The Lead's one sentence why: the studio note posted since the agreed day. Always set:
+    /// without it the client is not told about the lateness at all (UX review 11.2; the studio
+    /// home asks for it).
     pub reason: Option<String>,
 }
 
@@ -278,12 +279,16 @@ async fn client_lates(
                 .get(&project)?
                 .iter()
                 .find(|m| m.id.as_uuid() == milestone)?;
+            // UX review 11.2: a client is told about lateness only with the studio's reason. A
+            // bare "Late" alarms and explains nothing; until the reason is written the studio's
+            // home asks for it, and the client keeps seeing the agreed dates.
+            let reason = db::notes::late_reason(notes.get(&project), agreed_date)?;
             Some((
                 project,
                 ClientLate {
                     milestone_name: m.name.clone(),
                     agreed_date,
-                    reason: db::notes::late_reason(notes.get(&project), agreed_date),
+                    reason: Some(reason),
                 },
             ))
         })

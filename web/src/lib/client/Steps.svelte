@@ -9,7 +9,7 @@
 	import type { ClientProject } from '$lib/project/types';
 	import Status from '$lib/ui/Status.svelte';
 	import type { ReviewStateClient } from './types';
-	import { approvalLine, askWhom, dateTag, stepStatus, type Timeline } from './words';
+	import { approvalLine, askWhom, stepStatus, type Timeline } from './words';
 
 	let { id, progress, project, review }: {
 		id: string;
@@ -26,13 +26,15 @@
 	const asks = $derived(askWhom(progress.contact));
 	/** A date the studio asks to change waits for the person's yes. */
 	const askedAbout = (r: Timeline) => progress.needs_you.some((n) => n.kind === 'decide_date_change' && n.milestone_name === r.name);
+	/** A studio step with no date for the client and nothing to open says nothing to them (11.3). */
+	const rows = $derived(progress.timeline.filter((r) => !(r.kind === 'internal' && !r.due_on && !r.version)));
 </script>
 
 <!-- svelte-ignore a11y_no_redundant_roles -->
 <ol role="list" aria-labelledby="steps-h">
-	{#each progress.timeline as r (r.milestone_id)}
+	{#each rows as r (r.milestone_id)}
 		{@const late = isLate(r)}
-		{@const s = stepStatus(r, { late, need: needOf(r), asks, delivered: !!progress.files_ready })}
+		{@const s = stepStatus(r, { late, need: needOf(r), asks, delivered: !!progress.files_ready, asked: askedAbout(r) })}
 		{@const m = reviewOf(r)}
 		<li data-testid="step" data-state={r.state}>
 			<div class="what">
@@ -50,12 +52,11 @@
 			<span class="date num">
 				{#if r.due_on}
 					{late ? 'Was ' : ''}{rowDay(r.due_on, today)}
-					{#if dateTag(r, askedAbout(r))}{@const t = dateTag(r, askedAbout(r))!}<small class="tag" data-testid="date-tag"><Status kind={t.kind} text={t.text} /></small>{/if}
 				{:else}
 					<span class="unset">Date to be set</span>
 				{/if}
 			</span>
-			<span class="state"><Status kind={s.kind} text={s.text} /></span>
+			<span class="state" data-testid="step-status"><Status kind={s.kind} text={s.text} /></span>
 		</li>
 	{/each}
 </ol>
@@ -104,12 +105,6 @@
 	}
 	.unset {
 		color: var(--text-2);
-	}
-	small {
-		display: block;
-		margin-top: var(--space-1);
-		font: var(--t-label);
-		font-weight: 400;
 	}
 	/* The version's name is a link: it reads as one. */
 	.what a {

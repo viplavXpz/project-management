@@ -60,7 +60,7 @@ export function clientHead(project: ClientProject, progress: ClientProgress, oth
 	// The list only exists with two or more running projects (with one, it opens that project).
 	const parent =
 		others.length + (project.archived ? 0 : 1) > 1
-			? { label: 'Projects', href: '/' }
+			? { label: 'Your projects', href: '/' }
 			: others.length === 1
 				? { label: others[0].name, href: `/projects/${others[0].id}` }
 				: undefined;

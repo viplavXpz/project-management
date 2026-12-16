@@ -61,8 +61,15 @@
 	const seen = $derived(can.includes('version.view_shared') ? progress.latest_seen : null);
 	const confirmed = $derived(plan.plan_status === 'confirmed' ? plan.snapshot : null);
 	const wrong = $derived(mailTo(contact, `${project.name}: the dates were confirmed by mistake`));
-	/** Not said again when it is the step that is late. */
-	const next = $derived(progress.next_from_us?.milestone_name === project.late?.milestone_name ? null : progress.next_from_us);
+	/** Not said again when it is the step that is late; only a confirmed step is promised (11.3). */
+	const next = $derived.by(() => {
+		const n = progress.next_from_us;
+		if (!n || n.milestone_name === project.late?.milestone_name) return null;
+		const row = progress.timeline.find((r) => r.name === n.milestone_name);
+		return row && !row.agreed ? null : n;
+	});
+	/** The rounds are said once: beside the Review button when a review waits, else under the steps. */
+	const reviewWaits = $derived(progress.needs_you.some((n) => n.can_act && n.kind === 'review'));
 	/** A wrong tap is noticed at once or not at all: the line goes after a week. */
 	const confirmedOn = $derived(confirmed?.confirmed_at ? istToday(new Date(confirmed.confirmed_at)) : '');
 	const fresh = $derived(!!confirmedOn && Date.parse(today) - Date.parse(confirmedOn) <= 7 * 86_400_000);
@@ -75,7 +82,7 @@
 	<ProjectTabs id={id} side="client" />
 
 	{#if project.late}
-		<p class="late" data-testid="late"><Status kind="late" text="Late" /> <span>{lateLine(project.late, today)}</span></p>
+		<p class="late" data-testid="late"><Status kind="at_risk" text="Running late" /> <span>{lateLine(project.late, today, project.delivery_date)}</span></p>
 	{/if}
 	{#if project.archived}<p>This project is archived. You can read it; nothing can be changed.</p>{/if}
 
@@ -117,7 +124,7 @@
 	<section class="steps" aria-labelledby="steps-h">
 		<div class="head">
 			<h2 id="steps-h">Steps</h2>
-			{#if progress.timeline.some((r) => r.agreed)}<span>Date</span>{/if}
+			{#if progress.timeline.length > 0}<span>Date</span><span class="status-h">Status</span>{/if}
 		</div>
 		{#if next}<p class="next" data-testid="next-from-us">{nextLine(next, today)}</p>{/if}
 		{#if progress.timeline.length === 0}
@@ -138,7 +145,7 @@
 				{#if fresh && wrong && can.includes('plan.confirm')}<a href={wrong}>Confirmed by mistake? Email {firstName(contact!.name)}</a>{/if}
 			</p>
 		{/if}
-		<p class="agreed" data-testid="rounds-used">{roundsLine(project, asked)}</p>
+		{#if !reviewWaits || asked}<p class="agreed" data-testid="rounds-used">{roundsLine(project, asked)}</p>{/if}
 	</section>
 
 </div>
@@ -220,6 +227,10 @@
 	@media (max-width: 767px) {
 		.head {
 			grid-template-columns: minmax(0, 1fr) auto;
+		}
+		/* On a phone the state sits under each row: its heading would stand alone. */
+		.status-h {
+			display: none;
 		}
 	}
 </style>
