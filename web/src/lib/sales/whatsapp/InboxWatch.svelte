@@ -3,9 +3,10 @@
 	 * The Inbox's watcher (design §8.6), drawing nothing: the layout mounts it once for sales
 	 * people (R16), whatever the page. It asks the server once, then again on a live hint about
 	 * the Inbox (`sales_inbox`) and when the tab comes back into view; it never polls. When the
-	 * count goes up: in front, a toast and "Inbox (3)" in the page title; in a background tab, a
+	 * count goes up: in front, a toast; in a background tab, a
 	 * browser notification "Inbox · New reply" if the rep allowed them. No name or message is ever
-	 * in any of these. `bind:count` reads the number (the old tab row's badge).
+	 * in any of these. While anything waits, the count stands in front of the page's own title,
+	 * "(3) Meena Iyer · Sales" (review 5.2: the page keeps its name). `bind:count` reads the number.
 	 */
 	import { onMount } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
@@ -16,7 +17,6 @@
 
 	let { count = $bindable(0) }: { count?: number } = $props();
 	let previous = -1;
-	let baseTitle = '';
 
 	function permission(): 'granted' | 'denied' | 'default' | 'unsupported' {
 		return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
@@ -24,14 +24,8 @@
 
 	function showTitle(n: number) {
 		if (typeof document === 'undefined') return;
-		const title = inboxTitle(n);
-		if (title && document.visibilityState === 'visible') {
-			if (!document.title.startsWith('Inbox (')) baseTitle = document.title;
-			document.title = title;
-		} else if (baseTitle && document.title.startsWith('Inbox (')) {
-			document.title = baseTitle;
-			baseTitle = '';
-		}
+		const title = inboxTitle(n, document.title);
+		if (title !== document.title) document.title = title;
 	}
 
 	function announce(n: number) {
@@ -58,13 +52,18 @@
 		void refresh();
 		const visible = () => {
 			if (document.visibilityState === 'visible') void refresh();
-			else showTitle(0);
 		};
 		document.addEventListener('visibilitychange', visible);
 		const off = onLive(['sales_inbox'], () => void refresh());
+		// A page that changes its own title later (a count of its own) gets the Inbox count back.
+		const head = document.querySelector('head');
+		const seen = new MutationObserver(() => showTitle(count));
+		if (head) seen.observe(head, { subtree: true, childList: true, characterData: true });
 		return () => {
 			document.removeEventListener('visibilitychange', visible);
 			off();
+			seen.disconnect();
+			showTitle(0);
 		};
 	});
 

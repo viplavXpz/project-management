@@ -3,9 +3,12 @@
  * a notification never carries a name or any of the message).
  */
 
-/** The page title while the tab is in front and something waits. */
-export function inboxTitle(count: number): string | null {
-	return count > 0 ? `Inbox (${count})` : null;
+/** The page title while something waits in the Inbox: the count in front of the page's own title
+ *  ("(2) Meena Iyer · Sales"), never instead of it (review 5.2, WCAG 2.4.2). A count already in
+ *  front is replaced; 0 leaves the page's own title. */
+export function inboxTitle(count: number, title: string): string {
+	const base = title.replace(/^\(\d+\) /, '');
+	return count > 0 ? `(${count}) ${base}` : base;
 }
 
 export type ReplyNotice =
