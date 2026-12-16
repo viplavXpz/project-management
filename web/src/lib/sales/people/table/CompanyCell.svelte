@@ -30,7 +30,9 @@
 	let query = $state('');
 	let found = $state<Found[]>([]);
 	let failed = $state(false);
-	let active = $state(0);
+	// Nothing is highlighted until the person types or presses an arrow key (review 9.1): Enter,
+	// Enter can never move a lead to whichever company happens to be first.
+	let active = $state(-1);
 	let input = $state<HTMLInputElement>();
 	let box = $state({ top: 0, left: 0, width: 240 });
 	let done = false;
@@ -45,7 +47,7 @@
 		return out;
 	});
 	$effect(() => {
-		if (active >= choices.length) active = Math.max(0, choices.length - 1);
+		if (active >= choices.length) active = choices.length - 1;
 	});
 
 	async function search(q: string) {
@@ -60,6 +62,8 @@
 		}
 	}
 	function typing() {
+		// Typing says what is meant: the best match is highlighted from now on.
+		active = (input?.value ?? '').trim() ? 0 : -1;
 		clearTimeout(timer);
 		timer = setTimeout(() => void search(typed), 200);
 	}
@@ -92,12 +96,12 @@
 	function key(e: KeyboardEvent) {
 		if (e.key === 'ArrowDown') {
 			e.preventDefault();
-			active = Math.min(choices.length - 1, active + 1);
+			active = Math.min(choices.length - 1, Math.max(-1, active) + 1);
 			return;
 		}
 		if (e.key === 'ArrowUp') {
 			e.preventDefault();
-			active = Math.max(0, active - 1);
+			active = active < 0 ? choices.length - 1 : Math.max(0, active - 1);
 			return;
 		}
 		const a = gridKey(e, { editing: true, editable: true });
@@ -107,7 +111,14 @@
 		if (a.type === 'cancel') {
 			done = true;
 			editor.cancel();
-		} else if (a.type === 'save') void pick(active);
+		} else if (a.type === 'save') {
+			if (active >= 0) void pick(active);
+			// Nothing chosen: Tab leaves the company as it was; Enter waits for a choice.
+			else if (e.key === 'Tab') {
+				done = true;
+				editor.cancel();
+			}
+		}
 	}
 </script>
 
@@ -121,7 +132,7 @@
 	aria-label="Company, search or make a new one"
 	aria-expanded="true"
 	aria-controls={`${uid}-list`}
-	aria-activedescendant={choices[active] ? `${uid}-o${active}` : undefined}
+	aria-activedescendant={active >= 0 && choices[active] ? `${uid}-o${active}` : undefined}
 	placeholder={row.company_name ?? 'Search companies'}
 	autocomplete="off"
 	onkeydown={key}
@@ -129,7 +140,7 @@
 />
 <ul id={`${uid}-list`} class="list ui-panel" role="listbox" aria-label="Companies" style:top={`${box.top}px`} style:left={`${box.left}px`} style:min-width={`${box.width}px`}>
 	{#each choices as c, i (c.kind === 'company' ? c.company.id : c.kind)}
-		<li id={`${uid}-o${i}`} role="option" aria-selected="false" class:active={i === active} onmousedown={(e) => (e.preventDefault(), void pick(i))}>
+		<li id={`${uid}-o${i}`} role="option" aria-selected={i === active} class:active={i === active} onmousedown={(e) => (e.preventDefault(), void pick(i))}>
 			<span>{words(c)}</span>{#if hint(c)}<span class="hint">{hint(c)}</span>{/if}
 		</li>
 	{:else}
