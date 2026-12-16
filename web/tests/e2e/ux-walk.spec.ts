@@ -252,16 +252,17 @@ export const PAGES: PageRow[] = [
 		link: new RegExp(`^/projects/${UUID}/history$`)
 	},
 	{
-		// The studio's People is a panel: its address opens the overview with the panel open.
+		// The project's Team (was People) is a page of its own since the 13 Dec screen review (the
+		// old `?open=people` address lands on it).
 		key: 'project-people',
-		row: 'Project: Overview, Versions, Files, History, People',
+		row: 'Project: Overview, Versions, Files, History, Team',
 		width: 'W',
-		path: (w) => `/projects/${w.detail.project}?open=people`,
+		path: (w) => `/projects/${w.detail.project}/people`,
 		who: CREATES,
-		// The Freelancer: the People panel of the first project of hers linked from her pages.
+		// The Freelancer: the Team page of the first project of hers linked from her pages.
 		found: ['freelancer'],
 		link: new RegExp(`^/projects/${UUID}$`),
-		fromLink: (l) => `${l}?open=people`
+		fromLink: (l) => `${l}/people`
 	},
 	{
 		key: 'review-room',

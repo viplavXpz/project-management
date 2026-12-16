@@ -262,15 +262,6 @@ async function startCall(page: Page): Promise<'browser' | 'phone'> {
 	return phone ? 'phone' : 'browser';
 }
 
-/** After "Start calling" (or a row's Call) the lead page dials by itself: the call card shows
- *  (browser calling) or the outcome form opens ("Call from my phone"). Says which. */
-async function calledByItself(page: Page): Promise<'browser' | 'phone'> {
-	const card = page.getByTestId('call-card');
-	const form = page.getByTestId('outcome-form');
-	await expect(card.or(form).first()).toBeVisible();
-	return (await card.isVisible()) ? 'browser' : 'phone';
-}
-
 /** A browser call through the fakes that ends as `status`. */
 async function browserCall(page: Page, request: APIRequestContext, status: 'no-answer' | 'completed') {
 	const card = page.getByTestId('call-card');
@@ -350,7 +341,8 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 
 	let first = '';
 	let mode: 'browser' | 'phone' = 'phone';
-	await test.step('Start calling opens the first person', async () => {
+	// UX 8.2: the button is "Open first lead" and it never dials; Call is pressed on the lead.
+	await test.step('Open first lead opens the first person', async () => {
 		await page.getByTestId('start-calling').click();
 		// The lead opens in the calling layout (`?queue=today`, UI redesign Part 4).
 		await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+(\?queue=today)?$/);
@@ -361,8 +353,8 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 	});
 
 	await test.step('call: no answer', async () => {
-		// Start calling dials by itself once the phone is ready (`?call=1`): Call is not pressed again.
-		mode = await calledByItself(page);
+		// UX 8.2: nothing dials by itself: the rep presses Call on the lead.
+		mode = await startCall(page);
 		rec.note(`call mode at ${size}: ${mode}`);
 		if (mode === 'browser') {
 			const card = await browserCall(page, request, 'no-answer');
@@ -633,8 +625,8 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		rec.note(`lists before: ${names.join(' > ')}`);
 		const autumn = rows.filter({ hasText: 'Autumn sheet' });
 		await expect(autumn).toHaveCount(1);
-		await autumn.getByRole('button', { name: /^More for/ }).click();
-		await page.getByRole('menuitem', { name: 'Move up' }).click();
+		// UX 9.9: each list has its own up and down arrows.
+		await autumn.getByRole('button', { name: 'Move Autumn sheet up' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'moved up' })).toBeAttached();
 		rec.note(`lists after: ${(await rows.locator('.name').allInnerTexts()).join(' > ')}`);
 		await rec.shot(page, 'list-priority');
