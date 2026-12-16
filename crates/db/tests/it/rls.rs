@@ -1158,6 +1158,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "company_visible_to_sales",
         "contact_eligible",
         "contact_eligible_raw",
+        // UX 11.1 (0101): the person a client sees (contact, starter, Admin).
+        "contact_person_raw",
         "contact_reaches_raw",
         "create_default_calendar",
         "current_side",
@@ -1167,6 +1169,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "current_user_has_studio_cap",
         // 0050: sharing with the 5 minutes.
         "current_user_is_freelancer",
+        // UX 12.1 (0100): a freelancer's own jobs.
+        "current_user_works_on_milestone",
+        "current_user_works_on_version",
         "delivery_attempt",
         "delivery_start",
         "discard_client_drafts",
@@ -1201,6 +1206,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         // their role reaches only the projects they are on).
         "join_created_project",
         "joinable_round",
+        // UX D4 (0100): milestones in date order (a trigger, and the sort).
+        "keep_date_order",
         "live_capture",
         // 0044: who has a live invitation (no address), for the daily summary and the studio home.
         "live_client_invitations",
@@ -1216,6 +1223,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "media_delete_project",
         "media_restore_project",
         "milestone_people",
+        "milestones_in_date_order",
         "my_company_ids",
         "next_version_number",
         // UX redesign (0046): the trigger that remembers where dates were.
@@ -1231,6 +1239,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "notify_notice_target",
         "notify_person_data",
         "notify_project_contact",
+        // UX 11.6 (0101): who signs a client email (xp_notifier only).
+        "notify_project_signer",
         "notify_raise_alert",
         "notify_recent_alerts",
         "notify_set_suppressed",
@@ -1276,6 +1286,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "project_company_fixed",
         "project_company_fixed_raw",
         "project_contact",
+        // UX 11.1 (0101): the person each project's client sees, with the id (API only).
+        "project_contact_ids",
         // FX2 (FUZZ-1): whether a project is archived, whatever the caller's view.
         "project_is_archived",
         "projects_company_guard",
@@ -1423,6 +1435,12 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "company_require",
             "company_rows_write",
             "sales_companies_moved",
+            // UX 11.1 (0101): asked by the contact functions only.
+            "contact_person_raw",
+            // UX D4 (0100): a trigger.
+            "keep_date_order",
+            // UX 11.6 (0101): the notifier's read of who signs (xp_notifier only).
+            "notify_project_signer",
         ];
         assert_eq!(
             app_exec,
@@ -1507,6 +1525,10 @@ async fn policies_wrap_function_calls_in_subselects(pool: PgPool) {
         .contains(&(table.as_str(), name.as_str()))
             || name.starts_with("app_cap_")
             || name == "app_client_roles_only"
+            // UX review 12.1 (0100): a freelancer writes versions only on her own jobs and
+            // uploads no brief files, whatever her role allows.
+            || name.starts_with("freelancer_own_jobs")
+            || name == "freelancer_no_brief"
         {
             assert_eq!(
                 roles,

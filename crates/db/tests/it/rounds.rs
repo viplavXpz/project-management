@@ -39,12 +39,13 @@ const LEAD: ClientPowers = ClientPowers {
     approve: true,
     request_extra: true,
 };
-/// The built-in Client reviewer in "Anyone at the client" mode (D2, D6).
+/// The built-in Client reviewer in "Anyone at the client" mode (D2, D6): she sends her own
+/// comments; asking for a round beyond the agreed ones is the client lead's (UX review 12.2).
 const REVIEWER_ANY: ClientPowers = ClientPowers {
     comment: true,
     send: true,
     approve: false,
-    request_extra: true,
+    request_extra: false,
 };
 /// A custom role holding `feedback.send` without `comment.create` or `extra_round.request`,
 /// in "Only client leads" mode.
@@ -541,9 +542,10 @@ async fn concurrent_sends_make_one_round(pool: PgPool) {
         expected_join: None,
         chosen: None,
     };
+    // Both may send the whole batch (UX review 12.2: a colleague's comment needs `approve`).
     let (a, b) = tokio::join!(
         w.send_raw(w.cl, LEAD, input.clone(), t(1)),
-        w.send_raw(w.rv, REVIEWER_ANY, input.clone(), t(1)),
+        w.send_raw(w.rv, LEAD, input.clone(), t(1)),
     );
     let rounds = [&a, &b]
         .iter()
@@ -709,7 +711,8 @@ async fn send_vs_approve_race(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn extra_round_rule_follows_send_mode(pool: PgPool) {
     let w = w(pool).await;
-    // Any member, at the limit (1 of 1 used): the built-in reviewer sends an extra round.
+    // Any member, at the limit (1 of 1 used): the built-in reviewer sends her own comments, but
+    // an extra round is the client lead's to ask for (UX review 12.2).
     w.set_limit(1, "any_member").await;
     w.draft(w.items[0], w.rv).await;
     let o = w.send_all(w.rv, REVIEWER_ANY, w.v1, &[], t(1)).await;
@@ -717,6 +720,8 @@ async fn extra_round_rule_follows_send_mode(pool: PgPool) {
     w.start_work().await;
     w.draft(w.items[0], w.rv).await;
     let o = w.send_all(w.rv, REVIEWER_ANY, w.v1, &[], t(1)).await;
+    assert_eq!(o, SendOutcome::Refused("extra_round_needs_lead"));
+    let o = w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await;
     assert!(sent(&o).2, "the second send is extra");
     assert_eq!(
         w.n("select count(*) from app.approval_requests where status = 'pending'")
@@ -735,7 +740,10 @@ async fn limit_zero_every_send_is_extra(pool: PgPool) {
     let w = w(pool).await;
     w.set_limit(0, "any_member").await;
     w.draft(w.items[0], w.rv).await;
+    // UX review 12.2: the reviewer may not ask for an extra round; the client lead sends it.
     let o = w.send_all(w.rv, REVIEWER_ANY, w.v1, &[], t(1)).await;
+    assert_eq!(o, SendOutcome::Refused("extra_round_needs_lead"));
+    let o = w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await;
     let (round, number, extra, _) = sent(&o);
     assert_eq!((number, extra), (1, true));
     let (kind, status, req_by): (String, String, Uuid) = sqlx::query_as(
@@ -747,7 +755,7 @@ async fn limit_zero_every_send_is_extra(pool: PgPool) {
     .unwrap();
     assert_eq!(
         (kind.as_str(), status.as_str(), req_by),
-        ("extra_round", "pending", w.rv.as_uuid())
+        ("extra_round", "pending", w.cl.as_uuid())
     );
     assert_eq!(
         w.n("select count(*) from app.project_history where kind = 'extra_round_requested'")
@@ -2284,9 +2292,11 @@ async fn extra_not_counted_and_reopened_rounds(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(w.joins(w.v1).await, Some(1));
+    // UX review 12.2: without `approve` only one's own comments go, and these are a
+    // colleague's, so a send-only role is refused before the extra round is asked about.
     assert_eq!(
         w.send_all(w.cl, SEND_ONLY, w.v1, &[], t(2)).await,
-        SendOutcome::Refused("extra_round_needs_lead")
+        SendOutcome::Refused("not_your_comments")
     );
     assert!(joined(&w.send_all(w.cl, LEAD, w.v1, &[], t(2)).await));
     assert_eq!(w.n("select count(*) from app.approval_requests").await, 1);

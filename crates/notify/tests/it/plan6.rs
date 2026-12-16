@@ -49,7 +49,7 @@ async fn whatsapp_reply_goes_to_the_project_contact_first(pool: PgPool) {
     assert_eq!(to, vec!["lena@xperie.nz".to_string()]);
 
     // A contact who can no longer be one (a role limited to assigned projects, Plan 6 C-3):
-    // the studio inbox again.
+    // UX review 11.1, the person the client sees then (here the Admin, Ada) hears it.
     sqlx::query("update app.notify_outbox set dedupe_key = dedupe_key || ':old'")
         .execute(&w.db.admin)
         .await
@@ -63,7 +63,7 @@ async fn whatsapp_reply_goes_to_the_project_contact_first(pool: PgPool) {
     fanout(&w, t0()).await;
     deliver(&w, t0()).await;
     let to: Vec<String> = w.email.sent().into_iter().map(|m| m.to).collect();
-    assert!(to.contains(&"studio@xperie.nz".to_string()), "{to:?}");
+    assert!(to.contains(&"ada@xperie.nz".to_string()), "{to:?}");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -83,7 +83,7 @@ async fn client_email_replies_reach_the_project_contact(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn without_a_contact_replies_go_to_the_studio_inbox(pool: PgPool) {
+async fn without_a_contact_replies_go_to_the_person_the_client_sees(pool: PgPool) {
     let w = world(pool).await;
     set_contact(&w, None).await;
     share(&w, t0()).await;
@@ -95,5 +95,6 @@ async fn without_a_contact_replies_go_to_the_studio_inbox(pool: PgPool) {
         .into_iter()
         .find(|m| m.to == "riya@kestrel.com")
         .unwrap();
-    assert_eq!(m.reply_to.as_deref(), Some("studio@xperie.nz"));
+    // UX review 11.1: no contact named, so the person the client sees (the Admin, Ada).
+    assert_eq!(m.reply_to.as_deref(), Some("ada@xperie.nz"));
 }

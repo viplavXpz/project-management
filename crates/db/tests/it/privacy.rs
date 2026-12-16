@@ -1424,15 +1424,16 @@ async fn erasure_leaves_other_people_and_projects_alone(pool: PgPool) {
     };
     erase_as(&w, w.admin, i).await.unwrap();
     let titles: Vec<String> =
-        sqlx::query_scalar("select title from app.notifications order by title")
+        // Byte order: the cluster's own collation would put "Ram c…" and "Ram M…" either way.
+        sqlx::query_scalar("select title from app.notifications order by title collate \"C\"")
             .fetch_all(&w.db.admin)
             .await
             .unwrap();
     assert_eq!(
         titles,
         [
-            "Ram confirmed the plan, [erased]",
             "Ram Mandir film: Ram Kumar answered Former client member",
+            "Ram confirmed the plan, [erased]",
         ]
     );
 }

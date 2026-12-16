@@ -91,6 +91,13 @@ async fn read_as(w: &World, who: UserId) -> Option<db::contact::ContactRow> {
     .unwrap()
 }
 
+/// The name the client reads. UX review 11.1 (migration 0101): with no eligible contact named,
+/// the client sees whoever started the project, else an Admin (else any eligible studio-wide
+/// person, Admins first): here that is Lena.
+async fn name_read_as(w: &World, who: UserId) -> Option<String> {
+    read_as(w, who).await.map(|c| c.name)
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn contact_function_is_scoped(pool: PgPool) {
     let w = world(pool).await;
@@ -146,7 +153,8 @@ async fn freelancer_never_returned(pool: PgPool) {
         .await
         .unwrap();
     set_contact(&w, Some(fl)).await;
-    assert_eq!(read_as(&w, w.riya).await, None);
+    // Never the freelancer: the client reads the fallback (UX review 11.1).
+    assert_eq!(name_read_as(&w, w.riya).await.as_deref(), Some("Lena Lead"));
     let ok: bool = sqlx::query_scalar("select app.contact_eligible_raw($1, $2)")
         .bind(fl.as_uuid())
         .bind(w.s.id.as_uuid())
@@ -374,9 +382,9 @@ async fn only_studio_wide_roles_are_eligible(pool: PgPool) {
     w.s.assign(w.project, pia).await.unwrap();
     set_contact(&w, Some(pia)).await;
     assert_eq!(
-        read_as(&w, w.riya).await,
-        None,
-        "the client reads no contact"
+        name_read_as(&w, w.riya).await.as_deref(),
+        Some("Lena Lead"),
+        "the client reads the fallback (UX review 11.1), never Pia"
     );
     let (eligible, candidates) = with_user(&w.db.app, w.lena, async |c| {
         let e: bool = sqlx::query_scalar("select app.contact_eligible($1, $2)")
@@ -448,7 +456,11 @@ async fn contact_must_reach_the_project(pool: PgPool) {
     set_contact(&w, Some(w.lena)).await;
     assert!(read_as(&w, w.riya).await.is_some());
     set_contact(&w, Some(pia)).await;
-    assert_eq!(read_as(&w, w.riya).await, None);
+    assert_eq!(
+        name_read_as(&w, w.riya).await.as_deref(),
+        Some("Lena Lead"),
+        "the fallback (UX review 11.1)"
+    );
 }
 
 /// Gate S-2: inside a change window a client may update project rows; the guard still refuses a

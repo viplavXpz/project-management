@@ -200,6 +200,13 @@ async fn milestone_constraints_hold(pool: PgPool) {
     let w = world(pool).await;
     let studio = w.s.id.as_uuid();
     let project = w.p1.as_uuid();
+    // UX D4: a project in date order renumbers its milestones at commit (`keep_date_order`),
+    // which would mend a duplicate position; the order by hand leaves positions as written.
+    sqlx::query("update app.projects set milestone_order = 'manual' where id = $1")
+        .bind(project)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
     let insert = |position: i32, kind: &'static str, start: NaiveDate, end: NaiveDate| {
         let pool = w.db.admin.clone();
         async move {
@@ -220,8 +227,18 @@ async fn milestone_constraints_hold(pool: PgPool) {
     // end before start
     let err = insert(5, "internal", d(12, 9), d(12, 8)).await.unwrap_err();
     assert_eq!(sqlstate(&err).as_deref(), Some("23514"));
-    // duplicate position (deferred: fails at commit, which a single statement reaches at once)
-    let err = insert(1, "internal", d(12, 1), d(12, 2)).await.unwrap_err();
+    // duplicate position (deferred: fails at commit, which a single statement reaches at once);
+    // a position already taken (the world's milestones were made in date order, UX D4, so they
+    // are numbered from 0).
+    let taken: i32 =
+        sqlx::query_scalar("select min(position) from app.milestones where project_id = $1")
+            .bind(project)
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    let err = insert(taken, "internal", d(12, 1), d(12, 2))
+        .await
+        .unwrap_err();
     assert_eq!(sqlstate(&err).as_deref(), Some("23505"));
     // one delivery per project
     insert(6, "delivery", d(12, 1), d(12, 20)).await.unwrap();
