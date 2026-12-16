@@ -31,7 +31,9 @@
 		countByGroup,
 		horizonOf,
 		mergeActivity,
+		readOlder,
 		recordings,
+		type OlderReaders,
 		type ActivityFilter,
 		type ActivityIcon,
 		type ActivityItem,
@@ -122,16 +124,6 @@
 		} catch {
 			if (!wa) waPhase = 'failed';
 		}
-	}
-
-	async function olderWa() {
-		const last = wa?.messages[wa.messages.length - 1];
-		if (!wa || !last) return;
-		const res = await api(fetch, `/api/sales/whatsapp/${personId}?limit=${WA_PAGE}&before=${last.id}`);
-		if (!res.ok) return;
-		const t = (await res.json()) as WaThread;
-		wa = { ...wa, messages: [...wa.messages, ...t.messages] };
-		waMore = t.messages.length === WA_PAGE;
 	}
 
 	async function postWa(body: { text?: string; template?: string }): Promise<boolean> {
@@ -236,19 +228,35 @@
 		};
 	});
 
+	// "Show older": the next page of the history and of the WhatsApp thread. A page that comes
+	// back after the page moved to another lead is dropped (`readOlder`).
+	const olderReaders: OlderReaders = {
+		timeline: async (id, from) => {
+			const res = await api(fetch, `/api/sales/people/${id}/timeline?limit=30&before=${encodeURIComponent(from)}`);
+			return res.ok ? ((await res.json()) as TimelinePage) : null;
+		},
+		whatsapp: async (id, from) => {
+			const res = await api(fetch, `/api/sales/whatsapp/${id}?limit=${WA_PAGE}&before=${from}`);
+			return res.ok ? ((await res.json()) as WaThread) : null;
+		}
+	};
 	async function showOlder() {
 		if (loadingOlder) return;
+		const id = personId;
 		loadingOlder = true;
 		try {
-			if (before) {
-				const res = await api(fetch, `/api/sales/people/${personId}/timeline?limit=30&before=${encodeURIComponent(before)}`);
-				if (res.ok) {
-					const next = (await res.json()) as TimelinePage;
-					older = [...older, ...next.items];
-					before = next.next_before;
-				}
+			const waBefore = waMore ? (wa?.messages[wa.messages.length - 1]?.id ?? null) : null;
+			const got = await readOlder(id, () => personId, { before, waBefore }, olderReaders);
+			if (id !== personId) return;
+			if (got.timeline) {
+				older = [...older, ...got.timeline.items];
+				before = got.timeline.next_before;
 			}
-			if (waMore) await olderWa();
+			// The thread may have been read again (or reset) meanwhile: add to what is there now.
+			if (got.whatsapp && wa) {
+				wa = { ...wa, messages: [...wa.messages, ...got.whatsapp.messages] };
+				waMore = got.whatsapp.messages.length === WA_PAGE;
+			}
 		} finally {
 			loadingOlder = false;
 		}

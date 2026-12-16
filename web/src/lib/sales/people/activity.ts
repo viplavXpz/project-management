@@ -11,9 +11,9 @@
 import { dayIn, rowDay } from '$lib/format';
 import type { PersonCall } from '../calls/api';
 import type { EmailThread } from '../google/types';
-import type { WaMessage } from '../whatsapp/types';
+import type { WaMessage, WaThread } from '../whatsapp/types';
 import { entryLine } from './timeline-words';
-import type { TimelineItem } from './types';
+import type { TimelineItem, TimelinePage } from './types';
 
 /** What the Activity box writes. */
 export type ComposeMode = 'note' | 'whatsapp' | 'email';
@@ -268,4 +268,42 @@ export function horizonOf(sources: { oldest: string | null; more: boolean }[]): 
 /** A call's recording, by the call's id. */
 export function recordings(calls: PersonCall[]): Map<string, PersonCall['recording']> {
 	return new Map(calls.map((c) => [c.id, c.recording]));
+}
+
+/** What one "Show older" press brought for the lead it was pressed on (null: nothing to add). */
+export interface OlderPages {
+	timeline: TimelinePage | null;
+	whatsapp: WaThread | null;
+}
+
+/** How "Show older" reads a page of each source (null: the read failed). */
+export interface OlderReaders {
+	timeline: (id: string, before: string) => Promise<TimelinePage | null>;
+	whatsapp: (id: string, before: string) => Promise<WaThread | null>;
+}
+
+/**
+ * One "Show older" press on lead `id`: the next page of the history (from `before`) and of the
+ * WhatsApp thread (from `waBefore`, the oldest message shown), each only when there is more.
+ * The page is reused from lead to lead (Skip, Save and next), so `current()` (the lead shown
+ * now) is asked after every wait: once it is another lead, nothing more is read and nothing
+ * read is handed back, so lead A's history never lands on lead B's page.
+ */
+export async function readOlder(
+	id: string,
+	current: () => string,
+	from: { before: string | null; waBefore: string | null },
+	read: OlderReaders
+): Promise<OlderPages> {
+	const none: OlderPages = { timeline: null, whatsapp: null };
+	const out: OlderPages = { timeline: null, whatsapp: null };
+	if (from.before) {
+		out.timeline = await read.timeline(id, from.before);
+		if (current() !== id) return none;
+	}
+	if (from.waBefore) {
+		out.whatsapp = await read.whatsapp(id, from.waBefore);
+		if (current() !== id) return none;
+	}
+	return out;
 }
