@@ -141,6 +141,9 @@ pub struct ClientLate {
     /// without it the client is not told about the lateness at all (UX review 11.2; the studio
     /// home asks for it).
     pub reason: Option<String>,
+    /// The day the studio now expects it, when it gave one with the reason and it is not past
+    /// (UX review 11.2: "We now expect it by Thu 17 Dec").
+    pub expected_on: Option<NaiveDate>,
 }
 
 /// What client users see of a project. No health (At risk and the reasons behind it are the
@@ -275,6 +278,7 @@ async fn client_lates(
     }
     let ids: Vec<ProjectId> = late.iter().map(|(p, ..)| ProjectId(*p)).collect();
     let shown = db::milestones::list_client_many(c, &ids).await?;
+    let expected = db::notes::expected_all(c).await?;
     Ok(late
         .into_iter()
         .filter_map(|(project, milestone, agreed_date)| {
@@ -292,6 +296,7 @@ async fn client_lates(
                     milestone_name: m.name.clone(),
                     agreed_date,
                     reason: Some(reason),
+                    expected_on: expected.get(&project).copied().filter(|d| *d >= today),
                 },
             ))
         })
@@ -738,8 +743,7 @@ async fn create(
         }
         // UX 10.6: an artist (a role that reaches only its own projects) who makes a project does
         // its work: they are on every milestone from the start, not "Not assigned" three times.
-        if p
-            .studio_role
+        if p.studio_role
             .as_ref()
             .is_some_and(|r| r.scope == ProjectScope::Assigned)
         {
