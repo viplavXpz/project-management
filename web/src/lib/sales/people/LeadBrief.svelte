@@ -52,7 +52,7 @@
 		nextText: string;
 		/** `due` today, `late` before today, else null. */
 		due?: 'due' | 'late' | null;
-		/** "2 of 6"; empty before the first try. */
+		/** "2 of 6", "0 of 6". */
 		tries: string;
 		/** The last note, one paragraph; empty for none. */
 		note: string;
@@ -72,6 +72,9 @@
 	} = $props();
 
 	const zone = $derived(currentZone());
+	// The tries count the unanswered calls since the rep last set a status (design §9.1: any
+	// status but No response starts them again), so 0 can follow a "try 1 of 5" in Activity.
+	const triesReset = $derived(person.tries === 0 && !!person.last_call);
 	const last = $derived(lastCallLine(person.last_call, zone));
 	const sent = $derived(sentLine(person.sent, zone));
 	const theirTime = $derived(localTimeLine(person.time_zone, repZone.zone));
@@ -133,7 +136,8 @@
 			</div>
 			<div class="fact">
 				<div class="k">Tries</div>
-				<div class="v n num" data-testid="tries">{tries || '0'}</div>
+				<div class="v n num" data-testid="tries">{tries}</div>
+				{#if triesReset}<div class="s">since the last status</div>{/if}
 			</div>
 		</div>
 		{#if note}

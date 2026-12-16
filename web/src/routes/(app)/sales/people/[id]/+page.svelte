@@ -297,7 +297,8 @@
 	}
 
 	// ---- The brief's "On this call" ----
-	const tries = $derived(triesLine(person.tries, person.tries_max));
+	// "0 of 5" too: the brief always says how many tries are left (triesLine is empty at 0).
+	const tries = $derived(triesLine(person.tries, person.tries_max) || (person.tries_max ? `0 of ${person.tries_max}` : '0'));
 	const note = $derived(lastNote(person.last_note));
 	const noteMeta = $derived(
 		person.last_note && typeof person.last_note === 'object' && person.last_note.at
