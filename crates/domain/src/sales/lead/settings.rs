@@ -19,6 +19,9 @@ pub struct BoardRules {
     pub late_follow_ups: u32,
     /// Fresh leads for fewer working days of team targets than this raise an alert.
     pub fresh_days: u8,
+    /// A rep who has called fewer people than this percent of what they should have called by
+    /// now is flagged "Behind on calls" (UX review 7.1).
+    pub calls_behind_percent: u8,
 }
 
 impl Default for BoardRules {
@@ -29,6 +32,7 @@ impl Default for BoardRules {
             pickup_min_dials: 60,
             late_follow_ups: 5,
             fresh_days: 5,
+            calls_behind_percent: 70,
         }
     }
 }
@@ -44,6 +48,8 @@ impl BoardRules {
             Some("invalid_count")
         } else if !(1..=60).contains(&self.fresh_days) {
             Some("invalid_fresh_days")
+        } else if !(1..=100).contains(&self.calls_behind_percent) {
+            Some("invalid_calls_behind")
         } else {
             None
         }

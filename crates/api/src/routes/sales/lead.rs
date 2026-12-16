@@ -58,7 +58,9 @@ pub fn router() -> Router<AppState> {
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct LeadSettings {
     pub board: BoardRules,
-    /// Reasons for "not going ahead".
+    /// Reasons for "not going ahead". Since D3 (15 Dec) a closed status is the reason and no
+    /// screen edits this list: not sent (or empty) leaves it as it is.
+    #[serde(default)]
     pub lost_reasons: Vec<String>,
     /// What a next action can be waiting for (CRM feedback, 14 Dec). Not sent: left as it is.
     #[serde(default)]
@@ -110,7 +112,11 @@ async fn put_settings(
     if let Some(problem) = body.board.problem() {
         return Err(ApiError::Unprocessable(problem));
     }
-    let reasons = clean_reasons(&body.lost_reasons).map_err(ApiError::Unprocessable)?;
+    let reasons = if body.lost_reasons.is_empty() {
+        None
+    } else {
+        Some(clean_reasons(&body.lost_reasons).map_err(ApiError::Unprocessable)?)
+    };
     // The same rules as the lost reasons; an empty list (an older screen) leaves it as it is.
     let waiting = if body.waiting_for.is_empty() {
         None
@@ -122,13 +128,15 @@ async fn put_settings(
     };
     let waiting = with_user(&state.db, p.user_id, async |c| {
         db::sales::settings::put::<BoardKey>(c, p.studio_id, p.user_id, &body.board).await?;
-        db::sales::settings::put::<LostReasonsKey>(
-            c,
-            p.studio_id,
-            p.user_id,
-            &LostReasons(reasons.clone()),
-        )
-        .await?;
+        if let Some(r) = &reasons {
+            db::sales::settings::put::<LostReasonsKey>(
+                c,
+                p.studio_id,
+                p.user_id,
+                &LostReasons(r.clone()),
+            )
+            .await?;
+        }
         if let Some(w) = &waiting {
             db::sales::settings::put::<WaitingForKey>(
                 c,
@@ -138,13 +146,17 @@ async fn put_settings(
             )
             .await?;
         }
-        Ok::<_, ApiError>(
+        Ok::<_, ApiError>((
+            db::sales::settings::get::<LostReasonsKey>(c, p.studio_id)
+                .await?
+                .0,
             db::sales::settings::get::<WaitingForKey>(c, p.studio_id)
                 .await?
                 .0,
-        )
+        ))
     })
     .await?;
+    let (reasons, waiting) = waiting;
     Ok(Json(LeadSettings {
         board: body.board,
         lost_reasons: reasons,
@@ -177,12 +189,22 @@ pub struct BoardRep {
     /// How many different people they should have called by now: the target scaled by the
     /// share of their working hours gone. Null on a day off or away.
     pub expected_called_by_now: Option<u32>,
+    /// People they own who are not closed.
+    pub open_leads: i64,
+    /// Everyone they own, closed included (what "Move their leads to…" moves), and the
+    /// companies of those people.
+    pub owned_people: i64,
+    pub owned_companies: i64,
+    /// The sales lead, or an Admin who takes leads (not one of the day's callers by role).
+    pub is_lead: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct BoardResponse {
     pub reps: Vec<BoardRep>,
     pub alerts: Vec<Alert>,
+    /// The working days the pick-up rate is read over (the board's rule), for the column's name.
+    pub pickup_days: u8,
 }
 
 fn small(n: i64) -> u32 {
@@ -261,12 +283,16 @@ async fn board(
     })
     .await?;
     let (meta, counts, pool, parked, rules, health, last, expected) = out;
-    // The sales lead is listed only when they made calls in the window: they are not one of
-    // the callers whose day the board follows.
+    // Everyone who calls for the team is listed (owner's decision D2, 15 Dec): the reps, and the
+    // sales lead or an Admin who takes leads when they own open leads (their Today list) or made
+    // calls in the window, idle or not. The viewer's own row goes last.
+    let me = p.user_id.as_uuid();
     let rows: Vec<_> = meta
         .into_iter()
         .zip(counts)
-        .filter(|((r, _, _), (_, n))| !r.is_lead || n.dials_window > 0 || n.dials_today > 0)
+        .filter(|((r, _, _), (_, n))| {
+            !r.is_lead || n.open_leads > 0 || n.dials_window > 0 || n.dials_today > 0
+        })
         .collect();
     let team = TeamStats {
         dials: small(rows.iter().map(|(_, (_, n))| n.dials_window).sum()),
@@ -275,17 +301,20 @@ async fn board(
     let team_rate = rate(team.answered, team.dials);
     let team_daily_target: u32 = rows
         .iter()
-        .filter(|((_, _, away), _)| !away)
+        .filter(|((r, _, away), _)| !away && !r.is_lead)
         .map(|((_, target, _), _)| *target)
         .sum();
-    let reps = rows
+    let mut reps: Vec<BoardRep> = rows
         .into_iter()
         .map(|((r, target, away), (_, n))| {
+            let expected_now = expected.get(&r.user_id.as_uuid()).copied();
             let stats = RepStats {
                 dials: small(n.dials_window),
                 answered: small(n.answered_window),
                 late_follow_ups: small(n.late_follow_ups),
                 away_today: away,
+                called_today: small(n.called_today),
+                expected_by_now: expected_now,
             };
             BoardRep {
                 rep_id: r.user_id.as_uuid(),
@@ -300,12 +329,33 @@ async fn board(
                 flags: rep_flags(&stats, &team, &rules),
                 away_today: away,
                 last_call_at: last.get(&r.user_id.as_uuid()).copied(),
-                expected_called_by_now: expected.get(&r.user_id.as_uuid()).copied(),
+                expected_called_by_now: expected_now,
+                open_leads: n.open_leads,
+                owned_people: n.owned_people,
+                owned_companies: n.owned_companies,
+                is_lead: r.is_lead,
             }
         })
         .collect();
+    // Worst first: the viewer's own row last, then the most flags, then the furthest behind on
+    // calls (called against expected by now), then by name.
+    let behind = |r: &BoardRep| -> f64 {
+        match r.expected_called_by_now {
+            Some(e) if e > 0 && !r.away_today => r.called_today as f64 / f64::from(e),
+            _ => f64::INFINITY,
+        }
+    };
+    reps.sort_by(|a, b| {
+        (a.rep_id == me)
+            .cmp(&(b.rep_id == me))
+            .then(a.away_today.cmp(&b.away_today))
+            .then(b.flags.len().cmp(&a.flags.len()))
+            .then(behind(a).total_cmp(&behind(b)))
+            .then(a.name.cmp(&b.name))
+    });
     Ok(Json(BoardResponse {
         reps,
+        pickup_days: rules.pickup_days,
         alerts: alerts(
             small(pool),
             team_daily_target,
@@ -398,7 +448,22 @@ async fn make_numbers(
 ) -> Result<NumbersResponse, ApiError> {
     let studio = p.studio_id;
     let (cuts, reasons, first_call_on) = with_user(&state.db, p.user_id, async |c| {
-        let cuts = db_numbers::cuts(c, studio, r.from, r.to, r.by, r.rep).await?;
+        let mut cuts = db_numbers::cuts(c, studio, r.from, r.to, r.by, r.rep).await?;
+        // By rep, everyone who takes leads is listed, with zeros when they made no calls (UX
+        // review 7.2): a missing row would hide exactly the rep doing nothing.
+        if r.by == By::Rep && r.rep.is_none() {
+            for rep in db::sales::access::sales_reps(c, studio).await? {
+                let key = rep.user_id.as_uuid().to_string();
+                if !cuts.iter().any(|cut| cut.key == key) {
+                    cuts.push(db_numbers::Cut {
+                        key,
+                        label: rep.name,
+                        counts: Counts::default(),
+                        people: None,
+                    });
+                }
+            }
+        }
         let reasons = db_numbers::reasons(c, studio, r.from, r.to, r.rep).await?;
         let first: Option<NaiveDate> = sqlx::query_scalar(
             "select (min(started_at) at time zone 'Asia/Kolkata')::date from app.sales_calls \

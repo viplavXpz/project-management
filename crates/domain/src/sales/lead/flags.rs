@@ -15,6 +15,10 @@ pub struct RepStats {
     /// Follow-ups due before today, the person not closed.
     pub late_follow_ups: u32,
     pub away_today: bool,
+    /// Different people called today.
+    pub called_today: u32,
+    /// How many they should have called by now (`expected_by_now`); `None` on a day off.
+    pub expected_by_now: Option<u32>,
 }
 
 /// The whole team over the same window.
@@ -27,6 +31,8 @@ pub struct TeamStats {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RepFlag {
+    /// Called fewer people than `calls_behind_percent` of those expected by now.
+    BehindOnCalls,
     PickupFarBelowTeam,
     BehindOnFollowUps,
 }
@@ -40,11 +46,22 @@ pub fn rate(answered: u32, dials: u32) -> f64 {
     }
 }
 
-/// The flags of one rep, pick-up first. A rep who is away has none.
+/// Below this many people expected by now, nobody is flagged "Behind on calls": the first
+/// minutes of the day are too early to say.
+pub const BEHIND_MIN_EXPECTED: u32 = 5;
+
+/// The flags of one rep, calls first, then pick-up. A rep who is away has none.
 pub fn rep_flags(rep: &RepStats, team: &TeamStats, rules: &BoardRules) -> Vec<RepFlag> {
     let mut out = Vec::new();
     if rep.away_today {
         return out;
+    }
+    if let Some(expected) = rep.expected_by_now
+        && expected >= BEHIND_MIN_EXPECTED
+        && u64::from(rep.called_today) * 100
+            < u64::from(expected) * u64::from(rules.calls_behind_percent)
+    {
+        out.push(RepFlag::BehindOnCalls);
     }
     if rep.dials >= rules.pickup_min_dials
         && rate(rep.answered, rep.dials)
@@ -209,6 +226,7 @@ mod tests {
             answered: 2,
             late_follow_ups: 9,
             away_today: false,
+            ..Default::default()
         };
         assert_eq!(
             rep_flags(&rep, &team, &rules()),

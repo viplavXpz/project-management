@@ -29,9 +29,14 @@ pub struct RepCounts {
     pub answered_window: i64,
     pub meetings_week: i64,
     pub late_follow_ups: i64,
+    /// People they own who are not closed (their Today list is made of these).
+    pub open_leads: i64,
+    /// Everyone they own, closed included (what "Move their leads" moves), and their companies.
+    pub owned_people: i64,
+    pub owned_companies: i64,
 }
 
-type CountRow = (Uuid, i64, i64, i64, i64, i64, i64);
+type CountRow = (Uuid, i64, i64, i64, i64, i64, i64, i64, i64, i64);
 
 /// The counts of each window's rep, in the order given.
 pub async fn rep_counts(
@@ -68,7 +73,12 @@ pub async fn rep_counts(
                 and t.at >= r.week_from and t.at < r.today_to \
                 and coalesce(t.actor_id, p.owner_id) = r.rep), \
            (select count(*) from app.sales_people p where p.studio_id = $1 and p.owner_id = r.rep \
-              and p.lane in ('working', 'meeting') and p.follow_up_on < r.today) \
+              and p.lane in ('working', 'meeting') and p.follow_up_on < r.today), \
+           (select count(*) from app.sales_people p where p.studio_id = $1 and p.owner_id = r.rep \
+              and p.lane <> 'closed'), \
+           (select count(*) from app.sales_people p where p.studio_id = $1 and p.owner_id = r.rep), \
+           (select count(distinct p.company_id) from app.sales_people p where p.studio_id = $1 \
+              and p.owner_id = r.rep) \
          from unnest($2::uuid[], $3::date[], $4::timestamptz[], $5::timestamptz[], \
                      $6::timestamptz[], $7::timestamptz[]) \
               as r(rep, today, today_from, today_to, window_from, week_from)",
@@ -84,7 +94,7 @@ pub async fn rep_counts(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(rep, a, b, c, d, e, f)| {
+        .map(|(rep, a, b, c, d, e, f, g, h, i)| {
             (
                 UserId(rep),
                 RepCounts {
@@ -94,6 +104,9 @@ pub async fn rep_counts(
                     answered_window: d,
                     meetings_week: e,
                     late_follow_ups: f,
+                    open_leads: g,
+                    owned_people: h,
+                    owned_companies: i,
                 },
             )
         })
