@@ -122,6 +122,11 @@ fn why_not(w: WhyNot) -> Response {
 const UNAVAILABLE: &str = "Could not reach the calling service. Try again in a moment.";
 
 fn provider_error(e: CallError) -> Response {
+    match &e {
+        CallError::Refused(m) => tracing::warn!(reason = %m, "calling provider refused"),
+        CallError::Transient(m) => tracing::warn!(reason = %m, "calling provider unavailable"),
+        CallError::NotConfigured => {}
+    }
     match e {
         CallError::Refused(m) => refusal(StatusCode::BAD_GATEWAY, "provider_refused", &m),
         CallError::Transient(_) => {
@@ -953,7 +958,15 @@ async fn provision(
     let Some(email) = rep.email.clone() else {
         return Err(ApiError::Unprocessable("no_email"));
     };
-    let made = match provider.provision_user(&email, &rep.name).await {
+    // A rep set up before keeps the user id at Exotel they were set up with: it may be an
+    // alias (`name+calls@...`), not the rep's email, and setting up again must not undo that.
+    let existing = with_user(&state.db, p.user_id, async |c| {
+        softphones::get(c, rep.user_id).await
+    })
+    .await?
+    .and_then(|r| r.provider_user);
+    let exotel_user = existing.unwrap_or(email);
+    let made = match provider.provision_user(&exotel_user, &rep.name).await {
         Ok(m) => m,
         Err(e) => return Ok(provider_error(e)),
     };
