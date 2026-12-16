@@ -23,6 +23,7 @@
 <script lang="ts">
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { beforeNavigate, invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import { api, postJson, sendJson } from '$lib/api/client';
 	import type { components } from '$lib/api/schema';
 	import { errorText } from '$lib/admin/errors';
@@ -65,7 +66,7 @@
 		bare = false,
 		replace = null,
 		fixes: given,
-		disabled = false,
+		disabled: given_disabled = false,
 		onadded
 	}: {
 		project: string;
@@ -85,6 +86,9 @@
 		onadded?: (info: { versionId: string; files: number }) => void;
 	} = $props();
 
+	// UX 10.10: in "Preview as" the button looks unavailable before anyone presses it (the server
+	// refuses the upload anyway).
+	const disabled = $derived(given_disabled || !!page.data.me?.preview_of);
 	const mutator = useMutator();
 	const uid = `add-${Math.random().toString(36).slice(2, 8)}`;
 	const accept = acceptFor('review');
@@ -373,6 +377,7 @@
 		class={main ? 'btn' : small ? 'btn quiet small' : 'btn quiet'}
 		bind:this={button}
 		aria-disabled={disabled ? 'true' : undefined}
+		title={page.data.me?.preview_of ? 'You’re previewing: nothing can be uploaded' : undefined}
 		onclick={press}
 		data-testid="add-files"
 		data-guide={given ? 'upload-fix' : 'add-files'}

@@ -530,16 +530,16 @@
 					menu={menuOf(m)}
 				>
 					{#snippet detail()}
-						<PeopleCell milestone={m} projectId={id} people={data.people} canAssign={has('task.assign') && !project.archived} />
+						<PeopleCell milestone={m} projectId={id} people={data.people} canAssign={has('task.assign') && !project.archived && !data.previewing} />
 					{/snippet}
 					{#snippet date()}
-						<DatesCell milestone={m} projectId={id} planStatus={plan.plan_status} canEdit={canEdit && !project.archived} onlater={(to) => request(m, 'move', to)} />
+						<DatesCell milestone={m} projectId={id} planStatus={plan.plan_status} canEdit={canEdit && !project.archived && !data.previewing} onlater={(to) => request(m, 'move', to)} />
 						{#if m.dates_placeholder}<span class="warn">Template dates</span>{/if}
 						<!-- The same day as the end beside it is not written out twice. -->
 						{#if m.agreed_date}<span class="agreed">Agreed with the client <span class:sr-only={m.agreed_date === m.planned_end}>{rowDay(m.agreed_date, today)}</span></span>{/if}
 						{#if pending}<span class="asked" id="change-{pending.id}">{pending.kind === 'move' ? `Move to ${rowDay(pending.to_date, today)}: waiting for the client` : pending.kind === 'remove' ? 'Take it off: waiting for the client' : 'Make it internal: waiting for the client'}</span>{/if}
 					{/snippet}
-					{#snippet status()}<StatusCell milestone={m} row={r} projectId={id} canEdit={has('task.edit') && !project.archived} />{/snippet}
+					{#snippet status()}<StatusCell milestone={m} row={r} projectId={id} canEdit={has('task.edit') && !project.archived && !data.previewing} />{/snippet}
 				</ListRow>
 				{#if showsWork(r, m.kind, mayAddTo(r)) && (has('version.view_internal') || has('version.view_shared'))}
 					<li class="more" data-testid="milestone-work" aria-label="Work on {m.name}">

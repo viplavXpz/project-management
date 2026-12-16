@@ -9,6 +9,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import { invalidate } from '$app/navigation';
+	import { page } from '$app/state';
 	import { sendJson } from '$lib/api/client';
 	import AddFiles from '$lib/upload/AddFiles.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
@@ -46,6 +47,8 @@
 	} = $props();
 
 	const mutator = useMutator();
+	/** UX 10.10: "Preview as" is read-only: the controls look it, before they are pressed. */
+	const previewing = $derived(!!page.data.me?.preview_of);
 
 	// What the person set here, by item id; and the items they finished, kept after a refetch.
 	let set = $state<Record<string, WorkStatusValue>>({});
@@ -319,7 +322,7 @@
 						<FixRow
 							fix={f}
 							state={stateOfFix(f)}
-							busy={busyId === f.comment_id || mutator.busy}
+							busy={busyId === f.comment_id || mutator.busy || previewing}
 							error={fixErrors[f.comment_id] ?? ''}
 							onstate={(to) => void moveFix(f, to)}
 							onpass={() => pass(g, [f])}
@@ -386,7 +389,7 @@
 						status={statusOf(item)}
 						moved={item.moved_from ? `Moved from ${formatRange(item.moved_from.start, item.moved_from.end)}` : null}
 						error={errors[item.id] ?? ''}
-						busy={busyId === item.id || mutator.busy}
+						busy={busyId === item.id || mutator.busy || previewing}
 						{accessEndsOn}
 						onstatus={(s) => change(g.key, item, s)}
 					/>

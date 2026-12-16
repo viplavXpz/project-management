@@ -37,11 +37,14 @@
 	// The State column is not drawn when no row has anything to say (a freelancer's two quiet projects).
 	const anyState = $derived(shown.some((p) => stateOf(p) !== ''));
 	const freelancer = $derived(!!page.data.me && page.data.me.side === 'studio' && !page.data.me.studio_caps.includes('project.view'));
+	/** UX 10.10: a new project starts here too, not only on Home. */
+	const canCreate = $derived(!!page.data.me?.studio_caps.includes('project.create') && !page.data.me?.preview_of);
 </script>
 
 <PageHeader title="Projects" meta={`${shown.length} ${shown.length === 1 ? 'project' : 'projects'}`}>
 	{#snippet side()}
 		<input class="input find" type="search" aria-label="Find a project" placeholder="Find a project" autocomplete="off" bind:value={query} />
+		{#if canCreate}<a class="btn quiet" href="/projects/new" data-testid="projects-new">New project</a>{/if}
 	{/snippet}
 </PageHeader>
 
