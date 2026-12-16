@@ -67,8 +67,12 @@ pub async fn hold_cover(conn: &mut PgConnection, person: SalesPersonId) -> Resul
     Ok(())
 }
 
-/// Check the "why" rule for a change from `from` to `req.code`.
-pub fn check_reason(from: &str, def: &StatusDef, req: &SetStatus) -> Result<(), StatusFail> {
+/// The "why" rule for a change from `from` to `req.code` (owner's decision D3, 15 Dec): the
+/// closed status IS the reason. Closing after a meeting (from MS or DC, not to CO) with no
+/// reason given records the status's name as the reason, so Numbers count it as "not going
+/// ahead". A reason that is given is kept (an older screen, the bulk API); one too long is
+/// refused. Returns the request to use.
+pub fn with_reason(from: &str, def: &StatusDef, req: &SetStatus) -> Result<SetStatus, StatusFail> {
     let given = req
         .lost_reason
         .as_deref()
@@ -77,10 +81,11 @@ pub fn check_reason(from: &str, def: &StatusDef, req: &SetStatus) -> Result<(), 
     if given.is_some_and(|r| r.chars().count() > REASON_MAX_CHARS) {
         return Err(StatusFail::ReasonRequired);
     }
+    let mut out = req.clone();
     if reason_needed(from, &def.code, def.lane) && given.is_none() {
-        return Err(StatusFail::ReasonRequired);
+        out.lost_reason = Some(def.label.clone());
     }
-    Ok(())
+    Ok(out)
 }
 
 /// A status change by a person on the person page: the rules of design §6.2 and the "why" rule.
@@ -100,8 +105,8 @@ pub async fn change_status(
     let def = people::status_def(conn, &req.code)
         .await?
         .ok_or(StatusError::UnknownStatus)?;
-    check_reason(&from, &def, req)?;
-    Ok(people::set_status_by(conn, Some(actor), person, req, now).await?)
+    let req = with_reason(&from, &def, req)?;
+    Ok(people::set_status_by(conn, Some(actor), person, &req, now).await?)
 }
 
 /// Write the person's status fields without a timeline entry (the wrap-up writes its own single

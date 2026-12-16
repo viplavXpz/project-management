@@ -17,7 +17,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::audit::{self, AuditEntry};
-use crate::sales::crm::status::{StatusFail, change_status, check_reason};
+use crate::sales::crm::status::{StatusFail, change_status, with_reason};
 use crate::sales::crm::write;
 use crate::sales::{people, timeline};
 
@@ -304,8 +304,8 @@ pub async fn apply(
             Change::Status(req) => {
                 let def = def.as_ref().expect("def");
                 plain_change(&r.status, &req.code).map_err(StatusFail::from)?;
-                check_reason(&r.status, def, req)?;
-                let w = apply_status(def, req).map_err(StatusFail::from)?;
+                let req = with_reason(&r.status, def, req)?;
+                let w = apply_status(def, &req).map_err(StatusFail::from)?;
                 let same = r.status == w.code
                     && r.follow_up_on == w.follow_up_on
                     && r.follow_up_time == w.follow_up_time
