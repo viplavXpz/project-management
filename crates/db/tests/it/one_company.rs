@@ -590,6 +590,56 @@ async fn only_an_admin_merges_away_a_client(pool: PgPool) {
     assert_eq!(signers, 2);
 }
 
+/// Review of the lead page (minor 1): an Admin keeps a prospect and removes the client of the same
+/// name. Keep becomes the client through remove; remove's own client name no longer stands in
+/// the way (it was a misleading `name_taken`).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_admin_keeps_a_prospect_and_removes_the_client_of_its_name(pool: PgPool) {
+    let t = world(pool).await;
+    let mut c = t.db.admin.acquire().await.unwrap();
+    let q = fx::company(&mut c, t.w.studio, None, "cedar films")
+        .await
+        .unwrap()
+        .as_uuid();
+    drop(c);
+    let since: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("select client_since from app.companies where id = $1")
+            .bind(t.c)
+            .fetch_one(&t.db.admin)
+            .await
+            .unwrap();
+    let moved = with_user(&t.db.app, t.w.admin, async |c| {
+        co::merge(c, q, t.c, now()).await
+    })
+    .await;
+    assert_eq!(moved.map_err(|e| e.to_string()).ok(), Some(2));
+    let kept: (Option<chrono::DateTime<chrono::Utc>>, i64, i64, i64) = sqlx::query_as(
+        "select (select client_since from app.companies where id = $1), \
+                (select count(*) from app.projects where client_company_id = $1), \
+                (select count(*) from app.client_users where client_company_id = $1), \
+                (select count(*) from app.companies where id = $2)",
+    )
+    .bind(q)
+    .bind(t.c)
+    .fetch_one(&t.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(kept, (since, 1, 1, 0));
+    // A third company still may not be a client of that name: the pre-check stands.
+    let mut c = t.db.admin.acquire().await.unwrap();
+    let r = fx::company(&mut c, t.w.studio, None, "Dune Studio")
+        .await
+        .unwrap()
+        .as_uuid();
+    drop(c);
+    let other = t.s.client_company("Elm Works").await.unwrap().as_uuid();
+    let refused = with_user(&t.db.app, t.w.admin, async |c| {
+        co::merge(c, r, other, now()).await
+    })
+    .await;
+    assert!(matches!(refused, Err(Fail::NameTaken)), "{refused:?}");
+}
+
 /// A merge of two companies that both came from Twenty keeps both Twenty ids (review finding 1).
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_merge_keeps_both_twenty_ids(pool: PgPool) {
