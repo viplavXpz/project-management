@@ -101,9 +101,6 @@
 	.time {
 		width: 9rem;
 	}
-	.time.wide {
-		width: min(100%, 18rem);
-	}
 	.missing {
 		margin: 0;
 		color: var(--danger);

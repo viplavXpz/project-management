@@ -743,9 +743,6 @@
 	.time {
 		min-width: 9rem;
 	}
-	.time.wide {
-		min-width: 12rem;
-	}
 	.remarks {
 		flex: 1 1 10rem;
 		min-width: 0;
