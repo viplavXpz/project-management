@@ -84,10 +84,13 @@ pub async fn list_for_project(
 pub async fn assignable_people(
     conn: &mut PgConnection,
     today: NaiveDate,
-) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+) -> Result<Vec<AssignableRow>, sqlx::Error> {
     sqlx::query_as(
-        "select u.id, u.display_name from app.users u \
+        "select u.id, u.display_name, r.name as role_name, \
+                case when m.is_freelancer then m.access_ends_on end as access_ends_on \
+         from app.users u \
          join app.studio_memberships m on m.user_id = u.id \
+         left join app.roles r on r.id = m.role_id \
          where u.side = 'studio' and u.status = 'active' \
            and not (m.is_freelancer and m.access_ends_on < $1) \
          order by lower(u.display_name), u.id",
@@ -96,6 +99,9 @@ pub async fn assignable_people(
     .fetch_all(conn)
     .await
 }
+
+/// Someone work can be given to: id, name, role name (UX 10.1) and a freelancer's last day.
+pub type AssignableRow = (Uuid, String, Option<String>, Option<NaiveDate>);
 
 /// Display names of the given users (for showing task assignees and who did what). Someone
 /// deactivated is marked, since they still appear in history (review F-11).

@@ -4,6 +4,7 @@
 	"Edit the plan" and gives way to the normal rows again.
 -->
 <script lang="ts">
+	import { personHint } from '$lib/project/person-hint';
 	import { onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { codeText } from '$lib/admin/errors';
@@ -167,7 +168,7 @@
 	const personChoices = (r: TableRow): Option[] => [
 		{ value: '', label: 'Nobody' },
 		...(r.people.length > 1 ? [{ value: 'several', label: peopleOf(r) }] : []),
-		...people.map((p) => ({ value: p.user_id, label: p.name }))
+		...people.map((p) => ({ value: p.user_id, label: p.name, hint: personHint(p) || undefined }))
 	];
 	const peopleOf = (r: TableRow) => people.filter((p) => r.people.includes(p.user_id)).map((p) => p.name).join(', ');
 	const taskCount = (r: TableRow) => before.find((m) => m.id === r.id)?.tasks?.length ?? 0;
@@ -231,7 +232,7 @@
 					bind:value={all}
 					label="Give all to"
 					placeholder="Choose"
-					options={people.map((p) => ({ value: p.user_id, label: p.name }))}
+					options={people.map((p) => ({ value: p.user_id, label: p.name, hint: personHint(p) || undefined }))}
 					onValueChange={(v) => {
 						if (!v) return;
 						for (const r of rows) if (taskCount(r) === 0) r.people = [v];

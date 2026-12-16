@@ -4,6 +4,7 @@
 	(`{#key}`), so typed text never moves to another one.
 -->
 <script lang="ts">
+	import { personHint } from '$lib/project/person-hint';
 	import { untrack } from 'svelte';
 	import { sendJson } from '$lib/api/client';
 	import { STATUS_LABEL, formatInstant, rowDay } from '$lib/format';
@@ -215,7 +216,7 @@
 		const a = task.assignee;
 		const ended = a && !people.some((p) => p.user_id === a.user_id);
 		return [
-			...people.map((p) => ({ value: p.user_id, label: p.name })),
+			...people.map((p) => ({ value: p.user_id, label: p.name, hint: personHint(p) || undefined })),
 			...(ended ? [{ value: a.user_id, label: a.name.endsWith('(deactivated)') ? a.name : `${a.name} (access ended)` }] : [])
 		];
 	};

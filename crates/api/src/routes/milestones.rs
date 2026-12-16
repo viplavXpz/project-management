@@ -298,13 +298,13 @@ pub(crate) async fn list(
     get, path = "/api/projects/{id}/assignable-people", tag = "planning",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id")),
-    responses((status = 200, body = Vec<PersonRef>), (status = 404))
+    responses((status = 200, body = Vec<AssignablePerson>), (status = 404))
 )]
 async fn assignable(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path(raw): Path<String>,
-) -> Result<Json<Vec<PersonRef>>, ApiError> {
+) -> Result<Json<Vec<AssignablePerson>>, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::TaskAssign, project)?;
     let today = state
@@ -316,14 +316,47 @@ async fn assignable(
         if db::projects::get_studio(c, project).await?.is_none() {
             return Err(ApiError::NotFound);
         }
-        Ok(db::tasks::assignable_people(c, today).await?)
+        let people = db::tasks::assignable_people(c, today).await?;
+        // UX 10.1: how busy each one is, the same days as Pass on and Send for QC count.
+        let busy = db::hand_over::colleagues(c, project, today).await?;
+        Ok((people, busy))
     })
     .await?;
+    let (rows, busy) = rows;
     Ok(Json(
         rows.into_iter()
-            .map(|(user_id, name)| PersonRef { user_id, name })
+            .map(|(user_id, name, role_name, access_ends_on)| {
+                let b = busy.iter().find(|c| c.user_id.as_uuid() == user_id);
+                AssignablePerson {
+                    user_id,
+                    name,
+                    role_name,
+                    access_ends_on,
+                    busy_days: b.map(|c| c.busy_days),
+                    free_from: b.and_then(|c| c.free_from),
+                }
+            })
             .collect(),
     ))
+}
+
+/// Someone a milestone or task can be given to (UX 10.1: with their role and how busy they are).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct AssignablePerson {
+    pub user_id: Uuid,
+    pub name: String,
+    /// Their role's name ("Artist").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_name: Option<String>,
+    /// A freelancer's last day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access_ends_on: Option<NaiveDate>,
+    /// On how many of the next 5 working days something is booked; absent for the caller.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub busy_days: Option<u8>,
+    /// The first of those days with nothing booked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub free_from: Option<NaiveDate>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -859,6 +892,7 @@ async fn set_status(
     paths(list, assignable, create, update, remove, reorder, assign, set_status),
     components(schemas(
         PersonRef,
+        AssignablePerson,
         MilestoneStudioView,
         MilestoneClientView,
         MilestoneListDoc,

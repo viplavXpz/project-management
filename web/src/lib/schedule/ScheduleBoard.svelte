@@ -99,7 +99,10 @@
 	const projectInfo = new Map<string, ProjectInfo>(Object.entries(data.projectInfo));
 
 	// One clash per person and period (merged); the title's line says who, the list below has them.
-	const clashes = $derived(clashesOf(layout.rows));
+	// UX 10.1: the double-bookings come from the people's rows whatever the view, so the list stays
+	// under "By project" too.
+	const personRows = $derived(effectiveMode === 'person' ? layout.rows : namesVisible ? buildLayout(schedule, 'person', { hideFinished }).rows : []);
+	const clashes = $derived(clashesOf(personRows));
 	const clashLine = $derived.by(() => {
 		if (clashes.length === 0) return '';
 		const people = [...new Set(clashes.map((c) => c.person))];
