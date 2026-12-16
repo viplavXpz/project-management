@@ -1,7 +1,7 @@
 /**
  * Today as a sectioned table (sales tables, Lane E): the sections as group rows in Today's order,
  * a filter that keeps the sections, the Call column last and always there, an edited row that stays
- * in place marked "updated", the calling layout's queue that keeps following the WHOLE list under a
+ * in place marked "updated", the calling layout's queue bar that keeps following the WHOLE list under a
  * filter, and Today's phone rows at 390 px. Written 13 Dec, not run: the filter cases need the
  * server of Lane A (the `f` parameter on `GET /api/sales/today`).
  */
@@ -140,7 +140,8 @@ test('under a filter the calling layout\'s queue still holds the whole list', as
 	await page.getByTestId('table-row').first().getByTestId('row-call').click();
 	// The lead's page takes `call=1` out of the address once it has started the call, so either form is right.
 	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+\?(call=1&)?queue=today$/);
-	await expect(page.getByTestId('queue-column').getByTestId('queue-row')).toHaveCount(count);
+	// The bar counts the whole list ("Lead 1 of N"), not the filtered table.
+	await expect(page.getByTestId('queue-count')).toHaveText(new RegExp(`^Lead \\d+ of ${count}$`));
 	expect(requests.filter((u) => u.includes('f=')), 'the queue reads Today without filters').toEqual([]);
 });
 

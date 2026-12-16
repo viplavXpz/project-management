@@ -165,22 +165,29 @@ test('a rep edits the job title in place and adds a note', async ({ page }) => {
 	await signInAs(page, f.rep_a.email);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	await page.getByTestId('edit-job-title').click();
+	// The details are edited in place in the Edit dialog (the brief's "Edit").
+	await page.getByTestId('person-edit').click();
+	const edit = page.getByRole('dialog', { name: /^Edit / });
+	await edit.getByTestId('edit-job-title').click();
 	await page.getByLabel('Job title').fill('Head of Marketing');
 	await page.getByLabel('Job title').press('Enter');
-	await expect(page.getByText('Head of Marketing').first()).toBeVisible();
+	await expect(edit.getByText('Head of Marketing').first()).toBeVisible();
+	await edit.getByTestId('edit-done').click();
+	await expect(edit).toHaveCount(0);
+	// The page's line under the name says it.
+	await expect(page.getByTestId('page-meta')).toContainText('Head of Marketing');
 	await page.getByTestId('note-text').fill('Liked the mixer film.');
 	await page.getByTestId('note-add').click();
 	await expect(page.getByTestId('timeline').getByText('Liked the mixer film.')).toBeVisible();
 });
 
-test('opened directly in a new page, Back goes to People', async ({ page }) => {
+test('opened directly in a new page, Back goes to the list of leads', async ({ page }) => {
 	const p = mine();
 	await signInAs(page, f.rep_a.email);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
 	const back = page.getByTestId('back-link');
-	await expect(back).toHaveText(/Back to People/);
+	await expect(back).toHaveText(/Back to (People|Leads)/);
 	await back.click();
 	await expect(page).toHaveURL(/\/sales\/people$/);
 });
@@ -200,7 +207,7 @@ test('a rep sets a call back for tomorrow', async ({ page }) => {
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
 	await expect(page.getByTestId('timeline').getByText('New lead → Call back')).toBeVisible();
-	await expect(page.getByTestId('person-header')).toBeVisible();
+	await expect(page.getByTestId('person-contact')).toBeVisible();
 	await expect(page.getByTestId('next-step')).toContainText('Call back');
 	// Without a date nothing is saved: Save and next is dimmed (aria-disabled, still pressable) and,
 	// pressed, asks for it. On a lead with no plan: this one's call back tomorrow now fills the
@@ -254,28 +261,44 @@ test('a rep adds a number, makes it main, removes the old one and corrects the t
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
 	const numbers = page.getByRole('group', { name: 'Numbers' });
-	const before = await numbers.getByTestId('phone-menu').count();
-	await page.getByTestId('add-number').click();
+	const phonesOf = async () =>
+		((await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { phones: { e164: string; is_main: boolean }[] }).phones;
+	const before = (await phonesOf()).length;
+	// The header shows the main number; "Add a number…" is in its menu (or a button when there is none).
+	if (before === 0) await page.getByTestId('add-number').click();
+	else {
+		await numbers.getByTestId('phone-menu').first().click();
+		await page.getByRole('menuitem', { name: 'Add a number…' }).click();
+	}
 	await page.getByTestId('add-number-raw').fill('+91 98765 00999');
 	await page.getByTestId('add-number-save').click();
 	await expect(page.getByText('Number added')).toBeVisible();
-	const added = numbers.getByTestId('phone-menu').filter({ hasText: '+919876500999' });
+	// The others are one click away: "+N more numbers".
+	const more = page.getByTestId('other-numbers');
+	await expect(more).toContainText(`+${before} more number`);
+	await more.click();
+	const list = page.getByRole('dialog', { name: 'Other numbers' });
+	const added = list.getByTestId('phone-menu').filter({ hasText: '+91 98765 00999' });
 	await expect(added).toBeVisible();
-	await expect(numbers.getByTestId('phone-menu')).toHaveCount(before + 1);
+	await expect(list.getByTestId('phone-menu')).toHaveCount(before);
 	await added.click();
 	await page.getByRole('menuitem', { name: 'Make main' }).click();
 	await expect(page.getByText('Main number changed')).toBeVisible();
-	const person = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { main_phone: string; phones: { e164: string; is_main: boolean }[] };
-	expect(person.phones.find((x) => x.is_main)?.e164).toBe('+919876500999');
-	// The old main number is removed after a confirm.
-	const old = numbers.getByTestId('phone-menu').filter({ hasNotText: '+919876500999' }).first();
-	if ((await old.count()) > 0) {
+	const phones = await phonesOf();
+	expect(phones.find((x) => x.is_main)?.e164).toBe('+919876500999');
+	await expect(numbers.getByTestId('phone-menu').first()).toContainText('+91 98765 00999');
+	// The old main number (now one of the others) is removed after a confirm.
+	if (before > 0) {
+		const others = page.getByRole('dialog', { name: 'Other numbers' });
+		if (!(await others.isVisible())) await page.getByTestId('other-numbers').click();
+		const old = others.getByTestId('phone-menu').first();
 		await old.click();
 		await page.getByRole('menuitem', { name: 'Remove the number…' }).click();
 		await page.getByRole('button', { name: 'Remove' }).click();
 		await expect(page.getByText('Number removed')).toBeVisible();
 	}
-	// The time zone is corrected in place.
+	// The time zone is corrected in place (in the Edit dialog).
+	await page.getByTestId('person-edit').click();
 	await pickOption(page.getByTestId('edit-time-zone'), 'Europe/London');
 	await expect(page.getByText('Time zone set to Europe/London')).toBeVisible();
 	await expect(page.getByTestId('edit-time-zone')).toContainText('Europe/London');

@@ -67,14 +67,14 @@ async function lead(request: APIRequestContext, email = 'anita@brightleaf.exampl
 }
 
 /**
- * Connect Google as a rep does: from the person's Email tab (a rep has no settings page), back on
- * that tab, where the composer now shows.
+ * Connect Google as a rep does: from the Email box in the person's Activity (a rep has no settings
+ * page), back on that box, where the composer now shows.
  */
 async function connect(page: Page, email: string, personId: string) {
 	await fakeConsent(page, email);
 	await page.goto(`/sales/people/${personId}`);
 	await hydrated(page);
-	await page.getByRole('tab', { name: 'Email' }).click();
+	await page.getByTestId('compose-email').click();
 	await page.getByTestId('email-tab').getByTestId('connect-google-button').click();
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${personId}\\?tab=email&google=connected$`));
 	await hydrated(page);
@@ -92,7 +92,7 @@ test('Connect Google is a real page load of our own address, never a data reques
 	await signInAs(page, f.rep_a.email);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	await page.getByRole('tab', { name: 'Email' }).click();
+	await page.getByTestId('compose-email').click();
 	const button = page.getByTestId('email-tab').getByTestId('connect-google-button');
 	await button.hover();
 	const [req] = await Promise.all([
@@ -138,17 +138,19 @@ test('send an email from a template @integration', async ({ page, request }) => 
 	const p = await lead(request);
 	await signInAs(page, f.rep_a.email);
 	await connect(page, f.rep_a.email, p.id);
-	await page.getByRole('tab', { name: 'Email' }).click();
+	await page.getByTestId('compose-email').click();
 	const tab = page.getByTestId('email-tab');
-	await expect(tab.getByTestId('email-empty')).toBeVisible();
+	// Nothing has been sent to this lead yet: no email in Activity.
+	const mails = page.getByTestId('activity').locator('[data-kind="email"]');
+	await expect(mails).toHaveCount(0);
 	await expect(tab.getByTestId('email-send')).toBeDisabled();
 	await expect(tab.getByTestId('email-send-why')).toHaveText('Add a subject.');
 	await tab.getByTestId('email-subject').fill('Films for Brightleaf');
 	await tab.getByTestId('email-body').fill('Hi Anita,\nHere is our reel.');
 	await tab.getByTestId('email-send').click();
 	await expect(page.getByText('Email sent to anita@brightleaf.example')).toBeVisible();
-	await expect(tab.getByTestId('email-thread')).toHaveCount(1);
-	await expect(tab.getByTestId('email-message')).toContainText('Here is our reel.');
+	await expect(mails).toHaveCount(1);
+	await expect(mails).toContainText('Here is our reel.');
 });
 
 test('a reply appears in the Inbox @integration', async ({ page, request }) => {
@@ -164,8 +166,8 @@ test('a reply appears in the Inbox @integration', async ({ page, request }) => {
 	await expect(page.getByTestId('inbox-row').filter({ hasText: p.name }).first()).toBeVisible();
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	await page.getByRole('tab', { name: 'Email' }).click();
-	await expect(page.getByTestId('email-message').filter({ hasText: 'call me Thursday' })).toBeVisible();
+	await page.getByTestId('compose-email').click();
+	await expect(page.getByTestId('activity').locator('[data-kind="email"]').filter({ hasText: 'call me Thursday' })).toBeVisible();
 });
 
 test('send the brochure from the wrap-up card @integration', async ({ page, request }) => {
