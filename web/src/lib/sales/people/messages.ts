@@ -5,7 +5,9 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
 	lead_closed: 'This lead is closed, so it has no next action.',
 	lead_parked: 'This lead is parked. The sales lead decides what happens next.',
 	duplicate: 'You already have this person.',
-	with_sales_team: 'This company is already with the sales team. Ask the sales lead.',
+	// A new person's number or email is someone else's lead (review 9.2): the server names nobody.
+	with_sales_team: 'This number or email is already with the sales team. Ask the sales lead.',
+	phone_not_valid: 'This does not look like a valid phone number. Check it, or press Add anyway.',
 	stale: 'Someone changed this meanwhile. The page now shows the latest. Try again.',
 	not_found: 'This is no longer yours, or it does not exist.',
 	phone_exists: 'This number is already on the person.',

@@ -787,6 +787,11 @@ pub struct CreatePerson {
     /// Start with a next action (CRM feedback, 14 Dec).
     #[serde(default)]
     pub next_action: Option<NextActionBody>,
+    /// Refuse a number that is not a valid phone number (422 `phone_not_valid`) instead of
+    /// keeping it as typed: Add person asks first, then "Add anyway" sends it without this
+    /// (review 9.4).
+    #[serde(default)]
+    pub check_phones: bool,
 }
 
 /// A next action given with a new lead.
@@ -867,6 +872,9 @@ async fn create_person(
         })
         .collect();
     let phones = record::parse_phones(&inputs, Some(DEFAULT_COUNTRY));
+    if b.check_phones && phones.iter().any(|p| !p.valid) {
+        return Err(unprocessable("phone_not_valid"));
+    }
     let location = text_field(&b.location, "invalid_location")?;
     let new = NewPerson {
         name,
