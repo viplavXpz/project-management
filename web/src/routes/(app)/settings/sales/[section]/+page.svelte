@@ -4,6 +4,7 @@
 	import DayPage from '$lib/sales/settings/DayPage.svelte';
 	import EmailSettings from '$lib/sales/google/EmailSettings.svelte';
 	import LeadSettings from '$lib/sales/lead/LeadSettings.svelte';
+	import WaitingForSettings from '$lib/sales/lead/WaitingForSettings.svelte';
 	import StatusSettings from '$lib/sales/people/StatusSettings.svelte';
 	import TeamSettings from '$lib/sales/settings/TeamSettings.svelte';
 	import WhatsAppSettings from '$lib/sales/whatsapp/WhatsAppSettings.svelte';
@@ -27,8 +28,8 @@
 	{:else if data.section.slug === 'email'}
 		<EmailSettings />
 	{:else if data.section.slug === 'board'}
-		<LeadSettings part="board" />
+		<LeadSettings />
 	{:else if data.section.slug === 'reasons'}
-		<LeadSettings part="reasons" />
+		<WaitingForSettings />
 	{/if}
 {/key}

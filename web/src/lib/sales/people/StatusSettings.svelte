@@ -218,7 +218,7 @@
 			</div>
 		</section>
 		{#snippet block(label: string, group: StatusRow[])}
-			<List label={label} count={group.length} columns={{ name: 'Name', detail: 'Set for this status', date: 'Short code', menu: true, dateWidth: '7rem' }} testid="status-list-{label === 'Active' ? 'active' : 'closed'}">
+			<List label={label} count={group.length} columns={{ name: 'Name', detail: 'About', date: 'Short code', menu: true, dateWidth: '7rem' }} testid="status-list-{label === 'Active' ? 'active' : 'closed'}">
 				{#snippet side()}{#if label === 'Active'}<button type="button" class="btn quiet small" onclick={openNew} data-testid="new-status-add">Add a status</button>{/if}{/snippet}
 				{#each group as s (s.code)}
 					<div class="dim" class:hiddenrow={s.hidden}>
