@@ -123,7 +123,7 @@
 		{#each fields as field (field.id)}
 			<Popover open={openId === field.id} onOpenChange={(o) => toggle(field.id, o)} label={words(field)} align="start" side="top">
 				{#snippet trigger({ props })}
-					<button {...props} type="button" class="btn" data-testid={`bulk-${field.id}`}>{words(field)}</button>
+					<button {...props} type="button" class="btn quiet" data-testid={`bulk-${field.id}`}>{words(field)}</button>
 				{/snippet}
 				<div class="panel">
 					{#if tooMany}

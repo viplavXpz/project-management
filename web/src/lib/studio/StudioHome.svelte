@@ -94,7 +94,7 @@
 		{#if mine > 0}<a class="mine" href="/my-work" data-testid="my-work-link">{mine === 1 ? 'You have 1 task in My work' : `You have ${mine} tasks in My work`}</a>{/if}
 	{/snippet}
 	{#snippet side()}
-		{#if data.canCreate}<a class="btn quiet" href="/projects/new">New project</a>{/if}
+		{#if data.canCreate}<a class="btn" href="/projects/new">New project</a>{/if}
 	{/snippet}
 </PageHeader>
 

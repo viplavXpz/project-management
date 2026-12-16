@@ -22,7 +22,11 @@
 		event.preventDefault();
 		message = '';
 		const added = name.trim();
-		if (!added) return;
+		// One submit rule for every form dialog (review 4.6): always pressable, checked on press.
+		if (!added) {
+			message = 'Write the company name.';
+			return;
+		}
 		const result = await mutator.run(() => postJson(fetch, '/api/companies', { name: added }), {
 			messages: COMPANY_MESSAGES,
 			done: `${added} added`,
@@ -70,7 +74,7 @@
 	{/each}
 </List>
 
-<Dialog bind:open={adding} title="Add company" size="sm" dirty={name.trim() !== ''}>
+<Dialog bind:open={adding} title="Add a company" dirty={name.trim() !== ''}>
 	<form onsubmit={add} novalidate>
 		<Field label="Company name">
 			{#snippet children(a)}<input class="input" type="text" maxlength="120" bind:value={name} autocomplete="off" {...a.input} />{/snippet}
@@ -78,7 +82,7 @@
 		<FormMessage {message} />
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn quiet" onclick={() => (adding = false)}>Cancel</button>
-			<button type="submit" class="btn" aria-disabled={mutator.busy || !name.trim() ? 'true' : undefined}>Add company</button>
+			<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined}>Add company</button>
 		</div>
 	</form>
 </Dialog>

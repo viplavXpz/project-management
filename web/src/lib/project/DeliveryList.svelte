@@ -290,7 +290,9 @@
 	{#if s.can.upload && !s.archived && !s.readOnly && !open}
 		<div class="start">
 			{#if s.deliveryMilestone}
-				<button class="btn" class:quiet={s.finals.length > 0} type="button" aria-disabled={busy} onclick={() => startFinal(s.deliveryMilestone!.id)}>
+				<!-- A section's add button is quiet, like Brief's "Add brief files" (review 4.5); the
+				     filled one on this page is Release, once there is something to release. -->
+				<button class="btn quiet" type="button" aria-disabled={busy} onclick={() => startFinal(s.deliveryMilestone!.id)}>
 					{s.finals.length === 0 ? 'Add final files' : 'Add other final files'}
 				</button>
 			{/if}

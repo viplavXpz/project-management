@@ -169,7 +169,7 @@
 			{#snippet children(a)}<input class="input" type="tel" bind:value={phone} autocomplete="off" placeholder="98765 01234 or +44 7911 123456" {...a.input} data-testid="new-phone" />{/snippet}
 		</Field>
 		<fieldset class="next">
-			<legend>Next action (optional)</legend>
+			<legend>Next action <span class="opt">(optional)</span></legend>
 			<DatePicker bind:value={nextOn} label="Next action day" min={today} {today} placeholder="Pick a date" />
 			{#if nextOn}<NextActionFields bind:action={nextAction} bind:waitingFor={nextWaiting} options={waitingOptions} />{/if}
 		</fieldset>
@@ -190,10 +190,15 @@
 		padding: 0;
 		margin: 0;
 	}
+	/* As a field's label (review 4.6): no legend inset, "(optional)" in the same light weight. */
 	.next legend {
+		padding: 0;
 		font: var(--t-label);
 		color: var(--text-2);
 		margin-bottom: var(--space-1);
+	}
+	.next .opt {
+		font-weight: 400;
 	}
 	.form {
 		display: grid;
