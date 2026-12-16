@@ -26,6 +26,8 @@ export type WaTemplate = {
 	params: string[];
 	param_names: string[];
 	active: boolean;
+	/** The message filled in for this person (a thread's templates only). */
+	filled?: string | null;
 };
 
 export type SendBlock = 'do_not_contact' | 'opted_out' | 'no_main_number';
