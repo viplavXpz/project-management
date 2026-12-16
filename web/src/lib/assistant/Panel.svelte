@@ -88,6 +88,8 @@
 			<button type="button" class="btn icon" aria-label="Close Ask" onclick={close}><Icon path={CLOSE} /></button>
 		</div>
 		<p class="here" data-testid="ask-here">You're on {context.title}</p>
+		<!-- A scrolling log is reached by Tab, so the keyboard can scroll it. -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div class="log" bind:this={log} role="log" aria-label="Conversation" tabindex="0">
 			{#if assistant.turns.length === 0}
 				<p class="empty">Ask how to do something in the portal, or what is going on in your projects.</p>
