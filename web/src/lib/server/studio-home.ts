@@ -31,7 +31,8 @@ export async function loadStudioHome(
 		archived: projects.filter((p) => p.archived),
 		canCreate: me.studio_caps.includes('project.create') && !me.preview_of,
 		previewing: !!me.preview_of,
-		/** Every project of the studio (the right to view projects studio-wide), not only the ones this person runs. */
-		seesAll: me.studio_caps.includes('project.view')
+		/** UX 10.5: the person's role reaches every project of the studio (its scope, from the server),
+		 *  not only the ones they are on. Every artist holds `project.view`, so that cap does not say it. */
+		seesAll: home.sees_all
 	};
 }

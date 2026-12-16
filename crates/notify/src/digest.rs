@@ -202,6 +202,7 @@ fn need_text(i: &StudioItem, today: NaiveDate) -> String {
         StudioItemKind::VersionReadyToShare => {
             format!("{}{} is ready to share", milestone(i), version(i))
         }
+        StudioItemKind::NobodyOnIt => format!("nobody is on {} yet", milestone(i)),
         StudioItemKind::ClientLate => {
             let late = i.overdue_days.unwrap_or_default();
             let what = format!("feedback on {} came {} late", milestone(i), days(late));

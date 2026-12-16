@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto, invalidate, invalidateAll } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
 	import { addYears, formatInstant, rowDay } from '$lib/format';
 	import ProjectMedia from '$lib/admin/ProjectMedia.svelte';
@@ -49,6 +49,8 @@
 	import StatusCell from './StatusCell.svelte';
 	import Things from './Things.svelte';
 	import { KIND_HINT, showsWork, reviewFacts, versionTitle, type Row } from './milestones';
+	import { goingText, stillGoing, UNDO_MESSAGES } from '$lib/review/share-rules';
+	import { shareClock } from '$lib/review/share-clock.svelte';
 	import { askPlanChange } from './plan-change';
 	import { sendPlan } from './send-plan';
 	import type { Thing } from './things';
@@ -262,6 +264,25 @@
 		});
 		if (!ok) return;
 		rowMessage = messageOf(await mutator.run(() => sendJson(fetch, 'POST', `/api/date-changes/${c.id}/withdraw`), { done: 'Request withdrawn.' }), { confirmed: true });
+	}
+
+	// ---- UX 6.1: a share in its hold, with its Undo, also here (not only in the review room)
+	const clock = shareClock();
+	// A hold that has run out: read the page again until the share has gone (the runner's turn).
+	$effect(() => {
+		const due = overview.milestones.some((r) => r.latest_version?.share_due_at && !stillGoing(r.latest_version.share_due_at, clock.now));
+		if (!due) return;
+		const t = setInterval(() => void invalidate('app:versions').catch(() => {}), 4000);
+		return () => clearInterval(t);
+	});
+	async function undoShare(vid: string) {
+		if (mutator.busy) return;
+		rowMessage = '';
+		const result = await mutator.run(() => sendJson(fetch, 'DELETE', `${base}/versions/${encodeURIComponent(vid)}/share`), {
+			messages: UNDO_MESSAGES,
+			done: 'Not shared. The client saw nothing.'
+		});
+		rowMessage = messageOf(result, { confirmed: true });
 	}
 
 	// ---- reopening a finished review
@@ -492,7 +513,10 @@
 						<div>
 							{#if r.latest_version}
 								<strong>{versionTitle(r, today)}</strong>
-								{#if reviewFacts(r, today).length > 0}<span>{reviewFacts(r, today).join(', ')}</span>{/if}
+								{#if r.latest_version.share_due_at && stillGoing(r.latest_version.share_due_at, clock.now)}
+									<span data-testid="share-hold">{goingText(r.latest_version.share_due_at, clock.now, client, false)}</span>
+									{#if r.latest_version.share_undo && !data.previewing}<button type="button" class="btn text small" data-testid="undo-share" onclick={() => void undoShare(r.latest_version!.id)}>Undo<span class="sr-only"> sharing {m.name}</span></button>{/if}
+								{:else if reviewFacts(r, today).length > 0}<span>{reviewFacts(r, today).join(', ')}</span>{/if}
 							{:else}<span>No files yet</span>{/if}
 						</div>
 						<div class="links">

@@ -91,6 +91,8 @@
 	function linkOf(a: HomeAction, t: Thing): string | undefined {
 		if (a === 'share_version' || a === 'release_final') return hrefOf(t);
 		if (a === 'fix_double_booking') return scheduleHref(t);
+		// UX 10.5: the milestone's panel, where its people are chosen.
+		if (a === 'assign_people') return `/projects/${t.project_id}?open=${t.milestone_id}`;
 		if (a === 'send_plan' && t.dates_to_set && showProject) return `/projects/${t.project_id}#plan`;
 		return undefined;
 	}
