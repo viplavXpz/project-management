@@ -19,6 +19,15 @@
 set -euo pipefail
 
 mirror="https://mirror.gcr.io"
+
+# GitHub's runners come logged in to Docker Hub. The daemon sends those Docker Hub credentials to
+# the mirror too, which refuses them ("unauthorized: authentication failed"), and they are what
+# Docker Hub itself refused on 16 Dec. The mirror is anonymous: log out of Docker Hub.
+if [[ -f "$HOME/.docker/config.json" ]]; then
+	echo "Docker client logins before: $(jq -c '(.auths // {}) | keys' "$HOME/.docker/config.json")"
+fi
+docker logout >/dev/null 2>&1 || true
+docker logout https://index.docker.io/v1/ >/dev/null 2>&1 || true
 conf=/etc/docker/daemon.json
 
 current='{}'
