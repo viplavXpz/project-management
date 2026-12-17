@@ -324,6 +324,69 @@ async fn preview_works_the_plan_back_from_the_delivery_and_writes_nothing(pool: 
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_people_picker_lists_staff_then_freelancers_and_how_busy_each_is(pool: PgPool) {
+    let w = world(pool).await;
+    let draft = json!({
+        "company": { "id": w.kestrel.as_uuid() },
+        "name": "Picker",
+        "delivery_date": "2027-02-26"
+    });
+    let (status, p) = send(&w.h, PREVIEW, &w.lena, draft.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    let people = p["people"].as_array().unwrap();
+    let rows = p["plan"].as_array().unwrap().len();
+    let names: Vec<&str> = people.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    // Staff by name first; the freelancer last, with her last day.
+    assert_eq!(names.last(), Some(&"Fay Lee"), "{names:?}");
+    let staff = &names[..names.len() - 1];
+    let mut sorted = staff.to_vec();
+    sorted.sort_by_key(|n| n.to_lowercase());
+    assert_eq!(staff, sorted.as_slice());
+    let fay = people.last().unwrap();
+    assert_eq!(fay["freelancer"], true);
+    assert_eq!(fay["access_ends_on"], "2027-01-15");
+    let one = |id: UserId| {
+        people
+            .iter()
+            .find(|x| x["user_id"] == json!(id.as_uuid()))
+            .unwrap()
+    };
+    // One figure per milestone. Asha is free throughout; Dev is booked to Fri 11 Dec.
+    let asha = one(w.asha);
+    assert_eq!(asha["busy_days"].as_array().unwrap().len(), rows);
+    assert_eq!(asha["free_from"].as_array().unwrap().len(), rows);
+    assert_eq!(asha["busy_days"][0], 0);
+    assert_eq!(asha["free_from"][0], p["plan"][0]["start"]);
+    let dev = one(w.dev);
+    assert!(dev["busy_days"][0].as_u64().unwrap() > 0, "{dev}");
+    assert!(
+        dev["free_from"][0].is_null() || dev["free_from"][0].as_str() > Some("2026-12-11"),
+        "{dev}"
+    );
+
+    // Someone who may not give work gets no list.
+    let bare =
+        w.h.studio
+            .role(
+                Side::Studio,
+                "Producer (bare)",
+                Some(ProjectScope::All),
+                &[Cap::ProjectView, Cap::ProjectCreate],
+            )
+            .await
+            .unwrap();
+    let pia =
+        w.h.studio
+            .staff("Pia", "pia@xperie.nz", bare)
+            .await
+            .unwrap();
+    let pia_s = w.h.session_for(pia).await;
+    let (status, p) = send(&w.h, PREVIEW, &pia_s, draft).await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert_eq!(p["people"], json!([]));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn preview_asks_only_for_the_essentials(pool: PgPool) {
     let w = world(pool).await;
     let (status, p) = send(&w.h, PREVIEW, &w.lena, json!({})).await;

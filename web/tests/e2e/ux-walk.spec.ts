@@ -155,7 +155,7 @@ export const PAGES: PageRow[] = [
 	{ key: 'home', row: 'Home (studio) / Client: Home', width: 'W', path: at('/'), who: [...ADMINS, 'lead_artist', 'artist', 'preview_artist', 'client'] },
 	// A client has no Projects page (the spec's table has none; /projects sends them Home).
 	{ key: 'projects', row: 'Projects', width: 'W', path: at('/projects'), who: STUDIO },
-	{ key: 'projects-new', row: 'New project', width: 'R', path: at('/projects/new'), who: CREATES_NOT_PREVIEW },
+	{ key: 'projects-new', row: 'New project', width: 'W', path: at('/projects/new'), who: CREATES_NOT_PREVIEW },
 	{ key: 'schedule', row: 'Schedule', width: 'W', path: at('/schedule'), who: CREATES },
 	{ key: 'my-work', row: 'My work', width: 'W', path: at('/my-work'), who: STUDIO },
 	{ key: 'notifications', row: 'Notifications', width: 'R', path: at('/notifications'), who: SIGNED_IN },

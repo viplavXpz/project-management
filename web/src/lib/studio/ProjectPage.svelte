@@ -52,6 +52,7 @@
 	import { KIND_HINT, showsWork, reviewFacts, versionTitle, type Row } from './milestones';
 	import { goingText, stillGoing, UNDO_MESSAGES } from '$lib/review/share-rules';
 	import { shareClock } from '$lib/review/share-clock.svelte';
+	import { leftToDoLine } from './left-to-do';
 	import { askPlanChange } from './plan-change';
 	import { sendPlan } from './send-plan';
 	import type { Thing } from './things';
@@ -154,6 +155,12 @@
 	const unsent = $derived(plan.plan_status === 'draft' && milestones.length > 0);
 	const maySend = $derived(has('plan.send') && !project.archived);
 	const canRecordPlan = $derived(canRecord && (plan.plan_status === 'sent' || has('plan.send')));
+	/** What a new project still lacks, for whoever plans it (AI helper plan, Phase 2). */
+	const leftLine = $derived(
+		!project.archived && !data.previewing && (canEdit || maySend)
+			? leftToDoLine({ milestones, clientPeople: data.projectPeople ? data.projectPeople.people.length : null, planEverSent: plan.ever_sent })
+			: ''
+	);
 	onMount(() => {
 		ready = true;
 		void Promise.all([loadSending(), has('client.invite') && !data.previewing ? loadReach(id) : null]).then(([s, r]) => (told = planTold(s, r, has('client.invite'))));
@@ -512,6 +519,7 @@
 		{/if}
 	</div>
 	<div class="plan-notes">
+		{#if leftLine}<p class="left" data-testid="left-to-do">{leftLine}</p>{/if}
 		<p data-testid="plan-status">{planLine}{#if milestones.length > 1}<span class="order" data-testid="plan-order">{byDate ? ' · By start date, Final delivery last' : ' · In your own order'}</span>{/if}</p>
 		<p class="client-note" data-testid="client-note">
 			{#if project.studio_note}Note to the client: “{project.studio_note.body}”{:else}No note to the client.{/if}
@@ -750,6 +758,9 @@
 	}
 	.plan-notes p {
 		margin: 0;
+	}
+	.plan-notes .left {
+		color: var(--warning);
 	}
 	.plan-head h2:focus {
 		outline: none;

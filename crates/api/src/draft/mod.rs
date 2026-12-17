@@ -293,6 +293,26 @@ pub struct DraftPlanRow {
     pub people: Vec<DraftPersonView>,
 }
 
+/// Someone the person may put on the draft's milestones (the Create screen's people picker), with
+/// how busy they are in each milestone of the plan.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct DraftCandidate {
+    pub user_id: Uuid,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_name: Option<String>,
+    pub freelancer: bool,
+    /// A freelancer's last day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_ends_on: Option<NaiveDate>,
+    /// One per row of `plan`, in its order: the milestone's working days on which they are
+    /// already booked elsewhere (0 for a row with no dates yet).
+    pub busy_days: Vec<u32>,
+    /// One per row of `plan`: the milestone's first working day on which they are free; `null`
+    /// when they are booked on every one, or the row has no dates yet.
+    pub free_from: Vec<Option<NaiveDate>>,
+}
+
 /// A person at the client as the draft will invite them.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DraftClientView {
@@ -325,6 +345,10 @@ pub struct DraftPreview {
     pub template: Option<DraftTemplateView>,
     pub settings: DraftSettings,
     pub plan: Vec<DraftPlanRow>,
+    /// The studio people the person may put on milestones, for the people picker: staff first,
+    /// then freelancers, each by name. Empty without the right to give work.
+    #[serde(default)]
+    pub people: Vec<DraftCandidate>,
     pub client_people: Vec<DraftClientView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief_note: Option<String>,
@@ -1103,6 +1127,35 @@ pub(crate) async fn evaluate(
         }
     }
 
+    // The people picker: who may be given each milestone, and how busy they are in it. Staff
+    // first, then freelancers (each by name: `staff` is read in that order).
+    let mut candidates: Vec<DraftCandidate> = if may_assign {
+        staff
+            .iter()
+            .map(|s| {
+                let mine = booked.get(&s.id).unwrap_or(&none);
+                DraftCandidate {
+                    user_id: s.id,
+                    name: s.name.clone(),
+                    role_name: s.role_name.clone(),
+                    freelancer: s.freelancer,
+                    access_ends_on: s.access_ends_on,
+                    busy_days: dated
+                        .iter()
+                        .map(|d| d.map_or(0, |d| busy_in(s.id, &d)))
+                        .collect(),
+                    free_from: dated
+                        .iter()
+                        .map(|d| d.and_then(|d| plan::free_from(mine, d.start, d.end, &cal)))
+                        .collect(),
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    candidates.sort_by_key(|c| c.freelancer);
+
     // Client people.
     let mut client_views = Vec::new();
     let mut persons = Vec::new();
@@ -1216,6 +1269,7 @@ pub(crate) async fn evaluate(
         }),
         settings: settings.clone(),
         plan: plan_rows,
+        people: candidates,
         client_people: client_views,
         brief_note: brief_note.clone(),
         assumed,

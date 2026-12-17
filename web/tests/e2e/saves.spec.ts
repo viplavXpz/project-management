@@ -273,11 +273,11 @@ test('a project goes to the client that is typed, never to one that was there be
 	await page.getByLabel('Project name').fill('Right company');
 	await pickDate(page.getByLabel('Delivery date'), '2030-03-29');
 	const [req] = await Promise.all([
-		page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/projects')),
-		page.getByRole('button', { name: 'Create' }).click()
+		page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/projects/draft')),
+		page.getByRole('button', { name: 'Create project' }).click()
 	]);
-	expect(req.postDataJSON()).toMatchObject({ company_name: 'Falcon Films' });
-	expect(req.postDataJSON().company_id).toBeUndefined();
+	expect(req.postDataJSON()).toMatchObject({ company: { name: 'Falcon Films' } });
+	expect(req.postDataJSON().company.id).toBeUndefined();
 	await expect(page.locator('header').getByText('Falcon Films')).toBeVisible();
 });
 

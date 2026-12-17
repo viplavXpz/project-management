@@ -56,17 +56,18 @@ test('lead creates a project in five fields @ci', async ({ page }) => {
 	await page.getByRole('combobox', { name: 'Company', exact: true }).fill('kestrel films');
 	await page.getByLabel('Project name').fill('Spring film');
 	await pickDate(page.getByLabel('Delivery date'), '2030-03-29');
-	await page.getByLabel(/Client person/).fill('Maya Shah');
-	await page.getByLabel(/Their email/).fill('maya@kestrel.com');
-	// Everything else is one line of defaults; the code is made by itself and never asked for.
-	// UX 2.1: "Plan template" and "Review rounds" on the studio side.
-	const kind = page.getByRole('group', { name: 'Plan and review rounds' });
-	await expect(kind).toContainText('Plan template3D product video');
-	await expect(kind).toContainText('Review rounds included3');
-	await expect(kind).toContainText('Anyone at the client');
+	const person = page.getByTestId('client-person').first();
+	await person.getByLabel('Name', { exact: true }).fill('Maya Shah');
+	await person.getByLabel('Email or WhatsApp number').fill('maya@kestrel.com');
+	// Everything else is the studio's usual, shown and marked; the code is made by itself and never
+	// asked for. UX 2.1: "Plan template" and "Review rounds" on the studio side.
+	await expect(page.getByRole('group', { name: 'Plan template' }).getByRole('button', { name: '3D product video', pressed: true })).toBeVisible();
+	const settings = page.getByTestId('draft-settings');
+	await expect(settings).toContainText('3 review rounds included');
+	await expect(settings).toContainText('Anyone at the client');
 	await expect(page.getByLabel(/code/i)).toHaveCount(0);
 	await expect(page.getByText('The client is told nothing until you send the plan.')).toBeVisible();
-	await page.getByRole('button', { name: 'Create' }).click();
+	await page.getByRole('button', { name: 'Create project' }).click();
 
 	await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/);
 	await expect(page.getByRole('heading', { name: 'Spring film' })).toBeVisible();
@@ -489,9 +490,9 @@ test('a lead takes a project with no template all the way to the client', async 
 	await page.getByRole('combobox', { name: 'Company', exact: true }).fill('Kestrel Films');
 	await page.getByLabel('Project name').fill('Hand-built plan');
 	await pickDate(page.getByLabel('Delivery date'), '2030-04-10');
-	await page.getByRole('button', { name: /^Change these/ }).click();
-	await pickOption(page.getByLabel('Plan template'), 'No plan template');
-	await page.getByRole('button', { name: 'Create' }).click();
+	await page.getByRole('group', { name: 'Plan template' }).getByRole('button', { name: 'No plan template' }).click();
+	await expect(page.getByTestId('draft-row')).toHaveCount(1);
+	await page.getByRole('button', { name: 'Create project' }).click();
 	await expect(page.getByRole('heading', { name: 'Hand-built plan' })).toBeVisible();
 	await page.locator('html[data-hydrated]').waitFor();
 	// The plan is its final delivery on that day; a second one is not offered.

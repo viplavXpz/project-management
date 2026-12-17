@@ -519,6 +519,11 @@ async fn draft_result(
     }
     let preview: DraftPreview = serde_json::from_value(body.clone()).unwrap();
     run.preview = Some(preview);
+    // The people picker is the Create screen's; the model has the studio's people already.
+    let mut body = body;
+    if let Some(o) = body.as_object_mut() {
+        o.remove("people");
+    }
     json!({ "not_used": resolved.notes, "draft": body })
 }
 
