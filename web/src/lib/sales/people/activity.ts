@@ -174,7 +174,8 @@ export function fromWhatsApp(m: WaMessage, name: string, who = '', me: string | 
 	};
 }
 
-/** One email as an Activity item; `brochure` names a brochure sent in it. */
+/** One email as an Activity item; `brochure` names a brochure sent in it (before 17 Dec),
+ *  `files` the template's files it carried (since). */
 export function fromEmail(
 	m: EmailThread['messages'][number],
 	thread: Pick<EmailThread, 'id' | 'subject' | 'mine'>,
@@ -182,7 +183,8 @@ export function fromEmail(
 	brochure: string | null,
 	who = '',
 	senderId: string | null = null,
-	me: string | null = null
+	me: string | null = null,
+	files: string[] = []
 ): ActivityItem {
 	const inbound = m.direction === 'in';
 	const subject = thread.subject || '(no subject)';
@@ -192,7 +194,7 @@ export function fromEmail(
 		group: 'email',
 		icon: 'email',
 		title: inbound ? `Email from ${first(name)}` : brochure !== null ? 'Brochure sent' : 'Email sent',
-		detail: brochure ? `${brochure} · ${subject}` : subject,
+		detail: files.length ? `${files.join(', ')} · ${subject}` : brochure ? `${brochure} · ${subject}` : subject,
 		body: (m.body_text || m.snippet || '').trim(),
 		side: inbound ? 'theirs' : 'ours',
 		by: inbound ? first(name) : byline(senderId, who, me),
@@ -225,6 +227,8 @@ export function mergeActivity(s: ActivitySources): ActivityItem[] {
 	const waIds = new Set(s.whatsapp.map((m) => m.id));
 	const mailIds = new Set(s.threads.flatMap((t) => t.messages.map((m) => m.id)));
 	const brochures = new Map<string, string>();
+	// The files an email carried, by its message (review, 17 Dec: "Email · Brochure.pdf").
+	const files = new Map<string, string[]>();
 	// Who sent a message, as the history names them (a message carries only an id or an address).
 	const senders = new Map<string, string>();
 	const senderIds = new Map<string, string>();
@@ -241,6 +245,8 @@ export function mergeActivity(s: ActivitySources): ActivityItem[] {
 		}
 		if (e.kind === 'email' && ref && mailIds.has(ref)) {
 			if (e.data?.brochure === true) brochures.set(ref, e.summary.replace(/^Brochure sent:\s*/, ''));
+			const carried = e.data?.files;
+			if (Array.isArray(carried) && carried.length) files.set(ref, carried.map(String));
 			if (e.actor_name) senders.set(ref, e.actor_name);
 			continue;
 		}
@@ -249,7 +255,7 @@ export function mergeActivity(s: ActivitySources): ActivityItem[] {
 	const me = s.me ?? null;
 	for (const m of s.whatsapp) items.push(fromWhatsApp(m, s.name, senders.get(m.id) ?? (m.sent_by ? names.get(m.sent_by) : undefined) ?? '', me));
 	for (const t of s.threads)
-		for (const m of t.messages) items.push(fromEmail(m, t, s.name, brochures.get(m.id) ?? null, senders.get(m.id) ?? '', senderIds.get(m.id) ?? null, me));
+		for (const m of t.messages) items.push(fromEmail(m, t, s.name, brochures.get(m.id) ?? null, senders.get(m.id) ?? '', senderIds.get(m.id) ?? null, me, files.get(m.id) ?? []));
 	const horizon = s.horizon ? Date.parse(s.horizon) : null;
 	return items
 		.filter((i) => horizon === null || Date.parse(i.at) >= horizon)

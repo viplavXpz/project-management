@@ -75,7 +75,7 @@ describe('a template’s files (17 Dec: the brochure is the "Brochure" template)
 	it('a_file_is_refused_before_upload_with_the_reason', () => {
 		expect(fileProblem({ name: 'setup.exe', size: 10 }, [])).toMatch(/cannot be sent/);
 		expect(fileProblem({ name: 'big.pdf', size: 16 * 1024 * 1024 }, [])).toBe('big.pdf is larger than 15 MB.');
-		expect(fileProblem({ name: 'more.pdf', size: 9 * 1024 * 1024 }, [{ ...pdf, bytes: 10 * 1024 * 1024 }])).toMatch(/Gmail sends 18 MB/);
+		expect(fileProblem({ name: 'more.pdf', size: 9 * 1024 * 1024 }, [{ ...pdf, bytes: 10 * 1024 * 1024 }])).toMatch(/Gmail sends 17 MB/);
 		expect(fileProblem({ name: 'Deck.PPTX', size: 1024 }, [pdf])).toBeNull();
 		expect(sizeText(40 * 1024)).toBe('40 KB');
 		expect(sizeText(2 * 1024 * 1024)).toBe('2.0 MB');

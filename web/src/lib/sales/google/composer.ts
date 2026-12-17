@@ -69,3 +69,22 @@ export function sendBlock(
 	if (draft.body.trim() === '') return 'Write a message.';
 	return null;
 }
+
+/** A template would replace words the rep typed (anything but what the last template put there,
+ *  untouched): ask first (review, 17 Dec). */
+export function overwritesDraft(current: { subject: string; body: string }, applied: { subject: string; body: string } | null): boolean {
+	if (current.subject.trim() === '' && current.body.trim() === '') return false;
+	if (!applied) return true;
+	return current.subject !== applied.subject || current.body !== applied.body;
+}
+
+/** The Email box can open its composer: a view, Google connected, the person can be emailed and
+ *  nothing else rules email out. A template asked for is dropped otherwise (review, 17 Dec). */
+export function emailBoxOpen(
+	view: { can_send: boolean; why_not?: string | null; google: { state: string } } | null,
+	off: string
+): boolean {
+	if (!view || off) return false;
+	if (view.google.state !== 'connected') return false;
+	return view.can_send || !['no_email', 'opted_out', 'bounced'].includes(view.why_not ?? '');
+}

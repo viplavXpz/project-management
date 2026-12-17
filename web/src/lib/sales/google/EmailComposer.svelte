@@ -8,14 +8,19 @@
 	 * are listed above Send, each can be opened, or taken off this one email. "Email the brochure"
 	 * elsewhere on the lead page asks for a template (`compose-request`); it is chosen here once.
 	 * After an email with files, one click sends the WhatsApp follow-up.
+	 *
+	 * A template never replaces words the rep typed without asking first (review, 17 Dec). A
+	 * large email Gmail is still taking when the request's time runs out answers `202 sending`:
+	 * the box empties and says it shows in Activity once Gmail has it.
 	 */
 	import { postJson } from '$lib/api/client';
 	import Field from '$lib/ui/Field.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import { untrack } from 'svelte';
-	import { applyTemplate, sendBlock, sendRequest, WHY_NOT } from './composer';
+	import { tick, untrack } from 'svelte';
+	import { applyTemplate, overwritesDraft, sendBlock, sendRequest, WHY_NOT } from './composer';
 	import { clearRequest, requestedTemplate } from './compose-request.svelte';
 	import { fileHref, fileLabel } from './files';
 	import FilesFollowUp from './FilesFollowUp.svelte';
@@ -46,6 +51,8 @@
 	let message = $state('');
 	/** The last email went with files: the WhatsApp follow-up is offered. */
 	let sentFiles = $state(false);
+	/** What the last template put in the box: words still as it left them are not the rep's. */
+	let applied: { subject: string; body: string } | null = null;
 	const mutator = createMutator();
 
 	const emailTemplates = $derived(view.templates);
@@ -66,6 +73,28 @@
 		body = d.body;
 		warning = d.warning;
 		files = d.files;
+		applied = { subject: d.subject, body: d.body };
+	}
+
+	/** Choose a template, asking first when it would replace words the rep typed. */
+	async function pickTemplate(id: string) {
+		if (overwritesDraft({ subject, body }, applied)) {
+			const ok = await confirmAction({
+				title: 'Replace what you wrote?',
+				body: 'The template’s subject and message take the place of what is in the box now.',
+				confirmLabel: 'Use the template',
+				cancelLabel: 'Keep my words'
+			});
+			if (!ok) {
+				// The list shows the template still in use.
+				const keep = templateId;
+				templateId = keep === '' ? ' ' : '';
+				await tick();
+				templateId = keep;
+				return;
+			}
+		}
+		choose(id);
 	}
 
 	// "Email the brochure": the template asked for, once.
@@ -74,7 +103,7 @@
 		if (!wanted || !emailTemplates.some((t) => t.id === wanted)) return;
 		untrack(() => {
 			clearRequest();
-			choose(wanted);
+			void pickTemplate(wanted);
 		});
 	});
 
@@ -96,10 +125,11 @@
 		if (blocked) return;
 		message = '';
 		const withFiles = templateId !== '' && files.length > 0;
-		const result = await mutator.run<{ next_action_cleared?: boolean }>(
+		const to = view.address ?? view.name;
+		const result = await mutator.run<{ next_action_cleared?: boolean; state?: string }>(
 			() => postJson(fetch, `/api/sales/email/${personId}/send`, sendRequest({ subject, body, templateId: templateId || null, files }, threadId)),
 			{
-				done: `Email sent to ${view.address ?? view.name}`,
+				done: (d) => (d?.state === 'sending' ? `Sending to ${to}. It shows in Activity once Gmail has it.` : `Email sent to ${to}`),
 				invalidate: false,
 				messages: {
 					...WHY_NOT,
@@ -113,6 +143,7 @@
 					templateId = '';
 					warning = null;
 					files = [];
+					applied = null;
 					sentFiles = withFiles;
 					threadId = null;
 					onsent?.(d?.next_action_cleared === true);
@@ -133,7 +164,7 @@
 	{#if emailTemplates.length > 0}
 		<Field label="Start from a template" optional>
 			{#snippet children(a)}
-				<Select value={templateId} options={[{ value: '', label: 'No template' }, ...emailTemplates.map((t) => ({ value: t.id, label: t.name }))]} onValueChange={choose} testid="email-template" {...a.kit} />
+				<Select value={templateId} options={[{ value: '', label: 'No template' }, ...emailTemplates.map((t) => ({ value: t.id, label: t.name }))]} onValueChange={pickTemplate} testid="email-template" {...a.kit} />
 			{/snippet}
 		</Field>
 	{/if}

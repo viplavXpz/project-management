@@ -35,7 +35,8 @@
 	import { shouldAutoCall, triesLine } from '$lib/sales/day/today';
 	import BookMeeting from '$lib/sales/google/BookMeeting.svelte';
 	import { requestTemplate } from '$lib/sales/google/compose-request.svelte';
-	import { wallClock } from '$lib/sales/people/status-picker';
+	import { canBook, meetingPreset as presetOf } from '$lib/sales/google/book-meeting';
+	import { emailBrochure as brochureState } from '$lib/sales/google/brochure';
 	import MoveDialog from '$lib/sales/people/MoveDialog.svelte';
 	import ApolloFetchButton from '$lib/sales/imports/ApolloFetchButton.svelte';
 	import { canAssign, ownerText } from '$lib/sales/people/assign';
@@ -169,9 +170,11 @@
 
 	/** Book meeting from the menu starts from the lead's meeting day and time when a meeting
 	 *  status already set them (17 Dec: asked once). */
-	const meetingPreset = $derived(
-		person.lane === 'meeting' && person.meeting_at ? wallClock(person.meeting_at, repZone.zone) : { day: '', time: '' }
-	);
+	// Never from a meeting already booked: that one is moved from the meeting line (review,
+	// 17 Dec), and the menu does not offer Book meeting then.
+	const meetingPreset = $derived(presetOf(person, repZone.zone));
+	// "Email the brochure" only once the Brochure template has its PDF (review, 17 Dec).
+	const brochure = $derived(brochureState(person, (data.me.sales_caps ?? []).includes('sales.settings')));
 
 	// ---- Call ----
 	const mainPhone = $derived(person.phones.find((p) => p.is_main) ?? person.phones[0]);
@@ -373,9 +376,9 @@
 	}
 
 	const menu = $derived<MenuEntry[]>([
-		{ label: 'Book meeting', onselect: () => (bookOpen = true) },
+		...(canBook(person) ? [{ label: 'Book meeting', onselect: () => (bookOpen = true) }] : []),
 		// The brochure is the "Brochure" email template with its PDF (17 Dec).
-		...(person.brochure_template_id ? [{ label: 'Email the brochure', onselect: emailBrochure }] : []),
+		brochure.ready ? { label: 'Email the brochure', onselect: emailBrochure } : { label: 'Email the brochure (no PDF yet)', disabled: true },
 		...(canMove ? [{ label: 'Move to…', onselect: () => (moving = true) }] : []),
 		...(canFind ? [{ label: 'Find number and email', onselect: () => void finder?.ask() }] : []),
 		{ label: 'Edit details', onselect: () => edit() },

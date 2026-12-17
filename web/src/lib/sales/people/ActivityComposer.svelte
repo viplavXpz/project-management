@@ -13,7 +13,8 @@
 	import { page } from '$app/state';
 	import ConnectGoogle from '../google/ConnectGoogle.svelte';
 	import EmailComposer from '../google/EmailComposer.svelte';
-	import { WHY_NOT } from '../google/composer';
+	import { WHY_NOT, emailBoxOpen } from '../google/composer';
+	import { clearRequest } from '../google/compose-request.svelte';
 	import type { EmailView } from '../google/types';
 	import Composer from '../whatsapp/Composer.svelte';
 	import type { WaThread } from '../whatsapp/types';
@@ -84,6 +85,13 @@
 	/** The WhatsApp box is ready to write (text or templates): its 24-hour line goes on top. */
 	const waReady = $derived(!waOff && waPhase === 'ready' && wa !== null && composerMode(wa) !== 'blocked');
 	const emailReady = $derived(!!email && email.google.state === 'connected' && !emailBlock);
+	// "Email the brochure" asked for a template, but the Email box cannot open (no address,
+	// Google not connected): drop it, so it never fills the box out of the blue later (review,
+	// 17 Dec).
+	$effect(() => {
+		if (mode !== 'email') return;
+		if (emailOff || (email && !emailBoxOpen(email, emailOff))) clearRequest();
+	});
 </script>
 
 <div class="box" data-testid="activity-composer" data-mode={mode}>
