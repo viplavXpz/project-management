@@ -56,7 +56,8 @@
 					max="20"
 					step="1"
 					inputmode="numeric"
-					value={rounds}
+					value={editor.draft.round_limit ?? ''}
+					placeholder={String(settings?.round_limit ?? 3)}
 					oninput={(e) => {
 						const n = e.currentTarget.valueAsNumber;
 						editor.change({ ...editor.draft, round_limit: Number.isFinite(n) ? n : null }, { typing: true });
@@ -121,7 +122,7 @@
 				/>
 			{/snippet}
 		</Field>
-		{#each issues.filter((x) => x.field !== 'round_limit' && x.field !== 'job_type') as x (x.field)}
+		{#each issues.filter((x) => x.field !== 'round_limit' && x.field !== 'job_type') as x, k (`${x.code}-${x.field}-${k}`)}
 			<p class="bad" role="alert">{issueText(x)}</p>
 		{/each}
 	</div>

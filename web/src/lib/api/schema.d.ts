@@ -7217,12 +7217,13 @@ export interface components {
             access_ends_on?: string | null;
             /**
              * @description One per row of `plan`, in its order: the milestone's working days on which they are
-             *     already booked elsewhere (0 for a row with no dates yet).
+             *     already booked elsewhere (0 for a row with no dates yet). Empty when the plan is too long
+             *     for the bookings to be read: how busy they are is then not known.
              */
             busy_days: number[];
             /**
              * @description One per row of `plan`: the milestone's first working day on which they are free; `null`
-             *     when they are booked on every one, or the row has no dates yet.
+             *     when they are booked on every one, or the row has no dates yet. Empty with `busy_days`.
              */
             free_from: (string | null)[];
             freelancer: boolean;

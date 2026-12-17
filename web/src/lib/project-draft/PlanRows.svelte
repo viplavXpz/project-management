@@ -8,7 +8,7 @@
 	import Combobox from '$lib/ui/Combobox.svelte';
 	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
 	import type { Option } from '$lib/ui/types';
-	import { accept, candidateHint, issueText, peopleOn, rowDates, rowPinned, setPeople, setRowDates, suggestionLabel, suggestionNote, unpinRow } from './draft';
+	import { accept, candidateHint, issueText, peopleOn, planMatches, rowDates, rowPinned, setPeople, setRowDates, suggestionLabel, suggestionNote, unpinRow } from './draft';
 	import type { DraftEditor } from './editor.svelte';
 
 	let { editor, today, canEditPlan, canAssign }: { editor: DraftEditor; today: string; canEditPlan: boolean; canAssign: boolean } = $props();
@@ -16,6 +16,8 @@
 	const preview = $derived(editor.preview);
 	const plan = $derived(preview?.plan ?? []);
 	const people = $derived(preview?.people ?? []);
+	/** Rows are edited by their place: not while the plan shown is another template's. */
+	const editable = $derived(planMatches(editor.draft, preview));
 
 	const kindOf = (k: string) => KIND_LABEL[k as keyof typeof KIND_LABEL] ?? k;
 	const optionsFor = (row: number, start: string | null | undefined): Option[] =>
@@ -47,6 +49,7 @@
 						<span class="num" data-testid="row-dates">{rowDates(r, today)}</span>
 					{:else}
 						<DateRangePicker
+							disabled={!editable}
 							label="Dates of {r.name}"
 							value={{ start: r.start, end: r.end }}
 							text={rowDates(r, today)}
@@ -62,6 +65,7 @@
 				<div class="who">
 					{#if canAssign && people.length > 0}
 						<Combobox
+							disabled={!editable}
 							multiple
 							label="People on {r.name}"
 							placeholder={named(i).length > 0 ? 'Add someone' : 'Choose people'}
@@ -82,7 +86,7 @@
 						{#if offers.length > 0}
 							<p class="offers">
 								{#each offers as s, k (`${s.code}-${s.user_id ?? k}`)}
-									<button type="button" class="btn quiet small" onclick={() => editor.change(accept(editor.draft, s))}>
+									<button type="button" class="btn quiet small" disabled={!editable} onclick={() => editor.change(accept(editor.draft, s))}>
 										<span>{suggestionLabel(s, today)}{#if suggestionNote(s)}<span class="note">{`, ${suggestionNote(s)}`}</span>{/if}</span>
 									</button>
 								{/each}
@@ -95,7 +99,7 @@
 	</ol>
 	{#if preview?.delivery_date}
 		<p class="quiet foot" data-testid="plan-foot">
-			Dates are worked back from the delivery, {rowDay(preview.delivery_date, today)}, over the studio's working days. Change any of them here.
+			Dates are worked back from the delivery, {rowDay(preview.delivery_date, today)}, over the studio's working days.{#if canEditPlan}{' '}Change a milestone's dates here; the final delivery's is the delivery date.{/if}
 		</p>
 	{/if}
 {/if}

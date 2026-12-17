@@ -7,6 +7,7 @@ import {
 	onScreen,
 	peopleOn,
 	pinPlan,
+	planMatches,
 	requestOf,
 	rowDates,
 	rowPinned,
@@ -198,6 +199,8 @@ describe('the words', () => {
 		expect(candidateHint(c, 3, '2027-02-01', TODAY)).toBe('Artist · busy throughout');
 		// No dates yet: nothing about how busy.
 		expect(candidateHint(c, 0, null, TODAY)).toBe('Artist');
+		// Not read (a plan of years): nothing said about it.
+		expect(candidateHint({ ...c, busy_days: [], free_from: [] }, 0, '2027-01-04', TODAY)).toBe('Artist');
 		const fay: DraftCandidate = { user_id: 'u2', name: 'Fay', freelancer: true, access_ends_on: '2027-01-15', busy_days: [0], free_from: ['2027-01-04'] };
 		expect(candidateHint(fay, 0, '2027-01-04', TODAY)).toBe('freelancer until Fri 15 Jan 2027 · free');
 	});
@@ -206,6 +209,23 @@ describe('the words', () => {
 		expect(rowDates({ start: '2026-12-21', end: '2026-12-21' }, TODAY)).toBe('Mon 21 Dec');
 		expect(rowDates({ start: '2026-12-21', end: '2027-01-08' }, TODAY)).toBe('Mon 21 Dec to Fri 8 Jan 2027');
 		expect(rowDates({ start: null, end: null })).toBe('');
+	});
+});
+
+describe('the plan shown is the draft\'s', () => {
+	it('matches_until_another_template_is_picked_and_its_preview_is_back', () => {
+		const p = preview();
+		expect(planMatches({}, p)).toBe(true);
+		expect(planMatches({}, null)).toBe(false);
+		expect(planMatches({ template_id: 't-film' }, p)).toBe(true);
+		expect(planMatches({ template_id: 't-other' }, p)).toBe(false);
+		expect(planMatches({ template_id: null }, p)).toBe(false);
+		const pinned = pinPlan({}, p);
+		expect(planMatches(pinned, p)).toBe(true);
+		// A plan given without its final delivery: the server's added row does not count.
+		const added = preview({ plan: [{ ...p.plan[0] }, { ...p.plan[2], added: true }] });
+		expect(planMatches({ milestones: [{ name: 'Modelling', kind: 'internal' }] }, added)).toBe(true);
+		expect(planMatches({ milestones: [{ name: 'Other', kind: 'internal' }] }, added)).toBe(false);
 	});
 });
 

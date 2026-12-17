@@ -24033,7 +24033,7 @@
               "format": "int32",
               "minimum": 0
             },
-            "description": "One per row of `plan`, in its order: the milestone's working days on which they are\nalready booked elsewhere (0 for a row with no dates yet)."
+            "description": "One per row of `plan`, in its order: the milestone's working days on which they are\nalready booked elsewhere (0 for a row with no dates yet). Empty when the plan is too long\nfor the bookings to be read: how busy they are is then not known."
           },
           "free_from": {
             "type": "array",
@@ -24044,7 +24044,7 @@
               ],
               "format": "date"
             },
-            "description": "One per row of `plan`: the milestone's first working day on which they are free; `null`\nwhen they are booked on every one, or the row has no dates yet."
+            "description": "One per row of `plan`: the milestone's first working day on which they are free; `null`\nwhen they are booked on every one, or the row has no dates yet. Empty with `busy_days`."
           },
           "freelancer": {
             "type": "boolean"

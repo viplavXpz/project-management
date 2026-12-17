@@ -10,7 +10,7 @@
 -->
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { postJson } from '$lib/api/client';
 	import { companyLabel, matchCompany, type CompanyItem } from '$lib/companies/list';
 	import { istToday, rowDay } from '$lib/format';
@@ -21,6 +21,7 @@
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import SuggestInput from '$lib/ui/SuggestInput.svelte';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import ClientPeople from './ClientPeople.svelte';
 	import PlanRows from './PlanRows.svelte';
@@ -56,6 +57,8 @@
 	let ready = $state(false);
 	onMount(() => {
 		ready = true;
+		// The page came without its preview (the server was slow or down): ask again.
+		if (!editor.preview) void editor.refresh();
 		return () => editor.destroy();
 	});
 
@@ -69,6 +72,20 @@
 	const known = $derived(matchCompany(companies, companyText));
 	// Typed or picked from the list, the draft follows the field (a known company by its id).
 	let synced = untrack(() => companyText);
+	// Another draft loaded (Phase 3's described project): the field shows its company, never the last one's.
+	let loaded = untrack(() => editor.loads);
+	$effect(() => {
+		const loads = editor.loads;
+		if (loads === loaded) return;
+		loaded = loads;
+		untrack(() => {
+			const c = editor.draft.company;
+			companyText = synced = c?.id ? nameOfCompany(c.id) || (c.name ?? '') : (c?.name ?? '');
+			tried = false;
+			message = '';
+			files = [];
+		});
+	});
 	$effect(() => {
 		const text = companyText;
 		if (text === synced) return;
@@ -117,7 +134,23 @@
 	const otherIssues = $derived(shown(editor.issues.filter((x) => x.field === 'brief_note' || x.field === 'code' || x.field === 'client_people')).filter((x) => x.blocking));
 
 	// ---- the template
-	const chosenTemplate = $derived(draft.template_id !== undefined ? draft.template_id : (preview?.template?.id ?? null));
+	// Nothing is shown chosen before the server has said which plan this is.
+	const chosenTemplate = $derived(draft.template_id !== undefined ? draft.template_id : preview ? (preview.template?.id ?? null) : undefined);
+	/** Another template: the plan starts again from it, so dates set and people chosen here go. */
+	async function pickTemplate(id: string | null, name: string) {
+		if (id === chosenTemplate) return;
+		const made = (editor.draft.milestones?.some((m) => m.start || m.end) ?? false) || (editor.draft.assignments ?? []).length > 0;
+		if (
+			made &&
+			!(await confirmAction({
+				title: id === null ? 'Start the plan without a template?' : `Use ${name}?`,
+				body: 'The plan starts again: the dates you set and the people you chose are cleared.',
+				confirmLabel: id === null ? 'Start without one' : `Use ${name}`
+			}))
+		)
+			return;
+		editor.change(setTemplate(editor.draft, id));
+	}
 	const usualTemplate = $derived(preview?.assumed.includes('template') ? preview.template?.name : undefined);
 	const creatorOnAll = $derived(preview?.assumed.includes('creator_on_milestones') ?? false);
 	const workingDays = $derived(preview?.delivery_date && preview.delivery_date === draft.delivery_date ? preview.working_days : null);
@@ -168,8 +201,8 @@
 			onOk: async (d) => {
 				if (!d) return;
 				keepBrief(d.id, files);
-				await invalidateAll();
-				await goto(`/projects/${d.id}`);
+				// Every list the new project is in reads again; this page's own draft is not asked for again.
+				await goto(`/projects/${d.id}`, { invalidateAll: true });
 			}
 		});
 		if (result.status === 'error' && result.code === 'draft_invalid' && result.res) {
@@ -213,9 +246,11 @@
 				<DatePicker value={draft.delivery_date ?? ''} label="Delivery date" min={today} {holidays} onValueChange={(v) => editor.change({ ...editor.draft, delivery_date: v || null })} {...a.kit} />
 			{/snippet}
 		</Field>
-		{#each deliveryNotes as x (x.code)}
-			<p class="warn" data-testid="delivery-note" data-code={x.code}>{issueText(x, today)}</p>
-		{/each}
+		<div class="notes" role="status">
+			{#each deliveryNotes as x (x.code)}
+				<p class="warn" data-testid="delivery-note" data-code={x.code}>{issueText(x, today)}</p>
+			{/each}
+		</div>
 		{@render offers(editor.suggestionsAt('delivery_date'))}
 	</div>
 
@@ -226,9 +261,9 @@
 		</div>
 		<div class="chips" role="group" aria-label="Plan template">
 			{#each templates as t (t.id)}
-				<button type="button" class="btn quiet small choice" aria-pressed={chosenTemplate === t.id} onclick={() => editor.change(setTemplate(editor.draft, t.id))}>{t.name}</button>
+				<button type="button" class="btn quiet small choice" aria-pressed={chosenTemplate === t.id} onclick={() => void pickTemplate(t.id, t.name)}>{t.name}</button>
 			{/each}
-			<button type="button" class="btn quiet small choice" aria-pressed={chosenTemplate === null} onclick={() => editor.change(setTemplate(editor.draft, null))}>No plan template</button>
+			<button type="button" class="btn quiet small choice" aria-pressed={chosenTemplate === null} onclick={() => void pickTemplate(null, '')}>No plan template</button>
 		</div>
 		{#if usualTemplate}<p class="quiet" data-testid="usual-template">{usualTemplate} is the usual plan template.</p>{/if}
 		{#each [...templateIssues, ...planIssues] as x (`${x.code}-${x.field}`)}
@@ -345,6 +380,13 @@
 		margin: 0;
 		font: var(--t-head);
 		color: var(--text-strong);
+	}
+	.notes {
+		display: grid;
+		gap: var(--space-1);
+	}
+	.notes:empty {
+		display: none;
 	}
 	.chips,
 	.offers {

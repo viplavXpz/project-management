@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { postJson } from '$lib/api/client';
 	import DraftForm from '$lib/project-draft/DraftForm.svelte';
@@ -16,6 +16,15 @@
 		(body, signal) => postJson(fetch, '/api/projects/draft/preview', body, { signal }),
 		untrack(() => ({ draft: data.draft, preview: data.preview }))
 	);
+	// Another address of this page (`?name=` now, a stored draft later): start from its draft.
+	let shown = untrack(() => data.draft);
+	$effect(() => {
+		const next = data;
+		if (next.draft === shown) return;
+		shown = next.draft;
+		untrack(() => editor.load(next.draft, next.preview));
+	});
+	onDestroy(() => editor.destroy());
 </script>
 
 <svelte:head>

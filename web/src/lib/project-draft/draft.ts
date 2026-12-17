@@ -120,6 +120,20 @@ export function setRowDates(d: ProjectDraft, preview: DraftPreview, row: number,
 	return { ...next, milestones };
 }
 
+/**
+ * The preview shows the plan the draft now holds: its rows can be edited by their place. Not so
+ * for a moment after another template was picked, until its preview arrives.
+ */
+export function planMatches(d: ProjectDraft, preview: DraftPreview | null): boolean {
+	if (!preview) return false;
+	if (d.milestones) {
+		const shown = preview.plan.filter((r, i) => i < d.milestones!.length || !r.added);
+		return shown.length === d.milestones.length && d.milestones.every((m, i) => m.name.trim() === shown[i].name && m.kind === shown[i].kind);
+	}
+	if (d.template_id === undefined) return true;
+	return (d.template_id ?? null) === (preview.template?.id ?? null);
+}
+
 /** The row's dates were set by the person (not worked out from the delivery). */
 export function rowPinned(d: ProjectDraft, row: number): boolean {
 	const m = d.milestones?.[row];
@@ -313,7 +327,8 @@ export function candidateHint(c: DraftCandidate, row: number, rowStart: string |
 	if (c.freelancer) parts.push(c.access_ends_on ? `freelancer until ${rowDay(c.access_ends_on, today)}` : 'freelancer');
 	const busy = c.busy_days[row] ?? 0;
 	const free = c.free_from[row];
-	if (rowStart) {
+	// How busy is said only when the server read it (a plan of years is not looked over).
+	if (rowStart && c.busy_days.length > 0) {
 		if (busy === 0) parts.push('free');
 		else if (!free) parts.push('busy throughout');
 		else if (free !== rowStart) parts.push(`free from ${rowDay(free, today)}`);

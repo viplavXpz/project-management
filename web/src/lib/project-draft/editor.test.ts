@@ -93,6 +93,8 @@ describe('the draft editor', () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(asked.at(-1)).toMatchObject({ name: 'From the helper', client_people: [] });
 		expect(editor.draft).toEqual(draft);
+		// The screen's own fields know a new draft came.
+		expect(editor.loads).toBe(1);
 		// With its preview known, nothing is asked.
 		editor.load({ name: 'Known' }, { ...base, name: 'Known' });
 		await vi.advanceTimersByTimeAsync(0);

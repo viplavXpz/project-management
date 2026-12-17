@@ -16,6 +16,11 @@
 	const rows = $derived<DraftClientPerson[]>(editor.draft.client_people ?? []);
 	/** The rows whose fields were left once: their problems show from then on. */
 	let seen = $state<Record<number, boolean>>({});
+	// Another draft loaded: nothing of the last one was left yet.
+	$effect(() => {
+		void editor.loads;
+		seen = {};
+	});
 
 	function set(i: number, part: Partial<DraftClientPerson>) {
 		const next = rows.map((r, k) => (k === i ? { ...r, ...part } : r));

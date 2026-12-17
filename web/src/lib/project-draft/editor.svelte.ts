@@ -25,6 +25,8 @@ export class DraftEditor {
 	stale = $state(false);
 	/** A preview is on its way. */
 	loading = $state(false);
+	/** Bumped by `load`: the screen's own fields (the company typed, what was shown) start again. */
+	loads = $state(0);
 
 	#call: PreviewCall;
 	#pause: number;
@@ -45,6 +47,8 @@ export class DraftEditor {
 		this.#cancel();
 		this.#asked++;
 		this.loading = false;
+		this.stale = false;
+		this.loads++;
 		this.draft = draft;
 		this.refused = [];
 		this.preview = preview;
@@ -86,11 +90,6 @@ export class DraftEditor {
 		} finally {
 			if (asked === this.#asked) this.loading = false;
 		}
-	}
-
-	/** A preview of the draft as it is now, waiting for any pause still running. */
-	async settle(): Promise<void> {
-		if (this.#timer || this.loading) await this.refresh();
 	}
 
 	/** Every issue, the preview's and Create's, with client rows as the screen numbers them. */

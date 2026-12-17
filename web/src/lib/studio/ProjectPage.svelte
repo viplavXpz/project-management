@@ -158,7 +158,7 @@
 	/** What a new project still lacks, for whoever plans it (AI helper plan, Phase 2). */
 	const leftLine = $derived(
 		!project.archived && !data.previewing && (canEdit || maySend)
-			? leftToDoLine({ milestones, clientPeople: data.projectPeople ? data.projectPeople.people.length : null, planEverSent: plan.ever_sent })
+			? leftToDoLine({ milestones, clientPeople: data.projectPeople ? data.projectPeople.people.filter((x) => x.status !== 'withdrawn').length : null, planEverSent: plan.ever_sent })
 			: ''
 	);
 	onMount(() => {
