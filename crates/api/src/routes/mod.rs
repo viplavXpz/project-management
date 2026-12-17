@@ -46,6 +46,8 @@ pub mod plan_questions;
 pub mod plan_table;
 pub mod plans;
 pub mod preview;
+// AI helper plan, Phase 1: preview and create a whole project.
+pub mod project_draft;
 pub mod project_people;
 pub mod projects;
 // UX redesign S1

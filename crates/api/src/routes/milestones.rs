@@ -69,7 +69,7 @@ pub fn router() -> Router<AppState> {
 }
 
 const NAME_MAX_CHARS: usize = 120;
-pub(super) const MAX_ASSIGNEES: usize = 20;
+pub(crate) const MAX_ASSIGNEES: usize = 20;
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct PersonRef {

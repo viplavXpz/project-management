@@ -11,6 +11,8 @@ pub mod bootstrap;
 pub mod config;
 pub mod cookies;
 pub mod delivery;
+// AI helper plan, Phase 1: the project draft.
+pub mod draft;
 pub mod error;
 // Plan 8: H3 decision-history export (rows, CSV, HTML).
 pub mod export;
@@ -71,6 +73,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::find::router())
         .merge(routes::setup::router())
         .merge(routes::projects::router())
+        .merge(routes::project_draft::router())
         .merge(routes::companies::router())
         .merge(routes::templates::router())
         .merge(routes::calendar::router())

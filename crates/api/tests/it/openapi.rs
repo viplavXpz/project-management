@@ -30,6 +30,9 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         ("/api/find", &["get"]),
         ("/api/setup", &["get"]),
         ("/api/projects", &["get"]),
+        // AI helper plan, Phase 1: the project draft.
+        ("/api/projects/draft/preview", &["post"]),
+        ("/api/projects/draft", &["post"]),
         ("/api/projects/{id}", &["get"]),
         ("/api/projects/{id}/invitations", &["post"]),
         ("/api/admin/invitations/studio", &["post"]),
