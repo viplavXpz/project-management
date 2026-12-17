@@ -22,7 +22,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { api, sendJson } from '$lib/api/client';
-	import { currentZone, formatInstant, clockAt } from '$lib/format';
+	import { STUDIO_ZONE, currentZone, formatInstant, clockAt } from '$lib/format';
 	import { onLive } from '$lib/live/connection.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
@@ -101,7 +101,15 @@
 	} = $props();
 
 	const personId = $derived(person.id);
-	const zone = $derived(currentZone());
+	// The server draws the list in the studio's zone; the first draw in the browser must match it,
+	// or the days (the list's keys) differ from the server's and taking the page over breaks
+	// (seen between 18:30 and 24:00 UTC, when the viewer's day is not India's). The viewer's own
+	// zone follows once the page is the browser's.
+	let mounted = $state(false);
+	onMount(() => {
+		mounted = true;
+	});
+	const zone = $derived(mounted ? currentZone() : STUDIO_ZONE);
 
 	// ---- The history: the page's first page, then older pages on request.
 	let older = $state<TimelineItem[]>([]);
