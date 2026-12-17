@@ -163,7 +163,7 @@ export function bookedMeeting(
 
 /** The plain sentence for each thing that can be missing. */
 export const MISSING_TEXT: Record<BuildError, string> = {
-	follow_up_date_required: 'Pick the day to follow up.',
+	follow_up_date_required: 'Pick the next action’s day.',
 	meeting_time_required: 'Pick the day and time of the meeting.',
 	reason_required: 'Say why it is not going ahead.'
 };

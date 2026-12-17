@@ -563,7 +563,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		await page.goto('/sales/team');
 		await hydrated(page);
 		const row = page.getByTestId('board-row').filter({ hasText: 'Ravi Rep' });
-		await expect.soft(row.getByTestId('board-check')).toHaveText(/[Bb]ehind on follow-ups/);
+		await expect.soft(row.getByTestId('board-check')).toHaveText(/[Bb]ehind on next actions/);
 		await expect.soft(page.getByTestId('board-alerts')).toBeVisible();
 		rec.note(`board alerts: ${(await page.getByTestId('board-alerts').innerText().catch(() => '(none)')).replace(/\s+/g, ' ')}`);
 		await rec.shot(page, 'team-board');

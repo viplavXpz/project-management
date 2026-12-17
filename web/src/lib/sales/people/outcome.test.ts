@@ -217,7 +217,7 @@ describe('review focus 2: a status renamed or removed while the form is open', a
 describe('Save and next says why it is grey (A11Y-5)', () => {
 	it('names what is missing, and says nothing when it can be pressed or is saving', () => {
 		expect(saveWhy({ form: 'connected', ready: false, saving: false, missing: null })).toBe('Choose a status first.');
-		expect(saveWhy({ form: 'connected', ready: false, saving: false, missing: 'Pick the day to follow up.' })).toBe('Pick the day to follow up.');
+		expect(saveWhy({ form: 'connected', ready: false, saving: false, missing: 'Pick the next action’s day.' })).toBe('Pick the next action’s day.');
 		expect(saveWhy({ form: 'connected', ready: true, saving: false, missing: null })).toBe('');
 		expect(saveWhy({ form: 'connected', ready: false, saving: true, missing: null })).toBe('');
 		expect(saveWhy({ form: 'no_answer', ready: false, saving: false, missing: null })).toBe('');
@@ -227,7 +227,7 @@ describe('Save and next says why it is grey (A11Y-5)', () => {
 describe('the line under a chosen status', () => {
 	it('says what saving will do', () => {
 		// Review 8.9: the words follow the outcome; only a call-back is "to call back".
-		expect(statusNote({ needs_follow_up: true, lane: 'working' })).toBe('Pick the day to follow up below.');
+		expect(statusNote({ needs_follow_up: true, lane: 'working' })).toBe('Pick the next action’s day below.');
 		expect(statusNote({ code: 'CB', needs_follow_up: true, lane: 'working' })).toBe('Pick the day to call back below.');
 		expect(statusNote({ needs_follow_up: false, lane: 'meeting' })).toBe('Pick the meeting day below.');
 		expect(statusNote({ needs_follow_up: false, lane: 'closed' })).toContain('takes it out of your queue');

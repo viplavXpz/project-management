@@ -579,7 +579,7 @@ pub fn next_action_summary(
     waiting_for: Option<&str>,
 ) -> String {
     let Some(on) = on else {
-        return "Follow-up cleared".to_string();
+        return "Next action removed".to_string();
     };
     let what = action.unwrap_or(FollowUpAction::Call).label();
     let mut s = format!("Next action: {what} on {}", follow_up_text(on, time));
@@ -614,20 +614,20 @@ pub fn follow_up_text(on: NaiveDate, time: Option<NaiveTime>) -> String {
     }
 }
 
-/// The history line of a follow-up change.
+/// The history line of a change of the next action's day (17 Dec: "Next action", one word).
 pub fn follow_up_summary(
     from: (Option<NaiveDate>, Option<NaiveTime>),
     to: (Option<NaiveDate>, Option<NaiveTime>),
 ) -> String {
     match (from.0, to.0) {
         (Some(a), Some(b)) => format!(
-            "Follow-up changed from {} to {}",
+            "Next action moved from {} to {}",
             follow_up_text(a, from.1),
             follow_up_text(b, to.1)
         ),
-        (None, Some(b)) => format!("Follow-up set to {}", follow_up_text(b, to.1)),
-        (Some(a), None) => format!("Follow-up cleared (was {})", follow_up_text(a, from.1)),
-        (None, None) => "Follow-up cleared".to_string(),
+        (None, Some(b)) => format!("Next action set for {}", follow_up_text(b, to.1)),
+        (Some(a), None) => format!("Next action removed (was {})", follow_up_text(a, from.1)),
+        (None, None) => "Next action removed".to_string(),
     }
 }
 

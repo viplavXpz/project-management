@@ -59,7 +59,7 @@ export function nextStep(
 	const at = time ? ` at ${time}` : '';
 	// By its key, not its name: a studio that renamed Call back still reads "Call back today at 15:00".
 	if (p.status === 'CB') return `Call back ${when}${at}${late}`;
-	return `${p.statusName}, follow up ${when}${at}${late}`;
+	return `${p.statusName}, next action ${when}${at}${late}`;
 }
 
 export type LastNote = string | { text: string; at?: string | null; by?: string | null };

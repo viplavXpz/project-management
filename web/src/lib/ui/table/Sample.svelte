@@ -48,7 +48,7 @@
 		{ id: 'name', label: 'Name', kind: 'text', sortable: true, filterable: true, editable: true, width: 220, minWidth: 120, alwaysShown: true, defaultShown: true },
 		{ id: 'company', label: 'Company', kind: 'text', sortable: true, filterable: true, editable: true, width: 160, minWidth: 100, defaultShown: true },
 		{ id: 'status', label: 'Status', kind: 'choice', sortable: true, filterable: true, editable: true, width: 150, minWidth: 100, defaultShown: true, options: STATUSES },
-		{ id: 'follow_up', label: 'Follow-up', kind: 'date', sortable: true, filterable: true, editable: true, width: 150, minWidth: 110, defaultShown: true, field: 'follow_up_on' },
+		{ id: 'follow_up', label: 'Next action', kind: 'date', sortable: true, filterable: true, editable: true, width: 150, minWidth: 110, defaultShown: true, field: 'follow_up_on' },
 		{ id: 'tries', label: 'Tries', kind: 'number', sortable: true, filterable: true, editable: false, width: 90, minWidth: 70, align: 'end' },
 		{
 			id: 'country',
@@ -163,7 +163,7 @@
 
 	const fields: BulkField[] = [
 		{ id: 'status', label: 'Status', kind: 'choice', options: STATUSES, describe: (v) => STATUSES.find((s) => s.value === v)?.label ?? String(v) },
-		{ id: 'follow_up', label: 'Follow-up', kind: 'date', describe: (v) => (v ? String(v) : 'no date') }
+		{ id: 'follow_up', label: 'Next action', kind: 'date', describe: (v) => (v ? String(v) : 'no date') }
 	];
 	async function onapply(f: BulkField, value: unknown): Promise<BulkResult> {
 		await wait();

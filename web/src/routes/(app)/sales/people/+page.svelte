@@ -28,6 +28,7 @@
 	import {
 		type CompanyValue,
 		type FollowUpValue,
+		nextActionPatch,
 		type PersonRow,
 		type StatusValue,
 		patchField,
@@ -344,7 +345,7 @@
 				return patchPerson(row, v === null ? { company_id: null } : v.id ? { company_id: v.id } : { company_name: v.name });
 			}
 			case 'follow_up':
-				return patchPerson(row, { follow_up_on: (value as FollowUpValue).follow_up_on, follow_up_time: (value as FollowUpValue).follow_up_time });
+				return patchPerson(row, nextActionPatch(value as FollowUpValue));
 			case 'list':
 				return patchPerson(row, { list_id: value ? String(value) : null });
 			case 'country':
@@ -384,7 +385,7 @@
 		if (legacy) return owner;
 		return [
 			{ id: 'status', label: 'Status', actionLabel: 'Change status', kind: 'choice', editor: bulkStatus, describe: (v) => data.statuses.find((s) => s.code === (v as StatusValue).code)?.label ?? 'that status' },
-			{ id: 'follow_up', label: 'Follow-up', actionLabel: 'Set follow-up', kind: 'date', describe: (v) => (v ? rowDay(String(v), today()) : 'no date') },
+			{ id: 'follow_up', label: 'Next action', actionLabel: 'Set next action day', kind: 'date', describe: (v) => (v ? rowDay(String(v), today()) : 'no date') },
 			...owner,
 			{ id: 'list', label: 'List', actionLabel: 'Move to a list', kind: 'choice', options: data.choices.list ?? [], emptyLabel: 'No list', describe: (v) => (v ? (data.choices.list?.find((o) => o.value === v)?.label ?? 'that list') : 'No list') }
 		];
@@ -581,7 +582,7 @@
 	<ApolloFetchButton target={{ person_ids: selected }} notSetUp={data.apolloSetUp === false} onstarted={() => ((selected = []), void rows.refresh())} />
 {/snippet}
 
-<PersonForm bind:open={adding} onsaved={(id) => goto(`/sales/people/${id}`)} />
+<PersonForm bind:open={adding} onsaved={(id) => { toast('Lead added'); void goto(`/sales/people/${id}`); }} />
 
 <style>
 	.search {

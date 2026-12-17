@@ -165,7 +165,7 @@ fn patch_fail(e: PatchError) -> Fail {
         PatchError::NameTaken => coded(StatusCode::CONFLICT, "name_taken"),
         PatchError::FollowUpRequired => unprocessable_msg(
             "follow_up_date_required",
-            "This status needs a follow-up date.",
+            "This status needs a next action day.",
         ),
         PatchError::LeadClosed => unprocessable("lead_closed"),
         PatchError::LeadParked => unprocessable("lead_parked"),
@@ -212,7 +212,7 @@ fn wrap_up_fail(e: WrapUpFail) -> Fail {
 
 fn status_sentence(code: &str) -> &'static str {
     match code {
-        "follow_up_date_required" => "This status needs a follow-up date.",
+        "follow_up_date_required" => "This status needs a next action day.",
         "meeting_time_required" => "A meeting needs a time.",
         "onboard_instead" => "Company onboarded is set by onboarding the company.",
         _ => "That change could not be made.",

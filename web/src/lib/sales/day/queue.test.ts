@@ -29,7 +29,7 @@ describe('Today as one queue', () => {
 	it('keeps the call order and names the sections the way the rep says them', () => {
 		// D1: leads who replied come first; review 8.8: Today's table and the queue share "Follow-ups due".
 		const q = queueSections([section('replied', 1), section('due', 2), section('timed', 1), section('retry', 3), section('fresh', 4)]);
-		expect(q.map((s) => s.heading)).toEqual(['Replied', 'Follow-ups due', 'Timed call-backs', 'Try again', 'Fresh']);
+		expect(q.map((s) => s.heading)).toEqual(['Replied', 'Next actions due', 'Timed call-backs', 'Try again', 'Fresh']);
 	});
 	it('leaves out a section with nobody in it (no empty boxes)', () => {
 		const q = queueSections([section('due', 0), section('timed', 1), section('retry', 0), section('fresh', 2)]);
@@ -124,7 +124,7 @@ describe('lines of a row', () => {
 
 describe('done today', () => {
 	it('says what was set, and until when', () => {
-		expect(doneLine({ status_label: 'Call back', follow_up_on: '2026-12-14', follow_up_time: '10:30:00' })).toBe('Call back, follow up Mon 14 Dec, 10:30');
+		expect(doneLine({ status_label: 'Call back', follow_up_on: '2026-12-14', follow_up_time: '10:30:00' })).toBe('Call back, next action Mon 14 Dec, 10:30');
 		expect(doneLine({ status_label: 'Not interested', follow_up_on: null, follow_up_time: null })).toBe('Not interested');
 		expect(doneLine({ status_label: null, follow_up_on: null, follow_up_time: null })).toBe('');
 	});

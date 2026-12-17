@@ -13,8 +13,8 @@ export interface QuickView {
 }
 
 export const QUICK_VIEWS: readonly QuickView[] = [
-	{ name: 'No follow-up set', column: 'follow_up', cond: 'empty' },
-	{ name: 'Follow-up is late', column: 'follow_up', cond: 'late' }
+	{ name: 'No next action set', column: 'follow_up', cond: 'empty' },
+	{ name: 'Next action is late', column: 'follow_up', cond: 'late' }
 ];
 
 /** The built-in view `base` with the quick view's one filter on and its name; null when the table has no such column. */

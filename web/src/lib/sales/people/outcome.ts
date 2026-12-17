@@ -142,7 +142,7 @@ export function statusNote(def: { code?: string; needs_follow_up: boolean; lane:
 	if (def.lane === 'closed') return 'Saving closes this lead and takes it out of your queue.';
 	if (def.lane === 'meeting') return 'Pick the meeting day below.';
 	// The words follow the outcome (review 8.9): only a call-back is "to call back".
-	if (def.needs_follow_up) return def.code === 'CB' ? 'Pick the day to call back below.' : 'Pick the day to follow up below.';
+	if (def.needs_follow_up) return def.code === 'CB' ? 'Pick the day to call back below.' : 'Pick the next action’s day below.';
 	return '';
 }
 

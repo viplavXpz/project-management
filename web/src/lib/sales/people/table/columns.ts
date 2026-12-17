@@ -46,10 +46,41 @@ export interface StatusValue {
 	lost_reason?: string | null;
 }
 
-/** What the Follow-up editor saves. */
+/** What the Next action editor saves (and an Undo sends back): the day and time, and what to do
+ *  and what we wait for when they are part of the change. */
 export interface FollowUpValue {
 	follow_up_on: string | null;
 	follow_up_time: string | null;
+	follow_up_action?: string | null;
+	waiting_for?: string | null;
+}
+
+/** The Next action editor's answer: null when nothing changed. Do and Waiting for go with it only
+ *  when they changed (a closed lead's day can still be moved), never with a removed day. */
+export function nextActionValue(
+	row: Pick<PersonRow, 'follow_up_on' | 'follow_up_time' | 'follow_up_action' | 'waiting_for'>,
+	f: { day: string; time: string; action: string; waitingFor: string }
+): FollowUpValue | null {
+	const on = f.day || null;
+	const time = on && f.time ? f.time : null;
+	const value: FollowUpValue = { follow_up_on: on, follow_up_time: time };
+	const was = { action: row.follow_up_action || 'call', waiting: row.waiting_for?.trim() ?? '' };
+	if (on && f.action !== was.action) value.follow_up_action = f.action;
+	if (on && f.waitingFor.trim() !== was.waiting) value.waiting_for = f.waitingFor.trim() || null;
+	const same =
+		on === (row.follow_up_on ?? null) &&
+		time === ((row.follow_up_time ?? '').slice(0, 5) || null) &&
+		value.follow_up_action === undefined &&
+		value.waiting_for === undefined;
+	return same ? null : value;
+}
+
+/** The PATCH fields of a Next action value (and of its Undo, which names every part). */
+export function nextActionPatch(v: FollowUpValue): Record<string, unknown> {
+	const out: Record<string, unknown> = { follow_up_on: v.follow_up_on, follow_up_time: v.follow_up_time };
+	if (v.follow_up_on && v.follow_up_action !== undefined) out.follow_up_action = v.follow_up_action;
+	if (v.follow_up_on && v.waiting_for !== undefined) out.waiting_for = v.waiting_for;
+	return out;
 }
 
 /** What the Company editor saves: a company that exists, a new name, or none. */
@@ -117,7 +148,7 @@ export const noteText = (row: PersonRow): string => {
 	return t.split('\n')[0].trim();
 };
 
-/** The follow-up in words: "Mon 14 Dec", "Mon 14 Dec, 10:30"; '' when none. An Email or
+/** The next action in words: "Mon 14 Dec", "Mon 14 Dec, 10:30"; '' when none. An Email or
  *  WhatsApp action, and what we wait for, follow it: "Mon 14 Dec · Email · waiting for a reply to
  *  my email" (CRM feedback, 14 Dec). */
 export function followUpText(
@@ -132,11 +163,11 @@ export function followUpText(
 	return [when, action, waiting].filter(Boolean).join(' · ');
 }
 
-/** The phone row's second line: company and job, "Follow-up Mon 14 Dec", the owner (when it is someone else). One string, joined with " · " (a space typed after a template block is lost). */
+/** The phone row's second line: company and job, "Next action Mon 14 Dec", the rep (when it is someone else). One string, joined with " · " (a space typed after a template block is lost). */
 export function phoneSecondLine(row: PersonRow, today: string, owner = ''): string {
 	const where = [row.company_name, row.job_title].filter(Boolean).join(' · ') || 'No company';
 	const next = followUpText(row, today);
-	return [where, next ? `Follow-up ${next}` : '', owner].filter(Boolean).join(' · ');
+	return [where, next ? `Next action ${next}` : '', owner].filter(Boolean).join(' · ');
 }
 
 const dayOfInstant = (at: string | null | undefined, today: string): string => (at ? rowDay(instantDay(at), today) : '');
@@ -201,17 +232,17 @@ export function peopleColumns(ctx: PeopleContext): Def[] {
 		base({ id: 'stage', label: 'Stage', kind: 'choice', width: 120, minWidth: 90, field: 'lane', options: STAGE_OPTIONS }),
 		edit({
 			id: 'follow_up',
-			label: 'Follow-up',
+			label: 'Next action',
 			kind: 'date',
 			width: 170,
 			minWidth: 120,
 			defaultShown: true,
 			field: 'follow_up_on',
-			emptyWord: 'No follow-up',
+			emptyWord: 'No next action',
 			tone: (r) => (isLate(r, ctx.today()) ? 'late' : undefined),
-			value: (r): FollowUpValue => ({ follow_up_on: r.follow_up_on, follow_up_time: r.follow_up_time }),
+			value: (r): FollowUpValue => ({ follow_up_on: r.follow_up_on, follow_up_time: r.follow_up_time, follow_up_action: r.follow_up_action ?? null, waiting_for: r.waiting_for ?? null }),
 			text: (r) => followUpText(r, ctx.today()),
-			toPatch: (v) => ({ follow_up_on: (v as FollowUpValue).follow_up_on, follow_up_time: (v as FollowUpValue).follow_up_time }) as Partial<PersonRow>,
+			toPatch: (v) => nextActionPatch(v as FollowUpValue) as Partial<PersonRow>,
 			describe: (v) => {
 				const f = v as FollowUpValue;
 				return f?.follow_up_on ? followUpText(f as PersonRow, ctx.today()) : 'no date';

@@ -78,7 +78,7 @@ describe('laneChangeAsk', () => {
 		expect(laneChangeAsk({ lane: 'working', people: 1 }, 'meeting')!.confirmLabel).toBe('Move 1 person');
 	});
 	it('closed_also_clears_the_follow_up_dates', () => {
-		expect(laneChangeAsk({ lane: 'working', people: 3 }, 'closed')!.body).toBe('3 people are on this status. They move to Closed with it. Their follow-up dates are cleared.');
+		expect(laneChangeAsk({ lane: 'working', people: 3 }, 'closed')!.body).toBe('3 people are on this status. They move to Closed with it. Their next actions are cleared.');
 	});
 });
 

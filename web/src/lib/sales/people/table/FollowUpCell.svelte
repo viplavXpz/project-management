@@ -1,15 +1,17 @@
 <script lang="ts">
 	/**
-	 * The Follow-up cell's editor: a day (with Tomorrow, 3 days, Next week) and an optional time,
-	 * saved together; "Remove the date" clears both. A status that needs a date refuses to lose it
-	 * (the server's sentence is shown).
+	 * The Next action cell's editor (17 Dec: the lead page's Set next action, in the table): the
+	 * day (with Tomorrow, 3 days, Next week) and an optional time, what to do and what we are
+	 * waiting for, saved together. "Remove the next action" clears it. A status that needs a date
+	 * refuses to lose it (the server's sentence is shown). What to do and what we wait for are only
+	 * sent when they change, so moving the day of a closed lead still works as before.
 	 */
-	import { timeOptions } from '$lib/admin/hours';
-	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
-	import Select from '$lib/ui/Select.svelte';
 	import { followUpChips } from '../status-picker';
-	import type { FollowUpValue, PersonRow } from './columns';
+	import NextActionGroup from '../NextActionGroup.svelte';
+	import type { NextAction } from '../next-action';
+	import { loadStatuses } from '../statuses';
+	import { nextActionValue, type FollowUpValue, type PersonRow } from './columns';
 
 	let { row, today, editor }: {
 		row: PersonRow;
@@ -25,42 +27,48 @@
 	let day = $state(row.follow_up_on ?? '');
 	// svelte-ignore state_referenced_locally
 	let time = $state((row.follow_up_time ?? '').slice(0, 5));
-	const times = $derived(timeOptions(time ? [time] : []));
+	// svelte-ignore state_referenced_locally
+	let action = $state<NextAction>(row.follow_up_action === 'email' || row.follow_up_action === 'whatsapp' ? row.follow_up_action : 'call');
+	// svelte-ignore state_referenced_locally
+	let waitingFor = $state(row.waiting_for ?? '');
+	let options = $state<string[]>([]);
 	const chips = $derived(followUpChips(today));
 
-	function save(value: FollowUpValue) {
+	$effect(() => {
+		void loadStatuses(fetch)
+			.then((s) => (options = s.waiting_for ?? []))
+			.catch(() => {});
+	});
+
+	function save(value: FollowUpValue | null) {
 		open = false;
-		if ((value.follow_up_on ?? null) === (row.follow_up_on ?? null) && (value.follow_up_time ?? null) === ((row.follow_up_time ?? '').slice(0, 5) || null)) return editor.cancel();
+		if (value === null) return editor.cancel();
 		editor.save(value, 'stay');
 	}
 </script>
 
 <Dialog
 	bind:open
-	title="Follow-up for {row.name}"
-	description="The day to call again, and the time if it matters."
+	title="Next action for {row.name}"
+	description="What to do next, and when."
 	onOpenChange={(o) => {
 		if (!o) editor.cancel();
 	}}
 >
 	<form
-		class="form"
+		class="ui-form"
+		novalidate
 		onsubmit={(e) => {
 			e.preventDefault();
-			save({ follow_up_on: day || null, follow_up_time: day && time ? time : null });
+			save(nextActionValue(row, { day, time, action, waitingFor }));
 		}}
 		data-testid="follow-up-form"
 	>
-		<div class="line">
-			{#each chips as c (c.label)}
-				<button type="button" class="btn quiet" aria-pressed={day === c.date} onclick={() => (day = c.date)}>{c.label}</button>
-			{/each}
-			<DatePicker bind:value={day} label="Follow-up day" min={today} {today} placeholder="Pick" />
-			<div class="time"><Select bind:value={time} label="Follow-up time" placeholder="Any time" options={times} /></div>
-		</div>
-		<div class="actions">
-			<button type="button" class="btn quiet" onclick={() => save({ follow_up_on: null, follow_up_time: null })} data-testid="follow-up-remove">Remove the date</button>
-			<span class="spacer"></span>
+		<NextActionGroup bind:day bind:time bind:action bind:waitingFor {options} {today} {chips} />
+		<div class="ui-dialog__actions">
+			{#if row.follow_up_on}
+				<button type="button" class="btn text remove" onclick={() => save({ follow_up_on: null, follow_up_time: null })} data-testid="follow-up-remove">Remove the next action</button>
+			{/if}
 			<button type="button" class="btn quiet" onclick={() => editor.cancel()}>Cancel</button>
 			<button type="submit" class="btn" data-testid="follow-up-save">Save</button>
 		</div>
@@ -68,25 +76,13 @@
 </Dialog>
 
 <style>
-	.form {
-		display: grid;
-		gap: var(--space-4);
+	/* Remove stands apart, at the start of the row (on a phone it goes last, under the rest). */
+	.remove {
+		margin-right: auto;
 	}
-	.line {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2);
-		align-items: center;
-	}
-	.time {
-		width: 9rem;
-	}
-	.actions {
-		display: flex;
-		gap: var(--space-2);
-		align-items: center;
-	}
-	.spacer {
-		flex: 1;
+	@media (max-width: 767px) {
+		.remove {
+			margin-right: 0;
+		}
 	}
 </style>

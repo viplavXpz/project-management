@@ -142,7 +142,7 @@ fn left_out_message(reason: &str) -> &'static str {
     match reason {
         "not_yours" => "are not yours",
         "already_so" => "already have that",
-        "needs_date" => "need a follow-up date",
+        "needs_date" => "need a next action day",
         _ => "were left as they are",
     }
 }
@@ -206,7 +206,7 @@ async fn bulk_change(
             follow_up_time,
         } => {
             let on = follow_up_on
-                .ok_or_else(|| invalid_change("A follow-up change names a date or null."))?;
+                .ok_or_else(|| invalid_change("A next action change names a date or null."))?;
             if on.is_none() && follow_up_time.is_some() {
                 return Err(invalid_change("A time needs a date."));
             }

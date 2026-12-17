@@ -47,7 +47,7 @@ async function stampOf(row: PersonRow): Promise<string> {
 /** The fields of a person's answer that the table's row has too. */
 const KEEP = [
 	'updated_at', 'name', 'job_title', 'company_id', 'company_name', 'status', 'status_code', 'status_label', 'lane',
-	'follow_up_on', 'follow_up_time', 'owner_id', 'owner_name', 'sdr_id', 'sdr_name', 'main_phone', 'country', 'time_zone',
+	'follow_up_on', 'follow_up_time', 'follow_up_action', 'waiting_for', 'owner_id', 'owner_name', 'sdr_id', 'sdr_name', 'main_phone', 'country', 'time_zone',
 	'tries', 'parked', 'email', 'linkedin_url', 'location', 'list_id', 'list_name', 'data_source', 'do_not_contact',
 	'whatsapp_opt_out', 'email_opt_out'
 ] as const;
@@ -104,7 +104,7 @@ export async function assignPerson(row: PersonRow, to: string | null): Promise<v
 	forgetStamp(row.id);
 }
 
-/** The person's detail: numbers and colleagues (the Owner cell counts the people who move). */
+/** The person's detail: numbers and colleagues (the Rep cell counts the leads who move). */
 export const personDetail = (id: string) => expectOk<PersonDetail>(() => api(fetch, `/api/sales/people/${id}`));
 
 /** A failed request as an `Error` with the sentence to show, the server's `code` and the HTTP status (Rows reads both to drop a stale cursor). */

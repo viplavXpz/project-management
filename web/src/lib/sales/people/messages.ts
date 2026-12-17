@@ -21,7 +21,7 @@ export const PEOPLE_MESSAGES: Record<string, string> = {
 	one_company: 'Choose a company or type a new one, not both.',
 	empty_note: 'Write something first.',
 	invalid_note: 'That note is too long.',
-	follow_up_date_required: 'Pick the day to follow up.',
+	follow_up_date_required: 'Pick the next action’s day.',
 	meeting_time_required: 'Pick the day and time of the meeting.',
 	reason_required: 'Say why it is not going ahead.',
 	status_gone: 'That status was removed. Pick another.',

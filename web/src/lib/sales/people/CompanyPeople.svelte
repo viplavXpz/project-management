@@ -7,6 +7,7 @@
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import Status from '$lib/ui/Status.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
 	import LeadStatus from './table/LeadStatus.svelte';
 	import { colleagueStatus } from './colleague-status';
 	import { loadStatuses } from './statuses';
@@ -44,11 +45,11 @@
 </script>
 
 <div class="people" data-testid="company-people">
-	<List label="Leads" count={people.length} columns={showOwner ? { name: 'Lead', detail: 'Job title', next: 'Rep', date: anyDate ? 'Follow-up' : undefined, status: 'Status', statusWidth: '15rem' } : undefined}>
+	<List label="Leads" count={people.length} columns={showOwner ? { name: 'Lead', detail: 'Job title', next: 'Rep', date: anyDate ? 'Next action' : undefined, status: 'Status', statusWidth: '15rem' } : undefined}>
 		{#snippet side()}<button type="button" class="btn quiet" onclick={() => (adding = true)} data-testid="add-colleague" aria-label="Add lead at {companyName}">Add lead</button>{/snippet}
 		{#snippet empty()}<EmptyState line="Nobody else at {companyName} yet." />{/snippet}
 		{#each people as p (p.id)}
-			<ListRow name={p.name} href="/sales/people/{p.id}" statusWidth="15rem" detail={p.job_title ?? ''} next={showOwner ? (p.owner_name ?? 'Nobody') : undefined} date={anyDate ? (p.follow_up_on ? `Follow-up ${rowDay(p.follow_up_on)}` : '') : undefined} testid="colleague-row">
+			<ListRow name={p.name} href="/sales/people/{p.id}" statusWidth="15rem" detail={p.job_title ?? ''} next={showOwner ? (p.owner_name ?? 'Nobody') : undefined} date={anyDate ? (p.follow_up_on ? `Next action ${rowDay(p.follow_up_on)}` : '') : undefined} testid="colleague-row">
 				{#snippet status()}
 					{#if p.parked}<Status kind="neutral" text="Parked{colleagueStatus(p, labels) ? `: ${colleagueStatus(p, labels)}` : ''}" />
 					{:else if colleagueStatus(p, labels) || lateOf(p)}<LeadStatus label={colleagueStatus(p, labels)} late={lateOf(p)} />{/if}
@@ -65,7 +66,7 @@
 	{/if}
 </div>
 
-<PersonForm bind:open={adding} {companyId} {companyName} onsaved={(id) => goto(`/sales/people/${id}`)} />
+<PersonForm bind:open={adding} {companyId} {companyName} onsaved={(id) => { toast('Lead added'); void goto(`/sales/people/${id}`); }} />
 
 <style>
 	.people {

@@ -23,7 +23,7 @@ describe('rowsOf', () => {
 	it('keeps the server order, one group per section that has somebody, Done today last', () => {
 		const rows = rowsOf(today);
 		expect(rows.map((r) => [r.id, r.section.label])).toEqual([
-			['a', 'Follow-ups due'],
+			['a', 'Next actions due'],
 			['b', 'Fresh'],
 			['c', 'Fresh'],
 			['d', 'Done today']

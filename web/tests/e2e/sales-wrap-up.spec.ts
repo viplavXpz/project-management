@@ -168,7 +168,7 @@ test('Escape in the date picker closes the picker only; the form keeps what was 
 	const form = page.getByTestId('outcome-form');
 	await form.getByTestId('status-CB').click();
 	await form.getByTestId('wrapup-remark').fill('Call after the trade fair.');
-	await form.getByRole('button', { name: /^Follow-up day/ }).click();
+	await form.getByRole('button', { name: /^Next action day/ }).click();
 	await expect(page.locator('.ui-cal')).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(page.locator('.ui-cal')).toHaveCount(0);

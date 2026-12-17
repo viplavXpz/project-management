@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * What a status asks for beyond its name: the day to follow up (and a time), the meeting's day
+	 * What a status asks for beyond its name: the next action's day (and a time), the meeting's day
 	 * and time, the reason it is not going ahead. The rules are the lead's page's own
 	 * (`status-picker.ts`: `buildStatusBody`), so a cell and a bulk edit refuse exactly what the
 	 * page refuses. Shared by the Status cell (in a dialog) and the bulk bar (in its panel).
@@ -15,7 +15,9 @@
 	import NextActionFields from '../NextActionFields.svelte';
 	import type { NextActionFields as NextFields } from '../next-action';
 
-	let { def, from = '', lostReasons = [], today, submitLabel = 'Save', onsubmit, oncancel, person = null, waitingOptions = [] }: {
+	let { def, from = '', lostReasons = [], today, submitLabel = 'Save', onsubmit, oncancel, person = null, waitingOptions = [], inDialog = false }: {
+		/** In a dialog (the Status cell): the dialog's action row, stuck to the phone sheet's foot. */
+		inDialog?: boolean;
 		/** One lead (the cell): its next action is offered to keep or remove (CRM feedback, 14 Dec). */
 		person?: NextFields | null;
 		/** The studio's "Waiting for" list. */
@@ -48,14 +50,14 @@
 
 <form class="form" onsubmit={submit} novalidate data-testid="status-form">
 	{#if def.needs_follow_up}
-		<div class="row" role="group" aria-label="Follow up">
-			<span class="label">Follow up</span>
+		<div class="row" role="group" aria-label="Next action">
+			<span class="label">Next action</span>
 			<div class="line">
 				{#each chips as c (c.label)}
-					<button type="button" class="btn quiet" aria-pressed={input.followUpOn === c.date} onclick={() => (input.followUpOn = c.date)}>{c.label}</button>
+					<button type="button" class="btn quiet choice" aria-pressed={input.followUpOn === c.date} onclick={() => (input.followUpOn = c.date)}>{c.label}</button>
 				{/each}
-				<DatePicker bind:value={input.followUpOn} label="Follow-up day" min={today} {today} placeholder="Pick" />
-				<div class="time"><Select bind:value={input.followUpTime} label="Follow-up time" placeholder="Any time" options={times} /></div>
+				<DatePicker bind:value={input.followUpOn} label="Next action day" min={today} {today} placeholder="Pick" />
+				<div class="time"><Select bind:value={input.followUpTime} label="Next action time" placeholder="Any time" options={times} /></div>
 			</div>
 		</div>
 		<NextActionFields bind:action={input.action} bind:waitingFor={input.waitingFor} options={waitingOptions} />
@@ -73,7 +75,7 @@
 		</div>
 	{/if}
 	{#if missing}<p class="missing" role="alert">{missing}</p>{/if}
-	<div class="actions">
+	<div class={inDialog ? 'ui-dialog__actions' : 'actions'}>
 		<button type="button" class="btn quiet" onclick={oncancel}>Cancel</button>
 		<button type="submit" class="btn" data-testid="status-form-save">{submitLabel}</button>
 	</div>

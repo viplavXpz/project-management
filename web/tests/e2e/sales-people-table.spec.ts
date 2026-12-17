@@ -46,7 +46,7 @@ test.describe('the sales lead, at a desk', () => {
 		await open(page, f.lead.email);
 		await expect(page.getByRole('grid', { name: 'Leads' })).toBeVisible();
 		// UX 2.1: the rep responsible for a lead is its "Rep" (was "Owner").
-		for (const label of ['Name', 'Company', 'Job title', 'Status', 'Follow-up', 'Last note', 'Rep']) {
+		for (const label of ['Name', 'Company', 'Job title', 'Status', 'Next action', 'Last note', 'Rep']) {
 			await expect(page.getByRole('columnheader', { name: new RegExp(label) }).first()).toBeVisible();
 		}
 		await expect(page.getByTestId('page-meta')).toContainText('leads');
@@ -129,7 +129,7 @@ test.describe('the sales lead, at a desk', () => {
 		await expect(form).toBeVisible();
 		// Saving without a day is refused in plain words and nothing is sent.
 		await page.getByTestId('status-form-save').click();
-		await expect(form.getByRole('alert')).toHaveText('Pick the day to follow up.');
+		await expect(form.getByRole('alert')).toHaveText('Pick the next action’s day.');
 		await form.getByRole('button', { name: 'Tomorrow' }).click();
 		await page.getByTestId('status-form-save').click();
 		await expect(form).toBeHidden();
@@ -195,13 +195,13 @@ test.describe('the sales lead, at a desk', () => {
 		}
 	});
 
-	test('Follow-up takes a day and a time together; Remove the date clears it', async ({ page }) => {
+	test('Next action takes a day and a time together', async ({ page }) => {
 		await open(page, f.lead.email);
 		await head(page, 'follow_up').waitFor();
 		await cell(page, 0, 'follow_up').dblclick();
 		const form = page.getByTestId('follow-up-form');
 		await form.getByRole('button', { name: 'Tomorrow' }).click();
-		await pickOption(form.getByRole('combobox', { name: 'Follow-up time' }), '10:30');
+		await pickOption(form.getByRole('combobox', { name: 'Next action time' }), '10:30');
 		await page.getByTestId('follow-up-save').click();
 		await expect(cell(page, 0, 'follow_up')).toContainText('10:30');
 	});
@@ -243,7 +243,7 @@ test.describe('the sales lead, at a desk', () => {
 		const ask = page.getByRole('dialog').filter({ hasText: /Change the follow-up of 2 leads to / });
 		await expect(ask).toBeVisible();
 		await ask.getByRole('button', { name: 'Change' }).click();
-		await expect(page.getByText(/Follow-up changed for 2 leads/)).toBeVisible();
+		await expect(page.getByText(/Next action changed for 2 leads/)).toBeVisible();
 		expect(await followUps()).not.toEqual(was);
 		await page.getByRole('button', { name: 'Undo' }).click();
 		await expect(page.getByText(/Put back 2 leads/)).toBeVisible();

@@ -21,7 +21,7 @@ export const TARGETS: { value: Target; label: string }[] = [
 	{ value: 'data_source', label: 'Data source' },
 	{ value: 'lead_category', label: 'Lead category' },
 	{ value: 'status', label: 'Status' },
-	{ value: 'follow_up_date', label: 'Follow-up date' },
+	{ value: 'follow_up_date', label: 'Next action date' },
 	{ value: 'remarks', label: 'Remarks' },
 	{ value: 'call_date', label: 'Call date' },
 	{ value: 'latest_call_date', label: 'Latest call date' },
