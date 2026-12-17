@@ -177,10 +177,7 @@ pub async fn decide(
                     sp.commit().await?;
                     ("created", Some(id), true)
                 }
-                Err(sqlx::Error::Database(d))
-                    if d.code()
-                        .is_some_and(|c| c.starts_with("22") || c.starts_with("23")) =>
-                {
+                Err(e) if super::write::row_failure(&e) => {
                     sp.rollback().await?;
                     return Err(ReviewError::CannotSave);
                 }
@@ -342,19 +339,35 @@ struct Waiting {
     people: Vec<Uuid>,
 }
 
-/// The waiting rows that [`safe_to_close`] lets close without a person looking.
-async fn safe_rows(conn: &mut PgConnection, job: &ImportJob) -> Result<Vec<Waiting>, sqlx::Error> {
-    let rows: Vec<(i32, serde_json::Value, Option<String>, Vec<Uuid>)> = sqlx::query_as(
+/// The waiting rows that [`safe_to_close`] lets close without a person looking. `lock`: take
+/// them for update (to close them); the count reads without locking, so it works in a
+/// read-only transaction.
+async fn safe_rows(
+    conn: &mut PgConnection,
+    job: &ImportJob,
+    lock: bool,
+) -> Result<Vec<Waiting>, sqlx::Error> {
+    let rows: Vec<(i32, serde_json::Value, Option<String>, Vec<Uuid>)> = sqlx::query_as(&format!(
         "select n, data, reason, matches from app.sales_import_rows \
          where job_id = $1 and outcome = 'review' and reason = $2 \
-           and cardinality(matches) = 1 order by n for update",
-    )
+           and cardinality(matches) = 1 order by n{}",
+        if lock { " for update" } else { "" }
+    ))
     .bind(job.id)
     .bind(ReviewReason::StatusWouldChange.as_str())
     .fetch_all(&mut *conn)
     .await?;
     let mapping = job.mapping();
     let names = people::status_names(conn).await?;
+    // Which of the matched leads the caller sees, in one read.
+    let all: Vec<Uuid> = rows.iter().flat_map(|r| r.3.iter().copied()).collect();
+    let seen: std::collections::HashSet<Uuid> =
+        sqlx::query_scalar("select id from app.sales_people where id = any($1)")
+            .bind(&all)
+            .fetch_all(&mut *conn)
+            .await?
+            .into_iter()
+            .collect();
     let mut out = Vec::new();
     for (n, data, reason, matches) in rows {
         let Some(reason) = reason.as_deref().and_then(ReviewReason::parse) else {
@@ -364,11 +377,7 @@ async fn safe_rows(conn: &mut PgConnection, job: &ImportJob) -> Result<Vec<Waiti
             continue;
         };
         let row = map_staged(&staged, &mapping, &names);
-        let people: Vec<Uuid> = briefs(conn, &matches)
-            .await?
-            .into_iter()
-            .map(|b| b.id)
-            .collect();
+        let people: Vec<Uuid> = matches.into_iter().filter(|m| seen.contains(m)).collect();
         if safe_to_close(reason, people.len(), &row) {
             out.push(Waiting {
                 n,
@@ -383,7 +392,7 @@ async fn safe_rows(conn: &mut PgConnection, job: &ImportJob) -> Result<Vec<Waiti
 
 /// How many waiting rows "Close safe conflicts" would close now.
 pub async fn safe_count(conn: &mut PgConnection, job: &ImportJob) -> Result<i64, sqlx::Error> {
-    Ok(safe_rows(conn, job).await?.len() as i64)
+    Ok(safe_rows(conn, job, false).await?.len() as i64)
 }
 
 /// "Close safe conflicts": every waiting row whose only doubt is another status for one lead is
@@ -396,7 +405,7 @@ pub async fn close_safe(
     now: DateTime<Utc>,
 ) -> Result<i64, sqlx::Error> {
     lock_imports(&mut *conn, job.studio()).await?;
-    let rows = safe_rows(conn, job).await?;
+    let rows = safe_rows(conn, job, true).await?;
     if rows.is_empty() {
         return Ok(0);
     }

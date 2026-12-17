@@ -29,7 +29,13 @@ pub async fn undo(
     job: &ImportJob,
     now: DateTime<Utc>,
 ) -> Result<Undone, sqlx::Error> {
+    super::write::lock_imports(&mut *conn, job.studio()).await?;
     let (created, removable) = split(conn, job.id).await?;
+    // The decisions made in this import's review are forgotten with it.
+    sqlx::query("delete from app.sales_import_memory where job_id = $1")
+        .bind(job.id)
+        .execute(&mut *conn)
+        .await?;
     let removed = sqlx::query("delete from app.sales_people where id = any($1)")
         .bind(&removable)
         .execute(&mut *conn)

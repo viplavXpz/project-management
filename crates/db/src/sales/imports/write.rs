@@ -217,7 +217,7 @@ pub async fn load_index(
         .iter()
         .filter(|r| r.company_name.is_some())
         .filter_map(|r| r.name.as_deref())
-        .map(|n| n.trim().to_lowercase())
+        .map(person_name_key)
         .filter(|n| !n.is_empty())
         .collect();
     let mut index = LookupIndex::new();
@@ -230,21 +230,18 @@ pub async fn load_index(
     {
         return Ok(index);
     }
-    // One indexed lookup per key, joined: each `= any($n)` reads its own index.
+    // One indexed lookup per key, joined: each `= any($n)` reads its own index. The keys made
+    // by a function are found by the definer function of 0123 (under row security an index on
+    // a function is not used), the plain columns directly.
     let found: Vec<IndexRow> = sqlx::query_as(&format!(
         "{INDEX_SELECT} where p.id in ( \
-           select x.id from app.sales_people x where x.studio_id = $1 \
-             and app.sales_email_key(x.email::text) = any($2::text[]) \
-           union select x.id from app.sales_people x where x.studio_id = $1 \
-             and app.sales_linkedin_key(x.linkedin_url) = any($3::text[]) \
+           select k from app.sales_people_by_keys($2::text[], $3::text[], $7::text[]) k \
            union select x.id from app.sales_people x where x.studio_id = $1 \
              and x.apollo_id = any($4::text[]) \
            union select x.id from app.sales_people x where x.studio_id = $1 \
              and x.apollo_person_id = any($5::text[]) \
            union select ph.person_id from app.sales_phones ph where ph.studio_id = $1 \
-             and ph.e164 = any($6::text[]) \
-           union select x.id from app.sales_people x where x.studio_id = $1 \
-             and lower(x.name) = any($7::text[]))"
+             and ph.e164 = any($6::text[]))"
     ))
     .bind(studio.as_uuid())
     .bind(&emails)
@@ -333,9 +330,11 @@ pub async fn lock_imports(conn: &mut PgConnection, studio: StudioId) -> Result<(
 
 /// A failure that belongs to one row's values (a bad value, a broken rule of the table), not to
 /// the database: the row waits for review and the import goes on.
-fn row_failure(e: &sqlx::Error) -> bool {
+pub fn row_failure(e: &sqlx::Error) -> bool {
+    // A bad value (22xxx), a missing value, a repeat of a unique value, a check. Not a foreign
+    // key (23503): a list or company gone half-way is the import's failure, not the row's.
     matches!(e, sqlx::Error::Database(d)
-        if d.code().is_some_and(|c| c.starts_with("22") || c.starts_with("23")))
+        if d.code().is_some_and(|c| c.starts_with("22") || matches!(c.as_ref(), "23502" | "23505" | "23514")))
 }
 
 /// One person as the index sees them.
@@ -672,8 +671,7 @@ pub async fn ensure_company(
         "select c.id, c.name, c.website, c.location, s.segment, s.sub_segment \
          from app.companies c left join app.company_sales s on s.company_id = c.id \
          where c.studio_id = $1 and c.client_since is null \
-           and (app.sales_company_name_key(c.name) = $2 \
-                or ($3::text is not null and app.sales_site_domain(c.website) = $3)) \
+           and c.id in (select k from app.sales_companies_by_keys($2, $3) k) \
          order by (app.sales_site_domain(c.website) is not distinct from $3) desc, \
                   c.created_at, c.id limit 100",
     )
@@ -1042,7 +1040,8 @@ pub async fn merge_into(
            data_source = coalesce(nullif(btrim(data_source), ''), $9, data_source), \
            lead_category = coalesce(nullif(btrim(lead_category), ''), $10, lead_category), \
            apollo_id = coalesce(apollo_id, $11), \
-           do_not_contact = do_not_contact or $12, \
+           do_not_contact = case when 'do_not_contact' = any(hand_edited) then do_not_contact \
+                                 else do_not_contact or $12 end, \
            company_id = coalesce(company_id, $13), \
            list_id = $14, updated_at = $15, \
            headline = coalesce(nullif(btrim(headline), ''), $16, headline), \

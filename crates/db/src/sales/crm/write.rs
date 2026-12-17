@@ -193,8 +193,8 @@ pub async fn create_person(
     let own: Option<Uuid> = sqlx::query_scalar(
         "select p.id from app.sales_people p \
          where p.studio_id = $1 \
-           and (($2::text is not null \
-                 and app.sales_email_key(p.email::text) = app.sales_email_key($2::text)) \
+           and (($2::text is not null and p.id in (select k from app.sales_people_by_keys( \
+                     array[app.sales_email_key($2::text)], '{}'::text[], '{}'::text[]) k)) \
                 or exists (select 1 from app.sales_phones ph \
                            where ph.person_id = p.id and ph.valid and ph.e164 = any($3))) \
          order by p.id limit 1",
@@ -867,7 +867,9 @@ pub async fn patch_person(
     for (field, touched) in [
         (
             "name",
-            patch.name.as_ref().is_some_and(|n| *n != before.name),
+            patch.name.as_ref().is_some_and(|n| {
+                *n != before.name.split_whitespace().collect::<Vec<_>>().join(" ")
+            }),
         ),
         ("job_title", changed(&patch.job_title, &before.job_title)),
         ("email", email_changed),
@@ -889,6 +891,12 @@ pub async fn patch_person(
         (
             "company",
             new_company.is_some_and(|c| c != before.company_id),
+        ),
+        (
+            "do_not_contact",
+            patch
+                .do_not_contact
+                .is_some_and(|b| b != before.do_not_contact),
         ),
     ] {
         if touched {

@@ -436,6 +436,10 @@ pub fn decide(row: &MappedRow, index: &LookupIndex) -> Match {
                 Match::New
             }
             [p] if !row.has_identity() => {
+                // A number written that is not a number is never dropped silently.
+                if row.has_bad_number_only() {
+                    return Match::Review(ReviewReason::BadNumber);
+                }
                 if status_would_change(row, p) {
                     return Match::Review(ReviewReason::StatusWouldChange);
                 }
@@ -908,6 +912,10 @@ mod tests {
             decide(&other, &i),
             Match::Review(ReviewReason::SameNameAtCompany)
         );
+        // A number that is not a number waits, never dropped by the merge.
+        let mut bad = bare.clone();
+        bad.raw_phone = Some("98765 0042".into());
+        assert_eq!(decide(&bad, &i), Match::Review(ReviewReason::BadNumber));
         // Another company is another person.
         bare.company_name = Some("Northwind".into());
         assert_eq!(decide(&bare, &i), Match::New);

@@ -432,10 +432,10 @@ pub async fn record_answer(
             // leads with one email would make every later import of it a doubt.
             let owner: Option<Option<Uuid>> = sqlx::query_scalar(
                 "update app.sales_people p set email = $2, updated_at = $3 \
-                 where p.id = $1 and p.email is null \
-                   and not exists (select 1 from app.sales_people o \
-                                   where o.studio_id = p.studio_id and o.id <> p.id \
-                                     and app.sales_email_key(o.email::text) = app.sales_email_key($2)) \
+                 where p.id = $1 and p.email is null and not ('email' = any(p.hand_edited)) \
+                   and not exists (select 1 from app.sales_people_by_keys( \
+                                     array[app.sales_email_key($2)], '{}'::text[], '{}'::text[]) o \
+                                   where o <> p.id) \
                  returning p.owner_id",
             )
             .bind(lead.person_id)

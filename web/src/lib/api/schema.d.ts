@@ -3866,6 +3866,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/imports/{id}/review/close-safe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * "Close safe conflicts": close every waiting row whose only doubt is that the file has another
+         *     status for exactly one lead. Each is merged into that lead, which keeps its own status; only
+         *     empty fields are filled, as for any repeat. Every other doubt still needs a person. The
+         *     review page's `safe_count` says beforehand how many this closes.
+         */
+        post: operations["review_close_safe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/imports/{id}/review/{n}": {
         parameters: {
             query?: never;
@@ -3897,7 +3919,8 @@ export interface paths {
         put?: never;
         /**
          * Remove the people this import made that nobody has contacted. People who were called,
-         *     written to or noted stay; the answer says how many of each.
+         *     written to, noted or changed by hand stay; the answer says how many of each. A finished
+         *     import and one that failed half-way can be undone.
          */
         post: operations["undo"];
         delete?: never;
@@ -6225,6 +6248,13 @@ export interface components {
          * @enum {string}
          */
         ClientStatus: "draft" | "with_studio" | "being_changed" | "changed" | "confirmed" | "reopened" | "not_changing";
+        ClosedSafe: {
+            /**
+             * Format: int64
+             * @description Rows closed.
+             */
+            closed: number;
+        };
         CodeRequest: {
             channel?: null | components["schemas"]["ChannelIn"];
             /** @description An email address or a phone number, as typed. */
@@ -8393,6 +8423,11 @@ export interface components {
             rows: number;
             suggested_list_name: string;
             /**
+             * @description What the import would do, in plain sentences (new, matched and how, left out and why,
+             *     waiting for a decision).
+             */
+            summary: string[];
+            /**
              * Format: uuid
              * @description Pass it to start the import.
              */
@@ -8401,6 +8436,8 @@ export interface components {
         ImportRecount: {
             counts: components["schemas"]["PreviewCounts"];
             problems: string[];
+            /** @description As the preview's. */
+            summary: string[];
         };
         ImportView: {
             /** Format: int32 */
@@ -8437,6 +8474,8 @@ export interface components {
             source: string;
             /** @description `running`, `done`, `failed` or `undone`. */
             state: string;
+            /** @description What the import did, in plain sentences (one import only; empty in the list). */
+            summary?: string[];
             /** Format: int32 */
             total: number;
             undo?: null | components["schemas"]["UndoPreview"];
@@ -8809,6 +8848,11 @@ export interface components {
             phone?: string | null;
             /** @description ISO country of the main number. */
             phone_country?: string | null;
+            /**
+             * @description The email cell as written when it is not an email (the row waits for a decision: the
+             *     value is never dropped silently).
+             */
+            raw_email?: string | null;
             /** @description The number as written, kept when it is not a number we can read (never lost silently). */
             raw_phone?: string | null;
             remarks?: string | null;
@@ -10364,10 +10408,26 @@ export interface components {
              * @description Rows with nothing in them.
              */
             empty: number;
+            /**
+             * Format: int64
+             * @description Of `repeats`: rows that repeat an earlier row of this same file (counted once).
+             */
+            in_file: number;
             /** Format: int64 */
             new: number;
             /** Format: int64 */
             no_number: number;
+            /**
+             * Format: int64
+             * @description Of `repeats`: leads already here that the row adds nothing to.
+             */
+            nothing_new: number;
+            /**
+             * Format: int64
+             * @description Rows the sales lead decided in an earlier import, handled the same way again (not in
+             *     `review`; in `repeats` when they go to a lead, else left out).
+             */
+            remembered: number;
             /** Format: int64 */
             repeats: number;
             /** Format: int64 */
@@ -11164,7 +11224,10 @@ export interface components {
              * @description The row's number in the file.
              */
             n: number;
-            /** @description `status_would_change`, `name_differs_on_phone_match`, `matches_two_people` or `bad_number`. */
+            /**
+             * @description `status_would_change`, `name_differs_on_phone_match`, `matches_two_people`, `bad_number`,
+             *     `bad_email`, `same_name_at_company` or `create_failed`.
+             */
             reason: string;
             /** @description The reason in plain words. */
             reason_words: string;
@@ -11173,6 +11236,11 @@ export interface components {
             items: components["schemas"]["ReviewItemView"][];
             /** Format: int32 */
             next_cursor?: number | null;
+            /**
+             * Format: int64
+             * @description Rows "Close safe conflicts" would close now (see [`review_close_safe`]).
+             */
+            safe_count: number;
         };
         ReviewPerson: {
             company_name?: string | null;
@@ -12716,7 +12784,8 @@ export interface components {
         UndoPreview: {
             /**
              * Format: int64
-             * @description People the import made who have been called, written to or noted: they stay.
+             * @description People the import made who have been called, written to, noted or changed by hand: they
+             *     stay.
              */
             kept: number;
             /**
@@ -23492,6 +23561,35 @@ export interface operations {
             };
         };
     };
+    review_close_safe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClosedSafe"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     review_decide: {
         parameters: {
             query?: never;
@@ -23532,7 +23630,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description not_allowed */
+            /** @description not_allowed | cannot_save */
             422: {
                 headers: {
                     [name: string]: unknown;

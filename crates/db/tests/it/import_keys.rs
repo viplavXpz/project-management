@@ -3,7 +3,7 @@
 //! Rust and finds people and companies through indexes on the SQL ones: a disagreement is a
 //! missed match.
 
-use domain::sales::imports::{email_key, linkedin_key, name_key, site_domain};
+use domain::sales::imports::{email_key, linkedin_key, name_key, person_name_key, site_domain};
 use sqlx::PgPool;
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -20,6 +20,7 @@ async fn import_keys_agree_with_sql(pool: PgPool) {
         "nobody",
         "a@b@c.example",
         "\tinfo@acme.example\n",
+        "Ünal.Öz@Gmail.com",
         "",
     ];
     for e in emails {
@@ -66,6 +67,8 @@ async fn import_keys_agree_with_sql(pool: PgPool) {
         "Acme-Tech Solutions",
         "Quill & Oak Stationers Pvt Ltd",
         "  Spaced   Out  Co ",
+        "Café Délice Pvt Ltd",
+        "ÉCOLE Supérieure",
         "Ltd",
         "",
     ];
@@ -76,6 +79,27 @@ async fn import_keys_agree_with_sql(pool: PgPool) {
             .await
             .unwrap();
         assert_eq!(sql.as_deref(), Some(name_key(n).as_str()), "name {n:?}");
+    }
+    let people = [
+        "Anita K. Rao",
+        "  anita   k rao ",
+        "Kiran Das.",
+        "D'Souza, Walter",
+        "José Álvarez",
+        "--",
+        "",
+    ];
+    for n in people {
+        let sql: Option<String> = sqlx::query_scalar("select app.sales_person_name_key($1)")
+            .bind(n)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            sql.as_deref(),
+            Some(person_name_key(n).as_str()),
+            "person {n:?}"
+        );
     }
     let sites = [
         "HTTPS://www.Brightleaf.example:8080/in?x=1",

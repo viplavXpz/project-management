@@ -237,6 +237,26 @@ const SHARED_HOSTS: &[&str] = &[
     "justdial.com",
     "bit.ly",
     "linktr.ee",
+    "tradeindia.com",
+    "exportersindia.com",
+    "sulekha.com",
+    "zomato.com",
+    "swiggy.com",
+    "booking.com",
+    "tripadvisor.com",
+    "makemytrip.com",
+    "amazon.in",
+    "amazon.com",
+    "flipkart.com",
+    "medium.com",
+    "wa.me",
+    "g.page",
+    "goo.gl",
+    "maps.app.goo.gl",
+    "github.io",
+    "netlify.app",
+    "vercel.app",
+    "myshopify.com",
 ];
 
 /// The site's domain when it can tell a company apart (not a shared host like linkedin.com).
@@ -250,9 +270,9 @@ pub fn company_domain(website: &str) -> Option<String> {
 
 /// Are these the same company?
 ///
-/// - Both have a site of their own: the same site is the same company (whatever the name says:
-///   "Brightleaf" and "Brightleaf Appliances India" on brightleaf.example), another site is
-///   another company.
+/// - Both have a site of their own: another site is another company; the same site is the same
+///   company when the names share a word ("Brightleaf" and "Brightleaf Appliances India" on
+///   brightleaf.example), so a site that hosts many companies cannot join two of them.
 /// - Otherwise the names agree once case, punctuation and the legal ending are off.
 pub fn company_matches(
     existing_name: &str,
@@ -260,14 +280,18 @@ pub fn company_matches(
     row_name: &str,
     row_site: Option<&str>,
 ) -> bool {
+    let a = name_key(existing_name);
+    let b = name_key(row_name);
     if let (Some(x), Some(y)) = (
         existing_site.and_then(company_domain),
         row_site.and_then(company_domain),
     ) {
-        return x == y;
+        let shared = a
+            .split(' ')
+            .any(|w| !w.is_empty() && b.split(' ').any(|v| v == w));
+        return x == y && (a == b || shared);
     }
-    let a = name_key(existing_name);
-    !a.is_empty() && a == name_key(row_name)
+    !a.is_empty() && a == b
 }
 
 #[cfg(test)]
@@ -433,6 +457,20 @@ mod tests {
             Some("https://facebook.com/acme"),
             "ACME",
             Some("acme.example")
+        ));
+        // A site shared by unrelated names is not one company.
+        assert!(!company_matches(
+            "Acme Traders",
+            Some("https://acmetrade.example"),
+            "Zeta Exports",
+            Some("acmetrade.example")
+        ));
+        // A directory's site says nothing: the names decide.
+        assert!(!company_matches(
+            "Acme Traders",
+            Some("https://www.tradeindia.com/acme"),
+            "Zeta Exports",
+            Some("https://www.tradeindia.com/zeta")
         ));
         // Punctuation is not a different company.
         assert!(company_matches(
