@@ -54,7 +54,7 @@ use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::{MilestoneId, ProjectId, TaskId, TemplateId};
 use domain::planning::{MilestoneKind, PlanStatus, WorkStatus, today_ist};
-use domain::principal::{Principal, ProjectScope};
+use domain::principal::Principal;
 use domain::schedule::{ItemRef, Span};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -82,6 +82,9 @@ pub const TOO_MANY_LINES: &str = "I could fit only the first 25 changes on this 
 pub const MAX_LINES: usize = 25;
 /// How long a card can be confirmed.
 pub const LIFETIME_MINUTES: i64 = 30;
+/// Why a card never creates a project (the owner's "draft only", 17 Dec 2026).
+pub const DRAFT_ONLY: &str = "a new project is set up with draft_project: the person checks it on the \
+                              Create screen and creates it there";
 /// A contact that is not in the person's own words.
 const NOT_TYPED: &str = "that email address or phone number isn't one the person typed: use only \
                          what they wrote, or ask them for it";
@@ -402,9 +405,7 @@ fn name_arg(raw: &str, what: &str, max: usize) -> Result<String, String> {
 /// The route's limits on what a new project's line sends (`routes::projects`,
 /// `routes::companies`, `routes::milestones`).
 const PROJECT_NAME_MAX: usize = 120;
-const COMPANY_NAME_MAX: usize = 120;
 const MILESTONE_NAME_MAX: usize = 120;
-const CODE_MAX: usize = 40;
 const JOB_TYPE_MAX: usize = 60;
 const ROUND_LIMIT_MAX: i32 = 20;
 /// The feedback rounds a project gets when none are given.
@@ -535,15 +536,6 @@ struct Builder<'a> {
     track: Track,
     /// Why the line being prepared can't be, when there are plain words for it.
     reason: Option<String>,
-}
-
-/// A project the person is about to create: `client.invite` on it is theirs if their role holds
-/// it for every project.
-fn may_invite_on_new(p: &Principal) -> bool {
-    p.preview_of.is_none()
-        && p.studio_role
-            .as_ref()
-            .is_some_and(|r| r.caps.contains(Cap::ClientInvite) && r.scope == ProjectScope::All)
 }
 
 fn parsed<T: DeserializeOwned>(v: &Value) -> Option<T> {
@@ -850,7 +842,8 @@ impl Builder<'_> {
     ) -> Result<Option<Prepared>, ApiError> {
         let today = self.today;
         match tool {
-            CREATE_PROJECT => self.prepare_create(c, n, args).await,
+            // Never offered (the owner's "draft only", 17 Dec 2026): a new project is drafted.
+            CREATE_PROJECT => self.refuse(DRAFT_ONLY),
             SET_MILESTONE_DATES => {
                 let Some((key, project)) = self.project_arg(c, args, false).await? else {
                     return Ok(None);
@@ -1324,267 +1317,6 @@ impl Builder<'_> {
             .any(|m| m.kind == MilestoneKind::Delivery))
     }
 
-    /// `create_project`: the company as one record, the template assumed as the form assumes it.
-    async fn prepare_create(
-        &mut self,
-        c: &mut PgConnection,
-        n: u16,
-        args: &mut Value,
-    ) -> Result<Option<Prepared>, ApiError> {
-        // `empty_plan` is the helper's own word: the route reads "no template" as no id.
-        let empty_plan = match args.as_object_mut().and_then(|o| o.remove("empty_plan")) {
-            None | Some(Value::Null) | Some(Value::Bool(false)) => false,
-            Some(Value::Bool(true)) => true,
-            Some(_) => return self.refuse("empty_plan must be true or false"),
-        };
-        let Some(body) = parsed::<CreateProject>(args) else {
-            return self.refuse(UNREADABLE);
-        };
-        // Every term the line sends is in its words: the usual ones are left unsaid.
-        let name = match name_arg(&body.name, "the project name", PROJECT_NAME_MAX) {
-            Ok(name) => name,
-            Err(why) => return self.refuse(why),
-        };
-        args["name"] = json!(name);
-        let company = match (&body.company_id, &body.company_name) {
-            (Some(id), _) => match db::companies::get(c, *id).await? {
-                Some((known, _)) => known,
-                None => {
-                    return self.refuse("that company isn't one you can see (see find_company)");
-                }
-            },
-            (None, Some(raw)) => {
-                let wanted = match name_arg(raw, "the client company's name", COMPANY_NAME_MAX) {
-                    Ok(name) => name,
-                    Err(why) => return self.refuse(why),
-                };
-                // One company record: a client or a prospect the person sees by that name is
-                // that company, sent by its id.
-                match crate::draft::company_named(c, &wanted).await? {
-                    crate::draft::Named::One(known) => *known,
-                    crate::draft::Named::Several(all) => {
-                        // Making a prospect a client cannot be undone: never a guess.
-                        return self.refuse(format!(
-                            "{} companies are called {wanted}: find them with find_company and \
-                             give the one meant by its id, or ask the person which",
-                            all.len()
-                        ));
-                    }
-                    crate::draft::Named::None => {
-                        args["company_name"] = json!(wanted);
-                        return self
-                            .create_rest(c, n, args, &body, name, None, empty_plan)
-                            .await;
-                    }
-                }
-            }
-            (None, None) => {
-                return self
-                    .refuse("a new project needs its client company: ask which company it is for");
-            }
-        };
-        if let Some(o) = args.as_object_mut() {
-            o.remove("company_name");
-            o.insert("company_id".into(), json!(company.id));
-        }
-        self.create_rest(c, n, args, &body, name, Some(company), empty_plan)
-            .await
-    }
-
-    /// The rest of `create_project`, once its company is known (`None`: a new one by the name in
-    /// `args`).
-    #[allow(clippy::too_many_arguments)]
-    async fn create_rest(
-        &mut self,
-        c: &mut PgConnection,
-        n: u16,
-        args: &mut Value,
-        body: &CreateProject,
-        name: String,
-        company: Option<db::companies::Company>,
-        empty_plan: bool,
-    ) -> Result<Option<Prepared>, ApiError> {
-        let today = self.today;
-        let company_text = match &company {
-            Some(co) if co.is_client() => co.name.clone(),
-            Some(co) => format!("{} (a prospect in sales: it becomes a client)", co.name),
-            None => format!(
-                "a new client company: {}",
-                args["company_name"].as_str().unwrap_or_default()
-            ),
-        };
-        let mut text = format!("Create the project {name} for {company_text}");
-        let mut assumed: Vec<String> = Vec::new();
-        if let Some(raw) = &body.code {
-            let code = raw.trim();
-            let fits = !code.is_empty()
-                && code.chars().count() <= CODE_MAX
-                && code
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
-            if !fits {
-                return self.refuse(format!(
-                    "a project code has only letters, digits, dashes, underscores and \
-                     dots, up to {CODE_MAX}"
-                ));
-            }
-            args["code"] = json!(code);
-            text.push_str(&format!(", code {code}"));
-        }
-        if let Some(raw) = &body.job_type {
-            let job = tidy(raw);
-            if !job.is_empty() {
-                let job = match name_arg(&job, "the job type", JOB_TYPE_MAX) {
-                    Ok(job) => job,
-                    Err(why) => return self.refuse(why),
-                };
-                text.push_str(&format!(", job type {job}"));
-            }
-            args["job_type"] = json!(job);
-        }
-        if let Some(day) = body.delivery_date {
-            text.push_str(&format!(", delivering {}", row_day(day, today)));
-        }
-        // The plan's template: the one named; none when asked for an empty plan; else the
-        // studio's usual one, as the New project form picks it (said as assumed).
-        let template = match (body.template_id, empty_plan) {
-            (Some(_), true) => {
-                return self.refuse("give a template or ask for an empty plan, not both");
-            }
-            (Some(t), false) => match db::templates::get(c, TemplateId(t)).await? {
-                Some(t) => {
-                    text.push_str(&format!(", from the template {}", t.name));
-                    Some(t)
-                }
-                None => {
-                    return self.refuse("there's no template with that id (see list_templates)");
-                }
-            },
-            (None, true) => {
-                text.push_str(", with no template");
-                None
-            }
-            (None, false) => {
-                let all = db::templates::list(c).await?;
-                match crate::draft::usual_of(&all) {
-                    Some(t) => {
-                        let why = if t.last_used_at.is_some() {
-                            "the last one used"
-                        } else {
-                            "the studio's first"
-                        };
-                        assumed.push(format!("the template {} ({why})", t.name));
-                        args["template_id"] = json!(t.id.as_uuid());
-                        let id = t.id;
-                        db::templates::get(c, id).await?
-                    }
-                    None => None,
-                }
-            }
-        };
-        match body.round_limit {
-            Some(n) => {
-                if let Err(why) = rounds_ok(n) {
-                    return self.refuse(why);
-                }
-                if n != USUAL_ROUNDS {
-                    text.push_str(&format!(", {}", rounds_text(n)));
-                }
-            }
-            None => assumed.push(format!("{USUAL_ROUNDS} feedback rounds")),
-        }
-        match send_mode_text(body.feedback_send_mode.as_deref()) {
-            Ok(Some(words)) => text.push_str(&format!(", {words}")),
-            Ok(None) => {}
-            Err(why) => return self.refuse(why),
-        }
-        if let Some(person) = &body.client_person {
-            let who = match name_arg(
-                &person.name,
-                "the client person's name",
-                domain::text::DISPLAY_NAME_MAX_CHARS,
-            ) {
-                Ok(who) => who,
-                Err(why) => return self.refuse(why),
-            };
-            let Some(who) = domain::text::clean_display_name(&who) else {
-                return self.refuse("the client person's name isn't a name");
-            };
-            let Some(contact) = trimmed(&person.contact) else {
-                return self.refuse(
-                    "the client person needs the email address or phone number the person gave",
-                );
-            };
-            if domain::text::has_hidden_or_control(&contact) {
-                return self.refuse("the client person's contact has hidden characters");
-            }
-            if !crate::draft::resolve::typed(&contact, self.said) {
-                return self.refuse(NOT_TYPED);
-            }
-            args["client_person"]["name"] = json!(who);
-            args["client_person"]["contact"] = json!(contact);
-            text.push_str(&format!(
-                ", with {who} ({contact}) as the first client person"
-            ));
-            if let Some(role) = person.role_id {
-                let role: Option<String> = sqlx::query_scalar(
-                    "select name from app.roles where id = $1 and side = 'client'",
-                )
-                .bind(role)
-                .fetch_optional(&mut *c)
-                .await?;
-                let Some(role) = role else {
-                    return self.refuse("that client role doesn't exist (see client_roles)");
-                };
-                text.push_str(&format!(", role {role}"));
-            }
-        }
-        // UX 10.6: an artist who makes a project is put on every milestone of it.
-        if self
-            .p
-            .studio_role
-            .as_ref()
-            .is_some_and(|r| r.scope == ProjectScope::Assigned)
-        {
-            text.push_str(", with you on every milestone");
-        }
-        if !assumed.is_empty() {
-            text.push_str(&format!(". Assumed: {}", names_text(&assumed)));
-        }
-        // The plan as the draft builds it (`draft::plan_of`): the template's rows, and a Final
-        // delivery when none of them is the delivery. Without a template the route makes that
-        // Final delivery itself; a template's plan gets it from a line the server adds at the
-        // end of the card (`prepare`), so until then it is not one the lines can name.
-        let planned: Vec<(String, MilestoneKind)> = crate::draft::plan_of(
-            template
-                .iter()
-                .flat_map(|t| t.items.iter().map(|i| (i.name.clone(), i.kind))),
-            body.delivery_date,
-        )
-        .into_iter()
-        .filter(|(_, _, added)| template.is_none() || !added)
-        .map(|(n, k, _)| (n, k))
-        .collect();
-        self.track.projects.insert(
-            format!("${n}"),
-            ProjectState {
-                name,
-                plan: PlanStatus::Draft,
-                unaccepted: usize::from(body.client_person.is_some()),
-                may_invite: may_invite_on_new(self.p),
-                new: true,
-                planned,
-                sharing: Some(("artist".to_string(), false)),
-            },
-        );
-        self.track.gives.insert(n, ("project_id", format!("${n}")));
-        Ok(Some(Prepared {
-            text,
-            ctx: Ctx::default(),
-            project: None,
-        }))
-    }
-
     /// `update_project`: name, job type, feedback rounds, who sends feedback.
     async fn prepare_update(
         &mut self,
@@ -1780,7 +1512,9 @@ impl Builder<'_> {
             .iter()
             .find(|t| t.name == tool && t.kind == ToolKind::Change);
         let Some(spec) = offered_change else {
-            let why = if offered.iter().any(|t| t.name == tool) {
+            let why = if tool == CREATE_PROJECT {
+                DRAFT_ONLY.to_string()
+            } else if offered.iter().any(|t| t.name == tool) {
                 "that only reads, it changes nothing".to_string()
             } else {
                 "it isn't something the helper can do for you".to_string()
@@ -1901,35 +1635,6 @@ pub async fn prepare(
         for (i, (tool, args)) in calls.into_iter().take(MAX_LINES).enumerate() {
             let n = u16::try_from(i + 1).unwrap_or(u16::MAX);
             lines.push(b.line(c, offered, n, tool, args).await?);
-        }
-        // A new project's plan always ends in its delivery, as a draft's does: a template with
-        // no delivery milestone gets a Final delivery on the delivery date, by a line the server
-        // adds at the end of the card (after the model's own, so their step numbers stay).
-        let may_add = offered
-            .iter()
-            .any(|t| t.name == ADD_MILESTONE && t.kind == ToolKind::Change);
-        let creates: Vec<(u16, Value)> = lines
-            .iter()
-            .filter(|l| l.prepared && l.tool == CREATE_PROJECT)
-            .filter(|l| l.args.get("template_id").is_some_and(Value::is_string))
-            .filter_map(|l| Some((l.n, l.args.get("delivery_date")?.clone())))
-            .collect();
-        for (n, day) in creates {
-            if !may_add || lines.len() >= MAX_LINES || b.has_delivery(c, &format!("${n}")).await? {
-                continue;
-            }
-            let next = u16::try_from(lines.len() + 1).unwrap_or(u16::MAX);
-            let args = json!({
-                "project_id": format!("${n}.project_id"),
-                "name": crate::draft::FINAL_DELIVERY,
-                "kind": "delivery",
-                "planned_start": day,
-                "planned_end": day,
-            });
-            lines.push(
-                b.line(c, offered, next, ADD_MILESTONE.to_string(), args)
-                    .await?,
-            );
         }
         Ok::<_, ApiError>(lines)
     })

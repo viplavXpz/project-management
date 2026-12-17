@@ -57,7 +57,6 @@ pub fn page_data(page: &Page<'_>) -> String {
 fn can_do(tool: &str) -> Option<&'static str> {
     use domain::assistant::tools as t;
     Some(match tool {
-        t::CREATE_PROJECT => "create a project (from a template, with its first client person)",
         t::ADD_MILESTONE => "add a milestone",
         t::RENAME_MILESTONE => "rename a milestone or change its kind",
         t::REMOVE_MILESTONE => "remove a milestone",
@@ -158,40 +157,29 @@ pub fn system(person: &Person, tools: &[ToolSpec], today: NaiveDate) -> String {
              change tools do, call them: the person sees a card of the changes, and nothing \
              changes until they confirm it. Call every change the request needs in one turn, in \
              the order they should happen (a card holds up to 25 steps). A step may name the \
-             project an earlier create_project step makes as \"$N.project_id\" and the milestone \
-             an earlier add_milestone step adds as \"$N.milestone_id\" (N is that step's number, \
-             from 1); name a milestone of a project the card creates by milestone_name. Take ids \
-             only from read tools, the page or earlier cards. Change only what the person asked \
+             milestone an earlier add_milestone step adds as \"$N.milestone_id\" (N is that \
+             step's number, from 1), or by its milestone_name. Take ids only from read tools, the \
+             page or earlier cards. Change only what the person asked \
              for; never send the plan or invite anyone unless they asked.\n\
              - If a step can't be prepared you are shown, once, what became of each call, each \
              with its reason. Then either call the whole list again with those steps fixed, or \
              ask the person one short question. Never repeat a refused step unchanged.\n",
         );
     }
-    if has(domain::assistant::tools::CREATE_PROJECT) {
+    if has(domain::assistant::tools::INVITE_CLIENT) {
         s.push_str(
-            "- A new project needs three things: the client company, the project's name and the \
-             delivery date. If any is missing, ask for them in one short question before \
-             proposing it. Everything else has a default: leave it out and the card says what \
-             was assumed (the last-used template, 3 feedback rounds).\n\
-             - Look the company up with find_company first and use the id of the one meant \
-             (a prospect becomes a client), so the studio never gets a second company of the \
-             same name. If two could be meant, ask which.\n\
-             - Use the template the person names (list_templates gives the ids). If they list \
-             their own milestones, set empty_plan and add each with add_milestone. Set dates \
-             only where the person gave them: the server spreads the template's milestones back \
-             from the delivery date.\n\
-             - Use only an email address or phone number the person typed for a client person. \
-             Never look up or guess one.\n",
+            "- Use only an email address or phone number the person typed for a client person. \
+             Never look up, guess or complete one.\n",
         );
     }
     if has(crate::draft::model::DRAFT_PROJECT) {
         s.push_str(
             "- To set up a new project, call draft_project once with everything the person said, \
              people, template and company by name: it fills in the draft on the Create screen, \
-             where the person checks every value and presses Create. It creates nothing itself. \
-             Prefer it to create_project for any new project. Its answer says what is missing, \
-             which names it could not use and why; then fix the draft or ask the person.\n",
+             where the person checks every value and presses Create. It creates nothing itself, \
+             and it is the only way to set up a new project: never propose one on a card. Its \
+             answer says what is missing, which names it could not use and why; then fix the \
+             draft or ask the person.\n",
         );
     }
     if has(domain::assistant::tools::ASSIGNABLE_PEOPLE) {
@@ -264,7 +252,9 @@ mod tests {
     fn a_lead_is_told_what_it_can_do_and_how_to_make_a_project() {
         use strum::IntoEnumIterator;
         let caps = Cap::iter().collect();
-        let tools = catalogue(&caps);
+        // As the chat offers them: the catalogue, and draft_project for those who create projects.
+        let mut tools = catalogue(&caps);
+        tools.push(crate::draft::model::draft_tool());
         let s = system(
             &Person {
                 first_name: "Lena".into(),
@@ -275,11 +265,10 @@ mod tests {
             NaiveDate::from_ymd_opt(2026, 12, 8).unwrap(),
         );
         for needle in [
-            "You can prepare these changes, for the person to confirm: create a project",
+            "You can prepare these changes, for the person to confirm: set a milestone's dates",
             "add a milestone",
-            "the client company, the project's name and the delivery date",
-            "ask for them in one short question",
-            "find_company first",
+            "draft a whole new project",
+            "it is the only way to set up a new project: never propose one on a card",
             "a freelancer only when the person names one",
             "Use only an email address or phone number the person typed",
             "\"$N.milestone_id\"",
@@ -289,6 +278,9 @@ mod tests {
         ] {
             assert!(s.contains(needle), "{needle} missing from:\n{s}");
         }
+        // Draft only: no card ever creates a project.
+        assert!(!s.contains("create_project"), "{s}");
+        assert!(!s.contains("$N.project_id"), "{s}");
     }
 
     #[test]

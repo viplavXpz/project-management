@@ -105,6 +105,17 @@ async fn with_delivery(w: &World) {
         .unwrap();
 }
 
+/// How many milestones Alpha has named Compositing (the one a card line adds).
+async fn new_milestones(w: &World) -> i64 {
+    sqlx::query_scalar(
+        "select count(*) from app.milestones where project_id = $1 and name = 'Compositing'",
+    )
+    .bind(w.p1.as_uuid())
+    .fetch_one(&w.h.db.admin)
+    .await
+    .unwrap()
+}
+
 async fn staff(w: &World, name: &str, email: &str) -> UserId {
     w.h.studio
         .staff(name, email, w.h.roles.artist)
@@ -141,8 +152,9 @@ async fn a_three_line_card_applies_in_order_and_is_audited_via_the_helper(pool: 
         &w.lead,
         vec![
             (
-                "create_project",
-                json!({ "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-15" }),
+                "add_milestone",
+                json!({ "project_id": w.p1, "name": "Compositing", "kind": "internal",
+                        "planned_start": "2026-12-08", "planned_end": "2026-12-10" }),
             ),
             (
                 "assign_people",
@@ -159,11 +171,7 @@ async fn a_three_line_card_applies_in_order_and_is_audited_via_the_helper(pool: 
     assert_eq!(body["outcomes"][0]["n"], 1);
 
     // Each line did what the page does.
-    let gamma: i64 = sqlx::query_scalar("select count(*) from app.projects where name = 'Gamma'")
-        .fetch_one(&w.h.db.admin)
-        .await
-        .unwrap();
-    assert_eq!(gamma, 1);
+    assert_eq!(new_milestones(&w).await, 1);
     assert_eq!(assignees(&w, w.review).await, vec![asha.as_uuid()]);
     assert_eq!(plan_status(&w).await, "sent");
     assert_eq!(card_state(&w, &id).await, "done");
@@ -181,7 +189,7 @@ async fn a_three_line_card_applies_in_order_and_is_audited_via_the_helper(pool: 
             .unwrap_or_else(|| panic!("no {a} in {actions:?}"))
     };
     assert!(
-        at("project.created") < at("milestone.assigned"),
+        at("milestone.created") < at("milestone.assigned"),
         "{actions:?}"
     );
     assert!(at("milestone.assigned") < at("plan.sent"), "{actions:?}");
@@ -616,20 +624,21 @@ async fn someone_losing_access_is_asked_first_and_the_answer_continues(pool: PgP
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn line_2_uses_line_1s_new_project(pool: PgPool) {
+async fn line_2_uses_line_1s_new_milestone(pool: PgPool) {
     let w = world(pool).await;
     let card = card_of(
         &w,
         &w.lead,
         vec![
             (
-                "create_project",
-                json!({ "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-15" }),
+                "add_milestone",
+                json!({ "project_id": w.p1, "name": "Compositing", "kind": "internal",
+                        "planned_start": "2026-12-08", "planned_end": "2026-12-10" }),
             ),
             (
-                "invite_client",
-                json!({ "project_id": "$1.project_id", "display_name": "Dev Das",
-                        "email": "dev@kestrel.com" }),
+                "assign_people",
+                json!({ "project_id": w.p1, "milestone_id": "$1.milestone_id",
+                        "user_ids": [w.artist_id] }),
             ),
             // Not prepared: never sent, and it stops nothing.
             (
@@ -645,8 +654,10 @@ async fn line_2_uses_line_1s_new_project(pool: PgPool) {
     let (status, body) = confirm(&w, &w.lead, &id_of(&card), &[1, 2, 3]).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let rows = audited_since(&w, before).await;
-    assert!(
-        rows.iter().any(|(a, _)| a.starts_with("invitation.")),
+    let actions: Vec<&str> = rows.iter().map(|(a, _)| a.as_str()).collect();
+    assert_eq!(
+        actions,
+        ["milestone.created", "milestone.assigned"],
         "{rows:?}"
     );
     assert!(rows.iter().all(|(_, via)| *via), "{rows:?}");
@@ -656,18 +667,145 @@ async fn line_2_uses_line_1s_new_project(pool: PgPool) {
         "{body}"
     );
     assert_eq!(body["outcomes"][2]["reason"], NOT_PREPARED);
-    let gamma: Uuid = sqlx::query_scalar("select id from app.projects where name = 'Gamma'")
-        .fetch_one(&w.h.db.admin)
+    // Line 2 acted on the milestone line 1 made.
+    let compositing: Uuid = sqlx::query_scalar(
+        "select id from app.milestones where project_id = $1 and name = 'Compositing'",
+    )
+    .bind(w.p1.as_uuid())
+    .fetch_one(&w.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        assignees(&w, compositing).await,
+        vec![w.artist_id.as_uuid()]
+    );
+    assert_eq!(plan_status(&w).await, "draft", "line 4 was not ticked");
+}
+
+/// A card as the helper stored it before "draft only": line 1 creates a project, line 2 names
+/// that project as `"$1.project_id"`. `expires_in` minutes from now (negative: already past).
+async fn old_create_project_card(w: &World, expires_in: i64) -> String {
+    let id = Uuid::now_v7();
+    let now = w.h.clock.now();
+    let lines = json!([
+        { "n": 1, "tool": "create_project",
+          "args": { "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-15" },
+          "text": "Create the project Gamma for Kestrel, delivering Tue 15 Dec. Assumed: 3 \
+                   feedback rounds",
+          "warning": null, "prepared": true },
+        { "n": 2, "tool": "invite_client",
+          "args": { "project_id": "$1.project_id", "display_name": "Dev Das",
+                    "email": "dev@kestrel.com", "role_id": w.h.roles.client_lead },
+          "text": "Invite Dev Das (dev@kestrel.com) to Gamma as Client lead",
+          "warning": "Emails Dev Das", "prepared": true }
+    ]);
+    // Typed, so a drift from what the code reads fails here and not in production.
+    let lines: Vec<domain::assistant::card::CardLine> = serde_json::from_value(lines).unwrap();
+    let lines = serde_json::to_value(lines).unwrap();
+    db::tx::with_user(&w.h.db.app, w.lead_id, async |c| {
+        db::assistant::insert_card(
+            c,
+            w.h.studio.id,
+            w.lead_id,
+            id,
+            &lines,
+            now - Duration::minutes(30) + Duration::minutes(expires_in),
+            now + Duration::minutes(expires_in),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    id.to_string()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_card_stored_before_draft_only_still_shows_and_applies(pool: PgPool) {
+    let w = world(pool).await;
+    let id = old_create_project_card(&w, 30).await;
+
+    // It still shows, both lines, as stored.
+    let (status, read) = get_card(&w, &w.lead, &id).await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(read["state"], "open", "{read}");
+    let shown: Vec<&str> = read["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            "Create the project Gamma for Kestrel, delivering Tue 15 Dec. Assumed: 3 feedback \
+             rounds",
+            "Invite Dev Das (dev@kestrel.com) to Gamma as Client lead"
+        ]
+    );
+
+    // Confirm replays both through the routes, as the person.
+    let before = last_audit(&w).await;
+    let (status, body) = confirm(&w, &w.lead, &id, &[1, 2]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(kinds(&body), ["applied", "applied"], "{body}");
+    let gamma: Vec<Uuid> = sqlx::query_scalar("select id from app.projects where name = 'Gamma'")
+        .fetch_all(&w.h.db.admin)
         .await
         .unwrap();
+    assert_eq!(gamma.len(), 1);
+    // Line 2 acted on the project line 1 made.
     let invited: Option<Uuid> = sqlx::query_scalar(
         "select project_id from app.invitations where identifier = 'dev@kestrel.com'",
     )
     .fetch_optional(&w.h.db.admin)
     .await
     .unwrap();
-    assert_eq!(invited, Some(gamma));
-    assert_eq!(plan_status(&w).await, "draft", "line 4 was not ticked");
+    assert_eq!(invited, Some(gamma[0]));
+    // Audited, in order, every entry marked "via the helper".
+    let rows = audited_since(&w, before).await;
+    let actions: Vec<&str> = rows.iter().map(|(a, _)| a.as_str()).collect();
+    let at = |a: &str| {
+        actions
+            .iter()
+            .position(|x| x.starts_with(a))
+            .unwrap_or_else(|| panic!("no {a} in {actions:?}"))
+    };
+    assert!(at("project.created") < at("invitation."), "{actions:?}");
+    assert!(rows.iter().all(|(_, via)| *via), "{rows:?}");
+    assert_eq!(card_state(&w, &id).await, "done");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_card_stored_before_draft_only_expires_cleanly(pool: PgPool) {
+    let w = world(pool).await;
+    // Its 30 minutes ran out a minute ago.
+    let id = old_create_project_card(&w, -1).await;
+    let before = last_audit(&w).await;
+    let projects: i64 = sqlx::query_scalar("select count(*) from app.projects")
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+
+    let (status, read) = get_card(&w, &w.lead, &id).await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(read["state"], "expired", "{read}");
+    assert_eq!(read["lines"].as_array().unwrap().len(), 2, "{read}");
+
+    let (status, body) = confirm(&w, &w.lead, &id, &[1, 2]).await;
+    assert_eq!(status, StatusCode::GONE, "{body}");
+    assert_eq!(body["error"], "card_expired");
+    // Nothing was written.
+    let after: i64 = sqlx::query_scalar("select count(*) from app.projects")
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(after, projects);
+    let gamma: i64 = sqlx::query_scalar("select count(*) from app.projects where name = 'Gamma'")
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(gamma, 0);
+    assert!(audited_since(&w, before).await.is_empty());
 }
 
 /// The stored outcomes of a card, by `outcome` (`null` for a line with none).
@@ -701,8 +839,9 @@ async fn a_run_whose_last_write_fails_keeps_what_it_did(pool: PgPool) {
         &w,
         &w.lead,
         vec![(
-            "create_project",
-            json!({ "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-15" }),
+            "add_milestone",
+            json!({ "project_id": w.p1, "name": "Compositing", "kind": "internal",
+                    "planned_start": "2026-12-08", "planned_end": "2026-12-10" }),
         )],
     )
     .await;
@@ -727,11 +866,7 @@ async fn a_run_whose_last_write_fails_keeps_what_it_did(pool: PgPool) {
     // What it did is kept, line by line.
     assert_eq!(card_state(&w, &id).await, "applying");
     assert_eq!(stored_kinds(&w, &id).await, [Some("applied".to_string())]);
-    let gamma: i64 = sqlx::query_scalar("select count(*) from app.projects where name = 'Gamma'")
-        .fetch_one(&w.h.db.admin)
-        .await
-        .unwrap();
-    assert_eq!(gamma, 1);
+    assert_eq!(new_milestones(&w).await, 1);
 
     // Once no run can still be going, the card reads as interrupted, with what was kept; it can
     // be neither confirmed nor cancelled again.
@@ -755,25 +890,32 @@ async fn a_run_whose_last_write_fails_keeps_what_it_did(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn an_interrupted_run_keeps_what_each_line_did(pool: PgPool) {
     let w = world(pool).await;
-    with_delivery(&w).await;
+    // A second project for line 2, so holding it leaves line 1 free to run.
+    let nimbus = w.h.studio.client_company("Nimbus").await.unwrap();
+    let p2 = w.h.studio.project(nimbus, "NIM-1", "Beta").await.unwrap();
     let card = card_of(
         &w,
         &w.lead,
         vec![
             (
-                "create_project",
-                json!({ "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-15" }),
+                "add_milestone",
+                json!({ "project_id": w.p1, "name": "Compositing", "kind": "internal",
+                    "planned_start": "2026-12-08", "planned_end": "2026-12-10" }),
             ),
-            ("send_plan", json!({ "project_id": w.p1 })),
+            (
+                "add_milestone",
+                json!({ "project_id": p2, "name": "Compositing", "kind": "internal",
+                        "planned_start": "2026-12-08", "planned_end": "2026-12-10" }),
+            ),
         ],
     )
     .await;
     let id = id_of(&card);
-    // Line 2 waits on Alpha, held elsewhere; the Confirm's caller goes away meanwhile (as a
+    // Line 2 waits on Beta, held elsewhere; the Confirm's caller goes away meanwhile (as a
     // restart would end the run).
     let mut hold = w.h.db.admin.begin().await.unwrap();
     sqlx::query("select 1 from app.projects where id = $1 for update")
-        .bind(w.p1.as_uuid())
+        .bind(p2.as_uuid())
         .execute(&mut *hold)
         .await
         .unwrap();

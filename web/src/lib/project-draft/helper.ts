@@ -62,6 +62,8 @@ export function noteText(n: ResolveNote): string {
 			return `The template "${who}" could be ${n.candidates?.join(' or ') ?? 'more than one'}.`;
 		case 'unknown_template':
 			return `There is no plan template called "${who}".`;
+		case 'ambiguous_milestone':
+			return `The plan has more than one milestone called "${who}": choose the people on the plan.`;
 		case 'unknown_milestone':
 			return `The plan has no milestone called "${who}".`;
 		case 'contact_missing':

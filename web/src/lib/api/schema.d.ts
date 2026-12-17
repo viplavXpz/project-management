@@ -11080,7 +11080,7 @@ export interface components {
             candidates?: string[];
             /**
              * @description `unknown_person`, `ambiguous_person`, `unknown_template`, `ambiguous_template`,
-             *     `unknown_milestone`, `invalid_date`, `contact_missing`, `contact_not_typed` (an email or
+             *     `unknown_milestone`, `ambiguous_milestone` (two rows of the plan share the name), `invalid_date`, `contact_missing`, `contact_not_typed` (an email or
              *     number the person never wrote: refused, the client person left out), `unknown_role`,
              *     `unknown_field`, `too_many` (more milestones, people or client people than a draft holds:
              *     the rest left out).

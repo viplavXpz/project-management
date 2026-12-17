@@ -21,6 +21,7 @@ pub(super) const CARDS: &str = "/api/assistant/cards";
 pub(super) struct World {
     pub(super) h: Harness,
     pub(super) lead: String,
+    pub(super) lead_id: UserId,
     pub(super) other_lead: String,
     pub(super) artist: String,
     pub(super) artist_id: UserId,
@@ -77,6 +78,7 @@ pub(super) async fn world(pool: PgPool) -> World {
     switch_on(&h, 100, 20_000_000).await;
     World {
         lead: h.session_for(lead_id).await,
+        lead_id,
         other_lead: h.session_for(other_id).await,
         artist: h.session_for(artist_id).await,
         artist_id,
@@ -193,9 +195,14 @@ async fn change_calls_become_one_card_and_nothing_changes(pool: PgPool) {
     // Asked once more, with what became of each call; then the card ends the message.
     let reqs = w.h.gemini.requests();
     assert_eq!(reqs.len(), 2);
-    for t in ["create_project", "assign_people", "send_plan", "move_dates"] {
+    for t in ["draft_project", "assign_people", "send_plan", "move_dates"] {
         assert!(tool_names(&reqs[0]).contains(&t), "{t} not offered");
     }
+    // Draft only: a new project is never made on a card.
+    assert!(
+        !tool_names(&reqs[0]).contains(&"create_project"),
+        "create_project is offered"
+    );
     assert_eq!(
         results(&reqs[1], "set_milestone_dates"),
         vec![json!({
@@ -297,7 +304,13 @@ async fn an_artist_is_offered_only_their_own_changes(pool: PgPool) {
     );
     let offered = tool_names(&w.h.gemini.requests()[0]);
     assert!(offered.contains(&"set_my_status"));
-    for t in ["create_project", "send_plan", "invite_client", "move_dates"] {
+    for t in [
+        "create_project",
+        "draft_project",
+        "send_plan",
+        "invite_client",
+        "move_dates",
+    ] {
         assert!(!offered.contains(&t), "{t} offered to an artist");
     }
 }
@@ -320,14 +333,6 @@ async fn warnings_follow_the_real_effect(pool: PgPool) {
         .await;
     assert_eq!(res.status(), StatusCode::CREATED);
 
-    let new_project = |send_now: bool| {
-        json!({
-            "company_name": "Kestrel",
-            "name": "Gamma",
-            "delivery_date": "2026-12-15",
-            "client_person": { "name": "Dev Das", "contact": "dev@kestrel.com", "send_now": send_now }
-        })
-    };
     let card = card_of(
         &w,
         &w.lead,
@@ -337,20 +342,15 @@ async fn warnings_follow_the_real_effect(pool: PgPool) {
                 "invite_client",
                 json!({ "project_id": w.p1, "display_name": "Riya Rao", "email": "riya@kestrel.com" }),
             ),
-            // Without send_now the invitation goes with the plan: nobody is emailed now.
-            ("create_project", new_project(false)),
-            ("create_project", new_project(true)),
-            // Line 2's new project; Dev waits for its plan.
-            ("send_plan", json!({ "project_id": "$2.project_id" })),
             // Maya and Riya (line 1) have not signed in.
             ("send_plan", json!({ "project_id": w.p1 })),
-            // The plan is sent by line 5 when this runs.
+            // The plan is sent by line 2 when this runs.
             (
                 "set_milestone_dates",
                 json!({ "project_id": w.p1, "milestone_id": w.review,
                         "planned_start": "2026-12-02", "planned_end": "2026-12-08" }),
             ),
-            // Line 6 took it back: a Draft changes freely.
+            // Line 3 took it back: a Draft changes freely.
             (
                 "set_milestone_dates",
                 json!({ "project_id": w.p1, "milestone_id": w.review, "planned_end": "2026-12-09" }),
@@ -368,26 +368,6 @@ async fn warnings_follow_the_real_effect(pool: PgPool) {
             ),
             line(
                 2,
-                "Create the project Gamma for Kestrel, delivering Tue 15 Dec, with Dev Das \
-                 (dev@kestrel.com) as the first client person. Assumed: 3 feedback rounds",
-                None
-            ),
-            line(
-                3,
-                "Create the project Gamma for Kestrel, delivering Tue 15 Dec, with Dev Das \
-                 (dev@kestrel.com) as the first client person. Assumed: 3 feedback rounds",
-                Some("Emails Dev Das")
-            ),
-            line(
-                4,
-                "Send Gamma's plan to the client",
-                Some(
-                    "The client is notified. Re-sends the invitation to 1 person who hasn't \
-                     signed in"
-                )
-            ),
-            line(
-                5,
                 "Send Alpha's plan to the client",
                 Some(
                     "The client is notified. Re-sends the invitation to 2 people who haven't \
@@ -395,11 +375,11 @@ async fn warnings_follow_the_real_effect(pool: PgPool) {
                 )
             ),
             line(
-                6,
+                3,
                 "Set Layout review (Alpha) to Wed 2 Dec – Tue 8 Dec",
                 Some("Takes the plan back from the client")
             ),
-            line(7, "Set Layout review (Alpha) to end Wed 9 Dec", None),
+            line(4, "Set Layout review (Alpha) to end Wed 9 Dec", None),
         ]
     );
 
@@ -544,45 +524,34 @@ async fn a_line_says_if_it_was_prepared_and_where_to_edit_it(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn create_project_card_shows_every_term(pool: PgPool) {
+async fn a_scripted_create_project_is_no_line_and_makes_nothing(pool: PgPool) {
     let w = world(pool).await;
+    let count = async |sql: &str| -> i64 {
+        sqlx::query_scalar(sql)
+            .fetch_one(&w.h.db.admin)
+            .await
+            .unwrap()
+    };
+    let projects = count("select count(*) from app.projects").await;
+    let companies = count("select count(*) from app.companies").await;
     let card = card_of(
         &w,
         &w.lead,
         vec![
-            // Every term the model may send, none of them the usual.
+            // Once the full body of a new project: now refused whatever it holds.
             (
                 "create_project",
                 json!({
-                    "company_name": "  kestrel ",
-                    "name": "  Gamma \n  launch\tfilm ",
-                    "code": "KES-2",
-                    "job_type": "3D product video",
-                    "round_limit": 1,
-                    "feedback_send_mode": "client_lead_only",
-                    "delivery_date": "2026-12-15",
-                    "client_person": {
-                        "name": "Dev Das", "contact": "dev@kestrel.com",
-                        "role_id": w.h.roles.client_reviewer
-                    }
+                    "company_name": "Kestrel", "name": "Gamma", "delivery_date": "2026-12-15",
+                    "client_person": { "name": "Dev Das", "contact": "dev@kestrel.com" }
                 }),
             ),
-            // No company by that name: a new one is made.
+            // A new company's project too: no company is made either.
             (
                 "create_project",
-                json!({ "company_name": "Nimbus", "name": "Delta", "round_limit": 0 }),
+                json!({ "company_name": "Nimbus", "name": "Delta" }),
             ),
-            // The usual terms are not spelled out.
-            (
-                "create_project",
-                json!({ "company_name": "Kestrel", "name": "Epsilon", "round_limit": 3,
-                        "feedback_send_mode": "any_member" }),
-            ),
-            (
-                "assign_comments",
-                json!({ "project_id": w.p1, "comment_ids": [Uuid::now_v7(), Uuid::now_v7()],
-                        "user_id": w.artist_id, "skip_disputed": false }),
-            ),
+            // The other lines of the card are not touched by it.
             (
                 "assign_comments",
                 json!({ "project_id": w.p1, "comment_ids": [Uuid::now_v7()],
@@ -591,131 +560,89 @@ async fn create_project_card_shows_every_term(pool: PgPool) {
         ],
     )
     .await;
+    // A create_project call is no line of a card (it is not offered: the model is told to
+    // draft instead, `phase0::a_card_never_creates_a_project`).
     assert_eq!(
         lines(&card),
-        vec![
-            line(
-                1,
-                "Create the project Gamma launch film for Kestrel, code KES-2, job type 3D \
-                 product video, delivering Tue 15 Dec, 1 feedback round (usual 3), only client \
-                 leads send feedback, with Dev Das (dev@kestrel.com) as the first client person, \
-                 role Client reviewer",
-                None
-            ),
-            line(
-                2,
-                "Create the project Delta for a new client company: Nimbus, no feedback rounds \
-                 (usual 3)",
-                Some("No delivery date yet: its milestones get dates to set later")
-            ),
-            line(
-                3,
-                "Create the project Epsilon for Kestrel",
-                Some("No delivery date yet: its milestones get dates to set later")
-            ),
-            line(
-                4,
-                "Give 2 client comments on Alpha to Ari Artist, including ones the client team \
-                 disagrees on",
-                None
-            ),
-            line(5, "Give 1 client comment on Alpha to Ari Artist", None),
-        ]
+        vec![line(
+            1,
+            "Give 1 client comment on Alpha to Ari Artist",
+            None
+        )]
     );
-    // What is sent is what the line says.
-    let id: Uuid = card["id"].as_str().unwrap().parse().unwrap();
-    let stored: Value = sqlx::query_scalar("select lines from app.assistant_cards where id = $1")
-        .bind(id)
-        .fetch_one(&w.h.db.admin)
-        .await
-        .unwrap();
-    assert_eq!(stored[0]["args"]["name"], "Gamma launch film");
-    // The studio's own Kestrel, by its id: never a second company of that name.
-    assert!(
-        stored[0]["args"].get("company_name").is_none(),
-        "{}",
-        stored[0]
+    assert_eq!(card["lines"][0]["prepared"], true, "{card}");
+    // Nothing is made: no project, no company (a card does not even prepare one).
+    assert_eq!(count("select count(*) from app.projects").await, projects);
+    assert_eq!(count("select count(*) from app.companies").await, companies);
+    assert_eq!(
+        count("select count(*) from app.projects where name in ('Gamma', 'Delta')").await,
+        0
     );
-    let kestrel: Uuid = sqlx::query_scalar("select id from app.companies where name = 'Kestrel'")
-        .fetch_one(&w.h.db.admin)
-        .await
-        .unwrap();
-    assert_eq!(stored[0]["args"]["company_id"], json!(kestrel));
-    assert_eq!(stored[1]["args"]["company_name"], "Nimbus");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_name_the_route_would_refuse_is_not_prepared_and_says_why(pool: PgPool) {
     let w = world(pool).await;
     let long = "a".repeat(121);
+    let milestone = |name: &str| {
+        json!({ "project_id": w.p1, "name": name, "kind": "internal",
+                "planned_start": "2026-12-08", "planned_end": "2026-12-10" })
+    };
     let card = card_of(
         &w,
         &w.lead,
         vec![
+            ("add_milestone", milestone(&long)),
+            ("add_milestone", milestone("Comp\u{202E}ositing")),
+            ("add_milestone", milestone("   ")),
             (
-                "create_project",
-                json!({ "company_name": "Kestrel", "name": long }),
+                "rename_milestone",
+                json!({ "project_id": w.p1, "milestone_id": w.modelling, "new_name": long }),
             ),
             (
-                "create_project",
-                json!({ "company_name": "x".repeat(121), "name": "Gamma" }),
+                "update_project",
+                json!({ "project_id": w.p1, "name": long }),
             ),
             (
-                "create_project",
-                json!({ "company_name": "Kestrel", "name": "Gamma", "round_limit": 25 }),
-            ),
-            (
-                "create_project",
-                json!({ "company_name": "Kestrel", "name": "Gamma", "code": "KES 2" }),
-            ),
-            (
-                "create_project",
-                json!({ "company_name": "Kestrel", "name": "Gam\u{202E}ma" }),
+                "update_project",
+                json!({ "project_id": w.p1, "name": "Alp\u{202E}ha" }),
             ),
         ],
     )
     .await;
-    assert_eq!(
-        lines(&card),
-        vec![
-            line(
-                1,
-                "Create a project",
-                Some(&format!(
-                    "{NOT_PREPARED}: the project name is longer than 120 characters"
-                ))
-            ),
-            line(
-                2,
-                "Create a project",
-                Some(&format!(
-                    "{NOT_PREPARED}: the client company's name is longer than 120 characters"
-                ))
-            ),
-            line(
-                3,
-                "Create a project",
-                Some(&format!(
-                    "{NOT_PREPARED}: feedback rounds must be a number from 0 to 20"
-                ))
-            ),
-            line(
-                4,
-                "Create a project",
-                Some(&format!(
-                    "{NOT_PREPARED}: a project code has only letters, digits, dashes, \
-                     underscores and dots, up to 40"
-                ))
-            ),
-            line(
-                5,
-                "Create a project",
-                Some(&format!(
-                    "{NOT_PREPARED}: the project name has hidden characters"
-                ))
-            ),
-        ]
-    );
+    let why = |reason: &str| Some(format!("{NOT_PREPARED}: {reason}"));
+    let got = lines(&card);
+    let expected = [
+        (
+            "Add a milestone",
+            "the milestone's name is longer than 120 characters",
+        ),
+        (
+            "Add a milestone",
+            "the milestone's name has hidden characters",
+        ),
+        ("Add a milestone", "the milestone's name is empty"),
+        (
+            "Rename a milestone",
+            "the new name is longer than 120 characters",
+        ),
+        (
+            "Change project details",
+            "the project name is longer than 120 characters",
+        ),
+        (
+            "Change project details",
+            "the project name has hidden characters",
+        ),
+    ];
+    assert_eq!(got.len(), expected.len(), "{card}");
+    for (i, (text, reason)) in expected.iter().enumerate() {
+        assert_eq!(
+            got[i],
+            (i as u64 + 1, text.to_string(), why(reason)),
+            "{card}"
+        );
+    }
     assert!(
         card["lines"]
             .as_array()

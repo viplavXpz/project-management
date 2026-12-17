@@ -35378,7 +35378,7 @@
           },
           "code": {
             "type": "string",
-            "description": "`unknown_person`, `ambiguous_person`, `unknown_template`, `ambiguous_template`,\n`unknown_milestone`, `invalid_date`, `contact_missing`, `contact_not_typed` (an email or\nnumber the person never wrote: refused, the client person left out), `unknown_role`,\n`unknown_field`, `too_many` (more milestones, people or client people than a draft holds:\nthe rest left out)."
+            "description": "`unknown_person`, `ambiguous_person`, `unknown_template`, `ambiguous_template`,\n`unknown_milestone`, `ambiguous_milestone` (two rows of the plan share the name), `invalid_date`, `contact_missing`, `contact_not_typed` (an email or\nnumber the person never wrote: refused, the client person left out), `unknown_role`,\n`unknown_field`, `too_many` (more milestones, people or client people than a draft holds:\nthe rest left out)."
           },
           "field": {
             "type": "string",

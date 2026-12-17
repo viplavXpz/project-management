@@ -95,7 +95,7 @@ pub struct NamedClientPerson {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ResolveNote {
     /// `unknown_person`, `ambiguous_person`, `unknown_template`, `ambiguous_template`,
-    /// `unknown_milestone`, `invalid_date`, `contact_missing`, `contact_not_typed` (an email or
+    /// `unknown_milestone`, `ambiguous_milestone` (two rows of the plan share the name), `invalid_date`, `contact_missing`, `contact_not_typed` (an email or
     /// number the person never wrote: refused, the client person left out), `unknown_role`,
     /// `unknown_field`, `too_many` (more milestones, people or client people than a draft holds:
     /// the rest left out).
@@ -440,8 +440,26 @@ pub async fn resolve(
         .enumerate()
     {
         let want = assignment.milestone.trim().to_lowercase();
-        let exact = rows.iter().position(|m| m.to_lowercase() == want);
-        let target = exact.or_else(|| {
+        let exact: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.to_lowercase() == want)
+            .map(|(i, _)| i)
+            .collect();
+        if exact.len() > 1 {
+            // Two rows of the plan share the name: which one is meant is a question.
+            notes.push(note(
+                "ambiguous_milestone",
+                format!("assignments[{a}].milestone"),
+                &assignment.milestone,
+                exact
+                    .iter()
+                    .map(|i| format!("{} (row {})", rows[*i], i + 1))
+                    .collect(),
+            ));
+            continue;
+        }
+        let target = exact.first().copied().or_else(|| {
             let near: Vec<usize> = rows
                 .iter()
                 .enumerate()
