@@ -91,7 +91,8 @@
 		{/each}
 		{#each data.withdrawn as w (`${w.client_number}-${w.withdrawn_at}`)}
 			<p data-testid="withdrawn-final">
-				Final {w.client_number}{w.label ? ` (${w.label})` : ''} was taken back by the studio on {takenBackDay(w.withdrawn_at)}: {w.reason}
+				<!-- The same words as the project page and the email (UX 11.5). -->
+				Final files (set {w.client_number}){w.label ? `: ${w.label}` : ''} were replaced on {takenBackDay(w.withdrawn_at)}: “{w.reason}”
 			</p>
 		{/each}
 	</section>

@@ -5,7 +5,12 @@ describe('contactWarning', () => {
 	it('warns about none, a deactivated and a no longer eligible contact', () => {
 		expect(contactWarning(null)).toMatch(/No client contact/);
 		expect(contactWarning({ name: 'Lena', active: false, eligible: false })).toBe(
-			'Lena is deactivated: choose another contact.'
+			'Lena is deactivated: choose another contact. The client sees no name or button.'
+		);
+		// Review 11.1: the client always sees a studio person; the warning names who, until a contact is chosen.
+		expect(contactWarning(null, 'Asha Rao')).toBe('No client contact chosen. Until then the client sees Asha Rao.');
+		expect(contactWarning({ name: 'Lena', active: false, eligible: false }, 'Asha Rao')).toBe(
+			'Lena is deactivated: choose another contact. Until then the client sees Asha Rao.'
 		);
 		expect(contactWarning({ name: 'Lena', active: true, eligible: false })).toMatch(/can no longer/);
 		expect(contactWarning({ name: 'Lena', active: true, eligible: true })).toBeNull();

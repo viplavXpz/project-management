@@ -5,9 +5,11 @@
  * draws it last, outside the view. A Today row has the People row's fields, so the People column
  * definitions read it as they read a person.
  */
+import { dayAndClock } from '$lib/format';
 import type { ColumnDef } from '$lib/ui/table/columns';
 import { type PersonRow, type PeopleContext, peopleColumns } from '$lib/sales/people/table/columns';
 import { showTheirTime } from '../today';
+import { waitingWords } from '$lib/sales/people/next-action';
 import type { TodayRow } from './rows';
 
 /** "attempt 3 of 4" reads "try 3 of 4"; "today" reads "Today"; who the rep covers for stays. */
@@ -19,18 +21,29 @@ export function whyNow(reason: string): string {
 	return [word, covering].filter(Boolean).join(' · ');
 }
 
+/** The Why now cell (review 8.8): the reason, then what the follow-up is (Email, WhatsApp) and
+ *  what it waits for, as the phone's rows say it: "Today · Email · waiting for a reply to my
+ *  email". A reply says only itself. */
+export function whyNowCell(r: Pick<TodayRow, 'reason' | 'follow_up_action' | 'waiting_for' | 'replied_on'>): string {
+	const parts = [whyNow(r.reason)];
+	if (!r.replied_on) {
+		if (r.follow_up_action === 'email') parts.push('Email');
+		else if (r.follow_up_action === 'whatsapp') parts.push('WhatsApp');
+		const w = r.waiting_for?.trim();
+		if (w) parts.push(`waiting for ${waitingWords(w)}`);
+	}
+	return parts.filter(Boolean).join(' · ');
+}
+
 /** Their clock, only when it is not the rep's own; "outside working hours" says so. */
 export function theirTime(row: Pick<TodayRow, 'local_time' | 'inside_hours'>, mine: string): string {
 	if (!row.local_time || !showTheirTime(row.local_time, mine)) return '';
 	return row.inside_hours ? row.local_time : `${row.local_time}, outside working hours`;
 }
 
-/** "Mon 14 Dec" or "Mon 14 Dec 10:30". */
+/** "Mon 14 Dec" or "Mon 14 Dec, 10:30" (the one short form, review 2.2). */
 export function followUpText(on: string | null | undefined, time?: string | null): string {
-	if (!on) return '';
-	const [y, m, d] = on.split('-').map(Number);
-	const day = new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-	return time ? `${day} ${time.slice(0, 5)}` : day;
+	return dayAndClock(on, time);
 }
 
 /** The columns a person starts with (screen review 07, ruling 4): who, where, why now and the last
@@ -44,14 +57,14 @@ export function todayColumns(ctx: PeopleContext, mine: () => string): ColumnDef<
 		id: 'why_now',
 		label: 'Why now',
 		kind: 'text',
-		width: 150,
+		width: 240,
 		minWidth: 100,
 		sortable: false,
 		filterable: false,
 		editable: false,
 		defaultShown: true,
 		field: 'reason',
-		text: (r) => whyNow(r.reason)
+		text: (r) => whyNowCell(r)
 	};
 	const at = list.findIndex((c) => c.id === 'last_note');
 	list.splice(at < 0 ? list.length : at, 0, why);

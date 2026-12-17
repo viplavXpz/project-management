@@ -1,3 +1,4 @@
+import { currentZone, dayAt } from '$lib/format';
 import type { CategoryKey } from './types';
 
 /** What each category is called and what it covers, in the words the settings page uses. Keyed
@@ -14,10 +15,10 @@ export const CATEGORIES: Record<CategoryKey, { label: string; description: strin
 		description: 'Answers about extra review rounds, and rounds that were not counted.',
 		side: 'client'
 	},
-	delivery: { label: 'Final files', description: 'Your final files are ready, or were taken back.', side: 'client' },
+	delivery: { label: 'Final files', description: 'Your final files are ready, or were replaced.', side: 'client' },
 	recorded_for_you: {
-		label: 'Decisions recorded for you',
-		description: 'The studio wrote down an answer you gave outside the portal.',
+		label: 'Your answers by phone or email',
+		description: 'The studio noted an answer you gave by phone, email or in a meeting.',
 		side: 'client'
 	},
 	studio_notes: { label: 'Notes from the studio', description: 'A note from your project contact.', side: 'client' },
@@ -40,7 +41,7 @@ export const CATEGORIES: Record<CategoryKey, { label: string; description: strin
 		side: 'studio'
 	},
 	clashes: { label: 'Double-booking', description: 'Someone is booked twice on the same days.', side: 'studio' },
-	digest: { label: 'Daily summary', description: 'One email at 9 am IST with what needs attention.', side: 'studio' },
+	digest: { label: 'Daily summary', description: 'One email at 09:00 IST with what needs attention.', side: 'studio' },
 	admin_alerts: {
 		label: 'System alerts',
 		description: 'Problems with the portal. These are always sent and cannot be turned off.',
@@ -72,7 +73,7 @@ export function bellLabel(unread: number): string {
 	return unread > 0 ? `Notifications, ${unread} unread` : 'Notifications';
 }
 
-/** How long ago, in plain words ("just now", "5 min ago", "3 h ago", "2 Dec"). */
+/** How long ago, in plain words ("just now", "5 min ago", "3 h ago", "Wed 2 Dec"). */
 export function ago(iso: string, now: Date, zone?: string): string {
 	const then = new Date(iso);
 	const mins = Math.floor((now.getTime() - then.getTime()) / 60_000);
@@ -80,5 +81,5 @@ export function ago(iso: string, now: Date, zone?: string): string {
 	if (mins < 60) return `${mins} min ago`;
 	const hours = Math.floor(mins / 60);
 	if (hours < 24) return `${hours} h ago`;
-	return then.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: zone });
+	return dayAt(then, zone ?? currentZone(), now);
 }

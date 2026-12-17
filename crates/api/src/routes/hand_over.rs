@@ -76,6 +76,12 @@ pub struct Colleague {
     pub suggested: bool,
     /// For `qc`: of these people, the last one asked to check on this project.
     pub checked_last: bool,
+    /// UX 10.1: the name of their role ("Artist").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_name: Option<String>,
+    /// UX 10.1: a freelancer's last day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access_ends_on: Option<NaiveDate>,
 }
 
 /// Who can have comments to fix, or give them out.
@@ -144,6 +150,8 @@ async fn colleagues(
                 free_from: c.free_from,
                 busy_days: c.busy_days,
                 suggested: c.suggested,
+                role_name: c.role_name,
+                access_ends_on: c.access_ends_on,
             })
             .collect(),
     ))

@@ -12,7 +12,7 @@ import { createHmac } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { pickDate, pickOption } from './controls';
-import { countName, goTo, itemName, mainNav } from './nav';
+import { bottomBar, countName, goTo, itemName, mainNav } from './nav';
 import { salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -251,24 +251,20 @@ function dayIn(zone: string, days = 0): string {
 	return new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 }
 
+/** The WhatsApp messages: the Inbox's thread, or on the lead's page the Activity list that holds them. */
+const waThread = (page: Page) => page.getByTestId('wa-thread').or(page.getByTestId('activity'));
+
 const personIdOf = (page: Page) => page.url().split('?')[0].split('/').pop()!;
 
-/** Press the page's main Call button: "Call +91…" (browser calling) or "Call from my phone". */
+/** Press the page's main Call button: "Call" (browser calling) or "Call from my phone". On a phone
+ *  the lead's bar shows just "Call", with the full words as its name. */
 async function startCall(page: Page): Promise<'browser' | 'phone'> {
 	const main = page.getByTestId('call-main');
 	await expect(main).toBeVisible();
-	const phone = /^Call from my phone/.test((await main.innerText()).trim());
+	const words = ((await main.getAttribute('aria-label')) ?? (await main.innerText())).trim();
+	const phone = /^Call from my phone/.test(words);
 	await main.click();
 	return phone ? 'phone' : 'browser';
-}
-
-/** After "Start calling" (or a row's Call) the lead page dials by itself: the call card shows
- *  (browser calling) or the outcome form opens ("Call from my phone"). Says which. */
-async function calledByItself(page: Page): Promise<'browser' | 'phone'> {
-	const card = page.getByTestId('call-card');
-	const form = page.getByTestId('outcome-form');
-	await expect(card.or(form).first()).toBeVisible();
-	return (await card.isVisible()) ? 'browser' : 'phone';
 }
 
 /** A browser call through the fakes that ends as `status`. */
@@ -309,9 +305,11 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		await signInAs(page, f.lead.email);
 		await page.goto('/settings/sales/email');
 		await hydrated(page);
+		// UX 1.2: a list page; the brochure template's Edit panel holds its file (saved at once).
+		await page.getByTestId('email-template-row').filter({ hasText: 'Xperienz brochure' }).getByRole('button', { name: 'Xperienz brochure', exact: true }).click();
 		await page
+			.getByTestId('email-panel')
 			.getByTestId('brochure-file')
-			.first()
 			.setInputFiles({ name: 'Xperienz brochure.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 brochure') });
 		await expect(page.getByText('File: Xperienz brochure.pdf')).toBeVisible();
 	});
@@ -321,16 +319,16 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		const first = f.people.find((p) => p.owner_id === f.rep_a.id)!;
 		await page.goto(`/sales/people/${first.id}`);
 		await hydrated(page);
-		// The connect prompt lives in the Email tab (and the Book meeting dialog).
-		await page.getByRole('tab', { name: 'Email' }).click();
+		// The connect prompt lives in the Email box of Activity (and the Book meeting dialog).
+		await page.getByTestId('compose-email').click();
 		await expect(page.getByTestId('connect-google-button').first()).toBeVisible();
 		await rec.shot(page, 'email-tab-not-connected');
-		await rec.check(page, 'Person page, Email tab, not connected');
+		await rec.check(page, 'Person page, Email box, not connected');
 		await connectGoogle(page, f.rep_a.email, `/sales/people/${first.id}`);
 		await hydrated(page);
 		rec.note(`after Google consent the rep is back on ${page.url().replace(WEB, '')}`);
 		await rec.shot(page, 'back-from-google');
-		await page.getByRole('tab', { name: 'Email' }).click();
+		await page.getByTestId('compose-email').click();
 		await expect(page.getByTestId('email-tab')).toBeVisible();
 		await expect(page.getByTestId('connect-google-button')).toHaveCount(0);
 	});
@@ -340,17 +338,19 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		await expect(page).toHaveURL(/\/sales\/today$/);
 		await hydrated(page);
 		await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
-		await expect.soft(page.getByTestId('today-progress')).toHaveText('0 of 50 called');
-		if (size === 'desktop') await expect.soft(page.getByTestId('phone-dock')).toContainText('Ready');
+		await expect.soft(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 0 called');
+		if (size === 'desktop') await expect.soft(page.getByTestId('phone-dock')).toContainText('Phone ready');
 		await rec.shot(page, 'today');
 		await rec.check(page, 'Today (rep)');
 	});
 
 	let first = '';
 	let mode: 'browser' | 'phone' = 'phone';
-	await test.step('Start calling opens the first person', async () => {
+	// UX 8.2: the button is "Open first lead" and it never dials; Call is pressed on the lead.
+	await test.step('Open first lead opens the first person', async () => {
 		await page.getByTestId('start-calling').click();
-		await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+$/);
+		// The lead opens in the calling layout (`?queue=today`, UI redesign Part 4).
+		await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+(\?queue=today)?$/);
 		await hydrated(page);
 		first = personIdOf(page);
 		await rec.shot(page, 'first-person');
@@ -358,8 +358,8 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 	});
 
 	await test.step('call: no answer', async () => {
-		// Start calling dials by itself once the phone is ready (`?call=1`): Call is not pressed again.
-		mode = await calledByItself(page);
+		// UX 8.2: nothing dials by itself: the rep presses Call on the lead.
+		mode = await startCall(page);
 		rec.note(`call mode at ${size}: ${mode}`);
 		if (mode === 'browser') {
 			const card = await browserCall(page, request, 'no-answer');
@@ -381,8 +381,8 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 	await test.step('one click: Save and next goes to the next person', async () => {
 		await page.getByTestId('wrapup-save').click();
 		await expect(page.getByTestId('outcome-form')).toHaveCount(0);
-		await expect(page).not.toHaveURL(new RegExp(first + '$'));
-		await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+$/);
+		await expect(page).not.toHaveURL(new RegExp(first + '(\\?queue=today)?$'));
+		await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+(\?queue=today)?$/);
 		await hydrated(page);
 		await rec.shot(page, 'next-person', 'after Save and next');
 	});
@@ -485,7 +485,9 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 		if (!broken) {
 			const row = page.getByTestId('inbox-row').filter({ hasText: sp.name });
 			await expect(row).toBeVisible();
-			await expect.soft(mainNav(page).getByRole('link', { name: itemName('Inbox') })).toHaveAccessibleName(countName('Inbox', 1));
+			// On a phone Inbox is in the bottom bar.
+			const nav = size === 'phone' ? bottomBar(page) : mainNav(page);
+			await expect.soft(nav.getByRole('link', { name: itemName('Inbox') })).toHaveAccessibleName(countName('Inbox', 1));
 			rec.note(`inbox row text: ${(await row.innerText()).replace(/\s+/g, ' ')}`);
 			await rec.check(page, 'Inbox list');
 			await row.click();
@@ -493,21 +495,21 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 			await rec.shot(page, 'inbox-open');
 			await rec.check(page, 'Inbox, a row open');
 		} else {
-			// The rep works round it: the person's WhatsApp tab.
+			// The rep works round it: the person's WhatsApp box and the messages in Activity.
 			const badge = await mainNav(page).getByRole('link', { name: itemName('Inbox') }).getAttribute('aria-label').catch(() => '(none)');
 			rec.note(`Inbox tab count while the page is broken: ${badge}`);
 			await page.goto(`/sales/people/${second}?tab=whatsapp`);
 			await hydrated(page);
 		}
-		await expect(page.getByTestId('wa-thread')).toContainText('pricing');
+		await expect(waThread(page)).toContainText('pricing');
 		await rec.shot(page, 'whatsapp-thread');
-		await rec.check(page, broken ? 'Person page, WhatsApp tab' : 'Inbox, thread');
+		await rec.check(page, broken ? 'Person page, WhatsApp box' : 'Inbox, thread');
 	});
 
 	await test.step('answer on WhatsApp', async () => {
 		await page.getByTestId('wa-text').fill('Happy to. I will send the price sheet before our meeting.');
 		await page.getByTestId('wa-text').press('Enter');
-		await expect(page.getByTestId('wa-thread')).toContainText('price sheet');
+		await expect(waThread(page)).toContainText('price sheet');
 		await rec.shot(page, 'whatsapp-answered');
 		const inbox = (await (await page.request.get('/api/sales/inbox')).json()) as { items: { name: string; channels: { channel: string }[] }[] };
 		rec.note(`inbox after the WhatsApp answer: ${JSON.stringify(inbox.items.map((i) => [i.name, i.channels.map((c) => c.channel)]))}`);
@@ -515,7 +517,7 @@ journey('J1', "a rep's day", async ({ page, request, rec, size, f }) => {
 
 	await test.step('the target counter moved', async () => {
 		await goTo(page, 'Today');
-		await expect(page.getByTestId('today-progress')).toHaveText('2 of 50 called');
+		await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 2 called');
 		await rec.shot(page, 'today-after');
 	});
 });
@@ -533,13 +535,23 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 			const res = await rep.request.post(`/api/sales/people/${p.id}/status`, { data: { code: 'CB', follow_up_on: dayIn('Asia/Kolkata', -5) } });
 			expect(res.ok(), await res.text()).toBeTruthy();
 		}
-		// As many unanswered calls as the retry rule allows (five by default) park the lead; her
-		// company has others with Ravi, so she is not moved to another rep.
+		// As many unanswered calls as the retry rule allows (five by default) park the lead. The first
+		// time her tries run out she moves by herself to another rep (15 Dec: people move one by
+		// one); when Rina's run out too she stays parked.
 		const before = (await (await rep.request.get(`/api/sales/people/${parkedPerson.id}`)).json()) as { tries_max: number };
-		for (let i = 0; i < before.tries_max; i++) {
-			const res = await rep.request.post(`/api/sales/people/${parkedPerson.id}/wrap-up`, { data: { source: 'phone', connected: false, remark: `attempt ${i + 1}` } });
-			expect(res.status(), await res.text()).toBe(200);
-		}
+		const runOut = async (who: typeof rep) => {
+			for (let i = 0; i < before.tries_max; i++) {
+				const res = await who.request.post(`/api/sales/people/${parkedPerson.id}/wrap-up`, { data: { source: 'phone', connected: false, remark: `attempt ${i + 1}` } });
+				expect(res.status(), await res.text()).toBe(200);
+			}
+		};
+		await runOut(rep);
+		await signInAs(rep, f.lead.email);
+		await expect
+			.poll(async () => ((await (await rep.request.get(`/api/sales/people/${parkedPerson.id}`)).json()) as { owner_id: string | null }).owner_id, { timeout: 30_000 })
+			.toBe(f.rep_b.id);
+		await signInAs(rep, f.rep_b.email);
+		await runOut(rep);
 		await rep.context().close();
 	});
 
@@ -551,7 +563,7 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		await page.goto('/sales/team');
 		await hydrated(page);
 		const row = page.getByTestId('board-row').filter({ hasText: 'Ravi Rep' });
-		await expect.soft(row.getByTestId('board-check')).toHaveText(/Behind on follow-ups/);
+		await expect.soft(row.getByTestId('board-check')).toHaveText(/[Bb]ehind on follow-ups/);
 		await expect.soft(page.getByTestId('board-alerts')).toBeVisible();
 		rec.note(`board alerts: ${(await page.getByTestId('board-alerts').innerText().catch(() => '(none)')).replace(/\s+/g, ' ')}`);
 		await rec.shot(page, 'team-board');
@@ -618,8 +630,8 @@ journey('J2', "the lead's morning", async ({ page, request, rec, browser, f }) =
 		rec.note(`lists before: ${names.join(' > ')}`);
 		const autumn = rows.filter({ hasText: 'Autumn sheet' });
 		await expect(autumn).toHaveCount(1);
-		await autumn.getByRole('button', { name: /^More for/ }).click();
-		await page.getByRole('menuitem', { name: 'Move up' }).click();
+		// UX 9.9: each list has its own up and down arrows.
+		await autumn.getByRole('button', { name: 'Move Autumn sheet up' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'moved up' })).toBeAttached();
 		rec.note(`lists after: ${(await rows.locator('.name').allInnerTexts()).join(' > ')}`);
 		await rec.shot(page, 'list-priority');
@@ -746,8 +758,9 @@ journey('J3', 'leave and cover', async ({ page, rec, browser, f }) => {
 // J4 Won
 // ---------------------------------------------------------------------------------------------
 journey('J4', 'won: MS, DC, onboard, the Admin sees it', async ({ page, rec, browser, seed, f }) => {
-	const company = f.companies.find((c) => c.owner_id === f.rep_a.id)!;
-	const person = f.people.find((p) => p.company_id === company.id)!;
+	// A company has no owner since 15 Dec: take a company where rep A has a person.
+	const person = f.people.find((p) => p.owner_id === f.rep_a.id)!;
+	const company = f.companies.find((c) => c.id === person.company_id)!;
 	await test.step('MS: a meeting set on the person page', async () => {
 		await signInAs(page, f.rep_a.email);
 		await page.goto(`/sales/people/${person.id}`);
@@ -758,7 +771,7 @@ journey('J4', 'won: MS, DC, onboard, the Admin sees it', async ({ page, rec, bro
 		await form.getByTestId('status-MS').click();
 		await expect(form.getByTestId('status-detail')).toBeVisible();
 		await pickDate(form.getByTestId('status-detail').getByRole('button', { name: /^Meeting day/ }).first(), dayIn('Asia/Kolkata', 3));
-		await pickOption(form.getByTestId('meeting-time'), '3:00 pm');
+		await pickOption(form.getByTestId('meeting-time'), '15:00');
 		await rec.shot(page, 'ms-detail');
 		await rec.check(page, 'Person page, MS detail open');
 		await form.getByTestId('wrapup-save').click();
@@ -787,7 +800,7 @@ journey('J4', 'won: MS, DC, onboard, the Admin sees it', async ({ page, rec, bro
 
 	let projectId = '';
 	await test.step('Onboard from the company page', async () => {
-		await page.goto(`/sales/companies/${company.id}`);
+		await page.goto(`/companies/${company.id}`);
 		await hydrated(page);
 		await rec.shot(page, 'company');
 		await rec.check(page, 'Company page');
@@ -798,6 +811,9 @@ journey('J4', 'won: MS, DC, onboard, the Admin sees it', async ({ page, rec, bro
 		await rec.check(page, 'Onboard dialog');
 		await dialog.getByLabel('Project name').fill('Launch film');
 		await dialog.getByRole('button', { name: 'Mark onboarded' }).click();
+		// The company is a client now, on the same address.
+		await expect(page).toHaveURL(new RegExp(`/companies/${company.id}$`));
+		await expect(page.getByTestId('company-stage')).toContainText('Client since');
 		await expect(page.getByTestId('onboarded')).toContainText('Onboarded');
 		await rec.shot(page, 'onboarded');
 		const check = (await (await page.request.get(`/api/sales/onboard/${company.id}/check`)).json()) as { project_id?: string };
@@ -826,7 +842,7 @@ journey('J4', 'won: MS, DC, onboard, the Admin sees it', async ({ page, rec, bro
 		rec.note(`project page text: ${(await admin.locator('main').innerText()).replace(/\s+/g, ' ').slice(0, 400)}`);
 		await rec.shot(admin, 'admin-draft-project');
 		// The Admin on the sales company page: the link to the project.
-		const res = await admin.goto(`/sales/companies/${company.id}`);
+		const res = await admin.goto(`/companies/${company.id}`);
 		rec.note(`Admin opening the sales company page: HTTP ${res?.status()}`);
 		if (res?.status() === 200) {
 			await hydrated(admin);
@@ -928,7 +944,7 @@ test('J1x probe: own leg rings before the start answer arrives (desktop)', async
 	await signInAs(page, f.rep_a.email);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	await expect(page.getByTestId('phone-dock')).toContainText('Ready');
+	await expect(page.getByTestId('phone-dock')).toContainText('Phone ready');
 	try {
 		await startCall(page);
 		const card = page.getByTestId('call-card');

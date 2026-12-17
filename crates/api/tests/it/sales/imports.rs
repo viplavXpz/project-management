@@ -507,7 +507,7 @@ async fn a_run_creates_unassigned_people_with_the_list_and_a_timeline_entry(pool
         26
     );
     // Seven companies: the six of the sheet and the Dubai hotel group.
-    assert_eq!(l.count("select count(*) from app.sales_companies").await, 7);
+    assert_eq!(l.count("select count(*) from app.companies").await, 7);
     // Country and time zone follow the number.
     let a = "anita.rao@brightleaf.example";
     assert_eq!(person_text(&l, a, "country").await.as_deref(), Some("IN"));
@@ -642,13 +642,13 @@ async fn a_repeat_fills_only_empty_fields_and_takes_the_new_list(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_person_at_an_owned_company_goes_to_that_owner(pool: PgPool) {
+async fn a_person_at_a_known_company_joins_it_and_waits_for_top_up(pool: PgPool) {
     let l = setup(pool).await;
     let mut c = l.h.db.admin.acquire().await.unwrap();
     let co = fx::company(&mut c, l.w.studio, Some(l.w.rep_a), "Brightleaf Appliances")
         .await
         .unwrap();
-    sqlx::query("update app.sales_companies set website = 'brightleaf.example' where id = $1")
+    sqlx::query("update app.companies set website = 'brightleaf.example' where id = $1")
         .bind(co.as_uuid())
         .execute(&mut *c)
         .await
@@ -663,17 +663,17 @@ async fn a_person_at_an_owned_company_goes_to_that_owner(pool: PgPool) {
         )
         .await;
     assert_eq!(v["created"], 26);
-    // "Brightleaf Appliances Pvt Ltd" is the company the rep already owns: not made twice.
+    // "Brightleaf Appliances Pvt Ltd" is the prospect already there: not made twice.
     assert_eq!(
-        l.count("select count(*) from app.sales_companies where lower(name) like 'brightleaf%'")
+        l.count("select count(*) from app.companies where lower(name) like 'brightleaf%'")
             .await,
         1
     );
-    // Four people of the sheet work there (rows 1, 7, 13, 19): all go to the rep.
+    // Four people of the sheet work there (rows 1, 7, 13, 19): they join it, unassigned (15
+    // Dec: people, not companies, are handed out; Top up shares them).
     assert_eq!(
         l.count(&format!(
-            "select count(*) from app.sales_people where owner_id = '{}' and company_id = '{}'",
-            l.w.rep_a, co
+            "select count(*) from app.sales_people where owner_id is null and company_id = '{co}'"
         ))
         .await,
         4
@@ -681,16 +681,40 @@ async fn a_person_at_an_owned_company_goes_to_that_owner(pool: PgPool) {
     assert_eq!(
         l.count("select count(*) from app.sales_people where owner_id is null")
             .await,
-        22
+        26
     );
-    // The rep's Today is hinted.
-    assert!(
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_import_row_naming_a_clients_company_makes_a_prospect(pool: PgPool) {
+    let l = setup(pool).await;
+    let client =
+        l.h.studio
+            .client_company("Brightleaf Appliances Pvt Ltd")
+            .await
+            .unwrap();
+    let v = l
+        .import(
+            "old_sheet_30.csv",
+            fixture("old_sheet_30.csv"),
+            "Autumn sheet",
+            false,
+        )
+        .await;
+    assert_eq!(v["created"], 26);
+    // A prospect of that name next to the client (a person merges them); nothing failed.
+    assert_eq!(
+        l.count("select count(*) from app.companies where lower(name) like 'brightleaf%'")
+            .await,
+        2
+    );
+    assert_eq!(
         l.count(&format!(
-            "select count(*) from app.live_events where topic = 'sales_today' and user_id = '{}'",
-            l.w.rep_a
+            "select count(*) from app.sales_people where company_id = '{}'",
+            client.as_uuid()
         ))
-        .await
-            >= 1
+        .await,
+        0
     );
 }
 
@@ -779,7 +803,7 @@ async fn the_same_file_twice_creates_nobody(pool: PgPool) {
         l.count("select count(*) from app.sales_people").await,
         people
     );
-    assert_eq!(l.count("select count(*) from app.sales_companies").await, 7);
+    assert_eq!(l.count("select count(*) from app.companies").await, 7);
     // They carry the newer list.
     assert_eq!(
         l.count(
@@ -959,7 +983,7 @@ async fn undo_removes_untouched_people_only(pool: PgPool) {
         0
     );
     // The companies of the people who stay are kept; the rest go with their people.
-    assert_eq!(l.count("select count(*) from app.sales_companies").await, 2);
+    assert_eq!(l.count("select count(*) from app.companies").await, 2);
     let (_, v) = l.get(&format!("/api/sales/imports/{token}"), &l.lead).await;
     assert_eq!(v["state"], "undone");
     // Undone twice is refused, and the audit log has the first.
@@ -1193,10 +1217,17 @@ fn apollo_contact(i: usize, email: &str, mobile: Option<String>) -> Value {
         "email": email,
         "country": "India",
         "linkedin_url": format!("https://linkedin.example/in/contact{i}"),
+        "headline": format!("Buyer at Apollo Co {}", i % 10),
         "organization": {
             "name": format!("Apollo Co {} Pvt Ltd", i % 10),
             "website_url": format!("https://apolloco{}.example", i % 10),
-            "phone": "+91 20 4000 9999"
+            "phone": "+91 20 4000 9999",
+            // The free facts the lead page's brief shows (16 Dec): never the paid ones.
+            "linkedin_url": format!("https://linkedin.example/company/apolloco{}", i % 10),
+            "founded_year": 2004,
+            "city": "Pune", "state": "Maharashtra", "country": "India",
+            "naics_codes": ["33522"], "sic_codes": ["3634"],
+            "logo_url": "https://logos.example/apolloco.png"
         }
     });
     if let Some(m) = mobile {
@@ -1295,6 +1326,25 @@ async fn an_apollo_import_brings_the_list_in_with_its_apollo_ids(pool: PgPool) {
     assert_eq!(
         main_phone(&l, "contact0.a@apolloco.example").await,
         "+919876020000"
+    );
+    // The company took Apollo's free facts, its own city among them; the person their headline.
+    assert_eq!(
+        l.count(
+            "select count(*) from app.companies where name like 'Apollo Co %' \
+             and founded_year = 2004 and naics_code = '33522' and sic_code = '3634' \
+             and linkedin_url like 'https://linkedin.example/company/apolloco%' \
+             and location = 'Pune, Maharashtra, India' and country = 'IN'"
+        )
+        .await,
+        10
+    );
+    assert_eq!(
+        l.count(
+            "select count(*) from app.sales_people \
+             where headline like 'Buyer at Apollo Co %' and data_source = 'Apollo'"
+        )
+        .await,
+        140
     );
     // Two pages were read, and only the reading calls were made: never a reveal or an enrich.
     let calls = fake.calls();

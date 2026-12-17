@@ -10,6 +10,9 @@ export function serverOffset(): Promise<number> {
 	offset ??= api(fetch, '/api/me')
 		.then((r) => {
 			const d = r.headers.get('date');
+			// Only the header is wanted: let go of the body, or the browser keeps this request open
+			// (a page that asks for it, as the project page now does, never reaches "network idle").
+			void r.body?.cancel().catch(() => {});
 			return d ? Date.parse(d) - Date.now() : 0;
 		})
 		.catch(() => 0);

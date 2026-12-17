@@ -85,7 +85,23 @@ describe('theme', () => {
 
 	it('the_input_look_has_its_own_name_so_a_label_is_never_drawn_as_a_box', () => {
 		expect(tokens).not.toMatch(/^\.field\b/m);
-		const other = files.filter((f) => /<(?!input|select|textarea)[a-z]+\s[^<>]*class="input\b/.test(f.text)).map((f) => f.name);
+		// A contenteditable `role="textbox"` (the template editor's codes as chips, review 2.3) is a
+		// real input, so it may wear the input look.
+		const other = files
+			.filter((f) => [...f.text.matchAll(/<(?!input|select|textarea)[a-z]+\s[^<>]*>/g)].some((m) => /class="input\b/.test(m[0]) && !/role="textbox"/.test(m[0])))
+			.map((f) => f.name);
 		expect(other).toEqual([]);
+	});
+
+	it('control_sizes_come_from_the_tokens_not_a_raw_44px_min_height', () => {
+		// 36 px on a desktop, 44 px on touch: both come from --hit (and --hit-s, --hit-icon).
+		const raw = files
+			.filter((f) => /^lib\/(ui|theme)\//.test(f.name) && /\.(svelte|css)$/.test(f.name))
+			.flatMap((f) => [...f.text.matchAll(/min-height:\s*44px/g)].map(() => f.name));
+		expect(raw).toEqual([]);
+		expect(tokens).toMatch(/--hit: 36px;/);
+		expect(tokens).toMatch(/--hit-s: 28px;/);
+		expect(tokens).toMatch(/--hit-icon: 32px;/);
+		expect(tokens).toMatch(/@media \(pointer: coarse\), \(max-width: 767px\) \{\s*:root \{\s*--hit: 44px;/);
 	});
 });

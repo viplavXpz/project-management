@@ -2,7 +2,8 @@
 //! with an Email button. (No WhatsApp: owner override of 1 Dec 2026.)
 //!
 //! - Clients read it only through `app.project_contact()`, which returns a name and an email and
-//!   never an id.
+//!   never an id. With no eligible contact named, it falls back to whoever started the project,
+//!   then an Admin (UX review 11.1, migration 0102), so the client always sees a person.
 //! - The studio reads and sets the id (`projects.contact_user_id`).
 
 use domain::ids::{ProjectId, UserId};
@@ -17,7 +18,8 @@ pub struct ContactRow {
     pub email: Option<String>,
 }
 
-/// The contact of a project the caller can see, if there is an eligible one (`app.project_contact`).
+/// The studio person a client of the project sees (`app.project_contact`: the contact, else the
+/// project's starter, else an Admin).
 pub async fn for_client(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -30,7 +32,8 @@ pub async fn for_client(
     Ok(row.map(|(name, email)| ContactRow { name, email }))
 }
 
-/// The client contact of each project the caller can see, with the person's id: what decides
+/// The studio person each project the caller can see shows its client (the named contact, else
+/// the project's starter, else an Admin: migration 0102), with the person's id: what decides
 /// whether a client may read who recorded a decision (only the contact, whom it knows by name).
 /// The id never leaves the API. One statement.
 pub async fn recording_contacts(
@@ -38,14 +41,11 @@ pub async fn recording_contacts(
     projects: &[ProjectId],
 ) -> Result<std::collections::HashMap<Uuid, (UserId, String)>, sqlx::Error> {
     let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
-    let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-        "select p.id, p.contact_user_id, k.display_name from app.projects p \
-         cross join lateral app.project_contact(p.id) k \
-         where p.id = any($1) and p.contact_user_id is not null",
-    )
-    .bind(&ids)
-    .fetch_all(conn)
-    .await?;
+    let rows: Vec<(Uuid, Uuid, String)> =
+        sqlx::query_as("select project_id, user_id, display_name from app.project_contact_ids($1)")
+            .bind(&ids)
+            .fetch_all(conn)
+            .await?;
     Ok(rows
         .into_iter()
         .map(|(p, u, name)| (p, (UserId(u), name)))

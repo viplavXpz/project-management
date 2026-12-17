@@ -4,7 +4,8 @@
 	"Edit the plan" and gives way to the normal rows again.
 -->
 <script lang="ts">
-	import { tick, untrack } from 'svelte';
+	import { personHint } from '$lib/project/person-hint';
+	import { onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { codeText } from '$lib/admin/errors';
 	import { sendJson } from '$lib/api/client';
@@ -22,12 +23,14 @@
 	import { addRow, fromMilestones, isDirty, pastAgreed, payloadOf, shownToClient, type TableRow } from './plan-table';
 	import { askPlanChange } from './plan-change';
 
-	let { projectId, milestones, people, canAssign, planStatus, onclose, onlater }: {
+	let { projectId, milestones, people, canAssign, planStatus, byDate = false, onclose, onlater }: {
 		projectId: string;
 		milestones: StudioMilestone[];
 		people: Person[];
 		canAssign: boolean;
 		planStatus: string;
+		/** UX D4: the plan follows start dates (Final delivery last): rows are not moved by hand here. */
+		byDate?: boolean;
 		onclose: () => void;
 		/** An end chosen after the date agreed with the client: the page asks the client for it. */
 		onlater?: (milestoneId: string, to: string) => void;
@@ -121,6 +124,10 @@
 		}
 		onclose();
 	}
+	// UX 13.2: the editor opens on its first field, so the keyboard and screen readers are in it.
+	onMount(() => {
+		document.querySelector<HTMLElement>('[data-testid="plan-table"] [data-row="0"] input')?.focus();
+	});
 	let leaving = false;
 	beforeNavigate((nav) => {
 		if (leaving || nav.shallow || !dirty) return;
@@ -163,7 +170,7 @@
 	const personChoices = (r: TableRow): Option[] => [
 		{ value: '', label: 'Nobody' },
 		...(r.people.length > 1 ? [{ value: 'several', label: peopleOf(r) }] : []),
-		...people.map((p) => ({ value: p.user_id, label: p.name }))
+		...people.map((p) => ({ value: p.user_id, label: p.name, hint: personHint(p) || undefined }))
 	];
 	const peopleOf = (r: TableRow) => people.filter((p) => r.people.includes(p.user_id)).map((p) => p.name).join(', ');
 	const taskCount = (r: TableRow) => before.find((m) => m.id === r.id)?.tasks?.length ?? 0;
@@ -208,7 +215,7 @@
 				<OverflowMenu
 					label="More for {name}"
 					items={[
-						...moveEntries(i, rows.length, (by) => move(i, by)),
+						...(byDate ? [] : moveEntries(i, rows.length, (by) => move(i, by))),
 						...(r.kind === 'delivery' && r.id
 							? []
 							: [{ label: day ? 'Agreed: ask the client to remove it' : 'Remove', danger: true, disabled: !!day, onselect: () => drop(i) }])
@@ -218,6 +225,7 @@
 			</li>
 		{/each}
 	</ul>
+	{#if byDate}<p class="small" data-testid="plan-by-date">The milestones follow their start dates, Final delivery last: they sort themselves when you save.</p>{/if}
 	<div class="tools">
 		<button type="button" class="btn quiet small start" onclick={add}>Add milestone</button>
 		{#if canAssign && people.length > 0}
@@ -227,7 +235,7 @@
 					bind:value={all}
 					label="Give all to"
 					placeholder="Choose"
-					options={people.map((p) => ({ value: p.user_id, label: p.name }))}
+					options={people.map((p) => ({ value: p.user_id, label: p.name, hint: personHint(p) || undefined }))}
 					onValueChange={(v) => {
 						if (!v) return;
 						for (const r of rows) if (taskCount(r) === 0) r.people = [v];

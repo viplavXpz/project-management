@@ -899,7 +899,7 @@ pub async fn load(
                 "select m.name, v.client_number, c.name, u.display_name \
                  from app.versions v join app.milestones m on m.id = v.milestone_id \
                  join app.projects p on p.id = v.project_id \
-                 join app.client_companies c on c.id = p.client_company_id \
+                 join app.companies c on c.id = p.client_company_id \
                  join app.users u on u.id = $2 \
                  where v.id = $1 and v.visibility = 'shared' and v.client_number is not null",
             )
@@ -943,7 +943,7 @@ pub async fn load(
                 "select m.name, v.number, c.name, u.display_name \
                  from app.versions v join app.milestones m on m.id = v.milestone_id \
                  join app.projects p on p.id = v.project_id \
-                 join app.client_companies c on c.id = p.client_company_id \
+                 join app.companies c on c.id = p.client_company_id \
                  join app.users u on u.id = $2 where v.id = $1",
             )
             .bind(version)
@@ -1360,11 +1360,12 @@ pub async fn load(
             let (Some(p), Some(label)) = (project, label) else {
                 return Ok(None);
             };
-            // A final without a file label is "Final {number}", as the client sees it.
+            // A final without a file label is "Final files (set {number})", as the client sees it
+            // (UX review 11.5).
             let Some(text) = str_at(&row.data, &["label"]).or_else(|| {
                 at(&row.data, &["client_number"])
                     .and_then(Value::as_i64)
-                    .map(|n| format!("Final {n}"))
+                    .map(|n| format!("Final files (set {n})"))
             }) else {
                 return Ok(None);
             };

@@ -1,6 +1,7 @@
 //! The people of a project.
 //!
-//! Client side (studio users and client leads with `client.invite`):
+//! Client side (studio users and client leads with `client.invite`; other client people read the
+//! list, UX review 11.8):
 //! - `GET /api/projects/{id}/people`: who is on the project, the client roles the caller may
 //!   hand out, and whether anyone can confirm (`has_confirmer`, and `can_confirm` per person
 //!   and per role: the role holds `plan.confirm`). Studio callers see the live invitation (to
@@ -139,7 +140,11 @@ pub struct ProjectPersonClient {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ProjectPeopleClient {
     pub people: Vec<ProjectPersonClient>,
+    /// Empty unless the caller may invite (`client.invite`): the page is read-only then.
     pub roles: Vec<RoleChoice>,
+    /// The project lets every member send their own comments ("Anyone at the client"), so the
+    /// page can say what a colleague who only comments may do (UX review 12.2).
+    pub members_send: bool,
 }
 
 /// Documentation-only: the studio or the client shape, by audience.
@@ -255,14 +260,22 @@ pub(crate) async fn list(
             Ok(Json(body).into_response())
         }
         Side::Client => {
-            let (rows, roles) =
-                load_in_project(&state, &p, project, Cap::ClientInvite, async |c| {
+            // UX review 11.8: every client person sees who is on the project (read-only); only
+            // those who may invite get the roles to hand out.
+            let invites = can(&p, Cap::ClientInvite, Some(project));
+            let (rows, roles, mode) =
+                load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
                     if db::projects::get_client(c, project).await?.is_none() {
                         return Ok(None);
                     }
                     let rows = db::project_people::list_client(c, project, p.user_id, now).await?;
-                    let roles = db::project_people::client_roles(c).await?;
-                    Ok(Some((rows, roles)))
+                    let roles = if invites {
+                        db::project_people::client_roles(c).await?
+                    } else {
+                        Vec::new()
+                    };
+                    let mode = db::rounds::send_mode(c, project).await?;
+                    Ok(Some((rows, roles, mode)))
                 })
                 .await?;
             let body = ProjectPeopleClient {
@@ -276,6 +289,7 @@ pub(crate) async fn list(
                     })
                     .collect(),
                 roles: role_choices(roles, offerable),
+                members_send: mode == Some(domain::review::SendMode::AnyMember),
             };
             Ok(Json(body).into_response())
         }
@@ -369,6 +383,14 @@ pub struct StudioProjectPerson {
     pub user_id: Uuid,
     pub name: String,
     pub is_freelancer: bool,
+    /// UX 10.7: their role's name ("Lead Artist").
+    pub role_name: String,
+    /// They made the project.
+    pub creator: bool,
+    /// The client's contact at the studio.
+    pub contact: bool,
+    /// Their role reaches every project (a Lead): nothing to take them off; they stay on it.
+    pub reaches_all: bool,
 }
 
 #[utoipa::path(
@@ -399,6 +421,10 @@ pub(crate) async fn list_studio_people(
                 user_id: r.user_id.as_uuid(),
                 name: r.name,
                 is_freelancer: r.is_freelancer,
+                role_name: r.role_name,
+                creator: r.creator,
+                contact: r.contact,
+                reaches_all: r.reaches_all,
             })
             .collect(),
     ))

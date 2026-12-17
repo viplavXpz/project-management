@@ -7,7 +7,6 @@
 	 */
 	import { onMount } from 'svelte';
 	import Checklist from '$lib/setup/Checklist.svelte';
-	import { progress } from '$lib/setup/setup';
 	import { setup } from '$lib/setup/store.svelte';
 	import { settingsPlace } from '$lib/shell/items';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -20,7 +19,8 @@
 	// Whether it is hidden is known in the browser only: no control until then.
 	let mounted = $state(false);
 	onMount(() => (mounted = true));
-	const counted = $derived(progress(data.items));
+	// UX 10.10: one count, the same as the "Done (N)" fold below (it was "1 of 3 done by you" beside "Done (3)").
+	const doneAll = $derived(data.items.filter((i) => i.done).length);
 	const offers = $derived(mounted && !data.readOnly && data.items.length > 0);
 	const admin = $derived(data.me.studio_caps.includes('settings.manage'));
 </script>
@@ -31,7 +31,7 @@
 
 <PageHeader
 	title="Setup"
-	meta={counted.total > 0 ? `${counted.done} of ${counted.total} done by you` : data.items.length ? 'Nothing here is yours to do' : undefined}
+	meta={data.items.length ? `${doneAll} of ${data.items.length} done` : undefined}
 >
 	{#snippet side()}
 		{#if offers}

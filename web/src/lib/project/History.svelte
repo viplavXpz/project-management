@@ -72,7 +72,7 @@
 {#if rows.length}
 	<div class="filters" role="group" aria-label="Show">
 		{#each HISTORY_FILTERS as f (f.value)}
-			<button type="button" class="btn quiet small" aria-pressed={filter === f.value} onclick={() => (filter = f.value)}>{f.label}</button>
+			<button type="button" class="btn quiet small choice" aria-pressed={filter === f.value} onclick={() => (filter = f.value)}>{f.label}</button>
 		{/each}
 	</div>
 	{#if shown.length === 0}
@@ -126,11 +126,6 @@
 		flex-wrap: wrap;
 		gap: var(--space-2);
 		margin: 0 0 var(--space-4);
-	}
-	.filters .btn[aria-pressed='true'] {
-		background: var(--surface-2);
-		border-color: var(--text-strong);
-		color: var(--text-strong);
 	}
 	.history {
 		list-style: none;

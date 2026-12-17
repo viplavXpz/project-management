@@ -24,6 +24,7 @@
 	import type { Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
 	import { CLOSE } from './icons';
+	import { loopTab } from './keyboard';
 
 	let {
 		open = $bindable(false),
@@ -59,8 +60,8 @@
 		/**
 		 * A CSS selector: a click or focus inside a matching element does NOT close the panel and
 		 * focus is not held inside it, so the page can be used beside a half-written form (the
-		 * video's keys and scrubber while a comment's in-out range is set). Everything else keeps
-		 * the usual behaviour.
+		 * video's keys and scrubber while a comment's in-out range is set). Tab still goes round
+		 * inside the panel (review 13.4). Everything else keeps the usual behaviour.
 		 */
 		keepOpenWithin?: string;
 		/** Extra class for the panel. */
@@ -113,6 +114,7 @@
 			collisionPadding={8}
 			{customAnchor}
 			trapFocus={!keepOpenWithin}
+			onkeydown={keepOpenWithin ? (e: KeyboardEvent) => loopTab(e, e.currentTarget as HTMLElement) : undefined}
 			onInteractOutside={keepOpen}
 			onFocusOutside={keepOpen}
 			onCloseAutoFocus={closeAutoFocus}

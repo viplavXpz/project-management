@@ -6,6 +6,9 @@
 	import { api } from '$lib/api/client';
 	import ImportProgress from '$lib/sales/imports/ImportProgress.svelte';
 	import ReviewQueue from '$lib/sales/imports/ReviewQueue.svelte';
+	import ApolloFetchButton from '$lib/sales/imports/ApolloFetchButton.svelte';
+	import ApolloFetchProgress from '$lib/sales/imports/ApolloFetchProgress.svelte';
+	import { invalidateAll } from '$app/navigation';
 	import { n } from '$lib/sales/imports/counts';
 	import type { ImportPersonLine } from '$lib/sales/imports/types';
 
@@ -45,6 +48,18 @@
 
 <ImportProgress job={data.job} />
 
+{#if data.apollo && (data.job.state === 'done' || data.apollo.fetch)}
+	<section class="apollo" aria-labelledby="apollo-h" data-testid="import-apollo">
+		<h2 id="apollo-h" class="sr-only">Numbers and emails</h2>
+		{#if data.apollo.fetch}<ApolloFetchProgress fetch={data.apollo.fetch} />{/if}
+		{#if data.job.state === 'done' && data.apollo.fetch?.state !== 'running'}
+			<p class="act">
+				<ApolloFetchButton target={{ import_id: data.job.id }} notSetUp={!data.apollo.set_up} onstarted={() => void invalidateAll()} />
+			</p>
+		{/if}
+	</section>
+{/if}
+
 {#if data.job.review_open > 0}
 	<ReviewQueue importId={data.job.id} items={data.review} open={data.job.review_open} />
 {/if}
@@ -58,7 +73,7 @@
 				detail={[p.company_name, p.phone].filter(Boolean).join(', ')}
 				testid="import-person"
 			>
-				{#snippet status()}<span>{p.status}{p.assigned ? '' : ', not given out'}</span>{/snippet}
+				{#snippet status()}<span>{p.status_label ?? p.status}{p.assigned ? '' : ', waiting for a rep'}</span>{/snippet}
 			</ListRow>
 		{/each}
 		{#snippet empty()}<EmptyState line={data.job.state === 'running' ? 'Nobody yet.' : 'This import added nobody.'} />{/snippet}
@@ -73,6 +88,14 @@
 </div>
 
 <style>
+	.apollo {
+		display: grid;
+		gap: var(--space-2);
+		margin: var(--space-4) 0;
+	}
+	.act {
+		margin: 0;
+	}
 	.more {
 		margin: var(--space-3) 0 0;
 	}

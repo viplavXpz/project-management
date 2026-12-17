@@ -227,14 +227,10 @@ pub(super) fn legacy_people(p: &Params, today: NaiveDate) -> Result<Vec<Filter>,
 }
 
 /// The old Companies parameters as filters.
-pub(super) fn legacy_companies(p: &Params) -> Vec<Filter> {
-    if p.unassigned == Some(true) {
-        vec![no_value("owner")]
-    } else if let Some(o) = p.owner_id {
-        vec![any_of("owner", o.to_string())]
-    } else {
-        Vec::new()
-    }
+/// The Companies list's old `owner_id` and `unassigned` parameters: a company has no owner since
+/// 15 Dec (one company record), so they no longer narrow anything.
+pub(super) fn legacy_companies(_p: &Params) -> Vec<Filter> {
+    Vec::new()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -396,7 +392,7 @@ async fn choices(
     let sees_all = domain::can::can(&p, Cap::SalesSeeAll, None);
     if matches!(column.as_str(), "owner" | "booked_by") && !sees_all {
         let what = if column == "owner" {
-            "Owner"
+            "Rep"
         } else {
             "Booked by"
         };
@@ -563,17 +559,20 @@ fn person_cell(col: &str, r: &TablePerson, x: &PersonCtx<'_>) -> String {
 fn company_cell(
     col: &str,
     r: &TableCompany,
-    owners: &std::collections::HashMap<Uuid, String>,
+    _owners: &std::collections::HashMap<Uuid, String>,
     zone: chrono_tz::Tz,
 ) -> String {
     match col {
         "name" => r.name.clone(),
         "people" => r.people_count.to_string(),
         "open_leads" => r.open_leads.to_string(),
-        "owner" => r
-            .owner_id
-            .and_then(|o| owners.get(&o).cloned())
-            .unwrap_or_default(),
+        "stage" => if r.client_since.is_some() {
+            "Client"
+        } else {
+            "Prospect"
+        }
+        .to_string(),
+        "reps" => r.rep_count.to_string(),
         "country" => r.country.clone().unwrap_or_default(),
         "segment" => r.segment.clone().unwrap_or_default(),
         "website" => r.website.clone().unwrap_or_default(),
@@ -799,7 +798,7 @@ async fn export_companies(
                 actor: Some(p.user_id),
                 preview_of: None,
                 action: "sales.exported",
-                target_type: "sales_companies",
+                target_type: "companies",
                 target_id: None,
                 data: json!({ "table": "companies", "rows": rows.len(),
                               "columns": cols.iter().map(|c| c.id).collect::<Vec<_>>(),

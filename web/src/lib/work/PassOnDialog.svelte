@@ -124,7 +124,10 @@
 		{:else if !colleagues}
 			<p role="status">Loading colleagues</p>
 		{:else}
-			<PersonPicker {people} bind:value={chosen} id="pass-on-{commentIds[0]}" emptyText="There is nobody to pass this on to right now." />
+			<!-- The list scrolls on its own, so the Reason box stays in view above the buttons (3.7). -->
+			<div class="people">
+				<PersonPicker {people} bind:value={chosen} id="pass-on-{commentIds[0]}" emptyText="There is nobody to pass this on to right now." />
+			</div>
 		{/if}
 		<div class="why">
 			<label for="pass-on-why-{commentIds[0]}">Reason, if you like</label>
@@ -157,6 +160,11 @@
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);
+	}
+	.people {
+		max-height: min(40vh, 22rem);
+		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
 	.why {
 		display: grid;

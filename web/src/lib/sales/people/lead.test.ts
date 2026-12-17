@@ -35,16 +35,16 @@ describe('the next step is a sentence (UI review finding 3)', () => {
 		expect(nextStep(person({ statusName: 'New lead', status: 'UNKNOWN' }), ctx)).toBe('First call');
 	});
 	it('says the call back today with its time', () => {
-		expect(nextStep(person({ follow_up_on: '2026-12-11', follow_up_time: '15:00:00' }), ctx)).toBe('Call back today at 3 pm');
-		expect(nextStep(person({ follow_up_on: '2026-12-11', follow_up_time: '15:30:00' }), ctx)).toBe('Call back today at 3:30 pm');
-		expect(nextStep(person({ follow_up_on: '2026-12-11', follow_up_time: '09:05' }), ctx)).toBe('Call back today at 9:05 am');
+		expect(nextStep(person({ follow_up_on: '2026-12-11', follow_up_time: '15:00:00' }), ctx)).toBe('Call back today at 15:00');
+		expect(nextStep(person({ follow_up_on: '2026-12-11', follow_up_time: '15:30:00' }), ctx)).toBe('Call back today at 15:30');
+		expect(nextStep(person({ follow_up_on: '2026-12-11', follow_up_time: '09:05' }), ctx)).toBe('Call back today at 09:05');
 	});
 	it('says the call back on a later day, with the time when there is one', () => {
 		expect(nextStep(person({ follow_up_on: '2026-12-18' }), ctx)).toBe('Call back on Fri 18 Dec');
-		expect(nextStep(person({ follow_up_on: '2026-12-18', follow_up_time: '10:30:00' }), ctx)).toBe('Call back on Fri 18 Dec at 10:30 am');
+		expect(nextStep(person({ follow_up_on: '2026-12-18', follow_up_time: '10:30:00' }), ctx)).toBe('Call back on Fri 18 Dec at 10:30');
 	});
 	it('says Call back by the status key when a studio renamed the status', () => {
-		expect(nextStep(person({ statusName: 'Ring again', follow_up_on: '2026-12-11', follow_up_time: '15:00:00' }), ctx)).toBe('Call back today at 3 pm');
+		expect(nextStep(person({ statusName: 'Ring again', follow_up_on: '2026-12-11', follow_up_time: '15:00:00' }), ctx)).toBe('Call back today at 15:00');
 	});
 	it('says a call back that is late', () => {
 		expect(nextStep(person({ follow_up_on: '2026-12-09' }), ctx)).toBe('Call back on Wed 9 Dec, late');
@@ -54,7 +54,7 @@ describe('the next step is a sentence (UI review finding 3)', () => {
 	});
 	it('says the meeting in the rep\'s zone', () => {
 		// 03:30 UTC is 9:00 am in India.
-		expect(nextStep(person({ statusName: 'Meeting set', status: 'MS', lane: 'meeting', meeting_at: '2026-12-11T03:30:00Z' }), ctx)).toBe('Meeting on Fri 11 Dec, 9:00 am');
+		expect(nextStep(person({ statusName: 'Meeting set', status: 'MS', lane: 'meeting', meeting_at: '2026-12-11T03:30:00Z' }), ctx)).toBe('Meeting on Fri 11 Dec, 09:00');
 	});
 	it('counts the next try of a lead who did not answer', () => {
 		expect(nextStep(person({ statusName: 'No response', status: 'NR', tries: 2, follow_up_on: '2026-12-11' }), ctx)).toBe('Try 3 of 5, due today');
@@ -84,18 +84,22 @@ describe('the last note', () => {
 });
 
 describe('review focus 5: Back on the lead page from a new tab or a notification', () => {
-	it('the page names People as its parent, so a direct open goes to /sales/people', async () => {
+	it('the page names Leads as its parent, so a direct open goes to /sales/people', async () => {
 		const { readFileSync } = await import('node:fs');
 		const { fileURLToPath } = await import('node:url');
 		const { backLink } = await import('$lib/ui/back');
 		const page = readFileSync(fileURLToPath(new URL('../../../routes/(app)/sales/people/[id]/+page.svelte', import.meta.url)), 'utf8');
-		// People, outside the calling layout; opened from Today (?queue=today), Today (Task F3).
-		expect(page).toContain("parent={queued ? { label: 'Today', href: '/sales/today' } : { label: 'People', href: '/sales/people' }}");
+		// Leads (the glossary's name, review 2.1), outside the calling layout. Opened from Today
+		// (?queue=today) the queue bar replaces the crumb and its own back link goes to Today.
+		expect(page).toContain("<BackLink parent={{ label: 'Leads', href: '/sales/people' }} />");
+		expect(page).toMatch(/\{#if queued\}[\s\S]*<QueueBar[\s\S]*\{:else\}[\s\S]*<BackLink/);
+		const bar = readFileSync(fileURLToPath(new URL('../day/QueueBar.svelte', import.meta.url)), 'utf8');
+		expect(bar).toMatch(/<a class="back" href=\{backHref\}[^>]*>.*Today<\/a>/);
 		const origin = 'https://portal.example';
-		const parent = { label: 'People', href: '/sales/people' };
+		const parent = { label: 'Leads', href: '/sales/people' };
 		const here = `${origin}/sales/people/p1`;
 		// A new tab or an email link: nothing before it.
-		expect(backLink({ parent, previous: null, current: here, origin })).toEqual({ href: '/sales/people', label: 'Back to People', viaHistory: false });
+		expect(backLink({ parent, previous: null, current: here, origin })).toEqual({ href: '/sales/people', label: 'Back to Leads', viaHistory: false });
 		// A notification link (/n/<id>) or an outside page is not a place to go back to.
 		expect(backLink({ parent, previous: `${origin}/n/abc`, current: here, origin }).href).toBe('/sales/people');
 		expect(backLink({ parent, previous: 'https://elsewhere.example/x', current: here, origin }).href).toBe('/sales/people');
@@ -108,6 +112,6 @@ describe('the summary\'s next step', () => {
 		expect(summaryNext('', 'No response')).toBe('None set');
 	});
 	it('keeps a real next step', () => {
-		expect(summaryNext('Call back today at 3 pm', 'Call back')).toBe('Call back today at 3 pm');
+		expect(summaryNext('Call back today at 15:00', 'Call back')).toBe('Call back today at 15:00');
 	});
 });

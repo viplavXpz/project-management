@@ -44,10 +44,13 @@ export interface NavGroup {
 	/** Empty when the person has only one group. */
 	heading: string;
 	items: NavItem[];
+	/** Which half of the product the group is in: the menu draws a stronger line where studio
+	 *  work ends and sales starts (review 5.6). */
+	area?: 'studio' | 'sales';
 }
 
 type Draft = Omit<NavItem, 'current'>;
-type DraftGroup = { heading: string; items: Draft[] };
+type DraftGroup = { heading: string; items: Draft[]; area?: 'studio' | 'sales' };
 
 /** The path without its query or fragment. */
 function pathOf(address: string): string {
@@ -71,7 +74,8 @@ function finish(groups: DraftGroup[], address: string): NavGroup[] {
 	}
 	return kept.map((g) => ({
 		heading: kept.length > 1 ? g.heading : '',
-		items: g.items.map((item) => ({ ...item, current: item === open }))
+		items: g.items.map((item) => ({ ...item, current: item === open })),
+		...(g.area ? { area: g.area } : {})
 	}));
 }
 
@@ -104,12 +108,12 @@ export function mainGroups(me: Me, path: string, hasWork: boolean): NavGroup[] {
 	const salesTeam: Draft[] = [];
 	if (tabs.has('/sales/today')) sales.push({ id: 'today', label: 'Today', href: '/sales/today', icon: 'phone-call', count: 'today' });
 	if (tabs.has('/sales/inbox')) sales.push({ id: 'inbox', label: 'Inbox', href: '/sales/inbox', icon: 'inbox', count: 'inbox' });
-	if (tabs.has('/sales/people')) sales.push({ id: 'people', label: 'People', href: '/sales/people', icon: 'users' });
+	if (tabs.has('/sales/people')) sales.push({ id: 'people', label: 'Leads', href: '/sales/people', icon: 'users' });
 	if (tabs.has('/sales/companies')) sales.push({ id: 'companies', label: 'Companies', href: '/sales/companies', icon: 'building' });
 	if (tabs.has('/sales/numbers') && !team) {
 		sales.push({ id: 'my-numbers', label: 'My numbers', href: '/sales/numbers', icon: 'chart-bar' });
 	}
-	if (tabs.has('/sales/team')) salesTeam.push({ id: 'team', label: 'Team', href: '/sales/team', icon: 'users-group' });
+	if (tabs.has('/sales/team')) salesTeam.push({ id: 'team', label: 'Team board', href: '/sales/team', icon: 'users-group' });
 	if (tabs.has('/sales/numbers') && team) {
 		salesTeam.push({ id: 'numbers', label: 'Numbers', href: '/sales/numbers', icon: 'chart-bar' });
 	}
@@ -120,16 +124,19 @@ export function mainGroups(me: Me, path: string, hasWork: boolean): NavGroup[] {
 
 	return finish(
 		[
-			{ heading: 'Studio', items: studio },
-			{ heading: 'Sales', items: sales },
-			{ heading: 'Sales team', items: salesTeam }
+			{ heading: 'Studio', items: studio, area: 'studio' },
+			// Review 5.6: "My calls" (the person's own selling) and "Sales team" (running the team),
+			// not "Sales" and "Sales team", which read as the same thing.
+			{ heading: 'My calls', items: sales, area: 'sales' },
+			{ heading: 'Sales team', items: salesTeam, area: 'sales' }
 		],
 		path
 	);
 }
 
-/** Menu labels that differ from a section's short name, so the menu matches the page's title. */
-const MENU_LABEL: Record<string, string> = { reasons: 'Closing reasons' };
+/** Menu labels that differ from a section's name: short, so the Settings menu fits a laptop
+ *  (review 3.2). */
+const MENU_LABEL: Record<string, string> = {};
 
 /** Icons of the Sales settings sections, by slug. */
 const SECTION_ICON: Record<string, string> = {
@@ -144,7 +151,7 @@ const SECTION_ICON: Record<string, string> = {
 };
 
 /**
- * The Settings menu (spec Part 1, "Settings at its own addresses"): You, Studio, Sales, System,
+ * The Settings menu (spec Part 1, "Settings at its own addresses"): You, Studio, System, Sales,
  * each page by today's rights. Everyone, a client too (R14), has Notification settings (the bell's list is "Notifications": ruling 7).
  */
 export function settingsGroups(me: Me, path: string): NavGroup[] {
@@ -154,18 +161,19 @@ export function settingsGroups(me: Me, path: string): NavGroup[] {
 	if (usesSales(me)) you.push({ id: 'email', label: 'Email and calendar', href: '/settings/email', icon: 'mail' });
 
 	const studio: Draft[] = [];
-	if (a.people) studio.push({ id: 'people', label: 'People', href: '/settings/people', icon: 'users' });
+	if (a.people) studio.push({ id: 'people', label: 'Staff', href: '/settings/people', icon: 'users' });
 	if (a.roles) studio.push({ id: 'roles', label: 'Roles', href: '/settings/roles', icon: 'shield' });
 	// A preview is read-only and Clients is read by project.create (a changing right), so in a
 	// preview its page would only say Not found.
-	if (a.clients && !me.preview_of) studio.push({ id: 'clients', label: 'Clients', href: '/settings/clients', icon: 'building' });
-	if (a.calendar) studio.push({ id: 'calendar', label: 'Working days and holidays', href: '/settings/calendar', icon: 'calendar' });
+	if (a.clients && !me.preview_of) studio.push({ id: 'clients', label: 'Client companies', href: '/settings/clients', icon: 'building' });
+	// Short in the menu (review 3.2); the page says "Working days and holidays".
+	if (a.calendar) studio.push({ id: 'calendar', label: 'Holidays', href: '/settings/calendar', icon: 'calendar' });
 
 	// Today's /sales/settings pages sit in the sales area (Not found without `sales.use`) and their
 	// APIs need a sales user, so the sections need `sales.use` as well as `sales.settings`.
 	const sales: Draft[] = (usesSales(me) ? settingsSections(me) : []).map((s) => ({
 		id: `sales-${s.slug}`,
-		// The menu says what the page is called ("Reasons" is "Closing reasons" on its page).
+		// The menu says what the page is called.
 		label: MENU_LABEL[s.slug] ?? s.label,
 		href: `/settings/sales/${s.slug}`,
 		icon: SECTION_ICON[s.slug] ?? 'settings'
@@ -185,8 +193,9 @@ export function settingsGroups(me: Me, path: string): NavGroup[] {
 		[
 			{ heading: 'You', items: you },
 			{ heading: 'Studio', items: studio },
-			{ heading: 'Sales', items: sales },
-			{ heading: 'System', items: system }
+			// System before Sales (review 3.2): an Admin's Health and Audit are never under the fold.
+			{ heading: 'System', items: system },
+			{ heading: 'Sales', items: sales }
 		],
 		path
 	);
@@ -200,9 +209,11 @@ export function settingsPlace(me: Me): (href: string) => boolean {
 }
 
 /** The address the main menu marks its open item by: a lead in the calling layout (opened from
- *  Today, `?queue=today`) is under Today (R45); anything else is its own path. */
+ *  Today, `?queue=today`) is under Today (R45); a company page (`/companies/{id}`) is under
+ *  Companies; anything else is its own path. */
 export function menuPath(url: { pathname: string; searchParams: { get(name: string): string | null } }): string {
-	return inCallingLayout(url) ? '/sales/today' : url.pathname;
+	if (inCallingLayout(url)) return '/sales/today';
+	return under(url.pathname, '/companies') ? '/sales/companies' : url.pathname;
 }
 
 /** Whether the address is in Settings (`/settings` and below). */
@@ -210,9 +221,15 @@ export function inSettings(path: string): boolean {
 	return under(pathOf(path), '/settings');
 }
 
-/** The phone's bottom bar: the person's first three items (R22); More holds the rest. */
+/** The phone's bottom bar: the person's first three items (R22); More holds the rest. Someone
+ *  who takes leads always has Today there, in the third place when the studio's items come first
+ *  (review 5.6: an Admin who sells had Today two taps away). */
 export function barItems(groups: NavGroup[]): NavItem[] {
-	return groups.flatMap((g) => g.items).slice(0, 3);
+	const all = groups.flatMap((g) => g.items);
+	const first = all.slice(0, 3);
+	const today = all.find((i) => i.id === 'today' && i.href === '/sales/today');
+	if (!today || first.includes(today) || first.length < 3) return first;
+	return [...first.slice(0, 2), today];
 }
 
 /** "Xperienz Sales" for someone whose items are all sales items, else "Xperienz". */

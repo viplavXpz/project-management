@@ -474,6 +474,54 @@ export interface paths {
         patch: operations["update"];
         trace?: never;
     };
+    "/api/admin/users/{id}/leads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["leads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{id}/make-freelancer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["make_freelancer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{id}/make-staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["make_staff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant/cards/{id}": {
         parameters: {
             query?: never;
@@ -700,6 +748,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/calendar/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["days"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/companies": {
         parameters: {
             query?: never;
@@ -714,6 +778,102 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/companies/duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["duplicates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_one"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_one"];
+        trace?: never;
+    };
+    "/api/companies/{id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["merge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companies/{id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["people"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companies/{id}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["projects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companies/{id}/sales": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_sales"];
         trace?: never;
     };
     "/api/date-changes/{id}/decide": {
@@ -1913,6 +2073,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/milestones/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * UX D4: how the plan's milestones are ordered. Choosing date order sorts them now, with the same
+         *     rules as a reorder by hand (a sent plan is taken back when client milestones change places).
+         */
+        put: operations["set_order"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/milestones/reorder": {
         parameters: {
             query?: never;
@@ -2937,6 +3117,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/apollo/fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Press "Find numbers and emails": the leads go to Apollo in the background, in batches of 10.
+         *     Numbers come back to `{APP_ORIGIN}/api/sales/apollo/numbers/…`, so asking for them needs a
+         *     public https origin: elsewhere `409 apollo_webhook_unreachable` before anything is spent.
+         */
+        post: operations["start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/apollo/fetch/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What a press of these leads would take and cost. `409 apollo_not_set_up` without the key. */
+        post: operations["preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/apollo/fetches/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One press and its progress. */
+        get: operations["get_fetch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/apollo/numbers/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apollo's numbers for one request, in one call or several. `200 {}` once read (a body with
+         *     nobody in it changes nothing); `404` (no body) for any token that is not a live one; `429`
+         *     when such failed calls come too often (a live token is never slowed down).
+         */
+        post: operations["numbers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/assign": {
         parameters: {
             query?: never;
@@ -3455,6 +3711,23 @@ export interface paths {
         };
         /** One import: its progress and counts. */
         get: operations["get_import"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/imports/{id}/apollo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The newest press for an Apollo import's leads (null when none yet). */
+        get: operations["import_fetch"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4703,6 +4976,13 @@ export interface components {
             f?: string[];
             q?: string | null;
         };
+        /** @description Someone at a company who works with another rep: no number, email, status or history. */
+        AlsoHereView: {
+            job_title?: string | null;
+            name: string;
+            /** @description Their rep's name (`null`: nobody's yet). */
+            rep_name?: string | null;
+        };
         /** @description A mark as the browser sends it. There is no frame rate: the server copies it from the file. */
         AnchorBody: {
             /**
@@ -4741,6 +5021,22 @@ export interface components {
             x?: number | null;
             /** Format: double */
             y?: number | null;
+        };
+        /**
+         * @description Studio setting "imports.apollo_credits": what Apollo charges per email and per phone number
+         *     (legacy plans differ). Not on a settings screen; the defaults are Apollo's current rates.
+         */
+        ApolloCredits: {
+            /**
+             * Format: int32
+             * @default 1
+             */
+            email: number;
+            /**
+             * Format: int32
+             * @default 8
+             */
+            phone: number;
         };
         ApolloListView: {
             /** Format: int64 */
@@ -4786,6 +5082,14 @@ export interface components {
         };
         /** @enum {string} */
         ApprovalStatus: "pending" | "approved" | "declined" | "withdrawn";
+        /** @description D7 (owner decision, 16 Dec 2026): approve with the team's unsent comments as notes. */
+        ApproveBody: {
+            /**
+             * @description Every unsent comment the dialog showed: they go to the studio as notes with the approval,
+             *     using no new feedback round. Absent or empty: a plain approval (refused while drafts wait).
+             */
+            notes?: string[];
+        };
         ApprovedAnswer: {
             milestone_done: boolean;
         };
@@ -4859,6 +5163,29 @@ export interface components {
         /** @description A studio person comments can be assigned to. */
         Assignable: {
             name: string;
+            /** Format: uuid */
+            user_id: string;
+        };
+        /** @description Someone a milestone or task can be given to (UX 10.1: with their role and how busy they are). */
+        AssignablePerson: {
+            /**
+             * Format: date
+             * @description A freelancer's last day.
+             */
+            access_ends_on?: string | null;
+            /**
+             * Format: int32
+             * @description On how many of the next 5 working days something is booked; absent for the caller.
+             */
+            busy_days?: number | null;
+            /**
+             * Format: date
+             * @description The first of those days with nothing booked.
+             */
+            free_from?: string | null;
+            name: string;
+            /** @description Their role's name ("Artist"). */
+            role_name?: string | null;
             /** Format: uuid */
             user_id: string;
         };
@@ -5039,6 +5366,8 @@ export interface components {
              */
             expected_called_by_now?: number | null;
             flags: components["schemas"]["RepFlag"][];
+            /** @description The sales lead, or an Admin who takes leads (not one of the day's callers by role). */
+            is_lead: boolean;
             /**
              * Format: date-time
              * @description The rep's newest call (any day); null when none.
@@ -5049,6 +5378,19 @@ export interface components {
             /** Format: int64 */
             meetings_week: number;
             name: string;
+            /**
+             * Format: int64
+             * @description People they own who are not closed.
+             */
+            open_leads: number;
+            /** Format: int64 */
+            owned_companies: number;
+            /**
+             * Format: int64
+             * @description Everyone they own, closed included (what "Move their leads to…" moves), and the
+             *     companies of those people.
+             */
+            owned_people: number;
             /**
              * Format: double
              * @description Pick-up rate over the last working days, 0 to 1.
@@ -5063,10 +5405,22 @@ export interface components {
         };
         BoardResponse: {
             alerts: components["schemas"]["Alert"][];
+            /**
+             * Format: int32
+             * @description The working days the pick-up rate is read over (the board's rule), for the column's name.
+             */
+            pickup_days: number;
             reps: components["schemas"]["BoardRep"][];
         };
         /** @description When the board flags a rep or raises an alert (design §9.4). */
         BoardRules: {
+            /**
+             * Format: int32
+             * @description A rep who has called fewer people than this percent of what they should have called by
+             *     now is flagged "Behind on calls" (UX review 7.1).
+             * @default 70
+             */
+            calls_behind_percent: number;
             /**
              * Format: int32
              * @description Fresh leads for fewer working days of team targets than this raise an alert.
@@ -5684,10 +6038,17 @@ export interface components {
         ClientLate: {
             /** Format: date */
             agreed_date: string;
+            /**
+             * Format: date
+             * @description The day the studio now expects it, when it gave one with the reason and it is not past
+             *     (UX review 11.2: "We now expect it by Thu 17 Dec").
+             */
+            expected_on?: string | null;
             milestone_name: string;
             /**
-             * @description The Lead's one sentence why: the studio note posted since the agreed day. `null` when the
-             *     Lead has not written one (the studio home asks for it).
+             * @description The Lead's one sentence why: the studio note posted since the agreed day. Always set:
+             *     without it the client is not told about the lateness at all (UX review 11.2; the studio
+             *     home asks for it).
              */
             reason?: string | null;
         };
@@ -5761,6 +6122,11 @@ export interface components {
         /** @description Someone work can be passed on to. */
         Colleague: {
             /**
+             * Format: date
+             * @description UX 10.1: a freelancer's last day.
+             */
+            access_ends_on?: string | null;
+            /**
              * Format: int32
              * @description On how many of the next 5 working days something is booked (0 to 5).
              */
@@ -5780,6 +6146,8 @@ export interface components {
              *     of it.
              */
             on_project: boolean;
+            /** @description UX 10.1: the name of their role ("Artist"). */
+            role_name?: string | null;
             /** @description Free today or from the next working day; for `qc` also who checked last. */
             suggested: boolean;
             /** Format: uuid */
@@ -5796,6 +6164,8 @@ export interface components {
             job_title?: string | null;
             main_phone?: string | null;
             name: string;
+            /** @description Their rep's name, on the lead page's company block (null: nobody yet, or not sent). */
+            owner_name?: string | null;
             /** @description The status's key. */
             status: string;
             /** @description The status's shown code. */
@@ -5979,9 +6349,31 @@ export interface components {
             /** @description The caller holds `client_decision.record` (the "Log client feedback" mode). */
             may_log: boolean;
         };
+        CompaniesPage: {
+            items: components["schemas"]["CompanyItem"][];
+            next_cursor?: string | null;
+        };
+        /** @description What the caller may do with the company. */
+        CompanyCan: {
+            edit_details: boolean;
+            edit_sales: boolean;
+            merge: boolean;
+            rename: boolean;
+        };
+        /** @description Someone there who works with another rep: name, job title and their rep only. */
+        CompanyColleagueView: {
+            job_title?: string | null;
+            name: string;
+            rep_name?: string | null;
+        };
         CompanyDetail: {
-            /** Format: uuid */
-            client_company_id?: string | null;
+            /** @description The other reps' people there: name, job title and their rep only (15 Dec). */
+            also_here: components["schemas"]["AlsoHereView"][];
+            /**
+             * Format: date-time
+             * @description When it became a client (its first project); `null`: a prospect.
+             */
+            client_since?: string | null;
             country?: string | null;
             /** Format: uuid */
             id: string;
@@ -5993,9 +6385,7 @@ export interface components {
              * @description People still to work (not parked, stage not closed), as the Companies list counts them.
              */
             open_leads: number;
-            /** Format: uuid */
-            owner_id?: string | null;
-            owner_name?: string | null;
+            /** @description The caller's own people there (everyone, for the sales lead), in full. */
             people: components["schemas"]["ColleagueView"][];
             segment?: string | null;
             sub_segment?: string | null;
@@ -6003,11 +6393,74 @@ export interface components {
             updated_at: string;
             website?: string | null;
         };
+        /**
+         * @description What Apollo's free contact search says about a person's company (lead page, 16 Dec 2026).
+         *     Every field is optional; nothing here overwrites what a person typed.
+         */
+        CompanyFacts: {
+            /**
+             * @description ISO code of the company's country.
+             * @default null
+             */
+            country: string | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            founded_year: number | null;
+            /** @default null */
+            linkedin_url: string | null;
+            /**
+             * @description "Pune, Maharashtra, India": the company's own city, not the person's.
+             * @default null
+             */
+            location: string | null;
+            /**
+             * @description The first NAICS code (`335220`); the industry's words are read from it.
+             * @default null
+             */
+            naics_code: string | null;
+            /**
+             * @description The switchboard in international form.
+             * @default null
+             */
+            phone: string | null;
+            /**
+             * @description The first SIC code (`3634`), the fallback.
+             * @default null
+             */
+            sic_code: string | null;
+        };
+        CompanyItem: {
+            /**
+             * Format: date-time
+             * @description When it became a client (its first project); `null`: a prospect.
+             */
+            client_since?: string | null;
+            country?: string | null;
+            /** Format: uuid */
+            id: string;
+            location?: string | null;
+            name: string;
+            /**
+             * Format: int64
+             * @description People there (as far as the caller sees people): sales readers only.
+             */
+            people_count?: number | null;
+            /**
+             * Format: int64
+             * @description How many reps have people there: sales readers only.
+             */
+            rep_count?: number | null;
+        };
         CompanyListItem: {
             /** Format: date-time */
             added_at?: string | null;
-            /** Format: uuid */
-            client_company_id?: string | null;
+            /**
+             * Format: date-time
+             * @description When it became a client (its first project); `null`: a prospect.
+             */
+            client_since?: string | null;
             country?: string | null;
             /** Format: uuid */
             id: string;
@@ -6023,14 +6476,13 @@ export interface components {
              * @description People who are not parked and not in the closed stage.
              */
             open_leads?: number | null;
-            /**
-             * Format: uuid
-             * @description Only for callers who hold `sales.see_all`.
-             */
-            owner_id?: string | null;
-            owner_name?: string | null;
             /** Format: int64 */
             people_count: number;
+            /**
+             * Format: int64
+             * @description How many reps have people there (a company has no owner since 15 Dec).
+             */
+            rep_count: number;
             segment?: string | null;
             sub_segment?: string | null;
             /**
@@ -6064,10 +6516,81 @@ export interface components {
              */
             total?: number | null;
         };
-        CompanyView: {
+        CompanyPeople: {
+            also_here: components["schemas"]["CompanyColleagueView"][];
+            people: components["schemas"]["CompanyPersonView"][];
+        };
+        /** @description One of the caller's own people at the company. */
+        CompanyPersonView: {
+            /** Format: date */
+            follow_up_on?: string | null;
             /** Format: uuid */
             id: string;
+            job_title?: string | null;
+            /** @description The status's lane (`working`, `meeting`, `closed` ...); a late follow-up counts on `working`. */
+            lane: string;
+            main_phone?: string | null;
             name: string;
+            /** @description The rep who owns the person; none: nobody yet. */
+            owner_name?: string | null;
+            parked: boolean;
+            /** @description The status's name (never its code). */
+            status_label: string;
+        };
+        /**
+         * @description A project of the company. A studio reader gets its id and code (to open it); a sales reader
+         *     with no project rights gets the name, stage and delivery date only.
+         */
+        CompanyProjectView: {
+            code?: string | null;
+            /** Format: date */
+            delivery_on?: string | null;
+            /** Format: uuid */
+            id?: string | null;
+            name: string;
+            /** @description `setting_up`, `in_production` or `delivered`. */
+            state: string;
+        };
+        CompanyProjects: {
+            projects: components["schemas"]["CompanyProjectView"][];
+        };
+        CompanySalesView: {
+            notes?: string | null;
+            segment?: string | null;
+            sub_segment?: string | null;
+        };
+        CompanyView: {
+            can: components["schemas"]["CompanyCan"];
+            /**
+             * Format: date-time
+             * @description When it became a client (its first project); `null`: a prospect.
+             */
+            client_since?: string | null;
+            country?: string | null;
+            /** Format: int32 */
+            founded_year?: number | null;
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description The industry read from Apollo's NAICS / SIC codes; a typed segment (the sales part) wins
+             *     over it where both are shown.
+             */
+            industry?: string | null;
+            /**
+             * @description The company's LinkedIn, switchboard and founded year (Apollo's free answer or a
+             *     person's own; edited with `edit_details`).
+             */
+            linkedin_url?: string | null;
+            location?: string | null;
+            name: string;
+            phone?: string | null;
+            sales?: null | components["schemas"]["CompanySalesView"];
+            /**
+             * Format: date-time
+             * @description Send back with a change (`409 stale` when it changed since).
+             */
+            updated_at: string;
+            website?: string | null;
         };
         CompleteUpload: {
             /**
@@ -6140,6 +6663,12 @@ export interface components {
              * @description Active client members with an active account; "Also send to the client" needs one.
              */
             client_logins: number;
+            /**
+             * @description The studio person the client sees: the contact, else whoever started the project, else
+             *     an Admin (UX review 11.1). None when nobody could be it, or when the caller may not see
+             *     studio names (`people.view_artist_names`).
+             */
+            client_sees?: string | null;
             contact?: null | components["schemas"]["ContactPerson"];
             /** @description `CLIENT_NOTIFICATIONS`: whether "Also send to the client" is offered. */
             note_sending: boolean;
@@ -6166,7 +6695,12 @@ export interface components {
             countries: string[];
         };
         CreateCompany: {
+            /** @description A client from the start (for a project; the default), or a prospect (sales). */
+            as_client?: boolean | null;
+            country?: string | null;
+            location?: string | null;
             name: string;
+            website?: string | null;
         };
         CreateFlag: {
             /** Format: date */
@@ -6186,6 +6720,12 @@ export interface components {
             planned_start: string;
         };
         CreatePerson: {
+            /**
+             * @description Refuse a number that is not a valid phone number (422 `phone_not_valid`) instead of
+             *     keeping it as typed: Add person asks first, then "Add anyway" sends it without this
+             *     (review 9.4).
+             */
+            check_phones?: boolean;
             /**
              * Format: uuid
              * @description An existing company of the caller's.
@@ -6246,6 +6786,8 @@ export interface components {
             to_date?: string | null;
         };
         CreateSalesCompany: {
+            /** @description True after "Looks like <company>" was shown and the caller chose to add this one anyway. */
+            add_anyway?: boolean | null;
             country?: string | null;
             location?: string | null;
             name: string;
@@ -6575,6 +7117,14 @@ export interface components {
             /** @description The column id or the filter string. */
             what: string;
         };
+        DuplicateGroup: {
+            companies: components["schemas"]["CompanyItem"][];
+            /** @description The shared name, as the first company of the group writes it. */
+            name: string;
+        };
+        Duplicates: {
+            groups: components["schemas"]["DuplicateGroup"][];
+        };
         EditCommentBody: {
             anchor?: null | components["schemas"]["AnchorBody"];
             body?: string | null;
@@ -6800,6 +7350,99 @@ export interface components {
             /** @description Open extra-round requests (a Lead accepts or declines them). */
             requests: components["schemas"]["RequestStudio"][];
             rounds: components["schemas"]["RoundStudio"][];
+        };
+        FetchBody: {
+            /** Format: uuid */
+            import_id?: string | null;
+            person_ids?: string[] | null;
+            /** @description Find both (true) or emails only (false). */
+            phones: boolean;
+        };
+        /** @description What a press would take and cost. Nothing is spent. */
+        FetchPreview: {
+            /** Format: int64 */
+            cap: number;
+            /** Format: int64 */
+            email_credits: number;
+            /**
+             * Format: int64
+             * @description Leads of the import or selection the caller can see.
+             */
+            leads: number;
+            /**
+             * Format: int64
+             * @description Leads needing something beyond the cap (an import: press again for them).
+             */
+            more: number;
+            /** Format: int64 */
+            need_email: number;
+            /** Format: int64 */
+            need_phone: number;
+            /** Format: int64 */
+            phone_credits: number;
+            /**
+             * @description Apollo can post numbers back to this copy (`APP_ORIGIN` is public https). False on a
+             *     local or plain-http copy: numbers would be paid for and never arrive, so only "Emails
+             *     only" is offered (a phones press is `409 apollo_webhook_unreachable`).
+             */
+            phones_reachable: boolean;
+            rates: components["schemas"]["ApolloCredits"];
+            /** @description "12 leads have no email, 30 have no number. Up to … (Apollo charges only for what it finds)." */
+            sentence: string;
+            /**
+             * Format: int64
+             * @description Left out: no Apollo id (they came from a file), do-not-contact, or nothing Apollo can
+             *     match them by surely (imported before Apollo's person id was kept, with no LinkedIn
+             *     address: import their list again).
+             */
+            skipped: number;
+            /**
+             * Format: int64
+             * @description Taken by a press (at most `cap`).
+             */
+            taken: number;
+            /** @description A selection larger than `cap`: refused. */
+            too_many: boolean;
+        };
+        /** @description Whose leads: an Apollo import's, or ticked ones (give one). */
+        FetchTargetBody: {
+            /** Format: uuid */
+            import_id?: string | null;
+            /** @description 1 to 500 people. */
+            person_ids?: string[] | null;
+        };
+        /** @description A press and its progress. */
+        FetchView: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int32 */
+            done: number;
+            /** Format: int32 */
+            emails_found: number;
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            import_id?: string | null;
+            /** Format: int32 */
+            numbers_asked: number;
+            /** Format: int64 */
+            numbers_found: number;
+            /** Format: int64 */
+            numbers_none: number;
+            /** Format: int64 */
+            numbers_waiting: number;
+            /** @description `running` | `done` | `stopped`. */
+            state: string;
+            /**
+             * @description When stopped: `out_of_credits` | `key_refused` | `not_set_up` | `failed` (the job died;
+             *     a press with no sign of life for an hour reads as stopped).
+             */
+            stop_reason?: string | null;
+            /** Format: int32 */
+            total: number;
+            want_phone: boolean;
         };
         /** @description A file as clients see it: what a player needs and nothing else (D20). */
         FileClient: {
@@ -7121,6 +7764,8 @@ export interface components {
         };
         /** @description Who acted, as the client reads it: a client person by name, or "the studio". */
         HistoryActorClient: {
+            /** @description The reader did it: the page says "you" (UX review 11.5). */
+            by_you?: boolean;
             name: string;
             /** @enum {string} */
             side: "client";
@@ -7177,7 +7822,7 @@ export interface components {
          *     row's button.
          * @enum {string}
          */
-        HomeAction: "write_reason" | "answer_plan_question" | "assign_comments" | "share_version" | "release_final" | "decide_extra_round" | "send_plan" | "ask_new_date" | "settle_delay" | "copy_message" | "resend_invitation" | "fix_double_booking" | "archive_project" | "record_answer";
+        HomeAction: "write_reason" | "answer_plan_question" | "assign_comments" | "share_version" | "release_final" | "decide_extra_round" | "send_plan" | "ask_new_date" | "settle_delay" | "copy_message" | "resend_invitation" | "fix_double_booking" | "archive_project" | "record_answer" | "assign_people";
         /** @description One project card's server side: the progress line and the count of items waiting. */
         HomeProjectView: {
             /** @description `false` beyond the 30 most recently active projects: no steps, no items (D19). */
@@ -7227,6 +7872,11 @@ export interface components {
          * @enum {string}
          */
         ImportDecision: "merge" | "create" | "skip" | "mark_repeat";
+        ImportFetch: {
+            fetch?: null | components["schemas"]["FetchView"];
+            /** @description `APOLLO_API_KEY` is set: false makes the button say "Apollo is not set up". */
+            set_up: boolean;
+        };
         ImportList: {
             items: components["schemas"]["ImportView"][];
         };
@@ -7487,6 +8137,24 @@ export interface components {
         };
         /** @enum {string} */
         Lane: "working" | "meeting" | "closed";
+        /** @description The lead's newest call, for the brief's "Last call": "No answer · yesterday 17:40". */
+        LastCallView: {
+            /** Format: date-time */
+            at: string;
+            /** @description The rep said it was answered (a wrap-up); null for a call with no wrap-up. */
+            connected?: boolean | null;
+            /** @description `in` or `out`, when it rang through us. */
+            direction?: string | null;
+            /** @description The status it left the lead in, by name. */
+            outcome?: string | null;
+            /** @description The call's own result (`answered`, `no_answer`, `busy`, ...), when it rang through us. */
+            result?: string | null;
+            /**
+             * Format: int32
+             * @description Seconds talked, when known.
+             */
+            talk_s?: number | null;
+        };
         /** @description The newest note or wrap-up remark of a person. */
         LastNoteView: {
             /** Format: date-time */
@@ -7510,12 +8178,64 @@ export interface components {
             /** Format: uuid */
             version_id: string;
         };
+        /**
+         * @description The lead's company on the brief: who they are, client or prospect, Apollo's free facts and
+         *     what the studio made for them.
+         */
+        LeadCompanyView: {
+            /** @description The other reps' people there: name, job title and rep only. */
+            also_here: components["schemas"]["AlsoHereView"][];
+            /**
+             * Format: date-time
+             * @description When it became a client (its first project); null: a prospect.
+             */
+            client_since?: string | null;
+            country?: string | null;
+            /** Format: int32 */
+            founded_year?: number | null;
+            /** Format: uuid */
+            id: string;
+            /** @description The industry in a few words from Apollo's NAICS/SIC codes, when known. */
+            industry?: string | null;
+            linkedin_url?: string | null;
+            location?: string | null;
+            name: string;
+            phone?: string | null;
+            /**
+             * Format: int64
+             * @description How many projects there are in all.
+             */
+            project_count: number;
+            /** @description The newest three of the studio's projects for it, as sales may see them. */
+            projects: components["schemas"]["LeadProjectView"][];
+            /** @description The sales part's industry words, as typed (sales readers only). */
+            segment?: string | null;
+            sub_segment?: string | null;
+            website?: string | null;
+        };
+        /** @description One of the studio's projects for the company, as sales sees it (name, stage, delivery). */
+        LeadProjectView: {
+            /** Format: date */
+            delivery_on?: string | null;
+            name: string;
+            /** @description `setting_up`, `in_production` or `delivered`. */
+            state: string;
+        };
         LeadSettings: {
             board: components["schemas"]["BoardRules"];
-            /** @description Reasons for "not going ahead". */
-            lost_reasons: string[];
+            /**
+             * @description Reasons for "not going ahead". Since D3 (15 Dec) a closed status is the reason and no
+             *     screen edits this list: not sent (or empty) leaves it as it is.
+             */
+            lost_reasons?: string[];
             /** @description What a next action can be waiting for (CRM feedback, 14 Dec). Not sent: left as it is. */
             waiting_for?: string[];
+        };
+        /** @description A running project someone leads (UX 12.3). */
+        LedProject: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         LeftOutView: {
             count: number;
@@ -7554,12 +8274,28 @@ export interface components {
         ListsView: {
             items: components["schemas"]["ListView"][];
         };
+        MakeFreelancerBody: {
+            /**
+             * Format: date
+             * @description Required: the last day they can sign in (today, IST, or later).
+             */
+            access_ends_on?: string | null;
+            hand_over_to?: null | components["schemas"]["UserId"];
+            role_id: components["schemas"]["RoleId"];
+        };
+        MakeStaffBody: {
+            role_id: components["schemas"]["RoleId"];
+        };
         /** @description A row after mapping. Stored as JSON in the staged rows, so every field is plain. */
         MappedRow: {
+            /** @description The contact's own id in Apollo (how a list imported again finds its people). */
             apollo_id?: string | null;
+            /** @description The Apollo person behind the contact (what `bulk_match` matches on). Apollo lists only. */
+            apollo_person_id?: string | null;
             assignee?: string | null;
             /** Format: date */
             call_date?: string | null;
+            company_facts?: null | components["schemas"]["CompanyFacts"];
             company_name?: string | null;
             /** @description The company's number, in international form. */
             corporate_phone?: string | null;
@@ -7568,6 +8304,8 @@ export interface components {
             email?: string | null;
             /** Format: date */
             follow_up_date?: string | null;
+            /** @description The person's own one-line summary (Apollo's `headline`). */
+            headline?: string | null;
             /** @description Things worth telling the sales lead ("Invalid email"), in plain words. */
             issues: string[];
             job_title?: string | null;
@@ -7599,6 +8337,8 @@ export interface components {
             /** @description The status cell as written, read against the studio's statuses at write time. */
             status_text?: string | null;
             sub_segment?: string | null;
+            /** @description The person's IANA time zone, when the source gives a real one (Apollo's `time_zone`). */
+            time_zone?: string | null;
             website?: string | null;
         };
         MeResponse: {
@@ -7832,6 +8572,17 @@ export interface components {
             id: string;
             name: string;
         };
+        MergeBody: {
+            /**
+             * Format: uuid
+             * @description The company that goes: its people, projects and sign-in people move to this one.
+             */
+            remove_id: string;
+        };
+        Merged: {
+            /** Format: int32 */
+            moved_people: number;
+        };
         /** @description A milestone as client users see it: no tasks, no people, no dates of internal milestones. */
         MilestoneClientView: {
             agreed: boolean;
@@ -7856,6 +8607,13 @@ export interface components {
         MilestoneKind: "review" | "internal" | "delivery";
         /** @description Documentation-only union: the studio shape for studio users, the client shape for clients. */
         MilestoneListDoc: components["schemas"]["MilestoneStudioView"][] | components["schemas"]["MilestoneClientView"][];
+        MilestoneOrderBody: {
+            /**
+             * @description `date`: by start date, Final delivery last (sorted now and after every change); `manual`:
+             *     as it stands, moved by hand.
+             */
+            order: string;
+        };
         /** @description One milestone's review as client users read it. */
         MilestoneReviewClient: {
             /** Format: int32 */
@@ -8220,6 +8978,12 @@ export interface components {
         };
         NoteBody: {
             body: string;
+            /**
+             * Format: date
+             * @description When the studio now expects a late step (UX review 11.2): the client's "Running late"
+             *     line says it. Only with words, and not before today (IST): `422 invalid_expected_on`.
+             */
+            expected_on?: string | null;
             /** @description "Also send to the client". Absent means false. */
             send_to_client?: boolean;
         };
@@ -8483,6 +9247,10 @@ export interface components {
             is_final: boolean;
             /** Format: int32 */
             number: number;
+            /** @description UX 6.1: shared and still in its hold (it can be undone until then): when it goes. */
+            share_due_at?: string | null;
+            /** @description That share was asked by the caller, or the caller holds `version.share`: they may undo it. */
+            share_undo?: boolean;
             /** @description The client has it now (shared, or released). */
             with_client: boolean;
         };
@@ -8567,6 +9335,30 @@ export interface components {
             updated_at: string;
             website?: string | null;
         };
+        PatchCompanyBody: {
+            country?: string | null;
+            /**
+             * Format: int32
+             * @description 1600 to 2100; `null` clears it.
+             */
+            founded_year?: number | null;
+            /** @description The company's LinkedIn address; an empty text clears it. */
+            linkedin_url?: string | null;
+            location?: string | null;
+            name?: string | null;
+            /**
+             * @description The switchboard, as typed (`+91 20 4000 1234`); kept in international form. An empty
+             *     text clears it; `422 invalid_phone` when it is not a number.
+             */
+            phone?: string | null;
+            /**
+             * Format: date-time
+             * @description The company's `updated_at` as read; changed since answers `409 stale`.
+             */
+            updated_at: string;
+            /** @description An empty text clears it. */
+            website?: string | null;
+        };
         /** @description Fields of a person a rep may edit. A missing field is left alone; an empty text clears it. */
         PatchPerson: {
             /**
@@ -8618,6 +9410,14 @@ export interface components {
             is_main?: boolean | null;
             /** @description A new number text. */
             raw?: string | null;
+        };
+        PatchSalesBody: {
+            notes?: string | null;
+            /** @description An empty text clears it. */
+            segment?: string | null;
+            sub_segment?: string | null;
+            /** Format: date-time */
+            updated_at: string;
         };
         PatchView: {
             name?: string | null;
@@ -8683,11 +9483,23 @@ export interface components {
         /** @description The person page. */
         PersonDetail: {
             /**
+             * Format: date-time
+             * @description When the lead was added here.
+             */
+            added_at: string;
+            /**
+             * @description "Find numbers and emails" (Apollo): `waiting` ("Number on its way from Apollo") or `none`
+             *     ("Apollo found no number": nothing came within 24 hours and the lead still has no valid
+             *     number); null otherwise.
+             */
+            apollo_number?: string | null;
+            /**
              * @description Some brochure template has a file or a link, so Send brochure has something to send (CRM
              *     feedback, 14 Dec: greyed with the reason otherwise).
              */
             brochure_ready: boolean;
             colleagues: components["schemas"]["ColleagueView"][];
+            company?: null | components["schemas"]["LeadCompanyView"];
             /** Format: uuid */
             company_id?: string | null;
             company_name?: string | null;
@@ -8706,12 +9518,15 @@ export interface components {
             /** Format: date */
             follow_up_on?: string | null;
             follow_up_time?: string | null;
+            /** @description The person's own one-line summary (Apollo's headline). */
+            headline?: string | null;
             /** Format: uuid */
             id: string;
             job_title?: string | null;
             lane: string;
             /** Format: date-time */
             last_activity_at?: string | null;
+            last_call?: null | components["schemas"]["LastCallView"];
             last_note?: null | components["schemas"]["LastNoteView"];
             lead_category?: string | null;
             /** Format: date */
@@ -8744,6 +9559,8 @@ export interface components {
              */
             sdr_id?: string | null;
             sdr_name?: string | null;
+            /** @description The newest things sent to the lead (at most 3), for the brief. */
+            sent: components["schemas"]["SentView"][];
             /** @description The status's key. */
             status: string;
             /** @description The status's shown code. */
@@ -8803,7 +9620,7 @@ export interface components {
             /** Format: uuid */
             list_id?: string | null;
             list_name?: string | null;
-            /** @description The person's own clock now, "11:20 am". */
+            /** @description The person's own clock now, "11:20" (24-hour). */
             local_time?: string | null;
             location?: string | null;
             main_phone?: string | null;
@@ -9110,6 +9927,12 @@ export interface components {
             expires_at: string;
             status: string;
         };
+        /** @description The person who leads a project. */
+        ProjectLead: {
+            name: string;
+            /** Format: uuid */
+            user_id: string;
+        };
         /**
          * @description Documentation-only: the list is the studio shape for studio users, the client shape for
          *     client users (per-audience projections; data is removed, never hidden).
@@ -9125,6 +9948,7 @@ export interface components {
         };
         /** @description Everything the studio's project page shows at rest. */
         ProjectOverview: {
+            lead?: null | components["schemas"]["ProjectLead"];
             /** @description In plan order. */
             milestones: components["schemas"]["OverviewMilestone"][];
             /** @description "Now": the rows of the studio home for this project. Empty when it is archived. */
@@ -9136,7 +9960,13 @@ export interface components {
             waiting: components["schemas"]["StudioItem"][];
         };
         ProjectPeopleClient: {
+            /**
+             * @description The project lets every member send their own comments ("Anyone at the client"), so the
+             *     page can say what a colleague who only comments may do (UX review 12.2).
+             */
+            members_send: boolean;
             people: components["schemas"]["ProjectPersonClient"][];
+            /** @description Empty unless the caller may invite (`client.invite`): the page is read-only then. */
             roles: components["schemas"]["RoleChoice"][];
         };
         /** @description Documentation-only: the studio or the client shape, by audience. */
@@ -9255,6 +10085,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             job_type?: string | null;
+            /** @description UX D4: `date` (milestones follow their start dates, Final delivery last) or `manual`. */
+            milestone_order: string;
             name: string;
             plan_status: components["schemas"]["PlanStatus"];
             plan_update?: null | components["schemas"]["PlanUpdate"];
@@ -9655,7 +10487,7 @@ export interface components {
             takes?: components["schemas"]["Takes"];
         };
         /** @enum {string} */
-        RepFlag: "pickup_far_below_team" | "behind_on_follow_ups";
+        RepFlag: "behind_on_calls" | "pickup_far_below_team" | "behind_on_follow_ups";
         Reprocess: {
             /** @description EXR files only: `standard` (sRGB) or `aces_sdr`. */
             exr_view?: string | null;
@@ -10138,15 +10970,22 @@ export interface components {
         SalesOnboardCheck: {
             already_onboarded: boolean;
             company_name: string;
-            /** @description Portal clients with the same name, any letter case. */
+            /** @description Other clients with the same name, any letter case (offered: "This is the same company"). */
             existing_clients: components["schemas"]["ClientRef"][];
+            /** @description The company is a client already (it has a project). */
+            is_client: boolean;
             people: components["schemas"]["SalesContactView"][];
             /** Format: uuid */
             project_id?: string | null;
         };
         SalesOnboarded: {
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description The company, now a client: the same id, or the client it was merged into.
+             */
             client_company_id: string;
+            /** @description The prospect was merged into the client of the same name (`use_client_company_id`). */
+            merged: boolean;
             project_code: string;
             /** Format: uuid */
             project_id: string;
@@ -10437,6 +11276,16 @@ export interface components {
             /** @description The address it went to. */
             to: string;
         };
+        /** @description One thing sent to the lead, for the brief's "Sent" line. */
+        SentView: {
+            /** Format: date-time */
+            at: string;
+            brochure: boolean;
+            /** @description `email` or `whatsapp`. */
+            channel: string;
+            /** @description "Brochure (Studio reel)", a template's name, "“Subject”", "Message". */
+            what: string;
+        };
         SetCallingUser: {
             enabled: boolean;
             /**
@@ -10551,6 +11400,28 @@ export interface components {
             /** @description Why sharing would be refused now, as on the version (`share_blocked`). */
             share_blocked?: string | null;
             unchanged_files: components["schemas"]["UnchangedFile"][];
+        };
+        /** @description A share the caller asked for that has not gone to the client yet. */
+        ShareHold: {
+            /**
+             * Format: int32
+             * @description The number the client will read, when it was shared before.
+             */
+            client_number?: number | null;
+            due_at: string;
+            /** Format: uuid */
+            milestone_id: string;
+            milestone_name: string;
+            /**
+             * Format: int32
+             * @description The studio's number ("Draft 2").
+             */
+            number: number;
+            /** Format: uuid */
+            project_id: string;
+            project_name: string;
+            /** Format: uuid */
+            version_id: string;
         };
         /** @description A share that waits for its time. */
         SharePending: {
@@ -10734,6 +11605,16 @@ export interface components {
             /** @description Every project that is not archived: late, at risk, on track, delivered; then by next date. */
             running: components["schemas"]["RunningProject"][];
             /**
+             * @description UX 10.5: the caller's role reaches every project of the studio (not only the ones they are
+             *     on), so "Running" is the whole studio's.
+             */
+            sees_all: boolean;
+            /**
+             * @description UX 6.1: the caller's own shares still in their hold, soonest first: each can be undone
+             *     (`DELETE …/versions/{version_id}/share`) until `due_at`.
+             */
+            sharing: components["schemas"]["ShareHold"][];
+            /**
              * Format: date
              * @description The IST day the answer was computed for.
              */
@@ -10872,10 +11753,18 @@ export interface components {
          * @description What a row is about. The last three wait on the client; the others need the studio.
          * @enum {string}
          */
-        StudioItemKind: "late_work" | "plan_question" | "extra_round" | "unassigned_feedback" | "version_ready_to_share" | "client_late" | "plan_not_sent" | "client_not_signed_in" | "double_booking" | "delivered_archive" | "confirm_plan" | "decide_date_change" | "review";
+        StudioItemKind: "late_work" | "plan_question" | "extra_round" | "unassigned_feedback" | "version_ready_to_share" | "nobody_on_it" | "client_late" | "plan_not_sent" | "client_not_signed_in" | "double_booking" | "delivered_archive" | "confirm_plan" | "decide_date_change" | "review";
         StudioProjectPerson: {
+            /** @description The client's contact at the studio. */
+            contact: boolean;
+            /** @description They made the project. */
+            creator: boolean;
             is_freelancer: boolean;
             name: string;
+            /** @description Their role reaches every project (a Lead): nothing to take them off; they stay on it. */
+            reaches_all: boolean;
+            /** @description UX 10.7: their role's name ("Lead Artist"). */
+            role_name: string;
             /** Format: uuid */
             user_id: string;
         };
@@ -11106,7 +11995,7 @@ export interface components {
             job_title?: string | null;
             /** @description The first line of the newest note or wrap-up remark. */
             last_note?: string | null;
-            /** @description The person's own clock now, "11:20 am". */
+            /** @description The person's own clock now, "11:20" (24-hour). */
             local_time: string;
             main_phone?: string | null;
             name: string;
@@ -11117,6 +12006,8 @@ export interface components {
              *     when the person belongs to a colleague the rep covers for.
              */
             reason: string;
+            /** @description A row of `replied` (D1): `whatsapp` or `email`, the channel of the newest reply. */
+            replied_on?: string | null;
             /** @description The status's key. */
             status: string;
             /** @description The status's shown code. */
@@ -11204,8 +12095,8 @@ export interface components {
             tries_max?: number | null;
         };
         /**
-         * @description One section of Today: `due`, `timed`, `retry` or `fresh`, at most 100 items and the true
-         *     total.
+         * @description One section of Today: `replied`, `due`, `timed`, `retry` or `fresh`, at most 100 items and
+         *     the true total.
          */
         TodaySection: {
             /**
@@ -11220,7 +12111,10 @@ export interface components {
             total: number;
         };
         TopUpQueued: {
-            /** @description The top-up is on its way; Today refreshes when it lands. */
+            /**
+             * @description True: the top-up is on its way (202); Today refreshes when it lands. False: asked less than
+             *     ten minutes ago, not now (200).
+             */
             queued: boolean;
         };
         /** @enum {string} */
@@ -11656,12 +12550,21 @@ export interface components {
         };
         WaTemplate: {
             active: boolean;
+            /**
+             * @description What it says once filled in for this person and rep (a thread's templates only), so the
+             *     rep reads the message before it goes (review 6.3).
+             */
+            filled?: string | null;
             label: string;
             language: string;
             name: string;
             param_names: string[];
             /** @description What each body parameter is filled with: `first_name` | `company` | `rep_name`. */
             params: string[];
+            /**
+             * @description What it says, for the team's eyes, with codes such as `{{first_name}}` (the same codes as
+             *     email templates).
+             */
             preview: string;
         };
         WaTemplateIn: {
@@ -11981,6 +12884,15 @@ export interface components {
              * @description The Sunday that ends this week.
              */
             week_end: string;
+        };
+        /**
+         * @description The studio's working days and holidays, for anyone in the studio (UX 10.10: date pickers mark
+         *     holidays the way the Schedule does). Clients get the uniform `404`.
+         */
+        WorkingDaysView: {
+            holidays: string[];
+            /** @description ISO weekdays, 1 = Monday ... 7 = Sunday, ascending. */
+            weekdays: number[];
         };
         WrapUp: {
             call_id?: null | components["schemas"]["SalesCallId"];
@@ -13202,6 +14114,112 @@ export interface operations {
             };
         };
     };
+    leads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedProject"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    make_freelancer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MakeFreelancerBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description leads_projects, hand_over_not_eligible, already_a_freelancer, role_not_allowed_for_freelancer, freelancer_requires_assigned_scope, end_date_required, access_end_invalid, move_leads_first, own_role, unknown_role, role_exceeds_actor, last_admin */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    make_staff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MakeStaffBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_a_freelancer, email_required, unknown_role, role_exceeds_actor, side_mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     assistant_card: {
         parameters: {
             query?: never;
@@ -13755,7 +14773,7 @@ export interface operations {
             };
         };
     };
-    list: {
+    days: {
         parameters: {
             query?: never;
             header?: never;
@@ -13769,8 +14787,47 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CompanyView"][];
+                    "application/json": components["schemas"]["WorkingDaysView"];
                 };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `prospect` or `client`; both when absent. */
+                stage: string | null;
+                /** @description Part of the name. */
+                q: string | null;
+                cursor: string | null;
+                /** @description 1 to 200 (default 100). */
+                limit: number | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompaniesPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {
@@ -13807,6 +14864,244 @@ export interface operations {
                 };
                 content?: never;
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    duplicates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Duplicates"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_one: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patch_one: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchCompanyBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description stale or name_taken */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    merge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Merged"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description name_taken */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    people: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyPeople"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    projects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyProjects"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patch_sales: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchSalesBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description stale */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15150,7 +16445,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PersonRef"][];
+                    "application/json": components["schemas"]["AssignablePerson"][];
                 };
             };
             404: {
@@ -16845,6 +18140,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreatedMilestone"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MilestoneOrderBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditResult"];
                 };
             };
             404: {
@@ -18789,7 +20122,12 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description Optional: approve with notes (D7) */
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["ApproveBody"];
+            };
+        };
         responses: {
             200: {
                 headers: {
@@ -18798,6 +20136,12 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApprovedAnswer"];
                 };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {
@@ -19913,6 +21257,163 @@ export interface operations {
             };
         };
     };
+    start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FetchBody"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FetchView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description apollo_not_set_up | apollo_webhook_unreachable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description too_many | nothing_to_find */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FetchTargetBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FetchPreview"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description apollo_not_set_up */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_fetch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The press */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FetchView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    numbers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The request's secret */
+                token: string;
+            };
+            cookie?: never;
+        };
+        /** @description Apollo's webhook body, as it sends it */
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description received */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description unknown or expired */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description too many calls */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     assign: {
         parameters: {
             query?: never;
@@ -20393,7 +21894,7 @@ export interface operations {
                     "application/json": components["schemas"]["IdResponse"];
                 };
             };
-            /** @description duplicate (names the company) or with_sales_team */
+            /** @description duplicate or similar (name the company) or with_sales_team */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -21129,6 +22630,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportView"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    import_fetch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Import id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportFetch"];
                 };
             };
             /** @description not_found */
@@ -23376,6 +24906,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Not now: asked less than ten minutes ago (`queued: false`). A plain success, so the browser logs no error on every visit (review 13.4). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopUpQueued"];
+                };
+            };
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -23386,13 +24925,6 @@ export interface operations {
             };
             /** @description not_found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description rate_limited: asked less than ten minutes ago */
-            429: {
                 headers: {
                     [name: string]: unknown;
                 };

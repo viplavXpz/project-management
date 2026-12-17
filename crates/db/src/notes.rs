@@ -5,6 +5,13 @@ use chrono::{DateTime, Utc};
 use domain::ids::{ProjectId, UserId};
 use sqlx::PgConnection;
 
+/// A note to post: its words, and the date the studio now expects a late step by (UX review
+/// 11.2; only with words, the database enforces it).
+pub struct NewNote<'a> {
+    pub body: &'a str,
+    pub expected_on: Option<chrono::NaiveDate>,
+}
+
 /// Post a note (at most 200 characters; the database enforces it). An empty body clears it.
 /// `send_to_client` records the intent to tell the client (Plan 7 sends it); the database
 /// refuses it on an empty body. Returns the new note's id, which the audit entry carries.
@@ -16,18 +23,52 @@ pub async fn post(
     now: DateTime<Utc>,
     send_to_client: bool,
 ) -> Result<uuid::Uuid, sqlx::Error> {
+    let note = NewNote {
+        body,
+        expected_on: None,
+    };
+    post_note(conn, project, note, by, now, send_to_client).await
+}
+
+/// `post`, with the expected date a late step's reason may carry (UX review 11.2).
+pub async fn post_note(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    note: NewNote<'_>,
+    by: UserId,
+    now: DateTime<Utc>,
+    send_to_client: bool,
+) -> Result<uuid::Uuid, sqlx::Error> {
     sqlx::query_scalar(
         "insert into app.studio_notes \
-         (studio_id, project_id, body, posted_by, posted_at, send_to_client) \
-         values (app.current_studio_id(), $1, $2, $3, $4, $5) returning id",
+         (studio_id, project_id, body, posted_by, posted_at, send_to_client, expected_on) \
+         values (app.current_studio_id(), $1, $2, $3, $4, $5, $6) returning id",
     )
     .bind(project.as_uuid())
-    .bind(body)
+    .bind(note.body)
     .bind(by.as_uuid())
     .bind(now)
     .bind(send_to_client)
+    .bind(note.expected_on)
     .fetch_one(conn)
     .await
+}
+
+/// The date the current note of each project says a late step is now expected by, for the
+/// projects whose current note has one (UX review 11.2).
+pub async fn expected_all(
+    conn: &mut PgConnection,
+) -> Result<std::collections::HashMap<uuid::Uuid, chrono::NaiveDate>, sqlx::Error> {
+    let rows: Vec<(uuid::Uuid, Option<chrono::NaiveDate>)> = sqlx::query_as(
+        "select distinct on (project_id) project_id, expected_on from app.studio_notes \
+         order by project_id, posted_at desc, id desc",
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(project, on)| on.map(|d| (project, d)))
+        .collect())
 }
 
 /// The Lead's sentence about a missed agreed date (owner answer 5). There is no field of its own:

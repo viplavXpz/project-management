@@ -280,6 +280,38 @@ async fn migrate(url: &str, keep: impl Fn(i64) -> bool) {
     migrator.run(&mut conn).await.unwrap();
 }
 
+/// A sales company owned by `owner`, and its people (owned by `owner` too), as the schema before
+/// 0097 held them (`app.sales_companies`); the fixtures write today's `app.companies`.
+async fn old_company_with(
+    c: &mut PgConnection,
+    studio: domain::ids::StudioId,
+    owner: UserId,
+    name: &str,
+    people: &[&str],
+) {
+    let co: Uuid = sqlx::query_scalar(
+        "insert into app.sales_companies (studio_id, name, owner_id, country) \
+         values ($1, $2, $3, 'IN') returning id",
+    )
+    .bind(studio.as_uuid())
+    .bind(name)
+    .bind(owner.as_uuid())
+    .fetch_one(&mut *c)
+    .await
+    .unwrap();
+    for person in people {
+        let id = fx::person_alone(c, studio, Some(owner), person, "UNKNOWN", None)
+            .await
+            .unwrap();
+        sqlx::query("update app.sales_people set company_id = $2 where id = $1")
+            .bind(id.as_uuid())
+            .bind(co)
+            .execute(&mut *c)
+            .await
+            .unwrap();
+    }
+}
+
 /// Who owns each sales person, by name.
 async fn owners(admin: &PgPool) -> BTreeMap<String, Option<Uuid>> {
     sqlx::query_as::<_, (String, Option<Uuid>)>("select name, owner_id from app.sales_people")
@@ -367,7 +399,15 @@ async fn upgrade_world(url: &str) {
     s.sales_grant(sunil, roles.sales_rep).await.unwrap();
     // Arun works on a project: a place on it, a milestone, a task, a comment to fix and a
     // version to check (QC); and he is signed in.
-    let company = s.client_company("Acme").await.unwrap();
+    // Before 0097 the table is still `app.client_companies` (the fixture writes `app.companies`).
+    let company: Uuid = sqlx::query_scalar(
+        "insert into app.client_companies (studio_id, name) values ($1, 'Acme') returning id",
+    )
+    .bind(s.id.as_uuid())
+    .fetch_one(&db.admin)
+    .await
+    .unwrap();
+    let company = domain::ids::ClientCompanyId(company);
     let project = s.project(company, "AC-1", "Acme film").await.unwrap();
     s.assign(project, arun).await.unwrap();
     s.assign(project, asha).await.unwrap();
@@ -452,21 +492,15 @@ async fn upgrade_world(url: &str) {
         .unwrap();
     {
         let mut c = db.admin.acquire().await.unwrap();
-        let co = fx::company(&mut c, s.id, Some(asha), "Nord Home")
-            .await
-            .unwrap();
-        fx::person(&mut c, co, "Sana Iqbal", "UNKNOWN", None)
-            .await
-            .unwrap();
-        fx::person(&mut c, co, "Vikram Bose", "UNKNOWN", None)
-            .await
-            .unwrap();
-        let co = fx::company(&mut c, s.id, Some(arun), "Lumen Audio")
-            .await
-            .unwrap();
-        fx::person(&mut c, co, "Meena Iyer", "UNKNOWN", None)
-            .await
-            .unwrap();
+        old_company_with(
+            &mut c,
+            s.id,
+            asha,
+            "Nord Home",
+            &["Sana Iqbal", "Vikram Bose"],
+        )
+        .await;
+        old_company_with(&mut c, s.id, arun, "Lumen Audio", &["Meena Iyer"]).await;
         fx::person_alone(&mut c, s.id, None, "Tara Joshi", "UNKNOWN", None)
             .await
             .unwrap();

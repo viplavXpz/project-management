@@ -2,6 +2,7 @@
 //! queue and the lists. Every function takes a connection inside a transaction that carries a
 //! sales context (a person's, or [`super::with_system`] for the background job).
 
+pub mod apollo_fetch;
 pub mod jobs;
 pub mod lists;
 pub mod review;

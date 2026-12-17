@@ -681,7 +681,7 @@ impl StudioFixture {
 
     pub async fn client_company(&self, name: &str) -> sqlx::Result<ClientCompanyId> {
         let id: Uuid = sqlx::query_scalar(
-            "insert into app.client_companies (studio_id, name) values ($1, $2) returning id",
+            "insert into app.companies (studio_id, name, client_since) values ($1, $2, now()) returning id",
         )
         .bind(self.id.as_uuid())
         .bind(name)

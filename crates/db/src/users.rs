@@ -717,3 +717,131 @@ pub async fn access_ends_on(
     .await?
     .flatten())
 }
+
+/// What [`make_staff`] or [`make_freelancer`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaffChange {
+    Done,
+    /// Not a studio-side person of the context's studio.
+    NotFound,
+    NotAFreelancer,
+    AlreadyAFreelancer,
+    /// Staff sign in with Google, which needs an email.
+    EmailRequired,
+    /// They would keep open sales leads they can no longer hold.
+    MoveLeadsFirst,
+}
+
+/// Make a freelancer a staff member, in the caller's transaction: the freelancer marks go, the
+/// role is given (studio or sales, [`set_role`]), a pending studio invitation for their email
+/// lets them link Google at their first staff sign-in, their sessions end, and it is audited
+/// (`user.made_staff`). Nothing is sent to them. The caller checks who may give the role.
+pub async fn make_staff(
+    conn: &mut sqlx::PgConnection,
+    actor: UserId,
+    user: UserId,
+    role: RoleId,
+    area: crate::roles::RoleArea,
+    now: DateTime<Utc>,
+) -> Result<StaffChange, sqlx::Error> {
+    let Some(before) = get_admin(conn, user).await? else {
+        return Ok(StaffChange::NotFound);
+    };
+    if before.side != Side::Studio {
+        return Ok(StaffChange::NotFound);
+    }
+    if !before.is_freelancer {
+        return Ok(StaffChange::NotAFreelancer);
+    }
+    let Some(email) = before.email.clone().filter(|e| !e.trim().is_empty()) else {
+        return Ok(StaffChange::EmailRequired);
+    };
+    sqlx::query(
+        "update app.studio_memberships set is_freelancer = false, access_ends_on = null \
+         where user_id = $1 and studio_id = app.current_studio_id()",
+    )
+    .bind(user.as_uuid())
+    .execute(&mut *conn)
+    .await?;
+    if set_role(conn, user, role, area, now).await? == RoleSwap::NotFound {
+        return Ok(StaffChange::NotFound);
+    }
+    crate::invitations::issue_staff_link(conn, actor, user, &email, role, now).await?;
+    crate::sessions::revoke_for_user(&mut *conn, user).await?;
+    crate::audit::record(
+        conn,
+        crate::audit::AuditEntry {
+            actor: Some(actor),
+            preview_of: None,
+            action: "user.made_staff",
+            target_type: "user",
+            target_id: Some(user.as_uuid()),
+            data: serde_json::json!({
+                "before": { "role_id": before.role_id, "role_name": before.role_name,
+                            "access_ends_on": before.access_ends_on },
+                "after": { "role_id": role },
+            }),
+            at: now,
+        },
+    )
+    .await?;
+    Ok(StaffChange::Done)
+}
+
+/// Make a staff member a freelancer until `access_ends_on`, in the caller's transaction: the
+/// role (a studio role a freelancer may hold: the caller checks), the freelancer marks, the
+/// Google connection forgotten (they sign in with a code now), their sessions ended, audited
+/// (`user.made_freelancer`). [`StaffChange::MoveLeadsFirst`] when they would keep open leads:
+/// the caller then rolls back.
+pub async fn make_freelancer(
+    conn: &mut sqlx::PgConnection,
+    actor: UserId,
+    user: UserId,
+    role: RoleId,
+    access_ends_on: NaiveDate,
+    now: DateTime<Utc>,
+) -> Result<StaffChange, sqlx::Error> {
+    let Some(before) = get_admin(conn, user).await? else {
+        return Ok(StaffChange::NotFound);
+    };
+    if before.side != Side::Studio {
+        return Ok(StaffChange::NotFound);
+    }
+    if before.is_freelancer {
+        return Ok(StaffChange::AlreadyAFreelancer);
+    }
+    if set_role(conn, user, role, crate::roles::RoleArea::Studio, now).await? == RoleSwap::NotFound
+    {
+        return Ok(StaffChange::NotFound);
+    }
+    sqlx::query(
+        "update app.studio_memberships set is_freelancer = true, access_ends_on = $2 \
+         where user_id = $1 and studio_id = app.current_studio_id()",
+    )
+    .bind(user.as_uuid())
+    .bind(access_ends_on)
+    .execute(&mut *conn)
+    .await?;
+    if crate::sales::access::strands_leads(conn, user).await? {
+        return Ok(StaffChange::MoveLeadsFirst);
+    }
+    forget_google(conn, user, now).await?;
+    crate::sessions::revoke_for_user(&mut *conn, user).await?;
+    crate::audit::record(
+        conn,
+        crate::audit::AuditEntry {
+            actor: Some(actor),
+            preview_of: None,
+            action: "user.made_freelancer",
+            target_type: "user",
+            target_id: Some(user.as_uuid()),
+            data: serde_json::json!({
+                "before": { "role_id": before.role_id, "role_name": before.role_name },
+                "after": { "role_id": role, "access_ends_on": access_ends_on },
+            }),
+            at: now,
+        },
+    )
+    .await?;
+    Ok(StaffChange::Done)
+}

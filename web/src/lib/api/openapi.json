@@ -1397,6 +1397,155 @@
         ]
       }
     },
+    "/api/admin/users/{id}/leads": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "leads",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LedProject"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/users/{id}/make-freelancer": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "make_freelancer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeFreelancerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "leads_projects, hand_over_not_eligible, already_a_freelancer, role_not_allowed_for_freelancer, freelancer_requires_assigned_scope, end_date_required, access_end_invalid, move_leads_first, own_role, unknown_role, role_exceeds_actor, last_admin"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/users/{id}/make-staff": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "make_staff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeStaffBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "not_a_freelancer, email_required, unknown_role, role_exceeds_actor, side_mismatch"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/assistant/cards/{id}": {
       "get": {
         "tags": [
@@ -1935,25 +2084,103 @@
         }
       }
     },
-    "/api/companies": {
+    "/api/calendar/days": {
       "get": {
         "tags": [
-          "planning"
+          "settings"
         ],
-        "operationId": "list",
+        "operationId": "days",
         "responses": {
           "200": {
             "description": "",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/CompanyView"
-                  }
+                  "$ref": "#/components/schemas/WorkingDaysView"
                 }
               }
             }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/companies": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "stage",
+            "in": "path",
+            "description": "`prospect` or `client`; both when absent.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "path",
+            "description": "Part of the name.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "1 to 200 (default 100).",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompaniesPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
           },
           "404": {
             "description": ""
@@ -1996,6 +2223,314 @@
           },
           "409": {
             "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/companies/duplicates": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "duplicates",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Duplicates"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/companies/{id}": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "get_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "patch_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchCompanyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "stale or name_taken"
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/companies/{id}/merge": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "merge",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Merged"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "name_taken"
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/companies/{id}/people": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "people",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyPeople"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/companies/{id}/projects": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "projects",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyProjects"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/companies/{id}/sales": {
+      "patch": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "patch_sales",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchSalesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "stale"
           },
           "422": {
             "description": ""
@@ -3664,7 +4199,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/PersonRef"
+                    "$ref": "#/components/schemas/AssignablePerson"
                   }
                 }
               }
@@ -5949,6 +6484,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CreatedMilestone"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/milestones/order": {
+      "put": {
+        "tags": [
+          "planning"
+        ],
+        "summary": "UX D4: how the plan's milestones are ordered. Choosing date order sorts them now, with the same\nrules as a reorder by hand (a sent plan is taken back when client milestones change places).",
+        "operationId": "set_order",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MilestoneOrderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditResult"
                 }
               }
             }
@@ -8683,6 +9272,23 @@
             }
           }
         ],
+        "requestBody": {
+          "description": "Optional: approve with notes (D7)",
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ApproveBody"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "",
@@ -8693,6 +9299,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": ""
           },
           "404": {
             "description": ""
@@ -10306,6 +10915,179 @@
         ]
       }
     },
+    "/api/sales/apollo/fetch": {
+      "post": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "Press \"Find numbers and emails\": the leads go to Apollo in the background, in batches of 10.\nNumbers come back to `{APP_ORIGIN}/api/sales/apollo/numbers/…`, so asking for them needs a\npublic https origin: elsewhere `409 apollo_webhook_unreachable` before anything is spent.",
+        "operationId": "start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FetchView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "apollo_not_set_up | apollo_webhook_unreachable"
+          },
+          "422": {
+            "description": "too_many | nothing_to_find"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/apollo/fetch/preview": {
+      "post": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "What a press of these leads would take and cost. `409 apollo_not_set_up` without the key.",
+        "operationId": "preview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchTargetBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FetchPreview"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          },
+          "409": {
+            "description": "apollo_not_set_up"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/apollo/fetches/{id}": {
+      "get": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "One press and its progress.",
+        "operationId": "get_fetch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The press",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FetchView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/apollo/numbers/{token}": {
+      "post": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "Apollo's numbers for one request, in one call or several. `200 {}` once read (a body with\nnobody in it changes nothing); `404` (no body) for any token that is not a live one; `429`\nwhen such failed calls come too often (a live token is never slowed down).",
+        "operationId": "numbers",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The request's secret",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Apollo's webhook body, as it sends it",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "received"
+          },
+          "404": {
+            "description": "unknown or expired"
+          },
+          "413": {
+            "description": "too large"
+          },
+          "429": {
+            "description": "too many calls"
+          }
+        }
+      }
+    },
     "/api/sales/assign": {
       "post": {
         "tags": [
@@ -10983,7 +11765,7 @@
             }
           },
           "409": {
-            "description": "duplicate (names the company) or with_sales_team"
+            "description": "duplicate or similar (name the company) or with_sales_team"
           },
           "422": {
             "description": ""
@@ -12004,6 +12786,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ImportView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/sales/imports/{id}/apollo": {
+      "get": {
+        "tags": [
+          "sales_imports"
+        ],
+        "summary": "The newest press for an Apollo import's leads (null when none yet).",
+        "operationId": "import_fetch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Import id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportFetch"
                 }
               }
             }
@@ -15148,6 +15971,16 @@
         ],
         "operationId": "ask_top_up",
         "responses": {
+          "200": {
+            "description": "Not now: asked less than ten minutes ago (`queued: false`). A plain success, so the browser logs no error on every visit (review 13.4).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopUpQueued"
+                }
+              }
+            }
+          },
           "202": {
             "description": "",
             "content": {
@@ -15160,9 +15993,6 @@
           },
           "404": {
             "description": "not_found"
-          },
-          "429": {
-            "description": "rate_limited: asked less than ten minutes ago"
           }
         },
         "security": [
@@ -16458,6 +17288,31 @@
         },
         "additionalProperties": false
       },
+      "AlsoHereView": {
+        "type": "object",
+        "description": "Someone at a company who works with another rep: no number, email, status or history.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "job_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "rep_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their rep's name (`null`: nobody's yet)."
+          }
+        }
+      },
       "AnchorBody": {
         "type": "object",
         "description": "A mark as the browser sends it. There is no frame rate: the server copies it from the file.",
@@ -16618,6 +17473,24 @@
           }
         }
       },
+      "ApolloCredits": {
+        "type": "object",
+        "description": "Studio setting \"imports.apollo_credits\": what Apollo charges per email and per phone number\n(legacy plans differ). Not on a settings screen; the defaults are Apollo's current rates.",
+        "properties": {
+          "email": {
+            "type": "integer",
+            "format": "int32",
+            "default": 1,
+            "minimum": 0
+          },
+          "phone": {
+            "type": "integer",
+            "format": "int32",
+            "default": 8,
+            "minimum": 0
+          }
+        }
+      },
       "ApolloListView": {
         "type": "object",
         "required": [
@@ -16760,6 +17633,21 @@
           "declined",
           "withdrawn"
         ]
+      },
+      "ApproveBody": {
+        "type": "object",
+        "description": "D7 (owner decision, 16 Dec 2026): approve with the team's unsent comments as notes.",
+        "properties": {
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Every unsent comment the dialog showed: they go to the studio as notes with the approval,\nusing no new feedback round. Absent or empty: a plain approval (refused while drafts wait)."
+          }
+        },
+        "additionalProperties": false
       },
       "ApprovedAnswer": {
         "type": "object",
@@ -17010,6 +17898,55 @@
         "properties": {
           "name": {
             "type": "string"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "AssignablePerson": {
+        "type": "object",
+        "description": "Someone a milestone or task can be given to (UX 10.1: with their role and how busy they are).",
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "properties": {
+          "access_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "A freelancer's last day."
+          },
+          "busy_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "On how many of the next 5 working days something is booked; absent for the caller.",
+            "minimum": 0
+          },
+          "free_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first of those days with nothing booked."
+          },
+          "name": {
+            "type": "string"
+          },
+          "role_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their role's name (\"Artist\")."
           },
           "user_id": {
             "type": "string",
@@ -17522,7 +18459,11 @@
           "meetings_week",
           "late_follow_ups",
           "flags",
-          "away_today"
+          "away_today",
+          "open_leads",
+          "owned_people",
+          "owned_companies",
+          "is_lead"
         ],
         "properties": {
           "away_today": {
@@ -17553,6 +18494,10 @@
               "$ref": "#/components/schemas/RepFlag"
             }
           },
+          "is_lead": {
+            "type": "boolean",
+            "description": "The sales lead, or an Admin who takes leads (not one of the day's callers by role)."
+          },
           "last_call_at": {
             "type": [
               "string",
@@ -17571,6 +18516,20 @@
           },
           "name": {
             "type": "string"
+          },
+          "open_leads": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People they own who are not closed."
+          },
+          "owned_companies": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "owned_people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Everyone they own, closed included (what \"Move their leads to…\" moves), and the\ncompanies of those people."
           },
           "pickup_rate_3d": {
             "type": "number",
@@ -17596,7 +18555,8 @@
         "type": "object",
         "required": [
           "reps",
-          "alerts"
+          "alerts",
+          "pickup_days"
         ],
         "properties": {
           "alerts": {
@@ -17604,6 +18564,12 @@
             "items": {
               "$ref": "#/components/schemas/Alert"
             }
+          },
+          "pickup_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The working days the pick-up rate is read over (the board's rule), for the column's name.",
+            "minimum": 0
           },
           "reps": {
             "type": "array",
@@ -17617,6 +18583,13 @@
         "type": "object",
         "description": "When the board flags a rep or raises an alert (design §9.4).",
         "properties": {
+          "calls_behind_percent": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A rep who has called fewer people than this percent of what they should have called by\nnow is flagged \"Behind on calls\" (UX review 7.1).",
+            "default": 70,
+            "minimum": 0
+          },
           "fresh_days": {
             "type": "integer",
             "format": "int32",
@@ -19628,6 +20601,14 @@
             "type": "string",
             "format": "date"
           },
+          "expected_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day the studio now expects it, when it gave one with the reason and it is not past\n(UX review 11.2: \"We now expect it by Thu 17 Dec\")."
+          },
           "milestone_name": {
             "type": "string"
           },
@@ -19636,7 +20617,7 @@
               "string",
               "null"
             ],
-            "description": "The Lead's one sentence why: the studio note posted since the agreed day. `null` when the\nLead has not written one (the studio home asks for it)."
+            "description": "The Lead's one sentence why: the studio note posted since the agreed day. Always set:\nwithout it the client is not told about the lateness at all (UX review 11.2; the studio\nhome asks for it)."
           }
         }
       },
@@ -19873,6 +20854,14 @@
           "checked_last"
         ],
         "properties": {
+          "access_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "UX 10.1: a freelancer's last day."
+          },
           "busy_days": {
             "type": "integer",
             "format": "int32",
@@ -19900,6 +20889,13 @@
           "on_project": {
             "type": "boolean",
             "description": "On the project already. Anyone else gets access with the work, and loses it with the last\nof it."
+          },
+          "role_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "UX 10.1: the name of their role (\"Artist\")."
           },
           "suggested": {
             "type": "boolean",
@@ -19947,6 +20943,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "owner_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their rep's name, on the lead page's company block (null: nobody yet, or not sent)."
           },
           "status": {
             "type": "string",
@@ -20554,6 +21557,74 @@
           }
         }
       },
+      "CompaniesPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanyItem"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CompanyCan": {
+        "type": "object",
+        "description": "What the caller may do with the company.",
+        "required": [
+          "rename",
+          "edit_details",
+          "edit_sales",
+          "merge"
+        ],
+        "properties": {
+          "edit_details": {
+            "type": "boolean"
+          },
+          "edit_sales": {
+            "type": "boolean"
+          },
+          "merge": {
+            "type": "boolean"
+          },
+          "rename": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CompanyColleagueView": {
+        "type": "object",
+        "description": "Someone there who works with another rep: name, job title and their rep only.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "job_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "rep_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CompanyDetail": {
         "type": "object",
         "required": [
@@ -20561,15 +21632,24 @@
           "name",
           "updated_at",
           "people",
+          "also_here",
           "open_leads"
         ],
         "properties": {
-          "client_company_id": {
+          "also_here": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlsoHereView"
+            },
+            "description": "The other reps' people there: name, job title and their rep only (15 Dec)."
+          },
+          "client_since": {
             "type": [
               "string",
               "null"
             ],
-            "format": "uuid"
+            "format": "date-time",
+            "description": "When it became a client (its first project); `null`: a prospect."
           },
           "country": {
             "type": [
@@ -20601,24 +21681,12 @@
             "format": "int64",
             "description": "People still to work (not parked, stage not closed), as the Companies list counts them."
           },
-          "owner_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "owner_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "people": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ColleagueView"
-            }
+            },
+            "description": "The caller's own people there (everyone, for the sales lead), in full."
           },
           "segment": {
             "type": [
@@ -20644,12 +21712,126 @@
           }
         }
       },
+      "CompanyFacts": {
+        "type": "object",
+        "description": "What Apollo's free contact search says about a person's company (lead page, 16 Dec 2026).\nEvery field is optional; nothing here overwrites what a person typed.",
+        "properties": {
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO code of the company's country.",
+            "default": null
+          },
+          "founded_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "\"Pune, Maharashtra, India\": the company's own city, not the person's.",
+            "default": null
+          },
+          "naics_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first NAICS code (`335220`); the industry's words are read from it.",
+            "default": null
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The switchboard in international form.",
+            "default": null
+          },
+          "sic_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first SIC code (`3634`), the fallback.",
+            "default": null
+          }
+        }
+      },
+      "CompanyItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "client_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it became a client (its first project); `null`: a prospect."
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "people_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "People there (as far as the caller sees people): sales readers only."
+          },
+          "rep_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many reps have people there: sales readers only."
+          }
+        }
+      },
       "CompanyListItem": {
         "type": "object",
         "required": [
           "id",
           "name",
-          "people_count"
+          "people_count",
+          "rep_count"
         ],
         "properties": {
           "added_at": {
@@ -20659,12 +21841,13 @@
             ],
             "format": "date-time"
           },
-          "client_company_id": {
+          "client_since": {
             "type": [
               "string",
               "null"
             ],
-            "format": "uuid"
+            "format": "date-time",
+            "description": "When it became a client (its first project); `null`: a prospect."
           },
           "country": {
             "type": [
@@ -20701,23 +21884,14 @@
             "format": "int64",
             "description": "People who are not parked and not in the closed stage."
           },
-          "owner_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Only for callers who hold `sales.see_all`."
-          },
-          "owner_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "people_count": {
             "type": "integer",
             "format": "int64"
+          },
+          "rep_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many reps have people there (a company has no owner since 15 Dec)."
           },
           "segment": {
             "type": [
@@ -20805,19 +21979,245 @@
           }
         }
       },
-      "CompanyView": {
+      "CompanyPeople": {
         "type": "object",
         "required": [
-          "id",
-          "name"
+          "people",
+          "also_here"
         ],
         "properties": {
+          "also_here": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanyColleagueView"
+            }
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanyPersonView"
+            }
+          }
+        }
+      },
+      "CompanyPersonView": {
+        "type": "object",
+        "description": "One of the caller's own people at the company.",
+        "required": [
+          "id",
+          "name",
+          "status_label",
+          "lane",
+          "parked"
+        ],
+        "properties": {
+          "follow_up_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
           },
+          "job_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lane": {
+            "type": "string",
+            "description": "The status's lane (`working`, `meeting`, `closed` ...); a late follow-up counts on `working`."
+          },
+          "main_phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
+          },
+          "owner_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rep who owns the person; none: nobody yet."
+          },
+          "parked": {
+            "type": "boolean"
+          },
+          "status_label": {
+            "type": "string",
+            "description": "The status's name (never its code)."
+          }
+        }
+      },
+      "CompanyProjectView": {
+        "type": "object",
+        "description": "A project of the company. A studio reader gets its id and code (to open it); a sales reader\nwith no project rights gets the name, stage and delivery date only.",
+        "required": [
+          "name",
+          "state"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "delivery_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "`setting_up`, `in_production` or `delivered`."
+          }
+        }
+      },
+      "CompanyProjects": {
+        "type": "object",
+        "required": [
+          "projects"
+        ],
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanyProjectView"
+            }
+          }
+        }
+      },
+      "CompanySalesView": {
+        "type": "object",
+        "properties": {
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "segment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sub_segment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CompanyView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "updated_at",
+          "can"
+        ],
+        "properties": {
+          "can": {
+            "$ref": "#/components/schemas/CompanyCan"
+          },
+          "client_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it became a client (its first project); `null`: a prospect."
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "founded_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "industry": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The industry read from Apollo's NAICS / SIC codes; a typed segment (the sales part) wins\nover it where both are shown."
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The company's LinkedIn, switchboard and founded year (Apollo's free answer or a\nperson's own; edited with `edit_details`)."
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sales": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CompanySalesView",
+                "description": "Admins and sales only: `null` for anyone else."
+              }
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Send back with a change (`409 stale` when it changed since)."
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -21013,6 +22413,13 @@
             "format": "int64",
             "description": "Active client members with an active account; \"Also send to the client\" needs one."
           },
+          "client_sees": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The studio person the client sees: the contact, else whoever started the project, else\nan Admin (UX review 11.1). None when nobody could be it, or when the caller may not see\nstudio names (`people.view_artist_names`)."
+          },
           "contact": {
             "oneOf": [
               {
@@ -21090,8 +22497,33 @@
           "name"
         ],
         "properties": {
+          "as_client": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A client from the start (for a project; the default), or a prospect (sales)."
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -21159,6 +22591,10 @@
           "name"
         ],
         "properties": {
+          "check_phones": {
+            "type": "boolean",
+            "description": "Refuse a number that is not a valid phone number (422 `phone_not_valid`) instead of\nkeeping it as typed: Add person asks first, then \"Add anyway\" sends it without this\n(review 9.4)."
+          },
           "company_id": {
             "type": [
               "string",
@@ -21344,6 +22780,13 @@
           "name"
         ],
         "properties": {
+          "add_anyway": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True after \"Looks like <company>\" was shown and the caller chose to add this one anyway."
+          },
           "country": {
             "type": [
               "string",
@@ -22372,6 +23815,39 @@
           }
         }
       },
+      "DuplicateGroup": {
+        "type": "object",
+        "required": [
+          "name",
+          "companies"
+        ],
+        "properties": {
+          "companies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanyItem"
+            }
+          },
+          "name": {
+            "type": "string",
+            "description": "The shared name, as the first company of the group writes it."
+          }
+        }
+      },
+      "Duplicates": {
+        "type": "object",
+        "required": [
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateGroup"
+            }
+          }
+        }
+      },
       "EditCommentBody": {
         "type": "object",
         "properties": {
@@ -23113,6 +24589,220 @@
             "items": {
               "$ref": "#/components/schemas/RoundStudio"
             }
+          }
+        }
+      },
+      "FetchBody": {
+        "type": "object",
+        "required": [
+          "phones"
+        ],
+        "properties": {
+          "import_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "person_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "phones": {
+            "type": "boolean",
+            "description": "Find both (true) or emails only (false)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "FetchPreview": {
+        "type": "object",
+        "description": "What a press would take and cost. Nothing is spent.",
+        "required": [
+          "leads",
+          "skipped",
+          "taken",
+          "more",
+          "need_email",
+          "need_phone",
+          "email_credits",
+          "phone_credits",
+          "sentence",
+          "cap",
+          "too_many",
+          "rates",
+          "phones_reachable"
+        ],
+        "properties": {
+          "cap": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "email_credits": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "leads": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Leads of the import or selection the caller can see."
+          },
+          "more": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Leads needing something beyond the cap (an import: press again for them)."
+          },
+          "need_email": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "need_phone": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "phone_credits": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "phones_reachable": {
+            "type": "boolean",
+            "description": "Apollo can post numbers back to this copy (`APP_ORIGIN` is public https). False on a\nlocal or plain-http copy: numbers would be paid for and never arrive, so only \"Emails\nonly\" is offered (a phones press is `409 apollo_webhook_unreachable`)."
+          },
+          "rates": {
+            "$ref": "#/components/schemas/ApolloCredits"
+          },
+          "sentence": {
+            "type": "string",
+            "description": "\"12 leads have no email, 30 have no number. Up to … (Apollo charges only for what it finds).\""
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Left out: no Apollo id (they came from a file), do-not-contact, or nothing Apollo can\nmatch them by surely (imported before Apollo's person id was kept, with no LinkedIn\naddress: import their list again)."
+          },
+          "taken": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Taken by a press (at most `cap`)."
+          },
+          "too_many": {
+            "type": "boolean",
+            "description": "A selection larger than `cap`: refused."
+          }
+        }
+      },
+      "FetchTargetBody": {
+        "type": "object",
+        "description": "Whose leads: an Apollo import's, or ticked ones (give one).",
+        "properties": {
+          "import_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "person_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "1 to 500 people."
+          }
+        },
+        "additionalProperties": false
+      },
+      "FetchView": {
+        "type": "object",
+        "description": "A press and its progress.",
+        "required": [
+          "id",
+          "state",
+          "want_phone",
+          "total",
+          "done",
+          "emails_found",
+          "numbers_asked",
+          "numbers_found",
+          "numbers_waiting",
+          "numbers_none",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "done": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "emails_found": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "import_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "numbers_asked": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "numbers_found": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "numbers_none": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "numbers_waiting": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "description": "`running` | `done` | `stopped`."
+          },
+          "stop_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When stopped: `out_of_credits` | `key_refused` | `not_set_up` | `failed` (the job died;\na press with no sign of life for an hour reads as stopped)."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "want_phone": {
+            "type": "boolean"
           }
         }
       },
@@ -24040,6 +25730,10 @@
               "side"
             ],
             "properties": {
+              "by_you": {
+                "type": "boolean",
+                "description": "The reader did it: the page says \"you\" (UX review 11.5)."
+              },
               "name": {
                 "type": "string"
               },
@@ -24265,7 +25959,8 @@
           "resend_invitation",
           "fix_double_booking",
           "archive_project",
-          "record_answer"
+          "record_answer",
+          "assign_people"
         ]
       },
       "HomeProjectView": {
@@ -24376,6 +26071,29 @@
           "skip",
           "mark_repeat"
         ]
+      },
+      "ImportFetch": {
+        "type": "object",
+        "required": [
+          "set_up"
+        ],
+        "properties": {
+          "fetch": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FetchView",
+                "description": "The newest press for this import's leads, if any."
+              }
+            ]
+          },
+          "set_up": {
+            "type": "boolean",
+            "description": "`APOLLO_API_KEY` is set: false makes the button say \"Apollo is not set up\"."
+          }
+        }
       },
       "ImportList": {
         "type": "object",
@@ -25137,6 +26855,55 @@
           "closed"
         ]
       },
+      "LastCallView": {
+        "type": "object",
+        "description": "The lead's newest call, for the brief's \"Last call\": \"No answer · yesterday 17:40\".",
+        "required": [
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "connected": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The rep said it was answered (a wrap-up); null for a call with no wrap-up."
+          },
+          "direction": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`in` or `out`, when it rang through us."
+          },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The status it left the lead in, by name."
+          },
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The call's own result (`answered`, `no_answer`, `busy`, ...), when it rang through us."
+          },
+          "talk_s": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds talked, when known."
+          }
+        }
+      },
       "LastNoteView": {
         "type": "object",
         "description": "The newest note or wrap-up remark of a person.",
@@ -25222,11 +26989,138 @@
           }
         }
       },
+      "LeadCompanyView": {
+        "type": "object",
+        "description": "The lead's company on the brief: who they are, client or prospect, Apollo's free facts and\nwhat the studio made for them.",
+        "required": [
+          "id",
+          "name",
+          "projects",
+          "project_count",
+          "also_here"
+        ],
+        "properties": {
+          "also_here": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlsoHereView"
+            },
+            "description": "The other reps' people there: name, job title and rep only."
+          },
+          "client_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it became a client (its first project); null: a prospect."
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "founded_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "industry": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The industry in a few words from Apollo's NAICS/SIC codes, when known."
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many projects there are in all."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeadProjectView"
+            },
+            "description": "The newest three of the studio's projects for it, as sales may see them."
+          },
+          "segment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sales part's industry words, as typed (sales readers only)."
+          },
+          "sub_segment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "LeadProjectView": {
+        "type": "object",
+        "description": "One of the studio's projects for the company, as sales sees it (name, stage, delivery).",
+        "required": [
+          "name",
+          "state"
+        ],
+        "properties": {
+          "delivery_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "`setting_up`, `in_production` or `delivered`."
+          }
+        }
+      },
       "LeadSettings": {
         "type": "object",
         "required": [
-          "board",
-          "lost_reasons"
+          "board"
         ],
         "properties": {
           "board": {
@@ -25237,7 +27131,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Reasons for \"not going ahead\"."
+            "description": "Reasons for \"not going ahead\". Since D3 (15 Dec) a closed status is the reason and no\nscreen edits this list: not sent (or empty) leaves it as it is."
           },
           "waiting_for": {
             "type": "array",
@@ -25245,6 +27139,23 @@
               "type": "string"
             },
             "description": "What a next action can be waiting for (CRM feedback, 14 Dec). Not sent: left as it is."
+          }
+        }
+      },
+      "LedProject": {
+        "type": "object",
+        "description": "A running project someone leads (UX 12.3).",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -25355,6 +27266,49 @@
           }
         }
       },
+      "MakeFreelancerBody": {
+        "type": "object",
+        "required": [
+          "role_id"
+        ],
+        "properties": {
+          "access_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Required: the last day they can sign in (today, IST, or later)."
+          },
+          "hand_over_to": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserId",
+                "description": "UX 12.3: who takes over the projects the person leads (`GET …/leads`): freelancers do not\nrun projects. Required when they lead any (`422 leads_projects`)."
+              }
+            ]
+          },
+          "role_id": {
+            "$ref": "#/components/schemas/RoleId"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MakeStaffBody": {
+        "type": "object",
+        "required": [
+          "role_id"
+        ],
+        "properties": {
+          "role_id": {
+            "$ref": "#/components/schemas/RoleId"
+          }
+        },
+        "additionalProperties": false
+      },
       "MappedRow": {
         "type": "object",
         "description": "A row after mapping. Stored as JSON in the staged rows, so every field is plain.",
@@ -25367,7 +27321,15 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The contact's own id in Apollo (how a list imported again finds its people)."
+          },
+          "apollo_person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Apollo person behind the contact (what `bulk_match` matches on). Apollo lists only."
           },
           "assignee": {
             "type": [
@@ -25381,6 +27343,17 @@
               "null"
             ],
             "format": "date"
+          },
+          "company_facts": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CompanyFacts",
+                "description": "Facts about the company from the source (Apollo's free answer), stored where the company\nhas none yet."
+              }
+            ]
           },
           "company_name": {
             "type": [
@@ -25416,6 +27389,13 @@
               "null"
             ],
             "format": "date"
+          },
+          "headline": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's own one-line summary (Apollo's `headline`)."
           },
           "issues": {
             "type": "array",
@@ -25539,6 +27519,13 @@
               "string",
               "null"
             ]
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's IANA time zone, when the source gives a real one (Apollo's `time_zone`)."
           },
           "website": {
             "type": [
@@ -26296,6 +28283,32 @@
           }
         }
       },
+      "MergeBody": {
+        "type": "object",
+        "required": [
+          "remove_id"
+        ],
+        "properties": {
+          "remove_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The company that goes: its people, projects and sign-in people move to this one."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Merged": {
+        "type": "object",
+        "required": [
+          "moved_people"
+        ],
+        "properties": {
+          "moved_people": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "MilestoneClientView": {
         "type": "object",
         "description": "A milestone as client users see it: no tasks, no people, no dates of internal milestones.",
@@ -26373,6 +28386,19 @@
           }
         ],
         "description": "Documentation-only union: the studio shape for studio users, the client shape for clients."
+      },
+      "MilestoneOrderBody": {
+        "type": "object",
+        "required": [
+          "order"
+        ],
+        "properties": {
+          "order": {
+            "type": "string",
+            "description": "`date`: by start date, Final delivery last (sorted now and after every change); `manual`:\nas it stands, moved by hand."
+          }
+        },
+        "additionalProperties": false
       },
       "MilestoneReviewClient": {
         "type": "object",
@@ -27327,6 +29353,14 @@
           "body": {
             "type": "string"
           },
+          "expected_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "When the studio now expects a late step (UX review 11.2): the client's \"Running late\"\nline says it. Only with words, and not before today (IST): `422 invalid_expected_on`."
+          },
           "send_to_client": {
             "type": "boolean",
             "description": "\"Also send to the client\". Absent means false."
@@ -28068,6 +30102,17 @@
             "type": "integer",
             "format": "int32"
           },
+          "share_due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "UX 6.1: shared and still in its hold (it can be undone until then): when it goes."
+          },
+          "share_undo": {
+            "type": "boolean",
+            "description": "That share was asked by the caller, or the caller holds `version.share`: they may undo it."
+          },
           "with_client": {
             "type": "boolean",
             "description": "The client has it now (shared, or released)."
@@ -28351,6 +30396,67 @@
         },
         "additionalProperties": false
       },
+      "PatchCompanyBody": {
+        "type": "object",
+        "required": [
+          "updated_at"
+        ],
+        "properties": {
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "founded_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "1600 to 2100; `null` clears it."
+          },
+          "linkedin_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The company's LinkedIn address; an empty text clears it."
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The switchboard, as typed (`+91 20 4000 1234`); kept in international form. An empty\ntext clears it; `422 invalid_phone` when it is not a number."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The company's `updated_at` as read; changed since answers `409 stale`."
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An empty text clears it."
+          }
+        },
+        "additionalProperties": false
+      },
       "PatchPerson": {
         "type": "object",
         "description": "Fields of a person a rep may edit. A missing field is left alone; an empty text clears it.",
@@ -28510,6 +30616,38 @@
               "null"
             ],
             "description": "A new number text."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PatchSalesBody": {
+        "type": "object",
+        "required": [
+          "updated_at"
+        ],
+        "properties": {
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "segment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An empty text clears it."
+          },
+          "sub_segment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "additionalProperties": false
@@ -28731,9 +30869,23 @@
           "phones",
           "colleagues",
           "counts",
-          "brochure_ready"
+          "brochure_ready",
+          "added_at",
+          "sent"
         ],
         "properties": {
+          "added_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the lead was added here."
+          },
+          "apollo_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "\"Find numbers and emails\" (Apollo): `waiting` (\"Number on its way from Apollo\") or `none`\n(\"Apollo found no number\": nothing came within 24 hours and the lead still has no valid\nnumber); null otherwise."
+          },
           "brochure_ready": {
             "type": "boolean",
             "description": "Some brochure template has a file or a link, so Send brochure has something to send (CRM\nfeedback, 14 Dec: greyed with the reason otherwise)."
@@ -28743,6 +30895,17 @@
             "items": {
               "$ref": "#/components/schemas/ColleagueView"
             }
+          },
+          "company": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LeadCompanyView",
+                "description": "The company, for the brief; null without one (or one the caller may not see)."
+              }
+            ]
           },
           "company_id": {
             "type": [
@@ -28807,6 +30970,13 @@
               "null"
             ]
           },
+          "headline": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's own one-line summary (Apollo's headline)."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -28826,6 +30996,17 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "last_call": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LastCallView",
+                "description": "The newest call, for the brief."
+              }
+            ]
           },
           "last_note": {
             "oneOf": [
@@ -28947,6 +31128,13 @@
               "string",
               "null"
             ]
+          },
+          "sent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SentView"
+            },
+            "description": "The newest things sent to the lead (at most 3), for the brief."
           },
           "status": {
             "type": "string",
@@ -29147,7 +31335,7 @@
               "string",
               "null"
             ],
-            "description": "The person's own clock now, \"11:20 am\"."
+            "description": "The person's own clock now, \"11:20\" (24-hour)."
           },
           "location": {
             "type": [
@@ -30112,6 +32300,23 @@
           }
         }
       },
+      "ProjectLead": {
+        "type": "object",
+        "description": "The person who leads a project.",
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "ProjectListDoc": {
         "oneOf": [
           {
@@ -30171,6 +32376,17 @@
           "milestones"
         ],
         "properties": {
+          "lead": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectLead",
+                "description": "UX 10.9: who leads the project (the client's contact at the studio, else whoever made it),\nfor callers who may see artist names."
+              }
+            ]
+          },
           "milestones": {
             "type": "array",
             "items": {
@@ -30205,9 +32421,14 @@
         "type": "object",
         "required": [
           "people",
-          "roles"
+          "roles",
+          "members_send"
         ],
         "properties": {
+          "members_send": {
+            "type": "boolean",
+            "description": "The project lets every member send their own comments (\"Anyone at the client\"), so the\npage can say what a colleague who only comments may do (UX review 12.2)."
+          },
           "people": {
             "type": "array",
             "items": {
@@ -30218,7 +32439,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RoleChoice"
-            }
+            },
+            "description": "Empty unless the caller may invite (`client.invite`): the page is read-only then."
           }
         }
       },
@@ -30484,7 +32706,8 @@
           "stage",
           "health",
           "turn",
-          "created_on"
+          "created_on",
+          "milestone_order"
         ],
         "properties": {
           "archived": {
@@ -30551,6 +32774,10 @@
               "string",
               "null"
             ]
+          },
+          "milestone_order": {
+            "type": "string",
+            "description": "UX D4: `date` (milestones follow their start dates, Final delivery last) or `manual`."
           },
           "name": {
             "type": "string"
@@ -31721,6 +33948,7 @@
       "RepFlag": {
         "type": "string",
         "enum": [
+          "behind_on_calls",
           "pickup_far_below_team",
           "behind_on_follow_ups"
         ]
@@ -33167,6 +35395,7 @@
           "company_name",
           "already_onboarded",
           "existing_clients",
+          "is_client",
           "people"
         ],
         "properties": {
@@ -33181,7 +35410,11 @@
             "items": {
               "$ref": "#/components/schemas/ClientRef"
             },
-            "description": "Portal clients with the same name, any letter case."
+            "description": "Other clients with the same name, any letter case (offered: \"This is the same company\")."
+          },
+          "is_client": {
+            "type": "boolean",
+            "description": "The company is a client already (it has a project)."
           },
           "people": {
             "type": "array",
@@ -33203,12 +35436,18 @@
         "required": [
           "client_company_id",
           "project_id",
-          "project_code"
+          "project_code",
+          "merged"
         ],
         "properties": {
           "client_company_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "The company, now a client: the same id, or the client it was merged into."
+          },
+          "merged": {
+            "type": "boolean",
+            "description": "The prospect was merged into the client of the same name (`use_client_company_id`)."
           },
           "project_code": {
             "type": "string"
@@ -34082,6 +36321,33 @@
           }
         }
       },
+      "SentView": {
+        "type": "object",
+        "description": "One thing sent to the lead, for the brief's \"Sent\" line.",
+        "required": [
+          "at",
+          "channel",
+          "what",
+          "brochure"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "brochure": {
+            "type": "boolean"
+          },
+          "channel": {
+            "type": "string",
+            "description": "`email` or `whatsapp`."
+          },
+          "what": {
+            "type": "string",
+            "description": "\"Brochure (Studio reel)\", a template's name, \"“Subject”\", \"Message\"."
+          }
+        }
+      },
       "SetCallingUser": {
         "type": "object",
         "required": [
@@ -34347,6 +36613,55 @@
             "items": {
               "$ref": "#/components/schemas/UnchangedFile"
             }
+          }
+        }
+      },
+      "ShareHold": {
+        "type": "object",
+        "description": "A share the caller asked for that has not gone to the client yet.",
+        "required": [
+          "project_id",
+          "project_name",
+          "milestone_id",
+          "milestone_name",
+          "version_id",
+          "number",
+          "due_at"
+        ],
+        "properties": {
+          "client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number the client will read, when it was shared before."
+          },
+          "due_at": {
+            "type": "string"
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The studio's number (\"Draft 2\")."
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -34917,7 +37232,9 @@
           "today",
           "needs_you",
           "waiting",
-          "running"
+          "running",
+          "sharing",
+          "sees_all"
         ],
         "properties": {
           "needs_you": {
@@ -34933,6 +37250,17 @@
               "$ref": "#/components/schemas/RunningProject"
             },
             "description": "Every project that is not archived: late, at risk, on track, delivered; then by next date."
+          },
+          "sees_all": {
+            "type": "boolean",
+            "description": "UX 10.5: the caller's role reaches every project of the studio (not only the ones they are\non), so \"Running\" is the whole studio's."
+          },
+          "sharing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShareHold"
+            },
+            "description": "UX 6.1: the caller's own shares still in their hold, soonest first: each can be undone\n(`DELETE …/versions/{version_id}/share`) until `due_at`."
           },
           "today": {
             "type": "string",
@@ -35297,6 +37625,7 @@
           "extra_round",
           "unassigned_feedback",
           "version_ready_to_share",
+          "nobody_on_it",
           "client_late",
           "plan_not_sent",
           "client_not_signed_in",
@@ -35312,14 +37641,34 @@
         "required": [
           "user_id",
           "name",
-          "is_freelancer"
+          "is_freelancer",
+          "role_name",
+          "creator",
+          "contact",
+          "reaches_all"
         ],
         "properties": {
+          "contact": {
+            "type": "boolean",
+            "description": "The client's contact at the studio."
+          },
+          "creator": {
+            "type": "boolean",
+            "description": "They made the project."
+          },
           "is_freelancer": {
             "type": "boolean"
           },
           "name": {
             "type": "string"
+          },
+          "reaches_all": {
+            "type": "boolean",
+            "description": "Their role reaches every project (a Lead): nothing to take them off; they stay on it."
+          },
+          "role_name": {
+            "type": "string",
+            "description": "UX 10.7: their role's name (\"Lead Artist\")."
           },
           "user_id": {
             "type": "string",
@@ -35967,7 +38316,7 @@
               },
               "local_time": {
                 "type": "string",
-                "description": "The person's own clock now, \"11:20 am\"."
+                "description": "The person's own clock now, \"11:20\" (24-hour)."
               },
               "main_phone": {
                 "type": [
@@ -35985,6 +38334,13 @@
               "reason": {
                 "type": "string",
                 "description": "\"2 days late\", \"today\", \"3:30 pm\", \"attempt 3 of 4\", \"new\"; \" · covering for <name>\"\nwhen the person belongs to a colleague the rep covers for."
+              },
+              "replied_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A row of `replied` (D1): `whatsapp` or `email`, the channel of the newest reply."
               },
               "status": {
                 "type": "string",
@@ -36245,7 +38601,7 @@
       },
       "TodaySection": {
         "type": "object",
-        "description": "One section of Today: `due`, `timed`, `retry` or `fresh`, at most 100 items and the true\ntotal.",
+        "description": "One section of Today: `replied`, `due`, `timed`, `retry` or `fresh`, at most 100 items and\nthe true total.",
         "required": [
           "key",
           "label",
@@ -36287,7 +38643,7 @@
         "properties": {
           "queued": {
             "type": "boolean",
-            "description": "The top-up is on its way; Today refreshes when it lands."
+            "description": "True: the top-up is on its way (202); Today refreshes when it lands. False: asked less than\nten minutes ago, not now (200)."
           }
         }
       },
@@ -37513,6 +39869,13 @@
           "active": {
             "type": "boolean"
           },
+          "filled": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it says once filled in for this person and rep (a thread's templates only), so the\nrep reads the message before it goes (review 6.3)."
+          },
           "label": {
             "type": "string"
           },
@@ -37536,7 +39899,8 @@
             "description": "What each body parameter is filled with: `first_name` | `company` | `rep_name`."
           },
           "preview": {
-            "type": "string"
+            "type": "string",
+            "description": "What it says, for the team's eyes, with codes such as `{{first_name}}` (the same codes as\nemail templates)."
           }
         }
       },
@@ -38438,6 +40802,32 @@
             "type": "string",
             "format": "date",
             "description": "The Sunday that ends this week."
+          }
+        }
+      },
+      "WorkingDaysView": {
+        "type": "object",
+        "description": "The studio's working days and holidays, for anyone in the studio (UX 10.10: date pickers mark\nholidays the way the Schedule does). Clients get the uniform `404`.",
+        "required": [
+          "weekdays",
+          "holidays"
+        ],
+        "properties": {
+          "holidays": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          "weekdays": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "ISO weekdays, 1 = Monday ... 7 = Sunday, ascending."
           }
         }
       },

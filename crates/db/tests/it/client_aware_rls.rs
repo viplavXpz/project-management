@@ -311,7 +311,7 @@ async fn a_client_context_cannot_write_planning_tables_directly(pool: PgPool) {
     }
     // Inserts are refused outright.
     for sql in [
-        "insert into app.client_companies (id, studio_id, name, created_at) \
+        "insert into app.companies (id, studio_id, name, created_at) \
          values (gen_random_uuid(), app.current_studio_id(), 'Mole Ltd', now())",
         "insert into app.milestones (studio_id, project_id, position, name, kind, planned_start, planned_end) \
          select app.current_studio_id(), id, 9, 'x', 'internal', '2026-12-01', '2026-12-02' from app.projects",
@@ -362,26 +362,11 @@ async fn a_client_context_cannot_write_planning_tables_directly(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_client_sees_only_their_own_company_and_no_memberships(pool: PgPool) {
     let w = world(pool).await;
-    let companies = names(
-        &w,
-        w.riya,
-        "select name from app.client_companies order by 1",
-    )
-    .await;
+    let companies = names(&w, w.riya, "select name from app.companies order by 1").await;
     assert_eq!(companies, vec!["Kestrel".to_string()]);
-    let omar = names(
-        &w,
-        w.omar,
-        "select name from app.client_companies order by 1",
-    )
-    .await;
+    let omar = names(&w, w.omar, "select name from app.companies order by 1").await;
     assert_eq!(omar, vec!["Falcon".to_string()]);
-    let lead = names(
-        &w,
-        w.lead,
-        "select name from app.client_companies order by 1",
-    )
-    .await;
+    let lead = names(&w, w.lead, "select name from app.companies order by 1").await;
     assert_eq!(lead, vec!["Falcon".to_string(), "Kestrel".to_string()]);
     let memberships: Vec<i64> = with_user(&w.db.app, w.riya, async |c| {
         sqlx::query_scalar("select count(*) from app.studio_memberships")

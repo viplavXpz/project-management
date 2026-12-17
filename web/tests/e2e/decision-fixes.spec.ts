@@ -103,7 +103,7 @@ test('client_said_says_it_is_permanent_and_stays_open_until_the_answer', async (
 	const dialog = await openSaid(page);
 	await expect(dialog.getByTestId('record-permanent')).toContainText("Kestrel Films sees this. It can't be undone.");
 	await expect(dialog.getByTestId('record-permanent')).toContainText('To correct it, record a new answer: both stay in the history.');
-	await dialog.getByRole('checkbox', { name: PLAN }).check();
+	await dialog.getByRole('radio', { name: PLAN }).check();
 	await dialog.getByRole('radio', { name: 'Email' }).check();
 	await dialog.getByLabel('Note for the record').fill('Riya agreed by email on Friday.');
 	const record = dialog.getByTestId('said-record');
@@ -146,7 +146,7 @@ test('client_said_says_it_is_permanent_and_stays_open_until_the_answer', async (
 
 test('an_empty_plan_or_a_missing_delivery_is_said_before_any_dialog', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
-	const company = (await (await page.request.get('/api/companies')).json())[0].id;
+	const company = (await (await page.request.get('/api/companies')).json()).items[0].id;
 	const made = await page.request.post('/api/projects', {
 		data: { company_id: company, code: 'PRE-CHECK-1', name: 'Pre-check plan' }
 	});
@@ -166,7 +166,7 @@ test('an_empty_plan_or_a_missing_delivery_is_said_before_any_dialog', async ({ p
 	await expect(planRegion(page)).toContainText('The plan needs its final delivery milestone first.');
 	// Recording says the same beside the answer and sends nothing.
 	const dialog = await openSaid(page);
-	await dialog.getByRole('checkbox', { name: PLAN }).check();
+	await dialog.getByRole('radio', { name: PLAN }).check();
 	await expect(dialog).toContainText('The plan needs its final delivery milestone first.');
 	await dialog.getByTestId('said-record').click();
 	await expect(dialog).toBeVisible();
@@ -188,7 +188,7 @@ test('recording_from_draft_needs_the_right_to_send_too', async ({ page, playwrig
 	await fixture(page, 'sent');
 	await open(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
-	await expect((await openSaid(page)).getByRole('checkbox', { name: PLAN })).toBeVisible();
+	await expect((await openSaid(page)).getByRole('radio', { name: PLAN })).toBeVisible();
 	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'More for Alpha', exact: true }).click();
 	await expect(page.getByRole('menuitem', { name: 'Review rounds' })).toBeVisible();
@@ -328,6 +328,10 @@ test('a_decision_that_waits_for_the_plan_says_why_approve_is_missing', async ({ 
 	await fixture(page, 'request_pending');
 	// Add a client milestone after the delivery: the plan reopens, and is sent again with the request still waiting.
 	const lead = await leadApi(playwright);
+	// UX D4: in date order (the default) Final delivery is always last, so a client milestone after
+	// it could never be sent; the order by hand keeps it after the delivery, as this spec needs.
+	const manual = await lead.put(`/api/projects/${seed.project_visible}/milestones/order`, { data: { order: 'manual' } });
+	expect(manual.ok(), await manual.text()).toBeTruthy();
 	const added = await lead.post(`/api/projects/${seed.project_visible}/milestones`, {
 		data: { name: 'Aftercare', kind: 'review', planned_start: '2030-04-21', planned_end: '2030-04-22' }
 	});
@@ -343,7 +347,7 @@ test('a_decision_that_waits_for_the_plan_says_why_approve_is_missing', async ({ 
 	const dialog = said(page);
 	// Yes alone waits for the plan; no can be recorded now.
 	await dialog.getByRole('radio', { name: 'Call' }).check();
-	await dialog.getByRole('checkbox', { name: /^Yes to Wed/ }).check();
+	await dialog.getByRole('radio', { name: /^Yes to Wed/ }).check();
 	await dialog.getByTestId('said-record').click();
 	await expect(dialog.getByRole('alert')).toContainText('The plan waits for them too.');
 	await recordSaid(dialog, [/^No to Wed/], 'Call');

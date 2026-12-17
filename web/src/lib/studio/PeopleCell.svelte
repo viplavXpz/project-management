@@ -4,6 +4,7 @@
 	the tasks.
 -->
 <script lang="ts">
+	import { personHint } from '$lib/project/person-hint';
 	import { sendJson } from '$lib/api/client';
 	import { askAccessEnds } from '$lib/project/access-ends';
 	import type { Person, StudioMilestone } from '$lib/project/types';
@@ -15,7 +16,7 @@
 	const mine = $derived(milestone.assignees ?? []);
 	// Someone whose access ended stays visible, so they can be taken off; nobody new is offered them.
 	const options = $derived([
-		...people.map((p) => ({ value: p.user_id, label: p.name })),
+		...people.map((p) => ({ value: p.user_id, label: p.name, hint: personHint(p) || undefined })),
 		...mine
 			.filter((a) => !people.some((p) => p.user_id === a.user_id))
 			.map((a) => ({ value: a.user_id, label: a.name.endsWith('(deactivated)') ? a.name : `${a.name} (access ended)` }))
@@ -45,8 +46,9 @@
 {/if}
 
 <style>
+	/* The compact button's size: 28, 36 on touch (review 4.1, 4.4). */
 	.assign.empty :global(.ui-inline) {
-		min-height: 32px;
+		min-height: var(--hit-s);
 		min-width: 0;
 		padding: 0 var(--space-3);
 		border: 1px solid var(--control-line);

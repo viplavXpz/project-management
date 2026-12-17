@@ -8,11 +8,15 @@
 	import type { PersonRef, PhoneRef } from '../types';
 	import { phoneMenuItems } from './phone-menu';
 
-	let { person, phone, more = [] }: {
+	let { person, phone, more = [], display, big = false }: {
 		person: PersonRef;
 		phone: PhoneRef;
 		/** Entries after a line: editing the number, on the person page. */
 		more?: MenuEntry[];
+		/** The number as shown ("+91 98201 44718"); the stored form by default. */
+		display?: string;
+		/** The lead page's header: the number large, beside Call. */
+		big?: boolean;
 	} = $props();
 
 	const entries = $derived<MenuEntry[]>([
@@ -25,15 +29,15 @@
 	]);
 </script>
 
-<span class="number" class:bad={!phone.valid}>
+<span class="number" class:bad={!phone.valid} class:big>
 	<Menu items={entries} label="Options for {phone.e164}">
 		{#snippet trigger({ props })}
 			<button {...props} type="button" class="num-btn" data-testid="phone-menu">
-				{phone.e164}<span class="caret" aria-hidden="true"> ▾</span>
+				{display ?? phone.e164}{#if big && phone.is_main}<span class="main in">main</span>{/if}<span class="caret" aria-hidden="true">{' ▾'}</span>
 			</button>
 		{/snippet}
 	</Menu>
-	{#if phone.is_main}<span class="main">main</span>{/if}
+	{#if phone.is_main && !big}<span class="main">main</span>{/if}
 </span>
 
 <style>
@@ -61,6 +65,22 @@
 	}
 	.main {
 		font: var(--t-tiny);
+		color: var(--text-2);
+	}
+	.big {
+		flex-direction: row;
+		gap: 6px;
+	}
+	.big .num-btn {
+		font: 600 17px/24px var(--font);
+		white-space: nowrap;
+	}
+	.main.in {
+		margin-left: 6px;
+		font-weight: 500;
+	}
+	.big .caret {
+		font-size: 12px;
 		color: var(--text-2);
 	}
 </style>

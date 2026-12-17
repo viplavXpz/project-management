@@ -91,7 +91,12 @@ async fn sends_with_fake_and_records_provider_id(pool: PgPool) {
     assert_eq!(wa[0].language, "en");
     assert_eq!(
         wa[0].body,
-        vec!["Riya", "Kestrel film", "Lighting V3", "by Fri 4 Dec"]
+        vec![
+            "Riya",
+            "Kestrel film",
+            "Lighting, Version 3",
+            "by Fri 4 Dec"
+        ]
     );
     assert_eq!(
         wa[0].url_suffix.as_deref(),
@@ -107,7 +112,8 @@ async fn sends_with_fake_and_records_provider_id(pool: PgPool) {
     assert_eq!(email.len(), 1);
     assert_eq!(
         email[0].subject,
-        "Kestrel film: Lighting V3 is ready for your review"
+        // UX review 11.6.
+        "Kestrel film: Lighting, Version 3 is ready for you"
     );
     assert!(email[0].text.contains(&format!("{ORIGIN}/n/{notice}")));
 
@@ -133,7 +139,9 @@ async fn email_uses_notify_from_set_and_reply_to(pool: PgPool) {
         .unwrap();
     assert_eq!(m.from.as_deref(), Some("updates@mail.xperie.nz"));
     assert_eq!(m.configuration_set.as_deref(), Some("xp-notify"));
-    assert_eq!(m.reply_to.as_deref(), Some("studio@xperie.nz"));
+    // UX review 11.1, 11.6: a reply goes to the studio person the client sees (no contact is
+    // named here, so the Admin, Ada).
+    assert_eq!(m.reply_to.as_deref(), Some("ada@xperie.nz"));
     let header = |name: &str| {
         m.headers
             .iter()

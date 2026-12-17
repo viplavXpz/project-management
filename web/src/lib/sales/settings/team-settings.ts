@@ -1,9 +1,15 @@
 /** Words for Settings > Team. Pure, so the unit tests run it. */
 export const roleLine = (p: { role_name?: string | null }): string => p.role_name ?? 'No role';
 
+/** Said on the row when "Takes leads" off is refused because they still own leads (1.3). */
+export function refusedLine(name: string, open?: number | null): string {
+	const owns = open ? `${open === 1 ? '1 open lead' : `${open} open leads`}` : 'open leads';
+	return `${name} still owns ${owns}, so they keep taking leads. Move them first.`;
+}
+
 export function takesLeadsError(code: string): string {
 	return code === 'move_leads_first'
-		? 'Move their leads first, on the Team page (the row menu, Move their leads to…).'
+		? 'Move their leads first, on the Team board (the row menu, Move their leads to…).'
 		: 'Not saved. Try again.';
 }
 

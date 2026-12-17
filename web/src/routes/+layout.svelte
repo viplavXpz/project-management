@@ -6,8 +6,12 @@
 	import { setReactiveZone } from '$lib/zone.svelte';
 	import ConfirmHost from '$lib/ui/ConfirmHost.svelte';
 	import Toaster from '$lib/ui/Toaster.svelte';
+	import { installUnsavedGuard } from '$lib/ui/unsaved.svelte';
 
 	let { children } = $props();
+
+	// The one "Leave without saving?" for the whole app, and Back closes an open dialog (1.1, 5.4).
+	installUnsavedGuard();
 
 	// Lets browser tests (and monitoring) know the page is interactive.
 	// Times are read in the viewer's own zone: the browser's, until a stored one is known.

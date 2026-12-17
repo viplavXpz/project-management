@@ -69,6 +69,10 @@ pub struct ContactView {
     pub client_logins: i64,
     /// `CLIENT_NOTIFICATIONS`: whether "Also send to the client" is offered.
     pub note_sending: bool,
+    /// The studio person the client sees: the contact, else whoever started the project, else
+    /// an Admin (UX review 11.1). None when nobody could be it, or when the caller may not see
+    /// studio names (`people.view_artist_names`).
+    pub client_sees: Option<String>,
 }
 
 #[utoipa::path(
@@ -126,6 +130,11 @@ async fn read(
             candidates,
             client_logins: db::contact::client_logins(c, project).await?,
             note_sending: state.config.client_notifications,
+            client_sees: if names_ok {
+                db::contact::for_client(c, project).await?.map(|k| k.name)
+            } else {
+                None
+            },
         })
     })
     .await?;

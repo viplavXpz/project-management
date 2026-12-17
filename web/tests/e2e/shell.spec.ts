@@ -60,10 +60,12 @@ const HREF: Record<string, string> = {
 type Groups = [heading: string, labels: string[]][];
 
 const STUDIO = ['Home', 'Projects', 'Schedule', 'My work'];
-const SALES = ['Today', 'Inbox', 'People', 'Companies'];
-const SALES_TEAM = ['Team', 'Numbers', 'Imports', 'Parked'];
-const MAIN_HEADINGS = ['Studio', 'Sales', 'Sales team'];
-const SETTINGS_HEADINGS = ['You', 'Studio', 'Sales', 'System'];
+const SALES = ['Today', 'Inbox', 'Leads', 'Companies'];
+const SALES_TEAM = ['Team board', 'Numbers', 'Imports', 'Parked'];
+// UX 5.6: "My calls" (the person's own selling) and "Sales team" (running the team).
+const MAIN_HEADINGS = ['Studio', 'My calls', 'Sales team'];
+// System before Sales (UX 3.2).
+const SETTINGS_HEADINGS = ['You', 'Studio', 'System', 'Sales'];
 
 interface Shell {
 	/** The first page (the person's landing page) and the item open on it. */
@@ -79,7 +81,7 @@ interface Shell {
 /** You: Notifications; Studio: Clients (a person whose only settings right is project.create). */
 const STUDIO_SETTINGS: Groups = [
 	['You', ['Notification settings']],
-	['Studio', ['Clients']]
+	['Studio', ['Client companies']]
 ];
 
 const ADMIN: Shell = {
@@ -87,7 +89,7 @@ const ADMIN: Shell = {
 	current: 'Home',
 	groups: [
 		['Studio', STUDIO],
-		['Sales', SALES],
+		['My calls', SALES],
 		['Sales team', SALES_TEAM]
 	],
 	brand: 'Xperienz',
@@ -113,11 +115,11 @@ const SHELLS: Partial<Record<UxPersonKey, Shell>> = {
 		start: '/sales/today',
 		current: 'Today',
 		groups: [
-			['Sales', SALES],
+			['My calls', SALES],
 			['Sales team', SALES_TEAM]
 		],
 		brand: 'Xperienz Sales',
-		settingsHeadings: ['You', 'Sales', 'System']
+		settingsHeadings: ['You', 'System', 'Sales']
 	},
 	rep: {
 		start: '/sales/today',
@@ -260,6 +262,11 @@ async function expectSettingsRoundTrip(page: Page, shell: Shell) {
 	await expect(mainNav(page)).toHaveCount(0);
 	const links = nav.getByRole('link');
 	await expect(links.first()).toHaveAccessibleName('Back to app');
+	// UX 3.2: in Settings every group but the open page's folds; its heading opens it.
+	const toggles = nav.getByTestId('settings-group-toggle');
+	for (let i = 0; i < (await toggles.count()); i++) {
+		if ((await toggles.nth(i).getAttribute('aria-expanded')) === 'false') await toggles.nth(i).click();
+	}
 	await expect(nav.getByRole('link', { name: 'Notification settings', exact: true })).toBeVisible();
 	await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
 	if (shell.settingsHeadings) {
@@ -292,6 +299,8 @@ async function expectPhoneShell(page: Page, shell: Shell) {
 	const labels = labelsOf(shell.groups);
 	// The person's first three items (fewer when they have fewer), then More.
 	const shown = labels.slice(0, Math.min(3, labels.length));
+	// UX 5.6: someone who takes leads always has Today on the bar, in the third place when the studio's items come first.
+	if (shown.length === 3 && labels.includes('Today') && !shown.includes('Today')) shown[2] = 'Today';
 	const inBar = itemLinks(bar);
 	await expect(inBar).toHaveCount(shown.length);
 	for (const [i, label] of shown.entries()) await expect(inBar.nth(i)).toHaveAccessibleName(itemName(label));
@@ -455,8 +464,8 @@ test('a call survives People, Settings, Back to app, Find and a lead, and on a p
 		await expect(card, where).toContainText(lead.name);
 	};
 
-	await goTo(page, 'People');
-	await stillOn('People');
+	await goTo(page, 'Leads');
+	await stillOn('Leads');
 	await openSettings(page);
 	await stillOn('Settings');
 	await settingsNav(page).getByRole('link', { name: 'Back to app' }).click();
@@ -477,6 +486,14 @@ test('a call survives People, Settings, Back to app, Find and a lead, and on a p
 
 	await page.setViewportSize(PHONE);
 	await stillOn('a phone');
+	// On a phone the lead's own bar (Call · Log outcome · …) stands where the app's menu does: Back
+	// leads out of the lead, to the menu and its More.
+	await expect(page.getByTestId('lead-bar')).toBeVisible();
+	await expect(bottomBar(page)).toHaveCount(0);
+	await page.getByTestId('back-link').click();
+	await hydrated(page);
+	await expect(bottomBar(page)).toBeVisible();
+	await stillOn('Back from a lead on a phone');
 	await openMore(page);
 	await page.keyboard.press('Escape');
 	await expect(moreSheet(page)).toHaveCount(0);
@@ -583,7 +600,7 @@ test('A11Y-6: Ctrl K opens Find from the page, never from a text field; the coun
 	await expect(page.locator('html')).toHaveAttribute('data-shell', 'sidebar');
 	// The visible Find button stays in the sidebar.
 	await expect(sidebar(page).getByRole('button', { name: /^Find\b/ })).toBeVisible();
-	await goTo(page, 'People');
+	await goTo(page, 'Leads');
 
 	// From the page: Ctrl K opens Find; Escape closes it.
 	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -693,7 +710,8 @@ test("Today's count is the page's called of target", async ({ page }) => {
 	await open(page, '/sales/today');
 	await expect(page.locator('html')).toHaveAttribute('data-shell', 'sidebar');
 	const line = await page.getByTestId('today-progress').innerText();
-	const [, called, target] = /(\d+) of (\d+) called/.exec(line) ?? [];
+	// UX 8.5: "Goal: 50 calls · 3 called".
+	const [, target, called] = /Goal: (\d+) calls? · (\d+) called/.exec(line) ?? [];
 	expect(Number(called), line).toBe(world.sales.called_today.length);
 	// Ruling 9: the menu carries no progress; Today's row is just "Today" (a number only for follow-ups due).
 	await expect(mainNav(page).getByRole('link', { name: itemName('Today') })).not.toHaveAccessibleName(/ of \d+ called|\d+\/\d+/);
@@ -777,18 +795,16 @@ test("#5: at 1366x768 the Admin's whole main menu fits with the setup block hidd
 	expect(withBlock.scroll, 'at most the block\'s own row more').toBeLessThanOrEqual(36);
 	if (withBlock.scroll > 0) await expect(menuOf(page)).toHaveAttribute('data-more-bottom', '');
 
-	// Settings: longer than the window. The fade says so, and Health's problem below gets the dot.
+	// Settings (UX 3.2): every group but the open page's folds, so the menu fits the window with no
+	// fade; a folded group that holds a number (Health's problem, in System) says so on its heading.
 	await open(page, '/settings/notifications');
 	const menu = menuOf(page);
-	await expect(menu).toHaveAttribute('data-more-bottom', '');
+	await expect(menu).not.toHaveAttribute('data-more-bottom');
 	const s = await menuView(page);
-	expect(s.scroll, 'the Settings menu scrolls').toBeGreaterThan(0);
-	const health = s.items.find((i) => i.name.startsWith('Health'));
-	expect(health?.marked, 'Health carries a mark').toBe(true);
-	expect(inView(health!, s.view), 'Health starts out of view').toBe(false);
-	await expect(page.getByTestId('sidebar-marked-below')).toBeVisible();
-	const mask = await menu.evaluate((el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage);
-	expect(mask, 'the cut edge fades').toContain('gradient');
+	expect(s.scroll, 'the folded Settings menu fits').toBeLessThanOrEqual(0);
+	const system = settingsNav(page).getByTestId('settings-group-toggle').filter({ hasText: 'System' });
+	await expect(system).toHaveAttribute('aria-expanded', 'false');
+	await expect(system).toHaveAccessibleName(/^System ?, something waits inside$/);
 
 	// Scrolled through: wherever the cut falls, a shown heading has its first item in full view.
 	for (let top = 0; top <= s.scroll; top += 6) {
@@ -807,14 +823,12 @@ test("#5: at 1366x768 the Admin's whole main menu fits with the setup block hidd
 		}, top);
 		expect(alone, `scrolled to ${top}: a heading shown without its first item`).toBeNull();
 	}
-	// At the end: no fade below, one above; the dot is gone (Health is in view).
-	await menu.evaluate((nav) => {
-		nav.scrollTop = nav.scrollHeight;
-		nav.dispatchEvent(new Event('scroll'));
-	});
-	await expect(menu).not.toHaveAttribute('data-more-bottom');
-	await expect(menu).toHaveAttribute('data-more-top', '');
-	await expect(page.getByTestId('sidebar-marked-below')).toBeHidden();
+	// Opened, the group shows Health with its mark, and the mark on the heading goes.
+	await system.click();
+	await expect(system).toHaveAttribute('aria-expanded', 'true');
+	await expect(system).toHaveAccessibleName('System');
+	const opened = await menuView(page);
+	expect(opened.items.find((i) => i.name.startsWith('Health'))?.marked, 'Health carries a mark').toBe(true);
 
 	// An open item past the fold (Audit) is scrolled into view on load.
 	await open(page, '/settings/audit');
@@ -841,7 +855,9 @@ test('#6, A, B, #7: in Settings Health carries the problems mark, the foot Setti
 	expect(n, `the foot's Settings carries the problems (${footName})`).toBeTruthy();
 	await open(page, '/settings/notifications');
 	const nav = settingsNav(page);
-	// #6: Health, the same number.
+	// #6: Health, the same number (its System group opened first: UX 3.2 folds it).
+	const system = nav.getByTestId('settings-group-toggle').filter({ hasText: 'System' });
+	if ((await system.getAttribute('aria-expanded')) === 'false') await system.click();
 	await expect(nav.getByRole('link', { name: /^Health\b/ })).toHaveAccessibleName(`Health, ${n} ${n === '1' ? 'problem' : 'problems'}`);
 	// A: inside Settings the foot has no Settings button (the person is there); the page item is the
 	// one "page" in the whole document.

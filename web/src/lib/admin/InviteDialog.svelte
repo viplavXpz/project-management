@@ -103,7 +103,7 @@
 				? {
 						workspace_email_required: 'Sales people sign in with Google: use their email on the company domain.',
 						already_exists:
-							'This person already has an account. Change their role in Settings > People.'
+							'This person already has an account. Change their role in Settings > Staff.'
 					}
 				: {
 						workspace_email_required:
@@ -129,7 +129,7 @@
 	}
 </script>
 
-<Dialog bind:open title="Invite someone" size="sm">
+<Dialog bind:open title="Invite someone">
 	<form class="ui-form" onsubmit={submit} novalidate>
 		<Field label="Name">
 			{#snippet children(a)}<input class="input" type="text" bind:value={name} autocomplete="off" required {...a.input} />{/snippet}

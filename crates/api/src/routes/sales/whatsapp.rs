@@ -24,7 +24,8 @@ use domain::can::can;
 use domain::capability::Cap;
 use domain::sales::chat::refusal::{UNREACHABLE, refusal_message};
 use domain::sales::chat::{
-    FillPerson, SendBlock, Window, check_send, fill, render_preview, validate_template, window,
+    FillPerson, SendBlock, Window, check_send, fill, normalize_codes, render_preview,
+    validate_template, window,
 };
 use domain::sales::followups::WhatsAppFollowUpKey;
 use domain::sales::ids::SalesPersonId;
@@ -88,11 +89,16 @@ pub struct WaTemplate {
     pub name: String,
     pub language: String,
     pub label: String,
+    /// What it says, for the team's eyes, with codes such as `{{first_name}}` (the same codes as
+    /// email templates).
     pub preview: String,
     /// What each body parameter is filled with: `first_name` | `company` | `rep_name`.
     pub params: Vec<String>,
     pub param_names: Vec<String>,
     pub active: bool,
+    /// What it says once filled in for this person and rep (a thread's templates only), so the
+    /// rep reads the message before it goes (review 6.3).
+    pub filled: Option<String>,
 }
 
 impl From<TemplateRow> for WaTemplate {
@@ -101,10 +107,12 @@ impl From<TemplateRow> for WaTemplate {
             name: t.name,
             language: t.language,
             label: t.label,
-            preview: t.preview,
+            // Old `{first_name}` previews read as `{{first_name}}`, the one syntax (review 2.3).
+            preview: normalize_codes(&t.preview),
             params: t.params,
             param_names: t.param_names,
             active: t.active,
+            filled: None,
         }
     }
 }
@@ -291,10 +299,37 @@ async fn thread(
             true,
         )
         .err();
+        // Each template as it will read for this person, signed by this rep (the same fill as a send).
+        let rep_name: String =
+            sqlx::query_scalar("select display_name from app.users where id = $1")
+                .bind(p.user_id.as_uuid())
+                .fetch_optional(&mut *c)
+                .await?
+                .unwrap_or_default();
+        let company = match row.company_id {
+            Some(cid) => people::company(c, domain::sales::ids::SalesCompanyId(cid))
+                .await?
+                .map(|co| co.name),
+            None => None,
+        };
         let templates = templates::list(c, true)
             .await?
             .into_iter()
-            .map(WaTemplate::from)
+            .map(|t| {
+                let values = fill(
+                    &t.params,
+                    &FillPerson {
+                        name: &row.name,
+                        company: company.as_deref(),
+                    },
+                    &rep_name,
+                );
+                let filled = render_preview(&t.name, &t.preview, &t.params, &values);
+                WaTemplate {
+                    filled: Some(filled),
+                    ..WaTemplate::from(t)
+                }
+            })
             .collect();
         Ok(Ok(WaThread {
             messages: msgs,
@@ -769,7 +804,7 @@ async fn templates_put(
             name: t.name,
             language: t.language,
             label: t.label.trim().to_string(),
-            preview: t.preview,
+            preview: normalize_codes(&t.preview),
             params: t.params,
             param_names: t.param_names,
             active: t.active,

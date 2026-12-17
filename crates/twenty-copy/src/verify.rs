@@ -1,10 +1,9 @@
 //! `twenty-copy verify`: Twenty's counts against the portal's, plus 20 people compared field
 //! by field. Output holds step names, counts, Twenty ids and field names only.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use sqlx::PgPool;
-use uuid::Uuid;
 
 use crate::config::Options;
 use crate::steps::{Ctx, reps};
@@ -122,7 +121,14 @@ pub async fn verify_pools(opts: &Options, src: &PgPool, dst: PgPool) -> Result<O
         .iter()
         .filter(|c| !c.deleted && !c.name.is_empty())
         .count() as u64;
-    out.checks.push(Check { step: "companies".into(), expected: companies, found: count("select count(*) from app.sales_companies where studio_id = $1 and twenty_id is not null").await? });
+    out.checks.push(Check {
+        step: "companies".into(),
+        expected: companies,
+        found: count(
+            "select count(*) from app.company_sales where studio_id = $1 and twenty_id is not null",
+        )
+        .await?,
+    });
     // people
     let people = snap.people.iter().filter(|p| !p.deleted).count() as u64;
     out.checks.push(Check {
@@ -229,17 +235,6 @@ pub async fn verify_pools(opts: &Options, src: &PgPool, dst: PgPool) -> Result<O
     .await?;
 
     // 20 people compared field by field.
-    let company_owner: HashMap<Uuid, Option<Uuid>> = {
-        let ids: Vec<Uuid> = look.companies.values().copied().collect();
-        sqlx::query_as::<_, (Uuid, Option<Uuid>)>(
-            "select id, owner_id from app.sales_companies where id = any($1)",
-        )
-        .bind(&ids)
-        .fetch_all(&dst)
-        .await?
-        .into_iter()
-        .collect()
-    };
     let members = plan::Members::new(snap);
     let links = plan::links_by_person(snap);
     let mut sample: Vec<&crate::source::Person> = snap
@@ -261,10 +256,7 @@ pub async fn verify_pools(opts: &Options, src: &PgPool, dst: PgPool) -> Result<O
             .ok()
             .flatten()
             .map(|(u, _)| u);
-        let owner = match company {
-            Some(c) => company_owner.get(&c).copied().flatten(),
-            None => own,
-        };
+        let owner = own;
         let plan = plan::person_plan(p, look, company, owner);
         let json = serde_json::Value::Object(plan.fields.clone()).to_string();
         let checks = plan

@@ -324,8 +324,10 @@ async fn create_normalises_phones_and_sets_country_and_zone(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(owner, Some(w.rep_a.as_uuid()));
+    // Who added the company (a company has no owner since 15 Dec).
     let company_owner: Option<uuid::Uuid> = sqlx::query_scalar(
-        "select owner_id from app.sales_companies where name = 'Brightleaf Appliances'",
+        "select s.added_by from app.companies c join app.company_sales s on s.company_id = c.id \
+         where c.name = 'Brightleaf Appliances'",
     )
     .fetch_one(&h.db.admin)
     .await
@@ -344,7 +346,7 @@ async fn create_normalises_phones_and_sets_country_and_zone(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
-    let n: i64 = sqlx::query_scalar("select count(*) from app.sales_companies")
+    let n: i64 = sqlx::query_scalar("select count(*) from app.companies")
         .fetch_one(&h.db.admin)
         .await
         .unwrap();
@@ -515,32 +517,7 @@ async fn duplicate_of_another_reps_person_reveals_nothing(pool: PgPool) {
                 && !text.contains(&theirs.to_string())
         );
     }
-    // A company that is theirs: the same answer, and no company is made.
-    let (st, b) = send(
-        &h,
-        w.rep_a,
-        Method::POST,
-        "/api/sales/people",
-        Some(json!({ "name": "Someone New", "company_name": "lumen audio" })),
-    )
-    .await;
-    assert_eq!(
-        (st, b["code"].as_str()),
-        (StatusCode::CONFLICT, Some("with_sales_team"))
-    );
-    let (st, b) = send(
-        &h,
-        w.rep_a,
-        Method::POST,
-        "/api/sales/companies",
-        Some(json!({ "name": "Lumen Audio" })),
-    )
-    .await;
-    assert_eq!(
-        (st, b["code"].as_str()),
-        (StatusCode::CONFLICT, Some("with_sales_team"))
-    );
-    // Naming their company by id is a plain 404.
+    // Naming a company they do not see by id is a plain 404.
     let (_, l) = send(&h, w.lead, Method::GET, "/api/sales/companies", None).await;
     let their_company = l["items"][0]["id"].as_str().unwrap().to_string();
     let (st, _) = send(
@@ -552,11 +529,41 @@ async fn duplicate_of_another_reps_person_reveals_nothing(pool: PgPool) {
     )
     .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
+    // A company another rep works (15 Dec): rep A may place their own person there; no second
+    // company is made, and rep B's people stay hidden.
+    let (st, b) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        "/api/sales/people",
+        Some(json!({ "name": "Someone New", "company_name": "lumen audio" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{b}");
+    let lumens: i64 =
+        sqlx::query_scalar("select count(*) from app.companies where lower(name) = 'lumen audio'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(lumens, 1);
+    let (st, b) = send(
+        &h,
+        w.rep_a,
+        Method::POST,
+        "/api/sales/companies",
+        Some(json!({ "name": "Lumen Audio" })),
+    )
+    .await;
+    // Rep A works it now: "Add company" names it rather than making a second one.
+    assert_eq!(
+        (st, b["code"].as_str()),
+        (StatusCode::CONFLICT, Some("duplicate"))
+    );
     let n: i64 = sqlx::query_scalar("select count(*) from app.sales_people")
         .fetch_one(&h.db.admin)
         .await
         .unwrap();
-    assert_eq!(n, 1);
+    assert_eq!(n, 2, "rep B's person and rep A's new one");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -763,7 +770,7 @@ async fn status_cb_without_a_date_is_422_and_changes_nothing(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn leaving_ms_for_ni_needs_a_reason(pool: PgPool) {
+async fn leaving_ms_for_ni_records_the_status_as_the_reason(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let p = person_of(
         &h,
@@ -775,8 +782,10 @@ async fn leaving_ms_for_ni_needs_a_reason(pool: PgPool) {
         "+919876501234",
     )
     .await;
+    // D3 (owner, 15 Dec): the closed status is the reason. Leaving a meeting for "Not
+    // interested" asks for nothing more and records the status's name as the reason.
     let uri = format!("/api/sales/people/{p}/status");
-    let (st, b) = send(
+    let (st, d) = send(
         &h,
         w.rep_a,
         Method::POST,
@@ -784,27 +793,31 @@ async fn leaving_ms_for_ni_needs_a_reason(pool: PgPool) {
         Some(json!({ "code": "NI" })),
     )
     .await;
+    assert_eq!(st, StatusCode::OK, "{d}");
     assert_eq!(
-        (st, b["code"].as_str()),
-        (StatusCode::UNPROCESSABLE_ENTITY, Some("reason_required"))
+        (
+            d["status"].as_str(),
+            d["lane"].as_str(),
+            d["lost_reason"].as_str()
+        ),
+        (Some("NI"), Some("closed"), Some("Not interested"))
     );
-    let (st, b) = send(
+    // A reason that is given (an older screen, the bulk API) is kept.
+    let p2 = person_of(
         &h,
+        &w,
         w.rep_a,
-        Method::POST,
-        &uri,
-        Some(json!({ "code": "NI", "lost_reason": "  " })),
+        "Brightleaf Two",
+        "Asha Menon",
+        "MS",
+        "+919876501236",
     )
     .await;
-    assert_eq!(
-        (st, b["code"].as_str()),
-        (StatusCode::UNPROCESSABLE_ENTITY, Some("reason_required"))
-    );
     let (st, d) = send(
         &h,
         w.rep_a,
         Method::POST,
-        &uri,
+        &format!("/api/sales/people/{p2}/status"),
         Some(json!({ "code": "NI", "lost_reason": "Budget" })),
     )
     .await;

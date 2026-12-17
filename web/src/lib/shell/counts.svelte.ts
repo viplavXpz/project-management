@@ -114,7 +114,10 @@ export function countView(key: CountKey | undefined, c: NavCounts, problems = 0)
 		// (`today.due`, if the server gives it: asked of Lane LA; absent, nothing shows).
 		case 'today': {
 			const due = (c.today as { due?: number | null } | null | undefined)?.due;
-			return number(due, 'due');
+			// D9 (owner, 16 Dec): the chip says "due" itself ("1 due"), so it never reads as the
+			// page's "14 leads ready".
+			const v = number(due, 'due');
+			return v ? { ...v, chip: `${v.chip} due` } : null;
 		}
 		default:
 			return null;

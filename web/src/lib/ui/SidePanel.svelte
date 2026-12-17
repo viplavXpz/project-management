@@ -19,7 +19,7 @@
 	import Icon from './Icon.svelte';
 	import { CHEVRON_LEFT, CLOSE } from './icons';
 
-	let { key, title, onclose, children, footer, testid = 'side-panel', backLabel }: {
+	let { key, title, onclose, children, footer, testid = 'side-panel', backLabel, overlay = false }: {
 		/** What is open (its id); null is closed. Another key swaps the content. */
 		key: string | null;
 		title: string;
@@ -30,6 +30,9 @@
 		testid?: string;
 		/** On a phone, where the panel is a full-screen sheet: a visible way back above the title ("Back to clients"). */
 		backLabel?: string;
+		/** Over the page instead of beside it (review 5.7): the page and the sidebar keep their
+		 *  shape. For a panel of choices that does not need the page beside it (Sharing and QC). */
+		overlay?: boolean;
 	} = $props();
 
 	const id = $props.id();
@@ -62,7 +65,7 @@
 	// A phone's sheet covers the bottom bar (`html[data-dialog-open]`).
 	$effect(() => {
 		if (mode === 'sheet') return markDialogOpen();
-		if (mode !== 'beside') return;
+		if (mode !== 'beside' || overlay) return;
 		const panel = markPanelOpen();
 		const side = holdFlag('data-side-panel', 'open');
 		return () => {
@@ -95,7 +98,7 @@
 {/snippet}
 
 {#if open && mode === 'beside'}
-	<aside class="ui-side" aria-labelledby="{id}-t" data-testid={testid}>{@render body()}</aside>
+	<aside class="ui-side" class:overlay aria-labelledby="{id}-t" data-testid={testid}>{@render body()}</aside>
 {:else if open && mode === 'sheet'}
 	<Dialog.Root open onOpenChange={(o) => !o && onclose()}>
 		<Dialog.Portal>
@@ -124,6 +127,10 @@
 {/if}
 
 <style>
+	/* Over the page (review 5.7): a shadow says it stands above it. */
+	.overlay {
+		box-shadow: -12px 0 32px rgb(0 0 0 / 0.45);
+	}
 	/* A phone's sheet: the way back is a word above the title, not only the X. */
 	.ui-side__back {
 		flex: none;

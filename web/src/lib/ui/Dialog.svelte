@@ -27,12 +27,15 @@
 	 * ```
 	 *
 	 * Clicking the dimmed page behind does NOT close it (a stray tap must not throw away a typed
-	 * form); Escape does, unless `dismissible` is false.
+	 * form); Escape does, unless `dismissible` is false. Give `dirty` to a dialog that holds typed
+	 * work: Escape (and Back, which closes a dialog the way Escape does) then asks "Close without
+	 * saving?" first, and a reload or a link away asks too (`unsaved.svelte.ts`).
 	 */
 	import { Dialog } from 'bits-ui';
 	import type { Snippet } from 'svelte';
 	import { guides } from '$lib/guides/run.svelte';
 	import { markDialogOpen } from './dialog-flag';
+	import { askToClose, holdUnsaved } from './unsaved.svelte';
 
 	let {
 		open = $bindable(false),
@@ -44,6 +47,7 @@
 		initialFocus,
 		returnFocus,
 		onOpenChange,
+		dirty,
 		children
 	}: {
 		/** Whether it is open. Bind it: `bind:open`. */
@@ -64,6 +68,8 @@
 		returnFocus?: () => HTMLElement | null | undefined;
 		/** Called when the person closes it (Escape). Not called when the caller sets `open` itself. */
 		onOpenChange?: (open: boolean) => void;
+		/** True while the dialog holds typed work that closing would lose: Escape and Back ask first. */
+		dirty?: boolean;
 		/** The body: text, a form, and a `.ui-dialog__actions` row of buttons. */
 		children: Snippet;
 	} = $props();
@@ -102,6 +108,26 @@
 		release = null;
 	});
 
+	// Typed work (1.1): held as unsaved while open, and Escape asks before it is thrown away.
+	$effect(() => {
+		if (!open) return;
+		return holdUnsaved(() => open && !!dirty);
+	});
+	let asking = false;
+	function escapeKeydown(event: KeyboardEvent) {
+		if (!dirty) return;
+		event.preventDefault();
+		if (asking) return;
+		asking = true;
+		void askToClose()
+			.then((ok) => {
+				if (!ok) return;
+				open = false;
+				onOpenChange?.(false);
+			})
+			.finally(() => (asking = false));
+	}
+
 	function openAutoFocus(event: Event) {
 		const target = initialFocus?.();
 		if (target) {
@@ -128,6 +154,7 @@
 			data-dialog-id={uid}
 			class="ui-dialog {size} {className}"
 			escapeKeydownBehavior={dismissible ? 'close' : 'ignore'}
+			onEscapeKeydown={escapeKeydown}
 			interactOutsideBehavior="ignore"
 			trapFocus={!guides.active}
 			onOpenAutoFocus={openAutoFocus}

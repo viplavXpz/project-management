@@ -11,5 +11,6 @@ export const load: PageServerLoad = async ({ parent, params }) => {
 	const { me } = await parent();
 	const section = findSection(me, params.section);
 	if (!section) error(404, 'Not found');
-	return { section, ...(WIDE.has(section.slug) ? {} : { width: 'read' as const }) };
+	// One width for all eight pages (the studio's settings-list width), so the title never moves between them.
+	return { section, width: 'list' as const };
 };

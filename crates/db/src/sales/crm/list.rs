@@ -91,7 +91,7 @@ pub async fn people(
            (select ph.e164 from app.sales_phones ph where ph.person_id = p.id and ph.is_main limit 1) as main_phone, \
            p.country::text as country, p.time_zone, p.tries, (p.parked_at is not null) as parked, \
            p.last_activity_at, p.owner_id, p.sdr_id, lower(p.name) as sort_key \
-         from app.sales_people p left join app.sales_companies c on c.id = p.company_id \
+         from app.sales_people p left join app.companies c on c.id = p.company_id \
          where true",
     );
     // Name, email, company name or part of a number: matched through the trigram indexes by a
@@ -164,74 +164,6 @@ pub async fn people(
     Ok((rows, next))
 }
 
-/// One row of the Companies list.
-#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
-pub struct CompanyItem {
-    pub id: Uuid,
-    pub name: String,
-    pub website: Option<String>,
-    pub location: Option<String>,
-    pub country: Option<String>,
-    pub segment: Option<String>,
-    pub sub_segment: Option<String>,
-    pub owner_id: Option<Uuid>,
-    pub client_company_id: Option<Uuid>,
-    pub people_count: i64,
-    pub sort_key: String,
-}
-
-/// A page of companies, by name.
-pub async fn companies(
-    conn: &mut PgConnection,
-    terms: &[String],
-    owner: OwnerFilter,
-    after: Option<&Cursor>,
-    limit: i64,
-) -> Result<(Vec<CompanyItem>, Option<Cursor>), sqlx::Error> {
-    let limit = page_limit(limit);
-    let mut q: QueryBuilder<Postgres> = QueryBuilder::new(
-        "select c.id, c.name, c.website, c.location, c.country::text as country, c.segment, \
-           c.sub_segment, c.owner_id, c.client_company_id, \
-           (select count(*) from app.sales_people p where p.company_id = c.id) as people_count, \
-           lower(c.name) as sort_key \
-         from app.sales_companies c where true",
-    );
-    for term in terms {
-        q.push(" and lower(c.name) like ")
-            .push_bind(format!("%{term}%"))
-            .push(" escape '\\'");
-    }
-    match owner {
-        OwnerFilter::Any => {}
-        OwnerFilter::Is(o) => {
-            q.push(" and c.owner_id = ").push_bind(o);
-        }
-        OwnerFilter::Unassigned => {
-            q.push(" and c.owner_id is null");
-        }
-    }
-    if let Some(c) = after {
-        q.push(" and (lower(c.name), c.id) > (")
-            .push_bind(c.key.clone())
-            .push(", ")
-            .push_bind(c.id)
-            .push(")");
-    }
-    q.push(" order by lower(c.name), c.id limit ")
-        .push_bind(limit + 1);
-    let mut rows: Vec<CompanyItem> = q.build_query_as().fetch_all(conn).await?;
-    let next = if rows.len() as i64 > limit {
-        rows.truncate(limit as usize);
-        rows.last().map(|r| Cursor {
-            key: r.sort_key.clone(),
-            id: r.id,
-        })
-    } else {
-        None
-    };
-    Ok((rows, next))
-}
-
 /// Someone else at the same company.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct Colleague {
@@ -263,6 +195,41 @@ pub async fn company_people(
     .await
 }
 
+/// One person at a company with who owns them and whether they are being worked or parked.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct CompanyPersonRow {
+    pub id: Uuid,
+    pub name: String,
+    pub job_title: Option<String>,
+    pub status: String,
+    pub main_phone: Option<String>,
+    pub follow_up_on: Option<chrono::NaiveDate>,
+    /// The rep who owns the person (none: nobody yet).
+    pub owner_name: Option<String>,
+    /// `working`, `meeting`, `closed` ... (the status's lane).
+    pub lane: String,
+    pub parked: bool,
+}
+
+/// The people at a company the caller sees (at most 200, by name), with owner, lane and parked.
+pub async fn company_people_owned(
+    conn: &mut PgConnection,
+    company: SalesCompanyId,
+) -> Result<Vec<CompanyPersonRow>, sqlx::Error> {
+    sqlx::query_as(
+        "select p.id, p.name, p.job_title, p.status, p.follow_up_on, \
+           (select ph.e164 from app.sales_phones ph where ph.person_id = p.id and ph.is_main limit 1) as main_phone, \
+           (select u.display_name from app.users u where u.id = p.owner_id) as owner_name, \
+           p.lane, (p.parked_at is not null) as parked \
+         from app.sales_people p \
+         where p.company_id = $1 \
+         order by lower(p.name), p.id limit 200",
+    )
+    .bind(company.as_uuid())
+    .fetch_all(conn)
+    .await
+}
+
 /// A company's people still to work, as the Companies list counts them (not parked, stage not
 /// closed), among the people the caller may see.
 pub async fn company_open_leads(
@@ -278,12 +245,15 @@ pub async fn company_open_leads(
     .await
 }
 
-/// The person page's extras: company and list names, the number of calls.
+/// The person page's extras: company and list names, the number of calls, the headline and
+/// when the lead was added.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct PersonExtras {
     pub company_name: Option<String>,
     pub list_name: Option<String>,
     pub calls: i64,
+    pub headline: Option<String>,
+    pub created_at: DateTime<Utc>,
 }
 
 pub async fn person_extras(
@@ -292,9 +262,10 @@ pub async fn person_extras(
 ) -> Result<Option<PersonExtras>, sqlx::Error> {
     sqlx::query_as(
         "select c.name as company_name, l.name as list_name, \
-           (select count(*) from app.sales_calls k where k.person_id = p.id) as calls \
+           (select count(*) from app.sales_calls k where k.person_id = p.id) as calls, \
+           p.headline, p.created_at \
          from app.sales_people p \
-         left join app.sales_companies c on c.id = p.company_id \
+         left join app.companies c on c.id = p.company_id \
          left join app.sales_lists l on l.id = p.list_id \
          where p.id = $1",
     )
@@ -346,6 +317,91 @@ pub async fn countries_in_use(conn: &mut PgConnection) -> Result<Vec<String>, sq
         "select distinct country::text from app.sales_people \
          where country is not null and studio_id = app.sales_studio_id() order by 1",
     )
+    .fetch_all(conn)
+    .await
+}
+
+/// The company facts the lead page's brief shows beside what `people::company`
+/// reads: Apollo's free facts (0104).
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct CompanyFacts {
+    pub linkedin_url: Option<String>,
+    pub phone: Option<String>,
+    pub founded_year: Option<i16>,
+    pub naics_code: Option<String>,
+    pub sic_code: Option<String>,
+}
+
+/// The company's facts, or `None` when the context may not see the company.
+pub async fn company_facts(
+    conn: &mut PgConnection,
+    company: SalesCompanyId,
+) -> Result<Option<CompanyFacts>, sqlx::Error> {
+    sqlx::query_as(
+        "select linkedin_url, phone, founded_year, naics_code, sic_code \
+         from app.companies where id = $1",
+    )
+    .bind(company.as_uuid())
+    .fetch_optional(conn)
+    .await
+}
+
+/// The person's newest call entry (a wrap-up, a logged outcome, a missed call), with the call's
+/// own result and talk time when there was a call row.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct LastCall {
+    pub at: DateTime<Utc>,
+    pub connected: Option<bool>,
+    /// The status it left the lead in, by name (as the entry stored it).
+    pub outcome: Option<String>,
+    pub result: Option<String>,
+    pub talk_s: Option<i32>,
+    pub direction: Option<String>,
+}
+
+pub async fn last_call(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+) -> Result<Option<LastCall>, sqlx::Error> {
+    sqlx::query_as(
+        "select t.at, (t.data ->> 'connected')::boolean as connected, \
+                nullif(btrim(coalesce(t.data ->> 'to_label', t.data ->> 'to')), '') as outcome, \
+                k.result, k.talk_s, k.direction \
+         from app.sales_timeline t \
+         left join app.sales_calls k on k.id = t.ref_id \
+         where t.person_id = $1 and t.kind = 'call' \
+         order by t.at desc, t.id desc limit 1",
+    )
+    .bind(person.as_uuid())
+    .fetch_optional(conn)
+    .await
+}
+
+/// Something sent to the person (a brochure, an email, a WhatsApp message), newest first.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct Sent {
+    pub at: DateTime<Utc>,
+    /// The timeline kind: `email` or `whatsapp`.
+    pub kind: String,
+    pub summary: String,
+    pub brochure: bool,
+}
+
+/// The newest `limit` things the studio sent the person, from the timeline.
+pub async fn recent_sends(
+    conn: &mut PgConnection,
+    person: SalesPersonId,
+    limit: i64,
+) -> Result<Vec<Sent>, sqlx::Error> {
+    sqlx::query_as(
+        "select t.at, t.kind, t.summary, coalesce((t.data ->> 'brochure')::boolean, false) as brochure \
+         from app.sales_timeline t \
+         where t.person_id = $1 and t.kind in ('email', 'whatsapp') \
+           and t.data ->> 'direction' = 'out' \
+         order by t.at desc, t.id desc limit $2",
+    )
+    .bind(person.as_uuid())
+    .bind(limit)
     .fetch_all(conn)
     .await
 }

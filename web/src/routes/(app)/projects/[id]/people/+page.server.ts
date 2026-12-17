@@ -7,8 +7,7 @@ import { loadClientHead, loadStudioHead } from '$lib/server/project-head';
 import type { PageServerLoad } from './$types';
 
 /** Who is on one project: the studio's page (studio people, the client's people and contact, and the
- *  invitation behind a button), and the client's people for those who may invite (the API answers
- *  404 to the rest). */
+ *  invitation behind a button), and the client's people (read-only unless the person may invite). */
 export const load: PageServerLoad = async ({ fetch, request, params, locals }) => {
 	const me = locals.me!;
 	const get = projectGetter(fetch, request, params.id, `/projects/${params.id}/people`);
@@ -17,7 +16,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 		const project = (await get<ClientProject>(''))!;
 		const head = await loadStudioHead(get, caps, !!me.preview_of);
 		// Nobody is shown a page of people they may not see: back to the overview.
-		if (!head.projectPeople && !head.studioPeople && !head.contact) redirect(307, `/projects/${params.id}`);
+		if (!head.projectPeople && !head.studioPeople && !head.contact && !head.lead) redirect(307, `/projects/${params.id}`);
 		return {
 			side: 'studio' as const,
 			id: params.id,
@@ -26,7 +25,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 			previewing: !!me.preview_of
 		};
 	}
-	if (!projectCaps(me, params.id).has('client.invite')) redirect(307, `/projects/${params.id}`);
+	// Every client person reads the list (UX review 11.8); the add form needs client.invite (the roles come only then).
 	const project = (await get<ClientProject>(''))!;
 	const [people, progress] = await Promise.all([get<PeopleClient>('/people'), get<ClientProgress>('/progress')]);
 	return {

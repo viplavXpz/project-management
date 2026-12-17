@@ -6,6 +6,9 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('$app/env', () => ({ browser: false, dev: false, building: false, version: 't' }));
+// The shell's dialogs hold the unsaved-changes guard (review 15 Dec, 1.1), which listens to SvelteKit's
+// navigation; the server render never navigates.
+vi.mock('$app/navigation', () => ({ afterNavigate: () => {}, beforeNavigate: () => {}, goto: async () => {} }));
 import { createRawSnippet } from 'svelte';
 import { render } from 'svelte/server';
 import { assistant } from '$lib/assistant/instance';
@@ -41,11 +44,11 @@ const MAIN: [string, string, string][] = [
 	['Studio', 'Projects', '/projects'],
 	['Studio', 'Schedule', '/schedule'],
 	['Studio', 'My work', '/my-work'],
-	['Sales', 'Today', '/sales/today'],
-	['Sales', 'Inbox', '/sales/inbox'],
-	['Sales', 'People', '/sales/people'],
-	['Sales', 'Companies', '/sales/companies'],
-	['Sales team', 'Team', '/sales/team'],
+	['My calls', 'Today', '/sales/today'],
+	['My calls', 'Inbox', '/sales/inbox'],
+	['My calls', 'Leads', '/sales/people'],
+	['My calls', 'Companies', '/sales/companies'],
+	['Sales team', 'Team board', '/sales/team'],
 	['Sales team', 'Numbers', '/sales/numbers'],
 	['Sales team', 'Imports', '/sales/imports'],
 	['Sales team', 'Parked', '/sales/parked']
@@ -184,9 +187,9 @@ describe('the sidebar (the Admin)', () => {
 			expect(links.slice(1).map((l) => name(l, doc))).toEqual(
 				settingsGroups(admin, '/settings/people').flatMap((g) => g.items.map((i) => (i.id === 'health' ? 'Health, 2 problems' : i.label)))
 			);
-			expect(all(navs[0], (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['People']);
+			expect(all(navs[0], (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['Staff']);
 			// Inside Settings the foot has no Settings button (ruling 8); the page item is the one "page".
-			expect(all(doc, (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['People']);
+			expect(all(doc, (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['Staff']);
 		});
 
 		it(`${how}: outside Settings the foot's Settings is an icon button named with its problems`, () => {
@@ -200,7 +203,8 @@ describe('the sidebar (the Admin)', () => {
 		const doc = sidebar();
 		const nav = byRole(doc, 'navigation')[0];
 		const heads = all(nav, (e) => hasClass(e, 'grp'));
-		expect(heads.map((h) => text(h))).toEqual(['Studio', 'Sales', 'Sales team']);
+		// Review 5.6: "My calls" and "Sales team", not "Sales" and "Sales team".
+		expect(heads.map((h) => text(h))).toEqual(['Studio', 'My calls', 'Sales team']);
 		const links = linksIn(nav);
 		for (const [i, [group, label]] of MAIN.entries()) {
 			const head = heads.find((h) => text(h) === group)!;
@@ -241,6 +245,7 @@ describe('the sidebar (the Admin)', () => {
 describe('the phone bar', () => {
 	const groups = mainGroups(admin, '/sales/inbox', false);
 
+	// Review 5.6: an Admin who takes leads has Today in the third place, not two taps away.
 	it('is a nav with data-bottom-bar: the first three items with their counts, then More', () => {
 		const { body } = render(BottomBar, { props: { items: barItems(groups), counts: COUNTS, onmore: () => {} } });
 		const doc = parse(body);
@@ -248,8 +253,8 @@ describe('the phone bar', () => {
 		expect(bar).toHaveLength(1);
 		expect(bar[0].tag).toBe('nav');
 		const links = linksIn(bar[0]);
-		expect(links.map((l) => name(l, doc))).toEqual(['Home, 5 need you', 'Projects', 'Schedule']);
-		expect(links.map((l) => l.attrs.href)).toEqual(['/', '/projects', '/schedule']);
+		expect(links.map((l) => name(l, doc))).toEqual(['Home, 5 need you', 'Projects', 'Today']);
+		expect(links.map((l) => l.attrs.href)).toEqual(['/', '/projects', '/sales/today']);
 		const more = byRole(bar[0], 'button', /^More\b/);
 		expect(more).toHaveLength(1);
 		expect(more[0].attrs['aria-haspopup']).toBe('dialog');
@@ -319,7 +324,7 @@ describe('the More sheet (R28)', () => {
 			'Close',
 			'Today',
 			'Inbox, 2 waiting',
-			'People',
+			'Leads',
 			'Companies',
 			'My numbers',
 			'Phone offline, there is a problem',
@@ -381,7 +386,7 @@ describe('the More sheet (R28)', () => {
 		expect(names.slice(0, 2)).toEqual(['Close', 'Back to app']);
 		expect(all(doc, (e) => e.tag === 'a' && e.attrs.href === '/projects').map((e) => name(e, doc))).toEqual(['Back to app']);
 		expect(names).toContain('Health, 1 problem');
-		expect(all(doc, (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['People']);
+		expect(all(doc, (e) => e.attrs['aria-current'] === 'page').map((e) => name(e, doc))).toEqual(['Staff']);
 		expect(all(doc, (e) => e.attrs['aria-current'] === 'true').map((e) => name(e, doc))).toEqual(['Settings, 1 problem']);
 	});
 });

@@ -238,7 +238,7 @@ pub fn parse_one(
     };
     if !columns::visible(&c, sees_all) {
         let what = match column {
-            "owner" => "Owner is only for the sales lead.".to_string(),
+            "owner" => "Rep is only for the sales lead.".to_string(),
             "booked_by" => "Booked by is only for the sales lead.".to_string(),
             _ => "that column is not for you.".to_string(),
         };
@@ -691,7 +691,7 @@ mod tests {
         let r = parse_filters(Table::People, false, &["owner:empty".into()]).unwrap_err();
         assert_eq!(
             r.message,
-            "Filter 1 (owner): Owner is only for the sales lead."
+            "Filter 1 (owner): Rep is only for the sales lead."
         );
         assert!(parse_filters(Table::People, false, &["booked_by:empty".into()]).is_err());
         assert!(parse_filters(Table::People, true, &["booked_by:empty".into()]).is_ok());

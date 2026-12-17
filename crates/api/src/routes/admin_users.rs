@@ -40,6 +40,14 @@
 //!   deactivation, a withdrawn invitation or a deleted invitee; and each of those answers with
 //!   `notices: [{code: "no_client_confirmer", projects: [names]}]` when it did leave some.
 //! - Every row says `access_ended` for a freelancer whose end date has passed.
+//! - `POST /api/admin/users/{id}/make-staff {role_id}`: a freelancer becomes a staff member (Part
+//!   A of the one-company plan): the freelancer marks go, the role is given, a pending studio
+//!   invitation for their email lets them link Google at the first staff sign-in, their sessions
+//!   end. `422 not_a_freelancer`, `email_required`, `unknown_role`, `role_exceeds_actor`; `404`.
+//! - `POST /api/admin/users/{id}/make-freelancer {role_id, access_ends_on}`: the other way.
+//!   `422 already_a_freelancer`, `role_not_allowed_for_freelancer`,
+//!   `freelancer_requires_assigned_scope`, `end_date_required`, `access_end_invalid`,
+//!   `move_leads_first`, `own_role`; `404`.
 //! - `DELETE /api/admin/users/{id}` deletes an invitee who never got in (`422 has_signed_in`
 //!   for anyone else), audited `user.deleted` (review S-8, P3-11): `200 {notices}`. An invited
 //!   client lead a project still waits on may go too (Plan 3B D8; the list's
@@ -69,10 +77,55 @@ use uuid::Uuid;
 use crate::{AppState, error::ApiError, extract::Authed};
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/api/admin/users", get(list)).route(
-        "/api/admin/users/{id}",
-        axum::routing::patch(update).delete(delete_invitee),
-    )
+    Router::new()
+        .route("/api/admin/users", get(list))
+        .route(
+            "/api/admin/users/{id}",
+            axum::routing::patch(update).delete(delete_invitee),
+        )
+        .route(
+            "/api/admin/users/{id}/make-staff",
+            axum::routing::post(make_staff),
+        )
+        .route(
+            "/api/admin/users/{id}/make-freelancer",
+            axum::routing::post(make_freelancer),
+        )
+        .route("/api/admin/users/{id}/leads", get(leads))
+}
+
+/// A running project someone leads (UX 12.3).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct LedProject {
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[utoipa::path(
+    get, path = "/api/admin/users/{id}/leads", tag = "admin",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Resource id")),
+    responses((status = 200, body = Vec<LedProject>), (status = 404))
+)]
+async fn leads(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+) -> Result<Json<Vec<LedProject>>, ApiError> {
+    require_users_manage(&p)?;
+    let target = UserId(raw.parse::<Uuid>().map_err(|_| ApiError::NotFound)?);
+    let rows = db::tx::with_user_read_only(&state.db, p.user_id, async |c| {
+        db::project_people::led_by(c, target).await
+    })
+    .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(id, name)| LedProject {
+                id: id.as_uuid(),
+                name,
+            })
+            .collect(),
+    ))
 }
 
 #[utoipa::path(
@@ -592,10 +645,231 @@ async fn update(
     Ok(Json(view).into_response())
 }
 
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakeStaffBody {
+    pub role_id: RoleId,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakeFreelancerBody {
+    pub role_id: RoleId,
+    /// Required: the last day they can sign in (today, IST, or later).
+    pub access_ends_on: Option<NaiveDate>,
+    /// UX 12.3: who takes over the projects the person leads (`GET …/leads`): freelancers do not
+    /// run projects. Required when they lead any (`422 leads_projects`).
+    #[serde(default)]
+    pub hand_over_to: Option<UserId>,
+}
+
+fn staff_change_fail(c: users::StaffChange) -> ApiError {
+    match c {
+        users::StaffChange::Done => ApiError::Internal("not a failure"),
+        users::StaffChange::NotFound => ApiError::NotFound,
+        users::StaffChange::NotAFreelancer => unprocessable("not_a_freelancer"),
+        users::StaffChange::AlreadyAFreelancer => unprocessable("already_a_freelancer"),
+        users::StaffChange::EmailRequired => unprocessable("email_required"),
+        users::StaffChange::MoveLeadsFirst => unprocessable("move_leads_first"),
+    }
+}
+
+/// The target's current role must be within the actor's own (as for a role change).
+async fn target_within_actor(
+    conn: &mut sqlx::PgConnection,
+    p: &Principal,
+    before: &AdminUserRow,
+) -> Result<(), ApiError> {
+    if let Some(current) = before.role_id
+        && let Some(current) = roles::get_role(conn, current).await?
+        && !crate::scope::role_within_actor(p, &current)
+    {
+        return Err(unprocessable("role_exceeds_actor"));
+    }
+    Ok(())
+}
+
+#[utoipa::path(
+    post, path = "/api/admin/users/{id}/make-staff", tag = "admin",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Resource id")),
+    request_body = MakeStaffBody,
+    responses((status = 200, body = AdminUserView), (status = 404), (status = 422, description = "not_a_freelancer, email_required, unknown_role, role_exceeds_actor, side_mismatch"))
+)]
+async fn make_staff(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<MakeStaffBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    require_users_manage(&p)?;
+    let target = UserId(raw.parse::<Uuid>().map_err(|_| ApiError::NotFound)?);
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let now = state.clock.now();
+    let today = now.with_timezone(&studio_tz()).date_naive();
+    let view = with_user(&state.db, p.user_id, async |conn| {
+        roles::lock_admin_set(conn).await?;
+        let before = users::get_admin(conn, target)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        if before.side != Side::Studio {
+            return Err(ApiError::NotFound);
+        }
+        if !before.is_freelancer {
+            return Err(unprocessable("not_a_freelancer"));
+        }
+        target_within_actor(conn, &p, &before).await?;
+        let role = roles::get_role(conn, body.role_id)
+            .await?
+            .ok_or_else(|| unprocessable("unknown_role"))?;
+        if role.side != Side::Studio {
+            return Err(unprocessable("side_mismatch"));
+        }
+        if !crate::scope::role_within_actor(&p, &role) {
+            return Err(unprocessable("role_exceeds_actor"));
+        }
+        if role.area == RoleArea::Sales
+            && !db::invitations::may_give_sales_role(conn, role.id).await?
+        {
+            return Err(unprocessable("role_exceeds_actor"));
+        }
+        match users::make_staff(conn, p.user_id, target, role.id, role.area, now).await? {
+            users::StaffChange::Done => {}
+            other => return Err(staff_change_fail(other)),
+        }
+        let after = users::get_admin(conn, target)
+            .await?
+            .ok_or(ApiError::Internal("updated user not readable"))?;
+        Ok::<_, ApiError>(AdminUserView::at(&after, today))
+    })
+    .await?;
+    Ok(Json(view).into_response())
+}
+
+#[utoipa::path(
+    post, path = "/api/admin/users/{id}/make-freelancer", tag = "admin",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Resource id")),
+    request_body = MakeFreelancerBody,
+    responses((status = 200, body = AdminUserView), (status = 404), (status = 422, description = "leads_projects, hand_over_not_eligible, already_a_freelancer, role_not_allowed_for_freelancer, freelancer_requires_assigned_scope, end_date_required, access_end_invalid, move_leads_first, own_role, unknown_role, role_exceeds_actor, last_admin"))
+)]
+async fn make_freelancer(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<MakeFreelancerBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    require_users_manage(&p)?;
+    let target = UserId(raw.parse::<Uuid>().map_err(|_| ApiError::NotFound)?);
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let Some(ends_on) = body.access_ends_on else {
+        return Err(unprocessable("end_date_required"));
+    };
+    crate::scope::check_dates(&[Some(ends_on)])?;
+    let now = state.clock.now();
+    let today = now.with_timezone(&studio_tz()).date_naive();
+    if ends_on < today {
+        return Err(unprocessable("access_end_invalid"));
+    }
+    if target == p.user_id {
+        return Err(unprocessable("own_role"));
+    }
+    let view = with_user(&state.db, p.user_id, async |conn| {
+        roles::lock_admin_set(conn).await?;
+        let admins_before = roles::count_effective_admins(conn, None).await?;
+        let before = users::get_admin(conn, target)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        if before.side != Side::Studio {
+            return Err(ApiError::NotFound);
+        }
+        if before.is_freelancer {
+            return Err(unprocessable("already_a_freelancer"));
+        }
+        target_within_actor(conn, &p, &before).await?;
+        let role = roles::get_role(conn, body.role_id)
+            .await?
+            .ok_or_else(|| unprocessable("unknown_role"))?;
+        if role.side != Side::Studio || role.area == RoleArea::Sales {
+            return Err(unprocessable("role_not_allowed_for_freelancer"));
+        }
+        if role.scope != Some(ProjectScope::Assigned) {
+            return Err(unprocessable("freelancer_requires_assigned_scope"));
+        }
+        if !crate::scope::role_fits_freelancer(&role) {
+            return Err(unprocessable("role_not_allowed_for_freelancer"));
+        }
+        if !crate::scope::role_within_actor(&p, &role) {
+            return Err(unprocessable("role_exceeds_actor"));
+        }
+        // UX 12.3: freelancers do not run projects: the ones this person leads go to someone
+        // first, in the same transaction (the client's contact changes to them).
+        let led = db::project_people::led_by(conn, target).await?;
+        if !led.is_empty() {
+            let Some(to) = body.hand_over_to.filter(|to| *to != target) else {
+                return Err(unprocessable("leads_projects"));
+            };
+            for (project, _) in &led {
+                match db::contact::set(conn, *project, Some(to), state.clock.as_ref(), |who| {
+                    can(who, Cap::StudioNotePost, Some(*project))
+                })
+                .await?
+                {
+                    db::contact::SetOutcome::Set { before } => {
+                        record(
+                            conn,
+                            AuditEntry {
+                                actor: Some(p.user_id),
+                                preview_of: p.preview_of,
+                                action: "project.contact_set",
+                                target_type: "project",
+                                target_id: Some(project.as_uuid()),
+                                data: json!({
+                                    "before": before.map(|b| b.as_uuid()),
+                                    "after": to.as_uuid(),
+                                    "reason": "made_freelancer",
+                                }),
+                                at: now,
+                            },
+                        )
+                        .await?;
+                    }
+                    db::contact::SetOutcome::NotEligible => {
+                        return Err(unprocessable("hand_over_not_eligible"));
+                    }
+                    db::contact::SetOutcome::NotFound => return Err(ApiError::NotFound),
+                }
+            }
+        }
+        match users::make_freelancer(conn, p.user_id, target, role.id, ends_on, now).await? {
+            users::StaffChange::Done => {}
+            other => return Err(staff_change_fail(other)),
+        }
+        if admins_before > 0 && roles::count_effective_admins(conn, None).await? == 0 {
+            return Err(unprocessable("last_admin"));
+        }
+        let after = users::get_admin(conn, target)
+            .await?
+            .ok_or(ApiError::Internal("updated user not readable"))?;
+        Ok::<_, ApiError>(AdminUserView::at(&after, today))
+    })
+    .await?;
+    Ok(Json(view).into_response())
+}
+
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list, update, delete_invitee),
-    components(schemas(AdminUserView, StatusIn, UpdateBody, PeopleNotice, PeopleChangeResult))
+    paths(list, update, delete_invitee, make_staff, make_freelancer, leads),
+    components(schemas(
+        LedProject,
+        AdminUserView,
+        StatusIn,
+        UpdateBody,
+        PeopleNotice,
+        PeopleChangeResult,
+        MakeStaffBody,
+        MakeFreelancerBody
+    ))
 )]
 pub struct Doc;

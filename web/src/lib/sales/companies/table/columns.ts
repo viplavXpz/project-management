@@ -2,13 +2,12 @@
  * The Companies table: its columns (contract 1.2), the words a cell shows, and the small rules
  * about what an edit sends. Pure, so it runs in the unit test; the page wires the endpoints.
  *
- * A rep has no Owner column (the server sends no owner to them). Owner is edited only by someone
- * who may move companies by hand (`sales.assign` with `sales.see_all`), and says what moves first.
+ * A company has no owner (15 Dec): the table shows its stage (Prospect or Client) and how many
+ * reps have people there (read-only). People are handed out from the People table, not here.
  */
-import type { Snippet } from 'svelte';
-import type { ColumnDef, EditorContext } from '$lib/ui/table/columns';
+import type { ColumnDef } from '$lib/ui/table/columns';
 import type { Option } from '$lib/ui/types';
-import { instantDay } from '$lib/format';
+import { instantDay, rowDay } from '$lib/format';
 import type { CompanyItem } from '$lib/sales/people/types';
 
 /** A company row as the table holds it: the list's fields, and the table's additions (all optional, so the previous API still fills the page). */
@@ -20,10 +19,31 @@ export interface CompanyRow extends CompanyItem {
 }
 
 /** Column ids, in the contract's order. */
-export const COMPANY_COLUMN_IDS = ['name', 'people', 'open_leads', 'owner', 'country', 'segment', 'website', 'location', 'last_activity', 'added_on'] as const;
+export const COMPANY_COLUMN_IDS = ['name', 'stage', 'people', 'reps', 'open_leads', 'country', 'segment', 'website', 'location', 'last_activity', 'added_on'] as const;
 
-/** The words for a company with nobody owning it, in a picker and a filter. */
-export const NO_OWNER = 'No owner';
+/** The two stages a company is in, as the filter and the cell say them. */
+export const STAGE_OPTIONS: Option[] = [
+	{ value: 'prospect', label: 'Prospect' },
+	{ value: 'client', label: 'Client' }
+];
+
+/** `client` once it has a first project, else `prospect`. */
+export const stageOf = (c: { client_since?: string | null }): 'prospect' | 'client' => (c.client_since ? 'client' : 'prospect');
+
+export type StageChoice = 'all' | 'prospect' | 'client';
+
+/** Which stage the filters ask for: `stage is any of prospect` (or client) alone; anything else reads as "all". */
+export function stageChoice(filters: { column: string; cond: string; values: string[] }[]): StageChoice {
+	const f = filters.find((x) => x.column === 'stage');
+	if (!f || f.cond !== 'any_of' || f.values.length !== 1) return 'all';
+	return f.values[0] === 'client' ? 'client' : f.values[0] === 'prospect' ? 'prospect' : 'all';
+}
+
+/** The filters with the stage one set to this choice ("all" takes it off); the others stay as they were. */
+export function withStage<F extends { column: string; cond: string; values: string[] }>(filters: F[], to: StageChoice): F[] {
+	const rest = filters.filter((f) => f.column !== 'stage');
+	return to === 'all' ? rest : [...rest, { column: 'stage', cond: 'any_of', values: [to] } as F];
+}
 
 /** Every country the browser can name, as choices ("India", code IN), by name. A code with no name is not a country. */
 export function countryChoices(): Option[] {
@@ -48,30 +68,12 @@ export function countryChoices(): Option[] {
 export function dayText(value: string | null | undefined): string {
 	if (!value) return '';
 	const day = value.length === 10 ? value : (() => { try { return instantDay(value); } catch { return ''; } })();
-	const d = new Date(`${day}T12:00:00Z`);
-	if (!day || Number.isNaN(d.getTime())) return '';
-	const parts = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).formatToParts(d);
-	const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
-	return `${get('weekday')} ${get('day')} ${get('month')}`;
+	if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return '';
+	return rowDay(day);
 }
 
 /** "1 person", "4 people". */
 export const peopleText = (n: number): string => `${n} ${n === 1 ? 'person' : 'people'}`;
-
-/**
- * What choosing this owner moves, said before saving: "Moves 4 people at Brightleaf to Rina".
- * `to` is the rep's name, or null for "nobody".
- */
-export function moveSentence(company: { name: string; people_count: number }, to: string | null): string {
-	const n = company.people_count;
-	if (n === 0) return to ? `Moves ${company.name} to ${to}` : `Leaves ${company.name} with no owner`;
-	return to ? `Moves ${peopleText(n)} at ${company.name} to ${to}` : `Leaves ${peopleText(n)} at ${company.name} with no owner`;
-}
-
-/** The body of `POST /api/sales/assign` for one company (`''` is the pool). */
-export function assignOne(companyId: string, to: string): { person_ids: string[]; company_ids: string[]; to: string | null } {
-	return { person_ids: [], company_ids: [companyId], to: to === '' ? null : to };
-}
 
 /** The field a text or choice column sends to `PATCH /api/sales/companies/{id}`; null for one that is not edited that way. */
 export function patchField(columnId: string): 'name' | 'website' | 'location' | 'country' | 'segment' | null {
@@ -79,22 +81,14 @@ export function patchField(columnId: string): 'name' | 'website' | 'location' | 
 }
 
 export interface CompanyColumnOptions {
-	/** Sees every owner: has the Owner column. */
-	seeAll: boolean;
-	/** May move companies by hand: Owner can be edited. */
-	canAssign: boolean;
 	/** False in a preview: nothing is edited. */
 	editable?: boolean;
 	/** The previous API: nothing can be sorted or filtered by the server yet. */
 	legacy?: boolean;
-	/** The reps, for the Owner filter and picker. */
-	reps: Option[];
 	countries?: Option[];
-	/** Draws the Owner editor, which says what moves and asks first. */
-	ownerEditor?: Snippet<[EditorContext<CompanyRow>]>;
 }
 
-/** The columns of the table. A rep's list has no Owner; a column the person may not edit says so by `editable: false`. */
+/** The columns of the table. A column the person may not edit says so by `editable: false`. */
 export function companyColumns(o: CompanyColumnOptions): ColumnDef<CompanyRow>[] {
 	const server = !o.legacy;
 	const may = o.editable !== false;
@@ -102,7 +96,23 @@ export function companyColumns(o: CompanyColumnOptions): ColumnDef<CompanyRow>[]
 	const name = (c: CompanyRow) => countries.find((x) => x.value === c.country)?.label ?? c.country ?? '';
 	const cols: ColumnDef<CompanyRow>[] = [
 		{ id: 'name', label: 'Name', kind: 'text', sortable: server, filterable: server, editable: may, width: 260, minWidth: 140, alwaysShown: true, defaultShown: true },
-		{ id: 'people', label: 'People', kind: 'number', sortable: server, filterable: server, editable: false, width: 120, minWidth: 110, defaultShown: true, align: 'end', field: 'people_count' },
+		{
+			id: 'stage',
+			label: 'Stage',
+			kind: 'choice',
+			sortable: server,
+			filterable: server,
+			editable: false,
+			width: 120,
+			minWidth: 100,
+			defaultShown: true,
+			options: STAGE_OPTIONS,
+			value: (c) => stageOf(c),
+			text: (c) => (c.client_since ? 'Client' : 'Prospect'),
+			describe: (v) => (v === 'client' ? 'Client' : 'Prospect')
+		},
+		{ id: 'people', label: 'Leads', kind: 'number', sortable: server, filterable: server, editable: false, width: 120, minWidth: 110, defaultShown: true, align: 'end', field: 'people_count' },
+		{ id: 'reps', label: 'Reps', kind: 'number', sortable: server, filterable: server, editable: false, width: 100, minWidth: 90, defaultShown: true, align: 'end', field: 'rep_count', text: (c) => (c.rep_count === undefined || c.rep_count === null ? '' : String(c.rep_count)) },
 		{
 			id: 'open_leads',
 			label: 'Open leads',
@@ -117,26 +127,6 @@ export function companyColumns(o: CompanyColumnOptions): ColumnDef<CompanyRow>[]
 			text: (c) => (c.open_leads === undefined || c.open_leads === null ? '' : String(c.open_leads))
 		}
 	];
-	if (o.seeAll) {
-		cols.push({
-			id: 'owner',
-			label: 'Owner',
-			kind: 'choice',
-			sortable: server,
-			filterable: server,
-			editable: may && o.canAssign,
-			width: 170,
-			minWidth: 110,
-			defaultShown: true,
-			options: o.reps,
-			emptyLabel: NO_OWNER,
-			value: (c) => c.owner_id ?? '',
-			text: (c) => c.owner_name ?? 'Unassigned',
-			toPatch: (v, c) => ({ owner_id: v ? String(v) : null, owner_name: v ? (o.reps.find((r) => r.value === v)?.label ?? c.owner_name) : null }),
-			describe: (v) => (v ? (o.reps.find((r) => r.value === v)?.label ?? 'the rep') : 'no owner'),
-			editor: o.ownerEditor
-		});
-	}
 	cols.push(
 		{
 			id: 'country',

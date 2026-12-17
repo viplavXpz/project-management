@@ -52,15 +52,15 @@
  * | (role change: "Change role" in the row menu, new in Part 2) | people and admin: role change |
  * | lib/sales/people/MoveDialog.svelte | people and admin: move (the People list's "Move to…"); sales: move (the lead's) |
  * | lib/sales/people/PersonForm.svelte | people and admin: person form |
- * | routes/(app)/settings/(admin)/clients/+page.svelte (Add client; SidePanel) | people and admin: add client, clients panel |
+ * | routes/(app)/settings/(admin)/clients/+page.svelte (Add client) | people and admin: add client |
  * | lib/sales/google/BookMeeting.svelte | sales: book meeting |
  * | lib/sales/lead/OnboardDialog.svelte | sales: onboard |
  * | lib/sales/day/CoverDialog.svelte | sales: cover |
  * | lib/sales/day/HandOverDialog.svelte | sales: hand over |
  * | lib/sales/day/RepTable.svelte (R19) | sales: rep settings |
  * | lib/sales/people/StatusSettings.svelte | sales: status edit, status delete |
- * | lib/sales/people/PersonHeader.svelte (R19) | sales: add number, correct number |
- * | routes/(app)/sales/people/[id]/+page.svelte (the outcome sheet) | sales: outcome sheet (phone only: a laptop shows the form beside the page) |
+ * | lib/sales/people/PersonHeader.svelte (R19) | sales: add number (its menu's "Add a number…"), correct number |
+ * | routes/(app)/sales/people/[id]/+page.svelte (the outcome sheet; the Edit dialog, 16 Dec) | sales: outcome sheet (phone only: a laptop shows the form beside the page); sales: edit details |
  * | lib/upload/AddFiles.svelte | files: add files |
  * | lib/project/DeliveryList.svelte | files: delivery list |
  * | lib/work/PassOnDialog.svelte (R19) | files: pass on |
@@ -604,12 +604,13 @@ export const DIALOGS: DialogRow[] = [
 		key: 'clash',
 		file: 'lib/schedule/ClashPicker.svelte',
 		who: 'Lead Artist (Lena)',
-		where: '/schedule (by person), the double-booking row\'s "Fix"',
+		where: '/schedule (by person), the double-booking row\'s "Reassign"',
 		shell: 'sidebar',
 		mainName: 'Give the job (give-job)',
 		open: async (c) => {
 			await schedule(c, 'person');
-			return press(c.page.getByTestId('clash-row').first().getByRole('button', { name: 'Fix' }));
+			// "Reassign" since 16 Dec (UX 2.1; was "Give a job away", before that "Fix").
+			return press(c.page.getByTestId('clash-row').first().getByRole('button', { name: /^Reassign/ }).first());
 		},
 		dialog: (page) => page.getByRole('dialog').filter({ has: page.getByTestId('clash-jobs') }),
 		main: (d) => d.getByTestId('give-job').first()
@@ -671,18 +672,21 @@ export const DIALOGS: DialogRow[] = [
 	{
 		family: 'planning',
 		key: 'people panel',
-		file: 'lib/studio/ProjectHeadPanel.svelte (SidePanel)',
+		file: 'lib/studio/PeoplePanel.svelte (Invite someone)',
 		who: 'Lead Artist (Lena)',
-		where: '/projects/{SCH-A}/files, the People tab',
+		where: '/projects/{SCH-A}/files, the Team tab (was People), "Invite someone"',
 		shell: 'sidebar',
-		panel: true,
 		mainName: 'Send invitation',
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.lead_artist.email);
 			await go(c.page, `/projects/${c.world.detail.project}/files`);
-			return press(c.page.getByRole('navigation', { name: 'Project pages' }).getByRole('link', { name: 'People' }));
+			// The Team is a page since the 13 Dec screen review; inviting is its dialog.
+			await c.page.getByRole('navigation', { name: 'Project pages' }).getByRole('link', { name: 'Team' }).click();
+			await c.page.waitForURL(/\/people$/);
+			await c.page.locator('html[data-hydrated]').waitFor();
+			return press(c.page.getByRole('button', { name: 'Invite someone' }));
 		},
-		dialog: sidePanel,
+		dialog: dialogNamed(/^Invite someone to /),
 		main: (d) => d.getByRole('button', { name: 'Send invitation' })
 	},
 	{
@@ -773,7 +777,7 @@ export const DIALOGS: DialogRow[] = [
 			await recordAnswer(c.page).click();
 			const said = c.page.locator('[role="dialog"].said');
 			await expect(said.getByText('What did they say?')).toBeVisible();
-			await said.getByRole('checkbox', { name: /^Yes to the plan/ }).check();
+			await said.getByRole('radio', { name: /^Yes to the plan/ }).check();
 			await said.getByRole('radio', { name: 'Call' }).check();
 			await said.getByLabel('Note for the record').fill('Riya agreed on the Monday call.');
 			await said.getByTestId('said-record').click();
@@ -811,14 +815,19 @@ export const DIALOGS: DialogRow[] = [
 		key: 'move',
 		file: 'lib/sales/people/MoveDialog.svelte',
 		who: 'Sales lead',
-		where: '/sales/people, all picked, "Move to…"',
+		// Leads is a table since 13 Dec (its bulk "Change rep" is not this dialog): the lead page's
+		// "…" menu opens it.
+		where: 'a lead\'s page, "…" > "Move to…"',
 		shell: 'sidebar',
 		mainName: 'Move (move-save)',
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.sales_lead.email);
 			await go(c.page, '/sales/people');
-			await c.page.getByTestId('people-pick-all').check();
-			return press(c.page.getByTestId('people-move'));
+			// A table at 1366, two-line rows on a phone.
+			await c.page.locator('[data-testid="table-row"], [data-testid="person-row"]').first().getByRole('link').first().click();
+			await c.page.waitForURL(/\/sales\/people\/[0-9a-f-]{36}/);
+			await c.page.locator('html[data-hydrated]').waitFor();
+			return fromMenu(c.page, c.page.locator('main'), /^More for /, 'Move to…');
 		},
 		dialog: (page) => page.getByRole('dialog').filter({ has: page.getByTestId('move-save') }),
 		main: (d) => d.getByTestId('move-save')
@@ -828,15 +837,15 @@ export const DIALOGS: DialogRow[] = [
 		key: 'person form',
 		file: 'lib/sales/people/PersonForm.svelte',
 		who: 'Sales lead',
-		where: '/sales/people, "Add person"',
+		where: '/sales/people, "Add lead"',
 		shell: 'sidebar',
-		mainName: 'Add person (new-save)',
+		mainName: 'Add lead (new-save)',
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.sales_lead.email);
 			await go(c.page, '/sales/people');
 			return press(c.page.getByTestId('add-person'));
 		},
-		dialog: dialogNamed('Add a person'),
+		dialog: dialogNamed('Add a lead'),
 		main: (d) => d.getByTestId('new-save')
 	},
 	{
@@ -844,38 +853,17 @@ export const DIALOGS: DialogRow[] = [
 		key: 'add client',
 		file: 'routes/(app)/settings/(admin)/clients/+page.svelte',
 		who: 'Admin',
-		where: '/settings/clients, "Add client"',
+		where: '/settings/clients, "Add company"',
 		shell: 'sidebar',
-		mainName: 'Add client',
+		mainName: 'Add company',
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.admin.email);
 			await go(c.page, '/settings/clients');
-			return press(c.page.getByRole('button', { name: 'Add client', exact: true }).first());
+			return press(c.page.getByRole('button', { name: 'Add company', exact: true }).first());
 		},
-		dialog: dialogNamed('Add client'),
+		dialog: dialogNamed('Add a company'),
 		main: (d) => d.locator('button[type="submit"]')
 	},
-	{
-		family: 'people and admin',
-		key: 'clients panel',
-		file: 'routes/(app)/settings/(admin)/clients/+page.svelte (SidePanel)',
-		who: 'Admin',
-		where: '/settings/clients, a company row',
-		shell: 'sidebar',
-		panel: true,
-		// The company's panel only reads (its projects are links, its people a list; nothing is saved
-		// here), so it has no main button by design: the control to reach is its first link, or Close.
-		mainName: "the panel's first control (a project link, or Close)",
-		open: async (c) => {
-			await signInAs(c.page, c.world.people.admin.email);
-			await go(c.page, '/settings/clients');
-			const row = c.page.getByTestId('company-row').first();
-			return press(row.getByRole('button').first());
-		},
-		dialog: sidePanel,
-		main: (d) => d.locator('.ui-side__body a, .ui-side__head button, .ui-side__foot button').first()
-	},
-
 	// ---- sales ----
 	{
 		family: 'sales',
@@ -898,7 +886,7 @@ export const DIALOGS: DialogRow[] = [
 		key: 'onboard',
 		file: 'lib/sales/lead/OnboardDialog.svelte',
 		who: 'Sales lead',
-		where: '/sales/companies/{Tidal Watches} once a person had the discovery call, "Mark onboarded"',
+		where: '/companies/{Tidal Watches} once a person had the discovery call, "Mark onboarded"',
 		shell: 'sidebar',
 		mainName: 'Mark onboarded',
 		open: async (c) => {
@@ -906,7 +894,7 @@ export const DIALOGS: DialogRow[] = [
 			const person = (c.world.fixtures.sales as unknown as SalesPeople).people.find((p) => p.company_id === c.world.detail.sales_company)!;
 			const set = await c.page.request.post(`/api/sales/people/${person.id}/status`, { data: { code: 'DC' } });
 			expect(set.ok(), await set.text()).toBeTruthy();
-			await go(c.page, `/sales/companies/${c.world.detail.sales_company}`);
+			await go(c.page, `/companies/${c.world.detail.sales_company}`);
 			return press(c.page.getByTestId('onboard-button'));
 		},
 		dialog: dialogNamed(/^Mark .* onboarded$/),
@@ -949,13 +937,14 @@ export const DIALOGS: DialogRow[] = [
 		key: 'rep settings',
 		file: 'lib/sales/day/RepTable.svelte (R19)',
 		who: 'Sales lead',
-		where: '/settings/sales/day, Ravi Rep\'s "…" > Change day…',
+		// UX 7.7: a rep's set-up is on Sales team (was The day).
+		where: '/settings/sales/team, Ravi Rep\'s "…" > Change their day…',
 		shell: 'sidebar',
 		mainName: 'Save (rep-save)',
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.sales_lead.email);
-			await go(c.page, '/settings/sales/day');
-			return fromMenu(c.page, c.page.getByTestId('rep-table'), 'Ravi Rep', 'Change day…');
+			await go(c.page, '/settings/sales/team');
+			return fromMenu(c.page, c.page.getByTestId('team-settings'), 'Ravi Rep', 'Change their day…');
 		},
 		dialog: dialogNamed("Ravi Rep's day"),
 		main: (d) => d.getByTestId('rep-save')
@@ -1013,16 +1002,32 @@ export const DIALOGS: DialogRow[] = [
 		key: 'add number',
 		file: 'lib/sales/people/PersonHeader.svelte (R19)',
 		who: "Sales lead, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
-		where: '/sales/people/{lead}, "Add a number"',
+		where: '/sales/people/{lead}, the number\'s menu > Add a number…',
 		shell: 'sidebar',
 		mainName: 'Add number (add-number-save)',
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.sales_lead.email);
 			await go(c.page, `/sales/people/${c.world.detail.sales_person}`);
-			return press(c.page.getByTestId('add-number'));
+			return numberMenu(c.page, 'Add a number…');
 		},
 		dialog: dialogNamed('Add a number'),
 		main: (d) => d.getByTestId('add-number-save')
+	},
+	{
+		family: 'sales',
+		key: 'edit details',
+		file: 'routes/(app)/sales/people/[id]/+page.svelte (the Edit dialog, 16 Dec)',
+		who: "Sales lead, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
+		where: '/sales/people/{lead}, the brief\'s Edit',
+		shell: 'sidebar',
+		mainName: 'Done (edit-done)',
+		open: async (c) => {
+			await signInAs(c.page, c.world.people.sales_lead.email);
+			await go(c.page, `/sales/people/${c.world.detail.sales_person}`);
+			return press(c.page.getByTestId('person-edit'));
+		},
+		dialog: dialogNamed(/^Edit /),
+		main: (d) => d.getByTestId('edit-done')
 	},
 	{
 		family: 'sales',
@@ -1139,13 +1144,16 @@ export const DIALOGS: DialogRow[] = [
 		key: 'inline edit sheet',
 		file: 'lib/ui/InlineEdit.svelte',
 		who: "Sales lead, on rep A's lead (the rep has a no-answer call waiting for its outcome, which holds him on that person's page)",
-		where: "/sales/people/{lead}, Job title",
+		where: "/sales/people/{lead}, the brief's Edit, Job title",
 		shell: 'sidebar',
 		mainName: 'Save',
 		skip: { laptop: 'from 768 px a field is edited in place, not in a dialog' },
 		open: async (c) => {
 			await signInAs(c.page, c.world.people.sales_lead.email);
 			await go(c.page, `/sales/people/${c.world.detail.sales_person}`);
+			// The details are edited in the Edit dialog now; on a phone the field opens its sheet over it.
+			await c.page.getByTestId('person-edit').click();
+			await expect(c.page.getByRole('dialog', { name: /^Edit / })).toBeVisible();
 			return press(c.page.getByTestId('edit-job-title').getByRole('button').first());
 		},
 		dialog: dialogNamed('Job title'),

@@ -1,8 +1,8 @@
 /**
  * Companies as a table (13 Dec sales tables, lane D). Written with the page, not run yet.
- * The sales lead sees the default columns, sorts, filters by Owner, edits a name and a segment
- * in the cell, moves a company to another rep after being told how many people go with it,
- * saves a view and downloads the rows; a rep has no Owner column and no download; the phone
+ * The sales lead sees the default columns, sorts, filters by Stage (Prospect / Client), edits a name
+ * and a segment in the cell, saves a view and downloads the rows; nobody has an Owner column (a
+ * company has no owner since 15 Dec: it shows Stage and Reps); a rep has no download; the phone
  * keeps readable rows with no grid. Needs the new server (sort, f, views, export).
  */
 import AxeBuilder from '@axe-core/playwright';
@@ -37,7 +37,7 @@ test.describe('the sales lead, at a desk', () => {
 	test('the page is a table with the default columns and a count', async ({ page }) => {
 		await open(page, f.lead.email);
 		await expect(page.getByRole('grid', { name: 'Companies' })).toBeVisible();
-		for (const label of ['Name', 'People', 'Open leads', 'Owner', 'Country']) {
+		for (const label of ['Name', 'Stage', 'Leads', 'Reps', 'Open leads', 'Country']) {
 			await expect(page.getByRole('columnheader', { name: new RegExp(label) }).first()).toBeVisible();
 		}
 		await expect(page.getByRole('columnheader', { name: /Segment/ })).toHaveCount(0);
@@ -45,11 +45,13 @@ test.describe('the sales lead, at a desk', () => {
 	});
 
 	test('the page asks for the wide layout', async ({ page }) => {
-		// At 1440 px the open sidebar and the page's padding leave about 1,125 px; the table is as wide as 1,600 px where there is room.
+		// At 1440 px the open sidebar and the page's padding leave about 1,125 px. UX 3.1: every page
+		// starts at the same left edge, and a table runs on to the right as far as the area allows
+		// (up to 1,600 px): at 1920 that is wider than the 1,120 px frame, not centred on its own.
 		await page.setViewportSize({ width: 1920, height: 1000 });
 		await open(page, f.lead.email);
 		const width = await page.getByTestId('data-table').evaluate((e) => e.getBoundingClientRect().width);
-		expect(width).toBeGreaterThan(1500);
+		expect(width).toBeGreaterThan(1300);
 		expect(width).toBeLessThanOrEqual(1600);
 	});
 
@@ -122,34 +124,34 @@ test.describe('the sales lead, at a desk', () => {
 		await expect(cell(page, 0, 'name')).toContainText(before.split('\n')[0]);
 	});
 
-	test('choosing another Owner says how many people move, and Cancel changes nothing', async ({ page }) => {
+	test('Stage and Reps are read-only: a company has no owner to change', async ({ page }) => {
 		await open(page, f.lead.email);
-		const owner = await cell(page, 0, 'owner').innerText();
-		await cell(page, 0, 'owner').click();
+		await expect(head(page, 'owner')).toHaveCount(0);
+		await cell(page, 0, 'reps').click();
 		await page.keyboard.press('Enter');
-		await page.getByRole('option').filter({ hasNotText: owner }).filter({ hasNotText: /No owner/ }).first().click();
-		const dialog = page.getByRole('dialog');
-		await expect(dialog).toContainText(/Moves .+ (and its \d+ (people|person) )?to /);
-		await dialog.getByRole('button', { name: 'Cancel' }).click();
-		await expect(cell(page, 0, 'owner')).toContainText(owner);
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await expect(page.getByRole('option')).toHaveCount(0);
 	});
 
-	test('confirming the move changes the Owner, and Undo puts it back', async ({ page }) => {
+	test('the Prospect / Client buttons filter by Stage, in the address too', async ({ page }) => {
 		await open(page, f.lead.email);
-		const owner = (await cell(page, 0, 'owner').innerText()).trim();
-		await cell(page, 0, 'owner').click();
-		await page.keyboard.press('Enter');
-		await page.getByRole('option').filter({ hasNotText: owner }).filter({ hasNotText: /No owner/ }).first().click();
-		await page.getByRole('dialog').getByRole('button', { name: /^Move to / }).click();
-		await expect(cell(page, 0, 'owner')).not.toContainText(owner);
-		await page.getByRole('button', { name: 'Undo' }).click();
-		await expect(cell(page, 0, 'owner')).toContainText(owner);
+		// The rows reload after the click: wait until every row is of the stage (and some are).
+		const rows = page.getByTestId('table-row');
+		await page.getByTestId('stage-client').click();
+		await expect(page).toHaveURL(/f=stage/);
+		await expect(rows.filter({ hasNotText: 'Client' })).toHaveCount(0);
+		await expect(rows.first()).toContainText('Client');
+		await page.getByTestId('stage-prospect').click();
+		await expect(rows.filter({ hasNotText: 'Prospect' })).toHaveCount(0);
+		await expect(rows.first()).toContainText('Prospect');
+		await page.getByTestId('stage-all').click();
+		await expect(page).not.toHaveURL(/f=stage/);
 	});
 
 	test('a view can be saved, picked again, and the team default offered from the menu', async ({ page }) => {
 		await open(page, f.lead.email);
 		await page.getByTestId('sort-people').click();
-		await page.getByRole('button', { name: /All companies/ }).click();
+		await page.getByRole('button', { name: /^View: Standard/ }).click();
 		await page.getByTestId('view-save-as').click();
 		await page.getByTestId('view-name').fill('Biggest first');
 		await page.keyboard.press('Enter');
@@ -206,27 +208,18 @@ test.describe('a phone', () => {
 		const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
 		expect(wide).toBe(false);
 		await page.getByTestId('company-row').first().click();
-		await expect(page).toHaveURL(/\/sales\/companies\/[0-9a-f-]{36}/);
+		await expect(page).toHaveURL(/\/companies\/[0-9a-f-]{36}/);
 	});
 });
 
 test.describe('links and previews', () => {
 	test.use({ viewport: { width: 1440, height: 900 } });
 
-	test('an old ?owner_id= link opens as the Owner filter', async ({ page }) => {
+	test('an address with a Stage filter opens as that filter', async ({ page }) => {
 		await signInAs(page, f.lead.email);
-		await page.goto(`/sales/companies?owner_id=${f.rep_a.id}`);
+		await page.goto('/sales/companies?f=stage:any_of:prospect');
 		await page.locator('html[data-hydrated]').waitFor();
-		await expect(page.getByTestId('filter-chip').first().or(page.getByRole('list', { name: 'Filters that are on' }))).toContainText(/Owner/);
-		await expect(page).toHaveURL(/f=owner/);
-	});
-
-	test('an owner who is not offered stays in the link\'s filter and shows no one else', async ({ page }) => {
-		await signInAs(page, f.lead.email);
-		await page.goto('/sales/companies?owner_id=00000000-0000-4000-8000-000000000001');
-		await page.locator('html[data-hydrated]').waitFor();
-		await expect(page).toHaveURL(/f=owner/);
-		await expect(page.getByTestId('table-row')).toHaveCount(0);
+		await expect(page.getByTestId('stage-prospect')).toHaveAttribute('aria-pressed', 'true');
 	});
 
 	test('the bare link goes back to the saved view, not the last address', async ({ page }) => {

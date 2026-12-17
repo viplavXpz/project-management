@@ -4,6 +4,7 @@
 mod access_lifecycle;
 mod admin_jobs;
 mod admin_notify;
+mod admin_staff_change;
 mod admin_system;
 mod archived_read_only;
 mod artists_run_projects;
@@ -17,6 +18,7 @@ mod client_progress;
 mod client_standing;
 mod comments;
 mod common;
+mod companies;
 mod contact_note;
 mod date_bounds;
 #[cfg(feature = "test-endpoints")]

@@ -36,8 +36,13 @@ pub struct Colleague {
     pub free_from: Option<NaiveDate>,
     /// On how many of those days something is booked, on any project.
     pub busy_days: u8,
-    /// Free today or from the next working day, and not leaving within these days.
+    /// Free today or from the next working day, and not leaving within these days. UX 10.1: an
+    /// Admin with no work on the project is never suggested (they do not do production).
     pub suggested: bool,
+    /// UX 10.1: the name of their role ("Artist").
+    pub role_name: Option<String>,
+    /// A freelancer's last day.
+    pub access_ends_on: Option<NaiveDate>,
 }
 
 /// The people the caller may pass work of `project` on to (D7), the suggested ones first, then by
@@ -86,7 +91,7 @@ pub async fn colleagues(
         .bind(project.as_uuid())
         .bind(today)
         .bind(last)
-        .fetch_all(conn)
+        .fetch_all(&mut *conn)
         .await?;
         for (user, kind, status, placeholder, from, to) in rows {
             let source = match kind.as_deref().map(MilestoneKind::parse) {
@@ -103,10 +108,32 @@ pub async fn colleagues(
             }
         }
     }
+    // UX 10.1: each person's role, and whether they have work on this project (a role that reaches
+    // every project is "on" it only then; an Admin without work here is not suggested).
+    type RoleRow = (Uuid, String, bool, bool, bool);
+    let ids: Vec<Uuid> = people.iter().map(|p| p.0).collect();
+    let roles: Vec<RoleRow> = sqlx::query_as(
+        "select m.user_id, r.name, r.project_scope = 'all', coalesce(r.builtin_key = 'admin', false), \
+                exists (select 1 from app.milestone_assignees a \
+                        where a.project_id = $1 and a.user_id = m.user_id) \
+                or exists (select 1 from app.tasks t \
+                           where t.project_id = $1 and t.assignee_user_id = m.user_id) \
+         from app.studio_memberships m join app.roles r on r.id = m.role_id \
+         where m.user_id = any($2)",
+    )
+    .bind(project.as_uuid())
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let role_of = |id: Uuid| roles.iter().find(|r| r.0 == id);
     let none = BTreeSet::new();
     let mut out: Vec<Colleague> = people
         .into_iter()
         .map(|(id, name, freelancer, on_project, ends)| {
+            let role = role_of(id);
+            let works_here = role.is_some_and(|r| r.4);
+            let reaches_all = role.is_some_and(|r| r.2);
+            let idle_admin = role.is_some_and(|r| r.3) && !works_here;
             let taken = busy.get(&id).unwrap_or(&none);
             let free = match taken.last() {
                 None => 0,
@@ -119,13 +146,15 @@ pub async fn colleagues(
                 user_id: UserId(id),
                 name,
                 freelancer,
-                on_project,
+                on_project: on_project && (!reaches_all || works_here),
+                role_name: role.map(|r| r.1.clone()),
+                access_ends_on: ends,
                 free_from: days
                     .get(free)
                     .copied()
                     .filter(|d| ends.is_none_or(|e| *d <= e)),
                 busy_days: u8::try_from(taken.len()).unwrap_or(u8::MAX),
-                suggested: !leaves && free < 2 && free < days.len(),
+                suggested: !leaves && !idle_admin && free < 2 && free < days.len(),
             }
         })
         .collect();

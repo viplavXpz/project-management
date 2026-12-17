@@ -4,7 +4,9 @@
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import TodayHeader from '$lib/sales/day/TodayHeader.svelte';
 	import TodayQueue from '$lib/sales/day/TodayQueue.svelte';
-	import { callHref, firstPerson, isShort, shouldTopUp } from '$lib/sales/day/today';
+	import { untrack } from 'svelte';
+	import { firstPerson, isShort, newlyListed, shouldTopUp } from '$lib/sales/day/today';
+	import { queueHref } from '$lib/sales/day/calling-queue';
 	import { askedRecently, markAsked, tabStore } from '$lib/sales/quiet-asks';
 	import { repZone } from '$lib/sales/rep-zone';
 	import { wrapUp } from '$lib/sales/wrapup.svelte';
@@ -20,13 +22,26 @@
 
 	const zone = $derived(repZone.zone);
 
+	// "+6 new leads added" (review 8.5): Today read again (a top-up's live hint) lists fresh leads
+	// it did not before. Said until the next read.
+	const idsOf = (t: typeof today) => t.sections.filter((s) => s.key === 'fresh').flatMap((s) => s.items.map((i) => i.person_id));
+	let listedBefore: Set<string> | null = null;
+	let added = $state(0);
+	$effect(() => {
+		const ids = idsOf(today);
+		untrack(() => {
+			added = listedBefore ? newlyListed(listedBefore, ids) : 0;
+			listedBefore = new Set(ids);
+		});
+	});
+
 	// A rep who opens Today with too few people asks for fresh leads once; the top-up runs in
 	// the background and the page refreshes when its live hint lands. (Asked at most once in ten
 	// minutes; a refusal is quiet.) The sales lead and Admin take no fresh leads, and a preview
 	// asks for nothing (the API answers a write in a preview with 403: FIND-2).
 	const takesLeads = $derived(!data.me?.sales_caps?.includes('sales.see_all'));
 	// Changing tabs opens this page again, so the tab remembers when it asked (the server answers
-	// 429 inside the ten minutes).
+	// "not now", `queued: false`, inside the ten minutes).
 	const TOP_UP_MS = 10 * 60_000;
 	let asked = false;
 	$effect(() => {
@@ -42,12 +57,13 @@
 <svelte:head><title>Today · Sales</title></svelte:head>
 
 <PageHeader title="Today">
-	{#snippet meta()}<TodayHeader called={today.called_today} target={today.target} waiting={waitingCount} viewing={data.viewing ? today.rep_name : null} />{/snippet}
+	{#snippet meta()}<TodayHeader called={today.called_today} target={today.target} waiting={waitingCount} viewing={data.viewing ? today.rep_name : null} added={data.viewing ? 0 : added} />{/snippet}
 	{#snippet side()}
 		{#if !data.viewing && pending}
 			<a class="btn" href="/sales/people/{pending.personId}" data-testid="open-outcome">Open the outcome</a>
 		{:else if !data.viewing && first}
-			<a class="btn" href={callHref(first)} data-testid="start-calling">Start calling</a>
+			<!-- Opening a lead never dials (review 8.2): Call (Alt+C) on the lead does, on every lead alike. -->
+			<a class="btn" href={queueHref(first)} data-testid="start-calling">Open first lead</a>
 		{/if}
 	{/snippet}
 </PageHeader>

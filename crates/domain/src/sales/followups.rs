@@ -154,17 +154,25 @@ pub struct Candidate {
     pub away: bool,
     /// Their country, segment and list limits take this person.
     pub takes: bool,
+    /// People they already have at this person's company (0 with no company).
+    pub at_company: i64,
 }
 
-/// The rep a person moves to when their tries run out: never `from`, never a rep away today or
-/// whose limits do not take the person; the fewest open leads first, then by name. `None` when
-/// nobody qualifies (the person is parked as before).
+/// The rep a person moves to when their tries ran out: never `from`, never a rep away today or
+/// whose limits do not take the person; a rep with nobody at the person's company first (15 Dec:
+/// leads at one company go to different reps), then the fewest open leads, then by name. `None`
+/// when nobody qualifies (the person is parked as before).
 pub fn pick_rep(candidates: &[Candidate], from: Option<Uuid>) -> Option<Uuid> {
     candidates
         .iter()
         .filter(|c| Some(c.rep) != from && !c.away && c.takes)
         .min_by(|a, b| {
-            (a.open, a.name.to_lowercase(), a.rep).cmp(&(b.open, b.name.to_lowercase(), b.rep))
+            (a.at_company > 0, a.open, a.name.to_lowercase(), a.rep).cmp(&(
+                b.at_company > 0,
+                b.open,
+                b.name.to_lowercase(),
+                b.rep,
+            ))
         })
         .map(|c| c.rep)
 }
@@ -316,6 +324,7 @@ mod tests {
             open,
             away: false,
             takes: true,
+            at_company: 0,
         }
     }
 
@@ -372,5 +381,16 @@ mod tests {
         assert!(goes_to_closer("CB", "DC"));
         assert!(!goes_to_closer("DC", "DC"));
         assert!(!goes_to_closer("MS", "CB"));
+    }
+
+    #[test]
+    fn reshuffle_prefers_a_rep_with_nobody_at_that_company() {
+        let mut busy_there = cand(1, "Asha", 1);
+        busy_there.at_company = 2;
+        let free_there = cand(2, "Meera", 9);
+        assert_eq!(
+            pick_rep(&[busy_there, free_there.clone()], None),
+            Some(free_there.rep)
+        );
     }
 }

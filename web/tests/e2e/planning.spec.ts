@@ -53,15 +53,16 @@ test('lead creates a project in five fields @ci', async ({ page }) => {
 	await expect(page).toHaveURL(/\/projects\/new$/);
 	await page.locator('html[data-hydrated]').waitFor();
 
-	await page.getByLabel('Client', { exact: true }).fill('kestrel films');
+	await page.getByRole('combobox', { name: 'Company', exact: true }).fill('kestrel films');
 	await page.getByLabel('Project name').fill('Spring film');
 	await pickDate(page.getByLabel('Delivery date'), '2030-03-29');
 	await page.getByLabel(/Client person/).fill('Maya Shah');
 	await page.getByLabel(/Their email/).fill('maya@kestrel.com');
 	// Everything else is one line of defaults; the code is made by itself and never asked for.
-	const kind = page.getByRole('group', { name: 'Kind of job and feedback rounds' });
-	await expect(kind).toContainText('3D product video plan');
-	await expect(kind).toContainText('Feedback rounds included3');
+	// UX 2.1: "Plan template" and "Review rounds" on the studio side.
+	const kind = page.getByRole('group', { name: 'Plan and review rounds' });
+	await expect(kind).toContainText('Plan template3D product video');
+	await expect(kind).toContainText('Review rounds included3');
 	await expect(kind).toContainText('Anyone at the client');
 	await expect(page.getByLabel(/code/i)).toHaveCount(0);
 	await expect(page.getByText('The client is told nothing until you send the plan.')).toBeVisible();
@@ -80,7 +81,7 @@ test('lead creates a project in five fields @ci', async ({ page }) => {
 test('a new project starts with no client chosen', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, '/projects/new');
-	const client = page.getByLabel('Client', { exact: true });
+	const client = page.getByRole('combobox', { name: 'Company', exact: true });
 	await expect(client).toHaveValue('');
 	await page.getByLabel('Project name').fill('No company');
 	await page.getByRole('button', { name: 'Create' }).click();
@@ -93,7 +94,7 @@ test('a new project starts with no client chosen', async ({ page }) => {
 test('a typed name says whether it is a new client', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, '/projects/new');
-	const client = page.getByLabel('Client', { exact: true });
+	const client = page.getByRole('combobox', { name: 'Company', exact: true });
 	await client.fill('Kestrel Films');
 	await expect(page.getByText(/will be created/)).toHaveCount(0);
 	await client.fill('Falcon Films');
@@ -129,7 +130,7 @@ test('the board view and the project code are gone, the old address still opens 
 	await signInAs(page, seed.admin_email);
 	await open(page, '/?view=board');
 	await expect(page.getByTestId('running').getByRole('link', { name: 'Alpha' })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Board' })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Board', exact: true })).toHaveCount(0);
 	await expect(page.locator('main')).not.toContainText('KES-1');
 	await open(page, `/projects/${seed.project_visible}`);
 	await expect(page.locator('main')).not.toContainText('KES-1');
@@ -392,7 +393,8 @@ test('a client declines a date change and the old date stands', async ({ page, p
 	await expect(page.getByRole('region', { name: 'Steps' })).toContainText('Thu 14 Mar 2030');
 	await page.getByRole('link', { name: 'History' }).click();
 	await expect(page.getByRole('list', { name: 'History' })).toContainText(
-		'New date for Layout review declined: 14 Mar 2030 to 18 Mar 2030, by Riya'
+		// UX 11.5: the client reads her own answer as "by you".
+		'New date for Layout review declined: 14 Mar 2030 to 18 Mar 2030, by you'
 	);
 });
 
@@ -415,8 +417,9 @@ test('a client never sees artist names, tasks or the dates of internal work @ci'
 	await expect(body).toContainText('Layout review');
 	await expect(body).not.toContainText('Arjun');
 	await expect(body).not.toContainText('Blocking pass');
-	// The internal milestone shows by name and status only: no date next to it.
-	await expect(page.getByTestId('step').filter({ hasText: 'Modelling' })).not.toContainText('2030');
+	// UX 11.3: an internal milestone without a client date is not shown to the client at all (it
+	// was shown by name and status, with no date).
+	await expect(page.getByTestId('step').filter({ hasText: 'Modelling' })).toHaveCount(0);
 });
 
 test('a client cannot open the admin screens @ci', async ({ page }) => {
@@ -451,28 +454,29 @@ test('admin adds a client company', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/settings/clients');
 	await expect(page.getByText('Kestrel Films')).toBeVisible();
-	await page.getByRole('button', { name: 'Add client' }).click();
+	await page.getByRole('button', { name: 'Add company' }).click();
 	await page.getByRole('dialog').getByLabel('Company name').fill('Falcon Films');
-	await page.getByRole('dialog').getByRole('button', { name: 'Add client' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Add company' }).click();
 	// The list shows it (the success toast names it too).
 	await expect(page.getByTestId('company-row').filter({ hasText: 'Falcon Films' })).toBeVisible();
 	// A duplicate (any letter case) is explained in plain words.
-	await page.getByRole('button', { name: 'Add client' }).click();
+	await page.getByRole('button', { name: 'Add company' }).click();
 	await page.getByRole('dialog').getByLabel('Company name').fill('falcon films');
-	await page.getByRole('dialog').getByRole('button', { name: 'Add client' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Add company' }).click();
 	await expect(page.getByRole('dialog').getByRole('alert')).toContainText('already exists');
 });
 
-test('a client row opens its projects and people', async ({ page }) => {
+test('a client row opens the company page with its projects and who can sign in', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/settings/clients');
 	const row = page.getByTestId('company-row').filter({ hasText: 'Kestrel Films' });
 	await expect(row).toContainText('project');
-	await row.getByRole('button', { name: 'Kestrel Films' }).click();
-	const panel = page.getByTestId('side-panel');
-	await expect(panel.getByTestId('company-projects').getByRole('link', { name: 'Alpha' })).toHaveAttribute('href', `/projects/${seed.project_visible}`);
-	await expect(panel.getByTestId('company-people')).toContainText('Riya');
-	await expect(page).toHaveURL(/open=/);
+	await row.getByRole('link', { name: 'Kestrel Films' }).click();
+	await expect(page).toHaveURL(/\/companies\/[0-9a-f-]{36}$/);
+	await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+	await expect(page.getByTestId('company-project').getByRole('link', { name: 'Alpha' }).first()).toHaveAttribute('href', `/projects/${seed.project_visible}`);
+	await expect(page.getByRole('heading', { name: 'Who can sign in' })).toBeVisible();
+	await expect(page.getByTestId('sign-in-person').filter({ hasText: 'Riya' }).first()).toBeVisible();
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -482,11 +486,11 @@ test('a client row opens its projects and people', async ({ page }) => {
 test('a lead takes a project with no template all the way to the client', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, '/projects/new');
-	await page.getByLabel('Client', { exact: true }).fill('Kestrel Films');
+	await page.getByRole('combobox', { name: 'Company', exact: true }).fill('Kestrel Films');
 	await page.getByLabel('Project name').fill('Hand-built plan');
 	await pickDate(page.getByLabel('Delivery date'), '2030-04-10');
-	await page.getByRole('button', { name: /^Change the template/ }).click();
-	await pickOption(page.getByLabel('Template'), 'No template');
+	await page.getByRole('button', { name: /^Change these/ }).click();
+	await pickOption(page.getByLabel('Plan template'), 'No plan template');
 	await page.getByRole('button', { name: 'Create' }).click();
 	await expect(page.getByRole('heading', { name: 'Hand-built plan' })).toBeVisible();
 	await page.locator('html[data-hydrated]').waitFor();
@@ -528,9 +532,10 @@ test('a lead takes a project with no template all the way to the client', async 
 test('a lead can open the settings page for client companies', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, '/');
-	await goTo(page, 'Clients', { area: 'Settings' });
+	// UX 2.1: the page is "Client companies" (was "Clients").
+	await goTo(page, 'Client companies', { area: 'Settings' });
 	await expect(page).toHaveURL(/\/settings\/clients$/);
-	await expect(page.getByRole('heading', { name: 'Clients' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Client companies', level: 1 })).toBeVisible();
 	// The old address opens Settings at the lead's first page (Clients); People stays closed to a lead.
 	await page.goto('/admin');
 	await expect(page).toHaveURL(/\/settings\/clients$/);
@@ -568,7 +573,7 @@ test('a very long name never makes the page scroll sideways', async ({ page }) =
 	await signInAs(page, seed.lead_email);
 	const res = await page.request.post('/api/projects', {
 		data: {
-			company_id: (await (await page.request.get('/api/companies')).json())[0].id,
+			company_id: (await (await page.request.get('/api/companies')).json()).items[0].id,
 			code: 'QA-LONG',
 			name: 'Q'.repeat(120)
 		}
@@ -642,6 +647,9 @@ test('adding a client milestone to a sent plan warns first that it withdraws the
 
 test('moving a client milestone in a sent plan warns first that it withdraws the plan', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
+	// UX D4: rows move by hand only in the order by hand (date order sorts them itself).
+	const manual = await page.request.put(`/api/projects/${seed.project_visible}/milestones/order`, { data: { order: 'manual' } });
+	expect(manual.ok(), await manual.text()).toBeTruthy();
 	await open(page, `/projects/${seed.project_visible}`);
 	await sendPlan(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');

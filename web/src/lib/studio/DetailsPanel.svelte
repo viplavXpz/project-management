@@ -4,8 +4,8 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, sendJson } from '$lib/api/client';
-	import type { components } from '$lib/api/schema';
+	import { sendJson } from '$lib/api/client';
+	import { listCompanies, type CompanyItem } from '$lib/companies/list';
 	import type { StudioProject } from '$lib/project/types';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -27,12 +27,12 @@
 	];
 
 	const mutator = useMutator();
-	let companies = $state<components['schemas']['CompanyView'][]>([]);
+	let companies = $state<CompanyItem[]>([]);
 	onMount(async () => {
 		if (!offerCompany) return;
 		try {
-			const res = await api(fetch, '/api/companies');
-			if (res.ok) companies = await res.json();
+			// A project's client is a client: prospects are not offered here.
+			companies = (await listCompanies(fetch, { stage: 'client' })) ?? [];
 		} catch {
 			// The field stays away: everything else works.
 		}
@@ -94,7 +94,7 @@
 			{/snippet}
 		</Field>
 	{/if}
-	<Field label="Kind of job" optional width="full">
+	<Field label="Kind of project" optional width="full">
 		{#snippet children(a)}<input class="input" type="text" maxlength="60" bind:value={f.jobType} {...a.input} />{/snippet}
 	</Field>
 	<Field
@@ -102,7 +102,7 @@
 		width="date"
 		error={tried && !roundsOk ? 'Review rounds must be a whole number from 0 to 20.' : ''}
 		hint={f.rounds === 0
-			? 'Every feedback round needs your OK: each send arrives as an extra round for a Lead Artist to accept.'
+			? 'Every review round needs your OK: each send arrives as an extra round for a Lead Artist to accept.'
 			: 'Past this, a send arrives as an extra round for a Lead Artist to accept or decline.'}
 	>
 		{#snippet children(a)}<input class="input" type="number" min="0" max="20" step="1" inputmode="numeric" bind:value={f.rounds} {...a.input} />{/snippet}

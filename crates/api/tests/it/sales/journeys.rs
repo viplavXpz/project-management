@@ -281,7 +281,7 @@ async fn a_missed_call_wrap_up_uses_the_real_retry_rule(pool: PgPool) {
         );
         // Not on Today again until then.
         let (_, today) = send(&h, w.rep_a, Method::GET, "/api/sales/today", None).await;
-        assert_eq!(totals(&today), [0, 0, 0, 0], "{today}");
+        assert_eq!(totals(&today), [0, 0, 0, 0, 0], "{today}");
     }
     // The fifth miss parks the person (and asks for a move to another rep, made by a job).
     h.clock.set(ist((2026, 12, 17), 10, 30));
@@ -351,7 +351,8 @@ async fn save_and_next_returns_the_next_person_of_today(pool: PgPool) {
     )
     .await;
     let (_, today) = send(&h, w.rep_a, Method::GET, "/api/sales/today", None).await;
-    assert_eq!(totals(&today), [1, 1, 1, 1], "{today}");
+    // D1: Replied comes first (nobody replied here).
+    assert_eq!(totals(&today), [0, 1, 1, 1, 1], "{today}");
     assert_eq!(item(&today, "Due")["person_id"], json!(due));
 
     let answered_cb = json!({
@@ -672,7 +673,7 @@ async fn booking_a_meeting_from_the_wrap_up_sets_ms_once(pool: PgPool) {
         "{kinds:?}"
     );
     assert!(
-        kinds.contains(&("meeting", "Meeting booked: Fri 11 Dec, 3:30 pm IST")),
+        kinds.contains(&("meeting", "Meeting booked: Fri 11 Dec, 15:30 IST")),
         "{kinds:?}"
     );
     assert!(
@@ -786,7 +787,7 @@ async fn an_import_feeds_tomorrows_top_up_by_list_priority(pool: PgPool) {
     .unwrap();
     assert_eq!(nobody, 6, "the lower list waits");
     let (_, today) = send(&l.h, l.w.rep_a, Method::GET, "/api/sales/today", None).await;
-    assert_eq!(totals(&today), [0, 0, 0, 3], "{today}");
+    assert_eq!(totals(&today), [0, 0, 0, 0, 3], "{today}");
     assert!(
         names(&today, "fresh")
             .iter()

@@ -659,25 +659,24 @@ async fn other_inbound_is_forwarded(pool: PgPool) {
     fanout(&w, t0()).await;
     deliver(&w, t0()).await;
 
-    // In-app: Leads and Admins (no project contact exists yet; `client_decision.record` is not a
-    // studio-global capability, so the digest's holders stand for "the studio").
+    // UX review 11.1: no contact is named, so the person the client sees hears it (nobody
+    // started the project here, so the Admin); the Lead does not.
     let all = notices(&w).await;
-    for who in [w.admin, w.lead] {
-        let n = notices_of(&all, who);
-        assert_eq!(n.len(), 1, "{who}");
-        assert_eq!(n[0].2, "whatsapp_reply");
-        assert_eq!(n[0].3, "WhatsApp from Riya Rao (Kestrel film)");
-        assert!(n[0].4.contains("Can we move the review to Monday?"));
-        assert_eq!(n[0].5, format!("/projects/{}", w.project));
-    }
+    assert!(notices_of(&all, w.lead).is_empty(), "{all:?}");
+    let n = notices_of(&all, w.admin);
+    assert_eq!(n.len(), 1, "{all:?}");
+    assert_eq!(n[0].2, "whatsapp_reply");
+    assert_eq!(n[0].3, "WhatsApp from Riya Rao (Kestrel film)");
+    assert!(n[0].4.contains("Can we move the review to Monday?"));
+    assert_eq!(n[0].5, format!("/projects/{}", w.project));
     assert!(notices_of(&all, w.artist).is_empty());
     assert!(notices_of(&all, w.riya).is_empty());
 
-    // Email: one message, to the studio inbox, with the text escaped in the HTML.
+    // Email: one message, to that person, with the text escaped in the HTML.
     let mails = w.email.sent();
     assert_eq!(mails.len(), 1, "one email, not one per person");
     let m = &mails[0];
-    assert_eq!(m.to, "studio@xperie.nz");
+    assert_eq!(m.to, "ada@xperie.nz");
     assert!(m.subject.contains("Riya Rao"));
     assert!(
         m.text
@@ -719,7 +718,7 @@ async fn reply_from_an_unknown_number_is_forwarded_too(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn reply_without_a_studio_inbox_is_in_app_only(pool: PgPool) {
+async fn reply_without_a_studio_inbox_still_reaches_the_person_the_client_sees(pool: PgPool) {
     let mut w = world(pool).await;
     w.cfg.reply_to = None;
     apply_meta(
@@ -735,7 +734,10 @@ async fn reply_without_a_studio_inbox_is_in_app_only(pool: PgPool) {
     fanout(&w, t0()).await;
     deliver(&w, t0()).await;
     assert_eq!(notices_of(&notices(&w).await, w.admin).len(), 1);
-    assert!(w.email.sent().is_empty());
+    // UX review 11.1: a known client's reply goes to the person they see, by email too; the
+    // studio inbox is not needed for it.
+    let to: Vec<String> = w.email.sent().into_iter().map(|m| m.to).collect();
+    assert_eq!(to, vec!["ada@xperie.nz".to_string()]);
 }
 
 // ---- Unsubscribe -----------------------------------------------------------------------

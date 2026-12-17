@@ -103,7 +103,7 @@
 		align-items: center;
 		gap: var(--space-3);
 		width: 100%;
-		min-height: 44px;
+		min-height: var(--hit);
 		padding: var(--space-2);
 		border: 1px solid var(--border);
 		border-radius: var(--radius-input);

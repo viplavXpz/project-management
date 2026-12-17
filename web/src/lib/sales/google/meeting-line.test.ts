@@ -39,7 +39,9 @@ describe('the meeting line', () => {
 		// "Book meeting" is an entry of the "…" menu, which opens the same window.
 		expect(page).toContain("label: 'Book meeting'");
 		expect(page).toContain('<BookMeeting');
-		expect(page).toContain('<MeetingLine');
+		// The meeting line sits in the call brief beside the page (design D).
+		const brief = readFileSync(fileURLToPath(new URL('../people/LeadBrief.svelte', import.meta.url)), 'utf8');
+		expect(brief).toContain('<MeetingLine');
 		expect(page).not.toContain('class="meeting"');
 	});
 });

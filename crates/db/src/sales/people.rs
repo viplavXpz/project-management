@@ -94,7 +94,9 @@ pub const PERSON_COLS: &str = "id, studio_id, company_id, owner_id, name, job_ti
      needs_email_at, needs_call_at, needs_whatsapp_last_at, needs_email_last_at, \n     needs_call_last_at, needs_preview, last_call_at, last_activity_at, twenty_id, \
      created_at, updated_at, reshuffled_at, sdr_id";
 
-/// One `app.sales_companies` row.
+/// A company as sales sees it: the company and its sales part (`app.companies` and
+/// `app.company_sales`, migration 0097). The sales fields are empty for a reader who may not
+/// read the sales part.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct CompanyRow {
     pub id: Uuid,
@@ -105,16 +107,23 @@ pub struct CompanyRow {
     pub country: Option<String>,
     pub segment: Option<String>,
     pub sub_segment: Option<String>,
-    pub owner_id: Option<Uuid>,
-    pub client_company_id: Option<Uuid>,
     pub notes: Option<String>,
     pub twenty_id: Option<String>,
+    /// `None`: a prospect.
+    pub client_since: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    /// The later of the company's and its sales part's.
     pub updated_at: DateTime<Utc>,
 }
 
-pub const COMPANY_COLS: &str = "id, studio_id, name, website, location, country::text as country, segment, \
-     sub_segment, owner_id, client_company_id, notes, twenty_id, created_at, updated_at";
+/// The select list of [`CompanyRow`] over [`COMPANY_FROM`].
+pub const COMPANY_COLS: &str = "c.id, c.studio_id, c.name, c.website, c.location, \
+     c.country::text as country, s.segment, s.sub_segment, s.notes, s.twenty_id, c.client_since, \
+     c.created_at, greatest(c.updated_at, coalesce(s.updated_at, c.updated_at)) as updated_at";
+
+/// A company with its sales part: aliases `c` and `s`.
+pub const COMPANY_FROM: &str =
+    "app.companies c left join app.company_sales s on s.company_id = c.id";
 
 /// One `app.sales_phones` row.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -164,7 +173,7 @@ pub async fn company(
     id: SalesCompanyId,
 ) -> Result<Option<CompanyRow>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "select {COMPANY_COLS} from app.sales_companies where id = $1"
+        "select {COMPANY_COLS} from {COMPANY_FROM} where c.id = $1"
     ))
     .bind(id.as_uuid())
     .fetch_optional(conn)
@@ -271,7 +280,7 @@ pub async fn match_phone(
         "select p.id, p.company_id, p.owner_id, p.name, c.name \
          from app.sales_phones ph \
          join app.sales_people p on p.id = ph.person_id \
-         left join app.sales_companies c on c.id = p.company_id \
+         left join app.companies c on c.id = p.company_id \
          where ph.studio_id = $1 and ph.e164 = $2 and ph.valid \
          order by p.owner_id is null, ph.is_main desc, p.last_activity_at desc nulls last, \
                   p.created_at desc, p.id",
@@ -546,10 +555,11 @@ pub async fn hint_person(
     live::hint_all(conn, studio, SalesTopic::Person, Some(person.as_uuid())).await
 }
 
-/// Give a company, and everyone at it, to `to` (`None`: back to the unassigned pool). One Owner
-/// timeline entry per person whose owner changed; live hints to the old and new owners and the
-/// sales lead; an audit event when a person acted. `RowNotFound` when the context cannot write
-/// the company (a rep never moves a company they do not own, nor to someone else).
+/// Give everyone at a company to `to` (`None`: back to the unassigned pool): the sales lead's
+/// "Move everyone at this company" (15 Dec: otherwise people, not companies, are handed out).
+/// One Owner timeline entry per person whose owner changed; live hints to the old and new
+/// owners and the sales lead; an audit event when a person acted. `RowNotFound` when the
+/// context does not see the company.
 pub async fn assign_company(
     conn: &mut PgConnection,
     actor: Option<UserId>,
@@ -557,27 +567,12 @@ pub async fn assign_company(
     to: Option<UserId>,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
-    let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
-        "select studio_id, owner_id from app.sales_companies where id = $1 for update",
-    )
-    .bind(company.as_uuid())
-    .fetch_optional(&mut *conn)
-    .await?;
-    let Some((studio, old_company_owner)) = row else {
+    crate::companies::lock(conn, company.as_uuid()).await?;
+    let Some(row) = self::company(conn, company).await? else {
         return Err(sqlx::Error::RowNotFound);
     };
-    let studio = StudioId(studio);
+    let studio = StudioId(row.studio_id);
     let to_uuid = to.map(|u| u.as_uuid());
-    let updated =
-        sqlx::query("update app.sales_companies set owner_id = $2, updated_at = $3 where id = $1")
-            .bind(company.as_uuid())
-            .bind(to_uuid)
-            .bind(now)
-            .execute(&mut *conn)
-            .await?;
-    if updated.rows_affected() == 0 {
-        return Err(sqlx::Error::RowNotFound);
-    }
     let moved: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
         "with old as (select id, owner_id from app.sales_people \
                       where company_id = $1 and owner_id is distinct from $2 for update) \
@@ -591,7 +586,6 @@ pub async fn assign_company(
     .fetch_all(&mut *conn)
     .await?;
     let mut old_owners: Vec<Uuid> = moved.iter().filter_map(|(_, o)| *o).collect();
-    old_owners.extend(old_company_owner);
     old_owners.sort();
     old_owners.dedup();
     for (person, from) in &moved {
@@ -619,7 +613,7 @@ pub async fn assign_company(
                 action: "sales.owner_changed",
                 target_type: "sales_company",
                 target_id: Some(company.as_uuid()),
-                data: json!({ "from": old_company_owner, "to": to_uuid, "people": moved.len() }),
+                data: json!({ "to": to_uuid, "people": moved.len() }),
                 at: now,
             },
         )
@@ -631,8 +625,8 @@ pub async fn assign_company(
     live::hint_all(conn, studio, SalesTopic::Board, None).await
 }
 
-/// Give a person to `to`. A person at a company moves with the whole company
-/// ([`assign_company`]); a person with no company moves alone.
+/// Give a person to `to`: the person alone, wherever they work (15 Dec: leads at one company go
+/// to different reps).
 pub async fn assign_person(
     conn: &mut PgConnection,
     actor: Option<UserId>,
@@ -649,9 +643,6 @@ pub async fn assign_person(
     let Some((studio, company, from)) = row else {
         return Err(sqlx::Error::RowNotFound);
     };
-    if let Some(company) = company {
-        return assign_company(conn, actor, SalesCompanyId(company), to, now).await;
-    }
     let studio = StudioId(studio);
     let to_uuid = to.map(|u| u.as_uuid());
     if from == to_uuid {
@@ -676,8 +667,8 @@ pub async fn assign_person(
             actor,
             kind: EntryKind::Owner,
             summary: String::new(),
-            data: json!({ "from": from, "to": to_uuid }),
-            ref_id: None,
+            data: json!({ "from": from, "to": to_uuid, "company_id": company }),
+            ref_id: company,
         },
     )
     .await?;

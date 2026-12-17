@@ -67,14 +67,14 @@ test('client_gets_review_ready_on_both_channels', async ({ page, request }) => {
 	const me = await (await page.request.get('/api/me')).json();
 	const firstName = String(me.display_name).split(/\s+/)[0];
 	expect(wa[0].body[0]).toBe(firstName);
-	expect(wa[0].body[2]).toMatch(new RegExp(`V${f.client_number}$`));
+	expect(wa[0].body[2]).toMatch(new RegExp(`, Version ${f.client_number}$`));
 	// The button opens the notice: /n/{id}.
 	const notice = wa[0].url_suffix!;
 	expect(notice).toMatch(/^[0-9a-f-]{36}$/);
 
 	const emails = (await sent(request, client.email)).emails;
 	expect(emails).toHaveLength(1);
-	expect(emails[0].subject).toMatch(new RegExp(`V${f.client_number} is ready for your review$`));
+	expect(emails[0].subject).toMatch(new RegExp(`, Version ${f.client_number} is ready for you$`));
 	expect(emails[0].text).toContain(`/n/${notice}`);
 	const unsubscribe = emails[0].headers.find(([k]) => k === 'List-Unsubscribe');
 	expect(unsubscribe?.[1]).toContain('c=reviews');

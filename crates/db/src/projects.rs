@@ -37,6 +37,8 @@ pub struct StudioProject {
     pub archived_at: Option<DateTime<Utc>>,
     /// The IST day the project was created.
     pub created_on: chrono::NaiveDate,
+    /// UX D4: `date` (milestones follow their start dates, Final delivery last) or `manual`.
+    pub milestone_order: String,
 }
 
 /// A project as client users see it: id, name, the round limit and the plan state.
@@ -53,9 +55,9 @@ pub struct ClientProject {
 
 const STUDIO_SELECT: &str = "select p.id, p.code, p.name, p.client_company_id, c.name as client_company_name, \
      p.job_type, p.round_limit, p.feedback_send_mode, p.share_by, p.qc_required, p.plan_status, p.archived_at, \
-     (p.created_at at time zone 'Asia/Kolkata')::date as created_on \
+     (p.created_at at time zone 'Asia/Kolkata')::date as created_on, p.milestone_order \
      from app.projects p \
-     join app.client_companies c on c.id = p.client_company_id and c.studio_id = p.studio_id";
+     join app.companies c on c.id = p.client_company_id and c.studio_id = p.studio_id";
 
 const CLIENT_SELECT: &str = "select id, name, round_limit, plan_status, archived_at is not null as archived \
      from app.projects";
@@ -75,6 +77,21 @@ pub async fn list_studio_filtered(
     .bind(include_archived)
     .fetch_all(conn)
     .await
+}
+
+/// UX D4: how the project's milestones are ordered, `date` or `manual`. In date order they are
+/// sorted at once (and after every later change, by `app.keep_date_order`).
+pub async fn set_milestone_order(
+    conn: &mut PgConnection,
+    id: ProjectId,
+    order: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("update app.projects set milestone_order = $2 where id = $1")
+        .bind(id.as_uuid())
+        .bind(order)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }
 
 /// One project, archived or not.

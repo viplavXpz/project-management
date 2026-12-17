@@ -118,7 +118,7 @@
 			data-double-booked={o.start}
 		>
 			{#if onclash && row.kind === 'person'}
-				<button type="button" class="double-text hit" onclick={() => onclash(row.id, o.start)} aria-label={`Double-booked ${formatRange(o.start, o.end)}: give a job to someone free`}>
+				<button type="button" class="double-text hit" onclick={() => onclash(row.id, o.start)} aria-label={`Double-booked ${formatRange(o.start, o.end)}: reassign one to someone free`}>
 					{(o.e - o.s + 1) * dayWidth >= 84 ? 'Double-booked' : ''}{(o.e - o.s + 1) * dayWidth >= 170 ? ` ${formatRange(o.start, o.end)}` : ''}
 				</button>
 			{:else if (o.e - o.s + 1) * dayWidth >= 84}

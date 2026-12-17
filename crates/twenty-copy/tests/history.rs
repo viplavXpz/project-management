@@ -169,7 +169,7 @@ async fn a_note_on_two_people_lands_on_both(pool: PgPool) {
     assert_eq!(timeline(&w, "Bela Shah", "note").await.len(), 1);
     assert_eq!(first.step("notes").unwrap().created, 2);
     let notes: Option<String> =
-        sqlx::query_scalar("select notes from app.sales_companies where name = 'Brightleaf'")
+        sqlx::query_scalar("select s.notes from app.company_sales s join app.companies c on c.id = s.company_id where c.name = 'Brightleaf'")
             .fetch_one(&w.pool)
             .await
             .unwrap();
@@ -183,7 +183,7 @@ async fn a_note_on_two_people_lands_on_both(pool: PgPool) {
     let cn = again.step("company_notes").unwrap();
     assert_eq!((cn.updated, cn.unchanged), (0, 1));
     let notes2: Option<String> =
-        sqlx::query_scalar("select notes from app.sales_companies where name = 'Brightleaf'")
+        sqlx::query_scalar("select s.notes from app.company_sales s join app.companies c on c.id = s.company_id where c.name = 'Brightleaf'")
             .fetch_one(&w.pool)
             .await
             .unwrap();

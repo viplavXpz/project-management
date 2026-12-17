@@ -71,7 +71,7 @@ async function clientSaid(page: Page) {
 	if (await button.isVisible()) await button.click();
 	else {
 		await more.click();
-		await page.getByRole('menuitem', { name: 'Record client reply…' }).click();
+		await page.getByRole('menuitem', { name: "Record the client's answer…" }).click();
 	}
 	const dialog = said(page);
 	await expect(dialog.getByText('What did they say?')).toBeVisible();
@@ -186,13 +186,23 @@ test('partial_approval_then_carry_over_stays_approved @ci', async ({ page }) => 
 	await expect(page.getByTestId('approve-item')).toBeEnabled();
 });
 
-test('extra_round_at_limit_reviewer_sends_and_lead_accepts', async ({ page }) => {
+test('extra_round_at_limit_the_client_lead_sends_and_the_studio_accepts', async ({ page }) => {
 	const f = await fixture(page, { state: 'shared', round_limit: 0 });
 	await signInAs(page, f.reviewer!.email);
 	await draft(page, f, 'One more change');
 	await open(page, f);
+	// UX 12.2: a colleague who may only comment cannot ask for an extra round (the server refuses
+	// it), so the room says who can before anything is pressed, and offers no send.
+	await expect(actions(page)).toContainText(/The included rounds are used up\. .+ can ask .+ for an extra round\./);
+	await expect(send(page)).toHaveCount(0);
+	// The client lead sends it, as an extra round.
+	await signInAs(page, f.client_lead!.email);
+	await open(page, f);
 	await expect(page.getByTestId('review-lead')).toContainText('This would be an extra feedback round');
 	await send(page).click();
+	// A colleague's comment is not ticked by itself: the cost line shows once something is chosen.
+	const tick = sendDialog(page).getByRole('checkbox').first();
+	if (!(await tick.isChecked())) await tick.check();
 	await expect(sendDialog(page).getByTestId('send-cost')).toContainText(/Extra round: .* has to say yes first/);
 	await sendNow(page);
 	await expect(actions(page)).toContainText(/has to say yes to the extra round first/);
@@ -238,7 +248,9 @@ test('addressed_changes_checked_and_reopened', async ({ page }) => {
 	await page.getByTestId('composer-save').click();
 	await expect(page.getByTestId('drafts-section')).toContainText('Not sent yet (1)');
 	await expect(answers.nth(1).getByRole('button', { name: 'Not yet' })).toHaveAttribute('aria-pressed', 'true');
-	await expect(send(page)).toHaveText('Send 1 change back');
+	// D7: the button says what sending costs; its name still says what goes.
+	await expect(send(page)).toHaveText('Send for changes (uses a round)');
+	await expect(send(page)).toHaveAccessibleName(/^Send 1 change back: /);
 	await send(page).click();
 	await expect(sendDialog(page)).toContainText('1 change you said looks good');
 	await sendNow(page);
@@ -262,7 +274,7 @@ test('studio_logs_still_needs_work_and_records_looks_good', async ({ page }) => 
 	// Record: the logged comment, and one change the client said looks good.
 	await actions(page).getByTestId('record-round').click();
 	const dialog = said(page);
-	await expect(dialog.getByRole('checkbox', { name: /^Changes/ })).toBeChecked();
+	await expect(dialog.getByRole('radio', { name: /^Changes/ })).toBeChecked();
 	await expect(dialog).toContainText('Client on the call: still too light');
 	await dialog.getByText('They also checked or approved something').click();
 	await dialog.getByRole('group', { name: 'Fixes they checked' }).locator('label').filter({ hasNotText: `${reopenedTag}. ` }).first().getByRole('checkbox').check();

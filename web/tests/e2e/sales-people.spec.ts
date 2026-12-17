@@ -47,17 +47,17 @@ test('a rep searches for a person and opens them', async ({ page }) => {
 	await expect(page.getByRole('heading', { name: 'Anita Rao', level: 1 })).toBeVisible();
 });
 
-test('People is a table with a title and a count, the search and its way out, and no dot (finding 4)', async ({ page }) => {
+test('Leads (was People) is a table with a title and a count, the search and its way out, and no dot (finding 4)', async ({ page }) => {
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/people');
 	await hydrated(page);
-	await expect(page.getByRole('heading', { name: 'People', level: 1 })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Leads', level: 1 })).toBeVisible();
 	await expect(tableRows(page)).toHaveCount(8);
 	// The heading row: a rep has no Owner column (the lead's has one).
 	for (const col of ['name', 'company', 'job_title', 'status', 'follow_up', 'last_note']) await expect(head(page, col)).toBeVisible();
 	await expect(head(page, 'owner')).toHaveCount(0);
-	// The count sits beside the title; a search changes it to "1 of 8 people".
-	await expect(page.getByTestId('page-meta')).toContainText('8 people');
+	// The count sits beside the title; a search changes it to "1 of 8 leads".
+	await expect(page.getByTestId('page-meta')).toContainText('8 leads');
 	await expect(page.locator('[data-testid="table-row"] .dot')).toHaveCount(0);
 	// Each heading starts where its cells do.
 	const heads = await page.locator('[role="columnheader"]').evaluateAll((els) => els.map((e) => [e.getAttribute('data-col'), Math.round(e.getBoundingClientRect().left)] as const));
@@ -71,7 +71,7 @@ test('People is a table with a title and a count, the search and its way out, an
 	// A search says so and has a way out: emptying the box.
 	await page.getByTestId('people-search').fill('anita');
 	await expect(tableRows(page)).toHaveCount(1);
-	await expect(page.getByTestId('page-meta')).toContainText('1 of 8 people');
+	await expect(page.getByTestId('page-meta')).toContainText('1 of 8 leads');
 	await page.getByTestId('people-search').fill('');
 	await expect(tableRows(page)).toHaveCount(8);
 	// Nothing found says so, and the table is still there to search again.
@@ -92,7 +92,7 @@ test('the sales lead\'s People list has an Owner column', async ({ page }) => {
 test('the company page has no Name field, renames from its menu, and "Add website" reads as a link (finding 4)', async ({ page }) => {
 	const p = mine();
 	await signInAs(page, f.rep_a.email);
-	await page.goto(`/sales/companies/${p.company_id}`);
+	await page.goto(`/companies/${p.company_id}`);
 	await hydrated(page);
 	const title = (await page.getByRole('heading', { level: 1 }).innerText()).trim();
 	expect(title).not.toBe('');
@@ -117,7 +117,7 @@ test('the Companies list is a table with its title, count and a search that can 
 	await page.goto('/sales/companies');
 	await hydrated(page);
 	await expect(page.getByRole('heading', { name: 'Companies', level: 1 })).toBeVisible();
-	for (const col of ['name', 'people', 'owner']) await expect(head(page, col)).toBeVisible();
+	for (const col of ['name', 'stage', 'people', 'reps']) await expect(head(page, col)).toBeVisible();
 	await expect(tableRows(page).first()).toBeVisible();
 	await expect(page.getByTestId('page-meta')).toContainText('companies');
 	await page.getByTestId('company-search').fill('zzzz-nobody');
@@ -128,16 +128,24 @@ test('the Companies list is a table with its title, count and a search that can 
 	await expect(tableRows(page).first()).toBeVisible();
 });
 
-test('a rep gets no owner of a company, and the lead\'s Owner column names one', async ({ page }) => {
-	// The server sends owner_name only to a caller who sees every owner: nothing changed for a rep.
+test('a company has no owner: the table shows its stage and how many reps work it', async ({ page }) => {
+	// 15 Dec: the server sends no owner for a company, to anyone.
 	await signInAs(page, f.rep_a.email);
 	const res = await page.request.get('/api/sales/companies');
 	expect(res.ok(), await res.text()).toBeTruthy();
-	for (const c of (await res.json()).items as { owner_name: string | null }[]) expect(c.owner_name).toBeNull();
+	// The studio's clients are listed too, with nobody from sales at them (no reps): a company
+	// with people has its reps counted.
+	const items = (await res.json()).items as { owner_name?: string | null; rep_count: number; people_count: number }[];
+	expect(items.filter((c) => c.people_count > 0).length).toBeGreaterThan(0);
+	for (const c of items) {
+		expect(c.owner_name).toBeUndefined();
+		if (c.people_count > 0) expect(c.rep_count).toBeGreaterThan(0);
+	}
 	await page.goto('/sales/companies');
 	await hydrated(page);
 	await expect(tableRows(page).first()).toBeVisible();
 	await expect(head(page, 'name')).toBeVisible();
+	await expect(head(page, 'reps')).toBeVisible();
 	await expect(head(page, 'owner')).toHaveCount(0);
 });
 
@@ -157,22 +165,29 @@ test('a rep edits the job title in place and adds a note', async ({ page }) => {
 	await signInAs(page, f.rep_a.email);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	await page.getByTestId('edit-job-title').click();
+	// The details are edited in place in the Edit dialog (the brief's "Edit").
+	await page.getByTestId('person-edit').click();
+	const edit = page.getByRole('dialog', { name: /^Edit / });
+	await edit.getByTestId('edit-job-title').click();
 	await page.getByLabel('Job title').fill('Head of Marketing');
 	await page.getByLabel('Job title').press('Enter');
-	await expect(page.getByText('Head of Marketing').first()).toBeVisible();
+	await expect(edit.getByText('Head of Marketing').first()).toBeVisible();
+	await edit.getByTestId('edit-done').click();
+	await expect(edit).toHaveCount(0);
+	// The page's line under the name says it.
+	await expect(page.getByTestId('page-meta')).toContainText('Head of Marketing');
 	await page.getByTestId('note-text').fill('Liked the mixer film.');
 	await page.getByTestId('note-add').click();
 	await expect(page.getByTestId('timeline').getByText('Liked the mixer film.')).toBeVisible();
 });
 
-test('opened directly in a new page, Back goes to People', async ({ page }) => {
+test('opened directly in a new page, Back goes to Leads', async ({ page }) => {
 	const p = mine();
 	await signInAs(page, f.rep_a.email);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
 	const back = page.getByTestId('back-link');
-	await expect(back).toHaveText(/Back to People/);
+	await expect(back).toHaveText(/Back to Leads/);
 	await back.click();
 	await expect(page).toHaveURL(/\/sales\/people$/);
 });
@@ -192,10 +207,14 @@ test('a rep sets a call back for tomorrow', async ({ page }) => {
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
 	await expect(page.getByTestId('timeline').getByText('New lead → Call back')).toBeVisible();
-	await expect(page.getByTestId('person-header')).toBeVisible();
+	await expect(page.getByTestId('person-contact')).toBeVisible();
 	await expect(page.getByTestId('next-step')).toContainText('Call back');
 	// Without a date nothing is saved: Save and next is dimmed (aria-disabled, still pressable) and,
-	// pressed, asks for it.
+	// pressed, asks for it. On a lead with no plan: this one's call back tomorrow now fills the
+	// date in (CRM feedback, 14 Dec: a status that needs a follow-up starts from the plan).
+	const other = f.people.find((x) => x.owner_id === f.rep_a.id && x.id !== p.id)!;
+	await page.goto(`/sales/people/${other.id}`);
+	await hydrated(page);
 	await page.getByTestId('log-outcome').click();
 	await page.getByTestId('outcome-form').getByTestId('status-CB').click();
 	const save = page.getByTestId('outcome-form').getByTestId('wrapup-save');
@@ -225,7 +244,7 @@ test.describe('a rep in London', () => {
 		const form = page.getByTestId('outcome-form');
 		await form.getByTestId('status-MS').click();
 		await pickDate(form.getByRole('button', { name: /^Meeting day/ }), '2027-06-10');
-		await pickOption(form.getByTestId('meeting-time'), '3:00 pm');
+		await pickOption(form.getByTestId('meeting-time'), '15:00');
 		await form.getByTestId('wrapup-save').click();
 		await expect(form).toHaveCount(0);
 		await page.goto(`/sales/people/${p.id}`);
@@ -242,28 +261,44 @@ test('a rep adds a number, makes it main, removes the old one and corrects the t
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
 	const numbers = page.getByRole('group', { name: 'Numbers' });
-	const before = await numbers.getByTestId('phone-menu').count();
-	await page.getByTestId('add-number').click();
+	const phonesOf = async () =>
+		((await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { phones: { e164: string; is_main: boolean }[] }).phones;
+	const before = (await phonesOf()).length;
+	// The header shows the main number; "Add a number…" is in its menu (or a button when there is none).
+	if (before === 0) await page.getByTestId('add-number').click();
+	else {
+		await numbers.getByTestId('phone-menu').first().click();
+		await page.getByRole('menuitem', { name: 'Add a number…' }).click();
+	}
 	await page.getByTestId('add-number-raw').fill('+91 98765 00999');
 	await page.getByTestId('add-number-save').click();
 	await expect(page.getByText('Number added')).toBeVisible();
-	const added = numbers.getByTestId('phone-menu').filter({ hasText: '+919876500999' });
+	// The others are one click away: "+N more numbers".
+	const more = page.getByTestId('other-numbers');
+	await expect(more).toContainText(`+${before} more number`);
+	await more.click();
+	const list = page.getByRole('dialog', { name: 'Other numbers' });
+	const added = list.getByTestId('phone-menu').filter({ hasText: '+91 98765 00999' });
 	await expect(added).toBeVisible();
-	await expect(numbers.getByTestId('phone-menu')).toHaveCount(before + 1);
+	await expect(list.getByTestId('phone-menu')).toHaveCount(before);
 	await added.click();
 	await page.getByRole('menuitem', { name: 'Make main' }).click();
 	await expect(page.getByText('Main number changed')).toBeVisible();
-	const person = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { main_phone: string; phones: { e164: string; is_main: boolean }[] };
-	expect(person.phones.find((x) => x.is_main)?.e164).toBe('+919876500999');
-	// The old main number is removed after a confirm.
-	const old = numbers.getByTestId('phone-menu').filter({ hasNotText: '+919876500999' }).first();
-	if ((await old.count()) > 0) {
+	const phones = await phonesOf();
+	expect(phones.find((x) => x.is_main)?.e164).toBe('+919876500999');
+	await expect(numbers.getByTestId('phone-menu').first()).toContainText('+91 98765 00999');
+	// The old main number (now one of the others) is removed after a confirm.
+	if (before > 0) {
+		const others = page.getByRole('dialog', { name: 'Other numbers' });
+		if (!(await others.isVisible())) await page.getByTestId('other-numbers').click();
+		const old = others.getByTestId('phone-menu').first();
 		await old.click();
 		await page.getByRole('menuitem', { name: 'Remove the number…' }).click();
 		await page.getByRole('button', { name: 'Remove' }).click();
 		await expect(page.getByText('Number removed')).toBeVisible();
 	}
-	// The time zone is corrected in place.
+	// The time zone is corrected in place (in the Edit dialog).
+	await page.getByTestId('person-edit').click();
 	await pickOption(page.getByTestId('edit-time-zone'), 'Europe/London');
 	await expect(page.getByText('Time zone set to Europe/London')).toBeVisible();
 	await expect(page.getByTestId('edit-time-zone')).toContainText('Europe/London');
@@ -288,7 +323,7 @@ test('the sales lead moves unassigned people to a rep, who then has them', async
 	await pickOption(page.locator('#bulk-value-owner'), 'Ravi Rep');
 	await page.getByTestId('bulk-apply').click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Change' }).click();
-	await expect(page.getByText(/Owner changed for \d+ (person|people)/)).toBeVisible();
+	await expect(page.getByText(/Rep changed for \d+ leads?/)).toBeVisible();
 
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/people');
@@ -313,7 +348,7 @@ test('the phone menu opens with the keyboard and Copy number copies the number',
 test('the company page lists the colleagues and adds one', async ({ page }) => {
 	const p = mine();
 	await signInAs(page, f.rep_a.email);
-	await page.goto(`/sales/companies/${p.company_id}`);
+	await page.goto(`/companies/${p.company_id}`);
 	await hydrated(page);
 	await expect(page.getByTestId('company-people').getByRole('link')).toHaveCount(4);
 	await page.getByTestId('add-colleague').click();
@@ -328,9 +363,9 @@ test('at phone width each status sits beside its own person', async ({ page }) =
 	await page.setViewportSize({ width: 390, height: 844 });
 	const p = mine();
 	await signInAs(page, f.rep_a.email);
-	await page.goto(`/sales/companies/${p.company_id}`);
+	await page.goto(`/companies/${p.company_id}`);
 	await hydrated(page);
-	const rows = page.getByTestId('company-people').getByRole('listitem');
+	const rows = page.getByTestId('colleague-row');
 	await expect(rows).toHaveCount(4);
 	for (let i = 0; i < 4; i++) {
 		const row = rows.nth(i);
@@ -345,7 +380,7 @@ test('at phone width each status sits beside its own person', async ({ page }) =
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-test('adding someone who is another rep\'s says only that the company is with the sales team', async ({ page }) => {
+test('adding someone who is another rep\'s says only that the number is with the sales team', async ({ page }) => {
 	const theirs = f.people.find((p) => p.owner_id === f.rep_b.id)!;
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/people');
@@ -354,7 +389,8 @@ test('adding someone who is another rep\'s says only that the company is with th
 	await page.getByTestId('new-name').fill('Someone New');
 	await page.getByTestId('new-phone').fill(theirs.phone);
 	await page.getByTestId('new-save').click();
-	await expect(page.getByText('This company is already with the sales team. Ask the sales lead.')).toBeVisible();
+	// UX 9.2: the duplicate is the number, not the company.
+	await expect(page.getByText('This number or email is already with the sales team. Ask the sales lead.')).toBeVisible();
 	await expect(page.getByTestId('open-existing')).toHaveCount(0);
 });
 

@@ -195,7 +195,7 @@ pub async fn header(
 ) -> Result<Option<ExportHeader>, sqlx::Error> {
     let row: Option<(String, String, String)> = sqlx::query_as(
         "select p.code, p.name, c.name from app.projects p \
-         join app.client_companies c on c.id = p.client_company_id \
+         join app.companies c on c.id = p.client_company_id \
          where p.id = $1",
     )
     .bind(project.as_uuid())

@@ -13,7 +13,7 @@
 	import Brand from '$lib/ui/Brand.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
-	import { CHEVRON_DOWN, CHEVRON_UP, SEARCH, SIDEBAR_FOLD, SIDEBAR_OPEN } from '$lib/ui/icons';
+	import { CHEVRON_DOWN, CHEVRON_RIGHT, CHEVRON_UP, SEARCH, SIDEBAR_FOLD, SIDEBAR_OPEN } from '$lib/ui/icons';
 	import { scrollHintY } from '$lib/ui/scroll-hint';
 	import type { MenuEntry } from '$lib/ui/types';
 	import { countView, type NavCounts } from './counts.svelte';
@@ -68,6 +68,38 @@
 
 	const uid = $props.id();
 	const foldName = $derived(folded ? 'Open the sidebar' : 'Fold the sidebar');
+
+	// Review 3.2: in Settings each group folds, so the menu fits a 1366x768 laptop. The open page's
+	// group is always open; another opens when its heading is pressed, and stays as the person left
+	// it (this browser). Folded to the rail, every icon shows.
+	const GROUPS_KEY = 'xp.settings.groups';
+	function readGroups(): Record<string, boolean> {
+		try {
+			return JSON.parse(localStorage.getItem(GROUPS_KEY) ?? '{}') as Record<string, boolean>;
+		} catch {
+			return {};
+		}
+	}
+	let chosen = $state<Record<string, boolean>>({});
+	// Read after hydration, so the server's page and the browser's first draw agree.
+	$effect(() => {
+		chosen = readGroups();
+	});
+	const folds = $derived(mode === 'settings' && !folded);
+	function isOpen(g: NavGroup): boolean {
+		if (!folds || !g.heading || g.items.some((i) => i.current)) return true;
+		return chosen[g.heading] ?? false;
+	}
+	function toggleGroup(g: NavGroup) {
+		chosen = { ...chosen, [g.heading]: !isOpen(g) };
+		try {
+			localStorage.setItem(GROUPS_KEY, JSON.stringify(chosen));
+		} catch {
+			// Not kept: it stays this way on this page.
+		}
+	}
+	/** A folded group still says that something inside it has a number. */
+	const marked = (g: NavGroup) => g.items.some((i) => countView(i.count, counts, problems) !== null);
 </script>
 
 <aside class="sidebar" class:folded data-sidebar data-folded={folded}>
@@ -105,11 +137,18 @@
 				</div>
 			{/if}
 			{#each groups as g, i (i)}
-				{#if folded && i > 0}<div class="sep" aria-hidden="true"></div>{/if}
-				{#if g.heading}
-					<p class="grp" class:sr-only={folded} id="{uid}-g{i}" data-keep-with-next>{g.heading}</p>
+				{#if folded && i > 0}<div class="sep" class:area={!!g.area && g.area !== groups[i - 1]?.area} aria-hidden="true"></div>{/if}
+				{#if g.heading && folds && !g.items.some((it) => it.current)}
+					{@const open = isOpen(g)}
+					<div class="grp-h" data-keep-with-next>
+						<button type="button" class="grp grp-btn" id="{uid}-g{i}" aria-expanded={open} aria-controls="{uid}-l{i}" onclick={() => toggleGroup(g)} data-testid="settings-group-toggle">
+							<Icon path={open ? CHEVRON_DOWN : CHEVRON_RIGHT} size={14} />{g.heading}{#if !open && marked(g)}<span class="grp-dot" aria-hidden="true"></span><span class="sr-only">, something waits inside</span>{/if}
+						</button>
+					</div>
+				{:else if g.heading}
+					<p class="grp" class:sr-only={folded} class:area={i > 0 && !!g.area && g.area !== groups[i - 1]?.area} id="{uid}-g{i}" data-keep-with-next>{g.heading}</p>
 				{/if}
-				<ul aria-labelledby={g.heading ? `${uid}-g${i}` : undefined}>
+				<ul id="{uid}-l{i}" aria-labelledby={g.heading ? `${uid}-g${i}` : undefined} hidden={!isOpen(g)}>
 					{#each g.items as item (item.id)}
 						<li><SidebarItem {item} view={countView(item.count, counts, problems)} {folded} /></li>
 					{/each}
@@ -308,10 +347,51 @@
 		color: var(--text);
 		font: var(--t-label);
 	}
-	.menu > ul + .grp {
+	.menu > ul + .grp,
+	.menu > ul + .grp-h {
 		margin-top: var(--space-2);
 		padding-top: var(--space-3);
 		border-top: 1px solid var(--border);
+	}
+	/* Where studio work ends and sales starts (review 5.6): a stronger line, more room. */
+	.menu > ul + .grp.area {
+		margin-top: var(--space-3);
+		border-top: 1px solid var(--control-line);
+	}
+	.sep.area {
+		background: var(--control-line);
+	}
+	/* A Settings group's heading is its fold button (review 3.2). */
+	.grp-h {
+		margin: 0;
+		font: inherit;
+	}
+	.grp-btn {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		width: 100%;
+		min-height: var(--hit-s);
+		padding: 4px 10px;
+		border: 0;
+		border-radius: var(--radius-input);
+		background: none;
+		text-align: left;
+		cursor: pointer;
+	}
+	.grp-btn:hover {
+		background: var(--surface-2);
+		color: var(--text-strong);
+	}
+	.grp-dot {
+		width: 6px;
+		height: 6px;
+		margin-left: auto;
+		border-radius: 50%;
+		background: var(--text-strong);
+	}
+	ul[hidden] {
+		display: none;
 	}
 	.menu > .grp:first-child,
 	.back + .grp {

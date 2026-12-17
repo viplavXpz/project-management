@@ -29,24 +29,24 @@ test('the status form says Stage, never Lane', async ({ page }) => {
 	await expect(page.getByText(/\blane\b/i)).toHaveCount(0);
 });
 
-test('the reasons box takes the width of the page, and board rules never break inside a phrase', async ({ page }) => {
+test('the Waiting for list takes the width of the page, and the board rules fit a phone', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await page.setViewportSize({ width: 1280, height: 800 });
 	await open(page, '/settings/sales/reasons');
-	const area = page.locator('textarea');
-	await expect(area).toBeVisible();
-	expect((await area.boundingBox())!.width).toBeGreaterThan(400);
+	// D3 (16 Dec): the reasons for closing are the closed statuses now, so the page holds only the
+	// "Waiting for" list, and no reasons box.
+	await expect(page.getByRole('heading', { name: 'Waiting for', level: 1 })).toBeVisible();
+	await expect(page.getByRole('textbox', { name: /^Reasons offered when a lead/ })).toHaveCount(0);
+	const list = page.getByRole('list', { name: /^What a next action can wait for/ });
+	await expect(list).toBeVisible();
+	expect((await list.boundingBox())!.width).toBeGreaterThan(400);
 
 	await page.setViewportSize({ width: 390, height: 844 });
 	await open(page, '/settings/sales/board');
-	const lines = await page.locator('.rule .nw').evaluateAll((els) =>
-		els.map((e) => {
-			const r = e.getClientRects();
-			return r.length;
-		})
-	);
-	expect(lines.length).toBeGreaterThan(0);
-	for (const n of lines) expect(n, 'a phrase that stays together is one line box').toBe(1);
+	// 15 Dec: each rule is a row (label and hint, then its box), no longer a sentence with phrases
+	// kept together; on a phone the rows fit with no sideways scroll.
+	await expect(page.getByTestId('rule-pickup')).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
 test('the Imports button says why it is greyed', async ({ page }) => {
@@ -90,14 +90,14 @@ test('Numbers: heading with a count pill, and the column words are on the page f
 	await expect(means.getByText('Calls somebody answered')).toBeVisible();
 });
 
-test('the day settings have two short hour labels, side by side with the same words', async ({ page }) => {
+test('the day settings have two short hour labels, in rows with their boxes at the same right edge', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await open(page, '/settings/sales/day');
 	await expect(page.getByText('Working hours start', { exact: true })).toBeVisible();
 	await expect(page.getByText('Working hours end', { exact: true })).toBeVisible();
 	const a = (await page.getByTestId('day-start').boundingBox())!;
 	const b = (await page.getByTestId('day-end').boundingBox())!;
-	expect(Math.abs(a.y - b.y)).toBeLessThan(2);
+	expect(Math.abs(a.x + a.width - (b.x + b.width))).toBeLessThan(2);
 });
 
 test('the People search placeholder fits its box for a lead at 1280', async ({ page }) => {
@@ -139,7 +139,7 @@ test('a fresh lead on Today says the job title the server now sends', async ({ p
 test('the company page has one "..." menu, with Rename and Mark onboarded in it', async ({ page }) => {
 	const p = f.people.find((x) => x.owner_id === f.rep_a.id)!;
 	await signInAs(page, f.rep_a.email);
-	await open(page, `/sales/companies/${p.company_id}`);
+	await open(page, `/companies/${p.company_id}`);
 	await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 	const menus = page.getByRole('button', { name: /^More for/ });
 	await expect(menus).toHaveCount(1);

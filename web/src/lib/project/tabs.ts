@@ -24,6 +24,6 @@ export function projectTabs(
 	if (side === 'studio' && allow.versions !== false) list.push({ label: 'Versions', href: `${base}/versions`, current: at('versions') });
 	list.push({ label: 'Files', href: `${base}/files`, current: at('files') });
 	list.push({ label: 'History', href: `${base}/history`, current: at('history') });
-	if (allow.people !== false) list.push({ label: 'People', href: `${base}/people`, current: at('people') });
+	if (allow.people !== false) list.push({ label: 'Team', href: `${base}/people`, current: at('people') });
 	return list;
 }

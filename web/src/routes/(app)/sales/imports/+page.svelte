@@ -26,6 +26,7 @@
 
 	const isFile = $derived(!!preview && preview.columns.length > 0);
 	const mappingProblems = $derived(isFile ? mappingErrors(mapping) : []);
+	const shownProblems = $derived(isFile ? problems.filter((p) => !mappingProblems.includes(p)) : problems);
 	const ready = $derived(!!preview && (!isFile || canStart(mapping)) && !busy);
 
 	function begin(p: ImportPreview) {
@@ -85,12 +86,23 @@
 <PageHeader title="Imports" meta="Bring in a list from Apollo or a spreadsheet. Nothing is added until you start." />
 
 {#if !preview}
-	<ImportStart onpreview={begin} />
+	<ImportStart onpreview={begin} apolloSetUp={data.apolloSetUp} />
 {:else}
 	<section class="step" aria-labelledby="check-h" data-testid="import-check-step">
 		<h2 id="check-h">{preview.file_name ?? 'Apollo list'}: {preview.rows.toLocaleString('en-US')} rows</h2>
 		{#if counts}
-			<PreviewCounts {counts} problems={isFile ? problems.filter((p) => !mappingProblems.includes(p)) : problems} bind:keepWithoutNumber={keep} />
+			<PreviewCounts {counts} bind:keepWithoutNumber={keep} />
+		{/if}
+		{#if isFile}
+			<div class="fold"><MappingFold columns={preview.columns} bind:mapping /></div>
+		{/if}
+		{#if shownProblems.length}
+			<section class="problems" aria-labelledby="problems-h" data-testid="import-problems">
+				<h3 id="problems-h">Problems by row</h3>
+				<ul>
+					{#each shownProblems as p (p)}<li>{p}</li>{/each}
+				</ul>
+			</section>
 		{/if}
 		<Field label="List name" hint="People of this import are put on this list.">
 			{#snippet children(a)}
@@ -107,9 +119,6 @@
 			</button>
 			<button type="button" class="btn quiet" onclick={cancel}>Choose another</button>
 		</div>
-		{#if isFile}
-			<div class="fold"><MappingFold columns={preview.columns} bind:mapping /></div>
-		{/if}
 	</section>
 {/if}
 
@@ -134,9 +143,14 @@
 		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
-	/* The Columns box is its own block, not part of the buttons: a clear gap above it at every
-	   width. */
-	.fold {
-		margin-top: var(--space-2);
+	.problems h3 {
+		margin: 0 0 var(--space-1);
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.problems ul {
+		margin: 0;
+		padding-left: var(--space-5);
+		color: var(--text-2);
 	}
 </style>

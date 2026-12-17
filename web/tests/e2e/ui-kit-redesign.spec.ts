@@ -15,11 +15,14 @@ async function axe(page: Page, what: string, within = 'html') {
 	expect(await withoutTopBarOverlap(page, results.violations), what).toEqual([]);
 }
 
-async function big(locator: Locator, what: string) {
+// Control sizes: 44 px on a phone (under 768 wide); on a desktop 36 px (a control) or 32 px (an icon button).
+async function big(locator: Locator, what: string, kind: 'control' | 'icon' = 'control') {
 	const box = await locator.boundingBox();
 	expect(box, what).not.toBeNull();
-	expect(box!.height, `${what} height`).toBeGreaterThanOrEqual(44 - 0.01);
-	expect(box!.width, `${what} width`).toBeGreaterThanOrEqual(44 - 0.01);
+	const phone = (locator.page().viewportSize()?.width ?? 1280) < 768;
+	const min = phone ? 44 : kind === 'icon' ? 32 : 36;
+	expect(box!.height, `${what} height`).toBeGreaterThanOrEqual(min - 0.01);
+	expect(box!.width, `${what} width`).toBeGreaterThanOrEqual(min - 0.01);
 }
 
 const toast = (page: Page, text: string) => page.getByTestId('toast').filter({ hasText: text });
@@ -46,7 +49,8 @@ for (const [name, size] of [
 		test(`${name}: top_bar_is_one_row_and_the_account_menu_opens`, async ({ page }) => {
 			const bar = page.getByTestId('kit-topbar').getByTestId('top-bar');
 			expect((await bar.boundingBox())!.height).toBeLessThanOrEqual(56);
-			await big(bar.getByTestId('account'), 'account');
+			// The account is an icon button (.btn.icon, --hit-icon).
+			await big(bar.getByTestId('account'), 'account', 'icon');
 			await big(bar.getByRole('link', { name: 'Back to Alpha' }), 'back');
 			await bar.getByTestId('account').click();
 			const menu = page.getByRole('menu');
@@ -61,7 +65,7 @@ for (const [name, size] of [
 			const head = page.getByTestId('kit-header');
 			await expect(head.getByRole('heading', { level: 1, name: 'Alpha' })).toHaveAttribute('tabindex', '-1');
 			const more = head.getByRole('button', { name: 'More for Alpha' });
-			await big(more, 'more');
+			await big(more, 'more', 'icon');
 			await more.focus();
 			await page.keyboard.press('Enter');
 			await expect(page.getByRole('menuitem')).toHaveText(['Edit details', 'Archive']);
@@ -89,7 +93,7 @@ for (const [name, size] of [
 			await expect(page.getByTestId('r-last')).toHaveText('up m1');
 			await expect(page.getByTestId('side-panel')).toHaveCount(0);
 			const box = (await row.boundingBox())!;
-			expect(box.height).toBeGreaterThanOrEqual(phone ? 64 : 56);
+			expect(box.height).toBeGreaterThanOrEqual(phone ? 64 : 48);
 			await row.click({ position: { x: box.width * 0.4, y: box.height - 8 } });
 			await expect(page.getByTestId('side-panel')).toBeVisible();
 			await expect(page).toHaveURL(/\?open=m1$/);

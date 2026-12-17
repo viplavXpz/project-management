@@ -89,3 +89,25 @@ export function flagKeyboard(
 		cover(null);
 	};
 }
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Tab and Shift+Tab go round inside `box` (review 13.4): a box that is not modal (the review
+ * room's comment box, where the picture stays usable) still never sends the keyboard to the top
+ * of the page. Use as the box's `onkeydown`.
+ */
+export function loopTab(event: KeyboardEvent, box: HTMLElement | null | undefined): void {
+	if (event.key !== 'Tab' || !box) return;
+	const all = Array.from(box.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null || el === document.activeElement);
+	if (all.length === 0) return;
+	const first = all[0];
+	const last = all[all.length - 1];
+	if (!event.shiftKey && document.activeElement === last) {
+		event.preventDefault();
+		first.focus();
+	} else if (event.shiftKey && document.activeElement === first) {
+		event.preventDefault();
+		last.focus();
+	}
+}

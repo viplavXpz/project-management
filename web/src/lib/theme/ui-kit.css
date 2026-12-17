@@ -164,7 +164,7 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-3);
-	min-height: 44px;
+	min-height: var(--hit);
 	padding: var(--space-2) var(--space-3);
 	border-radius: var(--radius-s);
 	cursor: pointer;
@@ -214,7 +214,7 @@
 	gap: var(--space-2);
 	width: 100%;
 	min-height: var(--hit);
-	padding: 0 var(--space-3);
+	padding: 0 14px;
 	background: var(--surface-2);
 	color: var(--text-strong);
 	border: 1px solid var(--control-line);
@@ -272,13 +272,13 @@ input.ui-field {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 44px;
+	width: var(--hit);
 	background: transparent;
 	border: 0;
 	cursor: pointer;
 }
 .ui-combo input.ui-field {
-	padding-inline-end: 44px;
+	padding-inline-end: var(--hit);
 }
 .ui-chips {
 	display: flex;
@@ -292,7 +292,7 @@ input.ui-field {
 	display: inline-flex;
 	align-items: center;
 	gap: var(--space-1);
-	min-height: 44px;
+	min-height: var(--hit);
 	padding: 0 var(--space-3);
 	background: var(--surface-3);
 	color: var(--text-strong);
@@ -345,7 +345,7 @@ input.ui-field {
 }
 .ui-tabs__tab {
 	flex: none;
-	min-height: 44px;
+	min-height: var(--hit);
 	padding: 0 var(--space-4);
 	background: transparent;
 	color: var(--text-2);
@@ -447,6 +447,11 @@ input.ui-field {
 .ui-cal__day[data-ist-today] {
 	border-color: var(--text-2);
 }
+/* A studio holiday: hatched, as on the Schedule (UX 10.10). */
+.ui-cal__day[data-holiday]:not([data-selected]) {
+	background-image: repeating-linear-gradient(135deg, transparent 0 5px, var(--border) 5px 6px);
+	color: var(--text-2);
+}
 .ui-cal__day:hover:not([data-selected]):not([data-disabled]):not([data-unavailable]) {
 	background: var(--surface-3);
 }
@@ -459,6 +464,22 @@ input.ui-field {
 }
 .ui-cal__day[data-highlighted]:not([data-selected]) {
 	background: var(--surface-3);
+}
+/* A chosen range reads as one band (UX review 7.4): the days between the first and the last are a
+   light, square-cornered fill that meets its neighbours; the ends keep their rounded outer side. */
+.ui-cal--range .ui-cal__day[data-selected]:not([data-selection-start]):not([data-selection-end]) {
+	border-radius: 0;
+	background: var(--surface-3);
+	color: var(--text-strong);
+	font-weight: 400;
+}
+.ui-cal--range .ui-cal__day[data-selection-start]:not([data-selection-end]) {
+	border-top-right-radius: 0;
+	border-bottom-right-radius: 0;
+}
+.ui-cal--range .ui-cal__day[data-selection-end]:not([data-selection-start]) {
+	border-top-left-radius: 0;
+	border-bottom-left-radius: 0;
 }
 .ui-cal__day[data-disabled],
 .ui-cal__day[data-unavailable] {

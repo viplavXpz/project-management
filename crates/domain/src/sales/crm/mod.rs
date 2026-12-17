@@ -2,7 +2,9 @@
 //!
 //! Pure rules only; the SQL lives in `db::sales::crm`.
 
+pub mod brief;
 pub mod dupe;
+pub mod industry;
 pub mod record;
 pub mod search;
 pub mod wrapup;

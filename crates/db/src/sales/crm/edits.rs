@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::status::{StatusFail, check_reason};
+use super::status::{StatusFail, with_reason};
 use crate::sales::day;
 use crate::sales::people::{self, Before};
 use crate::sales::timeline::{ENTRY_COLS, EntryRow};
@@ -327,8 +327,8 @@ pub async fn change_outcome(
                 .await?
                 .ok_or(StatusError::UnknownStatus)?;
             plain_change(&before.status, &req.code)?;
-            check_reason(&before.status, &def, req)?;
-            Some(apply_status(&def, req)?)
+            let req = with_reason(&before.status, &def, req)?;
+            Some(apply_status(&def, &req)?)
         }
         None => None,
     };

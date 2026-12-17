@@ -27,6 +27,8 @@
 		decisionWaits,
 		canRecord,
 		ready,
+		lead = null,
+		me = '',
 		dirty = $bindable(false)
 	}: {
 		projectId: string;
@@ -40,8 +42,16 @@
 		decisionWaits: boolean;
 		canRecord: boolean;
 		ready: boolean;
+		/** UX 10.9: who leads the project, for whoever does not see the studio list. */
+		lead?: { user_id: string; name: string } | null;
+		/** The reader. */
+		me?: string;
 		dirty?: boolean;
 	} = $props();
+	/** UX 10.7: what someone is on this project, after their role. */
+	const tags = (p: StudioProjectPerson) =>
+		[p.role_name, p.creator ? 'made this project' : '', p.contact ? 'the client’s contact' : ''].filter(Boolean).join(', ');
+	const members = $derived((studioPeople ?? []).some((p) => !p.reaches_all));
 
 	const mutator = useMutator();
 	const NO_CONFIRMER = $derived(
@@ -198,7 +208,7 @@
 		}
 	}
 
-	const warning = $derived(contact ? contactWarning(contact.contact) : '');
+	const warning = $derived(contact ? contactWarning(contact.contact, contact.client_sees) : '');
 	const contactOptions = $derived((contact?.candidates ?? []).map((c) => ({ value: c.user_id, label: c.name })));
 	const contactId = $derived(contact?.contact?.user_id ?? '');
 </script>
@@ -212,13 +222,20 @@
 			<ul>
 				{#each studioPeople as p (p.user_id)}
 					<li data-testid="studio-person">
-						<div class="who"><strong>{p.name}</strong>{#if p.is_freelancer}<span class="small">Freelancer</span>{/if}</div>
-						<OverflowMenu label="More for {p.name}" items={[{ label: 'Remove from project', danger: true, onselect: () => void removeStudio(p) }]} />
+						<div class="who"><strong>{p.name}</strong><span class="small">{tags(p)}{#if p.is_freelancer && !/freelancer/i.test(p.role_name)}, freelancer{/if}</span></div>
+						{#if !p.reaches_all}
+							<OverflowMenu label="More for {p.name}" items={[{ label: 'Remove from project', danger: true, onselect: () => void removeStudio(p) }]} />
+						{/if}
 					</li>
 				{/each}
 			</ul>
 		{/if}
-		<p class="small">Their access ends with their last work here.</p>
+		{#if members}<p class="small">Artists and freelancers lose access with their last work here.</p>{/if}
+	</section>
+{:else if lead}
+	<section aria-labelledby="people-lead-h" data-testid="project-lead">
+		<h2 id="people-lead-h">{lead.user_id === me ? 'You lead this project' : 'Your lead'}</h2>
+		{#if lead.user_id !== me}<p><strong>{lead.name}</strong> leads this project. Ask them about the plan, the client and what to work on.</p>{/if}
 	</section>
 {/if}
 
@@ -286,8 +303,9 @@
 		{:else}
 			<p data-testid="contact-readonly">{contact.contact ? contact.contact.name : 'No contact set.'}</p>
 		{/if}
-		{#if warning}<p class="small" data-testid="contact-warning">{warning}</p>{/if}
-		<p class="small">The client sees this person's name and an email button.</p>
+		<!-- UX 10.7: one line, the true one: the warning when there is no contact, else what the client sees. -->
+		{#if warning}<p class="small" data-testid="contact-warning">{warning}</p>
+		{:else}<p class="small">The client sees this person's name and an email button.</p>{/if}
 	</section>
 {/if}
 

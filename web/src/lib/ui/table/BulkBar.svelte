@@ -55,7 +55,8 @@
 		onselectall,
 		onclear,
 		onapply,
-		onundo
+		onundo,
+		extra
 	}: {
 		/** Rows ticked (or, with `allMatching`, the matching rows). */
 		count: number;
@@ -70,6 +71,8 @@
 		onapply: (field: BulkField, value: unknown) => Promise<BulkResult>;
 		/** Puts every row of that change back. */
 		onundo?: (result: BulkResult) => Promise<void> | void;
+		/** More actions on the ticked rows, after the field buttons (People: "Find numbers and emails"). */
+		extra?: Snippet;
 	} = $props();
 
 	const n = (v: number) => v.toLocaleString('en-GB');
@@ -120,7 +123,7 @@
 		{#each fields as field (field.id)}
 			<Popover open={openId === field.id} onOpenChange={(o) => toggle(field.id, o)} label={words(field)} align="start" side="top">
 				{#snippet trigger({ props })}
-					<button {...props} type="button" class="btn" data-testid={`bulk-${field.id}`}>{words(field)}</button>
+					<button {...props} type="button" class="btn quiet" data-testid={`bulk-${field.id}`}>{words(field)}</button>
 				{/snippet}
 				<div class="panel">
 					{#if tooMany}
@@ -140,6 +143,7 @@
 				</div>
 			</Popover>
 		{/each}
+		{#if extra}{@render extra()}{/if}
 		{#if canSelectAll}
 			<button type="button" class="btn text" onclick={onselectall} data-testid="bulk-all">Select all {n(matching ?? 0)} matching</button>
 		{/if}

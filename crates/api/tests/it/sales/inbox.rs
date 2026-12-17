@@ -622,7 +622,7 @@ async fn sending_to_an_unassigned_row_needs_a_claim(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_claim_takes_the_whole_company(pool: PgPool) {
+async fn a_claim_takes_only_that_person(pool: PgPool) {
     let W { h, w } = world(pool).await;
     let mut c = h.db.admin.acquire().await.unwrap();
     let co = fx::company(&mut c, w.studio, None, "Brightleaf")
@@ -657,21 +657,16 @@ async fn a_claim_takes_the_whole_company(pool: PgPool) {
             .0,
         StatusCode::OK
     );
-    let owners: Vec<Option<uuid::Uuid>> =
-        sqlx::query_scalar("select owner_id from app.sales_people where id in ($1, $2)")
-            .bind(anita.as_uuid())
-            .bind(ben.as_uuid())
-            .fetch_all(&h.db.admin)
-            .await
-            .unwrap();
-    assert_eq!(owners, [Some(w.rep_a.as_uuid()), Some(w.rep_a.as_uuid())]);
-    let company_owner: Option<uuid::Uuid> =
-        sqlx::query_scalar("select owner_id from app.sales_companies where id = $1")
-            .bind(co.as_uuid())
-            .fetch_one(&h.db.admin)
-            .await
-            .unwrap();
-    assert_eq!(company_owner, Some(w.rep_a.as_uuid()));
+    let owners: Vec<Option<uuid::Uuid>> = sqlx::query_scalar(
+        "select owner_id from app.sales_people where id in ($1, $2) order by name",
+    )
+    .bind(anita.as_uuid())
+    .bind(ben.as_uuid())
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    // People, not companies (15 Dec): Ben stays with nobody.
+    assert_eq!(owners, [Some(w.rep_a.as_uuid()), None]);
 }
 
 /// An unknown caller's lead, made as a missed call makes it (system context).

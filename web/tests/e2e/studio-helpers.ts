@@ -25,9 +25,9 @@ export async function chooseFrom(where: Page | Locator, menu: string, item: stri
 	await page.getByRole('menuitem', { name: item }).click();
 }
 
-/** The People page (a tab like the others since the 13 Dec screen review; the invitation is behind "Invite someone"). */
+/** The Team page (UX 2.1: the project tab is "Team") (a tab like the others since the 13 Dec screen review; the invitation is behind "Invite someone"). */
 export async function openPeople(page: Page): Promise<Locator> {
-	await page.getByTestId('project-tab-people').click();
+	await page.getByTestId('project-tab-team').click();
 	await expect(page).toHaveURL(/\/people$/);
 	await expect(page.getByRole('heading', { name: 'Studio people on this project' }).or(page.getByTestId('contact-setting')).first()).toBeVisible();
 	return page.locator('main');
@@ -59,9 +59,9 @@ export async function openSaid(page: Page): Promise<Locator> {
 	return dialog;
 }
 
-/** Tick answers, say how, write a note and record. */
+/** Choose answers, say how, write a note and record. */
 export async function recordSaid(dialog: Locator, answers: (string | RegExp)[], how: string, note?: string) {
-	for (const a of answers) await dialog.getByRole('checkbox', { name: a }).check();
+	for (const a of answers) await dialog.getByRole('radio', { name: a }).check();
 	await dialog.getByRole('radio', { name: how }).check();
 	if (note) await dialog.getByLabel('Note for the record').fill(note);
 	await dialog.getByTestId('said-record').click();

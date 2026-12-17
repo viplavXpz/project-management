@@ -452,7 +452,8 @@ async fn finals_released_then_withdrawn_while_held_say_only_withdrawn(pool: PgPo
         .map(|m| m.subject)
         .collect();
     assert_eq!(mails.len(), 1, "{mails:?}");
-    assert!(mails[0].contains("took back"), "{mails:?}");
+    // UX review 11.5, 11.6: "replaced", as the portal says it.
+    assert!(mails[0].contains("was replaced"), "{mails:?}");
 }
 
 // ---- NOTIFY-6 -------------------------------------------------------------------------------

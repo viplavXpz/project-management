@@ -79,7 +79,7 @@ test('a message appears in the Inbox without a reload and the count goes up @int
 	await incoming(request, p.phone, 'Hello, I would like to hear more');
 	await expect(page.getByTestId('inbox-row').filter({ hasText: p.name })).toBeVisible();
 	await expect(inboxItem).toHaveAccessibleName(countName('Inbox', 1));
-	await expect(page).toHaveTitle('Inbox (1)');
+	await expect(page).toHaveTitle('(1) Inbox · Sales');
 	// Nothing in the page title names anyone.
 	expect(await page.title()).not.toContain(p.name);
 });

@@ -17,7 +17,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::audit::{self, AuditEntry};
-use crate::sales::crm::status::{StatusFail, change_status, check_reason};
+use crate::sales::crm::status::{StatusFail, change_status, with_reason};
 use crate::sales::crm::write;
 use crate::sales::{people, timeline};
 
@@ -113,14 +113,13 @@ struct Row {
     parked_at: Option<DateTime<Utc>>,
     list_id: Option<Uuid>,
     owner_id: Option<Uuid>,
-    company_id: Option<Uuid>,
 }
 
 async fn load_rows(conn: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Row>, sqlx::Error> {
     sqlx::query_as(
         "select id, status, lane, follow_up_on, follow_up_time, follow_up_action, waiting_for, \
                 meeting_at, meeting_remarks, lost_reason, tries, next_try_at, parked_at, list_id, \
-                owner_id, company_id \
+                owner_id \
          from app.sales_people where id = any($1) order by id for update",
     )
     .bind(ids)
@@ -237,12 +236,11 @@ async fn company_updated_at(
     conn: &mut PgConnection,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, (DateTime<Utc>, Option<Uuid>)>, sqlx::Error> {
-    let rows: Vec<(Uuid, DateTime<Utc>, Option<Uuid>)> = sqlx::query_as(
-        "select id, updated_at, owner_id from app.sales_companies where id = any($1)",
-    )
-    .bind(ids)
-    .fetch_all(conn)
-    .await?;
+    let rows: Vec<(Uuid, DateTime<Utc>, Option<Uuid>)> =
+        sqlx::query_as("select id, updated_at, null::uuid from app.companies where id = any($1)")
+            .bind(ids)
+            .fetch_all(conn)
+            .await?;
     Ok(rows.into_iter().map(|(i, u, o)| (i, (u, o))).collect())
 }
 
@@ -268,7 +266,6 @@ pub async fn apply(
     let mut already = 0usize;
     let mut needs_date = 0usize;
     let mut todo: Vec<&Row> = Vec::new();
-    let mut moved_companies: Vec<Uuid> = Vec::new();
 
     // The whole-request rules first: they do not depend on the person (a status needing a
     // date), so one refusal reads as one sentence.
@@ -307,8 +304,8 @@ pub async fn apply(
             Change::Status(req) => {
                 let def = def.as_ref().expect("def");
                 plain_change(&r.status, &req.code).map_err(StatusFail::from)?;
-                check_reason(&r.status, def, req)?;
-                let w = apply_status(def, req).map_err(StatusFail::from)?;
+                let req = with_reason(&r.status, def, req)?;
+                let w = apply_status(def, &req).map_err(StatusFail::from)?;
                 let same = r.status == w.code
                     && r.follow_up_on == w.follow_up_on
                     && r.follow_up_time == w.follow_up_time
@@ -363,32 +360,7 @@ pub async fn apply(
         companies: Vec::new(),
     };
 
-    if let Change::Owner(to) = change {
-        let mut seen = HashSet::new();
-        for r in &todo {
-            if let Some(c) = r.company_id
-                && seen.insert(c)
-            {
-                moved_companies.push(c);
-            }
-        }
-        outcome.companies_moved = Some(moved_companies.len());
-        if dry_run {
-            let detail: Vec<(Uuid, String, i64)> = sqlx::query_as(
-                "select c.id, c.name, count(p.id) filter (where p.owner_id is distinct from $2) \
-                 from app.sales_companies c left join app.sales_people p on p.company_id = c.id \
-                 where c.id = any($1) group by c.id, c.name order by lower(c.name), c.id limit 20",
-            )
-            .bind(&moved_companies)
-            .bind(to)
-            .fetch_all(&mut *conn)
-            .await?;
-            outcome.companies = detail
-                .into_iter()
-                .map(|(id, name, people)| CompanyMove { id, name, people })
-                .collect();
-        }
-    }
+    // People, not companies, move (15 Dec): an owner change moves only the people chosen.
     if dry_run || todo.is_empty() {
         return Ok(outcome);
     }
@@ -438,37 +410,8 @@ pub async fn apply(
         }
         before_people.push(p);
     }
-    let mut company_before: Vec<(Uuid, Option<Uuid>)> = Vec::new();
-    if let Change::Owner(_) = change {
-        // The whole company moves: keep every person at it and the company's owner.
-        let mates: Vec<(Uuid, Option<Uuid>)> =
-            sqlx::query_as("select id, owner_id from app.sales_people where company_id = any($1)")
-                .bind(&moved_companies)
-                .fetch_all(&mut *conn)
-                .await?;
-        let in_todo: HashSet<Uuid> = todo.iter().map(|r| r.id).collect();
-        for (id, owner) in mates {
-            if !in_todo.contains(&id) {
-                before_people.push(SavedPerson {
-                    id,
-                    after: placeholder,
-                    status: None,
-                    follow_up: None,
-                    list: None,
-                    owner: Some(OwnerState { owner_id: owner }),
-                });
-            }
-        }
-        company_before = company_updated_at(conn, &moved_companies)
-            .await?
-            .into_iter()
-            .map(|(id, (_, o))| (id, o))
-            .collect();
-    }
-
     // Each row through the single edit's own function.
     let mut not_writable = 0usize;
-    let mut handled_companies: HashSet<Uuid> = HashSet::new();
     let mut written: HashSet<Uuid> = HashSet::new();
     for r in &todo {
         let person = SalesPersonId(r.id);
@@ -486,18 +429,10 @@ pub async fn apply(
                 written.insert(r.id);
             }
             Change::Owner(to) => {
-                if let Some(c) = r.company_id
-                    && handled_companies.contains(&c)
-                {
-                    continue;
-                }
                 match people::assign_person(conn, Some(actor.user), person, to.map(UserId), now)
                     .await
                 {
                     Ok(()) => {
-                        if let Some(c) = r.company_id {
-                            handled_companies.insert(c);
-                        }
                         written.insert(r.id);
                     }
                     Err(sqlx::Error::RowNotFound) => not_writable += 1,
@@ -516,9 +451,6 @@ pub async fn apply(
         counts.retain(|(_, n)| *n > 0);
         outcome.left_out = summarize(&counts);
     }
-    if let Change::Owner(_) = change {
-        outcome.companies_moved = Some(handled_companies.len());
-    }
     if written.is_empty() {
         return Ok(outcome);
     }
@@ -526,17 +458,12 @@ pub async fn apply(
     // Keep the times after, so Undo can tell whether a row changed again.
     let wanted_ids: Vec<Uuid> = before_people
         .iter()
-        .filter(|p| written.contains(&p.id) || p.owner.is_some())
+        .filter(|p| written.contains(&p.id))
         .map(|p| p.id)
         .collect();
     let after = updated_at_of(conn, &wanted_ids).await?;
     for mut p in before_people {
-        if matches!(change, Change::Owner(_)) {
-            // Mates of a moved company are kept too; a company that did not move is not.
-            if !written.contains(&p.id) && p.owner.is_none() {
-                continue;
-            }
-        } else if !written.contains(&p.id) {
+        if !written.contains(&p.id) {
             continue;
         }
         if let Some(a) = after.get(&p.id) {
@@ -544,30 +471,6 @@ pub async fn apply(
             saved.people.push(p);
         }
     }
-    if let Change::Owner(_) = change {
-        let ids: Vec<Uuid> = handled_companies.iter().copied().collect();
-        let now_companies = company_updated_at(conn, &ids).await?;
-        for (id, owner) in company_before {
-            if let Some((after, _)) = now_companies.get(&id) {
-                saved.companies.push(SavedCompany {
-                    id,
-                    owner_id: owner,
-                    after: *after,
-                });
-            }
-        }
-        // Only the people of companies that moved (and the companyless rows that were moved).
-        let moved_people: HashSet<Uuid> = {
-            let rows: Vec<Uuid> =
-                sqlx::query_scalar("select id from app.sales_people where company_id = any($1)")
-                    .bind(&ids)
-                    .fetch_all(&mut *conn)
-                    .await?;
-            rows.into_iter().chain(written.iter().copied()).collect()
-        };
-        saved.people.retain(|p| moved_people.contains(&p.id));
-    }
-
     let expires = now + Duration::hours(UNDO_HOURS);
     let id: Uuid = sqlx::query_scalar(
         "insert into app.sales_bulk_edits (studio_id, user_id, at, expires_at, kind, change, \

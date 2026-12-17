@@ -80,6 +80,40 @@ test('admin invites a freelancer with an end date in a dialog @ci', async ({ pag
 	await expect(page.getByRole('dialog').getByRole('combobox', { name: 'Role' })).toContainText('Freelancer');
 });
 
+test('admin makes a freelancer a staff member, and is told what to tell them', async ({ page, request }) => {
+	// Arjun is a freelancer for this test (the seed's artist, flagged through the test door).
+	const made = await request.post(`${API}/api/test/assistant/make-freelancer`, { data: { email: seed.artist_email } });
+	expect(made.status()).toBe(204);
+	await signInAs(page, seed.admin_email);
+	await open(page, '/settings/people');
+	// The Admin's own row has no such item.
+	await openMenu(page, 'Asha');
+	await expect(page.getByRole('menuitem', { name: /Make a (staff member|freelancer)…/ })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+
+	await openMenu(page, 'Arjun');
+	await expect(page.getByRole('menuitem', { name: 'Make a freelancer…' })).toHaveCount(0);
+	await page.getByRole('menuitem', { name: 'Make a staff member…' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Make Arjun a staff member' });
+	await expect(dialog).toContainText(`They will sign in with Google on the Xperienz team tab, using ${seed.artist_email}. Their sign-in by code stops, and they are signed out now.`);
+	await dialog.getByRole('combobox', { name: 'Role' }).click();
+	await page.getByRole('option', { name: 'Artist', exact: true }).click();
+	await dialog.getByRole('button', { name: 'Make staff member' }).click();
+
+	await expect(dialog).toBeHidden();
+	await expect(row(page, 'Arjun')).toContainText('Artist');
+	// The notice stays until it is dismissed.
+	const told = page.getByTestId('staff-told');
+	await expect(told).toContainText(`Tell Arjun to sign in on the Xperienz team tab with ${seed.artist_email}.`);
+	await page.waitForTimeout(1500);
+	await expect(told).toBeVisible();
+	await told.getByRole('button', { name: 'Dismiss' }).click();
+	await expect(told).toHaveCount(0);
+	// And now the other way is on offer.
+	await openMenu(page, 'Arjun');
+	await expect(page.getByRole('menuitem', { name: 'Make a freelancer…' })).toBeVisible();
+});
+
 test('a company address that is not on the domain can only join as a freelancer', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/settings/people');
@@ -290,7 +324,8 @@ test('preview banner shows and exit restores the admin', async ({ page }) => {
 	await banner.getByRole('button', { name: 'Exit preview' }).click();
 	await expect(page.getByTestId('preview-banner')).toHaveCount(0);
 	await open(page, '/settings/people');
-	await expect(page.getByRole('heading', { name: 'People' })).toBeVisible();
+	// UX 2.1: the studio's people are "Staff" on screen.
+	await expect(page.getByRole('heading', { name: 'Staff' })).toBeVisible();
 });
 
 test('a client sees the plain not-found page in the admin area', async ({ page }) => {
@@ -307,7 +342,7 @@ test('a custom role can be created and deleted; built-in roles cannot be deleted
 	// "What each role can do" is Roles in the Settings menu.
 	await goTo(page, 'Roles', { area: 'Settings' });
 	await expect(page.getByRole('heading', { name: 'Roles', level: 1 })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'People', exact: true }).first()).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Staff', exact: true }).first()).toBeVisible();
 
 	// Built-in roles offer Copy but never Delete.
 	await openMenu(page, 'Admin');
@@ -337,7 +372,9 @@ test('the Admin role reads as fixed: its name too, since the API refuses a new o
 	await page.getByTestId('role-row').filter({ hasText: 'Admin' }).first().getByRole('link', { name: 'Admin', exact: true }).click();
 	await expect(page.getByLabel('Name', { exact: true })).toBeDisabled();
 	await expect(page.getByTestId('builtin-fixed')).toHaveText('The Admin role cannot be changed.');
-	await expect(page.getByText('Nothing in this role can be changed.')).toBeVisible();
+	// UX 4.3: nothing can change, so there is no Save bar, only the way back.
+	await expect(page.getByRole('button', { name: 'Save role' })).toHaveCount(0);
+	await expect(page.locator('main').getByRole('link', { name: 'Back to roles', exact: true }).last()).toBeVisible();
 	// Another built-in role keeps its name editable.
 	await open(page, '/settings/roles');
 	await page.getByRole('link', { name: 'Artist', exact: true }).click();

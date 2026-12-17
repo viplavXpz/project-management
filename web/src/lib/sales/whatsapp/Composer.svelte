@@ -5,7 +5,7 @@
 	 * the template picker, because Meta takes nothing else. When the person cannot be written to,
 	 * a sentence says why.
 	 */
-	import { tick } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import { blockText, canSubmit, composerMode, keyAction } from './composer';
 	import TemplatePicker from './TemplatePicker.svelte';
 	import { windowLine } from './window';
@@ -31,6 +31,31 @@
 	let box = $state<HTMLTextAreaElement>();
 
 	const mode = $derived(composerMode(thread));
+
+	// A template goes after 5 seconds, with Undo meanwhile (review 6.3): one click still sends, but
+	// a wrong pick can be taken back. Leaving the page sends it at once (it was asked for).
+	const HOLD_MS = 5000;
+	let held = $state<{ name: string; label: string } | null>(null);
+	let holdTimer: ReturnType<typeof setTimeout> | undefined;
+	function pickTemplate(name: string) {
+		if (held) return;
+		const t = thread.templates.find((x) => x.name === name);
+		held = { name, label: t?.label ?? 'template' };
+		holdTimer = setTimeout(sendHeld, HOLD_MS);
+	}
+	function sendHeld() {
+		clearTimeout(holdTimer);
+		const h = held;
+		held = null;
+		if (h) ontemplate(h.name);
+	}
+	function undoHeld() {
+		clearTimeout(holdTimer);
+		held = null;
+	}
+	onDestroy(() => {
+		if (held) sendHeld();
+	});
 
 	$effect(() => {
 		if (autofocus && mode === 'text') void tick().then(() => box?.focus());
@@ -59,7 +84,7 @@
 	{#if mode === 'blocked'}
 		<p class="muted note" role="status">{blockText(thread.send_block)}</p>
 	{:else}
-		<p class="window" class:closed={mode === 'template'} data-testid="wa-window">{windowLine(thread.window)}</p>
+		<p class="window" class:closed={mode === 'template'} data-testid="wa-window">{windowLine(thread.window, thread.messages.length > 0)}</p>
 		{#if mode === 'text' && !asTemplate}
 			<div class="row">
 				<label class="sr" for="wa-text">Message</label>
@@ -73,7 +98,14 @@
 			{#if mode === 'text'}
 				<button type="button" class="btn text small" onclick={() => (asTemplate = false)}>Write a message instead</button>
 			{/if}
-			<TemplatePicker templates={thread.templates} {sending} onpick={ontemplate} />
+			{#if held}
+				<p class="held" role="status" data-testid="wa-template-held">
+					Sending “{held.label}” in 5 seconds.
+					<button type="button" class="btn quiet small" onclick={undoHeld} data-testid="wa-template-undo">Undo</button>
+					<button type="button" class="btn text small" onclick={sendHeld}>Send now</button>
+				</p>
+			{/if}
+			<TemplatePicker templates={thread.templates} sending={sending || held !== null} onpick={pickTemplate} />
 		{/if}
 	{/if}
 </div>
@@ -95,6 +127,14 @@
 	}
 	.note {
 		margin: 0;
+	}
+	.held {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		margin: 0;
+		color: var(--text-strong);
 	}
 	.row {
 		display: flex;

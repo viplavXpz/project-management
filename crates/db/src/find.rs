@@ -4,8 +4,8 @@
 //! of the page that lists it (a role preview reads with the Admin's own context).
 //!
 //! Each read is its list's own query narrowed to the text: projects as
-//! [`crate::projects::list_studio`] (archived ones left out), client companies as
-//! [`crate::companies::list`], sales companies and people as the sales lists
+//! [`crate::projects::list_studio`] (archived ones left out), companies as
+//! [`crate::companies::list`] (clients and, for sales, prospects), people as the sales lists
 //! ([`crate::sales::crm::list`]: people through the same search function,
 //! `app.sales_people_search_ids`, whose ids are read again under row-level security), studio
 //! people as [`crate::users::list_admin`]. A name that starts with the text comes before one
@@ -76,7 +76,7 @@ pub async fn projects(
     sqlx::query_as(
         "select p.id, p.name, p.code, c.name as company \
          from app.projects p \
-         join app.client_companies c on c.id = p.client_company_id and c.studio_id = p.studio_id \
+         join app.companies c on c.id = p.client_company_id and c.studio_id = p.studio_id \
          where p.archived_at is null \
            and (lower(p.name) like $1 escape '\\' or lower(p.code) like $1 escape '\\') \
          order by (lower(p.name) like $2 escape '\\' or lower(p.code) like $2 escape '\\') desc, \
@@ -90,47 +90,30 @@ pub async fn projects(
     .await
 }
 
-/// A company (client or sales).
+/// A company (client or prospect).
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct CompanyHit {
     pub id: Uuid,
     pub name: String,
-    /// The name starts with the text (ranks first when two groups are merged).
+    /// The name starts with the text (ranks first).
     pub starts: bool,
+    /// A client (it has a project); else a prospect.
+    pub client: bool,
 }
 
-/// Client companies whose name holds the text. The API asks only for holders of
-/// `project.create` (who open Clients): the table's policy lets every studio person read it.
-pub async fn client_companies(
+/// Companies whose name holds the text, as row-level security lets the caller see them: every
+/// client for the studio side, prospects for sales.
+pub async fn companies(
     conn: &mut PgConnection,
     pat: &Pattern,
     limit: i64,
 ) -> Result<Vec<CompanyHit>, sqlx::Error> {
     sqlx::query_as(
-        "select id, name, lower(name) like $2 escape '\\' as starts \
-         from app.client_companies \
-         where lower(name) like $1 escape '\\' \
-         order by starts desc, lower(name), id \
-         limit $3",
-    )
-    .bind(&pat.contains)
-    .bind(&pat.starts)
-    .bind(limit)
-    .fetch_all(conn)
-    .await
-}
-
-/// Sales companies (by the sales row rules) whose name holds the text.
-pub async fn sales_companies(
-    conn: &mut PgConnection,
-    pat: &Pattern,
-    limit: i64,
-) -> Result<Vec<CompanyHit>, sqlx::Error> {
-    sqlx::query_as(
-        "select c.id, c.name, lower(c.name) like $2 escape '\\' as starts \
-         from app.sales_companies c \
+        "select c.id, c.name, lower(c.name) like $2 escape '\\' as starts, \
+                c.client_since is not null as client \
+         from app.companies c \
          where lower(c.name) like $1 escape '\\' \
-         order by starts desc, lower(c.name), c.id \
+         order by starts desc, lower(c.name), c.client_since is null, c.id \
          limit $3",
     )
     .bind(&pat.contains)
@@ -159,7 +142,7 @@ pub async fn people(
 ) -> Result<Vec<PersonHit>, sqlx::Error> {
     sqlx::query_as(
         "select p.id, p.name, c.name as company, p.status \
-         from app.sales_people p left join app.sales_companies c on c.id = p.company_id \
+         from app.sales_people p left join app.companies c on c.id = p.company_id \
          where p.id in (select app.sales_people_search_ids($1, $4)) \
          order by (lower(p.name) like $2 escape '\\') desc, lower(p.name), p.id \
          limit $3",

@@ -62,6 +62,8 @@ export function thingSentence(t: Thing, today: string): string {
 			return t.taken_back ? `${versionName(t)} of ${what} was taken back` : `Draft ${t.version_number ?? ''} of ${what} is ready`;
 		case 'client_late':
 			return `Feedback on ${what} came ${n(t.overdue_days ?? 0, 'day')} late`;
+		case 'nobody_on_it':
+			return `${what} has nobody on it`;
 		case 'plan_not_sent':
 			return t.plan_update ? 'The plan changed and was not sent' : 'The plan was not sent yet';
 		case 'client_not_signed_in': {
@@ -121,6 +123,9 @@ export function thingFacts(t: Thing, today: string): string[] {
 		}
 		case 'delivered_archive':
 			break;
+		case 'nobody_on_it':
+			if (t.due_on) out.push(t.due_on > today ? `starts ${rowDay(t.due_on, today)}` : t.due_on === today ? 'starts today' : `started ${rowDay(t.due_on, today)}`);
+			break;
 		case 'decide_date_change':
 			if (t.change_kind === 'move') out.push(`${rowDay(t.from, today)} to ${rowDay(t.to, today)}`);
 			if (t.blocked_by_plan) out.push('after the plan');
@@ -173,6 +178,8 @@ export function kindHeading(t: Pick<Thing, 'kind'>): string {
 			return 'Comments to assign';
 		case 'version_ready_to_share':
 			return 'Ready to share';
+		case 'nobody_on_it':
+			return 'Nobody on it';
 		case 'plan_not_sent':
 			return 'Plans to send';
 		case 'client_not_signed_in':
@@ -188,6 +195,21 @@ export function kindHeading(t: Pick<Thing, 'kind'>): string {
 		case 'review':
 			return 'Versions to review';
 	}
+}
+
+/**
+ * UX 10.2: rows of one kind together, so a heading never shows twice. A kind's group stands where
+ * its first (most pressing) row stood in the server's order; inside it the server's order stays.
+ */
+export function groupByKind<T extends Pick<Thing, 'kind'>>(rows: T[]): T[] {
+	const groups = new Map<string, T[]>();
+	for (const r of rows) {
+		const h = kindHeading(r);
+		const g = groups.get(h);
+		if (g) g.push(r);
+		else groups.set(h, [r]);
+	}
+	return [...groups.values()].flat();
 }
 
 /** The rows in the server's order with a heading wherever the kind changes; none when the list is short or all one kind. */
@@ -235,11 +257,13 @@ export function actionLabel(a: HomeAction, t: Thing): string {
 			return 'Invite again';
 		case 'fix_double_booking':
 			// The Schedule opens on this clash: its dialog gives one of the jobs to someone who is free.
-			return 'Give a job to someone else';
+			return 'Reassign';
 		case 'archive_project':
 			return 'Archive';
 		case 'record_answer':
 			return "Record the client's answer";
+		case 'assign_people':
+			return 'Assign';
 	}
 }
 

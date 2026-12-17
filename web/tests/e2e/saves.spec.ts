@@ -125,6 +125,8 @@ test('a stale refusal reloads the page so it shows what is true now', async ({ p
 	// A page that misses live updates (they would show the new milestone before the click).
 	await page.route('**/api/live**', (route) => route.abort());
 	await signInAs(page, seed.lead_email);
+	// UX D4: rows move by hand only in the order by hand (date order sorts them itself).
+	expect((await page.request.put(`/api/projects/${seed.project_visible}/milestones/order`, { data: { order: 'manual' } })).ok()).toBeTruthy();
 	await open(page, `/projects/${seed.project_visible}`);
 	// Someone else adds a milestone: this page's order is now out of date.
 	const other = await session(playwright, seed.lead_email);
@@ -241,7 +243,7 @@ test('a status saves only when one is chosen, and a refusal shows the real statu
 
 test('the new-milestone kind the person chose survives a reload of the page data', async ({ page, playwright }) => {
 	await signInAs(page, seed.lead_email);
-	const company = (await (await page.request.get('/api/companies')).json())[0].id;
+	const company = (await (await page.request.get('/api/companies')).json()).items[0].id;
 	const made = await page.request.post('/api/projects', { data: { company_id: company, code: 'QA-KIND', name: 'Kind test' } });
 	expect(made.status()).toBe(201);
 	const { id } = await made.json();
@@ -265,7 +267,7 @@ test('the new-milestone kind the person chose survives a reload of the page data
 test('a project goes to the client that is typed, never to one that was there before', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, '/projects/new');
-	const client = page.getByLabel('Client', { exact: true });
+	const client = page.getByRole('combobox', { name: 'Company', exact: true });
 	await client.fill('Kestrel Films');
 	await client.fill('Falcon Films');
 	await page.getByLabel('Project name').fill('Right company');
@@ -324,7 +326,7 @@ test('the people screen only offers what this admin can do', async ({ page, play
 
 	await signInAs(page, seed.lead_email);
 	await open(page, '/settings/people');
-	await expect(page.getByRole('heading', { name: 'People' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Staff' })).toBeVisible();
 	await expect(page.getByRole('button', { name: /^Preview as/ })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Invite', exact: true })).toHaveCount(0);
 });
@@ -394,14 +396,14 @@ test('two quick calendar changes both arrive', async ({ page }) => {
 test('the same error twice is announced twice', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/settings/clients');
-	await page.getByRole('button', { name: 'Add client' }).click();
+	await page.getByRole('button', { name: 'Add company' }).click();
 	const dialog = page.getByRole('dialog');
 	await dialog.getByLabel('Company name').fill('kestrel films');
-	await dialog.getByRole('button', { name: 'Add client' }).click();
+	await dialog.getByRole('button', { name: 'Add company' }).click();
 	const alert = dialog.getByRole('alert');
 	await expect(alert).toContainText('already exists');
 	await alert.evaluate((el) => ((el as HTMLElement).dataset.first = 'yes'));
-	await dialog.getByRole('button', { name: 'Add client' }).click();
+	await dialog.getByRole('button', { name: 'Add company' }).click();
 	await expect(alert).toContainText('already exists');
 	// A fresh alert element: screen readers read it again.
 	await expect(alert).not.toHaveAttribute('data-first', 'yes');

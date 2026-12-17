@@ -57,6 +57,28 @@ pub struct StudioHomeView {
     pub waiting: Vec<StudioItem>,
     /// Every project that is not archived: late, at risk, on track, delivered; then by next date.
     pub running: Vec<RunningProject>,
+    /// UX 6.1: the caller's own shares still in their hold, soonest first: each can be undone
+    /// (`DELETE …/versions/{version_id}/share`) until `due_at`.
+    pub sharing: Vec<ShareHold>,
+    /// UX 10.5: the caller's role reaches every project of the studio (not only the ones they are
+    /// on), so "Running" is the whole studio's.
+    pub sees_all: bool,
+}
+
+/// A share the caller asked for that has not gone to the client yet.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ShareHold {
+    pub project_id: Uuid,
+    pub project_name: String,
+    pub milestone_id: Uuid,
+    pub milestone_name: String,
+    pub version_id: Uuid,
+    /// The studio's number ("Draft 2").
+    pub number: i32,
+    /// The number the client will read, when it was shared before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_number: Option<i32>,
+    pub due_at: String,
 }
 
 #[utoipa::path(
@@ -72,9 +94,16 @@ async fn home(
         return Err(ApiError::NotFound);
     }
     let now = state.clock.now();
-    let h = with_user_read_only(&state.db, p.user_id, async |c| {
+    let (h, holds) = with_user_read_only(&state.db, p.user_id, async |c| {
         read_timeout(c).await?;
-        db::studio_home::load(c, &p, None, now).await
+        let h = db::studio_home::load(c, &p, None, now).await?;
+        // A preview shows nothing of the Admin's own shares.
+        let holds = if p.preview_of.is_some() {
+            Vec::new()
+        } else {
+            db::share_queue::mine_waiting(c).await?
+        };
+        Ok::<_, sqlx::Error>((h, holds))
     })
     .await?;
     Ok(Json(StudioHomeView {
@@ -82,6 +111,23 @@ async fn home(
         needs_you: h.needs_you,
         waiting: h.waiting,
         running: h.running,
+        sees_all: p
+            .studio_role
+            .as_ref()
+            .is_some_and(|r| r.scope == domain::principal::ProjectScope::All),
+        sharing: holds
+            .into_iter()
+            .map(|s| ShareHold {
+                project_id: s.project_id,
+                project_name: s.project_name,
+                milestone_id: s.milestone_id,
+                milestone_name: s.milestone_name,
+                version_id: s.version_id,
+                number: s.number,
+                client_number: s.client_number,
+                due_at: instant(s.due_at),
+            })
+            .collect(),
     }))
 }
 
@@ -110,6 +156,12 @@ pub struct OverviewVersion {
     pub given_on: Option<NaiveDate>,
     pub files: i64,
     pub files_ready: i64,
+    /// UX 6.1: shared and still in its hold (it can be undone until then): when it goes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_due_at: Option<String>,
+    /// That share was asked by the caller, or the caller holds `version.share`: they may undo it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub share_undo: bool,
 }
 
 /// Where the client's review of a milestone stands: that of its latest **shared** version.
@@ -201,6 +253,17 @@ pub struct ProjectOverview {
     pub waiting: Vec<StudioItem>,
     /// In plan order.
     pub milestones: Vec<OverviewMilestone>,
+    /// UX 10.9: who leads the project (the client's contact at the studio, else whoever made it),
+    /// for callers who may see artist names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lead: Option<ProjectLead>,
+}
+
+/// The person who leads a project.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ProjectLead {
+    pub user_id: Uuid,
+    pub name: String,
 }
 
 #[utoipa::path(
@@ -234,10 +297,20 @@ async fn overview(
         let milestones = db::milestones::list_studio(c, project).await?;
         let extras = db::studio_home::milestone_extras(c, project).await?;
         let changes = db::date_changes::list(c, project).await?;
-        Ok(Some((row, home, note, milestones, extras, changes)))
+        let holds = db::share_queue::pending_of(c, project).await?;
+        let lead = if see_names {
+            db::project_people::lead_of(c, project).await?
+        } else {
+            None
+        };
+        Ok(Some((
+            row, home, note, milestones, extras, changes, holds, lead,
+        )))
     })
     .await?;
-    let (row, mut home, note, milestones, extras, changes) = found.ok_or(ApiError::NotFound)?;
+    let (row, mut home, note, milestones, extras, changes, holds, lead) =
+        found.ok_or(ApiError::NotFound)?;
+    let may_undo_any = can(&p, Cap::VersionShare, Some(project));
     let facts = home
         .facts
         .remove(&project.as_uuid())
@@ -317,7 +390,11 @@ async fn overview(
                         .collect()
                 }),
                 latest_version: latest.remove(&id).filter(|_| see_internal).map(|v| {
+                    let hold = holds.get(&v.id);
                     OverviewVersion {
+                        share_due_at: hold.map(|h| instant(h.due_at)),
+                        share_undo: hold
+                            .is_some_and(|h| may_undo_any || h.asked_by == p.user_id.as_uuid()),
                         id: v.id,
                         number: v.number,
                         client_number: v.client_number,
@@ -347,6 +424,10 @@ async fn overview(
         needs_you: home.needs_you,
         waiting: home.waiting,
         milestones,
+        lead: lead.map(|(id, name)| ProjectLead {
+            user_id: id.as_uuid(),
+            name,
+        }),
     }))
 }
 
@@ -356,6 +437,8 @@ async fn overview(
     paths(home, overview),
     components(schemas(
         StudioHomeView,
+        ShareHold,
+        ProjectLead,
         StudioItem,
         StudioItemKind,
         HomeAction,

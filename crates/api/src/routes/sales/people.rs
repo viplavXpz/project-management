@@ -148,6 +148,10 @@ fn create_fail(e: CreateError) -> Fail {
             json!({ "error": "duplicate", "code": "duplicate", "id": id }),
         ),
         CreateError::WithSalesTeam => coded(StatusCode::CONFLICT, "with_sales_team"),
+        CreateError::Similar(id, name) => Fail::Coded(
+            StatusCode::CONFLICT,
+            json!({ "error": "similar", "code": "similar", "id": id, "name": name }),
+        ),
         CreateError::Db(d) => d.into(),
     }
 }
@@ -158,6 +162,7 @@ fn patch_fail(e: PatchError) -> Fail {
         PatchError::Stale => coded(StatusCode::CONFLICT, "stale"),
         PatchError::CompanyNotFound | PatchError::ListNotFound => not_found(),
         PatchError::WithSalesTeam => coded(StatusCode::CONFLICT, "with_sales_team"),
+        PatchError::NameTaken => coded(StatusCode::CONFLICT, "name_taken"),
         PatchError::FollowUpRequired => unprocessable_msg(
             "follow_up_date_required",
             "This status needs a follow-up date.",
@@ -287,7 +292,7 @@ pub struct PersonListItem {
     pub last_note: Option<String>,
     pub last_note_at: Option<DateTime<Utc>>,
     pub last_call_at: Option<DateTime<Utc>>,
-    /// The person's own clock now, "11:20 am".
+    /// The person's own clock now, "11:20" (24-hour).
     pub local_time: Option<String>,
     pub inside_hours: Option<bool>,
     pub email: Option<String>,
@@ -350,6 +355,9 @@ pub struct ColleagueView {
     pub main_phone: Option<String>,
     /// The person's next follow-up day (the company page shows it on each row).
     pub follow_up_on: Option<NaiveDate>,
+    /// Their rep's name, on the lead page's company block (null: nobody yet, or not sent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
 }
 
 fn colleague_of(c: list::Colleague, names: &StatusNames) -> ColleagueView {
@@ -362,6 +370,21 @@ fn colleague_of(c: list::Colleague, names: &StatusNames) -> ColleagueView {
         status: c.status,
         main_phone: c.main_phone,
         follow_up_on: c.follow_up_on,
+        owner_name: None,
+    }
+}
+
+fn colleague_owned(c: list::CompanyPersonRow, names: &StatusNames) -> ColleagueView {
+    ColleagueView {
+        id: c.id,
+        name: c.name,
+        job_title: c.job_title,
+        status_code: names.code(&c.status),
+        status_label: names.label(&c.status),
+        status: c.status,
+        main_phone: c.main_phone,
+        follow_up_on: c.follow_up_on,
+        owner_name: c.owner_name,
     }
 }
 
@@ -377,6 +400,69 @@ pub struct LastNoteView {
     pub at: DateTime<Utc>,
     /// Who wrote it; null for the tool's own (an import).
     pub by: Option<String>,
+}
+
+/// The lead's newest call, for the brief's "Last call": "No answer · yesterday 17:40".
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct LastCallView {
+    pub at: DateTime<Utc>,
+    /// The rep said it was answered (a wrap-up); null for a call with no wrap-up.
+    pub connected: Option<bool>,
+    /// The call's own result (`answered`, `no_answer`, `busy`, ...), when it rang through us.
+    pub result: Option<String>,
+    /// Seconds talked, when known.
+    pub talk_s: Option<i32>,
+    /// `in` or `out`, when it rang through us.
+    pub direction: Option<String>,
+    /// The status it left the lead in, by name.
+    pub outcome: Option<String>,
+}
+
+/// One thing sent to the lead, for the brief's "Sent" line.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SentView {
+    pub at: DateTime<Utc>,
+    /// `email` or `whatsapp`.
+    pub channel: String,
+    /// "Brochure (Studio reel)", a template's name, "“Subject”", "Message".
+    pub what: String,
+    pub brochure: bool,
+}
+
+/// One of the studio's projects for the company, as sales sees it (name, stage, delivery).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct LeadProjectView {
+    pub name: String,
+    /// `setting_up`, `in_production` or `delivered`.
+    pub state: String,
+    pub delivery_on: Option<NaiveDate>,
+}
+
+/// The lead's company on the brief: who they are, client or prospect, Apollo's free facts and
+/// what the studio made for them.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct LeadCompanyView {
+    pub id: Uuid,
+    pub name: String,
+    /// When it became a client (its first project); null: a prospect.
+    pub client_since: Option<DateTime<Utc>>,
+    pub website: Option<String>,
+    pub location: Option<String>,
+    pub country: Option<String>,
+    /// The sales part's industry words, as typed (sales readers only).
+    pub segment: Option<String>,
+    pub sub_segment: Option<String>,
+    /// The industry in a few words from Apollo's NAICS/SIC codes, when known.
+    pub industry: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub phone: Option<String>,
+    pub founded_year: Option<i16>,
+    /// The newest three of the studio's projects for it, as sales may see them.
+    pub projects: Vec<LeadProjectView>,
+    /// How many projects there are in all.
+    pub project_count: i64,
+    /// The other reps' people there: name, job title and rep only.
+    pub also_here: Vec<AlsoHereView>,
 }
 
 /// The person page.
@@ -441,6 +527,20 @@ pub struct PersonDetail {
     /// Some brochure template has a file or a link, so Send brochure has something to send (CRM
     /// feedback, 14 Dec: greyed with the reason otherwise).
     pub brochure_ready: bool,
+    /// "Find numbers and emails" (Apollo): `waiting` ("Number on its way from Apollo") or `none`
+    /// ("Apollo found no number": nothing came within 24 hours and the lead still has no valid
+    /// number); null otherwise.
+    pub apollo_number: Option<String>,
+    /// The person's own one-line summary (Apollo's headline).
+    pub headline: Option<String>,
+    /// When the lead was added here.
+    pub added_at: DateTime<Utc>,
+    /// The newest call, for the brief.
+    pub last_call: Option<LastCallView>,
+    /// The newest things sent to the lead (at most 3), for the brief.
+    pub sent: Vec<SentView>,
+    /// The company, for the brief; null without one (or one the caller may not see).
+    pub company: Option<LeadCompanyView>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -475,7 +575,11 @@ async fn person_detail(
     let phones = people::phones(c, id).await?;
     let extras = list::person_extras(c, id).await?;
     let colleagues = match row.company_id {
-        Some(co) => list::company_people(c, SalesCompanyId(co), Some(id)).await?,
+        Some(co) => list::company_people_owned(c, SalesCompanyId(co))
+            .await?
+            .into_iter()
+            .filter(|x| x.id != id.as_uuid())
+            .collect(),
         None => Vec::new(),
     };
     let names = owner_names(c, p).await?;
@@ -490,7 +594,7 @@ async fn person_detail(
     detail.status_label = names.label(&row.status);
     detail.colleagues = colleagues
         .into_iter()
-        .map(|x| colleague_of(x, &names))
+        .map(|x| colleague_owned(x, &names))
         .collect();
     detail.last_note = list::last_notes(c, &[row.id])
         .await?
@@ -504,7 +608,87 @@ async fn person_detail(
     detail.tries_max = rule.max_tries;
     detail.meeting_id = list::booked_meeting(c, id, now).await?;
     detail.brochure_ready = db::sales::google::templates::brochure_ready(c).await?;
+    detail.apollo_number =
+        db::sales::imports::apollo_fetch::number_wait(c, id.as_uuid(), now).await?;
+    detail.last_call = list::last_call(c, id).await?.map(|k| LastCallView {
+        at: k.at,
+        connected: k.connected,
+        result: k.result,
+        talk_s: k.talk_s,
+        direction: k.direction,
+        outcome: k.outcome,
+    });
+    detail.sent = list::recent_sends(c, id, 3)
+        .await?
+        .into_iter()
+        .map(|x| SentView {
+            at: x.at,
+            what: domain::sales::crm::brief::sent_what(&x.kind, &x.summary, x.brochure),
+            channel: x.kind,
+            brochure: x.brochure,
+        })
+        .collect();
+    if let Some(co) = row.company_id {
+        detail.company = lead_company(c, SalesCompanyId(co)).await?;
+    }
     Ok(Some(detail))
+}
+
+/// The brief's company block. `None` when the caller may not see the company.
+async fn lead_company(
+    c: &mut sqlx::PgConnection,
+    id: SalesCompanyId,
+) -> Result<Option<LeadCompanyView>, sqlx::Error> {
+    let Some(row) = people::company(c, id).await? else {
+        return Ok(None);
+    };
+    let facts = list::company_facts(c, id).await?;
+    let projects = db::companies::projects_for_sales(c, id.as_uuid()).await?;
+    let also_here = db::companies::colleagues(c, id.as_uuid()).await?;
+    let (linkedin_url, phone, founded_year, naics, sic) = facts
+        .map(|f| {
+            (
+                f.linkedin_url,
+                f.phone,
+                f.founded_year,
+                f.naics_code,
+                f.sic_code,
+            )
+        })
+        .unwrap_or_default();
+    Ok(Some(LeadCompanyView {
+        id: row.id,
+        name: row.name,
+        client_since: row.client_since,
+        website: row.website,
+        location: row.location,
+        country: row.country,
+        segment: row.segment,
+        sub_segment: row.sub_segment,
+        industry: domain::sales::crm::industry::industry_label(naics.as_deref(), sic.as_deref())
+            .map(str::to_string),
+        linkedin_url,
+        phone,
+        founded_year,
+        project_count: projects.len() as i64,
+        projects: projects
+            .into_iter()
+            .take(3)
+            .map(|p| LeadProjectView {
+                name: p.name,
+                state: p.state,
+                delivery_on: p.delivery_on,
+            })
+            .collect(),
+        also_here: also_here
+            .into_iter()
+            .map(|x| AlsoHereView {
+                name: x.name,
+                job_title: x.job_title,
+                rep_name: x.rep_name,
+            })
+            .collect(),
+    }))
 }
 
 fn detail_of(
@@ -515,9 +699,17 @@ fn detail_of(
     see_all: bool,
 ) -> PersonDetail {
     let main_phone = phones.iter().find(|p| p.is_main).map(|p| p.e164.clone());
-    let (company_name, list_name, calls) = extras
-        .map(|e| (e.company_name, e.list_name, e.calls))
-        .unwrap_or((None, None, 0));
+    let (company_name, list_name, calls, headline, added_at) = extras
+        .map(|e| {
+            (
+                e.company_name,
+                e.list_name,
+                e.calls,
+                e.headline,
+                e.created_at,
+            )
+        })
+        .unwrap_or((None, None, 0, None, row.created_at));
     PersonDetail {
         id: row.id,
         name: row.name.clone(),
@@ -565,6 +757,12 @@ fn detail_of(
         colleagues: Vec::new(),
         counts: PersonCounts { calls },
         brochure_ready: false,
+        apollo_number: None,
+        headline,
+        added_at,
+        last_call: None,
+        sent: Vec::new(),
+        company: None,
     }
 }
 
@@ -779,6 +977,11 @@ pub struct CreatePerson {
     /// Start with a next action (CRM feedback, 14 Dec).
     #[serde(default)]
     pub next_action: Option<NextActionBody>,
+    /// Refuse a number that is not a valid phone number (422 `phone_not_valid`) instead of
+    /// keeping it as typed: Add person asks first, then "Add anyway" sends it without this
+    /// (review 9.4).
+    #[serde(default)]
+    pub check_phones: bool,
 }
 
 /// A next action given with a new lead.
@@ -859,6 +1062,9 @@ async fn create_person(
         })
         .collect();
     let phones = record::parse_phones(&inputs, Some(DEFAULT_COUNTRY));
+    if b.check_phones && phones.iter().any(|p| !p.valid) {
+        return Err(unprocessable("phone_not_valid"));
+    }
     let location = text_field(&b.location, "invalid_location")?;
     let new = NewPerson {
         name,
@@ -1620,11 +1826,11 @@ pub struct CompanyListItem {
     pub country: Option<String>,
     pub segment: Option<String>,
     pub sub_segment: Option<String>,
-    pub client_company_id: Option<Uuid>,
+    /// When it became a client (its first project); `null`: a prospect.
+    pub client_since: Option<DateTime<Utc>>,
     pub people_count: i64,
-    /// Only for callers who hold `sales.see_all`.
-    pub owner_id: Option<Uuid>,
-    pub owner_name: Option<String>,
+    /// How many reps have people there (a company has no owner since 15 Dec).
+    pub rep_count: i64,
     /// People who are not parked and not in the closed stage.
     pub open_leads: Option<i64>,
     /// The newest activity of its people.
@@ -1707,7 +1913,6 @@ async fn list_companies(
         } else {
             (None, None)
         };
-        let names = owner_names(c, &p).await?;
         let items = rows
             .into_iter()
             .map(|r| CompanyListItem {
@@ -1718,10 +1923,9 @@ async fn list_companies(
                 country: r.country,
                 segment: r.segment,
                 sub_segment: r.sub_segment,
-                client_company_id: r.client_company_id,
+                client_since: r.client_since,
                 people_count: r.people_count,
-                owner_id: see_all.then_some(r.owner_id).flatten(),
-                owner_name: r.owner_id.and_then(|o| names.get(&o).cloned()),
+                rep_count: r.rep_count,
                 open_leads: Some(r.open_leads),
                 last_activity_at: r.last_activity_at,
                 added_at: Some(r.added_at),
@@ -1749,6 +1953,8 @@ pub struct CreateSalesCompany {
     pub segment: Option<String>,
     pub sub_segment: Option<String>,
     pub notes: Option<String>,
+    /// True after "Looks like <company>" was shown and the caller chose to add this one anyway.
+    pub add_anyway: Option<bool>,
 }
 
 #[utoipa::path(
@@ -1756,7 +1962,7 @@ pub struct CreateSalesCompany {
     security(("session" = [])),
     request_body = CreateSalesCompany,
     responses((status = 201, body = IdResponse),
-              (status = 409, description = "duplicate (names the company) or with_sales_team"),
+              (status = 409, description = "duplicate or similar (name the company) or with_sales_team"),
               (status = 422))
 )]
 async fn create_company(
@@ -1777,6 +1983,7 @@ async fn create_company(
             Some(n) => record::clean_text(n, NOTE_MAX_CHARS)
                 .map_err(|Invalid| unprocessable("invalid_notes"))?,
         },
+        add_anyway: b.add_anyway.unwrap_or(false),
     };
     let actor = actor_of(&p);
     let now = state.clock.now();
@@ -1799,13 +2006,24 @@ pub struct CompanyDetail {
     pub segment: Option<String>,
     pub sub_segment: Option<String>,
     pub notes: Option<String>,
-    pub client_company_id: Option<Uuid>,
-    pub owner_id: Option<Uuid>,
-    pub owner_name: Option<String>,
+    /// When it became a client (its first project); `null`: a prospect.
+    pub client_since: Option<DateTime<Utc>>,
     pub updated_at: DateTime<Utc>,
+    /// The caller's own people there (everyone, for the sales lead), in full.
     pub people: Vec<ColleagueView>,
+    /// The other reps' people there: name, job title and their rep only (15 Dec).
+    pub also_here: Vec<AlsoHereView>,
     /// People still to work (not parked, stage not closed), as the Companies list counts them.
     pub open_leads: i64,
+}
+
+/// Someone at a company who works with another rep: no number, email, status or history.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct AlsoHereView {
+    pub name: String,
+    pub job_title: Option<String>,
+    /// Their rep's name (`null`: nobody's yet).
+    pub rep_name: Option<String>,
 }
 
 async fn company_detail(
@@ -1816,8 +2034,7 @@ async fn company_detail(
     let people = list::company_people(c, SalesCompanyId(row.id), None).await?;
     let open_leads = list::company_open_leads(c, SalesCompanyId(row.id)).await?;
     let statuses = people::status_names(c).await?;
-    let names = owner_names(c, p).await?;
-    let see_all = can(p, Cap::SalesSeeAll, None);
+    let _ = p;
     Ok(CompanyDetail {
         id: row.id,
         name: row.name,
@@ -1827,13 +2044,20 @@ async fn company_detail(
         segment: row.segment,
         sub_segment: row.sub_segment,
         notes: row.notes,
-        client_company_id: row.client_company_id,
-        owner_id: see_all.then_some(row.owner_id).flatten(),
-        owner_name: row.owner_id.and_then(|o| names.get(&o).cloned()),
+        client_since: row.client_since,
         updated_at: row.updated_at,
         people: people
             .into_iter()
             .map(|x| colleague_of(x, &statuses))
+            .collect(),
+        also_here: db::companies::colleagues(c, row.id)
+            .await?
+            .into_iter()
+            .map(|x| AlsoHereView {
+                name: x.name,
+                job_title: x.job_title,
+                rep_name: x.rep_name,
+            })
             .collect(),
         open_leads,
     })
@@ -2134,9 +2358,14 @@ async fn statuses(
         PhoneView,
         PhoneBody,
         ColleagueView,
+        AlsoHereView,
         PersonCounts,
         PersonDetail,
         LastNoteView,
+        LastCallView,
+        SentView,
+        LeadProjectView,
+        LeadCompanyView,
         CountriesInUse,
         IdResponse,
         CreatePerson,

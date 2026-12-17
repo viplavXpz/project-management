@@ -99,9 +99,14 @@
 		return r;
 	}
 
+	// Lane E hook-up (1.1): the status dialog asks before Escape or Back throws away a change.
+	let openedAs = $state('');
+	const draftDirty = $derived(panel && JSON.stringify($state.snapshot(draft)) !== openedAs);
+
 	function openNew() {
 		editing = null;
 		draft = blank();
+		openedAs = JSON.stringify(draft);
 		codeTouched = false;
 		panelError = '';
 		panel = true;
@@ -110,6 +115,7 @@
 	function openEdit(s: StatusRow) {
 		editing = s;
 		draft = { label: s.label, short_code: s.short_code, lane: s.lane, needs_follow_up: s.needs_follow_up, quick_button: s.quick_button, hidden: s.hidden };
+		openedAs = JSON.stringify(draft);
 		panelError = '';
 		panel = true;
 	}
@@ -196,7 +202,7 @@
 </script>
 
 <section class="statuses" aria-label="Statuses" data-testid="status-settings">
-	<p class="help">Every change here is saved at once, and says so when it is. Names and short codes are your team's own words: change them freely. The short code is the status's tag in tables. The statuses the tool sets itself are marked “Built in”: they can be renamed, re-coded and hidden, not deleted.</p>
+	<p class="help">Names and short codes are your team's own words: change them freely. The short code is the status's tag in tables. The statuses the tool sets itself are marked “Built in”: they can be renamed, re-coded and hidden, not deleted.</p>
 	{#if failed}
 		<p class="help">The statuses could not be loaded. Reload the page.</p>
 	{:else if loaded}
@@ -218,12 +224,11 @@
 			</div>
 		</section>
 		{#snippet block(label: string, group: StatusRow[])}
-			<List label={label} count={group.length} columns={{ name: 'Name', detail: 'Set for this status', date: 'Short code', menu: true, dateWidth: '7rem' }} testid="status-list-{label === 'Active' ? 'active' : 'closed'}">
+			<List label={label} count={group.length} columns={{ name: 'Name', detail: 'About', date: 'Short code', menu: true, dateWidth: '7rem' }} testid="status-list-{label === 'Active' ? 'active' : 'closed'}">
 				{#snippet side()}{#if label === 'Active'}<button type="button" class="btn quiet small" onclick={openNew} data-testid="new-status-add">Add a status</button>{/if}{/snippet}
 				{#each group as s (s.code)}
-					<div class="dim" class:hiddenrow={s.hidden}>
-						<ListRow name={s.label} detail={statusFlags(s)} date={s.short_code} dateWidth="7rem" menu={menu(s, list.indexOf(s))} onopen={() => openEdit(s)} dense testid="status-row-{s.code}" />
-					</div>
+					<!-- Lane E (13.4): the row is the list item itself, so the list is heard as a list. -->
+					<ListRow name={s.label} detail={statusFlags(s)} date={s.short_code} dateWidth="7rem" menu={menu(s, list.indexOf(s))} onopen={() => openEdit(s)} dense dim={s.hidden} testid="status-row-{s.code}" />
 				{/each}
 			</List>
 		{/snippet}
@@ -233,7 +238,7 @@
 	{/if}
 </section>
 
-<Dialog bind:open={panel} title={editing ? `Edit ${editing.label}` : 'Add a status'}>
+<Dialog bind:open={panel} title={editing ? `Edit ${editing.label}` : 'Add a status'} dirty={draftDirty}>
 	<FormMessage message={panelError} />
 	<form class="ui-form panel" onsubmit={(e) => { e.preventDefault(); void done(); }} novalidate>
 		<Field label="Name">
@@ -331,9 +336,10 @@
 		color: var(--text-2);
 		font-variant-numeric: tabular-nums;
 	}
+	/* An icon-sized target: 32, 44 on touch (review 4.4). */
 	.x {
-		min-width: 28px;
-		min-height: 28px;
+		min-width: var(--hit-icon);
+		min-height: var(--hit-icon);
 		border: 0;
 		border-radius: var(--radius-round);
 		background: none;
@@ -352,10 +358,7 @@
 	.addpick {
 		min-width: 14rem;
 	}
-	/* A hidden status is dimmed, and says "Hidden" in words too. */
-	.hiddenrow {
-		opacity: 0.6;
-	}
+	/* A hidden status is dimmed (ListRow's `dim`), and says "Hidden" in words too. */
 	.panel {
 		display: grid;
 		gap: var(--space-3);

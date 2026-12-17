@@ -124,7 +124,7 @@ async fn the_morning_job_fills_each_rep_to_target(pool_: PgPool) {
     assert_eq!(summaries.len(), 5);
     assert!(summaries.iter().all(|s| s == SHARED_OUT), "{summaries:?}");
     let (_, body) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
-    assert_eq!(super::today::totals(&body), [0, 0, 0, 3]);
+    assert_eq!(super::today::totals(&body), [0, 0, 0, 0, 3]);
     let given: i32 = sqlx::query_scalar(
         "select given from app.sales_topups where rep_id = $1 and day = '2026-12-08'",
     )
@@ -243,15 +243,7 @@ async fn two_runs_at_once_never_share_a_lead(pool_: PgPool) {
     .await
     .unwrap();
     assert_eq!(twice, 0);
-    // Companies stay whole.
-    let split: i64 = sqlx::query_scalar(
-        "select count(*) from (select company_id from app.sales_people where company_id is not null \
-         group by company_id having count(distinct owner_id) > 1 or bool_or(owner_id is null) and bool_or(owner_id is not null)) x",
-    )
-    .fetch_one(&h.db.admin)
-    .await
-    .unwrap();
-    assert_eq!(split, 0);
+    // People, not companies, are handed out (15 Dec): a company's leads may be with both.
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -344,14 +336,16 @@ async fn on_demand_top_up_is_limited_to_once_in_ten_minutes(pool_: PgPool) {
         (status, body),
         (StatusCode::ACCEPTED, json!({ "queued": true }))
     );
-    let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    // Review 13.4: "not now" is a plain answer (200, queued false), not an error the browser logs.
+    let not_now = (StatusCode::OK, json!({ "queued": false }));
+    let again = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
+    assert_eq!(again, not_now);
     while api::sales_jobs::run_once(&h.state, &api::sales_jobs::handlers(), 4).await > 0 {}
     assert_eq!((owned(&h, w.rep_a).await, owned(&h, w.rep_b).await), (3, 0));
 
     h.clock.set(ist(TUE, 5, 9));
-    let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let again = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
+    assert_eq!(again, not_now);
     h.clock.set(ist(TUE, 5, 10));
     let (status, _) = send(&h, Method::POST, "/api/sales/today/top-up", w.rep_a, None).await;
     assert_eq!(status, StatusCode::ACCEPTED);
@@ -434,7 +428,7 @@ async fn people_called_today_count_toward_the_target(pool_: PgPool) {
         assert_eq!(status, StatusCode::OK, "{body}");
     }
     let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
-    assert_eq!(super::today::totals(&today), [0, 0, 0, 0]);
+    assert_eq!(super::today::totals(&today), [0, 0, 0, 0, 0]);
     assert_eq!(today["called_today"], 3);
     // Opening Today with an empty list asks for more: three people were called today, so the
     // target is met and nobody more is given.

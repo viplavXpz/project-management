@@ -58,6 +58,11 @@ const MAIN_RELEASES: &[&[i64]] = &[
     &[91],
     // The sales tables: saved views, the last view used, bulk edits for Undo (13 Dec 2026).
     &[92],
+    // The CRM feedback of 14 Dec (call keys, next action, follow-up template, entry edits),
+    // released together on 15 Dec 2026.
+    &[93, 94, 95, 96],
+    // Not released yet (0097 one company record onward): the test applies every migration newer
+    // than the last release above in number order, as the next deploy will.
 ];
 
 fn url_with_db(base: &str, db: &str) -> String {

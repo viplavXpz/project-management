@@ -765,11 +765,12 @@ async fn facts_fill_client_reviews_and_counts(pool: PgPool) {
     };
     for who in [w.lead, w.cl] {
         let f = facts(who).await;
+        // UX D4: a new project keeps its milestones in date order, numbered from 0.
         assert_eq!(
             f.client_reviews,
             vec![
                 ClientReview {
-                    position: 1,
+                    position: 0,
                     feedback_due: d(12, 2)
                 },
                 ClientReview {

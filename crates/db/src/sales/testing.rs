@@ -97,7 +97,9 @@ pub async fn list(
     Ok(SalesListId(id))
 }
 
-/// A company owned by `owner` (`None`: unassigned).
+/// A prospect added by `owner` (`None`: by nobody), with an empty sales part. People made with
+/// [`person`] at it go to `owner` (a company has no owner since 15 Dec; this keeps the fixtures'
+/// "this rep's company" short).
 pub async fn company(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -105,18 +107,25 @@ pub async fn company(
     name: &str,
 ) -> sqlx::Result<SalesCompanyId> {
     let id: Uuid = sqlx::query_scalar(
-        "insert into app.sales_companies (studio_id, name, owner_id, country) values ($1, $2, $3, 'IN') returning id",
+        "insert into app.companies (studio_id, name, country) values ($1, $2, 'IN') returning id",
     )
     .bind(studio.as_uuid())
     .bind(name)
+    .fetch_one(&mut *conn)
+    .await?;
+    sqlx::query(
+        "insert into app.company_sales (company_id, studio_id, added_by) values ($1, $2, $3)",
+    )
+    .bind(id)
+    .bind(studio.as_uuid())
     .bind(owner.map(|u| u.as_uuid()))
-    .fetch_one(conn)
+    .execute(conn)
     .await?;
     Ok(SalesCompanyId(id))
 }
 
-/// A person at `company` (owned by the company's owner) with `status` and, when given, a main
-/// phone `phone` (E.164).
+/// A person at `company` (owned by whoever added the company, see [`company`]) with `status`
+/// and, when given, a main phone `phone` (E.164).
 pub async fn person(
     conn: &mut PgConnection,
     company: SalesCompanyId,
@@ -124,11 +133,13 @@ pub async fn person(
     status: &str,
     phone: Option<&str>,
 ) -> sqlx::Result<SalesPersonId> {
-    let (studio, owner): (Uuid, Option<Uuid>) =
-        sqlx::query_as("select studio_id, owner_id from app.sales_companies where id = $1")
-            .bind(company.as_uuid())
-            .fetch_one(&mut *conn)
-            .await?;
+    let (studio, owner): (Uuid, Option<Uuid>) = sqlx::query_as(
+        "select c.studio_id, s.added_by from app.companies c \
+             left join app.company_sales s on s.company_id = c.id where c.id = $1",
+    )
+    .bind(company.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
     insert_person(
         conn,
         StudioId(studio),
@@ -301,6 +312,25 @@ pub async fn populate_all(
     }
     let l = list(conn, studio, "Populate list", 1).await?;
     let co = company(conn, studio, Some(user), "Populate Co").await?;
+    // The old sales companies table, kept unread for one release (0097), refuses writes: the
+    // owner puts one row in past its trigger so the zero-rows checks mean something.
+    if sqlx::query_scalar::<_, bool>("select to_regclass('app.sales_companies') is not null")
+        .fetch_one(&mut *conn)
+        .await?
+    {
+        sqlx::query("alter table app.sales_companies disable trigger sales_companies_moved")
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query(
+            "insert into app.sales_companies (studio_id, name) values ($1, 'Populate old')",
+        )
+        .bind(studio.as_uuid())
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query("alter table app.sales_companies enable trigger sales_companies_moved")
+            .execute(&mut *conn)
+            .await?;
+    }
     let p = person(
         conn,
         co,
@@ -476,6 +506,18 @@ async fn populate_lanes(
         (
             "sales_import_companies",
             "insert into app.sales_import_companies (studio_id, company_id, job_id)           select $1, $4, id from app.sales_import_jobs where studio_id = $1 limit 1",
+        ),
+        (
+            "sales_apollo_fetches",
+            "insert into app.sales_apollo_fetches (studio_id, started_by, want_phone, created_at, heartbeat_at) values ($1, $2, true, now(), now())",
+        ),
+        (
+            "sales_apollo_requests",
+            "insert into app.sales_apollo_requests (studio_id, fetch_id, token_hash, created_at, expires_at)           select $1, id, sha256('populate'::bytea), now(), now() from app.sales_apollo_fetches where studio_id = $1 limit 1",
+        ),
+        (
+            "sales_apollo_fetch_people",
+            "insert into app.sales_apollo_fetch_people (fetch_id, person_id, studio_id, n, want_email, want_phone)           select id, $3, $1, 1, true, true from app.sales_apollo_fetches where studio_id = $1 limit 1",
         ),
     ];
     // The ids sit in a temporary table: a statement may use any of them, and Postgres refuses

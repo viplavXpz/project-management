@@ -100,6 +100,9 @@ const ALL_TABLES: &[&str] = &[
     "assistant_usage",
     // AI helper (0082): each person's change cards.
     "assistant_cards",
+    // One company record (0097): the company and its sales part.
+    "companies",
+    "company_sales",
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions,
@@ -404,6 +407,23 @@ async fn seed_media(w: &World, milestone: domain::ids::MilestoneId) {
 }
 
 async fn populate_everything(w: &World) {
+    // One company record (0097): a sales part, and a row in the old client table kept for one
+    // release (it mirrors into app.companies).
+    sqlx::query(
+        "insert into app.company_sales (company_id, studio_id, notes) values ($1, $2, 'n')",
+    )
+    .bind(w.company.as_uuid())
+    .bind(w.s.id.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.client_companies (studio_id, name) values ($1, 'Old release client')",
+    )
+    .bind(w.s.id.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
     let dev =
         w.s.user(NewUser {
             side: Side::Client,
@@ -1111,6 +1131,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "clear_comment_done",
         // Final review S1 (0047): how active client people are told, for studio users.
         "client_channels",
+        // One company record (0097): the previous release's New project mirrored for a release.
+        "client_companies_mirror",
         "client_draft_marks",
         "client_has_drafts",
         "client_leads",
@@ -1120,8 +1142,28 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "close_extra_on_approval",
         // 0048: busy days without project names, for whoever passes work on.
         "colleagues_busy",
+        // One company record (0097): every write to a company holds its rule.
+        "company_create",
+        "company_delete_unused",
+        "company_details",
+        "company_duplicates",
+        // 0105: a person edits the company's LinkedIn, switchboard and founded year.
+        "company_facts_set",
+        "company_import_create",
+        // The lead page (0104): an import fills the company's Apollo facts where empty.
+        "company_import_facts",
+        "company_import_fill",
+        "company_mark_client",
+        "company_merge",
+        "company_projects",
+        "company_rename",
+        "company_require",
+        "company_sales_set",
+        "company_visible_to_sales",
         "contact_eligible",
         "contact_eligible_raw",
+        // UX 11.1 (0101): the person a client sees (contact, starter, Admin).
+        "contact_person_raw",
         "contact_reaches_raw",
         "create_default_calendar",
         "current_side",
@@ -1131,6 +1173,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "current_user_has_studio_cap",
         // 0050: sharing with the 5 minutes.
         "current_user_is_freelancer",
+        // UX 12.1 (0100): a freelancer's own jobs; for a file's writes (0109).
+        "current_user_works_on_file",
+        "current_user_works_on_milestone",
+        "current_user_works_on_version",
         "delivery_attempt",
         "delivery_start",
         "discard_client_drafts",
@@ -1165,6 +1211,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         // their role reaches only the projects they are on).
         "join_created_project",
         "joinable_round",
+        // UX D4 (0100): milestones in date order (a trigger, and the sort).
+        "keep_date_order",
         "live_capture",
         // 0044: who has a live invitation (no address), for the daily summary and the studio home.
         "live_client_invitations",
@@ -1180,6 +1228,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "media_delete_project",
         "media_restore_project",
         "milestone_people",
+        "milestones_in_date_order",
         "my_company_ids",
         "next_version_number",
         // UX redesign (0046): the trigger that remembers where dates were.
@@ -1195,6 +1244,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "notify_notice_target",
         "notify_person_data",
         "notify_project_contact",
+        // UX 11.6 (0101): who signs a client email (xp_notifier only).
+        "notify_project_signer",
         "notify_raise_alert",
         "notify_recent_alerts",
         "notify_set_suppressed",
@@ -1240,6 +1291,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "project_company_fixed",
         "project_company_fixed_raw",
         "project_contact",
+        // UX 11.1 (0101): the person each project's client sees, with the id (API only).
+        "project_contact_ids",
         // FX2 (FUZZ-1): whether a project is archived, whatever the caller's view.
         "project_is_archived",
         "projects_company_guard",
@@ -1382,6 +1435,20 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "sales_numbers_reasons_core",
             // Review fix C1 (0065): read inside app.sales_extra_person_ids only.
             "sales_cover_held",
+            // One company record (0097): triggers, and the rule inside the write functions.
+            "client_companies_mirror",
+            "company_require",
+            "company_rows_write",
+            "sales_companies_moved",
+            // UX 11.1 (0101): asked by the contact functions only.
+            "contact_person_raw",
+            // UX D4 (0100): a trigger.
+            "keep_date_order",
+            // UX 11.6 (0101): the notifier's read of who signs (xp_notifier only).
+            "notify_project_signer",
+            // Review of the lead page (minor 6): the date-order sort runs from its trigger, as
+            // the owner; xp_app may not reorder a project's milestones through it.
+            "milestones_in_date_order",
         ];
         assert_eq!(
             app_exec,
@@ -1430,6 +1497,84 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
     assert_eq!(token_cols, 0);
 }
 
+/// Review of the lead page (minor 6): every SECURITY DEFINER function of the migrations is revoked
+/// from PUBLIC by name, as the pattern goes. 0030's default privilege is a backstop for the
+/// schema owner's own functions, not the rule (a function made by another role would keep
+/// PUBLIC's EXECUTE). Read from the migration files: a database made by `xp_migrator` cannot
+/// show the difference.
+#[test]
+fn definer_functions_are_revoked_from_public_in_their_migrations() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "sql"))
+        .collect();
+    files.sort();
+    // Lower case, without `--` comments (a comment may stand between two statements).
+    let all: String = files
+        .iter()
+        .flat_map(|p| {
+            std::fs::read_to_string(p)
+                .unwrap()
+                .lines()
+                .map(|l| l.split("--").next().unwrap_or("").to_lowercase())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    // The names a statement revokes from public: `revoke ... app.name(...) ... from public;`,
+    // or a `'app.name(...)'` listed in a block that runs `revoke all on function %s from public`.
+    let mut revoked = std::collections::BTreeSet::new();
+    let names_in = |text: &str, out: &mut std::collections::BTreeSet<String>| {
+        let mut rest = text;
+        while let Some(i) = rest.find("app.") {
+            rest = &rest[i + 4..];
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if rest[name.len()..].trim_start().starts_with('(') {
+                out.insert(name);
+            }
+        }
+    };
+    for stmt in all.split(';') {
+        let stmt = stmt.trim();
+        if stmt.starts_with("revoke") && stmt.contains("from public") {
+            names_in(stmt, &mut revoked);
+        }
+    }
+    for block in all.split("do $$").skip(1) {
+        let block = block.split("end\n$$").next().unwrap_or(block);
+        if block.contains("revoke all on function %s from public") {
+            names_in(block, &mut revoked);
+        }
+    }
+    let mut definers = std::collections::BTreeSet::new();
+    for head in all.split("function app.").skip(1) {
+        let name: String = head
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        // The header: up to the body's opening quote.
+        let header = head.split("$$").next().unwrap_or(head);
+        if header.contains("security definer") && !header.contains(';') {
+            definers.insert(name);
+        }
+    }
+    assert!(
+        definers.len() > 100,
+        "{} definer functions found",
+        definers.len()
+    );
+    let missing: Vec<_> = definers.difference(&revoked).collect();
+    assert!(
+        missing.is_empty(),
+        "SECURITY DEFINER functions never revoked from PUBLIC: {missing:?}"
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn policies_wrap_function_calls_in_subselects(pool: PgPool) {
     let db = TestDb::new(pool).await.unwrap();
@@ -1466,6 +1611,10 @@ async fn policies_wrap_function_calls_in_subselects(pool: PgPool) {
         .contains(&(table.as_str(), name.as_str()))
             || name.starts_with("app_cap_")
             || name == "app_client_roles_only"
+            // UX review 12.1 (0100): a freelancer writes versions only on her own jobs and
+            // uploads no brief files, whatever her role allows.
+            || name.starts_with("freelancer_own_jobs")
+            || name == "freelancer_no_brief"
         {
             assert_eq!(
                 roles,

@@ -7,11 +7,12 @@
 	import Field from '$lib/ui/Field.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { api } from '$lib/api/client';
+	import ApolloNotSetUp from './ApolloNotSetUp.svelte';
 	import { isSheetName } from './mapping';
 	import { previewApollo, previewFile, result } from './api';
 	import type { ApolloListView, ImportPreview } from './types';
 
-	let { onpreview }: { onpreview: (p: ImportPreview) => void } = $props();
+	let { onpreview, apolloSetUp = null }: { onpreview: (p: ImportPreview) => void; apolloSetUp?: boolean | null } = $props();
 
 	let source = $state<'file' | 'apollo'>('file');
 	let listId = $state('');
@@ -21,7 +22,7 @@
 	let busy = $state(false);
 	let message = $state('');
 
-	const ready = $derived(source === 'file' ? !!file : !!listId);
+	const ready = $derived(source === 'file' ? !!file : apolloSetUp !== false && !!listId);
 
 	// Apollo is asked for its lists only when the person chooses it (one read, nothing spent).
 	let apolloLists = $state<ApolloListView[] | null>(null);
@@ -29,7 +30,7 @@
 	let apolloLoaded = $state(false);
 
 	$effect(() => {
-		if (source !== 'apollo' || apolloLoaded) return;
+		if (source !== 'apollo' || apolloLoaded || apolloSetUp === false) return;
 		apolloLoaded = true;
 		void result<{ lists: ApolloListView[] }>(() => api(fetch, '/api/sales/imports/apollo/lists')).then((r) => {
 			if (r.ok) apolloLists = r.data.lists;
@@ -101,6 +102,8 @@
 				onchange={(e) => take(e.currentTarget.files)}
 			/>
 		</div>
+	{:else if apolloSetUp === false}
+		<p class="note" data-testid="apollo-unavailable"><ApolloNotSetUp /></p>
 	{:else if apolloLists === null}
 		<p class="note" data-testid="apollo-unavailable" aria-live="polite">{apolloMessage || 'Asking Apollo for your lists…'}</p>
 	{:else if apolloLists.length === 0}
@@ -118,7 +121,7 @@
 		<button type="button" class="btn" aria-disabled={busy || !ready ? 'true' : undefined} aria-describedby={!ready ? 'import-check-why' : undefined} onclick={check} data-testid="import-check">
 			{busy ? 'Reading' : source === 'file' ? 'Check the file' : 'Check the list'}
 		</button>
-		{#if !ready}<span class="note" id="import-check-why" data-testid="import-check-why">{source === 'file' ? 'Choose a file first.' : 'Choose a list first.'}</span>{/if}
+		{#if !ready}<span class="note" id="import-check-why" data-testid="import-check-why">{source === 'file' ? 'Choose a file first.' : apolloSetUp === false ? 'Apollo is not set up.' : 'Choose a list first.'}</span>{/if}
 	</div>
 </section>
 

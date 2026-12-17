@@ -34,6 +34,8 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 			name: project.name,
 			archived: project.archived,
 			previewing: !!me.preview_of,
+			// UX 12.1: a freelancer (the only studio person with an end date) adds no brief files.
+			freelancer: !!me.access_ends_on,
 			deliveryMilestone: milestone ? { id: milestone.id, name: milestone.name } : null,
 			slotNames: slots.map((s) => s.name),
 			finals: delivery!.finals,
@@ -53,7 +55,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 				// release final.download is enough (the API's rule).
 				downloadAny: caps.has('final.upload') || caps.has('files.view_internal'),
 				downloadReleased: caps.has('final.download'),
-				uploadBrief: caps.has('brief.upload') && !project.archived && !me.preview_of,
+				uploadBrief: caps.has('brief.upload') && !project.archived && !me.preview_of && !me.access_ends_on,
 				editAnyNote: caps.has('project.edit')
 			}
 		};

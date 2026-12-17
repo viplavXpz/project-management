@@ -70,13 +70,15 @@ test('lead_records_confirmation_on_a_project_without_client_login @ci', async ({
 	await open(page);
 
 	const dialog = await openSaid(page);
-	await dialog.getByRole('checkbox', { name: PLAN }).check();
+	await dialog.getByRole('radio', { name: PLAN }).check();
 	await expect(dialog).toContainText('These dates become agreed:');
 	await expect(dialog).toContainText('Layout review');
 	await expect(dialog).toContainText('Final delivery');
 	// The internal milestone is never part of what the client agrees.
 	await expect(dialog).not.toContainText('Modelling');
-	await expect(dialog).toContainText('Kestrel Films sees this note in the history');
+	// UX 10.8: who sees it is said once, at the foot; the note's own hint says where it goes.
+	await expect(dialog).toContainText('The note goes in the history with their answer.');
+	await expect(dialog).toContainText('Kestrel Films sees this.');
 	await expect(dialog.getByTestId('said-record')).toHaveText('Record confirmation');
 	await recordSaid(dialog, [], 'Call', 'Riya agreed the dates on the Monday call.');
 
@@ -133,7 +135,7 @@ test('record_with_changed_plan_keeps_the_sheet_and_shows_the_new_dates', async (
 	await open(page);
 
 	const dialog = await openSaid(page);
-	await dialog.getByRole('checkbox', { name: PLAN }).check();
+	await dialog.getByRole('radio', { name: PLAN }).check();
 	await dialog.getByRole('radio', { name: 'Meeting' }).check();
 	await dialog.getByLabel('Note for the record').fill('Agreed in the review meeting.');
 
@@ -166,11 +168,11 @@ test('lead_records_approval_of_a_pending_request @ci', async ({ page }) => {
 	await expect(panel.getByTestId('pending-request')).toContainText('Waiting for the client');
 	await panel.getByRole('button', { name: "Record the client's answer" }).click();
 	const dialog = said(page);
-	await dialog.getByRole('checkbox', { name: /^Yes to Wed 27 Mar 2030/ }).check();
+	await dialog.getByRole('radio', { name: /^Yes to Wed 27 Mar 2030/ }).check();
 	await expect(dialog).toContainText('Final delivery moves from Wed 20 Mar 2030 to Wed 27 Mar 2030. This becomes the agreed date.');
 	// Yes and no exclude each other.
-	await dialog.getByRole('checkbox', { name: /^No to/ }).check();
-	await expect(dialog.getByRole('checkbox', { name: /^Yes to Wed/ })).not.toBeChecked();
+	await dialog.getByRole('radio', { name: /^No to/ }).check();
+	await expect(dialog.getByRole('radio', { name: /^Yes to Wed/ })).not.toBeChecked();
 	await recordSaid(dialog, [/^Yes to Wed/], 'Email', 'Riya approved the new date by email.');
 
 	await expect(rowOf(page, 'Final delivery')).toContainText('Agreed with the client Wed 27 Mar 2030');
@@ -236,7 +238,7 @@ test('client_said_keyboard_only_and_focus_returns', async ({ page }) => {
 	await page.keyboard.press('Enter');
 	const dialog = said(page);
 	// Focus starts on the first thing they can have said, and Escape gives it back.
-	const plan = dialog.getByRole('checkbox', { name: PLAN });
+	const plan = dialog.getByRole('radio', { name: PLAN });
 	await expect(plan).toBeFocused();
 	await page.keyboard.press('Escape');
 	await expect(dialog).toBeHidden();
@@ -262,7 +264,7 @@ test('client_said_keyboard_only_and_focus_returns', async ({ page }) => {
 	await page.keyboard.press('Control+End');
 	await page.keyboard.type(' this morning');
 	await page.keyboard.press('Tab');
-	await expect(dialog.getByRole('button', { name: 'Go back' })).toBeFocused();
+	await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
 	await page.keyboard.press('Tab');
 	await expect(dialog.getByTestId('said-record')).toBeFocused();
 	await page.keyboard.press('Enter');
@@ -284,8 +286,8 @@ test('client_said_validates_like_the_server', async ({ page }) => {
 	const dialog = await openSaid(page);
 	const record = dialog.getByTestId('said-record');
 	await record.click();
-	await expect(dialog).toContainText('Tick what they said.');
-	await dialog.getByRole('checkbox', { name: PLAN }).check();
+	await expect(dialog).toContainText('Choose what they said.');
+	await dialog.getByRole('radio', { name: PLAN }).check();
 	await record.click();
 	await expect(dialog).toContainText('Choose how they told you.');
 	await dialog.getByRole('radio', { name: 'Call' }).check();
@@ -334,7 +336,7 @@ test('removing_the_last_confirmer_warns_but_works', async ({ page }) => {
 	await page.getByTestId('project-tab-overview').click();
 	// The plan still waits, and the studio can record the confirmation.
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
-	await expect((await openSaid(page)).getByRole('checkbox', { name: PLAN })).toBeVisible();
+	await expect((await openSaid(page)).getByRole('radio', { name: PLAN })).toBeVisible();
 });
 
 test('client_said_axe_clean', async ({ page }) => {
@@ -342,7 +344,7 @@ test('client_said_axe_clean', async ({ page }) => {
 	await fixture(page, 'request_pending');
 	await open(page);
 	const dialog = await openSaid(page);
-	await dialog.getByRole('checkbox', { name: /^No to/ }).check();
+	await dialog.getByRole('radio', { name: /^No to/ }).check();
 	const tags = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
 	expect((await new AxeBuilder({ page }).include('[role="dialog"].said').withTags(tags).analyze()).violations).toEqual([]);
 
@@ -362,6 +364,8 @@ test('plan_and_new_date_are_recorded_together_in_the_right_order', async ({ page
 	await fixture(page, 'request_pending');
 	// The plan is sent again while the request still waits: the old dialogs could not record both.
 	const base = `/api/projects/${seed.project_visible}`;
+	// UX D4: in date order Final delivery is always last; the order by hand keeps Aftercare after it.
+	expect((await page.request.put(`${base}/milestones/order`, { data: { order: 'manual' } })).ok()).toBeTruthy();
 	const added = await page.request.post(`${base}/milestones`, {
 		data: { name: 'Aftercare', kind: 'review', planned_start: '2030-04-21', planned_end: '2030-04-22' }
 	});
@@ -370,13 +374,14 @@ test('plan_and_new_date_are_recorded_together_in_the_right_order', async ({ page
 	await open(page);
 	const dialog = await openSaid(page);
 	// The new date alone has to wait for the plan; nothing is sent.
-	await dialog.getByRole('checkbox', { name: /^Yes to Wed 27 Mar/ }).check();
+	await dialog.getByRole('radio', { name: /^Yes to Wed 27 Mar/ }).check();
 	await dialog.getByRole('radio', { name: 'Call' }).check();
 	await dialog.getByTestId('said-record').click();
 	await expect(dialog.getByRole('alert')).toContainText('Tick "Yes to the plan" as well');
-	// The plan's answer is behind "Something else too?" while another answer is ticked.
-	await dialog.getByRole('button', { name: 'Something else too?' }).click();
-	await dialog.getByRole('checkbox', { name: PLAN }).check();
+	// UX 10.3: each question (the plan, the date change) stands with its own yes and no, so the
+	// plan's answer is there without "Something else too?".
+	await expect(dialog.getByRole('button', { name: 'Something else too?' })).toHaveCount(0);
+	await dialog.getByRole('radio', { name: PLAN }).check();
 	await expect(dialog.getByTestId('said-record')).toHaveText('Record 2 answers');
 	await dialog.getByTestId('said-record').click();
 	await expect(dialog).toBeHidden();

@@ -158,6 +158,36 @@ pub async fn pending_of(
     Ok(rows.into_iter().map(|r| (r.version_id, r)).collect())
 }
 
+/// One of the caller's own shares that waits (UX 6.1: Home shows it with its Undo).
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct MineWaiting {
+    pub version_id: Uuid,
+    pub project_id: Uuid,
+    pub project_name: String,
+    pub milestone_id: Uuid,
+    pub milestone_name: String,
+    pub number: i32,
+    pub client_number: Option<i32>,
+    pub due_at: DateTime<Utc>,
+}
+
+/// The shares the caller asked for that still wait, soonest first (studio only, by row-level
+/// security).
+pub async fn mine_waiting(conn: &mut PgConnection) -> Result<Vec<MineWaiting>, sqlx::Error> {
+    sqlx::query_as(
+        "select s.version_id, v.project_id, p.name as project_name, v.milestone_id, \
+                m.name as milestone_name, v.number, v.client_number, s.due_at \
+         from app.pending_shares s \
+         join app.versions v on v.id = s.version_id \
+         join app.projects p on p.id = v.project_id \
+         join app.milestones m on m.id = v.milestone_id \
+         where s.asked_by = app.current_user_id() \
+         order by s.due_at, v.id",
+    )
+    .fetch_all(conn)
+    .await
+}
+
 /// Who shares and whether QC is needed (`version.share`, the caller's check).
 pub async fn set_sharing(
     conn: &mut PgConnection,

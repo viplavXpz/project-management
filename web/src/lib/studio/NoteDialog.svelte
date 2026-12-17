@@ -1,13 +1,16 @@
 <!--
 	The studio's one line to the client. It shows on the client's project page (and is the sentence
-	beside "Late"). "Also send" is off by default and after every save, and only offered when sending
+	beside "Running late"; as the reason a step is late it can carry the date the studio now expects
+	it, which the client reads as "We now expect it by Thu 17 Dec", UX review 11.2). "Also send" is off by default and after every save, and only offered when sending
 	is switched on and somebody at the client has a login.
 -->
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
 	import type { ContactView, StudioProject } from '$lib/project/types';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
+	import { istToday } from '$lib/format';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf, NETWORK_ERROR } from '$lib/ui/mutate.svelte';
 	import { guardedClose } from './guarded-close.svelte';
@@ -27,6 +30,8 @@
 	let body = $state('');
 	let contact = $state<ContactView | null>(null);
 	let send = $state(false);
+	/** Late only: the day the studio now expects the step by (optional). */
+	let expected = $state('');
 	let message = $state('');
 	const canSend = $derived(!!contact?.note_sending && (contact?.client_logins ?? 0) > 0);
 
@@ -34,6 +39,7 @@
 		saved = null;
 		body = '';
 		send = false;
+		expected = '';
 		message = '';
 		try {
 			const [p, c] = await Promise.all([api(fetch, `/api/projects/${id}`), api(fetch, `/api/projects/${id}/contact`)]);
@@ -54,8 +60,11 @@
 		if (!project || mutator.busy || saved === null) return;
 		message = '';
 		const sends = canSend && send && text !== '';
+		const payload: { body: string; send_to_client?: boolean; expected_on?: string } = { body: text };
+		if (sends) payload.send_to_client = true;
+		if (late && expected && text) payload.expected_on = expected;
 		const result = await mutator.run(
-			() => sendJson(fetch, 'PUT', `/api/projects/${project.id}/note`, sends ? { body: text, send_to_client: true } : { body: text }),
+			() => sendJson(fetch, 'PUT', `/api/projects/${project.id}/note`, payload),
 			{ done: sends ? 'Saved. It is sent to the client too.' : text ? 'Note saved.' : 'Note cleared.' }
 		);
 		if (result.status === 'ok') onclose();
@@ -65,7 +74,7 @@
 	const guard = guardedClose({
 		open: () => project !== null,
 		busy: () => mutator.busy,
-		dirty: () => saved !== null && body.trim() !== '' && body.trim() !== saved,
+		dirty: () => saved !== null && ((body.trim() !== '' && body.trim() !== saved) || expected !== ''),
 		close: () => onclose()
 	});
 </script>
@@ -86,6 +95,11 @@
 			<label for="note">One line the client sees on {project.name}</label>
 			<input id="note" class="input" type="text" maxlength={MAX} bind:value={body} disabled={saved === null} />
 			{#if late && saved}<p class="small">It replaces the note there now: “{saved}”</p>{/if}
+			{#if late}
+				<span class="label" id="expected-l">When do you now expect it? <span class="optional">(optional)</span></span>
+				<DatePicker bind:value={expected} label="Expected new date" min={istToday()} today={istToday()} placeholder="Pick a date" testid="note-expected" />
+				<p class="small">The client reads: “We now expect it by …”. Leave it empty if you don't know yet.</p>
+			{/if}
 			{#if body.length >= MAX * 0.8}<p class="small" aria-live="polite">{body.length} of {MAX} characters</p>{/if}
 			{#if canSend}
 				<label class="send">
@@ -110,9 +124,13 @@
 		display: grid;
 		gap: var(--space-2);
 	}
-	label[for='note'] {
+	label[for='note'],
+	.label {
 		font: var(--t-label);
 		color: var(--text-2);
+	}
+	.optional {
+		font-weight: 400;
 	}
 	.small {
 		margin: 0;

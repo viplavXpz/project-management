@@ -9,7 +9,8 @@
 	 * ids and names). The server cannot know the width, so it draws both and CSS shows the one that
 	 * fits; in the browser the width is known before hydration, and the other is dropped then.
 	 */
-	import { afterNavigate, goto, invalidateAll } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
+	import { toast } from '$lib/ui/toast.svelte';
 	import { browser } from '$app/env';
 	import { onMount, untrack } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
@@ -42,6 +43,7 @@
 	import { adminAccess } from '$lib/admin/access';
 	import { healthDot, refreshHealthDot } from '$lib/admin/health-dot.svelte';
 	import { page } from '$app/state';
+	import { listAddress } from '$lib/ui/table/address';
 	import Loading from '$lib/client/Loading.svelte';
 	import NavProgress from '$lib/ui/NavProgress.svelte';
 	import { trackBack } from '$lib/ui/back-history.svelte';
@@ -61,7 +63,7 @@
 	import MoreSheet from '$lib/shell/MoreSheet.svelte';
 	import Find from '$lib/shell/Find.svelte';
 	import { callingLayout, fold } from '$lib/shell/fold.svelte';
-	import { inCallingLayout, queueFoldKept } from '$lib/sales/day/calling-queue';
+	import { leadBar } from '$lib/shell/lead-bar.svelte';
 	import { counts, countLabel, moreMark } from '$lib/shell/counts.svelte';
 	import { lastOutside } from '$lib/shell/last-outside.svelte';
 	import { settingsLabel } from '$lib/shell/words';
@@ -101,10 +103,10 @@
 	let innerWidth = $state(browser ? window.innerWidth : 0);
 	let panelOpen = $state(sidePanelOpen());
 	// Before hydration, so a window that folds it never draws it open first.
-	// Before hydration the page has not said yet whether its queue column is open: the address does.
+	// The lead page's queue is a bar across the top since 16 Dec (the menu keeps its words), so a
+	// lead opened from Today no longer folds the sidebar by itself.
 	if (browser) {
-		const calling = callingLayout.open || (inCallingLayout(page.url) && !queueFoldKept());
-		fold.watch(window.innerWidth, { panelOpen: sidePanelOpen(), calling });
+		fold.watch(window.innerWidth, { panelOpen: sidePanelOpen(), calling: callingLayout.open });
 	}
 	$effect(() => {
 		const reasons = { panelOpen, calling: callingLayout.open };
@@ -191,8 +193,28 @@
 		});
 	});
 
+	// Review 5.5: with no connection, moving to another page would fail and draw the bare error page
+	// without the menu. The page stays, a line says why, and the move happens once the connection is
+	// back (the offline line under the menu says so too).
+	let waitingFor: URL | null = null;
+	beforeNavigate((nav) => {
+		if (!browser || navigator.onLine || nav.willUnload || nav.shallow || !nav.to) return;
+		nav.cancel();
+		waitingFor = nav.to.url;
+		toast("You're offline. The page opens when you're back online.", 'warning');
+	});
+	onMount(() => {
+		const online = () => {
+			const to = waitingFor;
+			waitingFor = null;
+			if (to) void goto(to);
+		};
+		window.addEventListener('online', online);
+		return () => window.removeEventListener('online', online);
+	});
+
 	// "Back to app" from Settings: the last page outside it, in this tab.
-	afterNavigate(() => lastOutside.note(page.url.pathname + page.url.search));
+	afterNavigate(() => lastOutside.note(listAddress()));
 
 	// The setup checklist (studio side only: a client's is Not found): read once per page load,
 	// and again after the person leaves a Settings page, where every item is fixed (`rereadAfter`;
@@ -411,7 +433,8 @@
 				{/if}
 				{@render children()}
 			</main>
-			{#if wide !== true}
+			{#if wide !== true && !leadBar.open}
+				<!-- A lead's own bar (Call · Log outcome · …) takes this place while the lead is open. -->
 				<div class="phone-only">
 					<BottomBar items={barItems(groups)} counts={counts.value} onmore={() => (moreOpen = true)} {moreOpen} {more} bind:moreButton />
 				</div>
@@ -477,12 +500,16 @@
 		flex: 1;
 		min-width: 0;
 	}
-	/* Two widths, wide (1,120 px) and reading (720 px), each centred in the page area (the owner,
-	   12 Dec 2026: a wide monitor must not leave all its spare width on the right). With no spare
-	   width a page starts 32 px from the sidebar (16 px on a phone). */
+	/* One left edge for every page (review 3.1). The frame is the wide width (1,120 px) centred in
+	   the page area (the owner, 12 Dec 2026: a wide monitor must not leave all its spare width on
+	   the right); every page starts at the frame's left edge, whatever its own width. A reading page
+	   (720 px), a settings list (56 rem) and a narrow form end sooner; a table (up to 1,600 px) and
+	   the calling layout run on to the right as far as the area allows. With no spare width a page
+	   starts 32 px from the sidebar (16 px on a phone). */
 	:where(.side) .content {
-		max-width: calc(var(--page) + 2 * var(--space-6));
-		margin: 0 auto;
+		--frame: calc(var(--page) + 2 * var(--space-6));
+		max-width: var(--frame);
+		margin: 0 0 0 max(0px, calc((100% - var(--frame)) / 2));
 		padding: var(--space-5) var(--space-6) var(--space-8);
 	}
 	:where(.side) .content.read {
@@ -493,7 +520,7 @@
 	:where(.side) .content.list {
 		max-width: calc(56rem + 2 * var(--space-6));
 	}
-	/* A table page: 1,600 px, so more columns fit before the table scrolls sideways. */
+	/* A table page: up to 1,600 px, so more columns fit before the table scrolls sideways. */
 	:where(.side) .content.table {
 		max-width: calc(1600px + 2 * var(--space-6));
 	}
@@ -503,7 +530,8 @@
 	}
 	@media (max-width: 767px) {
 		:where(.side) .content {
-			max-width: calc(var(--page) + 2 * var(--space-4));
+			--frame: calc(var(--page) + 2 * var(--space-4));
+			max-width: var(--frame);
 			padding: var(--space-4) var(--space-4) var(--space-7);
 		}
 		:where(.side) .content.read {
@@ -563,7 +591,7 @@
 	:where(.side) :global(.live-status p),
 	:where(.side) :global(.wa-notice .inner) {
 		max-width: calc(var(--page) + 2 * var(--space-6));
-		margin: 0;
+		margin: 0 0 0 max(0px, calc((100% - var(--page) - 2 * var(--space-6)) / 2));
 		padding-inline: var(--space-6);
 	}
 	@media (max-width: 767px) {

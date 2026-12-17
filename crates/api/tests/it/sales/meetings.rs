@@ -104,7 +104,7 @@ async fn booking_sets_ms_and_the_meeting_time(pool: PgPool) {
         "{lines:?}"
     );
     assert!(
-        lines.contains(&"Meeting booked: Fri 11 Dec, 3:30 pm IST".to_string()),
+        lines.contains(&"Meeting booked: Fri 11 Dec, 15:30 IST".to_string()),
         "{lines:?}"
     );
     // The person page lists it.
@@ -175,7 +175,7 @@ async fn moving_updates_the_event_and_the_person(pool: PgPool) {
     assert!(
         g.summaries(anita)
             .await
-            .contains(&"Meeting moved to Fri 11 Dec, 4:30 pm IST".to_string())
+            .contains(&"Meeting moved to Fri 11 Dec, 16:30 IST".to_string())
     );
     // Only the rep whose calendar holds it can move it.
     let lead = g.h.session_for(g.w.lead).await;

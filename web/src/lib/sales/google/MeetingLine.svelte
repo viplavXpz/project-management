@@ -6,6 +6,7 @@
 	 * A meeting set with the status only (MS in the status picker) shows its time, with nothing to
 	 * move or cancel. `version` reloads the line (a meeting was just booked).
 	 */
+	import { dayAt } from '$lib/format';
 	import { onMount } from 'svelte';
 	import { timeOptions } from '$lib/admin/hours';
 	import { api, sendJson } from '$lib/api/client';
@@ -57,7 +58,7 @@
 	const booked = $derived(shownMeetings(list, fromStatus));
 	// Shown and moved in the rep's own zone (design §8.8; review P10).
 	const zone = $derived(repZone.zone);
-	const day = (at: Date) => at.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: zone });
+	const day = (at: Date) => dayAt(at, zone);
 	const messages = { ...WHY_NOT, not_your_calendar: 'Only the rep whose calendar it is on can change it.', in_the_past: 'That time has already passed.' };
 
 	function startMove(id: string, at: string) {

@@ -134,7 +134,8 @@ describe('screen review 13 Dec: Home rows', () => {
 		expect(lateText(thing({ kind: 'review', overdue_days: 1 }))).toBe('1 day late');
 	});
 	it('fix_says_what_it_does', () => {
-		expect(actionLabel('fix_double_booking', thing({}))).toBe('Give a job to someone else');
+		// The glossary's word (review 2.1).
+		expect(actionLabel('fix_double_booking', thing({}))).toBe('Reassign');
 	});
 	it('headings_go_where_the_kind_changes_and_only_over_a_long_mixed_list', () => {
 		const rows = ['late_work', 'plan_not_sent', 'plan_not_sent', 'plan_not_sent'].map((kind) => ({ kind })) as Thing[];

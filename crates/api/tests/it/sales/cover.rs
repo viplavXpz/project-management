@@ -102,7 +102,8 @@ async fn during_cover_the_covering_rep_sees_and_can_wrap_up_the_due_people_only(
     assert_eq!(body["covering_name"], json!("Rina Rep"));
 
     let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
-    assert_eq!(totals(&today), [1, 1, 1, 0], "{today}");
+    // D1: Replied comes first (nobody replied here).
+    assert_eq!(totals(&today), [0, 1, 1, 1, 0], "{today}");
     assert_eq!(
         item(&today, "Due")["reason"],
         json!("today · covering for Ravi Rep")
@@ -172,7 +173,7 @@ async fn ownership_does_not_change_and_after_the_cover_they_are_gone_again(pool:
         StatusCode::NOT_FOUND
     );
     let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_b, None).await;
-    assert_eq!(totals(&today), [0, 0, 0, 0]);
+    assert_eq!(totals(&today), [0, 0, 0, 0, 0]);
     let (_, today) = send(&h, Method::GET, "/api/sales/today", w.rep_a, None).await;
     assert_eq!(
         item(&today, "Due")["reason"],
@@ -304,21 +305,13 @@ async fn hand_over_splits_evenly_and_keeps_companies_whole(pool: PgPool) {
         counts,
         [(Some(w.rep_b.as_uuid()), 5), (Some(w.lead.as_uuid()), 4)]
     );
-    let split: i64 = sqlx::query_scalar(
-        "select count(*) from (select company_id from app.sales_people where company_id is not null \
-         group by company_id having count(distinct owner_id) > 1) x",
-    )
-    .fetch_one(&h.db.admin)
-    .await
-    .unwrap();
-    assert_eq!(split, 0);
-    let companies_left: i64 =
-        sqlx::query_scalar("select count(*) from app.sales_companies where owner_id = $1")
-            .bind(w.rep_a.as_uuid())
-            .fetch_one(&h.db.admin)
-            .await
-            .unwrap();
-    assert_eq!(companies_left, 0);
+    // People, not companies, are handed out (15 Dec): rep A keeps nobody.
+    let left: i64 = sqlx::query_scalar("select count(*) from app.sales_people where owner_id = $1")
+        .bind(w.rep_a.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
 
     // To a single rep: everything.
     let (status, body) = send(

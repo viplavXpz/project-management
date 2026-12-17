@@ -109,8 +109,15 @@ pub async fn apply(
     for k in fields.keys() {
         check_ident(k)?;
     }
+    // A company merged into another in the portal is found by its Twenty id there (0097).
+    let merged = if spec.table == "company_rows" {
+        " or $2 = any (t.merged_twenty_ids)"
+    } else {
+        ""
+    };
     let existing: Option<(Uuid, String)> = sqlx::query_as(&format!(
-        "select id, to_jsonb(t)::text from app.{} t where studio_id = $1 and twenty_id = $2",
+        "select id, (to_jsonb(t) - 'merged_twenty_ids')::text from app.{} t \
+         where studio_id = $1 and (twenty_id = $2{merged}) order by twenty_id = $2 desc limit 1",
         spec.table
     ))
     .bind(studio)

@@ -6,10 +6,12 @@ import type { components } from '$lib/api/schema';
 export type BoardRep = components['schemas']['BoardRep'];
 export type BoardResponse = components['schemas']['BoardResponse'];
 export type Alert = components['schemas']['Alert'];
-export type RepFlag = components['schemas']['RepFlag'];
+/** With "Behind on calls" (UX review 7.1); the schema catches up at the next gen:api. */
+export type RepFlag = components['schemas']['RepFlag'] | 'behind_on_calls';
 
 const FLAG_WORDS: Record<RepFlag, string> = {
-	pickup_far_below_team: 'Pick-up far below team',
+	behind_on_calls: 'Behind on calls',
+	pickup_far_below_team: 'Pick-up rate far below team',
 	behind_on_follow_ups: 'Behind on follow-ups'
 };
 
@@ -19,36 +21,53 @@ export type BoardRepExtra = {
 	last_call_at?: string | null;
 	/** How many people they should have called by now, for the hour. */
 	expected_called_by_now?: number | null;
+	/** People they own who are not closed. */
+	open_leads?: number;
+	/** Everyone they own, closed included (what "Move their leads to…" moves), and their companies. */
+	owned_people?: number;
+	owned_companies?: number;
+	/** The sales lead, or an Admin who takes leads. */
+	is_lead?: boolean;
 };
 
+type Check = Pick<BoardRep, 'away_today'> & { flags: readonly string[]; dials_today?: number; called_today?: number } & Pick<BoardRepExtra, 'expected_called_by_now'>;
+
+/** Called fewer people than expected by now (flagged or not): never "On track" then. */
+export function underExpected(rep: { called_today?: number; expected_called_by_now?: number | null }): boolean {
+	return rep.expected_called_by_now != null && (rep.called_today ?? 0) < rep.expected_called_by_now;
+}
+
 /** What the Check column says: "On track", "Away today", or the flags in words. "On track" is only
- *  said of a rep who has made calls: with none yet, nothing is flagged, but nothing is known either. */
-export function checkText(rep: Pick<BoardRep, 'flags' | 'away_today'> & { dials_today?: number }): string {
+ *  said of a rep who has made calls and is not under what is expected by now (UX review 7.1). */
+export function checkText(rep: Check): string {
 	if (rep.away_today) return 'Away today';
-	if (rep.flags.length === 0) return rep.dials_today === 0 ? 'Nothing flagged' : 'On track';
+	if (rep.flags.length === 0) {
+		if (rep.dials_today === 0) return 'Nothing flagged';
+		return underExpected(rep) ? 'A little behind' : 'On track';
+	}
 	return rep.flags
 		.map((f, i) => {
-			const word = FLAG_WORDS[f] ?? f;
+			const word = FLAG_WORDS[f as RepFlag] ?? f;
 			return i === 0 ? word : word.charAt(0).toLowerCase() + word.slice(1);
 		})
 		.join(', ');
 }
 
-/** The colour of the Check pill: nothing wrong, away, or something to look at. */
-export function checkKind(rep: Pick<BoardRep, 'flags' | 'away_today'> & { dials_today?: number }): 'done' | 'neutral' | 'at_risk' {
+/** The colour of the Check pill: nothing wrong, away or not known, or something to look at. */
+export function checkKind(rep: Check): 'done' | 'neutral' | 'at_risk' {
 	if (rep.away_today) return 'neutral';
-	if (rep.flags.length === 0) return rep.dials_today === 0 ? 'neutral' : 'done';
+	if (rep.flags.length === 0) return rep.dials_today === 0 || underExpected(rep) ? 'neutral' : 'done';
 	return 'at_risk';
 }
 
 /** The reason under a Check pill, in numbers: why a flag is raised, or that nothing has been called yet. */
 export function checkReason(
-	rep: Pick<BoardRep, 'flags' | 'away_today' | 'pickup_rate_3d' | 'team_pickup_rate_3d' | 'late_follow_ups' | 'called_today' | 'target' | 'dials_today'> & BoardRepExtra
+	rep: Pick<BoardRep, 'away_today' | 'pickup_rate_3d' | 'team_pickup_rate_3d' | 'late_follow_ups' | 'called_today' | 'target' | 'dials_today'> & { flags: readonly string[] } & BoardRepExtra
 ): string {
 	if (rep.away_today) return '';
 	const out: string[] = [];
 	if (rep.flags.includes('pickup_far_below_team')) {
-		out.push(`Pick-up ${percent(rep.pickup_rate_3d)} against the team's ${percent(rep.team_pickup_rate_3d)}`);
+		out.push(`Pick-up rate ${percent(rep.pickup_rate_3d)} against the team's ${percent(rep.team_pickup_rate_3d)}`);
 	}
 	if (rep.flags.includes('behind_on_follow_ups')) {
 		out.push(`${rep.late_follow_ups} late follow-up${rep.late_follow_ups === 1 ? '' : 's'}`);
@@ -78,6 +97,18 @@ export function lastCallText(at: string | null | undefined, now: Date = new Date
 export function calledPercent(rep: Pick<BoardRep, 'called_today' | 'target'>): number {
 	if (rep.target <= 0) return 0;
 	return Math.min(100, Math.round((rep.called_today / rep.target) * 100));
+}
+
+/** Where "expected by now" falls on the Called bar, 0 to 100; null when nothing is expected. */
+export function expectedPercent(rep: Pick<BoardRep, 'target'> & BoardRepExtra): number | null {
+	if (rep.expected_called_by_now == null || rep.target <= 0) return null;
+	return Math.min(100, Math.round((rep.expected_called_by_now / rep.target) * 100));
+}
+
+/** The Pick-up rate column's name, with its window: "Pick-up rate (last 3 days)". */
+export function pickupHeading(days: number | null | undefined): string {
+	const n = days ?? 3;
+	return `Pick-up rate (last ${n === 1 ? 'day' : `${n} days`})`;
 }
 
 /** "41 of 50". */
@@ -139,4 +170,25 @@ export function makeThrottle(
 			}, every - since);
 		}
 	};
+}
+
+/** What "Move their leads to…" will do, in numbers (UX review 6.4): "Ravi owns 38 people at 11
+ *  companies." then "Asha gets about 19, Rina about 19." People are split evenly, one by one. */
+export function handOverLines(
+	leaving: string,
+	owned: { people: number; companies: number } | null,
+	to: string[]
+): { owns: string; split: string } {
+	if (!owned) return { owns: '', split: '' };
+	const people = owned.people === 1 ? '1 person' : `${owned.people} people`;
+	const at = owned.companies === 0 ? '' : ` at ${owned.companies === 1 ? '1 company' : `${owned.companies} companies`}`;
+	const owns = owned.people === 0 ? `${leaving} owns nobody now, so nothing will move.` : `${leaving} owns ${people}${at}.`;
+	if (owned.people === 0 || to.length === 0) return { owns, split: '' };
+	if (to.length === 1) return { owns, split: `${to[0]} gets all ${owned.people}.` };
+	const each = Math.floor(owned.people / to.length);
+	const extra = owned.people % to.length;
+	const word = extra === 0 ? '' : 'about ';
+	const parts = to.map((name, i) => `${name} gets ${word}${each + (i < extra ? 1 : 0)}`);
+	const list = parts.length === 2 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+	return { owns, split: `${list}.` };
 }

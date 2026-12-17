@@ -1,4 +1,4 @@
-/** The person's own time of day, for the header ("her time 3:26 pm") and the working-hours cue. */
+/** The person's own time of day, for the header ("her time 15:26") and the working-hours cue. */
 
 function parts(zone: string, now: Date): { h: number; m: number } | null {
 	try {
@@ -17,14 +17,12 @@ function parts(zone: string, now: Date): { h: number; m: number } | null {
 	}
 }
 
-/** "3:26 pm" in `zone`; '' when the zone is not known. */
+/** "15:26" in `zone` (the app's one 24-hour clock, review 2.2); '' when the zone is not known. */
 export function localTime(zone: string | null | undefined, now: Date = new Date()): string {
 	if (!zone) return '';
 	const t = parts(zone, now);
 	if (!t) return '';
-	const suffix = t.h >= 12 ? 'pm' : 'am';
-	const h12 = t.h % 12 === 0 ? 12 : t.h % 12;
-	return `${h12}:${String(t.m).padStart(2, '0')} ${suffix}`;
+	return `${String(t.h).padStart(2, '0')}:${String(t.m).padStart(2, '0')}`;
 }
 
 function minutesOf(hhmm: string): number {
@@ -56,4 +54,27 @@ export function countryNameOf(code: string | null | undefined): string {
 	} catch {
 		return '';
 	}
+}
+
+/** Codes Intl names that are not countries. */
+const NOT_COUNTRIES = new Set(['EU', 'EZ', 'UN', 'QO', 'ZZ', 'XA', 'XB', 'AA', 'QM', 'QN', 'QP', 'QQ', 'QR', 'QS', 'QT', 'QU', 'QV', 'QW', 'QX', 'QY', 'QZ', 'XC', 'XD', 'XE', 'XF', 'XG', 'XH', 'XI', 'XJ', 'XL', 'XM', 'XN', 'XO', 'XP', 'XQ', 'XR', 'XS', 'XT', 'XU', 'XV', 'XW', 'XX', 'XY', 'XZ']);
+
+let countryList: { value: string; label: string }[] | null = null;
+
+/** Every country by its name ("India"), for the lead's Country choice (review 8.3: the code and
+ *  the name are never shown one under the other). `keep` stays listed even when unknown. */
+export function countryOptions(keep: string | null | undefined): { value: string; label: string }[] {
+	if (!countryList) {
+		const out: { value: string; label: string }[] = [];
+		for (let a = 65; a <= 90; a++)
+			for (let b = 65; b <= 90; b++) {
+				const code = String.fromCharCode(a, b);
+				if (NOT_COUNTRIES.has(code)) continue;
+				const name = countryNameOf(code);
+				if (name) out.push({ value: code, label: name });
+			}
+		countryList = out.sort((x, y) => x.label.localeCompare(y.label));
+	}
+	const k = (keep ?? '').trim().toUpperCase();
+	return k && !countryList.some((o) => o.value === k) ? [{ value: k, label: k }, ...countryList] : countryList;
 }

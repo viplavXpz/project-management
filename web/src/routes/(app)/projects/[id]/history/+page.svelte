@@ -175,7 +175,7 @@
 		padding-left: var(--space-4);
 	}
 	.older {
-		min-height: 44px;
+		min-height: var(--hit);
 	}
 	.visually-hidden {
 		position: absolute;

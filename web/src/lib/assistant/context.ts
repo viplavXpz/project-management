@@ -13,7 +13,7 @@ const TABS: Record<string, string> = {
 	versions: 'Versions',
 	files: 'Files',
 	history: 'History',
-	people: 'People',
+	people: 'Team',
 	brief: 'Brief',
 	delivery: 'Delivery',
 	feedback: 'Feedback'
@@ -23,9 +23,9 @@ const TABS: Record<string, string> = {
 const PAGES: [string, string][] = [
 	['/settings/notifications', 'Settings · Notifications'],
 	['/settings/email', 'Settings · Email and calendar'],
-	['/settings/people', 'Settings · People'],
+	['/settings/people', 'Settings · Staff'],
 	['/settings/roles', 'Settings · Roles'],
-	['/settings/clients', 'Settings · Clients'],
+	['/settings/clients', 'Settings · Client companies'],
 	['/settings/calendar', 'Settings · Calendar'],
 	['/settings/sales', 'Settings · Sales'],
 	['/settings/health', 'Settings · Health'],

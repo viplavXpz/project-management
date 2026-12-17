@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canSave, existingClient, existingText, preselected, readyToOnboard, requestBody } from './onboard';
+import { afterOnboard, canSave, DIFFERENT_COMPANY, existingClient, existingText, ONBOARD_MESSAGES, preselected, readyToOnboard, requestBody, SAME_COMPANY } from './onboard';
 
 const none = { existing_clients: [] };
 const brightleaf = { existing_clients: [{ id: 'c1', name: 'Brightleaf' }] };
@@ -8,7 +8,9 @@ describe('the onboarding dialog', () => {
 	it('offers the existing client with the same name', () => {
 		expect(existingClient(none)).toBeNull();
 		expect(existingClient(brightleaf)).toEqual({ id: 'c1', name: 'Brightleaf' });
-		expect(existingText({ name: 'Brightleaf' })).toBe('Brightleaf is already a client. Use the existing client.');
+		expect(existingText({ name: 'Brightleaf' })).toBe('A client called Brightleaf already exists.');
+		expect(SAME_COMPANY).toBe('This is the same company');
+		expect(DIFFERENT_COMPANY).toBe('It is a different company');
 	});
 
 	it('cannot save without a project name or a contact', () => {
@@ -18,9 +20,23 @@ describe('the onboarding dialog', () => {
 		expect(canSave({ projectName: ' Launch film ', contacts: ['p'], useExisting: false })).toBe(true);
 	});
 
-	it('reuses the client only when it was chosen', () => {
+	it('needs an answer about a client of the same name before it saves', () => {
+		const s = { projectName: 'Launch film', contacts: ['p'], useExisting: null };
+		expect(canSave(s)).toBe(true);
+		expect(canSave(s, true)).toBe(false);
+		expect(canSave({ ...s, useExisting: true }, true)).toBe(true);
+		expect(canSave({ ...s, useExisting: false }, true)).toBe(true);
+	});
+
+	it('says to rename when it is a different company, and where to go after', () => {
+		expect(ONBOARD_MESSAGES.client_exists).toBe('Rename this company first, then onboard it.');
+		expect(afterOnboard('c9')).toBe('/companies/c9');
+	});
+
+	it('merges into the client only when it was said to be the same company', () => {
 		const s = { projectName: ' Launch film ', contacts: ['p1'], useExisting: false };
 		expect(requestBody('co', s, brightleaf)).toEqual({ company_id: 'co', project_name: 'Launch film', contact_person_ids: ['p1'] });
+		expect(requestBody('co', { ...s, useExisting: null }, brightleaf).use_client_company_id).toBeUndefined();
 		expect(requestBody('co', { ...s, useExisting: true }, brightleaf).use_client_company_id).toBe('c1');
 		expect(requestBody('co', { ...s, useExisting: true }, none).use_client_company_id).toBeUndefined();
 	});

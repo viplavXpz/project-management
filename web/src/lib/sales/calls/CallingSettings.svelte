@@ -4,14 +4,18 @@
 	 * a switch, "Set up" (creates the rep at Exotel, browser only), their mobile for missed
 	 * incoming calls; then the countries browser calling is on for, how long recordings are kept
 	 * and the incoming ring order.
+	 *
+	 * A list page (ruling 1.2): every change saves at once. The ring times and how long recordings
+	 * are kept are edited in a small dialog whose Save saves them, like a rep's day on Team.
 	 */
+	import Dialog from '$lib/ui/Dialog.svelte';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import Field from '$lib/ui/Field.svelte';
 	import { missingLine } from '../settings/calling-missing';
-	import SaveBar from '$lib/ui/SaveBar.svelte';
 	import { countryChip, parseCountryCodes, rangeProblem, retentionWarning, ringChain } from '../settings/words';
 	import UnitBox from '../settings/UnitBox.svelte';
+	import SettingRow from '../settings/SettingRow.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import {
 		callingUsers,
@@ -27,13 +31,17 @@
 
 	let reps = $state<CallingUser[] | null>(null);
 	let settings = $state<CallingSettings | null>(null);
+	/** What the server holds, so a country saved at once never carries unsaved ring or recording edits with it. */
+	let held = $state<CallingSettings | null>(null);
+	let countryBusy = $state(false);
 	let countries = $state<string[]>([]);
 	let newCountry = $state('');
 	let baseline = $state('');
-	let saved = $state(false);
 	let saving = $state(false);
+	let ringOpen = $state(false);
 	let keptMonths = $state(12);
 	let error = $state<string | null>(null);
+	let saveError = $state<string | null>(null);
 	let busy = $state<string | null>(null);
 	const missing = $derived(missingLine(settings?.missing_on_server));
 	let mobiles = $state<Record<string, string>>({});
@@ -43,17 +51,27 @@
 		const [u, s] = await Promise.all([callingUsers(), getCallingSettings()]);
 		reps = u;
 		settings = s;
+		held = s ? { ...s, ring: { ...s.ring }, countries: [...s.countries] } : null;
 		countries = s?.countries ?? [];
 		keptMonths = s?.retention_months ?? 12;
 		baseline = snap();
 		mobiles = Object.fromEntries((u ?? []).map((r) => [r.user_id, r.mobile ?? '']));
 	});
 
-	const snap = () => JSON.stringify([countries, settings?.retention_months, settings?.ring]);
+	// The countries save at once, so they are not part of what Save waits for.
+	const snap = () => JSON.stringify([settings?.retention_months, settings?.ring]);
 	const dirty = $derived(!!settings && baseline !== '' && snap() !== baseline);
-	$effect(() => {
-		if (dirty) saved = false;
-	});
+
+	/** Opens the dialog on what the server holds (an earlier Cancel's edits are dropped). */
+	function openRing() {
+		if (held && settings) {
+			settings.ring = { ...held.ring };
+			settings.retention_months = held.retention_months;
+			baseline = snap();
+		}
+		saveError = null;
+		ringOpen = true;
+	}
 	const retentionNote = $derived(settings ? retentionWarning(keptMonths, Number(settings.retention_months)) : '');
 	const problems = $derived(
 		settings
@@ -66,10 +84,29 @@
 			: []
 	);
 
+	/** Saves the country list at once: the server's settings with the new list, nothing else. */
+	async function saveCountries(next: string[]) {
+		if (!held || countryBusy) return;
+		countryBusy = true;
+		const res = await putCallingSettings({ ...held, countries: next });
+		countryBusy = false;
+		if (res.saved) {
+			held = res.saved;
+			countries = res.saved.countries;
+			if (settings) settings.countries = res.saved.countries;
+			error = null;
+			toast('Countries saved');
+		} else error = res.message ?? 'Not saved.';
+	}
+
 	function addCountry() {
 		const add = parseCountryCodes(newCountry).filter((c) => !countries.includes(c));
-		countries = [...countries, ...add];
 		newCountry = '';
+		if (add.length) void saveCountries([...countries, ...add]);
+	}
+
+	function removeCountry(c: string) {
+		void saveCountries(countries.filter((x) => x !== c));
 	}
 
 	function replace(user: CallingUser) {
@@ -98,24 +135,29 @@
 
 	async function saveSettings(e?: SubmitEvent) {
 		e?.preventDefault();
-		if (!settings || !dirty || saving) return;
+		if (!settings || saving) return;
+		if (!dirty) {
+			ringOpen = false;
+			return;
+		}
 		if (problems.length) {
-			error = String(problems[0]);
+			saveError = String(problems[0]);
 			return;
 		}
 		saving = true;
-		saved = false;
 		const next: CallingSettings = { ...settings, countries: [...countries] };
 		const res = await putCallingSettings(next);
 		saving = false;
 		if (res.saved) {
 			settings = res.saved;
+			held = { ...res.saved, ring: { ...res.saved.ring }, countries: [...res.saved.countries] };
 			countries = res.saved.countries;
 			keptMonths = res.saved.retention_months;
 			baseline = snap();
-			saved = true;
-			error = null;
-		} else error = res.message ?? 'Not saved.';
+			saveError = null;
+			ringOpen = false;
+			toast('Saved');
+		} else saveError = res.message ?? 'Not saved.';
 	}
 </script>
 
@@ -124,7 +166,6 @@
 		{#if missing}<p class="missing" role="status" data-testid="calling-missing">{missing}</p>{/if}
 
 		<h2 class="h">Each rep's phone</h2>
-		<p class="note">Turning a rep on or off, and their mobile for missed calls, save at once. They do not wait for Save.</p>
 		<div class="rephead" aria-hidden="true"><span>Rep</span><span>Calling</span><span>Mobile for missed calls</span><span>Status</span></div>
 		<ul class="reps">
 			{#each reps as r (r.user_id)}
@@ -163,42 +204,55 @@
 			{/each}
 		</ul>
 
-		<form onsubmit={saveSettings} class="form" novalidate>
-			<h2 class="h">Which countries can be called</h2>
-			<div class="chips" role="list" aria-label="Countries for calling in the browser">
-				{#each countries as c (c)}
-					<span class="chip" role="listitem">{countryChip(c)}<button type="button" class="x" aria-label="Remove {countryChip(c)}" onclick={() => (countries = countries.filter((x) => x !== c))}>×</button></span>
-				{:else}
-					<span class="note">No country is on, so every call uses the rep's own phone.</span>
-				{/each}
-			</div>
-			<div class="add">
-				<Field label="Add a country" hint="Type its calling code, such as 44 or +44. Numbers in other countries use the rep's own phone." {error}>
-					{#snippet children(a)}<input class="input" bind:value={newCountry} {...a.input} onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCountry(); } }} data-testid="calling-country-input" />{/snippet}
-				</Field>
-				<button type="button" class="btn quiet" onclick={addCountry}>Add</button>
-			</div>
+		<h2 class="h">Which countries can be called</h2>
+		<div class="chips" role="list" aria-label="Countries for calling in the browser">
+			{#each countries as c (c)}
+				<span class="chip" role="listitem">{countryChip(c)}<button type="button" class="x" aria-label="Remove {countryChip(c)}" disabled={countryBusy} onclick={() => removeCountry(c)}>×</button></span>
+			{:else}
+				<span class="note">No country is on, so every call uses the rep's own phone.</span>
+			{/each}
+		</div>
+		<div class="add">
+			<Field label="Add a country">
+				{#snippet children(a)}<input class="input" bind:value={newCountry} {...a.input} aria-describedby="country-hint" onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCountry(); } }} data-testid="calling-country-input" />{/snippet}
+			</Field>
+			<button type="button" class="btn quiet" disabled={countryBusy} onclick={addCountry}>Add</button>
+		</div>
+		<p class="note" id="country-hint">Type its calling code, such as 44 or +44. Numbers in other countries use the rep's own phone.</p>
+		{#if error}<p class="warning" role="alert">{error}</p>{/if}
 
-			<h2 class="h">Incoming calls</h2>
-			<p class="note" data-testid="calling-chain">{ringChain(Number(settings.ring.owner_seconds), Number(settings.ring.other_seconds), Number(settings.ring.others))}</p>
-			<Field label="The lead's owner rings for" hint="5 to 120 seconds. The owner is the rep the caller's lead belongs to." width="date">
-				{#snippet children(a)}<UnitBox unit="seconds" min={5} max={120} bind:value={settings!.ring.owner_seconds} {...a.input} data-testid="calling-ring-owner" />{/snippet}
-			</Field>
-			<Field label="Each other rep's browser rings for" hint="5 to 120 seconds." width="date">
-				{#snippet children(a)}<UnitBox unit="seconds" min={5} max={120} bind:value={settings!.ring.other_seconds} {...a.input} data-testid="calling-ring-other" />{/snippet}
-			</Field>
-			<Field label="Other ready reps to ring" hint="0 to 10, one after the other." width="date">
-				{#snippet children(a)}<UnitBox unit={settings!.ring.others === 1 ? 'rep' : 'reps'} min={0} max={10} bind:value={settings!.ring.others} {...a.input} data-testid="calling-ring-others" />{/snippet}
-			</Field>
-
-			<h2 class="h">Recordings</h2>
-			<Field label="Keep recordings for" hint="1 to 36 months. Recordings older than this are deleted for good." width="date">
-				{#snippet children(a)}<UnitBox unit={settings!.retention_months === 1 ? 'month' : 'months'} min={1} max={36} bind:value={settings!.retention_months} {...a.input} data-testid="calling-retention" />{/snippet}
-			</Field>
-			{#if retentionNote}<p class="warning" role="alert" data-testid="calling-retention-warning">{retentionNote}</p>{/if}
-			<SaveBar {dirty} busy={saving} {saved} testid="settings-save-bar" />
-		</form>
+		<h2 class="h">Incoming calls</h2>
+		<p class="note" data-testid="calling-chain">{held ? ringChain(Number(held.ring.owner_seconds), Number(held.ring.other_seconds), Number(held.ring.others)) : ''}</p>
+		<h2 class="h">Recordings</h2>
+		<p class="note" data-testid="calling-kept">Kept for {held?.retention_months ?? settings.retention_months} {(held?.retention_months ?? settings.retention_months) === 1 ? 'month' : 'months'}, then deleted for good.</p>
+		<p><button type="button" class="btn quiet small" onclick={openRing} data-testid="calling-ring-change">Change ring times and recordings…</button></p>
 	</section>
+
+	<Dialog bind:open={ringOpen} title="Ring times and recordings" size="lg">
+		<form onsubmit={saveSettings} class="form ui-form" novalidate>
+			<p class="note">{ringChain(Number(settings.ring.owner_seconds), Number(settings.ring.other_seconds), Number(settings.ring.others))}</p>
+			<div class="rows">
+				<SettingRow label="The lead's owner rings for" hint="5 to 120 seconds. The owner is the rep the caller's lead belongs to.">
+					{#snippet children(a)}<UnitBox unit="seconds" min={5} max={120} bind:value={settings!.ring.owner_seconds} {...a.input} data-testid="calling-ring-owner" />{/snippet}
+				</SettingRow>
+				<SettingRow label="Each other rep's browser rings for" hint="5 to 120 seconds.">
+					{#snippet children(a)}<UnitBox unit="seconds" min={5} max={120} bind:value={settings!.ring.other_seconds} {...a.input} data-testid="calling-ring-other" />{/snippet}
+				</SettingRow>
+				<SettingRow label="Other ready reps to ring" hint="0 to 10, one after the other.">
+					{#snippet children(a)}<UnitBox unit={settings!.ring.others === 1 ? 'rep' : 'reps'} min={0} max={10} bind:value={settings!.ring.others} {...a.input} data-testid="calling-ring-others" />{/snippet}
+				</SettingRow>
+				<SettingRow label="Keep recordings for" hint="1 to 36 months. Recordings older than this are deleted for good.">
+					{#snippet children(a)}<UnitBox unit={settings!.retention_months === 1 ? 'month' : 'months'} min={1} max={36} bind:value={settings!.retention_months} {...a.input} data-testid="calling-retention" />{/snippet}
+				</SettingRow>
+			</div>
+			{#if retentionNote}<p class="warning" role="alert" data-testid="calling-retention-warning">{retentionNote}</p>{/if}
+			{#if saveError}<p class="warning" role="alert">{saveError}</p>{/if}
+			<div class="ui-dialog__actions">
+				<button type="button" class="btn quiet" onclick={() => (ringOpen = false)}>Cancel</button>
+				<button type="submit" class="btn primary" aria-disabled={saving ? 'true' : undefined} data-testid="calling-ring-save">{saving ? 'Saving' : 'Save'}</button>
+			</div>
+		</form>
+	</Dialog>
 {/if}
 
 <style>
@@ -273,7 +327,17 @@
 	.form {
 		display: grid;
 		gap: var(--space-3);
-		max-width: 36rem;
+	}
+	.rows {
+		display: grid;
+	}
+	/* The country row: the box and its button on one line, the button level with the box (the hint is under the row). */
+	.section {
+		display: grid;
+		gap: var(--space-3);
+	}
+	.section > .h {
+		margin-top: var(--space-4);
 	}
 	.chips {
 		display: flex;
@@ -291,9 +355,10 @@
 		background: var(--surface-2);
 		color: var(--text-strong);
 	}
+	/* An icon-sized target: 32, 44 on touch (review 4.4). */
 	.x {
-		min-width: 24px;
-		min-height: 24px;
+		min-width: var(--hit-icon);
+		min-height: var(--hit-icon);
 		border: 0;
 		border-radius: var(--radius-round);
 		background: none;

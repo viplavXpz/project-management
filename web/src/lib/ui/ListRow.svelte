@@ -32,7 +32,7 @@
 	import { columnTemplate } from './list-columns';
 	import type { Action, MenuEntry } from './types';
 
-	let { name, href, onopen, tone, toneWord, detail, next, date, status, action, menu, lead, statusWidth = '9rem', dateWidth = '7.5rem', selected = false, dense = false, compact = false, id, testid, guide }: {
+	let { name, href, onopen, tone, toneWord, detail, next, date, status, action, menu, lead, statusWidth = '9rem', dateWidth = '7.5rem', selected = false, dense = false, compact = false, dim = false, id, testid, guide }: {
 		name: string;
 		/** Where the name leads. */
 		href?: string;
@@ -66,6 +66,8 @@
 		dense?: boolean;
 		/** One compact line pair with a round action on a phone (Today); no change from 768 px. */
 		compact?: boolean;
+		/** Dimmed (a hidden status): the row stays a list item, so the list keeps its count (review 13.4). */
+		dim?: boolean;
 		/** The row's id, for a deep link. */
 		id?: string;
 		testid?: string;
@@ -77,7 +79,7 @@
 	const columns = $derived(columnTemplate({ lead: !!lead, detail: detail !== undefined, next: next !== undefined, date: date !== undefined, status: !!status, action: action !== undefined, menu: !!menu }, statusWidth, dateWidth));
 </script>
 
-<li class="row" class:selected class:dense class:compact class:opens={href || onopen} class:has-menu={menu} class:has-lead={lead} {id} data-testid={testid} data-guide={guide} style:--columns={columns}>
+<li class="row" class:selected class:dim class:dense class:compact class:opens={href || onopen} class:has-menu={menu} class:has-lead={lead} {id} data-testid={testid} data-guide={guide} style:--columns={columns}>
 	{#if lead}<div class="lead">{@render lead()}</div>{/if}
 	<div class="name">
 		{#if tone}
@@ -97,6 +99,9 @@
 </li>
 
 <style>
+	.row.dim {
+		opacity: 0.6;
+	}
 	.row {
 		position: relative;
 		display: grid;

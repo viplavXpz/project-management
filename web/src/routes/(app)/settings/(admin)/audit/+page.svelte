@@ -82,9 +82,9 @@
 <PageHeader title="Audit" meta="Changes to people, plans, files, reviews and settings, and decisions recorded for clients. Newest first. Only people with audit rights can open it." />
 
 <form class="bar" aria-label="Filters" onsubmit={(e) => e.preventDefault()}>
-	<Field label="Search" width="text" hint="Looks in the entries below.">
+	<Field label="Search" width="text">
 		{#snippet children(a)}
-			<input class="input" type="search" placeholder="A name, a project, a word" autocomplete="off" bind:value={q} {...a.input} />
+			<input class="input" type="search" placeholder="Name, project or word" autocomplete="off" bind:value={q} aria-describedby="audit-bar-hint" {...a.input} />
 		{/snippet}
 	</Field>
 	<Field label="Kind of action" width="text">
@@ -140,6 +140,9 @@
 			<button type="button" class="btn quiet" onclick={() => apply(NO_FILTERS)}>Clear filters</button>
 		{/if}
 	</div>
+
+	<!-- Under the whole row, so every field in it lines up (3.7). -->
+	<p class="bar-hint" id="audit-bar-hint">Search looks in the entries below.</p>
 
 	{#if showMore}
 		<div id="audit-more" class="more">
@@ -205,6 +208,18 @@
 	}
 	.bar :global(.fld + .fld) {
 		margin-top: 0;
+	}
+	/* The fields share one row with More filters at a laptop's width (3.7). */
+	.bar > :global(.fld.text) {
+		flex: 1 1 9rem;
+		min-width: 9rem;
+	}
+	.bar-hint {
+		flex-basis: 100%;
+		margin: calc(-1 * var(--space-2)) 0 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
 	}
 	.row-end {
 		display: flex;

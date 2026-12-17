@@ -1,16 +1,18 @@
 <script lang="ts">
 	/**
 	 * Sales settings section: the follow-ups (the sales lead, Dec 2026). How many hours "Later
-	 * today" puts a call-back ahead, the WhatsApp template sent after the brochure, and who closes
-	 * deals after a meeting (nobody: leads stay with their rep).
+	 * today" puts a call-back ahead and the WhatsApp template sent after the brochure. Who closes
+	 * deals after a meeting is a per-person setting and is chosen in Settings > Team (UX review
+	 * 7.7); this form sends the saved closer back unchanged.
 	 */
 	import { api, sendJson } from '$lib/api/client';
-	import Field from '$lib/ui/Field.svelte';
+	import SettingRow from './settings/SettingRow.svelte';
+	import UnitBox from './settings/UnitBox.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { isDirty, snapshot } from './settings/dirty';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import { NOBODY, closerBody, closerOptions, hoursProblem, templateOptions } from './followups';
+	import { NOBODY, closerBody, hoursProblem, templateOptions } from './followups';
 
 	interface Settings {
 		later_today_hours: number;
@@ -22,17 +24,11 @@
 		label: string;
 		active: boolean;
 	}
-	interface Rep {
-		user_id: string;
-		name: string;
-		is_lead: boolean;
-	}
 
 	let hours = $state(3);
 	let template = $state('');
 	let closer = $state(NOBODY);
 	let templates = $state<Template[]>([]);
-	let reps = $state<Rep[]>([]);
 	let loaded = $state(false);
 	let failed = $state(false);
 	let baseline = $state<string | null>(null);
@@ -54,10 +50,9 @@
 	$effect(() => {
 		void (async () => {
 			try {
-				const [s, t, r] = await Promise.all([
+				const [s, t] = await Promise.all([
 					api(fetch, '/api/sales/settings/follow-ups'),
-					api(fetch, '/api/sales/whatsapp/templates'),
-					api(fetch, '/api/sales/reps')
+					api(fetch, '/api/sales/whatsapp/templates')
 				]);
 				if (!s.ok) {
 					failed = true;
@@ -65,7 +60,6 @@
 				}
 				show((await s.json()) as Settings);
 				templates = t.ok ? ((await t.json()) as { templates: Template[] }).templates : [];
-				reps = r.ok ? ((await r.json()) as { reps: Rep[] }).reps : [];
 				loaded = true;
 			} catch {
 				failed = true;
@@ -108,20 +102,13 @@
 	{#if failed}
 		<p class="muted">The follow-up settings could not be loaded.</p>
 	{:else if loaded}
-		<form class="ui-form" onsubmit={(e) => { e.preventDefault(); void save(); }} novalidate aria-label="Follow-up settings">
-			<Field label="“Later today” calls back after this many hours" hint="1 to 8. Past the rep's working hours, it is the next working morning." width="date">
-				{#snippet children(a)}<input class="input" type="number" min="1" max="8" bind:value={hours} {...a.input} data-testid="later-today-hours" />{/snippet}
-			</Field>
-			<div class="pick">
-				<label class="label" for="follow-up-template">WhatsApp sent after the brochure</label>
-				<Select id="follow-up-template" bind:value={template} options={templateOptions(templates, template)} testid="follow-up-template" />
-			</div>
-			<h3 class="sub">After a meeting</h3>
-			<div class="pick">
-				<label class="label" for="follow-up-closer">Closes deals after a meeting</label>
-				<Select id="follow-up-closer" bind:value={closer} options={closerOptions(reps)} testid="follow-up-closer" />
-				<p class="muted">At “Discovery call done”, the lead and their company go to this person. Who booked the meeting stays on the lead and keeps the credit. A change applies from the next time a lead reaches “Discovery call done”.</p>
-			</div>
+		<form class="rows" onsubmit={(e) => { e.preventDefault(); void save(); }} novalidate aria-label="Follow-up settings">
+			<SettingRow label="“Later today” calls back after this many hours" hint="1 to 8. Past the rep's working hours, it is the next working morning.">
+				{#snippet children(a)}<UnitBox unit={Number(hours) === 1 ? 'hour' : 'hours'} min={1} max={8} bind:value={hours} {...a.input} data-testid="later-today-hours" />{/snippet}
+			</SettingRow>
+			<SettingRow label="WhatsApp sent after the brochure">
+				{#snippet children(a)}<Select bind:value={template} options={templateOptions(templates, template)} {...a.kit} testid="follow-up-template" />{/snippet}
+			</SettingRow>
 			<FormMessage {message} {attempt} />
 		</form>
 	{/if}
@@ -129,29 +116,14 @@
 
 <style>
 	.follow-ups {
-		margin-top: var(--space-8, 2.5rem);
-		padding-top: var(--space-6);
-		border-top: 1px solid var(--border);
+		margin-top: var(--space-6);
+	}
+	.rows {
+		display: grid;
 	}
 	.title {
-		margin: 0 0 var(--space-4);
-		font: var(--t-strong);
-	}
-	.sub {
-		margin: var(--space-3) 0 0;
+		margin: 0;
 		font: var(--t-strong);
 		color: var(--text-strong);
-	}
-	.pick {
-		display: grid;
-		gap: var(--space-1);
-		max-width: 28rem;
-	}
-	.label {
-		font: var(--t-label);
-	}
-	.muted {
-		margin: 0;
-		color: var(--text-2);
 	}
 </style>

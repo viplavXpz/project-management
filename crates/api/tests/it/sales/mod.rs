@@ -26,6 +26,7 @@ mod email;
 mod google_connect;
 mod meetings;
 // Lane F
+mod apollo_fetch;
 mod import_review;
 mod imports;
 mod lists;

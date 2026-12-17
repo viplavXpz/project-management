@@ -200,6 +200,13 @@ async fn milestone_constraints_hold(pool: PgPool) {
     let w = world(pool).await;
     let studio = w.s.id.as_uuid();
     let project = w.p1.as_uuid();
+    // UX D4: a project in date order renumbers its milestones at commit (`keep_date_order`),
+    // which would mend a duplicate position; the order by hand leaves positions as written.
+    sqlx::query("update app.projects set milestone_order = 'manual' where id = $1")
+        .bind(project)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
     let insert = |position: i32, kind: &'static str, start: NaiveDate, end: NaiveDate| {
         let pool = w.db.admin.clone();
         async move {
@@ -220,8 +227,18 @@ async fn milestone_constraints_hold(pool: PgPool) {
     // end before start
     let err = insert(5, "internal", d(12, 9), d(12, 8)).await.unwrap_err();
     assert_eq!(sqlstate(&err).as_deref(), Some("23514"));
-    // duplicate position (deferred: fails at commit, which a single statement reaches at once)
-    let err = insert(1, "internal", d(12, 1), d(12, 2)).await.unwrap_err();
+    // duplicate position (deferred: fails at commit, which a single statement reaches at once);
+    // a position already taken (the world's milestones were made in date order, UX D4, so they
+    // are numbered from 0).
+    let taken: i32 =
+        sqlx::query_scalar("select min(position) from app.milestones where project_id = $1")
+            .bind(project)
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    let err = insert(taken, "internal", d(12, 1), d(12, 2))
+        .await
+        .unwrap_err();
     assert_eq!(sqlstate(&err).as_deref(), Some("23505"));
     // one delivery per project
     insert(6, "delivery", d(12, 1), d(12, 20)).await.unwrap();
@@ -258,6 +275,77 @@ async fn milestone_constraints_hold(pool: PgPool) {
         Some("23514"),
         "agreed on internal"
     );
+}
+
+/// Review of the lead page (minor 7): date order re-sorts a draft plan only. On a plan the client
+/// has (sent or confirmed) a date change leaves the positions alone: moving client milestones
+/// past each other there is `db::milestones::reorder`'s call (it takes the plan back), never a
+/// silent trigger's.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn date_order_resorts_a_draft_plan_only(pool: PgPool) {
+    let w = world(pool).await;
+    let model =
+        w.s.milestone(
+            w.p1,
+            2,
+            "Model review",
+            MilestoneKind::Review,
+            d(12, 10),
+            d(12, 12),
+        )
+        .await
+        .unwrap();
+    let positions = || {
+        let admin = w.db.admin.clone();
+        let (review, model) = (w.review.as_uuid(), model.as_uuid());
+        async move {
+            let r: i32 = sqlx::query_scalar("select position from app.milestones where id = $1")
+                .bind(review)
+                .fetch_one(&admin)
+                .await
+                .unwrap();
+            let m: i32 = sqlx::query_scalar("select position from app.milestones where id = $1")
+                .bind(model)
+                .fetch_one(&admin)
+                .await
+                .unwrap();
+            (r, m)
+        }
+    };
+    assert_eq!(positions().await, (0, 1), "date order");
+    let move_model = |start: NaiveDate, end: NaiveDate| {
+        let admin = w.db.admin.clone();
+        let model = model.as_uuid();
+        async move {
+            sqlx::query(
+                "update app.milestones set planned_start = $2, planned_end = $3 where id = $1",
+            )
+            .bind(model)
+            .bind(start)
+            .bind(end)
+            .execute(&admin)
+            .await
+            .unwrap();
+        }
+    };
+    for status in ["sent", "confirmed"] {
+        sqlx::query("update app.projects set plan_status = $2 where id = $1")
+            .bind(w.p1.as_uuid())
+            .bind(status)
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+        move_model(d(11, 20), d(11, 25)).await;
+        assert_eq!(positions().await, (0, 1), "{status}: not re-sorted");
+        move_model(d(12, 10), d(12, 12)).await;
+    }
+    sqlx::query("update app.projects set plan_status = 'draft' where id = $1")
+        .bind(w.p1.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    move_model(d(11, 20), d(11, 25)).await;
+    assert_eq!(positions().await, (1, 0), "draft: re-sorted");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

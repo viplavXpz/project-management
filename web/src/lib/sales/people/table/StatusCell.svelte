@@ -1,13 +1,13 @@
 <script lang="ts">
 	/**
-	 * The Status cell. Shown: the status as the pill the old list had ("Late: Call back" when the
-	 * follow-up is late on a lead being worked). Edited: a picker of the studio's statuses; one that
+	 * The Status cell. Shown: the status's name, whole, with a separate red "Late" when the
+	 * follow-up is late on a lead being worked (UX review 3.5). Edited: a picker of the studio's statuses; one that
 	 * needs a day, a meeting time or a reason asks for it in its own dialog (`StatusForm`, the
 	 * lead page's rules) before anything is sent.
 	 */
 	import ChoiceCell from '$lib/ui/table/edit/ChoiceCell.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
-	import Status from '$lib/ui/Status.svelte';
+	import LeadStatus from './LeadStatus.svelte';
 	import type { SetStatusBody, StatusDef } from '../types';
 	import { type PersonRow, type StatusValue, isLate, pickableStatuses, statusNeedsMore } from './columns';
 	import StatusForm from './StatusForm.svelte';
@@ -42,11 +42,7 @@
 </script>
 
 {#if !editor}
-	{#if isLate(row, today)}
-		<Status kind="late" text="Late: {label}" />
-	{:else}
-		<Status kind="neutral" text={label} />
-	{/if}
+	<LeadStatus {label} late={isLate(row, today)} />
 {:else if !asking}
 	<ChoiceCell value={row.status} options={pickableStatuses(statuses, row.status)} label="Status, edit" onsave={pick} oncancel={editor.cancel} />
 {:else}

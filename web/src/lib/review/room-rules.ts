@@ -180,6 +180,9 @@ export interface Bar {
 	note: string[];
 	/** Full-size lines standing over the buttons: what a send costs, why approving waits, by when. */
 	lead?: string[];
+	/** On a phone the fixed foot keeps only this line beside the buttons (UX review 11.7):
+	 *  "2 comments · uses round 1 of 3". The rest is in the send dialog. */
+	short?: string;
 	/** The one orange button. */
 	main?: BarButton;
 	second?: BarButton;
@@ -243,8 +246,19 @@ export function roundCostSentence(p: Cost, studio = 'the studio'): string {
 	return `Sending uses 1 of your ${rounds}. ${left === 0 ? 'None left after this.' : `${left} left after this.`}`;
 }
 
-/** Said beside a client's bar while comments wait to be sent and approving is blocked. */
+/** Said beside a client's bar while comments wait to be sent and approving is blocked. Kept for
+ *  the one case it is still true: an extra round waits for the studio (D7). */
 export const APPROVE_AFTER_SEND = 'To approve this version, send or delete your comments first';
+
+/** D7 (owner, 16 Dec): the two ways on with draft comments, side by side. */
+export const APPROVE_WITH_NOTES = 'Approve with these notes (no new round)';
+export const APPROVE_WITH_NOTES_LINE = 'Or approve it now: your comments go to the studio as notes, and no feedback round is used.';
+/** "Send for changes (uses a round)", or what the send really costs when it is no new round. */
+export function sendForChanges(p: Cost): string {
+	if (p.joins_round != null) return `Send for changes (joins round ${p.joins_round})`;
+	if (p.round_next.extra) return 'Send for changes (extra round)';
+	return 'Send for changes (uses a round)';
+}
 
 /** What a send costs, in one line. */
 export function roundCost(p: Cost, studio = 'the studio'): string {
@@ -252,6 +266,8 @@ export function roundCost(p: Cost, studio = 'the studio'): string {
 	if (p.round_next.extra) return `Extra round: ${studio} has to say yes first`;
 	return `Uses round ${p.round_next.number} of ${p.round_next.limit}`;
 }
+
+const lowerFirst = (t: string) => (t ? t[0].toLowerCase() + t.slice(1) : t);
 
 export function clientBar(i: ClientBarInput): Bar {
 	const p = i.panel;
@@ -295,7 +311,9 @@ export function clientBar(i: ClientBarInput): Bar {
 		if (p.powers.approve && done.length) who.push(`${nameList(done)} ${done.length === 1 ? 'is' : 'are'} done`);
 		if (p.powers.approve && writing.length) who.push(`${nameList(writing)} ${writing.length === 1 ? 'is' : 'are'} still writing`);
 		const first = who.join('. ');
-		if (!p.powers.send) {
+		// UX review 12.2: someone who may not approve sends only their own comments.
+		const own = p.unsent.filter((u) => u.mine).reduce((a, u) => a + u.count, 0);
+		if (!p.powers.send || (!p.powers.approve && own === 0)) {
 			const line = p.ready.done
 				? knows
 				: leads.length
@@ -303,22 +321,39 @@ export function clientBar(i: ClientBarInput): Bar {
 					: `No one on your side can send yet. Ask ${studio}.`;
 			return { note: [first, line], main: tell, second: leads.length ? undefined : email, menu: [] };
 		}
-		const n = i.ticked || p.drafts.length;
+		const n = p.powers.approve ? i.ticked || p.drafts.length : own;
 		const send: BarButton = {
 			key: 'send',
 			label: i.tickedBack === n ? `Send ${count(n, 'change')} back` : `Send ${count(n, 'comment')}`
 		};
-		// What the send costs, why approving waits and by when stand over the buttons, full size.
-		const lead = [roundCostSentence(p, studio), ...(p.powers.approve ? [APPROVE_AFTER_SEND] : []), ...(i.due ? [i.due] : [])];
-		// They handed over to the lead: sending stays possible, never the loud thing (S9).
-		if (!p.powers.approve && p.ready.done && leads.length) return { note: [first, knows], lead, second: send, menu: [] };
-		// A reviewer's own thing is "I'm done"; Send is beside it (owner: any member may send).
-		if (!p.powers.approve && tell) {
-			return { note: [first, `${nameList(leads)} or you can send.`], lead, main: tell, second: { ...send, label: `Send ${n}`, name: send.label }, menu: [] };
+		if (!p.powers.approve && p.round_next.extra && !p.powers.request_extra) {
+			// UX review 12.2: the included rounds are used up and only those who may ask for an extra
+			// round can send now (the server refuses the rest): said before, never after a press.
+			const asker = leads.length ? nameList(leads) : 'Your client lead';
+			return { note: [first, `The included rounds are used up. ${asker} can ask ${studio} for an extra round.`], main: tell, menu: [] };
 		}
+		if (!p.powers.approve) {
+			// What the send costs and by when stand over the buttons, full size.
+			const lead = [roundCostSentence(p, studio), ...(i.due ? [i.due] : [])];
+			const mine: BarButton = { ...send, label: `Send my ${count(n, 'comment')}`, name: `Send my ${count(n, 'comment')} to the studio` };
+			const short = `${count(n, 'comment')} · ${lowerFirst(roundCost(p, studio))}`;
+			const rest = leads.length ? `${nameList(leads)} ${leads.length === 1 ? 'sends' : 'send'} the rest` : 'Your client lead sends the rest';
+			// They handed over to the lead: sending stays possible, never the loud thing (S9).
+			if (p.ready.done && leads.length) return { note: [first, knows], lead, short, second: mine, menu: [] };
+			// A reviewer's own thing is "I'm done"; sending their own is beside it.
+			return { note: [first, `You can send yours. ${rest}.`], lead, short, main: tell, second: mine, menu: [] };
+		}
+		// D7: Approve is always there. "Send for changes" says what it costs; beside it, approving
+		// with the comments as notes uses no round. An extra round that waits holds both back.
+		const changes: BarButton = { ...send, label: sendForChanges(p), name: `${send.label}: ${sendForChanges(p).toLowerCase()}` };
+		const notes: BarButton | undefined = approve ? { key: 'approve', label: APPROVE_WITH_NOTES } : undefined;
+		const lead = [roundCostSentence(p, studio), ...(notes ? [APPROVE_WITH_NOTES_LINE] : []), ...(i.due ? [i.due] : [])];
+		const short = `${count(n, 'comment')} · ${lowerFirst(roundCost(p, studio))}`;
 		// S3: not the loudest thing while only a colleague wrote and not everything was opened.
 		const loud = i.ticked > 0 && (p.unsent.some((u) => u.mine) || i.opened);
-		return { note: [first], lead, main: loud ? send : undefined, second: loud ? undefined : send, menu: [] };
+		return loud
+			? { note: [first], lead, short, main: changes, second: notes, menu: [] }
+			: { note: [first], lead, short, second: changes, menu: notes ? [notes] : [] };
 	}
 
 	if (i.itemTicks > 0 && i.itemsLeft > 0 && p.powers.send) {
@@ -436,7 +471,7 @@ export interface StudioBarInput {
 }
 
 /** The button that writes down what a client said outside the portal (a call, an email, a message). */
-export const SAID_LABEL = 'Record client reply…';
+export const SAID_LABEL = 'Record the client\'s answer…';
 
 export function studioBar(i: StudioBarInput): Bar {
 	const p = i.panel;
@@ -524,7 +559,9 @@ export function studioBar(i: StudioBarInput): Bar {
 				: i.unassigned < 10
 					? { key: 'give_all', label: giveLabel(what === 'all' ? i.unassigned : give, i.person ? firstName(i.person) : '') }
 					: { key: 'choose', label: 'Choose who gets them' };
-		return { note, main, second: said, menu };
+		// UX 3.4: beside the long "Assign all N comments…" the record button would run off a 1366
+		// screen: it stands in "..." then.
+		return main ? { note, main, menu: withSaid } : { note, second: said, menu };
 	}
 	if (i.mine > 0 && i.mayUpload) {
 		return { note: [`${i.mineDone} of ${i.mine} done`], main: { key: 'upload', label: 'Upload' }, menu: withSaid };
@@ -609,7 +646,14 @@ export function startTicked(
  * The line over a client's comments: how to make one, and once there are some how to add another.
  * Never for the studio's side, never for someone who may not comment.
  */
-export function commentHint(side: 'client' | 'studio', mayComment: boolean, comments: number): string {
+export function commentHint(
+	side: 'client' | 'studio',
+	mayComment: boolean,
+	comments: number,
+	approved?: { contact?: string | null } | null
+): string {
+	// UX review 11.8: an approved version takes no comments here: say who to write to instead.
+	if (side === 'client' && approved) return `Approved. Want a change? Write to ${approved.contact ? firstName(approved.contact) : 'the studio'}.`;
 	if (side !== 'client' || !mayComment) return '';
 	// With comments there, a short line stays: a person who wants a third must know the picture is tappable.
 	if (comments > 0) return 'Tap the picture to add another comment.';

@@ -86,6 +86,14 @@ async fn world_with(pool: PgPool, timing: LiveTiming, tweak: impl FnOnce(&mut Co
         .unwrap();
     let a = s.project(company, "LUM", "Lumen film").await.unwrap();
     let b = s.project(company, "OTH", "Other film").await.unwrap();
+    // UX D4: a new project keeps its milestones in date order, and a new milestone that moves
+    // another one is a (true) hint about that one too. These tests count the hints of each
+    // change, so their projects keep the order by hand.
+    sqlx::query("update app.projects set milestone_order = 'manual' where id = any($1)")
+        .bind(vec![a.as_uuid(), b.as_uuid()])
+        .execute(&db.admin)
+        .await
+        .unwrap();
     s.member(a, client, Some(roles.client_lead), MemberStatus::Active)
         .await
         .unwrap();

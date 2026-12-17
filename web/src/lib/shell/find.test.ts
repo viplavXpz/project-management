@@ -26,8 +26,9 @@ const admin: Me = {
 const placesOf = (me: Me, q: string) => places(mainGroups(me, '/sales/today', false), settingsGroups(me, '/sales/today'), q);
 
 describe('places: the person’s own menu items, matched in the page', () => {
-	it('a rep typing "pe" finds People only', () => {
-		expect(placesOf(rep, 'pe').map((p) => [p.label, p.href])).toEqual([['People', '/sales/people']]);
+	// The menu says "Leads" and "Staff", not "People" (glossary, review 2.1).
+	it('a rep typing "le" finds Leads only', () => {
+		expect(placesOf(rep, 'le').map((p) => [p.label, p.href])).toEqual([['Leads', '/sales/people']]);
 	});
 	it('needs two letters', () => {
 		expect(placesOf(rep, 'p')).toEqual([]);
@@ -40,7 +41,8 @@ describe('places: the person’s own menu items, matched in the page', () => {
 		expect(placesOf(admin, 'ca').map((p) => p.label)).toEqual(['Calling', 'Email and calendar']);
 	});
 	it('takes Settings items too', () => {
-		expect(placesOf(admin, 'people').map((p) => p.href)).toEqual(['/sales/people', '/settings/people']);
+		// Team board (the page) and Sales team (the settings page), by the glossary's names.
+		expect(placesOf(admin, 'team').map((p) => p.href)).toEqual(['/sales/team', '/settings/sales/team']);
 	});
 	it('gives at most five, and never one address twice', () => {
 		const item = (n: number, href = `/p${n}`) => ({ id: `i${n}`, label: `Page ${n}`, href, icon: 'list', current: false });
@@ -62,16 +64,16 @@ const result: FindResults = {
 };
 
 describe('flat: the order of the list', () => {
-	it('is Pages, Projects, Companies, People, Studio people, and Settings pages last', () => {
-		const rows = flat(result, placesOf(admin, 'peo'));
+	it('is Pages, Projects, Companies, Leads, Staff, and Settings pages last', () => {
+		const rows = flat(result, placesOf(admin, 'team'));
 		expect(rows.map((r) => [r.group, r.name])).toEqual([
-			['Pages', 'People'],
+			['Pages', 'Team board'],
 			['Projects', 'Lumen film'],
 			['Companies', 'Lumen Audio'],
 			['Companies', 'Lumen Studios'],
-			['People', 'Anita Rao'],
-			['Studio people', 'Asha Rao'],
-			['Settings', 'People']
+			['Leads', 'Anita Rao'],
+			['Staff', 'Asha Rao'],
+			['Settings', 'Sales team']
 		]);
 	});
 	it('a Settings page never outranks a project, a company or a person (the review: "an")', () => {
@@ -82,37 +84,37 @@ describe('flat: the order of the list', () => {
 	});
 	it('leaves a group with nothing out', () => {
 		const rows = flat({ ...NO_RESULTS, people: result.people }, []);
-		expect(rows.map((r) => r.group)).toEqual(['People']);
+		expect(rows.map((r) => r.group)).toEqual(['Leads']);
 		expect(flat(NO_RESULTS, [])).toEqual([]);
 	});
-	it('gives each row its own key, the two People pages too', () => {
-		const rows = flat(result, placesOf(admin, 'people'));
+	it('gives each row its own key, the two team pages too', () => {
+		const rows = flat(result, placesOf(admin, 'team'));
 		const keys = rows.map((r) => `${r.kind}:${r.id}`);
 		expect(new Set(keys).size).toBe(keys.length);
 	});
 	it('says what each row is', () => {
-		const rows = flat(result, placesOf(admin, 'people'));
+		const rows = flat(result, placesOf(admin, 'team'));
 		expect(rows.map((r) => r.detail)).toEqual([
 			'',
 			'Lumen Studios',
-			'Sales company',
+			'Prospect',
 			'Client',
 			'Lead · Brightleaf Appliances · New lead',
-			'Colleague · Admin',
+			'Staff · Admin',
 			''
 		]);
 	});
 });
 
 describe('hrefOf: where each kind opens', () => {
-	const rows = flat(result, placesOf(rep, 'pe'));
+	const rows = flat(result, placesOf(rep, 'le'));
 	const of = (kind: FindRow['kind']) => rows.filter((r) => r.kind === kind).map(hrefOf);
 	it('a page: its own address', () => expect(of('place')).toEqual(['/sales/people']));
 	it('a project: its page', () => expect(of('project')).toEqual(['/projects/p1']));
-	it('a sales company: its page', () => expect(of('sales-company')).toEqual(['/sales/companies/c1']));
-	it('a client company: Settings > Clients with it open', () => expect(of('client-company')).toEqual(['/settings/clients?open=c2']));
+	it('a prospect: the company page', () => expect(of('sales-company')).toEqual(['/companies/c1']));
+	it('a client company: the company page', () => expect(of('client-company')).toEqual(['/companies/c2']));
 	it('a person in sales: their page', () => expect(of('person')).toEqual(['/sales/people/h1']));
-	it('a studio person: their page in Settings > People', () => expect(of('staff')).toEqual(['/settings/people/s1/data']));
+	it('a studio person: their page in Settings > Staff', () => expect(of('staff')).toEqual(['/settings/people/s1/data']));
 	it('escapes an id', () => expect(hrefOf({ ...rows[1], id: 'a/b' })).toBe('/projects/a%2Fb'));
 });
 

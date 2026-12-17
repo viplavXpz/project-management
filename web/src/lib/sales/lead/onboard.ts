@@ -7,24 +7,33 @@ export interface DialogState {
 	projectName: string;
 	/** Chosen contact ids. */
 	contacts: string[];
-	/** Reuse the portal client that has the same name (when there is one). */
-	useExisting: boolean;
+	/**
+	 * When another client has the same name: `true` ("This is the same company": the prospect is
+	 * merged into that client), `false` ("It is a different company": nothing is sent, the server
+	 * asks to rename this company first), `null` while nobody has chosen.
+	 */
+	useExisting: boolean | null;
 }
 
-/** Save needs a project name and at least one contact. */
-export function canSave(s: DialogState): boolean {
-	return s.projectName.trim() !== '' && s.contacts.length > 0;
+/** Save needs a project name, at least one contact and, when a client has the same name, a choice about it. */
+export function canSave(s: DialogState, needsChoice = false): boolean {
+	return s.projectName.trim() !== '' && s.contacts.length > 0 && (!needsChoice || s.useExisting !== null);
 }
 
-/** The portal client with the same name, which the dialog offers to use. */
+/** Another client with the same name, which the dialog asks about. */
 export function existingClient(check: Pick<OnboardCheck, 'existing_clients'>): { id: string; name: string } | null {
 	return check.existing_clients[0] ?? null;
 }
 
-/** Wording for the existing-client choice. */
+/** The question about a client of the same name, and its two answers. */
 export function existingText(client: { name: string }): string {
-	return `${client.name} is already a client. Use the existing client.`;
+	return `A client called ${client.name} already exists.`;
 }
+export const SAME_COMPANY = 'This is the same company';
+export const DIFFERENT_COMPANY = 'It is a different company';
+
+/** Where to go once it worked: the company page, of the client it now is (the same address, or the client it was merged into). */
+export const afterOnboard = (clientCompanyId: string): string => `/companies/${encodeURIComponent(clientCompanyId)}`;
 
 /** The people to tick when the dialog opens: the one person, or those at DC or MS. */
 export function preselected(people: { id: string; status: string }[]): string[] {
@@ -32,7 +41,7 @@ export function preselected(people: { id: string; status: string }[]): string[] 
 	return people.filter((p) => p.status === 'DC' || p.status === 'MS').map((p) => p.id);
 }
 
-/** The request to send. A client of the same name is reused only when the person chose to. */
+/** The request to send. The client of the same name is merged into only when the person said it is the same company. */
 export function requestBody(
 	companyId: string,
 	s: DialogState,
@@ -59,7 +68,7 @@ export const ONBOARD_MESSAGES: Record<string, string> = {
 	contact_not_at_company: 'One of those people does not work at this company any more. Reload and try again.',
 	unknown_company: "That client doesn't exist any more. Reload and try again.",
 	already_onboarded: 'This company was already onboarded.',
-	client_exists: 'A client with this name already exists. Choose to use the existing client.'
+	client_exists: 'Rename this company first, then onboard it.'
 };
 
 /** The status "Company onboarded": reached only by onboarding the company, which makes the

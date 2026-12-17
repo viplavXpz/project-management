@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { ownPlace } from '$lib/shell/items';
 	import { postJson } from '$lib/api/client';
+	import { companyLabel, matchCompany } from '$lib/companies/list';
 	import { istToday, rowDay } from '$lib/format';
 	import { acceptFor } from '$lib/upload/plan';
 	import { formatBytes } from '$lib/media/format';
@@ -52,7 +53,7 @@
 	let ready = $state(false);
 	onMount(() => (ready = true));
 
-	const known = $derived(data.companies.find((c) => c.name.trim().toLowerCase() === client.trim().toLowerCase()));
+	const known = $derived(matchCompany(data.companies, client));
 	const template = $derived(data.templates.find((t) => t.id === templateId));
 	const roundsOk = $derived(rounds !== null && Number.isInteger(rounds) && rounds >= 0 && rounds <= 20);
 	const contactOk = $derived.by(() => {
@@ -136,16 +137,16 @@
 <div class="narrow">
 	<PageHeader title="New project" parent={back} />
 	<form class="ui-form" onsubmit={create} oninput={() => (message = '')} novalidate>
-		<Field label="Client" width="full" error={tried ? errors.client : ''} hint={client.trim() ? (known ? `Existing client: ${known.name}` : `New client: ${client.trim()} will be created`) : 'Pick a company from the list, or type a new name to add one.'}>
+		<Field label="Company" width="full" error={tried ? errors.client : ''} hint={client.trim() ? (known ? (known.client_since ? `Existing client: ${known.name}` : `${known.name} is a prospect: it becomes a client`) : `New client: ${client.trim()} will be created`) : 'Pick a company from the list, or type a new name to add one.'}>
 			{#snippet children(a)}
-				<SuggestInput bind:value={client} options={data.companies.map((c) => c.name)} maxlength={120} placeholder="Search or add a company" {...a.input} />
+				<SuggestInput bind:value={client} options={data.companies.map(companyLabel)} maxlength={120} placeholder="Search or add a company" {...a.input} />
 			{/snippet}
 		</Field>
 		<Field label="Project name" width="full" error={tried ? errors.name : ''}>
 			{#snippet children(a)}<input class="input" type="text" maxlength="120" autocomplete="off" bind:value={name} {...a.input} />{/snippet}
 		</Field>
 		<Field label="Delivery date" width="full" error={tried ? errors.delivery : ''}>
-			{#snippet children(a)}<DatePicker bind:value={delivery} label="Delivery date" min={istToday()} onValueChange={() => (message = '')} {...a.kit} />{/snippet}
+			{#snippet children(a)}<DatePicker bind:value={delivery} label="Delivery date" min={istToday()} holidays={data.holidays} onValueChange={() => (message = '')} {...a.kit} />{/snippet}
 		</Field>
 		{#if data.canInvite}
 			<Field label="Client person's name" optional width="full" error={tried ? errors.person : ''}>
@@ -163,9 +164,9 @@
 		{/if}
 
 		{#if more}
-			<Field label="Template" width="full">
+			<Field label="Plan template" width="full">
 				{#snippet children(a)}
-					<Select bind:value={templateId} options={[{ value: '', label: 'No template' }, ...data.templates.map((t) => ({ value: t.id, label: t.name }))]} onValueChange={() => (message = '')} {...a.kit} />
+					<Select bind:value={templateId} options={[{ value: '', label: 'No plan template' }, ...data.templates.map((t) => ({ value: t.id, label: t.name }))]} onValueChange={() => (message = '')} {...a.kit} />
 				{/snippet}
 			</Field>
 			<Field
@@ -173,7 +174,7 @@
 				width="full"
 				error={errors.rounds}
 				hint={rounds === 0
-					? 'Every feedback round needs your OK: each send arrives as an extra round for a Lead Artist to accept.'
+					? 'Every review round needs your OK: each send arrives as an extra round for a Lead Artist to accept.'
 					: 'Past this, a send arrives as an extra round for a Lead Artist to accept or decline.'}
 			>
 				{#snippet children(a)}<input class="input" type="number" min="0" max="20" step="1" inputmode="numeric" bind:value={rounds} {...a.input} />{/snippet}
@@ -183,18 +184,18 @@
 					<Select bind:value={sendMode} options={SEND_MODES} onValueChange={() => (message = '')} {...a.kit} />
 				{/snippet}
 			</Field>
-			<Field label="Kind of job" optional width="full">
+			<Field label="Kind of project" optional width="full">
 				{#snippet children(a)}<input class="input" type="text" maxlength="60" autocomplete="off" bind:value={jobType} {...a.input} />{/snippet}
 			</Field>
 		{:else}
 			<div class="defaults" role="group" aria-labelledby="defaults-h">
 				<div class="defaults-head">
-					<h2 id="defaults-h">Kind of job and feedback rounds</h2>
-					<button type="button" class="btn quiet small" aria-label="Change the template, feedback rounds and who can send" onclick={() => (more = true)}>Change these</button>
+					<h2 id="defaults-h">Plan and review rounds</h2>
+					<button type="button" class="btn quiet small" aria-label="Change these: plan template, review rounds and who can send" onclick={() => (more = true)}>Change these</button>
 				</div>
 				<dl>
-					<div><dt>Plan</dt><dd>{template ? `${template.name} plan` : 'No template'}</dd></div>
-					<div><dt>Feedback rounds included</dt><dd>{rounds ?? 0}</dd></div>
+					<div><dt>Plan template</dt><dd>{template ? template.name : 'No plan template'}</dd></div>
+					<div><dt>Review rounds included</dt><dd>{rounds ?? 0}</dd></div>
 					<div><dt>Who can send feedback</dt><dd>{sendText}</dd></div>
 				</dl>
 			</div>
@@ -243,9 +244,9 @@
 </div>
 
 <style>
+	/* Narrow, on the page's left edge like every page (review 3.1). */
 	.narrow {
 		max-width: 32rem;
-		margin: 0 auto;
 		/* On a phone the bottom bar never covers Create. */
 		padding-bottom: var(--bottom-bar-space, 0px);
 	}

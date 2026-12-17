@@ -4,7 +4,7 @@
 	import { page } from '$app/state';
 	import { postJson } from '$lib/api/client';
 	import { safeReturnTo, withFragment } from '$lib/auth/return-to';
-	import { SIGN_IN_TAB_KEY, googleError, initialTab, isTeamAddress, type SignInTab } from '$lib/auth/sign-in-tab';
+	import { NO_CODE_WAIT_TEXT, SIGN_IN_TAB_KEY, googleError, initialTab, isTeamAddress, type SignInTab } from '$lib/auth/sign-in-tab';
 	import Field from '$lib/ui/Field.svelte';
 	import Tabs from '$lib/ui/Tabs.svelte';
 
@@ -92,7 +92,7 @@
 			if (res.status === 202) {
 				const { challenge_id } = await res.json();
 				try {
-					sessionStorage.setItem('xp_signin', JSON.stringify({ identifier: value }));
+					sessionStorage.setItem('xp_signin', JSON.stringify({ identifier: value, at: Date.now() }));
 				} catch {
 					// Storage can be blocked in in-app browsers: only "resend" is affected.
 				}
@@ -122,8 +122,8 @@
 	onValueChange={() => (chosen = true)}
 	label="Sign in as"
 	tabs={[
-		{ value: 'client', label: 'I am a client or freelancer' },
-		{ value: 'team', label: 'I work at Xperienz' }
+		{ value: 'client', label: 'Client or partner' },
+		{ value: 'team', label: 'Xperienz team' }
 	]}
 >
 	{#snippet panel(which)}
@@ -157,7 +157,7 @@
 				<button class="btn" type="submit" disabled={!ready} aria-disabled={busy ? 'true' : undefined}>{busy ? 'Sending' : 'Send me a code'}</button>
 			</form>
 			<!-- Nobody who gets no code is left without a next step (review 1, no. 3). -->
-			<p class="help" data-testid="signin-help">No code after a minute? Check your spam folder, then ask your contact at the studio to send your invitation again.</p>
+			<p class="help" data-testid="signin-help">{NO_CODE_WAIT_TEXT} Then ask your contact at the studio to send your invitation again.</p>
 		{:else}
 			<h1>Welcome</h1>
 			<p class="sub">
@@ -262,7 +262,7 @@
 		align-items: center;
 		justify-content: center;
 		gap: var(--space-2);
-		min-height: 44px;
+		min-height: var(--hit);
 		padding: 0 var(--space-4);
 		border-radius: var(--radius-input);
 		background: var(--text-strong);
@@ -285,7 +285,7 @@
 	.segments :global(.ui-tabs__tab) {
 		flex: 1 1 0;
 		padding: var(--space-1) var(--space-2);
-		/* "I am a client or freelancer" may take two lines on a phone. */
+		/* A label may take two lines on a narrow phone. */
 		white-space: normal;
 		text-align: center;
 	}

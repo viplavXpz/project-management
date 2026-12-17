@@ -283,7 +283,7 @@
 		cursor: crosshair;
 	}
 	.icon {
-		width: 44px;
+		width: var(--hit-icon);
 		padding: 0;
 	}
 </style>

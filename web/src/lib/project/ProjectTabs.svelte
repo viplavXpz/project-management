@@ -24,12 +24,13 @@
 	} = $props();
 
 	// What the person may open decides which tabs exist: versions for the studio's people who
-	// may see them, People for a client who may invite (the studio's People is always there).
+	// may see them; People is there for everyone (read-only for a client who may not invite).
 	const caps = $derived(projectCaps(page.data.me ?? null, id));
 	const tabs = $derived(
 		projectTabs(id, page.url.pathname, side, {
 			versions: caps.has('version.view_internal') || caps.has('version.view_shared'),
-			people: people ?? (side === 'studio' || caps.has('client.invite'))
+			// Every client person reads who is on the project (UX review 11.8); inviting stays with client.invite.
+			people: people ?? true
 		})
 	);
 </script>

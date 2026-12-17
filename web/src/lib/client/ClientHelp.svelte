@@ -45,7 +45,7 @@
 								<span class="note">No email address is kept for this contact. Use the studio's usual way of reaching you.</span>
 							{/if}
 						{:else}
-							<span class="who">{#if several}<strong>{p.name}</strong>: {/if}The studio has not named a contact for this project yet.</span>
+							<span class="who">{#if several}<strong>{p.name}</strong>: {/if}Reply to any email from the studio about this project: it reaches the team.</span>
 						{/if}
 					</li>
 				{/each}

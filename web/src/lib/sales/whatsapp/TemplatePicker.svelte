@@ -1,9 +1,11 @@
 <script lang="ts">
 	/**
 	 * The approved templates a rep may send. Outside the 24 hours this is the only way to write;
-	 * inside them it sits behind "Send a template instead". Each row shows what the template says
-	 * and what it will be filled with.
+	 * inside them it sits behind "Send a template instead". Each row shows the message as it will
+	 * be sent, filled in for this person and signed by the rep (review 6.3); the raw text with its
+	 * codes only when the server did not fill it.
 	 */
+	import CodeText from '../google/CodeText.svelte';
 	import { FIELD_LABEL } from './settings';
 	import type { WaTemplate } from './types';
 
@@ -27,8 +29,12 @@
 			<li>
 				<div class="what">
 					<strong>{t.label}</strong>
-					{#if t.preview}<p class="preview">{t.preview}</p>{/if}
-					{#if t.params.length}<p class="fills">Filled with: {t.params.map((p) => FIELD_LABEL[p] ?? p).join(', ')}</p>{/if}
+					{#if t.filled}
+						<p class="preview" data-testid="wa-template-filled">{t.filled}</p>
+					{:else}
+						{#if t.preview}<p class="preview"><CodeText text={t.preview} /></p>{/if}
+						{#if t.params.length}<p class="fills">Filled with: {t.params.map((p) => FIELD_LABEL[p] ?? p).join(', ')}</p>{/if}
+					{/if}
 				</div>
 				<button type="button" class="btn quiet" disabled={sending} aria-label={`Send the ${t.label} template`} onclick={() => onpick(t.name)}>
 					{sending ? 'Sending…' : 'Send'}

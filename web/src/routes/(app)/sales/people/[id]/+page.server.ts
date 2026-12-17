@@ -4,8 +4,10 @@ import { errorText } from '$lib/admin/errors';
 import type { PersonDetail, TimelinePage } from '$lib/sales/people/types';
 import type { PageServerLoad } from './$types';
 
-/** One person: the details and the first page of the timeline. Anyone who may not see them gets
- *  the ordinary not-found page. A live hint about this person (a call, a note, a move) reloads it. */
+/** One lead: the details (with the brief's company, last call and sends) and the first page of the
+ *  history. Anyone who may not see them gets the ordinary not-found page. A live hint about this
+ *  person (a call, a note, a move) reloads it. The brief and Activity side by side want the wide
+ *  page (up to 1,600 px). */
 export const load: PageServerLoad = async ({ fetch, request, params, url, depends }) => {
 	depends(`app:sales_person:${params.id}`);
 	const cookie = request.headers.get('cookie');
@@ -20,6 +22,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, url, depend
 	}
 	return {
 		person: (await person.json()) as PersonDetail,
-		timeline: (await timeline.json()) as TimelinePage
+		timeline: (await timeline.json()) as TimelinePage,
+		width: 'table' as const
 	};
 };

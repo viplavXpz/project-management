@@ -30,9 +30,11 @@
 	 * the window's foot (`--page-bottom`: the phone's bottom bar, the call strip). It sits in the
 	 * page's flow, so it reserves its own height: it never covers the last field, and it tells the
 	 * browser how much room it takes (`scroll-padding-bottom`), so a focused field stops above it.
-	 * Toasts lift over it (`data-bottom-bar`).
+	 * Toasts lift over it (`data-bottom-bar`). While `dirty`, leaving the page (a link, Back, a
+	 * reload) asks "Leave without saving?" first (`unsaved.svelte.ts`).
 	 */
 	import type { Snippet } from 'svelte';
+	import { useUnsaved } from './unsaved.svelte';
 
 	let {
 		dirty,
@@ -59,6 +61,9 @@
 		{ saving: 'Saving', dirty: 'You have unsaved changes', saved: 'Saved', clean: 'Nothing has changed' }[phase]
 	);
 	const greyed = $derived(phase === 'clean' || phase === 'saved' || phase === 'saving');
+
+	// 1.1: a settings page with unsaved changes asks before a link, Back or a reload loses them.
+	useUnsaved(() => dirty && !busy, 'Your changes on this page are not saved yet.');
 
 	let height = $state(0);
 	$effect(() => {

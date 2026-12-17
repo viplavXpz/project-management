@@ -107,7 +107,7 @@ test('resize_end_and_snap_back_on_refusal', async ({ page }) => {
 	await drag(page, board, DAY, 0, 'end');
 	await expect(bar(page, /^Storyboard,/)).toHaveAttribute('aria-label', new RegExp(words(fx.today, addDays(fx.today, 9))));
 	// The delivery's start dragged over its Lighting task is refused, and the bar snaps back.
-	await page.getByRole('tab', { name: 'By project' }).click();
+	await page.getByRole('group', { name: 'Rows' }).getByRole('button', { name: 'By project' }).click();
 	const delivery = bar(page, /^Final delivery,/);
 	const before = await delivery.getAttribute('aria-label');
 	await drag(page, delivery, 4 * DAY, 0, 'start');
@@ -341,7 +341,7 @@ test('a_double_booking_is_one_row_and_fixed_by_picking_someone_free_in_two_click
 	await expect(page.getByTestId('clash-row')).toHaveCount(1);
 	await expect(page.getByTestId('clash-row')).toContainText('Meera');
 	// Click 1: the clash row. Click 2: a free person under one of its jobs.
-	await page.getByTestId('clash-row').getByRole('button', { name: /^Give a job away/ }).click();
+	await page.getByTestId('clash-row').getByRole('button', { name: /^Reassign/ }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByTestId('clash-jobs').locator('li')).toHaveCount(2);
 	await dialog.getByTestId('give-job').first().click();

@@ -51,7 +51,7 @@ test('admin_deletes_and_restores_archived_media', async ({ page }) => {
 	await expect(page.getByTestId('toast').filter({ hasText: 'You can restore them for 30 days' })).toBeVisible();
 	await expect(media.getByTestId('media-deleted-line')).toContainText('Media deleted on');
 	// Gate P-11: the restore day carries its year.
-	await expect(media.getByTestId('media-deleted-line')).toContainText(/· Restore until \d{1,2} \w{3} \d{4}$/);
+	await expect(media.getByTestId('media-deleted-line')).toContainText(/· Restore until \w{3} \d{1,2} \w{3} \d{4}$/);
 	await expect(media).toContainText('No media is stored for this project.');
 
 	await media.getByRole('button', { name: 'Restore media' }).click();

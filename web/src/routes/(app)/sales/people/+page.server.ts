@@ -3,6 +3,7 @@ import { api } from '$lib/api/client';
 import { errorText } from '$lib/admin/errors';
 import { type Choices, type ChoicesAnswer, choiceOptions, countryOptions } from '$lib/sales/people/table/columns';
 import { loadViews } from '$lib/sales/people/table/views-api';
+import { apolloSetUp } from '$lib/sales/imports/apollo-setup';
 import type { StatusesResponse } from '$lib/sales/people/types';
 import type { PageServerLoad } from './$types';
 
@@ -50,7 +51,10 @@ export const load: PageServerLoad = async ({ fetch, request, url, parent }) => {
 		if (r.ok) choices.owner = ((await r.json()) as { reps: { user_id: string; name: string }[] }).reps.map((p) => ({ value: p.user_id, label: p.name }));
 	}
 	const defs = (await statuses.json()) as StatusesResponse;
+	// Whether "Find numbers and emails" can work (only asked of those who may import).
+	const apollo = (me?.sales_caps ?? []).includes('sales.import') ? await apolloSetUp(fetch, cookie) : null;
 	return {
+		apolloSetUp: apollo,
 		// Asks the layout for the table width (1,600 px).
 		width: 'table' as const,
 		views,

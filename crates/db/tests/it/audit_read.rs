@@ -60,6 +60,8 @@ const STUDIO_LEVEL: &[&str] = &[
     "privacy_request",
     "ops_alert",
     "delivery",
+    // The companies table's export (one company record, 15 Dec: it was `sales_companies`).
+    "companies",
 ];
 
 struct World {

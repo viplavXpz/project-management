@@ -2,6 +2,9 @@
 	/**
 	 * The reps and their day (design §9.2, §9.3): target, working days, time zone, which leads
 	 * they take, away dates. Cover for leave and moving a rep's leads are on the Team page.
+	 * Settings > Team draws the people itself and only uses the dialog (`showList={false}`, then
+	 * `edit(rep)`), so every per-person setting sits on one page (UX review 7.7). The dialog's
+	 * Save saves that rep's day at once (ruling 1.2: a list page).
 	 */
 	import { sendJson } from '$lib/api/client';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
@@ -15,7 +18,7 @@
 	import { WEEKDAYS, parseCountries, repLine } from './repday';
 	import type { RepView } from './types';
 
-	let { reps, onchanged }: { reps: RepView[]; onchanged: () => void | Promise<void> } = $props();
+	let { reps, onchanged, showList = true }: { reps: RepView[]; onchanged: () => void | Promise<void>; showList?: boolean } = $props();
 
 	const mutator = createMutator();
 	let message = $state('');
@@ -32,7 +35,7 @@
 	let awayFrom = $state('');
 	let awayTo = $state('');
 
-	function edit(r: RepView) {
+	export function edit(r: RepView) {
 		editing = r;
 		target = r.day.target;
 		days = [...r.day.working_days];
@@ -80,6 +83,7 @@
 	}
 </script>
 
+{#if showList}
 <FormMessage {message} {attempt} />
 
 <List label="Reps" count={reps.length} testid="rep-table">
@@ -96,6 +100,7 @@
 		/>
 	{/each}
 </List>
+{/if}
 
 <Dialog bind:open={editOpen} title={editing ? `${editing.name}'s day` : 'Rep day'} size="lg">
 	<form class="ui-form" onsubmit={save} novalidate>

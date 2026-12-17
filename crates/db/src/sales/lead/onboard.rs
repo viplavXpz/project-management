@@ -1,5 +1,7 @@
-//! Onboarding a sales company into the portal (design §11): the portal client company, a draft
-//! project, the contacts at CO and the notice for the studio. Never invites the client.
+//! Onboarding a company into the portal (design §11): the same company record becomes a client
+//! (one company record, 0097), with a draft project, the contacts at CO and the notice for the
+//! studio. Never invites the client. A prospect named like an existing client is merged into it
+//! when the person says it is the same company.
 
 use chrono::{DateTime, Utc};
 use domain::ids::{ProjectId, StudioId, UserId};
@@ -32,8 +34,10 @@ pub struct CheckInfo {
     pub company_name: String,
     pub already_onboarded: bool,
     pub project_id: Option<Uuid>,
-    /// Portal clients with the same name (any letter case).
+    /// Other clients with the same name (any letter case).
     pub existing_clients: Vec<(Uuid, String)>,
+    /// Already a client (it has a project).
+    pub is_client: bool,
     pub people: Vec<ContactRow>,
 }
 
@@ -86,16 +90,36 @@ async fn onboarded_project(
     Ok(row.map(|(p,)| (true, p.and_then(|s| s.parse().ok()))))
 }
 
+/// Clients other than `except` with the name (any letter case).
 async fn clients_named(
     conn: &mut PgConnection,
     name: &str,
+    except: Uuid,
 ) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
     sqlx::query_as(
-        "select id, name from app.client_companies where lower(name) = lower($1) order by id",
+        "select id, name from app.companies \
+         where client_since is not null and lower(name) = lower($1) and id <> $2 order by id",
     )
     .bind(name)
+    .bind(except)
     .fetch_all(conn)
     .await
+}
+
+/// The company's name and client mark, when the caller reaches it through sales.
+async fn sales_company(
+    conn: &mut PgConnection,
+    company: Uuid,
+) -> Result<Option<(String, bool)>, sqlx::Error> {
+    let row: Option<(String, bool)> =
+        sqlx::query_as("select name, client_since is not null from app.companies where id = $1")
+            .bind(company)
+            .fetch_optional(&mut *conn)
+            .await?;
+    match row {
+        Some(r) if crate::companies::reaches_through_sales(conn, company).await? => Ok(Some(r)),
+        _ => Ok(None),
+    }
 }
 
 /// What the dialog offers for a company; `None` when the caller does not see it.
@@ -103,32 +127,37 @@ pub async fn check(
     conn: &mut PgConnection,
     company: Uuid,
 ) -> Result<Option<CheckInfo>, sqlx::Error> {
-    let row: Option<(String, Option<Uuid>)> =
-        sqlx::query_as("select name, client_company_id from app.sales_companies where id = $1")
-            .bind(company)
-            .fetch_optional(&mut *conn)
-            .await?;
-    let Some((name, client)) = row else {
+    let Some((name, is_client)) = sales_company(conn, company).await? else {
         return Ok(None);
     };
     let entry = onboarded_project(conn, company).await?;
-    let existing_clients = clients_named(conn, &name).await?;
+    // A client already has its name; only a prospect can meet a namesake client.
+    let existing_clients = if is_client {
+        Vec::new()
+    } else {
+        clients_named(conn, &name, company).await?
+    };
     let people = people_at(conn, company, None).await?;
     Ok(Some(CheckInfo {
         company_name: name,
-        already_onboarded: client.is_some() || entry.is_some(),
+        already_onboarded: entry.is_some(),
         project_id: entry.and_then(|(_, p)| p),
         existing_clients,
+        is_client,
         people,
     }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Done {
+    /// The company, now a client: the same id, or the client it was merged into.
     pub client_company_id: Uuid,
     pub project_id: Uuid,
     pub project_code: String,
+    /// It was a prospect until now.
     pub created_client: bool,
+    /// The prospect was merged into a client of the same name.
+    pub merged: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,20 +167,21 @@ pub enum Outcome {
     AlreadyOnboarded {
         project_id: Option<Uuid>,
     },
-    /// The portal already has a client of that name; ask for `use_client_company_id`.
+    /// A client of that name exists; ask whether it is the same company
+    /// (`use_client_company_id`: merge into it) or a different one (rename first).
     ClientExists {
         id: Uuid,
     },
     /// The company is not the caller's to onboard (or does not exist).
     NotFound,
-    /// `use_client_company_id` is not a portal client.
+    /// `use_client_company_id` is not a client of the same name.
     UnknownClient,
     /// A chosen contact is not a (visible) person at the company.
     ContactNotAtCompany,
 }
 
-/// Onboard `req.company_id`. One transaction (the caller's), under a row lock on the sales
-/// company: pressed twice or by two people at once makes one client company and one project.
+/// Onboard `req.company_id`. One transaction (the caller's), under the company's lock: pressed
+/// twice, by two people at once, or while someone merges it makes one client and one project.
 pub async fn onboard(
     conn: &mut PgConnection,
     studio: StudioId,
@@ -160,17 +190,12 @@ pub async fn onboard(
     req: &Checked,
     now: DateTime<Utc>,
 ) -> Result<Outcome, sqlx::Error> {
-    let locked: Option<(String, Option<Uuid>)> = sqlx::query_as(
-        "select name, client_company_id from app.sales_companies where id = $1 for update",
-    )
-    .bind(req.company_id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let Some((company_name, linked)) = locked else {
+    crate::companies::lock(conn, req.company_id).await?;
+    let Some((company_name, was_client)) = sales_company(conn, req.company_id).await? else {
         return Ok(Outcome::NotFound);
     };
     let earlier = onboarded_project(conn, req.company_id).await?;
-    if linked.is_some() || earlier.is_some() {
+    if earlier.is_some() {
         return Ok(Outcome::AlreadyOnboarded {
             project_id: earlier.and_then(|(_, p)| p),
         });
@@ -180,45 +205,33 @@ pub async fn onboard(
         return Ok(Outcome::ContactNotAtCompany);
     }
 
-    // The portal client: the one chosen, or a new one named like the sales company.
-    let (client_id, client_name, created_client) = match req.use_client_company_id {
-        Some(id) => {
-            let found: Option<(Uuid, String)> =
-                sqlx::query_as("select id, name from app.client_companies where id = $1")
-                    .bind(id)
-                    .fetch_optional(&mut *conn)
-                    .await?;
-            match found {
-                Some((id, name)) => (id, name, false),
-                None => return Ok(Outcome::UnknownClient),
+    // The client: this same record, or (the same company) the client of its name it merges into.
+    let (client_id, client_name, created_client, merged) = match req.use_client_company_id {
+        Some(id) if id != req.company_id => {
+            let target = clients_named(conn, &company_name, req.company_id)
+                .await?
+                .into_iter()
+                .find(|(c, _)| *c == id);
+            let Some((id, name)) = target else {
+                return Ok(Outcome::UnknownClient);
+            };
+            match crate::companies::merge(conn, id, req.company_id, now).await {
+                Ok(_) => {}
+                Err(crate::companies::Fail::Db(e)) => return Err(e),
+                Err(_) => return Ok(Outcome::UnknownClient),
             }
+            (id, name, false, true)
         }
-        None => {
-            if let Some((id, _)) = clients_named(conn, &company_name).await?.into_iter().next() {
+        _ => {
+            if !was_client
+                && let Some((id, _)) = clients_named(conn, &company_name, req.company_id)
+                    .await?
+                    .into_iter()
+                    .next()
+            {
                 return Ok(Outcome::ClientExists { id });
             }
-            match crate::companies::create(conn, &company_name, now).await? {
-                Some(made) => {
-                    audit::record(
-                        conn,
-                        AuditEntry {
-                            actor: Some(actor),
-                            preview_of,
-                            action: "company.created",
-                            target_type: "client_company",
-                            target_id: Some(made.id),
-                            data: json!({ "name": made.name, "source": "sales" }),
-                            at: now,
-                        },
-                    )
-                    .await?;
-                    (made.id, made.name, true)
-                }
-                None => match clients_named(conn, &company_name).await?.into_iter().next() {
-                    Some((id, _)) => return Ok(Outcome::ClientExists { id }),
-                    None => return Ok(Outcome::UnknownClient),
-                },
-            }
+            (req.company_id, company_name.clone(), !was_client, false)
         }
     };
 
@@ -242,8 +255,7 @@ pub async fn onboard(
     for n in 1..=10_000u32 {
         let candidate = format!("{stem}-{n}");
         let made: bool =
-            sqlx::query_scalar("select app.sales_onboard_project($1, $2, $3, $4, $5, $6, $7, $8)")
-                .bind(req.company_id)
+            sqlx::query_scalar("select app.sales_onboard_project($1, $2, $3, $4, $5, $6, $7)")
                 .bind(client_id)
                 .bind(project.as_uuid())
                 .bind(&candidate)
@@ -262,14 +274,21 @@ pub async fn onboard(
         return Err(sqlx::Error::Protocol("no free project code".into()));
     };
 
-    sqlx::query(
-        "update app.sales_companies set client_company_id = $2, updated_at = $3 where id = $1",
-    )
-    .bind(req.company_id)
-    .bind(client_id)
-    .bind(now)
-    .execute(&mut *conn)
-    .await?;
+    if created_client {
+        audit::record(
+            conn,
+            AuditEntry {
+                actor: Some(actor),
+                preview_of,
+                action: "company.became_client",
+                target_type: "company",
+                target_id: Some(client_id),
+                data: json!({ "name": client_name, "source": "sales" }),
+                at: now,
+            },
+        )
+        .await?;
+    }
 
     // The contacts are now clients: status CO, and one Onboarded entry each.
     for c in &contacts {
@@ -333,11 +352,12 @@ pub async fn onboard(
             actor: Some(actor),
             preview_of,
             action: "sales.onboarded",
-            target_type: "sales_company",
-            target_id: Some(req.company_id),
+            target_type: "company",
+            target_id: Some(client_id),
             data: json!({
                 "project": project.as_uuid(),
                 "client_company": client_id,
+                "merged_from": merged.then_some(req.company_id),
                 "contacts": contacts.len(),
             }),
             at: now,
@@ -351,5 +371,6 @@ pub async fn onboard(
         project_id: project.as_uuid(),
         project_code: code,
         created_client,
+        merged,
     }))
 }

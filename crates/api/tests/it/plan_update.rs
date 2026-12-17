@@ -442,9 +442,10 @@ async fn a_reopened_plan_stays_in_production_and_the_client_keeps_the_last_sent_
         .into_iter()
         .map(|r| r.0)
         .collect();
+    // UX D4: a new project's milestones follow their start dates, Final delivery always last.
     assert_eq!(
         names,
-        vec!["Layout check", "Final delivery", "Extra review"]
+        vec!["Layout check", "Extra review", "Final delivery"]
     );
     assert_eq!(confirm_plan(&w, 2).await.0, StatusCode::OK);
     let client = project(&w, w.p1, &w.riya_s).await;

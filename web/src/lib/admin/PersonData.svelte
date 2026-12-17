@@ -43,7 +43,7 @@
 
 <PageHeader
 	title={person.display_name}
-	parent={{ label: 'People', href: '/settings/people' }}
+	parent={{ label: 'Staff', href: '/settings/people' }}
 	meta={`${person.side === 'client' ? 'Client' : 'Studio'}, ${stateText.toLowerCase()}`}
 />
 

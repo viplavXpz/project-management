@@ -74,27 +74,28 @@ describe('the brief', () => {
 	test('a rep: five items, no heading, Xperienz Sales', () => {
 		const g = mainGroups(rep, '/sales/today', false);
 		expect(g.map((x) => x.heading)).toEqual(['']);
-		expect(labels(g)).toEqual(['Today', 'Inbox', 'People', 'Companies', 'My numbers']);
+		expect(labels(g)).toEqual(['Today', 'Inbox', 'Leads', 'Companies', 'My numbers']);
 		expect(brandName(g)).toBe('Xperienz Sales');
 	});
 	test('a staff Artist: Home, Projects, Schedule, My work', () =>
 		expect(labels(mainGroups(artist, '/', true))).toEqual(['Home', 'Projects', 'Schedule', 'My work']));
 	test('a Freelancer: My work, Projects', () =>
 		expect(labels(mainGroups(freelancer, '/my-work', true))).toEqual(['My work', 'Projects']));
-	test('an Admin: Studio, Sales, Sales team', () =>
-		expect(mainGroups(admin, '/', false).map((x) => x.heading)).toEqual(['Studio', 'Sales', 'Sales team']));
+	// Review 5.6: "My calls" (the person's own selling) and "Sales team" (running the team).
+	test('an Admin: Studio, My calls, Sales team', () =>
+		expect(mainGroups(admin, '/', false).map((x) => x.heading)).toEqual(['Studio', 'My calls', 'Sales team']));
 	test('a sales lead: sales group without a heading is not allowed when there are two', () =>
-		expect(mainGroups(salesLead, '/sales/today', false).map((x) => x.heading)).toEqual(['Sales', 'Sales team']));
+		expect(mainGroups(salesLead, '/sales/today', false).map((x) => x.heading)).toEqual(['My calls', 'Sales team']));
 	test('settings groups by person', () => {
 		// R11: a staff Artist holds project.create, which opens Clients today (the brief had ['']).
 		expect(headings(settingsGroups(artist, '/settings/notifications'))).toEqual(['You', 'Studio']);
 		expect(labels(settingsGroups(rep, '/settings/email'))).toEqual(['Notification settings', 'Email and calendar']);
-		expect(headings(settingsGroups(salesLead, '/settings/sales/statuses'))).toEqual(['You', 'Sales', 'System']); // System: Setup only
-		expect(headings(settingsGroups(admin, '/settings/people'))).toEqual(['You', 'Studio', 'Sales', 'System']);
+		expect(headings(settingsGroups(salesLead, '/settings/sales/statuses'))).toEqual(['You', 'System', 'Sales']); // System: Setup only; System before Sales (review 3.2)
+		expect(headings(settingsGroups(admin, '/settings/people'))).toEqual(['You', 'Studio', 'System', 'Sales']);
 	});
-	test('a preview has no Clients (its page is read by a changing right, so it would say Not found)', () => {
-		expect(labels(settingsGroups(artist, '/settings/notifications'))).toContain('Clients');
-		expect(labels(settingsGroups({ ...artist, preview_of: 'u1' }, '/settings/notifications'))).not.toContain('Clients');
+	test('a preview has no Client companies (its page is read by a changing right, so it would say Not found)', () => {
+		expect(labels(settingsGroups(artist, '/settings/notifications'))).toContain('Client companies');
+		expect(labels(settingsGroups({ ...artist, preview_of: 'u1' }, '/settings/notifications'))).not.toContain('Client companies');
 	});
 	test('the open item is the longest match', () => {
 		expect(current(mainGroups(admin, '/projects/abc/versions', false))).toEqual(['/projects']);
@@ -140,12 +141,12 @@ describe('each person', () => {
 		expect(labels(g)).toEqual(['Home', 'Projects', 'Schedule', 'My work']);
 		const s = settingsGroups(leadArtist, '/settings/clients');
 		expect(headings(s)).toEqual(['You', 'Studio']);
-		expect(labels(s)).toEqual(['Notification settings', 'Clients']);
+		expect(labels(s)).toEqual(['Notification settings', 'Client companies']);
 		expect(brandName(g)).toBe('Xperienz');
 	});
 
 	test('a staff Artist: Settings You (Notifications) and Studio (Clients) (R11)', () => {
-		expect(labels(settingsGroups(artist, '/settings/notifications'))).toEqual(['Notification settings', 'Clients']);
+		expect(labels(settingsGroups(artist, '/settings/notifications'))).toEqual(['Notification settings', 'Client companies']);
 	});
 
 	test('a Freelancer: Settings is Notifications alone', () => {
@@ -158,8 +159,8 @@ describe('each person', () => {
 		const g = mainGroups(admin, '/', false);
 		expect(g.map((x) => [x.heading, x.items.map((i) => i.label)])).toEqual([
 			['Studio', ['Home', 'Projects', 'Schedule', 'My work']],
-			['Sales', ['Today', 'Inbox', 'People', 'Companies']],
-			['Sales team', ['Team', 'Numbers', 'Imports', 'Parked']]
+			['My calls', ['Today', 'Inbox', 'Leads', 'Companies']],
+			['Sales team', ['Team board', 'Numbers', 'Imports', 'Parked']]
 		]);
 		const items = g.flatMap((x) => x.items);
 		expect(items.map((i) => i.href)).toEqual([
@@ -183,19 +184,20 @@ describe('each person', () => {
 		const s = settingsGroups(admin, '/settings/people');
 		expect(s.map((x) => [x.heading, x.items.map((i) => [i.label, i.href])])).toEqual([
 			['You', [['Notification settings', '/settings/notifications'], ['Email and calendar', '/settings/email']]],
+			// Short labels so the menu fits a laptop; System before Sales (review 3.2); glossary names (2.1).
 			['Studio', [
-				['People', '/settings/people'], ['Roles', '/settings/roles'], ['Clients', '/settings/clients'],
-				['Working days and holidays', '/settings/calendar']
-			]],
-			['Sales', [
-				['Statuses', '/settings/sales/statuses'], ['The day', '/settings/sales/day'],
-				['Team', '/settings/sales/team'], ['Calling', '/settings/sales/calling'],
-				['WhatsApp', '/settings/sales/whatsapp'], ['Email templates', '/settings/sales/email'],
-				['Team board', '/settings/sales/board'], ['Closing reasons', '/settings/sales/reasons']
+				['Staff', '/settings/people'], ['Roles', '/settings/roles'], ['Client companies', '/settings/clients'],
+				['Holidays', '/settings/calendar']
 			]],
 			['System', [
 				['Health', '/settings/health'], ['AI helper', '/settings/ai-helper'], ['Audit', '/settings/audit'],
 				['Setup', '/settings/setup']
+			]],
+			['Sales', [
+				['Statuses', '/settings/sales/statuses'], ['The day', '/settings/sales/day'],
+				['Sales team', '/settings/sales/team'], ['Calling', '/settings/sales/calling'],
+				['WhatsApp', '/settings/sales/whatsapp'], ['Email templates', '/settings/sales/email'],
+				['Flags and warnings', '/settings/sales/board'], ['Waiting for', '/settings/sales/reasons']
 			]]
 		]);
 		const items = s.flatMap((x) => x.items);
@@ -207,18 +209,18 @@ describe('each person', () => {
 		const s = settingsGroups(salesLead, '/settings/sales/statuses');
 		expect(s.map((x) => [x.heading, x.items.map((i) => i.label)])).toEqual([
 			['You', ['Notification settings', 'Email and calendar']],
-			['Sales', ['Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email templates', 'Team board', 'Closing reasons']],
-			['System', ['Setup']]
+			['System', ['Setup']],
+			['Sales', ['Statuses', 'The day', 'Sales team', 'Calling', 'WhatsApp', 'Email templates', 'Flags and warnings', 'Waiting for']]
 		]);
 		const noCalling = { ...salesLead, sales_caps: SALES_LEAD.filter((c) => c !== 'sales.calling_admin') };
 		expect(labels(settingsGroups(noCalling, '/settings'))).not.toContain('Calling');
 	});
 
-	test('a sales lead: Sales, then Sales team with the team numbers', () => {
+	test('a sales lead: My calls, then Sales team with the team numbers', () => {
 		const g = mainGroups(salesLead, '/sales/today', false);
 		expect(g.map((x) => [x.heading, x.items.map((i) => i.label)])).toEqual([
-			['Sales', ['Today', 'Inbox', 'People', 'Companies']],
-			['Sales team', ['Team', 'Numbers', 'Imports', 'Parked']]
+			['My calls', ['Today', 'Inbox', 'Leads', 'Companies']],
+			['Sales team', ['Team board', 'Numbers', 'Imports', 'Parked']]
 		]);
 		expect(brandName(g)).toBe('Xperienz Sales');
 	});
@@ -254,7 +256,7 @@ describe('each person', () => {
 		const g = mainGroups(artistRep, '/', false);
 		expect(g.map((x) => [x.heading, x.items.map((i) => i.label)])).toEqual([
 			['Studio', ['Home', 'Projects', 'Schedule', 'My work']],
-			['Sales', ['Today', 'Inbox', 'People', 'Companies', 'My numbers']]
+			['My calls', ['Today', 'Inbox', 'Leads', 'Companies', 'My numbers']]
 		]);
 		expect(brandName(g)).toBe('Xperienz');
 	});
@@ -298,6 +300,9 @@ describe('the open item', () => {
 		expect(menuPath(at('/sales/people/p1'))).toBe('/sales/people/p1');
 		expect(menuPath(at('/sales/people?queue=today'))).toBe('/sales/people');
 		expect(menuPath(at('/sales/companies/c1?queue=today'))).toBe('/sales/companies/c1');
+		// A company page is under Companies.
+		expect(menuPath(at('/companies/c1'))).toBe('/sales/companies');
+		expect(menuPath(at('/companiesx'))).toBe('/companiesx');
 		expect(current(mainGroups(rep, menuPath(at('/sales/people/p1?queue=today')), false))).toEqual(['/sales/today']);
 		expect(current(mainGroups(rep, menuPath(at('/sales/people/p1')), false))).toEqual(['/sales/people']);
 	});
@@ -311,9 +316,11 @@ describe('the open item', () => {
 
 describe('the phone bar, the brand, the way back', () => {
 	test("a rep's bar and a Freelancer's bar (R22)", () => {
-		expect(barItems(mainGroups(rep, '/sales/today', false)).map((i) => i.label)).toEqual(['Today', 'Inbox', 'People']);
+		expect(barItems(mainGroups(rep, '/sales/today', false)).map((i) => i.label)).toEqual(['Today', 'Inbox', 'Leads']);
 		expect(barItems(mainGroups(freelancer, '/my-work', true)).map((i) => i.label)).toEqual(['My work', 'Projects']);
-		expect(barItems(mainGroups(admin, '/', false)).map((i) => i.label)).toEqual(['Home', 'Projects', 'Schedule']);
+		// Review 5.6: an Admin who takes leads has Today third, not two taps away under More.
+		expect(barItems(mainGroups(admin, '/', false)).map((i) => i.label)).toEqual(['Home', 'Projects', 'Today']);
+		expect(barItems(mainGroups(artist, '/', true)).map((i) => i.label)).toEqual(['Home', 'Projects', 'Schedule']);
 		expect(barItems([])).toEqual([]);
 	});
 	test('the brand', () => {

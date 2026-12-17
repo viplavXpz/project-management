@@ -187,8 +187,8 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		width: 44px;
-		height: 44px;
+		width: var(--hit-icon);
+		height: var(--hit-icon);
 		flex: none;
 		padding: 0;
 		background: transparent;
@@ -264,7 +264,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		min-height: 44px;
+		min-height: var(--hit);
 		margin-top: var(--space-2);
 		border-top: 1px solid var(--border);
 	}

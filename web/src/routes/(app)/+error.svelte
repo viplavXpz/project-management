@@ -6,6 +6,7 @@
 	import { ROOM_ENDED, whenRoomGone } from '$lib/review/qc-rules';
 	import { landing } from '$lib/nav';
 	import { trail } from '$lib/ui/back-history.svelte';
+	import { onMount } from 'svelte';
 
 	const client = $derived(page.data.me?.side === 'client');
 	// The way out (spec, "Not found, error"): Back to the page before, when it was one of ours,
@@ -38,6 +39,18 @@
 	$effect(() => {
 		if (gone === 'leave') void goto('/my-work');
 	});
+
+	// Review 5.5: focus on the heading, and a failed page tries again by itself once the
+	// connection is back.
+	let box = $state<HTMLElement>();
+	onMount(() => {
+		box?.querySelector<HTMLElement>('h1')?.focus();
+		const online = () => {
+			if (page.status !== 404) window.location.assign(page.url.pathname + page.url.search);
+		};
+		window.addEventListener('online', online);
+		return () => window.removeEventListener('online', online);
+	});
 </script>
 
 <!-- Errors inside the signed-in area keep the shell, the sidebar or the top bar (and the
@@ -46,7 +59,7 @@
 	<title>{page.status === 404 ? 'Not found' : 'Something went wrong'} · Xperienz</title>
 </svelte:head>
 
-<div class="box">
+<div class="box" bind:this={box}>
 	{#if gone === 'keep'}
 		<PageHeader title="Only the studio sees this" />
 		<p class="muted" role="status" data-testid="qc-gone">{ROOM_ENDED}</p>

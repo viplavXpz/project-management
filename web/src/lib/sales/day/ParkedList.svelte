@@ -1,8 +1,13 @@
 <script lang="ts">
 	/**
 	 * The parked list (design §9.1): select some or all, then "Bring back to…" (their own rep or
-	 * another, tries reset, on tomorrow's list) or "Close as…" a closed status.
+	 * another, tries reset, on tomorrow's list) or close them with one of the team's own closed
+	 * statuses (UX review 7.9; the status is the reason, D3). Each row says the last outcome, the
+	 * last note and why it was parked (7.5).
 	 */
+	import { dayAt } from '$lib/format';
+	import { onMount } from 'svelte';
+	import { loadStatuses } from '../people/statuses';
 	import { invalidate } from '$app/navigation';
 	import { api, postJson } from '$lib/api/client';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -15,7 +20,7 @@
 	import OnboardFor from '../lead/OnboardFor.svelte';
 	import { ONBOARD_TEXT, parkedCloseChoice } from '../lead/onboard';
 	import { PEOPLE_MESSAGES } from '../people/messages';
-	import { CLOSED_STATUSES } from './closed';
+	import { closedOptions, parkedWhy } from './closed';
 	import type { ParkedItem, RepView } from './types';
 
 	let { items, nextCursor, reps, paged = false }: {
@@ -32,6 +37,14 @@
 	let message = $state('');
 	let attempt = $state(0);
 	const mutator = createMutator();
+
+	// The team's own closed statuses, as named in Settings > Statuses, hidden ones left out.
+	let closing = $state<{ value: string; label: string }[]>([]);
+	onMount(() => {
+		void loadStatuses(fetch)
+			.then((s) => (closing = closedOptions(s.statuses)))
+			.catch(() => {});
+	});
 
 	const all = $derived(items.length > 0 && picked.length === items.length);
 	const none = $derived(picked.length === 0);
@@ -89,10 +102,10 @@
 	async function close() {
 		if (none || !closeAs) return;
 		if (parkedCloseChoice(closeAs, picked.length) !== 'close') return onboardPicked();
-		const label = CLOSED_STATUSES.find((s) => s.value === closeAs)?.label ?? closeAs;
+		const label = closing.find((s) => s.value === closeAs)?.label ?? closeAs;
 		const ok = await confirmAction({
 			title: `Close ${plural(picked.length)} as ${label}?`,
-			body: 'They leave the calling lists. You can still find them under People.',
+			body: `“${label}” is recorded as the reason. They leave the calling lists. You can still find them under People.`,
 			confirmLabel: `Close ${plural(picked.length)}`,
 			danger: true
 		});
@@ -116,9 +129,8 @@
 	// The newest note of the lead, when the server gives it (a field added for this page).
 	const noteOf = (i: ParkedItem) => (i as ParkedItem & { last_note?: string | null }).last_note ?? '';
 	const rowDetail = (i: ParkedItem) => [i.company_name, `Rep: ${i.owner_name ?? 'nobody'}`].filter(Boolean).join(' · ');
-	const when = (iso: string) =>
-		new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-	const closeWhy = $derived(none ? 'Select leads to bring them back or close them.' : !closeAs ? 'Choose a status to close them as.' : '');
+	const when = (iso: string) => dayAt(iso);
+	const closeWhy = $derived(none ? 'Select leads to bring them back or close them.' : !closeAs ? 'Choose a closed status: it is recorded as the reason.' : '');
 </script>
 
 <FormMessage {message} {attempt} />
@@ -154,8 +166,8 @@
 				<div class="pick">
 					<label for="parked-close-as">Close as</label>
 					<div class="with">
-						<Select id="parked-close-as" bind:value={closeAs} placeholder="Choose a status" options={CLOSED_STATUSES} testid="parked-close-as" />
-						<button type="button" class="btn quiet" aria-disabled={none || !closeAs ? 'true' : undefined} aria-describedby={none || !closeAs ? 'parked-picked' : undefined} onclick={close} data-testid="parked-close">Close</button>
+						<Select id="parked-close-as" bind:value={closeAs} placeholder="Choose a closed status" options={closing} testid="parked-close-as" />
+						<button type="button" class="btn quiet" aria-disabled={none || !closeAs ? 'true' : undefined} aria-describedby={none || !closeAs ? 'parked-picked' : undefined} onclick={close} data-testid="parked-close">Close leads</button>
 					</div>
 				</div>
 			</div>
@@ -168,7 +180,7 @@
 	<List
 		label="Parked leads"
 		count={items.length}
-		columns={{ lead: true, name: 'Lead', detail: 'Company and rep', next: 'Last outcome and note', status: 'Tries used', date: 'Parked on', statusWidth: '6rem', dateWidth: '9rem' }}
+		columns={{ lead: true, name: 'Lead', detail: 'Company and rep', next: 'Last outcome, note and why parked', status: 'Tries used', date: 'Parked on', statusWidth: '6rem', dateWidth: '9rem' }}
 		testid="parked-table"
 	>
 		{#each items as i (i.person_id)}
@@ -182,7 +194,10 @@
 				testid="parked-row"
 			>
 				{#snippet next()}
-					<span class="last"><strong>{i.status_label}</strong>{#if noteOf(i)}<span class="note"> · {noteOf(i)}</span>{/if}</span>
+					<span class="outcome">
+						<span class="last" title={noteOf(i) || undefined}><strong>{i.status_label}</strong><span class="note"> · {noteOf(i) || 'No note'}</span></span>
+						<span class="why-parked" data-testid="parked-why">{parkedWhy(i.tries, i.last_try_at)}</span>
+					</span>
 				{/snippet}
 				{#snippet status()}<span class="num"><span class="what">Tries used: </span>{i.tries}</span>{/snippet}
 				{#snippet lead()}
@@ -249,6 +264,15 @@
 		display: grid;
 		justify-items: end;
 		gap: var(--space-1);
+	}
+	.outcome {
+		display: grid;
+		gap: 2px;
+		min-width: 0;
+	}
+	.why-parked {
+		font: var(--t-tiny);
+		color: var(--text-2);
 	}
 	.last {
 		display: block;

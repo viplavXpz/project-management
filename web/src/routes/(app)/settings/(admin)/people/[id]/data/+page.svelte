@@ -5,7 +5,7 @@
 </script>
 
 <svelte:head>
-	<title>{data.person.display_name} · People · Settings · Xperienz</title>
+	<title>{data.person.display_name} · Staff · Settings · Xperienz</title>
 </svelte:head>
 
 <PersonData person={data.person} who={data.who} self={data.self} previewing={data.previewing} />

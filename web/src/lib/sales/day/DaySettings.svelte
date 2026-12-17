@@ -1,21 +1,21 @@
 <script lang="ts">
 	/**
-	 * Sales settings, the day (lane B, design §9.1–9.3): the retry rule and working hours, each
-	 * rep's target, days, time zone, what leads they take and when they are away. Cover for leave
-	 * and hand-over are on the Team page; roles are changed in Settings > People.
+	 * Sales settings, the day (lane B, design §9.1–9.3): the retry rule and working hours, the
+	 * same for every rep. Each rep's own day (target, days, time zone, countries, away) is set in
+	 * Settings > Team (UX review 7.7), so this page is one form under one Save (ruling 1.2).
 	 */
 	import { browser } from '$app/env';
 	import { page } from '$app/state';
 	import { api, sendJson } from '$lib/api/client';
-	import Field from '$lib/ui/Field.svelte';
+	import SettingRow from '../settings/SettingRow.svelte';
+	import UnitBox from '../settings/UnitBox.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { timeOptions } from '$lib/admin/hours';
 	import { isDirty, snapshot } from '../settings/dirty';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { rangeProblem, retryConsequence } from '../settings/words';
-	import RepTable from './RepTable.svelte';
-	import type { DaySettings, RepView } from './types';
+	import type { DaySettings } from './types';
 
 	const me = $derived(page.data.me);
 	const canSettings = $derived(!!me?.sales_caps?.includes('sales.settings'));
@@ -26,7 +26,6 @@
 	let alternate = $state(true);
 	let start = $state('09:00');
 	let end = $state('18:00');
-	let reps = $state<RepView[]>([]);
 	let baseline = $state<string | null>(null);
 	let message = $state('');
 	let attempt = $state(0);
@@ -38,10 +37,7 @@
 	}
 
 	async function load() {
-		const [s, r] = await Promise.all([
-			getJson<DaySettings>('/api/sales/settings/day'),
-			getJson<{ reps: RepView[] }>('/api/sales/reps')
-		]);
+		const s = await getJson<DaySettings>('/api/sales/settings/day');
 		if (s) {
 			maxTries = s.retry.max_tries;
 			gap = s.retry.gap_working_days;
@@ -50,13 +46,7 @@
 			end = s.hours.end.slice(0, 5);
 			baseline = snapshot(values());
 		}
-		reps = r?.reps ?? [];
 		loaded = true;
-	}
-
-	/** A change to a rep's row reloads the reps only: unsaved retry and hours edits stay. */
-	async function loadReps() {
-		reps = (await getJson<{ reps: RepView[] }>('/api/sales/reps'))?.reps ?? reps;
 	}
 
 	$effect(() => {
@@ -103,92 +93,45 @@
 	<section class="day" aria-label="The day" data-testid="day-settings">
 		<FormMessage {message} {attempt} />
 
-		<form class="ui-form rule" onsubmit={(e) => { e.preventDefault(); void save(); }} novalidate aria-label="Retry rule and working hours">
+		<form class="rule" onsubmit={(e) => { e.preventDefault(); void save(); }} novalidate aria-label="Retry rule and working hours">
 			<h2 class="h">Tries and retries</h2>
-			<Field label="Tries per rep before the lead moves on" hint="1 to 10. A try is a call that was not answered. When a rep's tries run out, the lead goes to another rep once, then waits in Parked." width="date" error={triesProblem || null}>
-				{#snippet children(a)}<input class="input" type="number" min="1" max="10" bind:value={maxTries} {...a.input} data-testid="day-max-tries" />{/snippet}
-			</Field>
-			<Field label="Working days between tries" hint="1 to 10." width="date" error={gapProblem || null}>
-				{#snippet children(a)}<input class="input" type="number" min="1" max="10" bind:value={gap} {...a.input} data-testid="day-gap" />{/snippet}
-			</Field>
+			<SettingRow label="Tries per rep before the lead moves on" hint="1 to 10. A try is a call that was not answered. When a rep's tries run out, the lead goes to another rep once, then waits in Parked." error={triesProblem || null}>
+				{#snippet children(a)}<UnitBox unit={Number(maxTries) === 1 ? 'try' : 'tries'} min={1} max={10} bind:value={maxTries} {...a.input} data-testid="day-max-tries" />{/snippet}
+			</SettingRow>
+			<SettingRow label="Working days between tries" hint="1 to 10." error={gapProblem || null}>
+				{#snippet children(a)}<UnitBox unit={Number(gap) === 1 ? 'day' : 'days'} min={1} max={10} bind:value={gap} {...a.input} data-testid="day-gap" />{/snippet}
+			</SettingRow>
 			{#if consequence}<p class="sum" data-testid="day-consequence">{consequence}</p>{/if}
-			<div class="alt">
-				<label class="check">
-					<input type="checkbox" class="switch" role="switch" bind:checked={alternate} />
-					Alternate morning and afternoon
-				</label>
-				<p class="note">{alternate ? 'A retry is at the other half of the day from the call before it: a morning call is followed by an afternoon one.' : 'A retry is at the same half of the day as the call before it.'}</p>
-			</div>
+			<SettingRow label="Alternate morning and afternoon" hint={alternate ? 'A retry is at the other half of the day from the call before it: a morning call is followed by an afternoon one.' : 'A retry is at the same half of the day as the call before it.'}>
+				{#snippet children(a)}<input type="checkbox" class="switch" role="switch" bind:checked={alternate} {...a.input} />{/snippet}
+			</SettingRow>
 			<h2 class="h">Working hours</h2>
-			<div class="hours">
-				<Field label="Working hours start" width="date">
-					{#snippet children(a)}<Select bind:value={start} options={timeOptions([start])} {...a.kit} testid="day-start" />{/snippet}
-				</Field>
-				<Field label="Working hours end" width="date">
-					{#snippet children(a)}<Select bind:value={end} options={timeOptions([end])} {...a.kit} testid="day-end" />{/snippet}
-				</Field>
-			</div>
-			<p class="hours-note">The hours are each person's own time, in the time zone set for them under Reps.</p>
+			<SettingRow label="Working hours start">
+				{#snippet children(a)}<Select bind:value={start} options={timeOptions([start])} {...a.kit} testid="day-start" />{/snippet}
+			</SettingRow>
+			<SettingRow label="Working hours end" hint="The hours are each person's own time, in the time zone set for them in Settings > Team.">
+				{#snippet children(a)}<Select bind:value={end} options={timeOptions([end])} {...a.kit} testid="day-end" />{/snippet}
+			</SettingRow>
 		</form>
-
-		<h2 class="h reps-h">Reps</h2>
-		<p class="note reps-note">Changes to a rep's day (calls a day, working days, time zone) are saved at once from their menu. They do not wait for Save.</p>
-		{#if loaded}
-			<RepTable {reps} onchanged={loadReps} />
-		{/if}
 	</section>
 {/if}
 
 <style>
-	/* One field under the other (the form's own column); a field beside another only where the two
-	   are a pair. */
 	.rule {
+		display: grid;
 		margin-bottom: var(--space-6);
 	}
-	.rule :global(.fld + .fld) {
-		margin-top: 0;
-	}
-	/* The switch's label is as wide as its words, not the form (a click beside it does nothing). */
-	.rule :global(.check) {
-		justify-self: start;
-	}
 	.h {
-		margin: var(--space-2) 0 0;
+		margin: var(--space-5) 0 0;
 		font: var(--t-strong);
 		color: var(--text-strong);
 	}
-	.reps-h {
+	.rule .h:first-child {
 		margin-top: 0;
 	}
-	.sum,
-	.note {
-		margin: 0;
+	.sum {
+		margin: var(--space-3) 0 0;
 		color: var(--text-2);
 		max-width: 36rem;
-	}
-	.reps-note {
-		margin-bottom: var(--space-3);
-	}
-	.hours-note {
-		margin: calc(var(--space-2) * -1) 0 0;
-		color: var(--text-2);
-		font: var(--t-label);
-		font-weight: 400;
-	}
-	.hours {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-end;
-		gap: var(--space-3) var(--space-4);
-	}
-	.hours :global(.fld) {
-		flex: 0 0 200px;
-	}
-	/* On a phone the two hours are as wide as the form, one under the other (not two half boxes). */
-	@media (max-width: 767px) {
-		.hours :global(.fld) {
-			flex: 1 1 100%;
-			max-width: none;
-		}
 	}
 </style>

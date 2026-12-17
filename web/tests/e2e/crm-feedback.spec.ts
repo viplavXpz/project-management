@@ -37,7 +37,7 @@ async function onLead(page: Page, f: SalesFixture) {
 	return anita;
 }
 
-test('whatsapp instead saves the no-answer and shows the WhatsApp tab in view', async ({ page, request }) => {
+test('whatsapp instead saves the no-answer and shows the WhatsApp box in Activity, in view', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await onLead(page, f);
 	let loads = 0;
@@ -50,7 +50,8 @@ test('whatsapp instead saves the no-answer and shows the WhatsApp tab in view', 
 	const tab = page.getByTestId('wa-tab');
 	await expect(tab).toBeVisible();
 	await expect(tab).toBeInViewport();
-	await expect(page.getByRole('tab', { name: 'WhatsApp' })).toHaveAttribute('aria-selected', 'true');
+	await expect(page.getByTestId('compose-whatsapp')).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByTestId('activity-composer')).toHaveAttribute('data-mode', 'whatsapp');
 	// The box is drawn only while WhatsApp lets the rep write freely (the fixture's lead has not
 	// written in, so only templates are offered): when it is there, it has the focus.
 	if (await tab.locator('textarea').count()) await expect(tab.locator('textarea')).toBeFocused();
@@ -106,7 +107,7 @@ test('a refused next action keeps what was typed', async ({ page, request }) => 
 	await expect(words).toHaveValue('PO from Ravi');
 });
 
-test('an email action due today opens on the Email tab and never dials', async ({ page, request }) => {
+test('an email action due today opens Activity on Email and never dials', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	const anita = anitaOf(f);
 	await page.route('tel:*', (r) => r.abort());
@@ -124,7 +125,8 @@ test('an email action due today opens on the Email tab and never dials', async (
 	await expect(button).toBeVisible();
 	await button.click();
 	await hydrated(page);
-	await expect(page.getByRole('tab', { name: 'Email' })).toHaveAttribute('aria-selected', 'true');
+	await expect(page.getByTestId('compose-email')).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByTestId('activity-composer')).toHaveAttribute('data-mode', 'email');
 	await expect(page.getByTestId('outcome-form')).toHaveCount(0);
 	expect(page.url()).not.toContain('call=1');
 });
@@ -153,7 +155,9 @@ test('edit and delete your own note', async ({ page, request }) => {
 test('delete your latest outcome and the lead goes back', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	const anita = await onLead(page, f);
-	const tries = await page.getByTestId('lead-summary').textContent();
+	// The brief's own facts (not its whole text: the person's local time ticks).
+	const facts = async () => [await page.getByTestId('tries').textContent(), await page.getByTestId('last-call').textContent(), await page.getByTestId('next-step').textContent()];
+	const before = await facts();
 	await page.getByTestId('call-main').click();
 	const card = page.getByTestId('outcome-form');
 	await card.getByTestId('toggle-no-answer').click();
@@ -168,23 +172,24 @@ test('delete your latest outcome and the lead goes back', async ({ page, request
 	await expect(outcome).toContainText('Delete this outcome? The lead goes back to how it was before it.');
 	await outcome.getByTestId('entry-delete-yes').click();
 	await expect(page.getByTestId('timeline-entry').filter({ hasText: /No answer/ })).toHaveCount(0);
-	await expect(page.getByTestId('lead-summary')).toHaveText(tries ?? '');
+	await expect.poll(facts).toEqual(before);
 });
 
-test('the call card stands at the top of History and the note box hides while it is open', async ({ page, request }) => {
+test('the call card stands at the top of Activity, above the note box and the list', async ({ page, request }) => {
 	const f = await salesFixture(request);
 	await onLead(page, f);
 	await page.getByTestId('call-main').click();
-	const card = page.locator('section.history').getByTestId('outcome-form');
+	const card = page.getByTestId('activity').getByTestId('outcome-form');
 	await expect(card).toBeVisible();
-	await expect(page.getByTestId('note-text')).toHaveCount(0);
 	for (const id of ['toggle-connected', 'toggle-no-answer', 'didnt-call']) await expect(card.getByTestId(id)).toBeVisible();
 	await card.getByTestId('toggle-no-answer').click();
 	await expect(card.getByLabel('Note')).toBeVisible();
 	await card.getByTestId('toggle-connected').click();
 	await expect(card.getByLabel('Note')).toBeVisible();
-	// The card is above the history list.
+	// The card is above the note box and the list (the box stays, under the card).
 	const top = (await card.boundingBox())!.y;
+	await expect(page.getByTestId('note-text')).toBeVisible();
+	expect(top).toBeLessThan((await page.getByTestId('activity-composer').boundingBox())!.y);
 	const list = page.getByTestId('timeline').or(page.getByTestId('timeline-empty'));
 	expect(top).toBeLessThan((await list.first().boundingBox())!.y);
 	await card.getByTestId('didnt-call').click();

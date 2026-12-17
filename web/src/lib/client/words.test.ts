@@ -129,7 +129,8 @@ describe('the turn', () => {
 describe('the home', () => {
 	it('folds a date question into the plan it waits for', () => {
 		const rows = things(home([plan, change, need({ key: 'r' })]), [{ id: 'p1', name: 'Alpha' }]);
-		expect(rows.map((r) => r.title)).toEqual(['Confirm the dates, and a new one for Final delivery', 'Review Hero film, Version 1']);
+		// Review 11.4: the question first, in plain words.
+		expect(rows.map((r) => r.title)).toEqual(['Answer a date change for Final delivery, and confirm the dates', 'Review Hero film, Version 1']);
 		expect(rows[0].detail).toBe('Alpha, by Thu 3 Dec');
 		expect(rows[0].name.startsWith(rows[0].button)).toBe(true);
 		expect(thingsHeading(rows.length)).toBe('2 things for you');
@@ -151,7 +152,9 @@ describe('the home', () => {
 	});
 
 	it('says one state per project, and never "At risk"', () => {
-		expect(projectStatus(project({ late: { milestone_name: 'x', agreed_date: '2026-11-30' } }), [need({})], false).text).toBe('Late');
+		// Review 11.2: amber "Running late", never a bare red "Late".
+		const late = projectStatus(project({ late: { milestone_name: 'x', agreed_date: '2026-11-30' } }), [need({})], false);
+		expect(late).toEqual({ kind: 'at_risk', text: 'Running late' });
 		expect(projectStatus(project(), [need({})], false).text).toBe('Waiting for you');
 		expect(projectStatus(project(), [{ ...plan, can_act: false, waits_for: ['Riya'] }], false).text).toBe('With Riya');
 		expect(projectStatus(project(), [], true).text).toBe('Delivered');
@@ -170,17 +173,21 @@ describe('the project page', () => {
 	});
 
 	it('gives "Late" its one sentence', () => {
+		// Review 11.2: it says it runs late, the reason, the studio's new date and a delivery still planned.
 		const late = { milestone_name: 'Wide stills', agreed_date: '2026-11-30' };
-		expect(lateLine(late, TODAY)).toBe('Wide stills was agreed for Mon 30 Nov.');
+		expect(lateLine(late, TODAY)).toBe('Wide stills is running late: it was agreed for Mon 30 Nov.');
 		expect(lateLine({ ...late, reason: 'You have it by Wed 9 Dec.' }, TODAY)).toBe(
-			'Wide stills was agreed for Mon 30 Nov. You have it by Wed 9 Dec.'
+			'Wide stills is running late: it was agreed for Mon 30 Nov. You have it by Wed 9 Dec.'
+		);
+		expect(lateLine({ ...late, reason: 'The renders took longer', expected_on: '2026-12-09' }, TODAY, '2026-12-23')).toBe(
+			'Wide stills is running late: it was agreed for Mon 30 Nov. The renders took longer. We now expect it by Wed 9 Dec. Delivery is still planned for Wed 23 Dec.'
 		);
 	});
 
 	it('words every state of a step', () => {
-		expect(stepStatus(row({}), { late: false }).text).toBe('Waiting for you');
+		expect(stepStatus(row({}), { late: false }).text).toBe('With you');
 		expect(stepStatus(row({}), { late: false, need: need({ can_act: false, waits_for: ['Riya'] }) }).text).toBe('With Riya');
-		expect(stepStatus(row({}), { late: true }).text).toBe('Late');
+		expect(stepStatus(row({}), { late: true }).text).toBe('Running late');
 		expect(stepStatus(row({ kind: 'delivery', state: 'done' }), { late: false, delivered: true }).text).toBe('Delivered');
 		const extra = { version_id: 'v', shared_on: TODAY, state: 'extra_pending' as const };
 		expect(stepStatus(row({ state: 'with_studio', version: extra }), { late: false, asks: 'Lena' }).text).toBe("Waiting for Lena's answer");
@@ -199,8 +206,9 @@ describe('the project page', () => {
 
 	it('says the studio took a final back, when and why, never who', () => {
 		const f = { client_number: 1, label: 'Hero cut', withdrawn_on: '2026-12-03', reason: 'The colour grade was wrong.' };
-		expect(withdrawnFinalLine(f, TODAY)).toBe('Final 1: Hero cut, taken back by the studio on 3 Dec: “The colour grade was wrong.”');
-		expect(withdrawnFinalLine({ ...f, label: undefined }, TODAY)).toMatch(/^Final 1, taken back/);
+		// Review 11.5: the client's words, "Final files (set 1)", "replaced".
+		expect(withdrawnFinalLine(f, TODAY)).toBe('Final files (set 1): Hero cut were replaced on 3 Dec: “The colour grade was wrong.”');
+		expect(withdrawnFinalLine({ ...f, label: undefined }, TODAY)).toMatch(/^Final files \(set 1\) were replaced/);
 	});
 
 	it('writes to the contact with the project in the subject, only when there is an address', () => {
@@ -272,7 +280,11 @@ describe('the date question (review 06, 13 Dec)', () => {
 		expect(dateTag({ agreed: true, due_on: '2026-12-14', state: 'done' } as never, false)).toBeNull();
 	});
 	it('names the rounds beside the Review button and the month of a history entry', () => {
-		expect(roundsNear({ rounds_used: 0, round_limit: 3, extra_rounds: 0 })).toBe('Feedback rounds: 0 of 3 used');
+		// Review 11.5: before the first round it says what a round is.
+		expect(roundsNear({ rounds_used: 0, round_limit: 3, extra_rounds: 0 })).toBe(
+			'You get 3 feedback rounds: each time you send changes uses one. None used yet.'
+		);
+		expect(roundsNear({ rounds_used: 1, round_limit: 3, extra_rounds: 0 })).toBe('Feedback rounds: 1 of 3 used');
 		expect(monthOf('2026-12-07')).toBe('December 2026');
 	});
 });

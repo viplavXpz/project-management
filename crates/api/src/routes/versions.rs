@@ -596,7 +596,40 @@ async fn writable(
         .await?
         .ok_or(ApiError::NotFound)?;
     require_in(p, write_cap(v.kind), project)?;
+    own_job(c, v.milestone_id).await?;
     Ok(v)
+}
+
+/// UX review 12.1: whatever their role holds, a freelancer writes versions (and their items) only
+/// on a milestone she works on: one of its people, holding one of its jobs, or holding a comment
+/// on it. Migration 0100 holds the same rule in the database; this gives the clear answer
+/// `422 not_your_job` first. Staff are not affected.
+pub(crate) async fn own_job(c: &mut PgConnection, milestone: MilestoneId) -> Result<(), ApiError> {
+    let ok: bool = sqlx::query_scalar(
+        "select not app.current_user_is_freelancer() \
+                or app.current_user_works_on_milestone($1)",
+    )
+    .bind(milestone.as_uuid())
+    .fetch_one(c)
+    .await?;
+    if ok {
+        Ok(())
+    } else {
+        Err(ApiError::Unprocessable("not_your_job"))
+    }
+}
+
+/// UX review 12.1: brief files show to the client at once, so a freelancer does not upload them
+/// (a staff member does). Migration 0100 holds the same rule in the database.
+pub(crate) async fn not_freelancer_brief(c: &mut PgConnection) -> Result<(), ApiError> {
+    let freelancer: bool = sqlx::query_scalar("select app.current_user_is_freelancer()")
+        .fetch_one(c)
+        .await?;
+    if freelancer {
+        Err(ApiError::Unprocessable("freelancer_brief"))
+    } else {
+        Ok(())
+    }
 }
 
 /// The cheap gate before any query: some capability that writes versions.
@@ -770,6 +803,7 @@ async fn create(
     check_label(body.label.as_deref())?;
     let now = state.clock.now();
     let view = with_user(&state.db, p.user_id, async |c| {
+        own_job(c, MilestoneId(body.milestone_id)).await?;
         let id = outcome_of(
             db::versions::create_from(
                 c,
@@ -1103,7 +1137,27 @@ async fn file_writable(
         .and_then(FilePurpose::from_key)
         .ok_or(ApiError::NotFound)?;
     require_in(p, crate::routes::uploads::purpose_cap(purpose), project)?;
+    own_job_of_file(c, file).await?;
     Ok(purpose)
+}
+
+/// UX review 12.1 for a file write (re-process, delete; review of the lead page, minor 5): a
+/// freelancer writes a file only when every milestone it is known on is one of her own jobs: the
+/// versions holding it and the version its upload was for (migration 0109,
+/// `app.current_user_works_on_file`). A file known on none is left to the capability check.
+/// Staff are not affected.
+async fn own_job_of_file(c: &mut PgConnection, file: FileId) -> Result<(), ApiError> {
+    let ok: bool = sqlx::query_scalar(
+        "select not app.current_user_is_freelancer() or app.current_user_works_on_file($1)",
+    )
+    .bind(file.as_uuid())
+    .fetch_one(c)
+    .await?;
+    if ok {
+        Ok(())
+    } else {
+        Err(ApiError::Unprocessable("not_your_job"))
+    }
 }
 
 #[derive(Debug, Deserialize)]

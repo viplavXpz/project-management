@@ -7,6 +7,7 @@
 
 pub mod apollo;
 pub mod dates;
+pub mod fetch;
 pub mod headers;
 pub mod matching;
 pub mod merge;
@@ -22,5 +23,7 @@ pub use merge::{
     CompanyWrite, ExistingCompany, FieldWrite, company_key, company_matches, merge_company_fields,
     merge_fields, name_key, site_domain,
 };
-pub use rows::{MappedRow, clean_list_name, country_from_location, import_list_name, map_row};
+pub use rows::{
+    CompanyFacts, MappedRow, clean_list_name, country_from_location, import_list_name, map_row,
+};
 pub use types::{Decision, PreviewCounts};

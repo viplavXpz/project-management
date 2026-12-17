@@ -1174,6 +1174,20 @@ struct PreDb {
     main: PgPool,
 }
 
+/// A client company in the schema before 0021, whose table was still `app.client_companies`
+/// (the fixture writes `app.companies`: one company record since 0097).
+async fn old_client_company(s: &StudioFixture, name: &str) -> domain::ids::ClientCompanyId {
+    let id: Uuid = sqlx::query_scalar(
+        "insert into app.client_companies (studio_id, name) values ($1, $2) returning id",
+    )
+    .bind(s.id.as_uuid())
+    .bind(name)
+    .fetch_one(&s.admin)
+    .await
+    .unwrap();
+    domain::ids::ClientCompanyId(id)
+}
+
 async fn pre_0021(main: &PgPool) -> PreDb {
     let name = format!("xp_pre0021_{}", Uuid::now_v7().simple());
     sqlx::query(&format!(
@@ -1236,7 +1250,7 @@ async fn backfill_matches_existing_decisions(pool: PgPool) {
         .staff("Lena Lead", "lena@xperie.nz", roles.lead)
         .await
         .unwrap();
-    let kestrel = s.client_company("Kestrel").await.unwrap();
+    let kestrel = old_client_company(&s, "Kestrel").await;
     let riya = s.client(kestrel, "Riya", "riya@kestrel.com").await.unwrap();
     let p = s.project(kestrel, "KES-1", "Alpha").await.unwrap();
     s.member(p, riya, Some(roles.client_lead), MemberStatus::Active)
@@ -1404,7 +1418,7 @@ async fn released_finals_stay_frozen_after_migration(pool: PgPool) {
         .await
         .unwrap();
     let lead = s.staff("Lena", "lena@xperie.nz", lead_role).await.unwrap();
-    let kestrel = s.client_company("Kestrel").await.unwrap();
+    let kestrel = old_client_company(&s, "Kestrel").await;
     let p = s.project(kestrel, "KES-1", "Alpha").await.unwrap();
     let delivery = s
         .milestone(
@@ -1459,7 +1473,7 @@ async fn existing_exr_files_keep_standard(pool: PgPool) {
         .await
         .unwrap();
     let lead = s.staff("Lena", "lena@xperie.nz", role).await.unwrap();
-    let kestrel = s.client_company("Kestrel").await.unwrap();
+    let kestrel = old_client_company(&s, "Kestrel").await;
     let p = s.project(kestrel, "KES-1", "Alpha").await.unwrap();
     let image = |name: &'static str, format: &'static str| NewFile {
         media_kind: "image",

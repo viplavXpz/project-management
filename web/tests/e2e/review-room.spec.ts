@@ -60,7 +60,9 @@ test('three_comments_and_send_on_a_laptop', async ({ page, request }) => {
 	}
 	await expect(page.getByTestId('tap-hint')).toHaveCount(0);
 	await expect(page.getByTestId('mark')).toHaveCount(3);
-	await expect(page.getByTestId('send-feedback')).toHaveText('Send 3 comments');
+	// D7: the button says what sending costs; its name still says what goes.
+	await expect(page.getByTestId('send-feedback')).toHaveText('Send for changes (uses a round)');
+	await expect(page.getByTestId('send-feedback')).toHaveAccessibleName(/^Send 3 comments: /);
 	await page.getByTestId('send-feedback').click();
 	await expect(sendDialog(page).getByTestId('send-cost')).toContainText('Uses round 1 of 3');
 	await page.getByTestId('send-confirm').click();
@@ -158,7 +160,7 @@ test('a_recorded_approval_is_told_as_it_was_and_unsent_comments_are_shown_not_se
 	await openReview(page, f);
 	await page.getByTestId('client-said').click();
 	const record = page.getByRole('dialog', { name: "Record the client's answer" });
-	await record.getByRole('checkbox', { name: /^Approved / }).check();
+	await record.getByRole('radio', { name: /^Approved / }).check();
 	// Names and counts, never the words.
 	await expect(record).toContainText(/1 unsent comment by .* will not be sent\./);
 	await expect(record).not.toContainText('Half a thought');
@@ -255,7 +257,9 @@ test('not_yet_on_a_phone_asks_what_is_missing_then_goes_on', async ({ browser, r
 	await expect(page.getByTestId('composer-save')).toHaveText('Next without words');
 	await page.getByTestId('composer-save').tap();
 	await expect(step).toContainText('Change 3 of 9');
-	await expect(page.getByTestId('send-feedback')).toHaveText('Send 2 changes back');
+	// D7: the button says what sending costs; its name still says what goes.
+	await expect(page.getByTestId('send-feedback')).toHaveText('Send for changes (uses a round)');
+	await expect(page.getByTestId('send-feedback')).toHaveAccessibleName(/^Send 2 changes back: /);
 	await axe(page);
 	await context.close();
 });
@@ -505,7 +509,9 @@ test('eight_changes_on_a_laptop_and_switching_versions_in_the_room', async ({ pa
 	await expect(page.getByTestId('composer')).toContainText('What do you still want?');
 	await page.getByTestId('composer').getByRole('textbox').fill('Please do this one');
 	await page.getByTestId('composer-save').click();
-	await expect(page.getByTestId('send-feedback')).toHaveText('Send 1 comment');
+	// D7: the button says what sending costs; its name still says what goes.
+	await expect(page.getByTestId('send-feedback')).toHaveText('Send for changes (uses a round)');
+	await expect(page.getByTestId('send-feedback')).toHaveAccessibleName(/^Send 1 comment: /);
 	await expect(page.getByTestId('not-made').getByRole('button', { name: 'Still want it' })).toHaveAttribute('aria-pressed', 'true');
 	// Deleted again, with Undo: "fine without it", and the button says what it does.
 	await page.getByRole('button', { name: /^(More for|Edit or delete) comment 1\d$/ }).click();

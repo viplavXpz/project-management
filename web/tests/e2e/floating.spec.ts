@@ -269,6 +269,9 @@ test('during a call on a phone the call strip sits on the bottom bar and every r
 	const card = page.getByTestId('call-card');
 	await expect(card).toBeVisible();
 	await page.setViewportSize(PHONE);
+	// On a phone the lead's own bar stands where the app's menu was: Back to Leads, then the menu's Today.
+	await page.getByTestId('back-link').click();
+	await expect(page).toHaveURL(/\/sales\/people$/);
 	await goTo(page, 'Today');
 	await expect(card).toBeVisible();
 
@@ -294,6 +297,9 @@ test('during a call on a phone the call strip sits on the bottom bar and every r
 	const last = buttons.filter({ visible: true }).last();
 	expect(await reachable(last), 'the last row, scrolled to the end').toBe(true);
 });
+
+/** The phone's bar at the foot: the app's menu, or on a lead's page the lead's own bar (Call · Log outcome · …) in its place. */
+const footBar = (page: Page) => bottomBar(page).or(page.getByTestId('lead-bar'));
 
 /** A call from the lead's page, started on a laptop (under 640 px "Call" goes from the rep's own phone). */
 async function startCall(page: Page, request: import('@playwright/test').APIRequestContext, who: 'rep' | 'admin_takes_leads' = 'rep') {
@@ -384,9 +390,17 @@ test("#2: at 390 the call strip gives the name and the state a line of their own
 			expect(bb.y, `${what}: ${(await b.innerText()).trim()} is under the name and the state`).toBeGreaterThanOrEqual(Math.max(w.y + w.height, l.y + l.height) - 1);
 			expect(await reachable(b), `${what}: ${(await b.innerText()).trim()}`).toBe(true);
 		}
-		const bar = await box(bottomBar(page), 'the bottom bar');
-		const strip = await box(card, 'the strip');
-		expect(Math.abs(strip.y + strip.height - bar.y), `${what}: the strip still sits on the bottom bar`).toBeLessThanOrEqual(1);
+		// The window has just narrowed: the strip and the bar settle into place (poll, never a fixed wait).
+		await expect
+			.poll(
+				async () => {
+					const bar = await box(footBar(page), 'the bottom bar');
+					const strip = await box(card, 'the strip');
+					return Math.abs(strip.y + strip.height - bar.y);
+				},
+				{ message: `${what}: the strip still sits on the bottom bar` }
+			)
+			.toBeLessThanOrEqual(1);
 	};
 	// Ringing: "Calling…" beside the name (the name is not said twice).
 	// What is drawn is the short form (aria-hidden); the long form with the name stays in the live
@@ -443,7 +457,7 @@ async function keyboardShows(page: Page, offsetTop = 0) {
 		[PHONE.height - KEYBOARD, offsetTop]
 	);
 	// The bar hides for it (as the action bar does).
-	await expect(bottomBar(page), 'the bottom bar hides for the keyboard').toBeHidden();
+	await expect(footBar(page), 'the bottom bar hides for the keyboard').toBeHidden();
 	return offsetTop + PHONE.height - KEYBOARD;
 }
 
@@ -455,7 +469,7 @@ async function keyboardGoes(page: Page) {
 		window.visualViewport!.dispatchEvent(new Event('resize'));
 		window.visualViewport!.dispatchEvent(new Event('scroll'));
 	});
-	await expect(bottomBar(page), 'the bottom bar is back').toBeVisible();
+	await expect(footBar(page), 'the bottom bar is back').toBeVisible();
 }
 
 test("the keyboard up during a call on a phone: the bottom bar hides; the call strip and the Save bar stand at the visible viewport's foot, above the keyboard; the focused field and every button can be reached", async ({ page, request }) => {
@@ -500,7 +514,8 @@ test("the keyboard up during a call on a phone: the bottom bar hides; the call s
 		}
 	};
 
-	// The lead's page: the note box.
+	// The lead's page: the note box (in Activity, the phone's second tab).
+	await page.getByTestId('tab-activity').click();
 	const note = page.getByTestId('note-text');
 	await note.click();
 	let foot = await keyboardShows(page);
@@ -512,8 +527,8 @@ test("the keyboard up during a call on a phone: the bottom bar hides; the call s
 	foot = await keyboardShows(page, 120);
 	await stripAtFoot(foot, "the lead's page, panned 120 px");
 	await keyboardGoes(page);
-	// The keyboard gone, the bar is back and the strip stands on it again.
-	const bar = await box(bottomBar(page), 'the bottom bar');
+	// The keyboard gone, the lead's bar is back and the strip stands on it again.
+	const bar = await box(footBar(page), 'the bottom bar');
 	strip = await box(card, 'the strip');
 	expect(Math.abs(strip.y + strip.height - bar.y), 'the strip is back on the bottom bar').toBeLessThanOrEqual(1);
 	await expect(page.locator('html')).not.toHaveAttribute('data-keyboard');

@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * The things above the team list that need the lead's attention, as plain sentences in a notice:
-	 * a box with a small mark that is a shape, not a bare "!".
+	 * a box with a small mark that is a shape, not a bare "!". Every alert has the same shape and
+	 * the same button; colour (the warning edge and mark) is kept for the urgent ones (UX review 7.8).
 	 */
 	import Icon from '$lib/ui/Icon.svelte';
 	import { alertHref, alertLabel, alertText, alertTone } from './alerts';
@@ -22,7 +23,7 @@
 			<li class="notice" class:warn={alertTone(a) === 'warn'} data-tone={alertTone(a)}>
 				<Icon path={MARK} size={18} />
 				<span class="said">{alertText(a)}</span>
-				{#if href}<a class={alertTone(a) === 'warn' ? 'btn quiet small' : 'btn text small'} {href}>{alertLabel(a)}<span class="sr-only">: {alertText(a)}</span></a>{/if}
+				{#if href}<a class="btn quiet small" {href}>{alertLabel(a)}<span class="sr-only">: {alertText(a)}</span></a>{/if}
 			</li>
 		{/each}
 	</ul>
@@ -57,11 +58,6 @@
 	}
 	.notice.warn :global(svg) {
 		color: var(--warning);
-	}
-	.notice:not(.warn) {
-		min-height: 0;
-		background: none;
-		color: var(--text);
 	}
 	.said {
 		flex: 1;

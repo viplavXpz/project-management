@@ -235,6 +235,13 @@
 		grid-template-columns: 1fr 1fr;
 		gap: 2px;
 	}
+	/* Settings' number stands right after its word, never at the edge beside Help (review 5.6). */
+	.pair :global(.ui-navrow__label) {
+		flex: 0 1 auto;
+	}
+	.pair :global(.ui-navrow__chip) {
+		margin-left: var(--space-1);
+	}
 	.who {
 		display: flex;
 		align-items: center;

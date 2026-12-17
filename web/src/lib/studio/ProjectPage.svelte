@@ -4,7 +4,8 @@
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { afterNavigate, goto, invalidate, invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import { sendJson } from '$lib/api/client';
 	import { addYears, formatInstant, rowDay } from '$lib/format';
 	import ProjectMedia from '$lib/admin/ProjectMedia.svelte';
@@ -49,6 +50,8 @@
 	import StatusCell from './StatusCell.svelte';
 	import Things from './Things.svelte';
 	import { KIND_HINT, showsWork, reviewFacts, versionTitle, type Row } from './milestones';
+	import { goingText, stillGoing, UNDO_MESSAGES } from '$lib/review/share-rules';
+	import { shareClock } from '$lib/review/share-clock.svelte';
 	import { askPlanChange } from './plan-change';
 	import { sendPlan } from './send-plan';
 	import type { Thing } from './things';
@@ -73,6 +76,11 @@
 	const canRequest = $derived(has('date_change.request'));
 	const recordMin = $derived(project.created_on ? addYears(project.created_on, -1) : undefined);
 	const noConfirmer = $derived(!!data.projectPeople && !data.projectPeople.has_confirmer);
+	/** UX 10.9 / 12.1: a freelancer (the only studio person with an end date) works on her own jobs only. */
+	const myId = $derived<string>(page.data.me?.user_id ?? '');
+	const freelancer = $derived(!!page.data.me?.access_ends_on);
+	/** May add a version to this milestone: a freelancer only to a job that is hers (the server's rule). */
+	const mayAddTo = (r: Row) => has('version.upload') && !project.archived && !data.previewing && (!freelancer || (r.people ?? []).some((x) => x.user_id === myId));
 
 	// ---- the one side panel
 	let panelDirty = $state(false);
@@ -108,7 +116,12 @@
 
 	// ---- "Now"
 	// What puts the delivery at risk (an unanswered date move) comes first and carries the one main button.
-	const waitingRows = $derived<Thing[]>(overview.waiting.map((t) => ({ ...t, actions: canRecord ? t.actions : t.actions.filter((a) => a !== 'record_answer') })));
+	// UX 10.9: what waits on the client is shown to whoever can do something about it (record the
+	// answer, or invite the client's people), not to a freelancer who can do neither.
+	const seesClientChase = $derived(canRecord || has('client.invite'));
+	const waitingRows = $derived<Thing[]>(
+		seesClientChase ? overview.waiting.map((t) => ({ ...t, actions: canRecord ? t.actions : t.actions.filter((a) => a !== 'record_answer') })) : []
+	);
 	const risky = $derived(project.health !== 'on_track' && project.health_reason?.code === 'date_change_waiting' ? waitingRows.find((t) => t.kind === 'decide_date_change') : undefined);
 	const now = $derived<Thing[]>([
 		...(risky ? [risky] : []),
@@ -131,6 +144,13 @@
 	let planMessage = $state('');
 	let told = $state('');
 	let editing = $state(false);
+	let editButton = $state<HTMLButtonElement>();
+	/** UX 13.2: back from the editor, the keyboard is on "Edit the plan" again. */
+	async function closeEditor() {
+		editing = false;
+		await tick();
+		editButton?.focus();
+	}
 	const unsent = $derived(plan.plan_status === 'draft' && milestones.length > 0);
 	const maySend = $derived(has('plan.send') && !project.archived);
 	const canRecordPlan = $derived(canRecord && (plan.plan_status === 'sent' || has('plan.send')));
@@ -141,6 +161,10 @@
 		const onhash = () => void followHash();
 		window.addEventListener('hashchange', onhash);
 		return () => window.removeEventListener('hashchange', onhash);
+	});
+	// A link to this page from this page (`#edit-plan` after "No" to the plan) fires no hashchange.
+	afterNavigate((nav) => {
+		if (nav.type !== 'enter' && nav.to?.url.hash) void followHash();
 	});
 	// A refusal to send is about the plan as it was: any change to it clears the sentence.
 	$effect(() => {
@@ -264,6 +288,25 @@
 		rowMessage = messageOf(await mutator.run(() => sendJson(fetch, 'POST', `/api/date-changes/${c.id}/withdraw`), { done: 'Request withdrawn.' }), { confirmed: true });
 	}
 
+	// ---- UX 6.1: a share in its hold, with its Undo, also here (not only in the review room)
+	const clock = shareClock();
+	// A hold that has run out: read the page again until the share has gone (the runner's turn).
+	$effect(() => {
+		const due = overview.milestones.some((r) => r.latest_version?.share_due_at && !stillGoing(r.latest_version.share_due_at, clock.now));
+		if (!due) return;
+		const t = setInterval(() => void invalidate('app:versions').catch(() => {}), 4000);
+		return () => clearInterval(t);
+	});
+	async function undoShare(vid: string) {
+		if (mutator.busy) return;
+		rowMessage = '';
+		const result = await mutator.run(() => sendJson(fetch, 'DELETE', `${base}/versions/${encodeURIComponent(vid)}/share`), {
+			messages: UNDO_MESSAGES,
+			done: 'Not shared. The client saw nothing.'
+		});
+		rowMessage = messageOf(result, { confirmed: true });
+	}
+
 	// ---- reopening a finished review
 	let reopening = $state<StudioMilestone | null>(null);
 	let reason = $state('');
@@ -288,11 +331,24 @@
 		else reopenMessage = messageOf(result);
 	}
 
+	// ---- UX D4: milestones follow their start dates (Final delivery last) unless ordered by hand
+	const byDate = $derived(project.milestone_order === 'date');
+	async function setOrder(order: 'date' | 'manual') {
+		if (mutator.busy) return;
+		const asks = { what: 'move' as const, shown: true };
+		if (order === 'date' && !(await askPlanChange(plan.plan_status, asks))) return;
+		rowMessage = '';
+		const result = await mutator.run(() => sendJson(fetch, 'PUT', `${base}/milestones/order`, { order }), {
+			done: order === 'date' ? 'Milestones now follow their start dates.' : 'You can now move milestones by hand.'
+		});
+		rowMessage = messageOf(result, { confirmed: order === 'date' });
+	}
+
 	const menuOf = (m: StudioMilestone): MenuEntry[] => {
 		const i = milestones.indexOf(m);
 		const pending = data.dateChanges.find((c) => c.status === 'pending' && c.milestone_id === m.id);
 		return [
-			...(canEdit
+			...(canEdit && !byDate
 				? [
 						...moveEntries(i, milestones.length, (by) => void move(m, by))
 					]
@@ -375,6 +431,9 @@
 		...(allowed.media ? [{ label: 'Watermark', onselect: () => panel.open('media') }] : []),
 		...(allowed.delays ? [{ label: 'Client delays', onselect: () => panel.open('delays') }] : []),
 		{ label: 'Review rounds', onselect: () => panel.open('rounds') },
+		...(canEdit && !project.archived && milestones.length > 1
+			? [{ label: byDate ? 'Order milestones by hand' : 'Order milestones by start date', onselect: () => void setOrder(byDate ? 'manual' : 'date') }]
+			: []),
 		...(plan.plan_status === 'sent' && maySend ? [{ label: 'Send the plan again', onselect: () => void send() }] : []),
 		...(has('project.archive') ? [{ label: project.archived ? 'Bring back from the archive' : 'Archive project', onselect: () => void archive() }] : [])
 	]);
@@ -396,6 +455,13 @@
 			document.getElementById(`milestone-${target}`)?.scrollIntoView({ block: 'center' });
 			if (m && panel.id !== m) panel.open(m);
 		} else if (hash === 'studio-note-editor') note = { id, name: project.name };
+		// UX 10.3: "No" to the plan, recorded from anywhere, lands here with the plan open for changes.
+		else if (hash === 'edit-plan' && canEdit && !project.archived && !data.previewing) {
+			editing = true;
+			panel.close();
+			await tick();
+			document.getElementById('plan')?.scrollIntoView({ block: 'start' });
+		}
 		else if (hash === 'client-said' && canRecord && !data.previewing) clientSaid();
 	}
 	/** The panel's one Save, only when there is something to save (a new thing always has it). */
@@ -409,7 +475,7 @@
 	{id}
 	{head}
 	menu={data.previewing ? [] : menu}
-	onsaid={canRecord && !data.previewing && !risky?.actions.includes('record_answer') ? () => clientSaid() : undefined}
+	onsaid={canRecord && !data.previewing ? () => clientSaid() : undefined}
 />
 
 {#if project.archived}
@@ -420,6 +486,10 @@
 {/if}
 
 <BriefUpload projectId={id} />
+
+{#if freelancer && overview.lead && overview.lead.user_id !== myId}
+	<p class="your-lead" data-testid="your-lead">Your lead: <strong>{overview.lead.name}</strong>. They plan this project and deal with {client}.</p>
+{/if}
 
 {#if now.length > 0}
 	<section class="now" data-testid="now">
@@ -438,11 +508,11 @@
 		<h2 tabindex="-1">Milestones</h2>
 		<span class="gap"></span>
 		{#if canEdit && !project.archived && !editing && milestones.length > 0}
-			<button type="button" class="btn quiet small" disabled={!ready} onclick={() => ((editing = true), panel.close())}>Edit the plan</button>
+			<button type="button" class="btn quiet small" bind:this={editButton} disabled={!ready} onclick={() => ((editing = true), panel.close())}>Edit the plan</button>
 		{/if}
 	</div>
 	<div class="plan-notes">
-		<p data-testid="plan-status">{planLine}</p>
+		<p data-testid="plan-status">{planLine}{#if milestones.length > 1}<span class="order" data-testid="plan-order">{byDate ? ' · By start date, Final delivery last' : ' · In your own order'}</span>{/if}</p>
 		<p class="client-note" data-testid="client-note">
 			{#if project.studio_note}Note to the client: “{project.studio_note.body}”{:else}No note to the client.{/if}
 			{#if has('studio_note.post') && !data.previewing}
@@ -451,12 +521,12 @@
 		</p>
 	</div>
 	{#if plan.plan_status === 'confirmed' && plan.snapshot?.on_behalf}
-		<p class="small" data-testid="plan-record-note">Note for the record: “{plan.snapshot.on_behalf.note}”</p>
+		<p class="note-line" data-testid="plan-record-note">Note for the record: “{plan.snapshot.on_behalf.note}”</p>
 	{/if}
 	<FormMessage message={rowMessage} />
 	{#if editing}
-		<PlanTable projectId={id} {milestones} people={data.people} canAssign={has('task.assign')} planStatus={plan.plan_status}
-			onclose={() => (editing = false)}
+		<PlanTable projectId={id} {milestones} people={data.people} canAssign={has('task.assign')} planStatus={plan.plan_status} {byDate}
+			onclose={() => void closeEditor()}
 			onlater={(mid, to) => {
 				const m = milestones.find((x) => x.id === mid);
 				if (m) request(m, 'move', to);
@@ -476,23 +546,26 @@
 					menu={menuOf(m)}
 				>
 					{#snippet detail()}
-						<PeopleCell milestone={m} projectId={id} people={data.people} canAssign={has('task.assign') && !project.archived} />
+						<PeopleCell milestone={m} projectId={id} people={data.people} canAssign={has('task.assign') && !project.archived && !data.previewing} />
 					{/snippet}
 					{#snippet date()}
-						<DatesCell milestone={m} projectId={id} planStatus={plan.plan_status} canEdit={canEdit && !project.archived} onlater={(to) => request(m, 'move', to)} />
+						<DatesCell milestone={m} projectId={id} planStatus={plan.plan_status} canEdit={canEdit && !project.archived && !data.previewing} onlater={(to) => request(m, 'move', to)} />
 						{#if m.dates_placeholder}<span class="warn">Template dates</span>{/if}
 						<!-- The same day as the end beside it is not written out twice. -->
 						{#if m.agreed_date}<span class="agreed">Agreed with the client <span class:sr-only={m.agreed_date === m.planned_end}>{rowDay(m.agreed_date, today)}</span></span>{/if}
 						{#if pending}<span class="asked" id="change-{pending.id}">{pending.kind === 'move' ? `Move to ${rowDay(pending.to_date, today)}: waiting for the client` : pending.kind === 'remove' ? 'Take it off: waiting for the client' : 'Make it internal: waiting for the client'}</span>{/if}
 					{/snippet}
-					{#snippet status()}<StatusCell milestone={m} row={r} projectId={id} canEdit={has('task.edit') && !project.archived} />{/snippet}
+					{#snippet status()}<StatusCell milestone={m} row={r} projectId={id} canEdit={has('task.edit') && !project.archived && !data.previewing} />{/snippet}
 				</ListRow>
-				{#if showsWork(r, m.kind, has('version.upload') && !project.archived && !data.previewing) && (has('version.view_internal') || has('version.view_shared'))}
+				{#if showsWork(r, m.kind, mayAddTo(r)) && (has('version.view_internal') || has('version.view_shared'))}
 					<li class="more" data-testid="milestone-work" aria-label="Work on {m.name}">
 						<div>
 							{#if r.latest_version}
 								<strong>{versionTitle(r, today)}</strong>
-								{#if reviewFacts(r, today).length > 0}<span>{reviewFacts(r, today).join(', ')}</span>{/if}
+								{#if r.latest_version.share_due_at && stillGoing(r.latest_version.share_due_at, clock.now)}
+									<span data-testid="share-hold">{goingText(r.latest_version.share_due_at, clock.now, client, false)}</span>
+									{#if r.latest_version.share_undo && !data.previewing}<button type="button" class="btn text small" data-testid="undo-share" onclick={() => void undoShare(r.latest_version!.id)}>Undo<span class="sr-only"> sharing {m.name}</span></button>{/if}
+								{:else if reviewFacts(r, today).length > 0}<span>{reviewFacts(r, today).join(', ')}</span>{/if}
 							{:else}<span>No files yet</span>{/if}
 						</div>
 						<div class="links">
@@ -500,7 +573,7 @@
 								<a href="/projects/{id}/files#finals">Final files</a>
 							{:else}
 								{#if r.latest_version}<a class="btn quiet small" href="/projects/{id}/versions/{r.latest_version.id}" aria-label="Open {m.name}">{(r.comments?.open ?? 0) > 0 ? 'Open the comments' : 'Open'}</a>{/if}
-								{#if has('version.upload') && !project.archived && !data.previewing}<span class="add-link"><AddFiles project={id} milestoneId={m.id} milestoneName={m.name} label="Add a version" small /></span>{/if}
+								{#if mayAddTo(r)}<span class="add-link"><AddFiles project={id} milestoneId={m.id} milestoneName={m.name} label="Add a version" small /></span>{/if}
 							{/if}
 						</div>
 					</li>
@@ -521,7 +594,7 @@
 		</List>
 		{#if canEdit && !project.archived}
 			<button type="button" class="btn quiet small add" disabled={!ready} onclick={() => panel.open('new')}><Icon path={PLUS} size={18} />Add milestone</button>
-			{#if !hasDelivery}<p class="small">The plan needs its final delivery before it can be sent.</p>{/if}
+			{#if !hasDelivery}<p class="note-line">The plan needs its final delivery before it can be sent.</p>{/if}
 		{/if}
 	{/if}
 
@@ -535,13 +608,14 @@
 			{/if}
 			<FormMessage message={planMessage} />
 			{#if noConfirmer && canRecordPlan && milestones.length > 0}
-				<p class="small" data-testid="record-nudge">Nobody at {client} can sign in to confirm. Use "Record the client's answer" when they agree, or invite someone under People.</p>
+				<p class="note-line" data-testid="record-nudge">Nobody at {client} can sign in to confirm. Use "Record the client's answer" when they agree, or invite someone under Team.</p>
 			{/if}
 		</div>
 	{/if}
 </section>
 
-<SidePanel {key} title={panelTitle} onclose={panel.close} footer={foot}>
+<!-- Lane E hook-up (5.7): Sharing and QC opens over the page; the menu keeps its labels. -->
+<SidePanel {key} title={panelTitle} onclose={panel.close} footer={foot} overlay={key === 'sharing'}>
 	{#if open}
 		{#key open.id}
 			<MilestonePanel
@@ -636,13 +710,22 @@
 	.archived {
 		margin: 0 0 var(--space-5);
 	}
+	.your-lead {
+		margin: 0 0 var(--space-5);
+		color: var(--text-2);
+	}
+	.your-lead strong {
+		color: var(--text-strong);
+	}
 	.now {
 		margin: 0 0 var(--space-6);
 	}
+	/* The same heading as "Now" above it (a List's): the plan is the page's main content, so it
+	   never reads as a small grey caption under a card (review 3.8). */
 	.plan-head h2 {
 		margin: 0;
-		font: var(--t-label);
-		color: var(--text-2);
+		font: var(--t-strong);
+		color: var(--text-strong);
 	}
 	.nothing {
 		margin: 0 0 var(--space-6);
@@ -673,6 +756,12 @@
 	}
 	#plan :global(.date > span) {
 		display: block;
+	}
+	/* UX 3.3: read-only dates stand as tall as the date button, so the line under them never overlaps. */
+	#plan :global(.date > .inline > span) {
+		display: flex;
+		align-items: center;
+		min-height: var(--hit);
 	}
 	/* Close under the dates it belongs to. */
 	#plan :global(.date > span.agreed) {
@@ -711,10 +800,11 @@
 		align-items: start;
 		gap: 0 var(--space-4);
 	}
-	.links a {
+	/* The row's links and buttons keep their own sizes (compact 28, 36 on touch: review 4.1, 4.4). */
+	.links a:not(.btn) {
 		display: inline-flex;
 		align-items: center;
-		min-height: 32px;
+		min-height: var(--hit-s);
 	}
 	.fold {
 		min-height: 0;
@@ -735,7 +825,9 @@
 		flex: 1 1 20rem;
 		margin: 0;
 	}
-	.small {
+	/* A grey note under the plan. Not `.small`: that name is also the compact button's, and a page
+	   style under it dimmed "Edit the plan" and "Add milestone" (UX review 4.1). */
+	.note-line {
 		margin: var(--space-2) 0;
 		font: var(--t-label);
 		font-weight: 400;
@@ -749,12 +841,9 @@
 		align-items: center;
 		gap: 0 var(--space-3);
 	}
-	/* "Add a version" is a small quiet link beside the row's files, not a second outlined button on every row. */
-	.add-link :global(.btn) {
-		border-color: transparent;
-		background: none;
-		color: var(--text-2);
-		text-decoration: underline;
+	/* The upload card under "Add a version" takes the row's whole width, not the button's (3.7). */
+	.add-link {
+		display: contents;
 	}
 	.new {
 		display: grid;

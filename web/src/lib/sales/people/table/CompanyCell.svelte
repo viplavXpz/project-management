@@ -3,30 +3,26 @@
 	 * The Company cell's editor: type to search the companies this person may use, pick one, make a
 	 * new one from the typed name, or take the company away.
 	 *
-	 * Rule R1: after a company change a lead's owner is the company's owner. A rep only sees (and
-	 * so only picks) their own companies, or makes a new one they then own. Someone who sees the
-	 * whole team may pick a company another rep owns; the lead then moves to that rep in the same
-	 * save, and this editor says so first ("Arjun moves to Rina, who owns Lumen Audio").
+	 * A company has no owner (15 Dec): choosing one changes only the company of this person; their
+	 * rep stays the same.
 	 */
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api/client';
-	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { gridKey } from '$lib/ui/table/keys';
 	import type { CompanyValue, PersonRow } from './columns';
-	import { companyMoveSentence } from './query';
 
 	interface Found {
 		id: string;
 		name: string;
-		owner_id: string | null;
-		owner_name: string | null;
 		people_count?: number;
+		rep_count?: number;
 	}
 	type Choice = { kind: 'company'; company: Found } | { kind: 'new'; name: string } | { kind: 'none' };
 
-	let { row, canSeeAll, editor }: {
+	let { row, editor }: {
 		row: PersonRow;
-		canSeeAll: boolean;
+		/** No longer used (a company has no owner); the pages still pass it. */
+		canSeeAll?: boolean;
 		editor: { save: (value: unknown, move?: 'down' | 'right' | 'stay') => void; cancel: () => void };
 	} = $props();
 
@@ -34,7 +30,9 @@
 	let query = $state('');
 	let found = $state<Found[]>([]);
 	let failed = $state(false);
-	let active = $state(0);
+	// Nothing is highlighted until the person types or presses an arrow key (review 9.1): Enter,
+	// Enter can never move a lead to whichever company happens to be first.
+	let active = $state(-1);
 	let input = $state<HTMLInputElement>();
 	let box = $state({ top: 0, left: 0, width: 240 });
 	let done = false;
@@ -49,7 +47,7 @@
 		return out;
 	});
 	$effect(() => {
-		if (active >= choices.length) active = Math.max(0, choices.length - 1);
+		if (active >= choices.length) active = choices.length - 1;
 	});
 
 	async function search(q: string) {
@@ -64,6 +62,8 @@
 		}
 	}
 	function typing() {
+		// Typing says what is meant: the best match is highlighted from now on.
+		active = (input?.value ?? '').trim() ? 0 : -1;
 		clearTimeout(timer);
 		timer = setTimeout(() => void search(typed), 200);
 	}
@@ -80,34 +80,28 @@
 		c.kind === 'company' ? c.company.name : c.kind === 'new' ? `Make a new company: ${c.name}` : 'No company';
 	const hint = (c: Choice): string => {
 		if (c.kind !== 'company') return '';
-		const parts = [canSeeAll ? (c.company.owner_name ?? 'Unassigned') : '', c.company.people_count !== undefined ? `${c.company.people_count} ${c.company.people_count === 1 ? 'person' : 'people'}` : ''];
+		const parts = [c.company.people_count !== undefined ? `${c.company.people_count} ${c.company.people_count === 1 ? 'person' : 'people'}` : ''];
 		return parts.filter(Boolean).join(' · ');
 	};
 
-	async function pick(i: number) {
+	function pick(i: number) {
 		const c = choices[i];
 		if (!c || done) return;
 		done = true;
 		if (c.kind === 'none') return editor.save(null, 'stay');
 		if (c.kind === 'new') return editor.save({ id: null, name: c.name } satisfies CompanyValue, 'stay');
-		// Said before saving: this company's owner gets the lead.
-		const said = canSeeAll ? companyMoveSentence(row.name, row.owner_name ?? null, c.company.owner_name ?? null, c.company.name) : null;
-		if (said && c.company.owner_id !== row.owner_id) {
-			const ok = await confirmAction({ title: said, body: 'A person always has the same owner as their company.', confirmLabel: 'Save' });
-			if (!ok) return editor.cancel();
-		}
 		editor.save({ id: c.company.id, name: c.company.name } satisfies CompanyValue, 'stay');
 	}
 
 	function key(e: KeyboardEvent) {
 		if (e.key === 'ArrowDown') {
 			e.preventDefault();
-			active = Math.min(choices.length - 1, active + 1);
+			active = Math.min(choices.length - 1, Math.max(-1, active) + 1);
 			return;
 		}
 		if (e.key === 'ArrowUp') {
 			e.preventDefault();
-			active = Math.max(0, active - 1);
+			active = active < 0 ? choices.length - 1 : Math.max(0, active - 1);
 			return;
 		}
 		const a = gridKey(e, { editing: true, editable: true });
@@ -117,7 +111,14 @@
 		if (a.type === 'cancel') {
 			done = true;
 			editor.cancel();
-		} else if (a.type === 'save') void pick(active);
+		} else if (a.type === 'save') {
+			if (active >= 0) void pick(active);
+			// Nothing chosen: Tab leaves the company as it was; Enter waits for a choice.
+			else if (e.key === 'Tab') {
+				done = true;
+				editor.cancel();
+			}
+		}
 	}
 </script>
 
@@ -131,7 +132,7 @@
 	aria-label="Company, search or make a new one"
 	aria-expanded="true"
 	aria-controls={`${uid}-list`}
-	aria-activedescendant={choices[active] ? `${uid}-o${active}` : undefined}
+	aria-activedescendant={active >= 0 && choices[active] ? `${uid}-o${active}` : undefined}
 	placeholder={row.company_name ?? 'Search companies'}
 	autocomplete="off"
 	onkeydown={key}
@@ -139,7 +140,7 @@
 />
 <ul id={`${uid}-list`} class="list ui-panel" role="listbox" aria-label="Companies" style:top={`${box.top}px`} style:left={`${box.left}px`} style:min-width={`${box.width}px`}>
 	{#each choices as c, i (c.kind === 'company' ? c.company.id : c.kind)}
-		<li id={`${uid}-o${i}`} role="option" aria-selected="false" class:active={i === active} onmousedown={(e) => (e.preventDefault(), void pick(i))}>
+		<li id={`${uid}-o${i}`} role="option" aria-selected={i === active} class:active={i === active} onmousedown={(e) => (e.preventDefault(), void pick(i))}>
 			<span>{words(c)}</span>{#if hint(c)}<span class="hint">{hint(c)}</span>{/if}
 		</li>
 	{:else}

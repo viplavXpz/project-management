@@ -147,7 +147,20 @@ struct Loaded {
     delivered_at: HashMap<Uuid, DateTime<Utc>>,
     /// The current studio note of each project (the notifier gets every studio's).
     notes: HashMap<Uuid, (String, DateTime<Utc>)>,
+    /// UX 10.5: client reviews that start within a week (or started) with nobody on them.
+    nobody: Vec<Nobody>,
 }
+
+#[derive(sqlx::FromRow)]
+struct Nobody {
+    project_id: Uuid,
+    milestone: Uuid,
+    milestone_name: String,
+    planned_start: NaiveDate,
+}
+
+/// How far ahead a client review with nobody on it becomes a row (UX 10.5).
+const NOBODY_AHEAD_DAYS: i64 = 7;
 
 /// The client pressed "Something doesn't work" on the sent plan (decisions.md 8, M9): one row per
 /// open question, for people who may send the plan on that project.
@@ -217,7 +230,7 @@ pub async fn load(
                 (p.created_at at time zone 'Asia/Kolkata')::date as created_on, \
                 p.archived_at is not null as archived \
          from app.projects p \
-         join app.client_companies c on c.id = p.client_company_id and c.studio_id = p.studio_id \
+         join app.companies c on c.id = p.client_company_id and c.studio_id = p.studio_id \
          where p.studio_id = $1 \
            and (p.id = $2 or ($2::uuid is null and p.archived_at is null)) \
          order by p.name, p.id",
@@ -463,6 +476,22 @@ fn one_project(
             };
             out.needs_you
                 .push(row.due(milestone_due(v.milestone), day.today));
+        }
+    }
+    if may(Cap::TaskAssign) && !delivered {
+        for n in loaded.nobody.iter().filter(|n| n.project_id == x.id) {
+            let row = StudioItem {
+                milestone_id: Some(n.milestone),
+                milestone_name: Some(n.milestone_name.clone()),
+                // Its start orders it among the rows; it is not "late" for having started.
+                due_on: Some(n.planned_start),
+                actions: vec![HomeAction::AssignPeople],
+                ..item(
+                    StudioItemKind::NobodyOnIt,
+                    format!("nobody_on_it:{}", n.milestone),
+                )
+            };
+            out.needs_you.push(row);
         }
     }
     if may(Cap::DateChangeRequest) && !delivered {
@@ -799,6 +828,22 @@ async fn rows(
     .fetch_all(&mut *conn)
     .await?;
 
+    // UX 10.5: a client review about to start with nobody on it (no person, no job given).
+    let nobody: Vec<Nobody> = sqlx::query_as(
+        "select m.project_id, m.id as milestone, m.name as milestone_name, m.planned_start \
+         from app.milestones m \
+         where m.project_id = any($1) and m.kind = 'review' and m.status <> 'done' \
+           and not m.dates_placeholder and m.planned_start <= $2 \
+           and not exists (select 1 from app.milestone_assignees a where a.milestone_id = m.id) \
+           and not exists (select 1 from app.tasks t \
+                           where t.milestone_id = m.id and t.assignee_user_id is not null) \
+         order by m.planned_start, m.position",
+    )
+    .bind(ids)
+    .bind(today_ist(now) + chrono::Duration::days(NOBODY_AHEAD_DAYS))
+    .fetch_all(&mut *conn)
+    .await?;
+
     let delivered: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as(
         "select project_id, completed_at from app.milestones \
          where project_id = any($1) and kind = 'delivery' and completed_at is not null",
@@ -819,6 +864,7 @@ async fn rows(
         invited,
         delivered_at: delivered.into_iter().collect(),
         notes: crate::notes::current_all(conn).await?,
+        nobody,
     })
 }
 

@@ -19,7 +19,7 @@ pub const TIMELINE: Spec = Spec {
     insert: true,
 };
 pub const COMPANY_NOTES: Spec = Spec {
-    table: "sales_companies",
+    table: "company_rows",
     kind: "company_notes",
     insert: false,
 };

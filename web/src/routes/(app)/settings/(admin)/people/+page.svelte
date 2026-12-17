@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { replaceState } from '$app/navigation';
+	import { replaceState, snapshot } from '$app/navigation';
 	import { api } from '$lib/api/client';
 	import { errorText } from '$lib/admin/errors';
 	import { afterSentence, beforeSentence, type PeopleNotice } from '$lib/admin/people-notices';
@@ -9,6 +9,8 @@
 	import { raiseSentence, raisesAccess } from '$lib/admin/roles';
 	import { clearLockHref, isErased, lockClearedText } from '$lib/admin/person-data';
 	import InviteDialog from '$lib/admin/InviteDialog.svelte';
+	import StaffChangeDialog from '$lib/admin/StaffChangeDialog.svelte';
+	import { staffChangeItems, staffNotice, type StaffChange } from '$lib/admin/staff-change';
 	import type { components } from '$lib/api/schema';
 	import { instantDay, istToday, rowDay } from '$lib/format';
 	import { matches } from '$lib/studio/things';
@@ -94,6 +96,21 @@
 		const how = u.email ?? u.phone ?? '';
 		const state = status(u);
 		return state === 'Active' ? how : how ? `${how}, ${state.toLowerCase()}` : state;
+	}
+
+	// ---- freelancer to staff, and back: "Make a staff member…" / "Make a freelancer…" in the row's menu ----
+	let changeFor = $state<User | null>(null);
+	let changeKind = $state<StaffChange>('staff');
+	let changeOpen = $state(false);
+	/** After a freelancer became staff: what to tell them. It stays until dismissed. */
+	let staffTold = $state('');
+	function openChange(u: User, kind: StaffChange) {
+		changeFor = u;
+		changeKind = kind;
+		changeOpen = true;
+	}
+	function changed(u: User, kind: StaffChange) {
+		staffTold = kind === 'staff' && u.email ? staffNotice(u.display_name, u.email) : '';
 	}
 
 	/** Run an API call: its failure in plain language next to the list, or a toast and a reload. */
@@ -287,6 +304,7 @@
 		if (canPreview && u.status === 'active' && !u.access_ended && u.id !== data.me.user_id) {
 			items.push({ label: 'Preview as', onselect: () => void previewAs(u) });
 		}
+		if (manageable(u)) items.push(...staffChangeItems(u, data.me, (kind) => openChange(u, kind)));
 		if (u.pending_invitation_id) {
 			items.push({ label: 'Resend invitation', onselect: () => void resend(u) });
 			items.push({ label: 'Cancel invitation', danger: true, onselect: () => void revoke(u) });
@@ -314,6 +332,12 @@
 	let query = $state('');
 	let seen = $state('');
 	let roleFilter = $state(page.url.searchParams.get('role') ?? '');
+	// Review 5.1: Back to this list (from a person's page) brings the search and filters back with it.
+	snapshot<{ query: string; seen: string; roleFilter: string }>({
+		id: 'settings-people-search',
+		capture: () => ({ query, seen, roleFilter }),
+		restore: (v) => ({ query, seen, roleFilter } = v)
+	});
 	const searching = $derived(data.users.length > SEARCH_FROM || !!roleFilter);
 	const cut = $derived(searching && (!!query.trim() || !!seen || !!roleFilter));
 	const found = $derived(
@@ -332,7 +356,11 @@
 	const filtered = $derived(
 		cut ? { note: `Showing ${found.length} of ${data.users.length}`, onclear: () => { query = ''; seen = ''; roleFilter = ''; } } : undefined
 	);
-	const columns = { name: 'Name', detail: 'Contact', date: 'Last here', status: 'Role', action: '', menu: true, statusWidth: '12rem', dateWidth: '11rem' };
+	// UX 3.6: the "Send again" column only when some row has that button, so the contact has the room
+	// (an email no longer breaks mid-word beside an empty column).
+	const resendable = (u: User) => !!u.pending_invitation_id && manageable(u);
+	const anyResend = $derived(data.users.some(resendable));
+	const columns = $derived({ name: 'Name', detail: 'Contact', date: 'Last here', status: 'Role', ...(anyResend ? { action: '' } : {}), menu: true, statusWidth: '12rem', dateWidth: '11rem' });
 
 	function accessEnd(u: User): boolean {
 		return u.is_freelancer && !!u.access_ends_on && u.status !== 'deactivated' && manageable(u);
@@ -340,10 +368,10 @@
 </script>
 
 <svelte:head>
-	<title>People · Settings · Xperienz</title>
+	<title>Staff · Settings · Xperienz</title>
 </svelte:head>
 
-<PageHeader title="People">
+<PageHeader title="Staff">
 	{#snippet side()}
 		{#if data.canInvite}<button type="button" class="btn" onclick={() => (inviting = true)}>Invite</button>{/if}
 	{/snippet}
@@ -356,10 +384,16 @@
 {#if notice}
 	<p class="notice" role="status" data-testid="people-notice">{notice}</p>
 {/if}
+{#if staffTold}
+	<p class="told" role="status" data-testid="staff-told">
+		<span>{staffTold}</span>
+		<button type="button" class="btn quiet" onclick={() => (staffTold = '')}>Dismiss</button>
+	</p>
+{/if}
 
 {#snippet people(users: User[])}
 	{#each users as u (u.id)}
-		<ListRow name={u.display_name} href={`/settings/people/${u.id}/data`} action={u.pending_invitation_id && manageable(u) ? { label: 'Send again', name: `Send the invitation to ${u.display_name} again`, onclick: () => void resend(u) } : null} statusWidth="12rem" dateWidth="11rem" menu={manageable(u) ? menu(u) : []} testid="person-row">
+		<ListRow name={u.display_name} href={`/settings/people/${u.id}/data`} action={!anyResend ? undefined : resendable(u) ? { label: 'Send again', name: `Send the invitation to ${u.display_name} again`, onclick: () => void resend(u) } : null} statusWidth="12rem" dateWidth="11rem" menu={manageable(u) ? menu(u) : []} testid="person-row">
 			{#snippet detail()}
 				<span class="contact">{contact(u)}</span>
 				{#if !manageable(u)}
@@ -400,8 +434,8 @@
 			<span class="sr-only">Search people</span>
 			<input class="input" type="search" placeholder="Search by name or email" autocomplete="off" bind:value={query} />
 		</label>
-		<Select label="Show" bind:value={seen} options={[{ value: '', label: 'Everyone' }, { value: 'never', label: 'Has not signed in' }]} />
-		{#if data.roles.length > 0}<Select label="Role" bind:value={roleFilter} options={roleFilterOptions} />{/if}
+		<div class="filter"><Select label="Show" bind:value={seen} options={[{ value: '', label: 'Everyone' }, { value: 'never', label: 'Has not signed in' }]} /></div>
+		{#if data.roles.length > 0}<div class="filter"><Select label="Role" bind:value={roleFilter} options={roleFilterOptions} /></div>{/if}
 	</div>
 {/if}
 
@@ -445,6 +479,16 @@
 	{/if}
 </Dialog>
 
+<StaffChangeDialog
+	bind:open={changeOpen}
+	person={changeFor}
+	kind={changeKind}
+	roles={data.roles}
+	{within}
+	staff={data.users.filter((u) => u.side === 'studio' && !u.is_freelancer && u.status === 'active' && data.roles.some((r) => r.id === u.role_id && r.side === 'studio' && r.builtin_key !== 'freelancer'))}
+	ondone={changed}
+/>
+
 {#if data.canInvite}
 	<InviteDialog bind:open={inviting} roles={data.roles} salesRoles={data.salesRoles} />
 {/if}
@@ -453,6 +497,14 @@
 	.notice {
 		margin: 0 0 var(--space-4);
 		color: var(--warning);
+	}
+	.told {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+		margin: 0 0 var(--space-4);
+		color: var(--text-strong);
 	}
 	.notice-link {
 		margin: 0 0 var(--space-4);
@@ -477,8 +529,17 @@
 	.search label {
 		flex: 1 1 16rem;
 	}
+	/* UX 3.6: the search and both filters on one row where there is room. */
+	.search .filter {
+		flex: 0 1 13rem;
+		min-width: 10rem;
+	}
 	/* The role is words, never cut: "Artist (limited)" wraps rather than ending in dots. */
+	/* A compact target: 28, 36 on touch (review 4.4). */
 	.role {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--hit-s);
 		overflow-wrap: anywhere;
 		hyphens: auto;
 	}

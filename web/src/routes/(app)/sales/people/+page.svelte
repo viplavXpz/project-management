@@ -9,6 +9,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
+	import { listSearch } from '$lib/ui/table/address';
 	import { api, postJson } from '$lib/api/client';
 	import { rowDay } from '$lib/format';
 	import { onLive } from '$lib/live/connection.svelte';
@@ -16,6 +17,7 @@
 	import PersonForm from '$lib/sales/people/PersonForm.svelte';
 	import { repZone } from '$lib/sales/rep-zone';
 	import BulkStatusPicker from '$lib/sales/people/table/BulkStatusPicker.svelte';
+	import ApolloFetchButton from '$lib/sales/imports/ApolloFetchButton.svelte';
 	import CompanyCell from '$lib/sales/people/table/CompanyCell.svelte';
 	import FollowUpCell from '$lib/sales/people/table/FollowUpCell.svelte';
 	import NumbersCell from '$lib/sales/people/table/NumbersCell.svelte';
@@ -35,7 +37,6 @@
 		addressKeeper,
 		addressSay,
 		bulkChange,
-		bulkOwnerSentence,
 		bulkTarget,
 		exportHref,
 		legacyNote,
@@ -66,6 +67,8 @@
 	const seeAll = $derived(caps.includes('sales.see_all'));
 	const canMove = $derived(canAssign(data.me));
 	const canSettings = $derived(caps.includes('sales.settings'));
+	// "Find numbers and emails" spends Apollo credits: the people who may import.
+	const canImport = $derived(caps.includes('sales.import'));
 	const preview = $derived(!!data.me.preview_of);
 	// The previous API has no views, no `f` and no bulk: the page then asks in the old parameters.
 	const legacy = $derived(data.views === null);
@@ -98,14 +101,14 @@
 		// The previous server sorts by name only, whatever is asked: no other heading offers a sort.
 		}).map((c) => ({ ...c, ...(drawn[c.id] ?? {}), ...(legacy && c.id !== 'name' ? { sortable: false } : {}) }))
 	);
-	const base = $derived(builtIn('All people', columns));
+	const base = $derived(builtIn('Standard', columns));
 
 	// ---- Views ---------------------------------------------------------------------------------
 	let stored = $state<ViewRow[]>([]);
 	let teamStartId = $state<string | null>(null);
 	let currentId = $state<string | null>(null);
-	let saved = $state<View>({ name: 'All people', columns: [], sort: null, filters: [] });
-	let view = $state<View>({ name: 'All people', columns: [], sort: null, filters: [] });
+	let saved = $state<View>({ name: 'Standard', columns: [], sort: null, filters: [] });
+	let view = $state<View>({ name: 'Standard', columns: [], sort: null, filters: [] });
 	let droppedCount = $state(0);
 	let busy = $state(false);
 	let q = $state('');
@@ -140,7 +143,7 @@
 		stored = answer ? [...answer.views, ...answer.team] : [];
 		teamStartId = answer?.team_start_id ?? null;
 		const startRow = stored.find((v) => v.id === answer?.last_view_id) ?? stored.find((v) => v.id === answer?.team_start_id);
-		lookAt(new URLSearchParams(page.url.search), startRow);
+		lookAt(new URLSearchParams(listSearch()), startRow);
 	});
 
 	const changed = $derived(!sameView(view, saved));
@@ -229,10 +232,10 @@
 				stored = stored.map((v) => (v.id === row.id ? started : { ...v, starts_here: false }));
 				teamStartId = row.id;
 				saved = copy(view);
-				toast(`${row.name} is where new people start.`);
+				toast(`${row.name} is where the team starts.`);
 				return;
 			}
-			const made = await createView(view.name || 'All people', view, true);
+			const made = await createView(view.name || 'Standard', view, true);
 			const shared = await patchView(made.id, { starts_here: true });
 			stored = [...stored.map((v) => ({ ...v, starts_here: false })), shared];
 			teamStartId = shared.id;
@@ -272,13 +275,15 @@
 		untrack(() => {
 			if (written === null || search === written) return;
 			written = search;
-			lookAt(new URLSearchParams(page.url.search), stored.find((v) => v.id === currentId));
+			lookAt(new URLSearchParams(listSearch()), stored.find((v) => v.id === currentId));
 		});
 	});
 	$effect(() => {
 		const next = query ? `?${query}` : '';
 		untrack(() => {
-			if (next === page.url.search) return void (written = next);
+			// The real address: a shallow replaceState leaves `page.url` as it was opened, so going
+			// back to no filters at all would otherwise never be written.
+			if (next === location.search) return void (written = next);
 			written = next;
 			try {
 				replaceState(`${page.url.pathname}${next}`, page.state);
@@ -366,8 +371,8 @@
 			? [
 					{
 						id: 'owner',
-						label: 'Owner',
-						actionLabel: 'Change owner',
+						label: 'Rep',
+						actionLabel: 'Change rep',
 						kind: 'choice',
 						options: repOptions,
 						emptyLabel: 'Nobody (unassigned)',
@@ -385,10 +390,10 @@
 		];
 	});
 
-	/** "Moves 4 people at Brightleaf to Rina": from a dry run of the same request, so the count is the server's. */
+	/** "Moves 4 people to Rina": from a dry run of the same request, so the count is the server's. Only the people chosen move. */
 	async function ownerSentence(count: number, value: unknown): Promise<string> {
 		const to = value ? (repOptions.find((o) => o.value === value)?.label ?? 'the rep') : null;
-		if (legacy) return `${ownerMoveSentence(count, null, to)}, with everyone at their companies. Move them?`;
+		if (legacy) return `${ownerMoveSentence(count, to)}. Move them?`;
 		try {
 			const res = await postJson(fetch, '/api/sales/people/bulk', {
 				...bulkTarget(selected, allMatching, view, q),
@@ -396,13 +401,13 @@
 				dry_run: true
 			});
 			if (res.ok) {
-				const d = (await res.json()) as { changed: number; companies?: { name: string; people: number }[]; companies_moved?: number };
-				return `${bulkOwnerSentence(d.changed, d.companies ?? [], d.companies_moved ?? d.companies?.length ?? 0, to)}. Move them?`;
+				const d = (await res.json()) as { changed: number };
+				return `${ownerMoveSentence(d.changed, to)}. Move them?`;
 			}
 		} catch {
 			/* the plain sentence below */
 		}
-		return `${ownerMoveSentence(count, null, to)}, with everyone at their company. Move them?`;
+		return `${ownerMoveSentence(count, to)}. Move them?`;
 	}
 
 	async function applyBulk(field: BulkField, value: unknown): Promise<BulkResult> {
@@ -435,7 +440,7 @@
 			const body = await res.json().catch(() => null);
 			if (!res.ok) return toast(refusalSentence(body), 'error');
 			const n = (body as { restored?: number } | null)?.restored ?? result.changed;
-			toast(`Put back ${n} ${n === 1 ? 'person' : 'people'}.`);
+			toast(`Put back ${n} ${n === 1 ? 'lead' : 'leads'}.`);
 		} catch {
 			toast('We could not reach the server. Check your connection and try again.', 'error');
 		}
@@ -468,7 +473,7 @@
 	const note = $derived(legacy ? legacyNote(unsupported) : '');
 </script>
 
-<svelte:head><title>People · Sales</title></svelte:head>
+<svelte:head><title>Leads · Sales</title></svelte:head>
 
 {#snippet statusCell(c: CellContext<PersonRow>)}
 	<StatusCell row={c.row} statuses={data.statuses} today={today()} />
@@ -495,9 +500,9 @@
 	<PhoneRow {row} statusLabel={data.statuses.find((s) => s.code === row.status)?.label ?? row.status_label ?? row.status} today={today()} owner={seeAll ? ownerText(row) : ''} />
 {/snippet}
 
-<PageHeader title="People" meta={rows.ready && view.filters.length === 0 ? countText(rows, 'people', 'person', !!q.trim()) : ''}>
+<PageHeader title="Leads" meta={rows.ready && view.filters.length === 0 ? countText(rows, 'leads', 'lead', !!q.trim()) : ''}>
 	{#snippet side()}
-		<button type="button" class="btn" onclick={() => (adding = true)} data-testid="add-person">Add person</button>
+		<button type="button" class="btn" onclick={() => (adding = true)} data-testid="add-person">Add lead</button>
 	{/snippet}
 </PageHeader>
 
@@ -507,8 +512,9 @@
 	{view}
 	onviewchange={(v) => (view = v)}
 	{rows}
-	label="People"
-	noun="people"
+	label="Leads"
+	noun="leads"
+	singular="lead"
 	rowHref={(r) => `/sales/people/${r.id}`}
 	selectable={bulkFields.length > 0}
 	bind:selected
@@ -519,20 +525,20 @@
 	{menu}
 	{toolbar}
 	viewbar={changed ? viewbar : undefined}
-	emptyLine={q.trim() ? 'Nobody matches that search.' : 'No people yet.'}
+	emptyLine={q.trim() ? 'Nobody matches that search.' : 'No leads yet.'}
 >
 </DataTable>
 
 {#snippet toolbar()}
 	<label class="search">
-		<span class="sr-only">Search people</span>
+		<span class="sr-only">Search leads</span>
 		<input type="search" class="input" placeholder="Name, company, email, number" maxlength="100" bind:value={qText} oninput={typing} data-testid="people-search" />
 	</label>
 	{#if !legacy}
 		<ViewSwitcher
 			views={items}
 			{currentId}
-			builtInName="All people"
+			builtInName="Standard"
 			{changed}
 			canShare={canSettings && !preview}
 			{droppedCount}
@@ -554,7 +560,7 @@
 	<ViewChanged current={items.find((v) => v.id === currentId)} canShare={canSettings && !preview} {busy} {onsave} ondiscard={() => (view = copy(saved))} {onsaveas} />
 {/snippet}
 {#snippet menu()}
-	{#if menuItems.length}<OverflowMenu label="More for People" items={menuItems} testid="people-menu" />{/if}
+	{#if menuItems.length}<OverflowMenu label="More for Leads" items={menuItems} testid="people-menu" />{/if}
 {/snippet}
 
 {#if note}<p class="note" role="status" data-testid="legacy-note">{note}</p>{/if}
@@ -564,12 +570,16 @@
 	matching={rows.matching}
 	{allMatching}
 	fields={bulkFields}
-	noun="people"
+	noun="leads"
 	onselectall={() => (allMatching = true)}
 	onclear={() => ((selected = []), (allMatching = false))}
 	onapply={applyBulk}
 	onundo={undoBulk}
+	extra={canImport && !preview && !legacy && !allMatching ? apolloFetch : undefined}
 />
+{#snippet apolloFetch()}
+	<ApolloFetchButton target={{ person_ids: selected }} notSetUp={data.apolloSetUp === false} onstarted={() => ((selected = []), void rows.refresh())} />
+{/snippet}
 
 <PersonForm bind:open={adding} onsaved={(id) => goto(`/sales/people/${id}`)} />
 

@@ -513,9 +513,10 @@ async fn paging_under_equal_sort_values_repeats_and_skips_nothing(pool: PgPool) 
         sorted.dedup();
         assert_eq!(sorted.len(), 9, "{sort}");
     }
-    // Companies too: owner and people count are the same for many.
+    // Companies too: reps and people count are the same for many.
     for sort in [
-        "owner:asc",
+        "reps:asc",
+        "stage:desc",
         "people:desc",
         "country:asc",
         "name:desc",
@@ -838,10 +839,19 @@ async fn the_old_cursor_still_works_with_the_default_sort(pool: PgPool) {
 async fn companies_filter_sort_and_count_open_leads(pool: PgPool) {
     let (h, w) = setup(pool).await;
     five(&h, &w).await;
-    sqlx::query("update app.sales_companies set segment = 'Audio', website = 'https://a.example' where name = 'Anita Rao Co'")
-        .execute(&h.db.admin)
-        .await
-        .unwrap();
+    sqlx::query(
+        "update app.companies set website = 'https://a.example' where name = 'Anita Rao Co'",
+    )
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "update app.company_sales s set segment = 'Audio' from app.companies c \
+         where c.id = s.company_id and c.name = 'Anita Rao Co'",
+    )
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
     // A company with two people, one closed and one parked: no open leads.
     let mut c = h.db.admin.acquire().await.unwrap();
     let co = fx::company(&mut c, w.studio, Some(w.rep_a), "Zed Films")
@@ -897,21 +907,14 @@ async fn companies_filter_sort_and_count_open_leads(pool: PgPool) {
     )
     .await;
     assert_eq!(names_of(&b), ["Bharat Das Co"]);
-    // Old parameters, and a rep's own only.
-    let (_, b) = get(
-        &h,
-        w.lead,
-        &format!("/api/sales/companies?limit=100&owner_id={}", w.rep_b),
-    )
-    .await;
-    assert!(b["items"].as_array().unwrap().is_empty());
-    let (_, b) = get(
+    // A company has no owner since 15 Dec: the Owner column is gone (Reps counts them).
+    let (st, b) = get(
         &h,
         w.lead,
         "/api/sales/companies?limit=100&f=owner:any_of:_none",
     )
     .await;
-    assert!(b["items"].as_array().unwrap().is_empty());
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
     let (st, b) = get(&h, w.rep_a, "/api/sales/companies?sort=owner:asc").await;
     assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
     // Every sortable column both ways.
@@ -1006,14 +1009,21 @@ async fn the_choices_list_only_what_the_caller_sees(pool: PgPool) {
             .any(|o| o["id"] == json!(w.rep_b) && o["count"] == 1)
     );
     assert!(owners.iter().all(|o| o["gone"] == false), "{b}");
-    // Companies support owner and country only.
+    // Companies support stage and country only (a company has no owner since 15 Dec).
+    let (st, _) = get(
+        &h,
+        w.lead,
+        "/api/sales/people/choices?table=companies&column=stage",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
     let (st, _) = get(
         &h,
         w.lead,
         "/api/sales/people/choices?table=companies&column=owner",
     )
     .await;
-    assert_eq!(st, StatusCode::OK);
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
     let (st, b) = get(
         &h,
         w.lead,
@@ -1074,7 +1084,7 @@ async fn the_export_has_labels_neutralises_formulas_and_is_audited(pool: PgPool)
     let mut lines = text.lines();
     assert_eq!(
         lines.next().unwrap(),
-        "\"Name\",\"Job title\",\"Status\",\"Follow-up\",\"Owner\",\"Tries\""
+        "\"Name\",\"Job title\",\"Status\",\"Follow-up\",\"Rep\",\"Tries\""
     );
     // The formula is neutralised, the follow-up has its time, the status is its label, the
     // lead sees every owner.
@@ -1093,7 +1103,7 @@ async fn the_export_has_labels_neutralises_formulas_and_is_audited(pool: PgPool)
     let (st, body, _) = get_text(&h, w.lead, "/api/sales/people/export").await;
     assert_eq!(st, StatusCode::OK);
     assert!(body.contains(
-        "\"Name\",\"Company\",\"Job title\",\"Status\",\"Follow-up\",\"Last note\",\"Owner\""
+        "\"Name\",\"Company\",\"Job title\",\"Status\",\"Follow-up\",\"Last note\",\"Rep\""
     ));
     for bad in ["columns=their_time", "columns=nothing", "columns=name,name"] {
         let (st, b) = get(&h, w.lead, &format!("/api/sales/people/export?{bad}")).await;
@@ -1109,7 +1119,7 @@ async fn the_export_has_labels_neutralises_formulas_and_is_audited(pool: PgPool)
     let (st, body, headers) = get_text(
         &h,
         w.lead,
-        "/api/sales/companies/export?columns=name,people,owner&f=people:gte:1",
+        "/api/sales/companies/export?columns=name,people,reps&f=people:gte:1",
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{body}");
@@ -1119,7 +1129,7 @@ async fn the_export_has_labels_neutralises_formulas_and_is_audited(pool: PgPool)
             .unwrap()
             .contains("sales-companies-20261201.csv")
     );
-    assert!(body.contains("\"Name\",\"People\",\"Owner\""));
+    assert!(body.contains("\"Name\",\"People\",\"Reps\""));
     // Every export is audited.
     let n: i64 =
         sqlx::query_scalar("select count(*) from app.audit_events where action = 'sales.exported'")
@@ -1174,7 +1184,8 @@ async fn today_takes_filters_inside_each_section_and_no_sort(pool: PgPool) {
         .iter()
         .map(|s| s["key"].as_str().unwrap())
         .collect();
-    assert_eq!(keys, ["due", "timed", "retry", "fresh"]);
+    // D1: Replied comes first.
+    assert_eq!(keys, ["replied", "due", "timed", "retry", "fresh"]);
     let names = |b: &Value, key: &str| -> Vec<String> {
         b["sections"]
             .as_array()
@@ -1222,8 +1233,9 @@ async fn today_takes_filters_inside_each_section_and_no_sort(pool: PgPool) {
     );
     // The new fields ride on the items; tries_max at the top.
     assert_eq!(b["tries_max"], 5);
-    assert_eq!(b["sections"][0]["items"][0]["tries"], 3);
-    assert_eq!(b["sections"][0]["items"][0]["lane"], "working");
+    // Section 1 is "due" (Replied, D1, is first and empty).
+    assert_eq!(b["sections"][1]["items"][0]["tries"], 3);
+    assert_eq!(b["sections"][1]["items"][0]["lane"], "working");
     // Another rep's data stays out of a rep's Today, filtered or not.
     let (_, other) = get(&h, w.rep_b, "/api/sales/today?f=tries:gte:0").await;
     assert!(
@@ -1298,7 +1310,7 @@ async fn company_of(h: &Harness, owner: UserId, name: &str) -> uuid::Uuid {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_rep_changes_company_only_to_their_own_or_a_new_one(pool: PgPool) {
+async fn a_rep_changes_company_to_one_they_see_or_any_by_name(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let p = person_with(&h, &w, Some(w.rep_a), "Anita Rao", "UNKNOWN", "").await;
     let own = company_of(&h, w.rep_a, "Own Two").await;
@@ -1312,7 +1324,7 @@ async fn a_rep_changes_company_only_to_their_own_or_a_new_one(pool: PgPool) {
             .any(|(k, s)| k == "change" && s == "Company changed from Anita Rao Co to Own Two"),
         "{t:?}"
     );
-    // Another rep's company is refused as on create (404), and nothing changed.
+    // Another rep's prospect is not theirs to pick by id (they do not see it), and nothing changed.
     let (st, _) = patch(&h, w.rep_a, p, json!({ "company_id": theirs })).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
     assert_eq!(detail(&h, w.rep_a, p).await["company_name"], "Own Two");
@@ -1324,18 +1336,18 @@ async fn a_rep_changes_company_only_to_their_own_or_a_new_one(pool: PgPool) {
     assert_eq!(st, StatusCode::OK, "{b}");
     let new_id = b["company_id"].as_str().unwrap().to_string();
     let owner: Option<uuid::Uuid> =
-        sqlx::query_scalar("select owner_id from app.sales_companies where id = $1::uuid")
+        sqlx::query_scalar("select added_by from app.company_sales where company_id = $1::uuid")
             .bind(&new_id)
             .fetch_one(&h.db.admin)
             .await
             .unwrap();
     assert_eq!(owner, Some(w.rep_a.as_uuid()));
-    // A name that is another rep's company is refused too.
-    let (st, _) = patch(&h, w.rep_a, p, json!({ "company_name": "Rina Co" })).await;
-    assert!(
-        matches!(st, StatusCode::NOT_FOUND | StatusCode::CONFLICT),
-        "{st}"
-    );
+    // 15 Dec: by name, another rep's company is found (leads at one company go to different
+    // reps); the person stays rep A's.
+    let (st, b) = patch(&h, w.rep_a, p, json!({ "company_name": "Rina Co" })).await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!(b["company_id"], json!(theirs));
+    assert_eq!(snap_owner(&h, p).await, Some(w.rep_a.as_uuid()));
     // Both at once is a mistake.
     let (st, b) = patch(
         &h,
@@ -1352,12 +1364,11 @@ async fn a_rep_changes_company_only_to_their_own_or_a_new_one(pool: PgPool) {
     let (st, b) = patch(&h, w.rep_a, p, json!({ "company_id": null })).await;
     assert_eq!(st, StatusCode::OK, "{b}");
     assert!(b["company_id"].is_null());
-    let still: i64 =
-        sqlx::query_scalar("select count(*) from app.sales_companies where id = $1::uuid")
-            .bind(&new_id)
-            .fetch_one(&h.db.admin)
-            .await
-            .unwrap();
+    let still: i64 = sqlx::query_scalar("select count(*) from app.companies where id = $1::uuid")
+        .bind(&new_id)
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
     assert_eq!(still, 1, "an emptied company stays");
     assert!(
         timeline_of(&h, p)
@@ -1368,52 +1379,35 @@ async fn a_rep_changes_company_only_to_their_own_or_a_new_one(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn the_lead_moving_someone_to_another_reps_company_moves_the_lead_too(pool: PgPool) {
+async fn the_lead_moving_someone_to_another_reps_company_keeps_their_rep(pool: PgPool) {
     let (h, w) = setup(pool).await;
     let p = person_with(&h, &w, Some(w.rep_a), "Arjun Das", "UNKNOWN", "").await;
     let rinas = company_of(&h, w.rep_b, "Lumen Audio").await;
     let (st, b) = patch(&h, w.lead, p, json!({ "company_id": rinas })).await;
     assert_eq!(st, StatusCode::OK, "{b}");
     assert_eq!(b["company_name"], "Lumen Audio");
-    // The answer carries the new owner so the row updates.
-    assert_eq!(b["owner_id"], json!(w.rep_b), "{b}");
-    assert_eq!(b["owner_name"], "Rina Rep", "{b}");
+    // 15 Dec: a person's rep is their own; the company does not decide it.
+    assert_eq!(b["owner_id"], json!(w.rep_a), "{b}");
     let t = timeline_of(&h, p).await;
     assert!(
         t.iter()
             .any(|(k, s)| k == "change" && s == "Company changed from Arjun Das Co to Lumen Audio"),
         "{t:?}"
     );
-    assert!(
-        t.iter().any(|(k, _)| k == "owner"),
-        "the owner change is in the history: {t:?}"
-    );
-    // After a company change a lead's owner always equals the company's owner.
-    let (lead_owner, co_owner): (Option<uuid::Uuid>, Option<uuid::Uuid>) = sqlx::query_as(
-        "select p.owner_id, c.owner_id from app.sales_people p join app.sales_companies c on c.id = p.company_id where p.id = $1",
-    )
-    .bind(p.as_uuid())
-    .fetch_one(&h.db.admin)
-    .await
-    .unwrap();
-    assert_eq!(lead_owner, co_owner);
-    // Rep A no longer sees them; rep B does.
+    assert!(!t.iter().any(|(k, _)| k == "owner"), "{t:?}");
     assert_eq!(
-        send(
-            &h,
-            w.rep_a,
-            Method::GET,
-            &format!("/api/sales/people/{p}"),
-            None
-        )
-        .await
-        .0,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        get(&h, w.rep_b, &format!("/api/sales/people/{p}")).await.0,
+        get(&h, w.rep_a, &format!("/api/sales/people/{p}")).await.0,
         StatusCode::OK
     );
+}
+
+/// The person's rep, read as the owner.
+async fn snap_owner(h: &Harness, p: impl std::fmt::Display) -> Option<uuid::Uuid> {
+    sqlx::query_scalar("select owner_id from app.sales_people where id = $1::uuid")
+        .bind(p.to_string())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1609,7 +1603,8 @@ async fn paging_walks_every_sortable_column_both_ways_with_limit_two(pool: PgPoo
         "name",
         "people",
         "open_leads",
-        "owner",
+        "reps",
+        "stage",
         "country",
         "segment",
         "website",
@@ -1722,7 +1717,8 @@ async fn today_with_filters_answers_and_a_bad_rep_id_is_still_a_400(pool: PgPool
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{b}");
-    assert_eq!(b["sections"][0]["items"][0]["name"], "Due One");
+    // Section 1 is "due" (Replied, D1, is first and empty).
+    assert_eq!(b["sections"][1]["items"][0]["name"], "Due One");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1762,16 +1758,10 @@ async fn a_cell_edit_does_not_count_as_activity_and_a_new_company_keeps_the_lead
             .count()
             >= 2
     );
-    // The sales lead giving the lead a NEW company: the company is made with the lead's owner,
-    // so nobody is silently unassigned.
+    // The sales lead giving the lead a NEW company: the lead stays with their rep, so nobody is
+    // silently unassigned.
     let (st, b) = patch(&h, w.lead, p, json!({ "company_name": "Brand New Co" })).await;
     assert_eq!(st, StatusCode::OK, "{b}");
-    let co: Option<uuid::Uuid> =
-        sqlx::query_scalar("select owner_id from app.sales_companies where name = 'Brand New Co'")
-            .fetch_one(&h.db.admin)
-            .await
-            .unwrap();
-    assert_eq!(co, Some(w.rep_a.as_uuid()));
     assert_eq!(b["owner_id"], json!(w.rep_a), "{b}");
     // A real note still counts as activity.
     let (st, _) = send(

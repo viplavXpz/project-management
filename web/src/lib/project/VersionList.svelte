@@ -146,7 +146,7 @@
 		<div class="ms-head">
 			<div class="ms-title">
 				<h2 id="ms-{m.id}">{m.name}</h2>
-				{#if mKind === 'internal'}<p class="meta"><Status kind="neutral" text="Internal" /> Never shown to the client</p>{:else if mKind === 'review'}<p class="meta"><Status kind="with_client" text="Shared with client" /> The client reviews these versions</p>{/if}
+				{#if mKind === 'internal'}<p class="meta"><Status kind="neutral" text="Internal" /> Never shown to the client</p>{:else if mKind === 'review'}<p class="meta"><Status kind="neutral" text="Client review milestone" /> Versions you share go to the client for review</p>{/if}
 			</div>
 			{#if canCreate && mKind !== 'delivery'}
 				<!-- Also while a share waits: new files then start the next draft (pickDraft). -->

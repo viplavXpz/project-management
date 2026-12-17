@@ -14,6 +14,7 @@
 -->
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, sendJson } from '$lib/api/client';
 	import { newIdempotencyKey } from '$lib/api/idempotency';
@@ -85,6 +86,28 @@
 	const changes = $derived(chosen.find((c) => c.kind === 'changes') ?? null);
 	const approval = $derived(chosen.find((c) => c.kind === 'approve') ?? null);
 	const client = $derived(overview?.project.client_company_name ?? 'The client');
+	/** UX 10.3: "No" to the plan records nothing; the plan opens for changes afterwards. */
+	const planNo = $derived(chosen.some((c) => c.kind === 'plan_no'));
+	const toRecord = $derived(chosen.filter((c) => c.kind !== 'plan_no'));
+	/** UX 10.3: one question per group (yes or no, approved or changes), answered with radio buttons. */
+	function questionsOf(list: Choice[]): { group: string; question: string; options: Choice[] }[] {
+		const out: { group: string; question: string; options: Choice[] }[] = [];
+		for (const c of list) {
+			const g = out.find((q) => q.group === c.group);
+			if (g) g.options.push(c);
+			else out.push({ group: c.group, question: questionOf(c), options: [c] });
+		}
+		return out;
+	}
+	function questionOf(c: Choice): string {
+		if (c.kind === 'plan' || c.kind === 'plan_no') return 'The plan';
+		if (c.kind === 'date') return 'The date change';
+		return c.label.replace(/^(Approved|Changes to) /, '');
+	}
+	/** Where "Tick what they said." stands: beside the questions, not under the note. */
+	let choiceError = $state('');
+	/** No reader is told twice that the client sees what is recorded (UX 10.8). */
+	const nobodySignsIn = $derived(!!overview && overview.waiting.length > 0 && overview.waiting.every((w) => w.client_can_answer === false));
 
 	async function get<T>(path: string): Promise<T> {
 		const res = await api(fetch, `${base}${path}`);
@@ -324,7 +347,7 @@
 
 	/** Why it cannot be recorded as it stands; null when it can. */
 	function problem(): string | null {
-		if (chosen.length === 0) return 'Tick what they said.';
+		if (chosen.length === 0) return 'Choose what they said.';
 		const plan = chosen.find((c) => c.kind === 'plan');
 		if (plan?.kind === 'plan' && plan.problem) return plan.problem;
 		if (overview?.project.plan_status === 'sent' && !plan && chosen.some((c) => c.kind === 'date' && c.approve)) return MESSAGES.plan_sent;
@@ -345,7 +368,14 @@
 		await tick();
 		const wrong = problem();
 		if (wrong) {
-			message = wrong;
+			if (chosen.length === 0) choiceError = wrong;
+			else message = wrong;
+			return;
+		}
+		// UX 10.3: only "No" to the plan: nothing to record, the plan opens for changes.
+		if (toRecord.length === 0 && planNo) {
+			open = false;
+			await goto(`/projects/${encodeURIComponent(projectId)}#edit-plan`);
 			return;
 		}
 		const agreed = await agreement?.agreed();
@@ -353,6 +383,7 @@
 		const plan = chosen.find((c): c is Extract<Choice, { kind: 'plan' }> => c.kind === 'plan');
 		const dates = chosen.filter((c): c is Extract<Choice, { kind: 'date' }> => c.kind === 'date');
 		const feedback = changes && forChanges ? { version: changes.versionId, checkable: [...checkable], noted: [...noted] } : null;
+		const thenPlan = planNo;
 		const result = await mutator.run<S['RecordedAnswer']>(
 			async () => {
 				if (feedback) {
@@ -389,6 +420,7 @@
 			posted = [];
 			open = false;
 			if (result.data) onrecorded?.(result.data);
+			if (thenPlan) await goto(`/projects/${encodeURIComponent(projectId)}#edit-plan`);
 			return;
 		}
 		message = messageOf(result, { confirmed: true });
@@ -428,11 +460,31 @@
 <!-- Before the dialog's own layer sees it: closing asks first when something was written. -->
 <svelte:window onkeydowncapture={escape} onpointerdowncapture={() => (pressing = true)} onpointerupcapture={released} onpointercancelcapture={released} />
 
+{#snippet question(q: { group: string; question: string; options: Choice[] })}
+	<li>
+		<fieldset class="question" aria-describedby={choiceError ? `${uid}-choice-error` : undefined}>
+			<legend class="sr-only">{q.question}</legend>
+			<ul>{#each q.options as c (c.key)}{@render answer(c)}{/each}</ul>
+		</fieldset>
+	</li>
+{/snippet}
+
 {#snippet answer(c: Choice)}
 	{@const isOn = ticked.includes(c.key)}
 	<li>
 		<label class="choice">
-			<input type="checkbox" checked={isOn} onchange={() => (ticked = toggleChoice(ticked, c, choices))} />
+			<!-- UX 10.3: one answer per question, so radio buttons; pressing the chosen one again clears it. -->
+			<input
+				type="radio"
+				name="{uid}-{c.group}"
+				value={c.key}
+				checked={isOn}
+				onclick={(e) => {
+					if (isOn) e.currentTarget.checked = false;
+					ticked = toggleChoice(ticked, c, choices);
+					choiceError = '';
+				}}
+			/>
 			<span>{c.label}</span>
 		</label>
 		{#if isOn}
@@ -533,13 +585,14 @@
 		<p>Nothing waits for an answer from {client} now.</p>
 		<div class="ui-dialog__actions"><button type="button" class="btn quiet" onclick={cancel}>Close</button></div>
 	{:else}
-		<form onsubmit={record} oninput={() => (message = '')} onchange={() => (message = '')} novalidate>
+		<form onsubmit={record} oninput={() => (message = '')} onchange={() => ((message = ''), (choiceError = ''))} novalidate>
 			<fieldset>
 				<legend class="lbl">What did they say?</legend>
-				<ul class="choices">{#each main as c (c.key)}{@render answer(c)}{/each}</ul>
+				<ul class="choices">{#each questionsOf(main) as q (q.group)}{@render question(q)}{/each}</ul>
+				{#if choiceError}<p class="choice-error" id="{uid}-choice-error" data-testid="said-choice-error">{choiceError}</p>{/if}
 				{#if rest.length > 0}
 					{#if showAll || rest.some((c) => ticked.includes(c.key))}
-						<ul class="choices">{#each rest as c (c.key)}{@render answer(c)}{/each}</ul>
+						<ul class="choices">{#each questionsOf(rest) as q (q.group)}{@render question(q)}{/each}</ul>
 					{:else}
 						<button type="button" class="btn quiet small" onclick={() => (showAll = true)}>Something else too?</button>
 					{/if}
@@ -549,13 +602,14 @@
 				bind:this={agreement}
 				bind:touched={agreedTouched}
 				reader={client}
+				hideReader
 				min={overview.project.created_on ? addYears(overview.project.created_on, -1) : undefined}
 			/>
 			<FormMessage {message} />
 			<div class="foot">
-				<Permanent reader={client} />
+				<Permanent reader={client} nobody={nobodySignsIn} />
 				<div class="ui-dialog__actions">
-					<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={cancel}>Go back</button>
+					<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={cancel}>Cancel</button>
 					<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="said-record" data-guide="said-record">
 						{mutator.busy ? 'Recording' : label}
 					</button>
@@ -599,6 +653,14 @@
 		min-height: var(--hit);
 		color: var(--text-strong);
 		cursor: pointer;
+	}
+	.question {
+		border-bottom: 1px solid var(--border);
+	}
+	.choice-error {
+		margin: var(--space-1) 0 0;
+		font: var(--t-label);
+		color: var(--danger);
 	}
 	.choice input,
 	.tick input {

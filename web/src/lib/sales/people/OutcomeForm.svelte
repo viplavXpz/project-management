@@ -19,17 +19,18 @@
 	 */
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { timeOptions } from '$lib/admin/hours';
-	import { api, sendJson } from '$lib/api/client';
+	import { sendJson } from '$lib/api/client';
 	import DatePicker from '$lib/ui/DatePicker.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CLOSE } from '$lib/ui/icons';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
+	import { useUnsaved } from '$lib/ui/unsaved.svelte';
 	import { callItem } from '../calls/menu';
-	import { nextAfter } from '../day/today';
 	import BookMeeting from '../google/BookMeeting.svelte';
 	import SendBrochure from '../google/SendBrochure.svelte';
 	import OnboardFor from '../lead/OnboardFor.svelte';
@@ -45,6 +46,7 @@
 		followChips,
 		outcomeKey,
 		refusalText,
+		saveLabel,
 		saveReady,
 		saveWhy,
 		savePlan,
@@ -61,7 +63,6 @@
 		buildStatusBody,
 		moreStatuses,
 		quickStatuses,
-		reasonNeeded,
 		type StatusInput
 	} from './status-picker';
 	import type { PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
@@ -69,8 +70,17 @@
 
 	let { person, pending = null, onclose, next: queueNext, onsave, onwhatsapp, editing = null, bare = false, dirty: isDirty = $bindable(false) }: {
 		/** "Change" on your latest outcome (CRM feedback, 14 Dec): the form changes that entry in
-		 *  place instead of saving a new outcome. */
-		editing?: { entryId: string; kind: 'call' | 'status'; connected: boolean } | null;
+		 *  place instead of saving a new outcome. It opens with what the entry says (review 8.6). */
+		editing?: {
+			entryId: string;
+			kind: 'call' | 'status';
+			connected: boolean;
+			status?: string | null;
+			remark?: string | null;
+			followUpOn?: string | null;
+			followUpTime?: string | null;
+			reason?: string | null;
+		} | null;
 		/** "WhatsApp instead": the page opens its WhatsApp tab in place (no reload), in view, with
 		 *  the box ready. Without it, the WhatsApp entry's own address. */
 		onwhatsapp?: () => void;
@@ -96,14 +106,30 @@
 	// Whoever can fix a brochure with no file gets the reason as a link to it.
 	const canEditBrochure = $derived((page.data.me?.sales_caps ?? []).includes('sales.settings'));
 	const kind = $derived(editing ? (editing.kind === 'call' ? 'either' : 'connected') : formFor(pending?.connected));
-	let picked = $state<'no_answer' | 'connected'>('no_answer');
+	/** "Call from my phone" on a laptop (review 8.1): nothing is picked until the rep says how the
+	 *  call went, so Ctrl+Enter can never log a no-answer before the phone has rung. A phone's
+	 *  sheet (`bare`) keeps No answer as the fast default: its dialler showed the number. */
+	const firstPick = (): 'no_answer' | 'connected' | null =>
+		editing ? (editing.connected ? 'connected' : 'no_answer') : pending?.source === 'phone' && !bare ? null : 'no_answer';
+	let picked = $state<'no_answer' | 'connected' | null>(untrack(firstPick));
 	$effect(() => {
 		if (editing) picked = editing.connected ? 'connected' : 'no_answer';
 	});
-	const form = $derived<'no_answer' | 'connected'>(!pending && !editing ? 'connected' : kind === 'either' ? picked : kind);
+	const form = $derived<'no_answer' | 'connected'>(!pending && !editing ? 'connected' : kind === 'either' ? (picked ?? 'no_answer') : kind);
+	/** Waiting for the rep to say Answered or No answer. */
+	const undecided = $derived(!editing && pending !== null && kind === 'either' && picked === null);
+	/** The number "Call from my phone" dialled, shown large on a laptop with Copy. */
+	const dialled = $derived(pending?.source === 'phone' && !bare ? ((person.phones.find((p) => p.is_main) ?? person.phones[0])?.e164 ?? '') : '');
+	async function copyNumber() {
+		try {
+			await navigator.clipboard.writeText(dialled);
+			toast('Number copied');
+		} catch {
+			toast('The number could not be copied. Select it instead.', 'warning');
+		}
+	}
 
 	let defs = $state<StatusDef[]>([]);
-	let reasons = $state<string[]>([]);
 	let waitingOptions = $state<string[]>([]);
 	let chosen = $state<StatusDef | null>(null);
 	let input = $state<StatusInput>({ ...EMPTY_INPUT });
@@ -126,7 +152,6 @@
 		void loadStatuses(fetch)
 			.then((s) => {
 				defs = s.statuses;
-				reasons = s.lost_reasons;
 				waitingOptions = s.waiting_for ?? [];
 			})
 			.catch(() => {});
@@ -147,12 +172,49 @@
 		callBackOpen = false;
 		callBackDay = '';
 		error = '';
+		untrack(() => (picked = firstPick()));
 		void tick().then(() => heading?.focus());
 	});
 	$effect(() => {
 		void form;
 		chosen = null;
 		later = false;
+	});
+	// "Change": the form opens with the entry's own outcome, note and follow-up (review 8.6), once
+	// the statuses are known. Read again after the form above is reset (Answered / No answer).
+	let remarkFor = '';
+	$effect(() => {
+		const e = editing;
+		const f = form;
+		if (!e || defs.length === 0) return;
+		untrack(() => {
+			if (remarkFor !== e.entryId) {
+				remarkFor = e.entryId;
+				remark = e.remark ?? '';
+			}
+			if (f !== 'connected' || !e.status) return;
+			const def = defs.find((d) => d.code === e.status);
+			if (!def) return;
+			chosen = def;
+			input = {
+				...EMPTY_INPUT,
+				followUpOn: e.followUpOn ?? '',
+				followUpTime: e.followUpTime?.slice(0, 5) ?? '',
+				reason: e.reason ?? ''
+			};
+		});
+	});
+	/** What the form held right after "Change" filled it in: only a change from that is unsaved
+	 *  (integration of lane A's prefill with lane E's guard). */
+	const snapshotNow = () => JSON.stringify([chosen?.code ?? null, $state.snapshot(input), remark.trim(), later, picked]);
+	let filledAs = $state<string | null>(null);
+	$effect(() => {
+		const e = editing;
+		void form;
+		void defs.length;
+		if (!e) return;
+		// Runs after the fill above (effects run in order): note what it set.
+		filledAs = untrack(snapshotNow);
 	});
 	// The "Call back on…" choice of the no-answer form.
 	$effect(() => {
@@ -166,22 +228,35 @@
 	const more = $derived(moreStatuses(defs).filter((d) => !quick.some((q) => q.code === d.code)));
 	const keys = $derived(statusKeys(quick.length));
 	const needsDetail = $derived(
-		chosen !== null && (chosen.needs_follow_up || chosen.lane === 'meeting' || (chosen.lane === 'closed' && reasonNeeded(person.status, chosen)))
+		chosen !== null && (chosen.needs_follow_up || chosen.lane === 'meeting')
 	);
 	const isCallBack = $derived(chosen?.code === 'CB');
 	const built = $derived(chosen ? buildStatusBody(chosen, $state.snapshot(input), person.status, zone) : null);
 	const statusBody = $derived<SetStatusBody | null>(built && built.ok ? built.body : null);
 	// Later today lets the server choose the time; it is a call-back, so only with CB.
 	const laterNow = $derived(later && isCallBack);
-	const ready = $derived(saveReady({ form, hasStatus: statusBody !== null, later: laterNow, saving }));
+	const ready = $derived(!undecided && saveReady({ form, hasStatus: statusBody !== null, later: laterNow, saving }));
 	// The words beside a greyed Save and next. Not drawn while the same sentence is the error under
 	// the form (pressing the greyed button says it there), so it is never twice on the page.
-	const why = $derived(saveWhy({ form, ready, saving, missing: built && !built.ok && !laterNow ? MISSING_TEXT[built.error] : null }));
+	const why = $derived(
+		undecided && !saving ? 'Say how the call went first.' : saveWhy({ form, ready, saving, missing: built && !built.ok && !laterNow ? MISSING_TEXT[built.error] : null })
+	);
 	const whyShown = $derived(why !== '' && why !== error);
-	const dirty = $derived(chosen !== null || remark.trim() !== '' || later);
+	const dirty = $derived(
+		editing ? filledAs !== null && snapshotNow() !== filledAs : chosen !== null || remark.trim() !== '' || later
+	);
 	$effect(() => {
 		isDirty = dirty;
 	});
+	// Lane E hook-up (1.1): a half-logged outcome asks before a link, Back or a reload loses it.
+	// `justSaved` lets the move to the next lead after a save through.
+	let justSaved = false;
+	$effect(() => {
+		void person.id;
+		void dirty;
+		justSaved = false;
+	});
+	useUnsaved(() => dirty && !saving && !justSaved, 'The outcome you started is not saved yet.');
 
 	const mainPhone = $derived(person.phones.find((p) => p.is_main) ?? person.phones[0]);
 	const personRef = $derived({
@@ -245,6 +320,10 @@
 	/** Save and next. `after` runs once saved instead of moving to the next lead. */
 	async function save(after?: () => void) {
 		if (saving) return;
+		if (undecided) {
+			if (!after) error = 'Say how the call went first: Answered or No answer.';
+			return;
+		}
 		if (!after && !ready) {
 			if (built && !built.ok) error = MISSING_TEXT[built.error];
 			else if (form === 'connected') error = PEOPLE_MESSAGES.status_required;
@@ -326,11 +405,13 @@
 					error = r.message;
 				}
 			}
-			if (ok && !queueNext) to = await nextLead();
 		}
-		if (ok && !after && queueNext) to = await queueNext(person.id);
+		// Outside the calling queue the page stays (the button says "Save", review 8.6).
+		if (!queueNext) to = null;
+		else if (ok && !after) to = await queueNext(person.id);
 		saving = false;
 		if (!ok) return;
+		justSaved = true;
 		// Only the outcome this form saved: a call to another lead still waiting stays waiting.
 		if (pending || wrapUp.pending?.personId === person.id) wrapUp.close();
 		if (after) return after();
@@ -351,18 +432,6 @@
 			// The status is gone: unpick it, keep the rest, and read the list again.
 			chosen = null;
 			void loadStatuses(fetch, true).then((s) => (defs = s.statuses)).catch(() => {});
-		}
-	}
-
-	/** Who is next in the queue, for an outcome logged by hand. */
-	async function nextLead(): Promise<string | null> {
-		try {
-			const res = await api(fetch, '/api/sales/today');
-			if (!res.ok) return null;
-			const next = nextAfter((await res.json()) as { sections: { items: { person_id: string }[] }[] }, person.id);
-			return next ? `/sales/people/${next}` : null;
-		} catch {
-			return null;
 		}
 	}
 
@@ -402,6 +471,8 @@
 		const enterSaves = form === 'connected' && (chosen !== null || laterNow) && !onOther;
 		const a = outcomeKey(e, isText(e.target), enterSaves);
 		if (!a) return;
+		// Nothing is saved or chosen by a key until the rep has said how the call went.
+		if (undecided) return;
 		e.preventDefault();
 		if (a.type === 'save') void save();
 		else if (form !== 'connected') return;
@@ -419,11 +490,13 @@
 
 <OnboardFor bind:companyId={onboarding} ondone={() => (chosen = null)} />
 
-<section class="form" bind:this={root} data-toast-clear aria-labelledby="outcome-h" data-testid="outcome-form">
+<section class="form" class:bare bind:this={root} data-toast-clear aria-labelledby="outcome-h" data-testid="outcome-form">
 	<div class="top">
 		<h2 id="outcome-h" tabindex="-1" bind:this={heading} class:sr-only={bare}>
 			{#if editing}
 				Change this outcome
+			{:else if undecided}
+				Calling {person.name}…
 			{:else if pending && form === 'no_answer'}
 				{noAnswerHeading(person.name, person.tries + 1)}
 			{:else if pending}
@@ -438,14 +511,23 @@
 	</div>
 
 	<div class="middle">
+		{#if dialled && !editing}
+			<div class="dialled" data-testid="dialled">
+				<span class="number" data-testid="dialled-number">{dialled}</span>
+				<button type="button" class="btn quiet small" onclick={copyNumber} data-testid="dialled-copy">Copy</button>
+			</div>
+			{#if undecided}<p class="line" role="status">Dial it on your phone. When the call ends, say how it went.</p>{/if}
+		{/if}
 		{#if (pending || editing) && kind === 'either'}
 			<div class="toggle" role="group" aria-label="How did the call end?">
-				<button type="button" class="btn quiet" aria-pressed={picked === 'connected'} onclick={() => (picked = 'connected')} data-testid="toggle-connected">Answered</button>
-				<button type="button" class="btn quiet" aria-pressed={picked === 'no_answer'} onclick={() => (picked = 'no_answer')} data-testid="toggle-no-answer">No answer</button>
+				<button type="button" class="btn quiet choice" aria-pressed={picked === 'connected'} onclick={() => (picked = 'connected')} data-testid="toggle-connected">Answered</button>
+				<button type="button" class="btn quiet choice" aria-pressed={picked === 'no_answer'} onclick={() => (picked = 'no_answer')} data-testid="toggle-no-answer">No answer</button>
 			</div>
 		{/if}
 
-		{#if form === 'no_answer'}
+		{#if undecided}
+			<!-- Nothing else until Answered or No answer is chosen. -->
+		{:else if form === 'no_answer'}
 			<p class="line">
 				{person.status !== 'UNKNOWN' && person.status !== 'NR' && person.status !== 'NC' && person.status !== 'FU'
 					? 'The status stays as it is. The try is counted.'
@@ -454,7 +536,7 @@
 			{#if callBackOpen}
 				<div class="chips" data-testid="callback">
 					{#each chips.filter((c) => !c.later) as c (c.id)}
-						<button type="button" class="btn quiet" aria-pressed={callBackDay === c.date} onclick={() => (callBackDay = c.date)}>{c.label}</button>
+						<button type="button" class="btn quiet small choice" aria-pressed={callBackDay === c.date} onclick={() => (callBackDay = c.date)}>{c.label}</button>
 					{/each}
 					<DatePicker bind:value={callBackDay} label="Call back on" min={today} {today} placeholder="Pick" />
 				</div>
@@ -473,14 +555,14 @@
 				{#each quick as d, i (d.code)}
 					<button
 						type="button"
-						class="btn quiet status"
+						class="btn quiet status choice"
 						aria-pressed={chosen?.code === d.code}
 						data-testid="status-{d.code}"
 						data-status={d.code}
 						onclick={() => pick(d)}
 					>
 						{#if keys[i]}<kbd class="num" aria-hidden="true">{keys[i]}</kbd>{/if}
-						<span class="name">{d.label}</span>
+						<span class="name" title={d.label}>{d.label}</span>
 					</button>
 				{/each}
 			</div>
@@ -512,7 +594,7 @@
 								{#each chips as c, i (c.id)}
 									<button
 										type="button"
-										class="btn quiet"
+										class="btn quiet choice"
 										aria-pressed={c.later ? laterNow : !later && input.followUpOn === c.date}
 										data-testid="chip-{c.label}"
 										onclick={() => chip(c)}
@@ -540,14 +622,6 @@
 									<Select bind:value={input.meetingTime} label="Meeting time" placeholder="Time" options={times} testid="meeting-time" />
 								</div>
 								<input class="input remarks" placeholder="Remarks" aria-label="Meeting remarks" bind:value={input.meetingRemarks} />
-							</div>
-						</div>
-					{/if}
-					{#if chosen.lane === 'closed' && reasonNeeded(person.status, chosen)}
-						<div class="row">
-							<label class="label" for="why-{person.id}">Why not going ahead</label>
-							<div class="time wide">
-								<Select id="why-{person.id}" bind:value={input.reason} placeholder="Choose a reason" options={reasons.map((r) => ({ value: r, label: r }))} testid="lost-reason" />
 							</div>
 						</div>
 					{/if}
@@ -581,19 +655,19 @@
 	<div class="foot">
 		{#if whyShown}<span class="reason" id="wrapup-why">{why}</span>{/if}
 		<div class="actions">
-			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : undefined} onclick={() => save()} data-testid="wrapup-save">Save and next <kbd>{form === 'connected' ? 'Enter' : 'Ctrl+Enter'}</kbd></button>
-			{#if form === 'no_answer' && !editing}
-				<button type="button" class="btn quiet" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
-				<button type="button" class="btn quiet" aria-disabled={saving || !wa || wa.disabled} title={wa ? undefined : 'WhatsApp is not set up yet'} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp instead</button>
-				<button type="button" class="btn quiet" aria-pressed={callBackOpen} onclick={() => (callBackOpen = !callBackOpen)} data-testid="call-back-on">Call back on…</button>
+			<button type="button" class="btn save" aria-disabled={!ready} aria-describedby={whyShown ? 'wrapup-why' : undefined} onclick={() => save()} data-testid="wrapup-save">{saveLabel({ editing: !!editing, queued: !!queueNext })} <kbd>Ctrl+Enter</kbd></button>
+			{#if form === 'no_answer' && !editing && !undecided}
+				<button type="button" class="btn quiet small" aria-disabled={saving || !phoneRef} onclick={callAgain} data-testid="call-again">Call again</button>
+				<button type="button" class="btn quiet small" aria-disabled={saving || !wa || wa.disabled} title={wa ? undefined : 'WhatsApp is not set up yet'} onclick={whatsappInstead} data-testid="whatsapp-instead">WhatsApp instead</button>
+				<button type="button" class="btn quiet small choice" aria-pressed={callBackOpen} onclick={() => (callBackOpen = !callBackOpen)} data-testid="call-back-on">Call back on…</button>
 			{/if}
 			{#if pending?.source === 'phone'}
 				<!-- Chrome's "Open Phone?" does not tell the page whether Cancel was pressed, so the rep
 				     says it: nothing is logged (CRM feedback, 14 Dec). -->
-				<button type="button" class="btn quiet" disabled={saving} onclick={didntCall} data-testid="didnt-call">Didn't call</button>
+				<button type="button" class="btn quiet small" disabled={saving} onclick={didntCall} data-testid="didnt-call">Didn't call</button>
 			{/if}
 			{#if bare && !pending && onclose}
-				<button type="button" class="btn quiet" onclick={onclose} data-testid="outcome-close">Close</button>
+				<button type="button" class="btn quiet small" onclick={onclose} data-testid="outcome-close">Close</button>
 			{/if}
 		</div>
 	</div>
@@ -603,6 +677,7 @@
 	/* The panel fits the window it stands in (1366 x 768 with its Save in view): a heading, a middle
 	   that scrolls only if it must, and a foot with Save and next that never leaves. */
 	.form {
+		container: outcome / inline-size;
 		display: flex;
 		flex-direction: column;
 		min-width: 0;
@@ -610,6 +685,19 @@
 		border: 1px solid var(--border);
 		border-radius: var(--radius-card);
 		background: var(--surface-1);
+	}
+	/* In the phone's sheet: no card inside the card (review p04). */
+	.form.bare {
+		border: 0;
+		background: transparent;
+	}
+	.form.bare .middle,
+	.form.bare .top,
+	.form.bare .foot {
+		padding-inline: 0;
+	}
+	.form.bare .foot {
+		background: transparent;
 	}
 	.top {
 		flex: none;
@@ -685,10 +773,12 @@
 		gap: var(--space-2);
 		min-width: 0;
 		height: auto;
-		padding-block: var(--space-2);
+		min-height: var(--hit);
+		padding-block: var(--space-1);
 		text-align: start;
-		line-height: 1.25;
+		line-height: 1.2;
 	}
+	/* A long name wraps inside its button, never cut (review 8.7: "Future pros…" on a phone). */
 	.status .name {
 		min-width: 0;
 		overflow-wrap: anywhere;
@@ -697,16 +787,26 @@
 		flex: none;
 		display: inline-grid;
 		place-items: center;
-		min-width: 1.5rem;
-		height: 1.5rem;
+		width: 20px;
+		min-width: 20px;
+		height: 20px;
 		padding: 0;
-		font: var(--t-strong);
+		font: var(--t-label);
+		line-height: 1;
 		color: var(--text-strong);
 		border-radius: var(--radius-round);
 	}
-	[aria-pressed='true'] {
-		border-color: var(--text-strong);
-		background: var(--surface-3);
+	.dialled {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-3);
+	}
+	.dialled .number {
+		font: var(--t-title);
+		color: var(--text-strong);
+		font-variant-numeric: tabular-nums;
+		user-select: all;
 	}
 	.more {
 		min-width: 0;
@@ -714,6 +814,7 @@
 	/* The keys are shown on a screen with a keyboard; a touch screen has no use for them. */
 	kbd {
 		font: var(--t-tiny);
+		line-height: 16px;
 		color: var(--text-2);
 		padding: 0 var(--space-1);
 		border: 1px solid var(--border);
@@ -722,6 +823,28 @@
 	}
 	.status kbd.num {
 		display: inline-grid;
+	}
+	/* The chosen status is filled light: its key in the dark (never an empty circle). */
+	.status[aria-pressed='true'] kbd.num {
+		color: var(--bg);
+	}
+	/* At the top of Activity (16 Dec, design D) the card is narrow: two columns, the key at the
+	   right of each status. */
+	@container outcome (max-width: 600px) {
+		.statuses {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 5px;
+		}
+		.status {
+			min-height: 32px;
+			padding-inline: 9px;
+			font: var(--t-label);
+			font-weight: 600;
+		}
+		.status kbd.num {
+			order: 2;
+			margin-left: auto;
+		}
 	}
 	@media (hover: none) {
 		kbd.hint,
@@ -749,9 +872,6 @@
 	.time {
 		min-width: 9rem;
 	}
-	.time.wide {
-		min-width: 12rem;
-	}
 	.remarks {
 		flex: 1 1 10rem;
 		min-width: 0;
@@ -768,9 +888,13 @@
 	.save {
 		flex: 1 1 auto;
 	}
+	/* A phone's sheet: one status a row, full width, never cut (design D). */
 	@media (max-width: 767px) {
 		.statuses {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.status {
+			min-height: var(--hit);
 		}
 		.actions .btn {
 			flex: 1 1 100%;

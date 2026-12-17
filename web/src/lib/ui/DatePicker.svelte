@@ -42,6 +42,7 @@
 		text: shown,
 		today: ownToday,
 		testid,
+		holidays = [],
 		onValueChange
 	}: {
 		/** The chosen day, `YYYY-MM-DD`, or ''. Bind it. */
@@ -70,6 +71,8 @@
 		today?: string;
 		/** `data-testid` of the button. */
 		testid?: string;
+		/** Studio holidays, `YYYY-MM-DD`: hatched as on the Schedule (they stay choosable). */
+		holidays?: readonly string[];
 		onValueChange?: (value: string) => void;
 	} = $props();
 
@@ -151,7 +154,12 @@
 									<Calendar.GridRow>
 										{#each week as date (date.toString())}
 											<Calendar.Cell {date} month={month.value}>
-												<Calendar.Day class="ui-cal__day" data-ist-today={date.toString() === today ? '' : undefined} />
+												<Calendar.Day
+													class="ui-cal__day"
+													data-ist-today={date.toString() === today ? '' : undefined}
+													data-holiday={holidays.includes(date.toString()) ? '' : undefined}
+													title={holidays.includes(date.toString()) ? 'Studio holiday' : undefined}
+												/>
 											</Calendar.Cell>
 										{/each}
 									</Calendar.GridRow>

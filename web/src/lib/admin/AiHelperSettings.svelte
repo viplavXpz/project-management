@@ -2,7 +2,10 @@
 	/**
 	 * Settings > AI helper (its own page, under the page's heading): the studio's on/off switch, how many messages one person may
 	 * send a day, and the monthly allowance, shown as approximate money with this month's use.
+	 * A form page (ruling 1.2): the switch is part of the form and waits for the Save bar like the
+	 * figures, so no line under it explains how the page saves.
 	 */
+	// Unsaved changes (1.1): lane E's SaveBar registers the shared guard, so this page has none of its own.
 	import { untrack } from 'svelte';
 	import { sendJson } from '$lib/api/client';
 	import { assistant } from '$lib/assistant/instance';
@@ -93,10 +96,9 @@
 	{/if}
 	<form onsubmit={save} novalidate>
 		<div class="toggle">
-			<input id="ai-on" type="checkbox" role="switch" class="switch" bind:checked={enabled} disabled={readOnly} aria-describedby="ai-on-why" />
+			<input id="ai-on" type="checkbox" role="switch" class="switch" bind:checked={enabled} disabled={readOnly} />
 			<label for="ai-on">The AI helper is {enabled ? 'on' : 'off'}</label>
 		</div>
-		<p class="hint" id="ai-on-why">Changes apply when you press Save.</p>
 		<p class="what">
 			Your team gets an <strong>Ask</strong> button (or the <kbd>/</kbd> key) to ask how things work and to prepare changes for them to confirm. Clients never see it.
 			<a href="/help">More in Help</a>.
@@ -149,10 +151,6 @@
 	}
 	.warn p {
 		margin: 0;
-	}
-	.hint {
-		margin: calc(-1 * var(--space-2)) 0 0;
-		color: var(--text-2);
 	}
 	.meter {
 		display: grid;

@@ -53,29 +53,38 @@ create temp table seed_lists as
     select id, row_number() over (order by priority, id) as n
     from app.sales_lists where studio_id = '{S}';
 
-insert into app.sales_companies
-    (studio_id, name, website, location, country, segment, sub_segment, owner_id, created_at, updated_at)
-select '{S}',
-       (array[{WORDS}])[1 + g % 30] || ' ' || (array[{KINDS}])[1 + (g / 30) % 20] || ' ' || g,
-       'https://www.company' || g || '.example', 'Pune, Maharashtra, India',
-       case when g % 10 = 0 then 'AE' else 'IN' end,
-       (array['Retail','FMCG','Auto','Fashion','Tech','Realty'])[1 + g % 6], 'Sub ' || (g % 4),
-       r.id, timestamptz '2025-06-01 00:00+00', timestamptz '2025-06-01 00:00+00'
+create temp table seed_co_raw as
+select gen_random_uuid() as id, '{S}'::uuid as studio_id,
+       (array[{WORDS}])[1 + g % 30] || ' ' || (array[{KINDS}])[1 + (g / 30) % 20] || ' ' || g as name,
+       'https://www.company' || g || '.example' as website, 'Pune, Maharashtra, India' as location,
+       case when g % 10 = 0 then 'AE' else 'IN' end as country,
+       (array['Retail','FMCG','Auto','Fashion','Tech','Realty'])[1 + g % 6] as segment,
+       'Sub ' || (g % 4) as sub_segment,
+       r.id as owner_id
 from generate_series(1, {COMPANIES}) g
 left join seed_reps r on g % 12 <> 0 and r.n = 1 + (g / 12) % 10;
+-- One company record (0097): the company, and its sales part with who added it.
+insert into app.companies (id, studio_id, name, website, location, country, created_at, updated_at)
+select id, studio_id, name, website, location, country::char(2),
+       timestamptz '2025-06-01 00:00+00', timestamptz '2025-06-01 00:00+00'
+from seed_co_raw;
+insert into app.company_sales (company_id, studio_id, segment, sub_segment, added_by, created_at, updated_at)
+select id, studio_id, segment, sub_segment, owner_id,
+       timestamptz '2025-06-01 00:00+00', timestamptz '2025-06-01 00:00+00'
+from seed_co_raw;
 create temp table seed_co as
-    select id, row_number() over (order by id) as n from app.sales_companies where studio_id = '{S}';
+    select id, owner_id, row_number() over (order by id) as n from seed_co_raw;
 
 -- Statuses spread by a hash of the row number (not by g's remainders, which the companies and
 -- reps follow): 30% fresh, 10% retrying, 5% parked, 18% with a follow-up, 5% other working,
 -- 5% meetings, 27% closed.
 insert into app.sales_people
-    (studio_id, company_id, name, job_title, email, country, status, lane,
+    (studio_id, company_id, owner_id, name, job_title, email, country, status, lane,
      follow_up_on, follow_up_time, meeting_at, lost_reason, tries, last_try_at, next_try_at, parked_at,
      list_id, lead_date, data_source,
      needs_whatsapp_at, needs_whatsapp_last_at, needs_email_at, needs_email_last_at,
      needs_call_at, needs_call_last_at, needs_preview, created_at, updated_at)
-select '{S}', co.id, x.first || ' ' || x.last, 'Head of Sales',
+select '{S}', co.id, co.owner_id, x.first || ' ' || x.last, 'Head of Sales',
        lower(x.first) || '.' || lower(x.last) || '.' || g || '@company' || co.n || '.example',
        case when g % 10 = 0 then 'AE' else 'IN' end,
        s.status,
@@ -188,7 +197,7 @@ from (select person_id, max(started_at) as last from app.sales_calls
       where studio_id = '{S}' and person_id is not null group by person_id) c
 where p.id = c.person_id;
 
-drop table seed_reps, seed_lists, seed_co, seed_p, seed_called;
+drop table seed_reps, seed_lists, seed_co, seed_co_raw, seed_p, seed_called;
 "#;
 
 /// One timed screen.
@@ -309,7 +318,7 @@ async fn the_screens_are_fast_enough_at_full_size(pool: PgPool) {
 
     let counts = [
         ("people", "select count(*) from app.sales_people"),
-        ("companies", "select count(*) from app.sales_companies"),
+        ("companies", "select count(*) from app.companies"),
         ("calls", "select count(*) from app.sales_calls"),
         ("phones", "select count(*) from app.sales_phones"),
         ("timeline", "select count(*) from app.sales_timeline"),

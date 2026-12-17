@@ -112,11 +112,6 @@ async fn another_rep_cannot_play_it_and_the_lead_can(pool: PgPool) {
     let (s, _) = t.call(Method::GET, &uri, &t.lead, None).await;
     assert_eq!(s, StatusCode::OK);
     // Anita moves to rep B: rep B now sees her calls, but still cannot play rep A's recording.
-    sqlx::query("update app.sales_companies set owner_id = $1")
-        .bind(t.w.rep_b.as_uuid())
-        .execute(&t.h.db.admin)
-        .await
-        .unwrap();
     sqlx::query("update app.sales_people set owner_id = $1")
         .bind(t.w.rep_b.as_uuid())
         .execute(&t.h.db.admin)

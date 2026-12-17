@@ -1,7 +1,8 @@
 // Faults the owner found walking the redesign on 12 Dec 2026, one test each:
 //  1. a failed Google sign-in said nothing;
 //  2. "Wrap up the last call first" had no way to that call;
-//  3. a lead's tabs jumped when a shorter tab opened while scrolled down;
+//  3. a lead's tabs jumped when a shorter tab opened while scrolled down (now: Activity's filters and
+//     its Note / WhatsApp / Email switch stay put when one is pressed);
 //  4. Parked's two controls moved sideways when the first lead was ticked;
 //  5. pages left all the spare width of a wide monitor on the right;
 //  6. the People list's Country filter (no browser test existed).
@@ -61,12 +62,13 @@ test('"Wrap up the last call first" links to the lead whose call waits', async (
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
 
 	// On to another lead inside the app (a reload would bring the rep back to the first one).
-	await goTo(page, 'People');
-	// People is a table now: the name in the row is the link.
+	await goTo(page, 'Leads');
+	// Leads (was People) is a table now: the name in the row is the link.
 	await page.getByTestId('table-row').filter({ hasText: second.name }).getByRole('link', { name: second.name, exact: true }).click();
 	await expect(page.getByRole('heading', { name: second.name, level: 1 })).toBeVisible();
 	await expect(page.getByTestId('call-main')).toHaveAttribute('aria-disabled', 'true');
-	await expect(page.getByTestId('call-reason')).toHaveText('Wrap up the last call first');
+	// The reason, then the way to that call (the link sits in the same line).
+	await expect(page.getByTestId('call-reason')).toHaveText(/^Wrap up the last call first/);
 
 	const go = page.getByTestId('call-go');
 	await expect(go).toHaveText(`Open ${first.name}`);
@@ -76,32 +78,37 @@ test('"Wrap up the last call first" links to the lead whose call waits', async (
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
 });
 
-test('a lead\'s tabs stay where they are when a shorter tab opens', async ({ page }) => {
+test('a lead\'s Activity filters and writing switch stay where they are when one is pressed', async ({ page }) => {
 	await page.setViewportSize({ width: 1366, height: 768 });
 	await signInAs(page, world.people.rep.email);
 	await open(page, `/sales/people/${world.detail.sales_person}`);
-	const row = page.getByRole('tablist', { name: 'Person sections' });
-	await expect(row).toBeVisible();
+	const filters = page.getByRole('group', { name: 'Show', exact: true });
+	const writes = page.getByRole('group', { name: 'Write', exact: true });
+	await expect(filters).toBeVisible();
+	await expect(writes).toBeVisible();
 
-	// Scrolled down so the tab row sits low in the window (500 px from its top), as it does for a
-	// person reading a long history. (Not to the page's very end: the row would be above the window
-	// and the click itself would scroll it back in.)
-	await row.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 500));
-	await page.waitForFunction(() => window.scrollY > 0);
-	const top = async () => Math.round((await row.boundingBox())!.y);
-	const before = await top();
+	// Scrolled a little when the page is long enough, so the rows sit low in the window, as for a
+	// person reading a long history (never to the very end: the click itself would scroll it back).
+	await filters.evaluate((el) => window.scrollTo(0, Math.max(0, Math.min(el.getBoundingClientRect().top + window.scrollY - 300, 200))));
+	const top = async (row: typeof filters) => Math.round((await row.boundingBox())!.y);
+	const filtersBefore = await top(filters);
+	const writesBefore = await top(writes);
 
-	for (const name of [/^Calls/, /^Email/, /^WhatsApp/, /^Details/]) {
-		await page.getByRole('tab', { name }).click();
-		await expect(page.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true');
-		// The panel loads after the click: give the page time to settle before measuring.
-		await page.waitForTimeout(400);
-		expect(Math.abs((await top()) - before), `the tab row moved when ${name} opened`).toBeLessThanOrEqual(2);
+	for (const id of ['activity-filter-calls', 'activity-filter-whatsapp', 'activity-filter-email', 'activity-filter-notes', 'activity-filter-changes', 'activity-filter-all']) {
+		await page.getByTestId(id).click();
+		await expect(page.getByTestId(id)).toHaveAttribute('aria-pressed', 'true');
+		// The list under the row is a different length now: give the page time to settle before measuring.
+		await page.waitForTimeout(300);
+		expect(Math.abs((await top(filters)) - filtersBefore), `the filter row moved when ${id} was pressed`).toBeLessThanOrEqual(2);
+		expect(Math.abs((await top(writes)) - writesBefore), `the writing switch moved when ${id} was pressed`).toBeLessThanOrEqual(2);
 	}
-	// And the open panel is on screen under the row, not below the window's foot.
-	const panel = (await page.getByRole('tabpanel').boundingBox())!;
-	expect(panel.y).toBeLessThan(768 - 100);
-	expect(Math.abs((await top()) - 500)).toBeLessThanOrEqual(2);
+	for (const id of ['compose-whatsapp', 'compose-email', 'compose-note']) {
+		await page.getByTestId(id).click();
+		await expect(page.getByTestId(id)).toHaveAttribute('aria-pressed', 'true');
+		await page.waitForTimeout(400);
+		expect(Math.abs((await top(filters)) - filtersBefore), `the filter row moved when ${id} was pressed`).toBeLessThanOrEqual(2);
+		expect(Math.abs((await top(writes)) - writesBefore), `the writing switch moved when ${id} was pressed`).toBeLessThanOrEqual(2);
+	}
 });
 
 test('Parked: the two controls do not move when the first lead is ticked', async ({ page }) => {
@@ -134,21 +141,26 @@ test('Parked: the two controls do not move when the first lead is ticked', async
 	await expect(page.getByText('Select leads to bring them back or close them.')).toBeVisible();
 });
 
-test('a wide window: the page sits in the middle of the page area', async ({ page }) => {
+test('a wide window: every page starts at the same left edge, with spare width on the right', async ({ page }) => {
 	await page.setViewportSize({ width: 1920, height: 1080 });
 	await signInAs(page, world.people.admin.email);
-	// People is a table page (up to 1,600 px, so more columns fit): it fills most of a 1920 window,
-	// and stays centred in what is left.
+	// UX 3.1: two widths only (full for data tables, a reading width for the rest), and both start
+	// at the same left edge, so the title never jumps between neighbouring pages (it was each page
+	// centred on its own).
+	const lefts: Record<string, number> = {};
 	for (const path of ['/', '/projects', '/settings/notifications', '/sales/people']) {
 		await open(page, path);
+		const title = (await page.locator('#main h1').first().boundingBox())!;
+		lefts[path] = Math.round(title.x);
 		const gaps = await page.evaluate(() => {
 			const main = document.getElementById('main')!.getBoundingClientRect();
 			const area = document.getElementById('main')!.parentElement!.getBoundingClientRect();
 			return { left: Math.round(main.left - area.left), right: Math.round(area.right - main.right) };
 		});
-		if (path !== '/sales/people') expect(gaps.left, `${path}: spare width on both sides`).toBeGreaterThan(50);
-		expect(Math.abs(gaps.left - gaps.right), `${path}: ${JSON.stringify(gaps)}`).toBeLessThanOrEqual(2);
+		// Narrow pages leave the spare width on the right, not on both sides.
+		if (path !== '/sales/people') expect(gaps.right, `${path}: spare width on the right ${JSON.stringify(gaps)}`).toBeGreaterThan(50);
 	}
+	for (const [path, x] of Object.entries(lefts)) expect(Math.abs(x - lefts['/']), `${path}: ${JSON.stringify(lefts)}`).toBeLessThanOrEqual(2);
 	// With no spare width the page starts beside the sidebar, as before.
 	await page.setViewportSize({ width: 1280, height: 720 });
 	await open(page, '/');

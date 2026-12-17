@@ -39,9 +39,11 @@ describe('the numbers page', () => {
 });
 
 describe('header words are explained on hover (UI review finding 13)', () => {
-	it('explains every number column, the two hard ones in the owner\'s words', () => {
-		expect(HELP['Pick-up rate']).toBe('Answered calls out of people called');
-		expect(HELP['Not going ahead']).toBe('Leads closed for a reason other than onboarding');
+	it('explains every number column, the two hard ones in plain words', () => {
+		// Review 7.3: the rate is answered calls out of calls made (the old words were wrong);
+		// D3: a close's status is its reason.
+		expect(HELP['Pick-up rate']).toBe('Answered calls out of all calls made');
+		expect(HELP['Not going ahead']).toBe('Leads closed after a meeting; the closed status is the reason');
 		for (const c of COLUMNS) expect(HELP[c.label], c.label).toBeTruthy();
 	});
 });

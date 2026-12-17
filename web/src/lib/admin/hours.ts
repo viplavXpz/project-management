@@ -1,9 +1,9 @@
+import { clock } from '$lib/format';
 import type { Option } from '$lib/ui/types';
 
-/** "09:00" → "9:00 am", "18:30" → "6:30 pm", "00:00" → "12:00 am". */
+/** "09:00" → "09:00", "18:30" → "18:30": the app's one 24-hour clock (review 2.2). */
 export function timeLabel(hhmm: string): string {
-	const [h, m] = hhmm.split(':').map(Number);
-	return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+	return clock(hhmm);
 }
 
 /**

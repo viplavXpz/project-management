@@ -167,8 +167,8 @@ test("withdrawn_final_notifies_downloaders", async ({ page, request }) => {
 
   const emails = (await sent(request, seed.client_email)).emails;
   expect(emails.length).toBe(before + 1);
-  const mail = emails.find((m) => /the studio took back/.test(m.subject));
-  expect(mail, 'a "took back" email').toBeTruthy();
+  const mail = emails.find((m) => / was replaced$/.test(m.subject));
+  expect(mail, 'a "was replaced" email (UX 11.6)').toBeTruthy();
   expect(mail!.text).toContain("A frame was missing in the master");
   expect(mail!.text).not.toContain("Lena");
 });

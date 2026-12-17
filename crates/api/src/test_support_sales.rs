@@ -120,6 +120,29 @@ pub(crate) async fn fixture(
         .sales_staff("Rina Rep", "rina@xperie.nz", role(&roles, "sales_rep")?)
         .await?;
     let mut c = admin.acquire().await?;
+    // The morning top-up is done for both reps (yesterday to tomorrow, so in any time zone): the
+    // recurring job runs within seconds of a seed and, since leads are shared out one person at a
+    // time (15 Dec), it would add the unassigned people to their days while a test reads them. A
+    // top-up a rep asks for (opening Today) still runs.
+    let today = state.clock.now().date_naive();
+    for rep in [rep_a, rep_b] {
+        for day in [today.pred_opt(), Some(today), today.succ_opt()]
+            .into_iter()
+            .flatten()
+        {
+            sqlx::query(
+                "insert into app.sales_topups (studio_id, rep_id, day, morning_at) \
+                 values ($1, $2, $3, $4) \
+                 on conflict (rep_id, day) do update set morning_at = excluded.morning_at",
+            )
+            .bind(studio)
+            .bind(rep.as_uuid())
+            .bind(day)
+            .bind(state.clock.now())
+            .execute(&mut *c)
+            .await?;
+        }
+    }
     let hot = fx::list(&mut c, s.id, "Hot list", 10).await?;
     let cold = fx::list(&mut c, s.id, "Cold list", 100).await?;
     let owners: [Option<UserId>; 3] = [Some(rep_a), Some(rep_b), None];

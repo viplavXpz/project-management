@@ -89,7 +89,7 @@ async fn onboarding_creates_one_client_and_one_draft_project_and_links_them(pool
     assert_eq!(
         count(
             &h,
-            "select count(*) from app.client_companies where name = 'Brightleaf'"
+            "select count(*) from app.companies where name = 'Brightleaf' and client_since is not null"
         )
         .await,
         1
@@ -106,13 +106,9 @@ async fn onboarding_creates_one_client_and_one_draft_project_and_links_them(pool
         ("Launch film", "draft", "BRIG-26-1")
     );
     assert_eq!(company.to_string(), client);
-    let linked: Option<Uuid> =
-        sqlx::query_scalar("select client_company_id from app.sales_companies where id = $1")
-            .bind(s.company)
-            .fetch_one(&h.db.admin)
-            .await
-            .unwrap();
-    assert_eq!(linked.map(|u| u.to_string()), Some(client));
+    // One company record: the same company became the client (0097).
+    assert_eq!(client, s.company.to_string());
+    assert_eq!(count(&h, "select count(*) from app.companies").await, 1);
     assert_eq!(
         count(&h, "select count(*) from app.project_members").await,
         0
@@ -121,7 +117,7 @@ async fn onboarding_creates_one_client_and_one_draft_project_and_links_them(pool
     // The contacts go to the studio's notice instead (`admins_and_leads_are_notified`).
     assert_eq!(count(&h, "select count(*) from app.studio_notes").await, 0);
     assert_eq!(
-        count(&h, "select count(*) from app.audit_events where action in ('sales.onboarded', 'project.created', 'company.created')")
+        count(&h, "select count(*) from app.audit_events where action in ('sales.onboarded', 'project.created', 'company.became_client')")
             .await,
         3
     );
@@ -232,7 +228,11 @@ async fn a_second_press_answers_already_onboarded(pool: PgPool) {
     assert_eq!(b["project_id"], first["project_id"]);
     assert_eq!(count(&h, "select count(*) from app.projects").await, 1);
     assert_eq!(
-        count(&h, "select count(*) from app.client_companies").await,
+        count(
+            &h,
+            "select count(*) from app.companies where client_since is not null"
+        )
+        .await,
         1
     );
     // The dialog is told the same before it opens.
@@ -275,7 +275,11 @@ async fn two_at_once_make_one_project(pool: PgPool) {
     assert_eq!(got, [201, 409]);
     assert_eq!(count(&h, "select count(*) from app.projects").await, 1);
     assert_eq!(
-        count(&h, "select count(*) from app.client_companies").await,
+        count(
+            &h,
+            "select count(*) from app.companies where client_since is not null"
+        )
+        .await,
         1
     );
     assert_eq!(
@@ -293,7 +297,7 @@ async fn an_existing_client_can_be_reused(pool: PgPool) {
     let h = harness(pool).await;
     let s = setup(&h).await;
     let existing: Uuid = sqlx::query_scalar(
-        "insert into app.client_companies (studio_id, name) values ($1, 'BRIGHTLEAF') returning id",
+        "insert into app.companies (studio_id, name, client_since) values ($1, 'BRIGHTLEAF', now()) returning id",
     )
     .bind(h.studio.id.as_uuid())
     .fetch_one(&h.db.admin)
@@ -334,10 +338,17 @@ async fn an_existing_client_can_be_reused(pool: PgPool) {
     let (st, b) = post(&h, s.w.rep_a, body).await;
     assert_eq!(st, StatusCode::CREATED, "{b}");
     assert_eq!(b["client_company_id"], json!(existing));
+    assert_eq!(b["merged"], true);
     assert_eq!(
-        count(&h, "select count(*) from app.client_companies").await,
+        count(
+            &h,
+            "select count(*) from app.companies where client_since is not null"
+        )
+        .await,
         1
     );
+    // The prospect was merged into the client: gone, its people at the client.
+    assert_eq!(count(&h, "select count(*) from app.companies").await, 1);
     assert_eq!(b["project_code"], "BRIG-26-1");
 }
 
@@ -359,7 +370,11 @@ async fn another_reps_company_is_404(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     assert_eq!(count(&h, "select count(*) from app.projects").await, 0);
     assert_eq!(
-        count(&h, "select count(*) from app.client_companies").await,
+        count(
+            &h,
+            "select count(*) from app.companies where client_since is not null"
+        )
+        .await,
         0
     );
     // A studio artist never sees the sales area at all.

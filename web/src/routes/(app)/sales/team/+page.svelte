@@ -1,6 +1,8 @@
 <script lang="ts">
 	// Owner: lane H. The team (design §9.4): the reps' day, cover for leave, moving a rep's leads.
-	import { invalidate } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
+	import { page } from '$app/state';
+	import { untrack } from 'svelte';
 	import { api } from '$lib/api/client';
 	import { onLive } from '$lib/live/connection.svelte';
 	import CoverDialog from '$lib/sales/day/CoverDialog.svelte';
@@ -8,7 +10,7 @@
 	import HandOverDialog from '$lib/sales/day/HandOverDialog.svelte';
 	import AlertList from '$lib/sales/lead/AlertList.svelte';
 	import TeamBoard from '$lib/sales/lead/TeamBoard.svelte';
-	import { makeThrottle, REFETCH_EVERY_MS, type BoardResponse } from '$lib/sales/lead/board';
+	import { makeThrottle, REFETCH_EVERY_MS, type BoardRep, type BoardRepExtra, type BoardResponse } from '$lib/sales/lead/board';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 
@@ -36,6 +38,11 @@
 	let moveOpen = $state(false);
 	const covered = $derived(data.reps.find((r) => r.user_id === covering));
 	const leaving = $derived(data.reps.find((r) => r.user_id === moving));
+	// What they own, from the board row, so the move dialog can say it (6.4).
+	const owned = $derived.by(() => {
+		const row = board.reps.find((r) => r.rep_id === moving) as (BoardRep & BoardRepExtra) | undefined;
+		return row?.owned_people != null ? { people: row.owned_people, companies: row.owned_companies ?? 0 } : null;
+	});
 
 	// Said when the reps list is missing or lacks this person, instead of doing nothing.
 	let problem = $state('');
@@ -61,6 +68,17 @@
 		}
 	}
 
+	// Settings > Team sends the lead here with `?move=<id>` when a "Takes leads" switch is refused
+	// because the person still owns leads (UX review 1.3): the move dialog opens at once.
+	$effect(() => {
+		const id = page.url.searchParams.get('move');
+		if (!id) return;
+		untrack(() => open(id, 'move'));
+		const url = new URL(page.url.href);
+		url.searchParams.delete('move');
+		void goto(url, { replaceState: true });
+	});
+
 	const changed = async () => {
 		problem = '';
 		await invalidate('app:sales_team');
@@ -71,17 +89,17 @@
      finds the rep missing sets it again afterwards. -->
 <svelte:window onclickcapture={() => (problem = '')} />
 
-<svelte:head><title>Team · Sales</title></svelte:head>
+<svelte:head><title>Team board · Sales</title></svelte:head>
 
-<PageHeader title="Team" meta="How each rep's day is going." />
+<PageHeader title="Team board" meta="How each rep's day is going." />
 <AlertList alerts={board.alerts} />
 <FormMessage message={problem} {attempt} />
-<TeamBoard reps={board.reps} oncover={(id) => open(id, 'cover')} onmove={(id) => open(id, 'move')} />
+<TeamBoard reps={board.reps} pickupDays={(board as BoardResponse & { pickup_days?: number }).pickup_days} oncover={(id) => open(id, 'cover')} onmove={(id) => open(id, 'move')} />
 <CoverList covers={data.covers} onchanged={changed} />
 
 {#if covered}
 	<CoverDialog bind:open={coverOpen} {covered} reps={data.reps} onsaved={changed} />
 {/if}
 {#if leaving}
-	<HandOverDialog bind:open={moveOpen} {leaving} reps={data.reps} onsaved={changed} />
+	<HandOverDialog bind:open={moveOpen} {leaving} {owned} reps={data.reps} onsaved={changed} />
 {/if}

@@ -104,7 +104,7 @@
 {#if isSales}
 	<p class="muted" data-testid="sales-role-note">
 		This is a sales role. Its permissions are fixed and cannot be changed or copied. People with it see Sales only, not studio
-		projects. Give it to someone in <a href="/settings/people">People</a>.
+		projects. Give it to someone in <a href="/settings/people">Staff</a>.
 	</p>
 	<p class="muted">{data.role?.member_count ?? 0} {data.role?.member_count === 1 ? 'person' : 'people'} hold it.</p>
 	<div class="buttons">
@@ -162,10 +162,16 @@
 	{#if message}
 		<FormMessage {message} />
 	{/if}
-	<SaveBar {dirty} busy={mutator.busy} saved={justSaved} label="Save role">
-		<a class="btn quiet" href={`/settings/roles?side=${data.side}`}>Cancel</a>
-		{#if nothingToSave}<span class="reason" id="role-save-why">Nothing in this role can be changed.</span>{/if}
-	</SaveBar>
+	<!-- UX 4.3: a role where nothing can change has no Save bar, only the way back. -->
+	{#if nothingToSave}
+		<div class="buttons">
+			<a class="btn quiet" href={`/settings/roles?side=${data.side}`}>Back to roles</a>
+		</div>
+	{:else}
+		<SaveBar {dirty} busy={mutator.busy} saved={justSaved} label="Save role">
+			<a class="btn quiet" href={`/settings/roles?side=${data.side}`}>Cancel</a>
+		</SaveBar>
+	{/if}
 </form>
 {/if}
 

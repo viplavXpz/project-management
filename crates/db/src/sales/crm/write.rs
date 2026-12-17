@@ -46,6 +46,10 @@ pub enum CreateError {
     /// Someone else holds it (409 `with_sales_team`, names nothing).
     #[error("with_sales_team")]
     WithSalesTeam,
+    /// A company the caller sees has the same name once case, punctuation and legal words (Ltd,
+    /// Pvt, Inc ...) are left out (409 `similar`, names it; "add anyway" skips this check).
+    #[error("similar")]
+    Similar(Uuid, String),
     #[error(transparent)]
     Db(#[from] sqlx::Error),
 }
@@ -99,16 +103,39 @@ pub struct NextActionInput {
     pub waiting_for: Option<String>,
 }
 
-/// The company named `name` among the caller's visible ones.
+/// The company named `name` among the caller's visible ones (a client first).
 async fn visible_company_named(
     conn: &mut PgConnection,
     studio: StudioId,
     name: &str,
 ) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
-        "select id from app.sales_companies where studio_id = $1 and lower(name) = lower($2) \
-         order by id limit 1",
+        "select id from app.companies where studio_id = $1 and lower(name) = lower(btrim($2)) \
+         order by client_since is null, created_at, id limit 1",
     )
+    .bind(studio.as_uuid())
+    .bind(name)
+    .fetch_optional(conn)
+    .await
+}
+
+/// The company name as compared for "looks like": lower case, no punctuation, single spaces, and
+/// no trailing legal words (Pvt, Private, Ltd, Limited, Inc, LLC, LLP, Co, Corp, GmbH). SQL, so
+/// the stored name and the typed one are cleaned by the same rule.
+const CLEAN_NAME: &str = "regexp_replace(btrim(regexp_replace(regexp_replace(lower({}), '[^[:alnum:][:space:]]', '', 'g'), '\\s+', ' ', 'g')), '( (pvt|private|ltd|limited|inc|llc|llp|co|corp|gmbh))+$', '')";
+
+/// A company the caller sees whose cleaned name equals the cleaned `name` (not the same name).
+async fn similar_company_named(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    name: &str,
+) -> Result<Option<(Uuid, String)>, sqlx::Error> {
+    let stored = CLEAN_NAME.replace("{}", "c.name");
+    let typed = CLEAN_NAME.replace("{}", "$2");
+    sqlx::query_as(&format!(
+        "select c.id, c.name from app.companies c where c.studio_id = $1 and {typed} <> '' \
+         and {stored} = {typed} order by c.client_since is null, c.created_at, c.id limit 1"
+    ))
     .bind(studio.as_uuid())
     .bind(name)
     .fetch_optional(conn)
@@ -170,19 +197,9 @@ pub async fn create_person(
                 .ok_or(CreateError::NotFound)?
                 .id,
         ),
-        CompanyRef::Named(name) => match visible_company_named(conn, actor.studio, name).await? {
-            Some(id) => Some(id),
-            None => {
-                let hidden: bool = sqlx::query_scalar("select app.sales_company_taken($1)")
-                    .bind(name)
-                    .fetch_one(&mut *conn)
-                    .await?;
-                if hidden {
-                    return Err(CreateError::WithSalesTeam);
-                }
-                Some(insert_company(conn, actor, actor.owns_new(), name, now).await?)
-            }
-        },
+        // Any company of that name, whoever works it (15 Dec): it becomes visible to the
+        // caller through this person; the other reps' people there stay hidden.
+        CompanyRef::Named(name) => Some(company_for_name(conn, actor, name, now).await?),
     };
 
     let main_country = new
@@ -192,12 +209,8 @@ pub async fn create_person(
         .and_then(|p| p.country.clone());
     let country = new.country.clone().or(main_country);
     let zone = country.as_deref().and_then(zone_for_country);
-    // With a company the database trigger sets the owner; without one the creator owns it.
-    let owner = if company.is_some() {
-        None
-    } else {
-        actor.owns_new()
-    };
+    // The creator owns what they make (the sales lead's goes to the pool), at a company or not.
+    let owner = actor.owns_new();
     let id: Uuid = sqlx::query_scalar(
         "insert into app.sales_people (studio_id, company_id, owner_id, name, job_title, email, \
            linkedin_url, location, country, time_zone, data_source, created_at, updated_at) \
@@ -274,23 +287,38 @@ pub async fn create_person(
     Ok(person)
 }
 
-async fn insert_company(
+/// The company a person in sales means by `name`: one they see, else any of that name, else
+/// a new prospect.
+async fn company_for_name(
     conn: &mut PgConnection,
     actor: &Actor,
-    owner: Option<Uuid>,
     name: &str,
     now: DateTime<Utc>,
 ) -> Result<Uuid, sqlx::Error> {
-    sqlx::query_scalar(
-        "insert into app.sales_companies (studio_id, name, owner_id, created_at, updated_at) \
-         values ($1, $2, $3, $4, $4) returning id",
-    )
-    .bind(actor.studio.as_uuid())
-    .bind(name)
-    .bind(owner)
-    .bind(now)
-    .fetch_one(conn)
-    .await
+    if let Some(id) = visible_company_named(conn, actor.studio, name).await? {
+        return Ok(id);
+    }
+    if let Some(id) = crate::companies::find_for_sales(conn, name).await? {
+        return Ok(id);
+    }
+    insert_company(conn, name, now).await
+}
+
+async fn insert_company(
+    conn: &mut PgConnection,
+    name: &str,
+    now: DateTime<Utc>,
+) -> Result<Uuid, sqlx::Error> {
+    let new = crate::companies::NewCompany {
+        name: name.to_string(),
+        ..Default::default()
+    };
+    crate::companies::create(conn, &new, now)
+        .await
+        .map_err(|e| match e {
+            crate::companies::Fail::Db(d) => d,
+            other => sqlx::Error::Protocol(other.to_string()),
+        })
 }
 
 #[derive(Debug, Clone, Default)]
@@ -302,6 +330,8 @@ pub struct NewCompany {
     pub segment: Option<String>,
     pub sub_segment: Option<String>,
     pub notes: Option<String>,
+    /// The caller was told of a company with a near name and chose to add this one anyway.
+    pub add_anyway: bool,
 }
 
 /// A new company. The same name among what the caller sees is named, among what they do not
@@ -323,27 +353,45 @@ pub async fn create_company(
     if hidden {
         return Err(CreateError::WithSalesTeam);
     }
-    let id: Uuid = sqlx::query_scalar(
-        "insert into app.sales_companies (studio_id, name, website, location, country, segment, \
-           sub_segment, notes, owner_id, created_at, updated_at) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) returning id",
-    )
-    .bind(actor.studio.as_uuid())
-    .bind(&new.name)
-    .bind(&new.website)
-    .bind(&new.location)
-    .bind(&new.country)
-    .bind(&new.segment)
-    .bind(&new.sub_segment)
-    .bind(&new.notes)
-    .bind(actor.owns_new())
-    .bind(now)
-    .fetch_one(&mut *conn)
-    .await?;
+    if !new.add_anyway
+        && let Some((id, name)) = similar_company_named(conn, actor.studio, &new.name).await?
+    {
+        return Err(CreateError::Similar(id, name));
+    }
+    let made = crate::companies::NewCompany {
+        name: new.name.clone(),
+        website: new.website.clone(),
+        location: new.location.clone(),
+        country: new.country.clone(),
+        as_client: false,
+    };
+    let id = crate::companies::create(conn, &made, now)
+        .await
+        .map_err(company_fail)?;
+    if new.segment.is_some() || new.sub_segment.is_some() || new.notes.is_some() {
+        crate::companies::set_sales(
+            conn,
+            id,
+            new.segment.as_deref(),
+            new.sub_segment.as_deref(),
+            new.notes.as_deref(),
+            now,
+        )
+        .await
+        .map_err(company_fail)?;
+    }
     sqlx::query("select app.sales_live_hint(null, 'sales_board', null)")
         .execute(conn)
         .await?;
     Ok(SalesCompanyId(id))
+}
+
+fn company_fail(e: crate::companies::Fail) -> CreateError {
+    match e {
+        crate::companies::Fail::Db(d) => CreateError::Db(d),
+        crate::companies::Fail::NotFound => CreateError::NotFound,
+        other => CreateError::Db(sqlx::Error::Protocol(other.to_string())),
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -360,6 +408,9 @@ pub enum PatchError {
     /// A company of that name is with someone the caller does not see (409 `with_sales_team`).
     #[error("with_sales_team")]
     WithSalesTeam,
+    /// Another client has that name (409 `name_taken`).
+    #[error("name_taken")]
+    NameTaken,
     /// The list does not exist (404).
     #[error("list not found")]
     ListNotFound,
@@ -382,9 +433,9 @@ pub enum PatchError {
 pub enum CompanyChange {
     /// No company (the company itself stays, even with nobody left at it).
     Clear,
-    /// A company the caller may use: their own (anyone's for the sales lead).
+    /// A company the caller sees.
     Existing(SalesCompanyId),
-    /// By name: the caller's own company of that name, else a new one.
+    /// By name: one the caller sees, else any of that name, else a new one.
     Named(String),
 }
 
@@ -527,7 +578,7 @@ async fn company_name(
     match id {
         None => Ok(None),
         Some(id) => {
-            sqlx::query_scalar("select name from app.sales_companies where id = $1")
+            sqlx::query_scalar("select name from app.companies where id = $1")
                 .bind(id)
                 .fetch_optional(conn)
                 .await
@@ -564,50 +615,19 @@ async fn resolve_company(
     conn: &mut PgConnection,
     actor: &Actor,
     change: &CompanyChange,
-    person_owner: Option<Uuid>,
     now: DateTime<Utc>,
 ) -> Result<Option<Uuid>, PatchError> {
-    // A rep may use only a company they own; the sales lead any (the person then goes to that
-    // company's owner, which the database's rule does in the same save).
-    let usable =
-        |c: &people::CompanyRow| actor.sees_all || c.owner_id == Some(actor.user.as_uuid());
     match change {
         CompanyChange::Clear => Ok(None),
         CompanyChange::Existing(id) => {
             let c = people::company(conn, *id)
                 .await?
                 .ok_or(PatchError::CompanyNotFound)?;
-            if !usable(&c) {
-                return Err(PatchError::CompanyNotFound);
-            }
             Ok(Some(c.id))
         }
         CompanyChange::Named(name) => {
             lock_keys(conn, actor.studio, &[dupe::company_key(name)]).await?;
-            if let Some(id) = visible_company_named(conn, actor.studio, name).await? {
-                let c = people::company(conn, SalesCompanyId(id))
-                    .await?
-                    .ok_or(PatchError::CompanyNotFound)?;
-                if !usable(&c) {
-                    return Err(PatchError::CompanyNotFound);
-                }
-                return Ok(Some(id));
-            }
-            let hidden: bool = sqlx::query_scalar("select app.sales_company_taken($1)")
-                .bind(name)
-                .fetch_one(&mut *conn)
-                .await?;
-            if hidden {
-                return Err(PatchError::WithSalesTeam);
-            }
-            // A new company takes the lead's current owner (the sales lead's own save never
-            // silently unassigns the lead); a rep owns what they make.
-            let owner = if actor.sees_all {
-                person_owner
-            } else {
-                Some(actor.user.as_uuid())
-            };
-            Ok(Some(insert_company(conn, actor, owner, name, now).await?))
+            Ok(Some(company_for_name(conn, actor, name, now).await?))
         }
     }
 }
@@ -650,7 +670,16 @@ pub async fn patch_person(
     }
     let new_company: Option<Option<Uuid>> = match &patch.company {
         None => None,
-        Some(c) => Some(resolve_company(conn, actor, c, before.owner_id, now).await?),
+        Some(c) => Some(resolve_company(conn, actor, c, now).await?),
+    };
+    // The company names, read before the person moves: a rep sees a prospect only through a
+    // person of theirs there, so the one left behind may be out of sight afterwards.
+    let (from_company_name, to_company_name) = match new_company {
+        Some(now_company) if now_company != before.company_id => (
+            company_name(conn, before.company_id).await?,
+            company_name(conn, now_company).await?,
+        ),
+        _ => (None, None),
     };
     if let Some(Some(list)) = patch.list_id {
         let there: bool =
@@ -757,8 +786,8 @@ pub async fn patch_person(
     if let Some(now_company) = new_company
         && now_company != before.company_id
     {
-        let from = company_name(conn, before.company_id).await?;
-        let to = company_name(conn, now_company).await?;
+        let from = from_company_name.clone();
+        let to = to_company_name.clone();
         let summary = match (&from, &to) {
             (Some(a), Some(b)) => format!("Company changed from {a} to {b}"),
             (None, Some(b)) => format!("Company set to {b}"),
@@ -998,28 +1027,57 @@ pub async fn patch_company(
     patch: &CompanyPatch,
     now: DateTime<Utc>,
 ) -> Result<crate::sales::people::CompanyRow, PatchError> {
-    let mut q: QueryBuilder<Postgres> =
-        QueryBuilder::new("update app.sales_companies set updated_at = ");
-    q.push_bind(now);
-    if let Some(name) = &patch.name {
-        q.push(", name = ").push_bind(name.clone());
+    use crate::companies::{self as co, Fail};
+    let fail = |e: Fail| match e {
+        Fail::NotFound => PatchError::NotFound,
+        Fail::NameTaken => PatchError::NameTaken,
+        Fail::InvalidName => PatchError::NotFound,
+        Fail::Db(d) => PatchError::Db(d),
+    };
+    let id = company.as_uuid();
+    co::lock(conn, id).await?;
+    let before = people::company(conn, company)
+        .await?
+        .ok_or(PatchError::NotFound)?;
+    if before.updated_at != expected {
+        return Err(PatchError::Stale);
     }
-    set_text(&mut q, "website", &patch.website, "");
-    set_text(&mut q, "location", &patch.location, "");
-    set_text(&mut q, "country", &patch.country, "");
-    set_text(&mut q, "segment", &patch.segment, "");
-    set_text(&mut q, "sub_segment", &patch.sub_segment, "");
-    set_text(&mut q, "notes", &patch.notes, "");
-    q.push(" where id = ").push_bind(company.as_uuid());
-    q.push(" and updated_at = ").push_bind(expected);
-    let done = q.build().execute(&mut *conn).await?;
-    if done.rows_affected() == 0 {
-        return match people::company(conn, company).await? {
-            None => Err(PatchError::NotFound),
-            // Visible but not writable (a rep sees a company through a person they cover): no.
-            Some(c) if c.updated_at != expected => Err(PatchError::Stale),
-            Some(_) => Err(PatchError::NotFound),
+    if let Some(name) = &patch.name
+        && *name != before.name
+    {
+        co::rename(conn, id, name, now).await.map_err(fail)?;
+    }
+    if patch.website.is_some() || patch.location.is_some() || patch.country.is_some() {
+        let pick = |p: &Option<Option<String>>, was: &Option<String>| match p {
+            None => was.clone(),
+            Some(v) => v.clone(),
         };
+        co::set_details(
+            conn,
+            id,
+            pick(&patch.website, &before.website).as_deref(),
+            pick(&patch.location, &before.location).as_deref(),
+            pick(&patch.country, &before.country).as_deref(),
+            now,
+        )
+        .await
+        .map_err(fail)?;
+    }
+    if patch.segment.is_some() || patch.sub_segment.is_some() || patch.notes.is_some() {
+        let pick = |p: &Option<Option<String>>, was: &Option<String>| match p {
+            None => was.clone(),
+            Some(v) => v.clone(),
+        };
+        co::set_sales(
+            conn,
+            id,
+            pick(&patch.segment, &before.segment).as_deref(),
+            pick(&patch.sub_segment, &before.sub_segment).as_deref(),
+            pick(&patch.notes, &before.notes).as_deref(),
+            now,
+        )
+        .await
+        .map_err(fail)?;
     }
     people::company(conn, company)
         .await?

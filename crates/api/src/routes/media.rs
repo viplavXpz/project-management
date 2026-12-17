@@ -315,7 +315,7 @@ async fn identity(c: &mut PgConnection, user: UserId) -> Result<Option<Identity>
 async fn project_label(c: &mut PgConnection, project: ProjectId) -> Result<String, sqlx::Error> {
     let row: Option<(String, Option<String>)> = sqlx::query_as(
         "select p.name, c.name from app.projects p \
-         left join app.client_companies c on c.id = p.client_company_id where p.id = $1",
+         left join app.companies c on c.id = p.client_company_id where p.id = $1",
     )
     .bind(project.as_uuid())
     .fetch_optional(c)

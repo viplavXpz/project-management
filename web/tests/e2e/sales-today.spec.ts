@@ -34,7 +34,7 @@ test('Today is one queue: only the sections with people, a Call button on each r
 	await page.goto('/sales/today');
 	await hydrated(page);
 	await expect(page.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
-	await expect(page.getByTestId('today-progress')).toHaveText('0 of 50 called');
+	await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 0 called');
 	await expect(page.getByTestId('today-bar')).toHaveAttribute('aria-valuenow', '0');
 	// Every person rep A owns is a fresh lead (the top-up may add the unassigned ones). A section
 	// with nobody has no group row.
@@ -75,7 +75,7 @@ test('Today on a phone: one compact row per lead with a round 44 px Call, and th
 	await expect(call).toHaveAccessibleName(/^Call \S/);
 	const rowBox = (await row.boundingBox())!;
 	expect(rowBox.height, 'a row is two short lines, not a card').toBeLessThanOrEqual(80);
-	// "0 of 50 called" is one line, with its bar after it.
+	// "Goal: 50 calls · 0 called" is one line, with its bar after it.
 	const words = (await page.getByTestId('today-progress').boundingBox())!;
 	expect(words.height).toBeLessThanOrEqual(26);
 	const bar = (await page.getByTestId('today-bar').boundingBox())!;
@@ -107,9 +107,9 @@ test('a wrap-up elsewhere updates the header without a reload @integration', asy
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	await expect(page.getByTestId('today-progress')).toHaveText('0 of 50 called');
-	// The same rep in another tab logs a call from their phone: the page's Call button, then
-	// "Save and next" on the outcome form.
+	await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 0 called');
+	// The same rep in another tab logs a call from their phone: the page's Call button, then the
+	// outcome (UX 8.1: none is picked for them) and Save (outside a queue it is "Save", 8.6).
 	const ctx = await localContext(browser);
 	const other = await ctx.newPage();
 	await other.route('tel:*', (r) => r.abort());
@@ -117,9 +117,10 @@ test('a wrap-up elsewhere updates the header without a reload @integration', asy
 	await other.goto(`/sales/people/${p.id}`);
 	await hydrated(other);
 	await other.getByTestId('call-main').click();
-	await other.getByTestId('outcome-form').getByRole('button', { name: /save and next/i }).first().click();
+	await other.getByTestId('toggle-no-answer').click();
+	await other.getByTestId('wrapup-save').click();
 	await expect(other.getByTestId('outcome-form')).toHaveCount(0);
-	await expect(page.getByTestId('today-progress')).toHaveText('1 of 50 called');
+	await expect(page.getByTestId('today-progress')).toHaveText('Goal: 50 calls · 1 called');
 	await ctx.close();
 });
 
@@ -142,7 +143,9 @@ test('Parked: the lead brings a lead back to another rep @integration', async ({
 	const p = f.people.find((x) => x.owner_id === f.rep_a.id)!;
 	// Five unanswered calls from rep A's phone (lane A's wrap-up) park the lead. One to each of her
 	// five numbers: the same wrap-up again within a minute is the same click, refused (Ruling A4).
-	// Her company has other people Ravi is working, so she is not moved to another rep: parked.
+	// The first time her tries run out she moves by herself to another rep (15 Dec: people move one
+	// by one, so Ravi's other people at her company no longer keep her); when Rina's tries run out
+	// too she stays parked.
 	await signInAs(page, f.rep_a.email);
 	const numbers = [p.phone];
 	for (const raw of ['+919811100001', '+919811100002', '+919811100003', '+919811100004']) {
@@ -150,21 +153,30 @@ test('Parked: the lead brings a lead back to another rep @integration', async ({
 		expect(res.ok(), await res.text()).toBeTruthy();
 		numbers.push(raw);
 	}
-	for (const number of numbers) {
-		const res = await page.request.post(`/api/sales/people/${p.id}/wrap-up`, {
-			data: { source: 'phone', connected: false, number_e164: number }
-		});
-		expect(res.status(), await res.text()).toBe(200);
-	}
+	const fiveMisses = async () => {
+		for (const number of numbers) {
+			const res = await page.request.post(`/api/sales/people/${p.id}/wrap-up`, {
+				data: { source: 'phone', connected: false, number_e164: number }
+			});
+			expect(res.status(), await res.text()).toBe(200);
+		}
+	};
+	await fiveMisses();
+	await signInAs(page, f.lead.email);
+	await expect
+		.poll(async () => ((await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { owner_id: string | null }).owner_id, { timeout: 30_000 })
+		.toBe(f.rep_b.id);
+	await signInAs(page, f.rep_b.email);
+	await fiveMisses();
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/parked');
 	await hydrated(page);
 	await expect(page.getByTestId('parked-row')).toHaveCount(1);
 	await expect(page.getByTestId('parked-row')).toContainText(p.name);
 	await page.getByTestId('parked-all').check();
-	await pickOption(page.getByTestId('parked-to'), 'Rina Rep');
+	await pickOption(page.getByTestId('parked-to'), 'Ravi Rep');
 	await page.getByTestId('parked-bring-back').click();
-	await expect(page.getByText(/back on Rina Rep's list tomorrow/)).toBeVisible();
+	await expect(page.getByText(/back on Ravi Rep's list tomorrow/)).toBeVisible();
 	await expect(page.getByTestId('parked-empty')).toBeVisible();
 });
 
@@ -183,13 +195,16 @@ test('day settings: the lead changes a rep target and the Admin sees the Team se
 	await expect(page.getByTestId('day-settings')).toBeVisible();
 	// One section per page. Team is for everyone with sales settings, the lead too; Calling for
 	// whoever runs calling (the lead does).
-	await expect(settingsNav(page).locator('a[href^="/settings/sales/"]')).toHaveText(['Statuses', 'The day', 'Team', 'Calling', 'WhatsApp', 'Email templates', 'Team board', 'Closing reasons']);
-	const row = page.getByTestId('rep-row').filter({ hasText: 'Ravi' });
+	await expect(settingsNav(page).locator('a[href^="/settings/sales/"]')).toHaveText(['Statuses', 'The day', 'Sales team', 'Calling', 'WhatsApp', 'Email templates', 'Flags and warnings', 'Waiting for']);
+	// UX 7.7: a rep's own day is set with the rest of their set-up, on Sales team.
+	await page.goto('/settings/sales/team');
+	await hydrated(page);
+	const row = page.getByTestId('team-row').filter({ hasText: 'Ravi' });
 	await row.getByRole('button', { name: /more for/i }).click();
-	await page.getByRole('menuitem', { name: 'Change day…' }).click();
+	await page.getByRole('menuitem', { name: 'Change their day…' }).click();
 	await page.getByTestId('rep-target').fill('40');
 	await page.getByTestId('rep-save').click();
-	await expect(row).toContainText('40 a day');
+	await expect(row.getByTestId('team-day')).toContainText('40 a day');
 
 	await signInAs(page, 'asha@xperie.nz');
 	await page.goto('/settings/sales/team');
@@ -207,18 +222,30 @@ test('follow-up settings: the lead sets Later today and a closer after the meeti
 	await expect(box).toBeVisible();
 	await expect(box.getByTestId('later-today-hours')).toHaveValue('3');
 	await expect(box.getByTestId('follow-up-template')).toContainText('CGI call follow-up');
-	await expect(box.getByTestId('follow-up-closer')).toContainText('Nobody');
 	await box.getByTestId('later-today-hours').fill('9');
 	await page.getByTestId('settings-save-bar-button').click();
 	await expect(box.getByText('Use 1 to 8 hours.')).toBeVisible();
 	await box.getByTestId('later-today-hours').fill('2');
-	await pickOption(box.getByTestId('follow-up-closer'), 'Rina Rep');
 	await page.getByTestId('settings-save-bar-button').click();
 	await expect(page.getByText('Follow-up settings saved')).toBeVisible();
 	await page.reload();
 	await hydrated(page);
 	await expect(page.getByTestId('later-today-hours')).toHaveValue('2');
-	await expect(page.getByTestId('follow-up-closer')).toContainText('Rina Rep');
+
+	// UX 7.7: who closes after a meeting is set with the rest of a rep's set-up, on Sales team
+	// (a list page: its dialog's Save saves it at once).
+	await page.goto('/settings/sales/team');
+	await hydrated(page);
+	await expect(page.getByTestId('team-closer')).toContainText('Closer after a meeting: nobody.');
+	await page.getByTestId('team-closer-change').click();
+	await expect(page.getByTestId('follow-up-closer')).toContainText('Nobody');
+	await pickOption(page.getByTestId('follow-up-closer'), 'Rina Rep');
+	await page.getByTestId('closer-save').click();
+	await expect(page.getByText('Closer saved')).toBeVisible();
+	await expect(page.getByTestId('team-closer')).toContainText('Closer after a meeting: Rina Rep.');
+	await page.reload();
+	await hydrated(page);
+	await expect(page.getByTestId('team-closer')).toContainText('Closer after a meeting: Rina Rep.');
 });
 
 for (const [name, size] of [

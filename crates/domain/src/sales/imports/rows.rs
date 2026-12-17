@@ -46,10 +46,50 @@ pub struct MappedRow {
     pub meeting_time: Option<NaiveTime>,
     pub meeting_remarks: Option<String>,
     pub assignee: Option<String>,
+    /// The contact's own id in Apollo (how a list imported again finds its people).
     pub apollo_id: Option<String>,
+    /// The Apollo person behind the contact (what `bulk_match` matches on). Apollo lists only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apollo_person_id: Option<String>,
     pub do_not_contact: bool,
     /// Things worth telling the sales lead ("Invalid email"), in plain words.
     pub issues: Vec<String>,
+    /// The person's own one-line summary (Apollo's `headline`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headline: Option<String>,
+    /// The person's IANA time zone, when the source gives a real one (Apollo's `time_zone`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+    /// Facts about the company from the source (Apollo's free answer), stored where the company
+    /// has none yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub company_facts: Option<CompanyFacts>,
+}
+
+/// What Apollo's free contact search says about a person's company (lead page, 16 Dec 2026).
+/// Every field is optional; nothing here overwrites what a person typed.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(default)]
+pub struct CompanyFacts {
+    /// "Pune, Maharashtra, India": the company's own city, not the person's.
+    pub location: Option<String>,
+    /// ISO code of the company's country.
+    pub country: Option<String>,
+    pub linkedin_url: Option<String>,
+    /// The switchboard in international form.
+    pub phone: Option<String>,
+    pub founded_year: Option<i16>,
+    /// The first NAICS code (`335220`); the industry's words are read from it.
+    pub naics_code: Option<String>,
+    /// The first SIC code (`3634`), the fallback.
+    pub sic_code: Option<String>,
+}
+
+impl CompanyFacts {
+    /// Nothing worth storing.
+    pub fn is_empty(&self) -> bool {
+        *self == CompanyFacts::default()
+    }
 }
 
 impl MappedRow {

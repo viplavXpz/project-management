@@ -98,6 +98,11 @@ export default defineConfig({
 					// connect, mail and meetings run on the fakes (test-endpoints builds only).
 					WHATSAPP_APP_SECRET: 'e2e-only-meta-app-secret-0123456789abcdef',
 					SALES_GOOGLE_FAKE: '1',
+					// Apollo is never set up here, whatever key the shell that starts the suite holds:
+					// the suite never calls Apollo or spends its credits, and sales-apollo-fetch.spec.ts
+					// checks the "not set up" path. Blank, not empty: an empty value may not survive
+					// Windows' environment block; the API trims a blank key to none.
+					APOLLO_API_KEY: ' ',
 					...storageEnv,
 					BIND_ADDR: `127.0.0.1:${apiPort(n)}`,
 					RUST_LOG: 'warn',

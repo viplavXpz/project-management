@@ -10,9 +10,11 @@
 	 *
 	 * Phone (under 768 px): the rows of before: two short lines, a round 44 px Call at the right.
 	 */
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { page } from '$app/state';
+	import { listSearch } from '$lib/ui/table/address';
 	import { replaceState } from '$app/navigation';
 	import { api } from '$lib/api/client';
 	import ActionButton from '$lib/ui/ActionButton.svelte';
@@ -162,7 +164,7 @@
 		untrack(() => {
 			if (openedWith === json) return;
 			openedWith = json;
-			views.open(new URLSearchParams(page.url.search), answer);
+			views.open(new URLSearchParams(listSearch()), answer);
 		});
 	});
 
@@ -299,7 +301,8 @@
 		{onviewchange}
 		{rows}
 		label="Today"
-		noun="people"
+		noun="leads"
+		singular="lead"
 		rowHref={readonly ? undefined : (r) => queueHref(r.id)}
 		selectable={false}
 		sortable={false}
@@ -311,7 +314,7 @@
 		actionsWidth={readonly ? 0 : 88}
 		{phoneRow}
 	>
-		{#snippet empty()}<p class="none" data-testid="today-empty">Nobody is waiting. New leads arrive here as they are given to you.</p>{/snippet}
+		{#snippet empty()}<EmptyState testid="today-empty" line="Nobody is waiting. New leads arrive here as they are given to you." />{/snippet}
 		{#snippet toolbar()}
 			{#if saved !== null}
 				<ViewSwitcher
@@ -354,10 +357,6 @@
 		font-weight: 400;
 		color: var(--text-2);
 	}
-	.none {
-		margin: 0;
-		color: var(--text-2);
-	}
 	.more {
 		margin: var(--space-2) 0 0;
 		font: var(--t-label);
@@ -377,7 +376,7 @@
 		grid-template-areas: 'one call' 'two call';
 		gap: var(--space-1) var(--space-3);
 		align-items: center;
-		min-height: 64px;
+		min-height: 56px;
 		padding-block: var(--space-2);
 		border-bottom: 1px solid var(--border);
 	}
@@ -419,6 +418,11 @@
 		font: var(--t-label);
 		font-weight: 400;
 		color: var(--text-2);
+	}
+	@media (max-width: 767px) {
+		.prow {
+			min-height: 64px;
+		}
 	}
 	.round {
 		grid-area: call;

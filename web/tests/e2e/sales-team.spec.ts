@@ -50,14 +50,17 @@ test('the board shows the reps in a row each', async ({ page }) => {
 	await expect(rows).toHaveCount(2);
 	await expect(rows.first()).toContainText('Ravi Rep');
 	await expect(rows.nth(1)).toContainText('Rina Rep');
-	await expect(rows.first().getByTestId('board-check')).toHaveText(/Nothing flagged|On track/);
+	// UX 7.1: a rep far behind on calls for the hour is flagged (the fixture's reps have made none,
+	// so whether they are behind depends on the time of day the test runs).
+	await expect(rows.first().getByTestId('board-check')).toHaveText(/Nothing flagged|On track|Behind on calls/);
 });
 
 test('the board has the columns Called, Pick-up, Meetings and Check (finding 14)', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await page.goto('/sales/team');
 	await hydrated(page);
-	await expect(page.getByTestId('list-columns').locator('.col')).toHaveText(['Rep', 'Called', 'Pick-up', 'Meetings', 'Check', '', '']);
+	// UX 7.3: each measure says its time window.
+	await expect(page.getByTestId('list-columns').locator('.col')).toHaveText(['Rep', 'Called', 'Pick-up rate (last 3 days)', 'Meetings this week', 'Check', '']);
 	const row = page.getByTestId('board-row').filter({ hasText: 'Ravi Rep' });
 	await expect(row.locator('.detail')).toHaveText(/\d+ of \d+\s*$/);
 	await expect(row.locator('.next')).toHaveText(/\d+%$/);
@@ -77,7 +80,8 @@ test('a rep with too many late follow-ups is flagged @integration', async ({ pag
 	await lead.goto('/sales/team');
 	await hydrated(lead);
 	const row = lead.getByTestId('board-row').filter({ hasText: 'Ravi Rep' });
-	await expect(row.getByTestId('board-check')).toHaveText(/Behind on follow-ups/);
+	// UX 7.1: it may also be behind on calls; the follow-ups are named either way.
+	await expect(row.getByTestId('board-check')).toHaveText(/[Bb]ehind on follow-ups/);
 	await expect(lead.getByTestId('board-alerts')).toBeVisible();
 });
 
@@ -195,13 +199,14 @@ test('at phone width the total carries its labels', async ({ page }) => {
 });
 
 test('onboarding a company makes the project and an Admin sees the notice @integration', async ({ page, browser }) => {
-	const company = f.companies.find((c) => c.owner_id === f.rep_a.id)!;
-	const person = f.people.find((p) => p.company_id === company.id)!;
+	// A company has no owner since 15 Dec: take the company of one of rep A's people.
+	const person = f.people.find((p) => p.owner_id === f.rep_a.id)!;
+	const company = f.companies.find((c) => c.id === person.company_id)!;
 	await signInAs(page, f.rep_a.email);
 	// The contact has had the discovery call.
 	const set = await page.request.post(`/api/sales/people/${person.id}/status`, { data: { code: 'DC' } });
 	expect(set.ok(), await set.text()).toBeTruthy();
-	await page.goto(`/sales/companies/${company.id}`);
+	await page.goto(`/companies/${company.id}`);
 	await hydrated(page);
 	await page.getByTestId('onboard-button').click();
 	const dialog = page.getByRole('dialog', { name: `Mark ${company.name} onboarded` });
@@ -217,8 +222,9 @@ test('onboarding a company makes the project and an Admin sees the notice @integ
 });
 
 test('choosing Company onboarded on the person page opens onboarding, not a plain status', async ({ page }) => {
-	const company = f.companies.find((c) => c.owner_id === f.rep_a.id)!;
-	const person = f.people.find((p) => p.company_id === company.id)!;
+	// A company has no owner since 15 Dec: take the company of one of rep A's people.
+	const person = f.people.find((p) => p.owner_id === f.rep_a.id)!;
+	const company = f.companies.find((c) => c.id === person.company_id)!;
 	await signInAs(page, f.rep_a.email);
 	const set = await page.request.post(`/api/sales/people/${person.id}/status`, { data: { code: 'DC' } });
 	expect(set.ok(), await set.text()).toBeTruthy();

@@ -1,7 +1,7 @@
 /**
  * Today as a sectioned table (sales tables, Lane E): the sections as group rows in Today's order,
  * a filter that keeps the sections, the Call column last and always there, an edited row that stays
- * in place marked "updated", the calling layout's queue that keeps following the WHOLE list under a
+ * in place marked "updated", the calling layout's queue bar that keeps following the WHOLE list under a
  * filter, and Today's phone rows at 390 px. Written 13 Dec, not run: the filter cases need the
  * server of Lane A (the `f` parameter on `GET /api/sales/today`).
  */
@@ -32,7 +32,13 @@ const rowNames = async (page: Page) => (await page.locator('[data-testid="table-
  */
 async function toTodayInTheApp(page: Page, waitingId: string) {
 	void waitingId;
-	// The menu's Today link (on a phone the call page hides the bottom bar, so it is followed without a pointer).
+	// The menu's Today link. On a phone the lead's own action bar stands where the app's menu was, and
+	// the outcome sheet covers the page, so Back to Leads (a client-side move: the outcome still waits)
+	// is followed without a pointer, and the menu is there.
+	if ((await page.locator('a[href="/sales/today"]').count()) === 0) {
+		await page.evaluate(() => document.querySelector<HTMLAnchorElement>('[data-testid="back-link"]')?.click());
+		await page.locator('a[href="/sales/today"]').first().waitFor({ state: 'attached' });
+	}
 	await page.evaluate(() => document.querySelector<HTMLAnchorElement>('a[href="/sales/today"]')?.click());
 	await expect(page).toHaveURL(/\/sales\/today/);
 	await hydrated(page);
@@ -101,7 +107,20 @@ test('a cell edited here stays in place, marked "updated"', async ({ page }) => 
 	await signInAs(page, f.rep_a.email);
 	await page.goto('/sales/today');
 	await hydrated(page);
-	const before = await rowNames(page);
+	// A short Today asks for fresh leads once and redraws when they land ("+6 new leads added"):
+	// take the list once it has settled, so only the edit is measured.
+	let before = await rowNames(page);
+	await expect
+		.poll(
+			async () => {
+				const now = await rowNames(page);
+				const same = JSON.stringify(now) === JSON.stringify(before);
+				before = now;
+				return same;
+			},
+			{ intervals: [2_000], timeout: 30_000 }
+		)
+		.toBe(true);
 	// Job title is not in Today's default columns (Name, Company, Why now, Last note, Call): show it first.
 	await page.getByTestId('columns-button').click();
 	await page.getByRole('checkbox', { name: 'Job title' }).check();
@@ -119,6 +138,10 @@ test('a cell edited here stays in place, marked "updated"', async ({ page }) => 
 
 test('under a filter the calling layout\'s queue still holds the whole list', async ({ page }) => {
 	await page.setViewportSize({ width: 1366, height: 768 });
+	// Opening Today asks for fresh leads when the day is short; they would land in the list after it
+	// is counted (since 15 Dec the unassigned people are shared out one by one). Today's own tests
+	// cover the top-up.
+	await page.route('**/api/sales/today/top-up', (r) => r.fulfill({ status: 200, json: { queued: false } }));
 	await signInAs(page, f.rep_a.email);
 	const whole = (await (await page.request.get('/api/sales/today')).json()) as { sections: { items: unknown[] }[]; done_today?: unknown[] };
 	const ids = new Set<string>();
@@ -136,7 +159,8 @@ test('under a filter the calling layout\'s queue still holds the whole list', as
 	await page.getByTestId('table-row').first().getByTestId('row-call').click();
 	// The lead's page takes `call=1` out of the address once it has started the call, so either form is right.
 	await expect(page).toHaveURL(/\/sales\/people\/[0-9a-f-]+\?(call=1&)?queue=today$/);
-	await expect(page.getByTestId('queue-column').getByTestId('queue-row')).toHaveCount(count);
+	// The bar counts the whole list ("Lead 1 of N"), not the filtered table.
+	await expect(page.getByTestId('queue-count')).toHaveText(new RegExp(`^Lead \\d+ of ${count}$`));
 	expect(requests.filter((u) => u.includes('f=')), 'the queue reads Today without filters').toEqual([]);
 });
 

@@ -3,12 +3,13 @@
 	 * Mark onboarded (design §11): the project name and the client contacts. Making the client and
 	 * the draft project happens on the server; nobody is invited.
 	 */
+	import { goto } from '$app/navigation';
 	import { postJson } from '$lib/api/client';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import { canSave, existingClient, existingText, ONBOARD_MESSAGES, preselected, requestBody, type OnboardCheck } from './onboard';
+	import { afterOnboard, canSave, DIFFERENT_COMPANY, existingClient, existingText, ONBOARD_MESSAGES, preselected, requestBody, SAME_COMPANY, type OnboardCheck } from './onboard';
 
 	let {
 		open = $bindable(false),
@@ -26,21 +27,21 @@
 	const existing = $derived(existingClient(check));
 	let projectName = $state('');
 	let contacts = $state<string[]>([]);
-	let useExisting = $state(true);
+	let useExisting = $state<boolean | null>(null);
 	let message = $state('');
 	const mutator = createMutator();
 
-	// Each time it opens: nothing typed yet, DC and MS people ticked, the existing client chosen.
+	// Each time it opens: nothing typed yet, DC and MS people ticked, no answer about a same-named client yet.
 	$effect(() => {
 		if (!open) return;
 		projectName = '';
 		contacts = preselected(check.people);
-		useExisting = true;
+		useExisting = null;
 		message = '';
 	});
 
 	const form = $derived({ projectName, contacts, useExisting });
-	const ready = $derived(canSave(form));
+	const ready = $derived(canSave(form, !!existing));
 
 	function toggle(id: string) {
 		contacts = contacts.includes(id) ? contacts.filter((c) => c !== id) : [...contacts, id];
@@ -50,14 +51,16 @@
 		event.preventDefault();
 		message = '';
 		if (!ready) return;
-		const result = await mutator.run<{ project_id: string }>(
+		const result = await mutator.run<{ project_id: string; client_company_id: string }>(
 			() => postJson(fetch, '/api/sales/onboard', requestBody(companyId, form, check)),
 			{
 				messages: ONBOARD_MESSAGES,
 				done: `${check.company_name} onboarded`,
-				onOk: (data) => {
+				onOk: async (data) => {
 					open = false;
 					if (data?.project_id) ondone?.(data.project_id);
+					// The company is a client now: its one page shows it (the same address, or the client it was merged into).
+					if (data?.client_company_id) await goto(afterOnboard(data.client_company_id), { invalidateAll: true });
 				}
 			}
 		);
@@ -67,7 +70,9 @@
 
 <Dialog bind:open title="Mark {check.company_name} onboarded" size="md" dismissible={!mutator.busy}>
 	<form onsubmit={save} novalidate>
-		<p class="lead">This makes {check.company_name} a client with a draft project. Nobody is invited yet.</p>
+		<p class="lead">
+			{check.is_client ? `This adds a draft project to ${check.company_name}.` : `This makes ${check.company_name} a client with a draft project.`} Nobody is invited yet.
+		</p>
 		<Field label="Project name">
 			{#snippet children(a)}
 				<input class="input" bind:value={projectName} maxlength="120" autocomplete="off" {...a.input} />
@@ -84,10 +89,17 @@
 			{/each}
 		</fieldset>
 		{#if existing}
-			<label class="contact existing">
-				<input type="checkbox" bind:checked={useExisting} />
-				<span>{existingText(existing)}</span>
-			</label>
+			<fieldset class="contacts existing" data-testid="same-name-client">
+				<legend class="label">{existingText(existing)}</legend>
+				<label class="contact">
+					<input type="radio" name="same-company" checked={useExisting === true} onchange={() => (useExisting = true)} data-testid="same-company" />
+					<span>{SAME_COMPANY}</span>
+				</label>
+				<label class="contact">
+					<input type="radio" name="same-company" checked={useExisting === false} onchange={() => (useExisting = false)} data-testid="different-company" />
+					<span>{DIFFERENT_COMPANY}</span>
+				</label>
+			</fieldset>
 		{/if}
 		<FormMessage {message} />
 		<div class="ui-dialog__actions">
@@ -119,6 +131,7 @@
 		color: var(--text-strong);
 	}
 	.existing {
+		margin-top: 0;
 		margin-bottom: var(--space-4);
 	}
 	.muted {

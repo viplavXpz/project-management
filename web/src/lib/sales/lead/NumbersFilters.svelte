@@ -2,7 +2,8 @@
 	/** The Numbers page's controls: the days, how to cut them, and the CSV of the same cut. */
 	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
 	import Field from '$lib/ui/Field.svelte';
-	import { CUTS, query, rangeOk, type By } from './numbers';
+	import { istToday } from '$lib/format';
+	import { CUTS, PRESETS, presetOf, presetRange, query, rangeOk, type By, type Preset } from './numbers';
 
 	let {
 		from = $bindable(''),
@@ -30,6 +31,15 @@
 	const valid = $derived(rangeOk(from, to));
 	const csv = $derived(`/api/sales/numbers.csv?${query({ from, to, by, repId })}`);
 
+	const today = istToday();
+	const preset = $derived(presetOf(from, to, today));
+	function choose(p: Preset) {
+		const r = presetRange(p, today);
+		from = r.from;
+		to = r.to;
+		onchange();
+	}
+
 	function picked(r: { start: string; end: string }) {
 		if (!r.start || !r.end) return;
 		from = r.start;
@@ -48,6 +58,15 @@
 			{/snippet}
 		</Field>
 	</div>
+	<!-- The usual periods in one press (UX review 7.4). -->
+	<div class="cell cut" role="group" aria-label="Quick days">
+		<span class="cut-label" aria-hidden="true">Quick</span>
+		<div class="cuts">
+			{#each PRESETS as p (p)}
+				<button type="button" class="btn quiet small choice" aria-pressed={preset === p} onclick={() => choose(p)} data-testid="numbers-preset">{p}</button>
+			{/each}
+		</div>
+	</div>
 	{#if canCut}
 		<!-- The cuts are in plain sight: Week and Rep first, as buttons (nobody has to open a list to
 		     find "by rep"). -->
@@ -57,7 +76,7 @@
 				{#each CUTS as c (c.value)}
 					<button
 						type="button"
-						class="cut-btn"
+						class="btn quiet small choice"
 						aria-pressed={by === c.value}
 						onclick={() => {
 							by = c.value;
@@ -68,7 +87,7 @@
 				{/each}
 			</div>
 		</div>
-		<a class="btn text csv" href={csv} download data-testid="numbers-csv">Download CSV</a>
+		<a class="btn quiet small csv" href={csv} download data-testid="numbers-csv">Download CSV</a>
 	{/if}
 </div>
 
@@ -96,26 +115,7 @@
 		flex-wrap: wrap;
 		gap: var(--space-1);
 	}
-	.cut-btn {
-		min-height: var(--hit);
-		padding: 0 var(--space-3);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-round);
-		background: none;
-		color: var(--text-2);
-		font: var(--t-label);
-		cursor: pointer;
-	}
-	.cut-btn[aria-pressed='true'] {
-		background: var(--surface-3);
-		border-color: var(--control-line);
-		color: var(--text-strong);
-	}
-	.cut-btn:focus-visible {
-		outline: 2px solid var(--focus);
-		outline-offset: 2px;
-	}
-	/* The CSV is a side task: a quiet text button at the end of the row. */
+	/* The CSV is a side task: a quiet button (an action, not a link: review 4.6) at the end of the row. */
 	.csv {
 		margin-left: auto;
 	}

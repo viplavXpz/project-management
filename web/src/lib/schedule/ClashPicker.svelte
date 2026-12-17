@@ -6,6 +6,7 @@
 	 * from the red stretch (three when the person's access would end: the same consent dialog as
 	 * after a drag). Only jobs the caller may give away are offered.
 	 */
+	import { istToday } from '$lib/format';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { formatRange } from './dates';
@@ -27,11 +28,21 @@
 
 	let message = $state('');
 	let attempt = $state(0);
-	const jobs = $derived(clash.jobs.slice(0, 8));
+	// UX 6.2: a job that has already ended is not offered: giving it away changes nothing now.
+	const today = istToday();
+	const live = $derived(clash.jobs.filter((b) => b.end >= today));
+	const ended = $derived(clash.jobs.length - live.length);
+	const jobs = $derived(live.slice(0, 8));
 
 	async function give(bar: BarModel, to: string) {
 		message = '';
-		const answer = await flow.submit(bar, { assignee: { from: clash.personId, to } });
+		// One click still gives it; the toast names what moved, with Undo for 10 seconds.
+		const name = free(bar).find((p) => p.id === to)?.name ?? 'them';
+		const from = clash.personId;
+		const answer = await flow.submit(bar, { assignee: { from, to } }, [], undefined, {
+			said: `${bar.name} given to ${name}`,
+			undo: () => void flow.submit(bar, { assignee: { from: to, to: from } }, [], undefined, { said: `${bar.name} is back with ${clash.person}` })
+		});
 		if (answer?.kind === 'refused') {
 			message = answer.message;
 			attempt++;
@@ -41,7 +52,7 @@
 	}
 </script>
 
-<Dialog bind:open title={`${clash.person}: ${clash.jobs.length} jobs, ${formatRange(clash.start, clash.end)}`} size="md">
+<Dialog bind:open title={`${clash.person}: ${clash.jobs.length} at once, ${formatRange(clash.start, clash.end)}`} size="md">
 	<ul class="jobs" data-testid="clash-jobs">
 		{#each jobs as bar (bar.key)}
 			{@const people = bar.canAssign ? free(bar) : []}
@@ -62,7 +73,8 @@
 			</li>
 		{/each}
 	</ul>
-	{#if clash.jobs.length > jobs.length}<p class="meta">And {clash.jobs.length - jobs.length} more. Give some of these away first.</p>{/if}
+	{#if live.length > jobs.length}<p class="meta">And {live.length - jobs.length} more. Give some of these away first.</p>{/if}
+	{#if ended > 0}<p class="meta">{ended === 1 ? '1 of these has' : `${ended} of these have`} ended already, so {ended === 1 ? 'it is' : 'they are'} not offered.</p>{/if}
 	<FormMessage {message} {attempt} />
 	<div class="ui-dialog__actions">
 		<button type="button" class="btn quiet" onclick={() => (open = false)}>Close</button>

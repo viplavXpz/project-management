@@ -407,7 +407,7 @@
 	.link-row .input {
 		flex: 1 1 14rem;
 		min-width: 0;
-		min-height: 44px;
+		min-height: var(--hit);
 	}
 	.hint.emphasis {
 		color: var(--text-strong);

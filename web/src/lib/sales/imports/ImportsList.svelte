@@ -1,5 +1,6 @@
 <script lang="ts">
 	/** The imports so far, newest first. */
+	import { dayAt } from '$lib/format';
 	import List from '$lib/ui/List.svelte';
 	import ListRow from '$lib/ui/ListRow.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
@@ -9,8 +10,7 @@
 
 	let { imports }: { imports: ImportView[] } = $props();
 
-	const day = (iso: string) =>
-		new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+	const day = (iso: string) => dayAt(iso);
 
 	function detail(i: ImportView): string {
 		const bits = [i.source === 'apollo' ? 'Apollo' : (i.file_name ?? 'File'), day(i.created_at)];
@@ -23,7 +23,7 @@
 
 <List label="Past imports" count={imports.length} testid="imports-list">
 	{#each imports as i (i.id)}
-		<ListRow name={i.list_name ?? 'Import'} href={`/sales/imports/${i.id}`} detail={detail(i)} action={{ label: 'Open', name: `Open ${i.list_name ?? 'import'}`, href: `/sales/imports/${i.id}` }} testid="import-row">
+		<ListRow name={i.list_name ?? 'Import'} statusWidth="13rem" href={`/sales/imports/${i.id}`} detail={detail(i)} action={{ label: 'Open', name: `Open ${i.list_name ?? 'import'}`, href: `/sales/imports/${i.id}` }} testid="import-row">
 			{#snippet status()}
 				{#if i.state === 'running'}<Status kind="in_progress" text={`${n(i.done)} of ${n(i.total)}`} />
 				{:else if i.state === 'done' && i.created === 0}<Status kind="at_risk" text="Finished, nothing added" />

@@ -578,7 +578,7 @@ async fn pdf_html_escapes_every_value(pool: PgPool) {
         .execute(&w.h.db.admin)
         .await
         .unwrap();
-    sqlx::query("update app.client_companies set name = 'Kes<i>trel</i>'")
+    sqlx::query("update app.companies set name = 'Kes<i>trel</i>'")
         .execute(&w.h.db.admin)
         .await
         .unwrap();

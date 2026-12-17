@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { COMPANY_COLUMN_IDS, assignOne, companyColumns, countryChoices, dayText, moveSentence, patchField, peopleText, refusalText, type CompanyRow } from './columns';
+import { COMPANY_COLUMN_IDS, companyColumns, countryChoices, dayText, patchField, peopleText, refusalText, stageChoice, withStage, type CompanyRow } from './columns';
 
-const reps = [
-	{ value: 'u-rina', label: 'Rina' },
-	{ value: 'u-arjun', label: 'Arjun' }
-];
 const company: CompanyRow = {
 	id: 'c1',
 	name: 'Brightleaf',
@@ -13,60 +9,60 @@ const company: CompanyRow = {
 	country: 'AE',
 	segment: 'Audio',
 	sub_segment: null,
-	client_company_id: null,
+	client_since: null,
 	people_count: 4,
-	owner_id: 'u-arjun',
-	owner_name: 'Arjun'
+	rep_count: 2
 };
 
 describe('the columns', () => {
-	it('are the contract ten for the sales lead, in order', () => {
-		const ids = companyColumns({ seeAll: true, canAssign: true, reps }).map((c) => c.id);
+	it('are the contract eleven, in order, with Stage and Reps and no Owner', () => {
+		const ids = companyColumns({}).map((c) => c.id);
 		expect(ids).toEqual([...COMPANY_COLUMN_IDS]);
-	});
-
-	it('have no Owner for a rep', () => {
-		const ids = companyColumns({ seeAll: false, canAssign: false, reps: [] }).map((c) => c.id);
 		expect(ids).not.toContain('owner');
-		expect(ids).toHaveLength(9);
+		expect(ids).toHaveLength(11);
 	});
 
-	it('start with Name, People, Open leads, Owner, Country', () => {
-		const cols = companyColumns({ seeAll: true, canAssign: true, reps });
-		expect(cols.filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id)).toEqual(['name', 'people', 'open_leads', 'owner', 'country']);
+	it('start with Name, Stage, People, Reps, Open leads, Country', () => {
+		const cols = companyColumns({});
+		expect(cols.filter((c) => c.alwaysShown || c.defaultShown).map((c) => c.id)).toEqual(['name', 'stage', 'people', 'reps', 'open_leads', 'country']);
 	});
 
-	it('edit Name, Website, Location, Country, Segment and Owner, and nothing the tool works out', () => {
-		const edit = companyColumns({ seeAll: true, canAssign: true, reps })
+	it('edit Name, Website, Location, Country and Segment, and nothing the tool works out', () => {
+		const edit = companyColumns({})
 			.filter((c) => c.editable)
 			.map((c) => c.id);
-		expect(edit.sort()).toEqual(['country', 'location', 'name', 'owner', 'segment', 'website']);
-	});
-
-	it('leave Owner unedited for who may not move companies by hand', () => {
-		const owner = companyColumns({ seeAll: true, canAssign: false, reps }).find((c) => c.id === 'owner')!;
-		expect(owner.editable).toBe(false);
+		expect(edit.sort()).toEqual(['country', 'location', 'name', 'segment', 'website']);
 	});
 
 	it('edit nothing in a preview', () => {
-		expect(companyColumns({ seeAll: true, canAssign: true, reps, editable: false }).some((c) => c.editable)).toBe(false);
+		expect(companyColumns({ editable: false }).some((c) => c.editable)).toBe(false);
 	});
 
 	it('switch sorting and filtering off for the previous server', () => {
-		const cols = companyColumns({ seeAll: true, canAssign: true, reps, legacy: true });
+		const cols = companyColumns({ legacy: true });
 		expect(cols.some((c) => c.sortable || c.filterable)).toBe(false);
-		expect(companyColumns({ seeAll: true, canAssign: true, reps }).every((c) => c.sortable && c.filterable)).toBe(true);
+		expect(companyColumns({}).every((c) => c.sortable && c.filterable)).toBe(true);
 	});
 
-	it('show an Owner change at once, with the rep named', () => {
-		const owner = companyColumns({ seeAll: true, canAssign: true, reps }).find((c) => c.id === 'owner')!;
-		expect(owner.toPatch?.('u-rina', company)).toEqual({ owner_id: 'u-rina', owner_name: 'Rina' });
-		expect(owner.toPatch?.('', company)).toEqual({ owner_id: null, owner_name: null });
-		expect(owner.text?.({ ...company, owner_name: null })).toBe('Unassigned');
+	it('say Prospect or Client from when it became a client', () => {
+		const stage = companyColumns({}).find((c) => c.id === 'stage')!;
+		expect(stage.text?.(company)).toBe('Prospect');
+		expect(stage.value?.(company)).toBe('prospect');
+		expect(stage.text?.({ ...company, client_since: '2026-12-01T00:00:00Z' })).toBe('Client');
+		expect(stage.value?.({ ...company, client_since: '2026-12-01T00:00:00Z' })).toBe('client');
+		expect(stage.options?.map((o) => o.label)).toEqual(['Prospect', 'Client']);
+	});
+
+	it('show the number of reps, read-only', () => {
+		const reps = companyColumns({}).find((c) => c.id === 'reps')!;
+		expect(reps.label).toBe('Reps');
+		expect(reps.editable).toBe(false);
+		expect(reps.text?.(company)).toBe('2');
+		expect(reps.text?.({ ...company, rep_count: undefined })).toBe('');
 	});
 
 	it('read the counts and dates the previous list does not send as empty, not as a lie', () => {
-		const cols = companyColumns({ seeAll: false, canAssign: false, reps: [] });
+		const cols = companyColumns({});
 		expect(cols.find((c) => c.id === 'open_leads')!.text?.(company)).toBe('');
 		expect(cols.find((c) => c.id === 'last_activity')!.text?.(company)).toBe('');
 		expect(cols.find((c) => c.id === 'open_leads')!.text?.({ ...company, open_leads: 0 })).toBe('0');
@@ -74,17 +70,20 @@ describe('the columns', () => {
 });
 
 describe('words and bodies', () => {
-	it('says what moves before saving', () => {
-		expect(moveSentence(company, 'Rina')).toBe('Moves 4 people at Brightleaf to Rina');
-		expect(moveSentence({ name: 'Solo', people_count: 1 }, 'Rina')).toBe('Moves 1 person at Solo to Rina');
-		expect(moveSentence({ name: 'Empty', people_count: 0 }, 'Rina')).toBe('Moves Empty to Rina');
-		expect(moveSentence(company, null)).toBe('Leaves 4 people at Brightleaf with no owner');
+	it('counts people', () => {
 		expect(peopleText(1)).toBe('1 person');
+		expect(peopleText(4)).toBe('4 people');
 	});
 
-	it('moves one company with the existing assign body, "" being the pool', () => {
-		expect(assignOne('c1', 'u-rina')).toEqual({ person_ids: [], company_ids: ['c1'], to: 'u-rina' });
-		expect(assignOne('c1', '')).toEqual({ person_ids: [], company_ids: ['c1'], to: null });
+	it('reads the stage filter, and sets it without losing the others', () => {
+		const country = { column: 'country', cond: 'any_of', values: ['IN'] };
+		expect(stageChoice([])).toBe('all');
+		expect(stageChoice([country, { column: 'stage', cond: 'any_of', values: ['client'] }])).toBe('client');
+		expect(stageChoice([{ column: 'stage', cond: 'any_of', values: ['prospect'] }])).toBe('prospect');
+		expect(stageChoice([{ column: 'stage', cond: 'any_of', values: ['prospect', 'client'] }])).toBe('all');
+		expect(withStage([country], 'prospect')).toEqual([country, { column: 'stage', cond: 'any_of', values: ['prospect'] }]);
+		expect(withStage([{ column: 'stage', cond: 'any_of', values: ['prospect'] }, country], 'client')).toEqual([country, { column: 'stage', cond: 'any_of', values: ['client'] }]);
+		expect(withStage([{ column: 'stage', cond: 'any_of', values: ['prospect'] }, country], 'all')).toEqual([country]);
 	});
 
 	it('sends a text or choice cell to the company field of the same name only', () => {
@@ -92,6 +91,7 @@ describe('words and bodies', () => {
 		expect(patchField('country')).toBe('country');
 		expect(patchField('people')).toBeNull();
 		expect(patchField('owner')).toBeNull();
+		expect(patchField('stage')).toBeNull();
 	});
 
 	it('writes a day as "Mon 14 Dec" and nothing as nothing', () => {

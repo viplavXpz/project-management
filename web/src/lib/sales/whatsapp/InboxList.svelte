@@ -58,7 +58,7 @@
 	</div>
 	<nav class="filters" aria-label="Inbox channel">
 		{#each CHANNELS as c (c.label)}
-			<a class="chip" href={href({ channel: c.value, person: null })} aria-current={c.value === channel ? 'true' : undefined}>{c.label}</a>
+			<a class="btn quiet small choice" href={href({ channel: c.value, person: null })} aria-current={c.value === channel ? 'true' : undefined}>{c.label}</a>
 		{/each}
 	</nav>
 
@@ -104,19 +104,6 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-1);
-	}
-	.chip {
-		padding: var(--space-1) var(--space-3);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-round);
-		color: var(--text-2);
-		text-decoration: none;
-		font: var(--t-label);
-	}
-	.chip[aria-current='true'] {
-		background: var(--surface-3);
-		color: var(--text-strong);
-		border-color: var(--control-line);
 	}
 	.show {
 		display: flex;
@@ -178,7 +165,7 @@
 		border-bottom: 1px solid var(--border);
 		text-decoration: none;
 		color: var(--text);
-		min-height: 44px;
+		min-height: var(--hit);
 	}
 	.row:hover {
 		background: var(--surface-2);

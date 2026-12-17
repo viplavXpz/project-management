@@ -1,4 +1,5 @@
 /** Words of the Today page (design §7.1). */
+import { dayAndClock } from '$lib/format';
 import { localTime } from '../people/local-time';
 
 /** "18 of 50 called today"; at the target, "50 of 50 called today. Target reached." */
@@ -35,8 +36,10 @@ export function isShort(today: Listed): boolean {
 // ---- Today as one queue (sales redesign, Part 3) ----
 
 const HEADINGS: Record<string, string> = {
-	due: 'Late and due',
-	timed: 'Call back at a set time',
+	replied: 'Replied',
+	// One name with Today's table (review 8.8).
+	due: 'Follow-ups due',
+	timed: 'Timed call-backs',
 	retry: 'Try again',
 	fresh: 'Fresh'
 };
@@ -62,6 +65,28 @@ export function toCallLine(waiting: number): string {
 	return `${waiting} to call today`;
 }
 
+/** "14 leads ready": who is listed now, said apart from the day's goal (review 8.5). */
+export function readyLine(waiting: number): string {
+	return `${waiting} ${waiting === 1 ? 'lead' : 'leads'} ready`;
+}
+
+/** "Goal: 50 calls · 18 called": the day's goal, with how far the rep is. */
+export function goalLine(called: number, target: number): string {
+	return `Goal: ${target} ${target === 1 ? 'call' : 'calls'} · ${called} called`;
+}
+
+/** "+6 new leads added" when Today is read again with people it did not list before. */
+export function addedLine(added: number): string {
+	return added > 0 ? `+${added} new ${added === 1 ? 'lead' : 'leads'} added` : '';
+}
+
+/** How many of `now`'s people `before` did not list (both lists of person ids). */
+export function newlyListed(before: ReadonlySet<string>, now: Iterable<string>): number {
+	let n = 0;
+	for (const id of now) if (!before.has(id)) n++;
+	return n;
+}
+
 /** How full the thin bar is, 0 to 100. */
 export function progressPercent(called: number, target: number): number {
 	if (target <= 0 || called <= 0) return 0;
@@ -84,11 +109,12 @@ export function statusName(defs: { code: string; label: string }[], code: string
 	return defs.find((d) => d.code === code)?.label ?? '';
 }
 
-/** Minutes after midnight of "11:20 am", or null. */
+/** Minutes after midnight of "11:20" (the 24-hour clock) or "11:20 am", or null. */
 export function clockMinutes(text: string): number | null {
-	const m = /^(\d{1,2}):(\d{2})\s*(am|pm)$/i.exec(text.trim());
+	const m = /^(\d{1,2}):(\d{2})\s*(am|pm)?$/i.exec(text.trim());
 	if (!m) return null;
-	return ((Number(m[1]) % 12) + (m[3].toLowerCase() === 'pm' ? 12 : 0)) * 60 + Number(m[2]);
+	const h = m[3] ? (Number(m[1]) % 12) + (m[3].toLowerCase() === 'pm' ? 12 : 0) : Number(m[1]);
+	return h * 60 + Number(m[2]);
 }
 
 /** Their time is worth a word only when it is not the rep's own (a minute apart is the same). */
@@ -112,18 +138,11 @@ export function triesLine(tries: number, max: number | null | undefined): string
 	return tries > 0 && max ? `${tries} of ${max}` : '';
 }
 
-/** What a person called today was set to: "Call back, follow up Mon 14 Dec 10:30". */
+/** What a person called today was set to: "Call back, follow up Mon 14 Dec, 10:30". */
 export function doneLine(d: { status_label?: string | null; follow_up_on?: string | null; follow_up_time?: string | null }): string {
 	if (!d.status_label) return '';
 	if (!d.follow_up_on) return d.status_label;
-	const [y, m, day] = d.follow_up_on.split('-').map(Number);
-	const when = new Date(Date.UTC(y, m - 1, day, 12)).toLocaleDateString('en-GB', {
-		weekday: 'short',
-		day: 'numeric',
-		month: 'short',
-		timeZone: 'UTC'
-	});
-	return `${d.status_label}, follow up ${when}${d.follow_up_time ? ` ${d.follow_up_time.slice(0, 5)}` : ''}`;
+	return `${d.status_label}, follow up ${dayAndClock(d.follow_up_on, d.follow_up_time)}`;
 }
 
 /** The first person in the queue other than `current`: where Save and next goes after an outcome
@@ -157,7 +176,7 @@ function bareReason(reason: string): string {
  *  called ("new" repeats the heading) and for a try (the detail says "try 2 of 5"). */
 export function rowDate(reason: string): string {
 	const r = bareReason(reason);
-	if (r === '' || r === 'new' || /^attempt \d+ of \d+$/.test(r)) return '';
+	if (r === '' || r === 'new' || /^attempt \d+ of \d+$/.test(r) || r.startsWith('Replied ')) return '';
 	return r === 'today' ? 'Today' : r;
 }
 
@@ -177,7 +196,11 @@ export function rowDetail(row: RowFacts, repZone: string, now: Date = new Date()
 		: '';
 	const note = lastNoteLine(row.last_note, 90);
 	const covering = COVERING.exec(row.reason)?.[1] ?? '';
-	const parts = fresh
+	// A reply says so first: "Replied on WhatsApp 1 day ago · Nord Home · “Is Thursday good?”".
+	const replied = reason.startsWith('Replied ') ? reason : '';
+	const parts = replied
+		? [replied, row.company_name, theirs, note ? `“${note}”` : '', covering]
+		: fresh
 		? [row.job_title, row.company_name, theirs, covering]
 		: [row.company_name, attempt ? `try ${attempt[1]} of ${attempt[2]}` : '', theirs, note ? `“${note}”` : '', covering];
 	return parts.filter(Boolean).join(' · ');

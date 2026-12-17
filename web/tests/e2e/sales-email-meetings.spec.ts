@@ -67,14 +67,14 @@ async function lead(request: APIRequestContext, email = 'anita@brightleaf.exampl
 }
 
 /**
- * Connect Google as a rep does: from the person's Email tab (a rep has no settings page), back on
- * that tab, where the composer now shows.
+ * Connect Google as a rep does: from the Email box in the person's Activity (a rep has no settings
+ * page), back on that box, where the composer now shows.
  */
 async function connect(page: Page, email: string, personId: string) {
 	await fakeConsent(page, email);
 	await page.goto(`/sales/people/${personId}`);
 	await hydrated(page);
-	await page.getByRole('tab', { name: 'Email' }).click();
+	await page.getByTestId('compose-email').click();
 	await page.getByTestId('email-tab').getByTestId('connect-google-button').click();
 	await expect(page).toHaveURL(new RegExp(`/sales/people/${personId}\\?tab=email&google=connected$`));
 	await hydrated(page);
@@ -92,7 +92,7 @@ test('Connect Google is a real page load of our own address, never a data reques
 	await signInAs(page, f.rep_a.email);
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	await page.getByRole('tab', { name: 'Email' }).click();
+	await page.getByTestId('compose-email').click();
 	const button = page.getByTestId('email-tab').getByTestId('connect-google-button');
 	await button.hover();
 	const [req] = await Promise.all([
@@ -138,17 +138,19 @@ test('send an email from a template @integration', async ({ page, request }) => 
 	const p = await lead(request);
 	await signInAs(page, f.rep_a.email);
 	await connect(page, f.rep_a.email, p.id);
-	await page.getByRole('tab', { name: 'Email' }).click();
+	await page.getByTestId('compose-email').click();
 	const tab = page.getByTestId('email-tab');
-	await expect(tab.getByTestId('email-empty')).toBeVisible();
+	// Nothing has been sent to this lead yet: no email in Activity.
+	const mails = page.getByTestId('activity').locator('[data-kind="email"]');
+	await expect(mails).toHaveCount(0);
 	await expect(tab.getByTestId('email-send')).toBeDisabled();
 	await expect(tab.getByTestId('email-send-why')).toHaveText('Add a subject.');
 	await tab.getByTestId('email-subject').fill('Films for Brightleaf');
 	await tab.getByTestId('email-body').fill('Hi Anita,\nHere is our reel.');
 	await tab.getByTestId('email-send').click();
 	await expect(page.getByText('Email sent to anita@brightleaf.example')).toBeVisible();
-	await expect(tab.getByTestId('email-thread')).toHaveCount(1);
-	await expect(tab.getByTestId('email-message')).toContainText('Here is our reel.');
+	await expect(mails).toHaveCount(1);
+	await expect(mails).toContainText('Here is our reel.');
 });
 
 test('a reply appears in the Inbox @integration', async ({ page, request }) => {
@@ -164,8 +166,8 @@ test('a reply appears in the Inbox @integration', async ({ page, request }) => {
 	await expect(page.getByTestId('inbox-row').filter({ hasText: p.name }).first()).toBeVisible();
 	await page.goto(`/sales/people/${p.id}`);
 	await hydrated(page);
-	await page.getByRole('tab', { name: 'Email' }).click();
-	await expect(page.getByTestId('email-message').filter({ hasText: 'call me Thursday' })).toBeVisible();
+	await page.getByTestId('compose-email').click();
+	await expect(page.getByTestId('activity').locator('[data-kind="email"]').filter({ hasText: 'call me Thursday' })).toBeVisible();
 });
 
 test('send the brochure from the wrap-up card @integration', async ({ page, request }) => {
@@ -174,9 +176,11 @@ test('send the brochure from the wrap-up card @integration', async ({ page, requ
 	await signInAs(page, f.lead.email);
 	await page.goto('/settings/sales/email');
 	await hydrated(page);
+	// UX 1.2: a list page; the brochure template's Edit panel holds its file (saved at once).
+	await page.getByTestId('email-template-row').filter({ hasText: 'Xperienz brochure' }).getByRole('button', { name: 'Xperienz brochure', exact: true }).click();
 	await page
+		.getByTestId('email-panel')
 		.getByTestId('brochure-file')
-		.first()
 		.setInputFiles({ name: 'Xperienz brochure.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 brochure') });
 	await expect(page.getByText('File: Xperienz brochure.pdf')).toBeVisible();
 	// The rep sends it after a call.
@@ -217,7 +221,7 @@ test('a meeting booked on the wrap-up card shows as MS on the card and is what i
 	// The card now says what will be saved: MS with the meeting, not CB tomorrow.
 	await expect(card.getByTestId('status-MS')).toHaveAttribute('aria-pressed', 'true');
 	await expect(card.getByTestId('status-CB')).toHaveAttribute('aria-pressed', 'false');
-	await expect(card.getByTestId('status-detail')).toContainText(/Meeting .*\d{4}/);
+	await expect(card.getByTestId('status-detail')).toContainText(/Meeting .*\d{2}:\d{2}/);
 	await card.getByTestId('wrapup-save').click();
 	await expect(card).toHaveCount(0);
 	const after = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as {

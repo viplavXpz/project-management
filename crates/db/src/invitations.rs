@@ -1051,3 +1051,33 @@ pub async fn role_caps(conn: &mut PgConnection, role: RoleId) -> Result<Vec<Stri
         .fetch_all(conn)
         .await
 }
+
+/// A pending studio invitation for a person who already has an account (a freelancer made a
+/// staff member): it lets them link Google at their first staff sign-in, which needs one for
+/// exactly their email. Any earlier pending invitation of theirs is superseded. Nothing is sent.
+pub async fn issue_staff_link(
+    conn: &mut PgConnection,
+    actor: UserId,
+    user: UserId,
+    email: &str,
+    role: RoleId,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    if let Some((pending, _)) = pending_for(conn, user.as_uuid(), None).await? {
+        supersede(conn, pending, now).await?;
+    }
+    Ok(insert_invitation(
+        conn,
+        &NewInvitation {
+            side: "studio",
+            identifier: email,
+            user: user.as_uuid(),
+            role,
+            project: None,
+            invited_by: actor,
+        },
+        now + ttl(),
+    )
+    .await?
+    .is_some())
+}

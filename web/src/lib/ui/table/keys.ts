@@ -88,11 +88,13 @@ export function resizeKey(e: KeyLike): 1 | -1 | null {
 /** The first times a person opens a table, this one line says how to use it (visible, under the toolbar). */
 export const HINT_TIMES = 3;
 
-export function keysLine(o: { editable: boolean; selectable: boolean; rowNoun: string }): string {
+export function keysLine(o: { editable: boolean; selectable: boolean; rowNoun: string; rowAction?: boolean }): string {
 	const tick = o.selectable ? ' Space ticks the row.' : '';
+	// Review 13.1: the row's own button (Today's Call) is a key, not a Tab stop.
+	const act = o.rowAction ? ` Shift+Enter presses the ${o.rowNoun}'s button.` : '';
 	return o.editable
-		? `Click a cell to pick it. Enter changes it (or opens the ${o.rowNoun} when it cannot be changed), Ctrl+Enter opens the ${o.rowNoun}, arrows move.${tick}`
-		: `Arrows move. Enter or Ctrl+Enter opens the ${o.rowNoun}.${tick}`;
+		? `Click a cell to pick it. Enter changes it (or opens the ${o.rowNoun} when it cannot be changed), Ctrl+Enter opens the ${o.rowNoun}, arrows move.${tick}${act}`
+		: `Arrows move. Enter or Ctrl+Enter opens the ${o.rowNoun}.${tick}${act}`;
 }
 
 /** Shown while it has been seen fewer than `HINT_TIMES` times and was not put away. */

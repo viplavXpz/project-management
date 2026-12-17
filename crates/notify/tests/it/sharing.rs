@@ -32,7 +32,7 @@ async fn the_lead_hears_of_an_artists_share_in_the_app_only(pool: PgPool) {
             .unwrap();
         let (milestone, company): (String, String) = sqlx::query_as(
             "select m.name, c.name from app.milestones m join app.projects p on p.id = m.project_id \
-             join app.client_companies c on c.id = p.client_company_id where m.id = $1",
+             join app.companies c on c.id = p.client_company_id where m.id = $1",
         )
         .bind(w.milestone.as_uuid())
         .fetch_one(&w.db.admin)

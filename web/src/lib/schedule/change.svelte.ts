@@ -72,7 +72,9 @@ export class ChangeFlow {
 		bar: FlowBar,
 		parts: ChangeParts,
 		accept: Consent[] = [],
-		crossing?: CrossingChoice
+		crossing?: CrossingChoice,
+		/** UX 6.2: the toast's own words ("Colour pass given to Lena") and its Undo. */
+		done: { said?: string; undo?: () => void } = {}
 	): Promise<Answer | null> {
 		const was = this.pending?.crossing;
 		const got: { answer: Answer | null; shifted: number } = { answer: null, shifted: 0 };
@@ -108,8 +110,8 @@ export class ChangeFlow {
 		switch (a.kind) {
 			case 'applied': {
 				this.#host.refresh();
-				const said = a.requested && was ? askedSentence(was) : a.recorded && was ? recordedSentence(was) : savedSentence(bar.name, got.shifted);
-				toast(said);
+				const said = a.requested && was ? askedSentence(was) : a.recorded && was ? recordedSentence(was) : (done.said ?? savedSentence(bar.name, got.shifted));
+				toast(said, done.undo && !a.requested && !a.recorded ? { undo: done.undo, ms: 10_000 } : 'ok');
 				const texts = warningSentences(a.warnings, this.#host.names(), this.#host.itemNames(), this.#host.free);
 				// A warning is not a failure: the change is saved. Ones that name people wait to be dismissed.
 				texts.forEach((t, i) => toast(t, 'warning', a.warnings[i] && staysUntilDismissed(a.warnings[i]) ? 0 : 8000));

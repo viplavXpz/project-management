@@ -48,12 +48,15 @@ fn exempt(path: &str) -> bool {
 }
 
 /// Plan 7's endpoints that providers and mail programs post to: the SES (SNS) and WhatsApp
-/// webhooks, checked by signature, and one-click unsubscribe (RFC 8058), checked by its token.
+/// webhooks, checked by signature, and one-click unsubscribe (RFC 8058), checked by its token;
+/// and Apollo's numbers (15 Dec 2026), checked by the single-use token in the address.
 /// None reads a cookie, so the cross-site guard protects nothing there, and a webmail page or
 /// a provider cannot change its headers or body: they skip the guard and the JSON-string check
 /// (the webhook strips control characters from what it keeps, `notify::webhooks::meta`).
 pub fn provider_post(path: &str) -> bool {
-    path.starts_with("/api/hooks/") || path == "/api/notify/unsubscribe"
+    path.starts_with("/api/hooks/")
+        || path == "/api/notify/unsubscribe"
+        || path.starts_with("/api/sales/apollo/numbers/")
 }
 
 /// A GET that writes (an audit entry, an allowance): the CSV history export and the

@@ -487,6 +487,12 @@ pub async fn ensure_company(
     if let Some(id) = companies.get(&key) {
         return Ok(Some(*id));
     }
+    // The company's own city (Apollo's organization), else the person's, as before.
+    let company_location = row
+        .company_facts
+        .as_ref()
+        .and_then(|f| f.location.clone())
+        .or_else(|| row.location.clone());
     let nk = name_key(name);
     // Candidates share the start of the name; the key decides.
     let prefix: String = nk
@@ -498,9 +504,10 @@ pub async fn ensure_company(
         .replace('%', "\\%")
         .replace('_', "\\_");
     let candidates: Vec<CompanyCandidate> = sqlx::query_as(
-        "select id, name, website, location, segment, sub_segment from app.sales_companies \
-         where studio_id = $1 and lower(name) like $2 || '%' \
-         order by created_at, id limit 100",
+        "select c.id, c.name, c.website, c.location, s.segment, s.sub_segment \
+         from app.companies c left join app.company_sales s on s.company_id = c.id \
+         where c.studio_id = $1 and lower(c.name) like $2 || '%' and c.client_since is null \
+         order by c.created_at, c.id limit 100",
     )
     .bind(ctx.job.studio_id)
     .bind(&prefix)
@@ -523,46 +530,43 @@ pub async fn ensure_company(
             for x in writes {
                 match x {
                     CompanyWrite::Website(v) => w = Some(v),
-                    CompanyWrite::Location(v) => l = Some(v),
+                    CompanyWrite::Location(v) => l = Some(company_location.clone().unwrap_or(v)),
                     CompanyWrite::Segment(v) => s = Some(v),
                     CompanyWrite::SubSegment(v) => ss = Some(v),
                 }
             }
-            sqlx::query(
-                "update app.sales_companies set \
-                   website = coalesce(nullif(btrim(website), ''), $2, website), \
-                   location = coalesce(nullif(btrim(location), ''), $3, location), \
-                   segment = coalesce(nullif(btrim(segment), ''), $4, segment), \
-                   sub_segment = coalesce(nullif(btrim(sub_segment), ''), $5, sub_segment), \
-                   updated_at = $6 where id = $1",
-            )
-            .bind(id)
-            .bind(w)
-            .bind(l)
-            .bind(s)
-            .bind(ss)
-            .bind(ctx.now)
-            .execute(&mut *conn)
-            .await?;
+            // Filled where empty, through the definer function of 0097.
+            sqlx::query("select app.company_import_fill($1, $2, $3, $4, $5, $6)")
+                .bind(id)
+                .bind(w)
+                .bind(l)
+                .bind(s)
+                .bind(ss)
+                .bind(ctx.now)
+                .execute(&mut *conn)
+                .await?;
         }
+        fill_company_facts(conn, ctx, id, row).await?;
         companies.insert(key, id);
         return Ok(Some(id));
     }
-    let id: Uuid = sqlx::query_scalar(
-        "insert into app.sales_companies \
-           (studio_id, name, website, location, country, segment, sub_segment, created_at, updated_at) \
-         values ($1, $2, $3, $4, $5::text::char(2), $6, $7, $8, $8) returning id",
-    )
-    .bind(ctx.job.studio_id)
-    .bind(name)
-    .bind(&row.website)
-    .bind(&row.location)
-    .bind(row.country())
-    .bind(&row.segment)
-    .bind(&row.sub_segment)
-    .bind(ctx.now)
-    .fetch_one(&mut *conn)
-    .await?;
+    // A prospect, even when a client has the name: a person merges them, never the machine.
+    let id: Uuid =
+        sqlx::query_scalar("select app.company_import_create($1, $2, $3, $4, $5, $6, $7)")
+            .bind(name)
+            .bind(&row.website)
+            .bind(&company_location)
+            .bind(
+                row.company_facts
+                    .as_ref()
+                    .and_then(|f| f.country.clone())
+                    .or_else(|| row.country()),
+            )
+            .bind(&row.segment)
+            .bind(&row.sub_segment)
+            .bind(ctx.now)
+            .fetch_one(&mut *conn)
+            .await?;
     sqlx::query(
         "insert into app.sales_import_companies (company_id, job_id, studio_id) values ($1, $2, $3) \
          on conflict do nothing",
@@ -572,12 +576,39 @@ pub async fn ensure_company(
     .bind(ctx.job.studio_id)
     .execute(&mut *conn)
     .await?;
+    fill_company_facts(conn, ctx, id, row).await?;
     companies.insert(key, id);
     Ok(Some(id))
 }
 
+/// The row's company facts (Apollo's free answer) onto the company, each where it has none,
+/// through the definer function of 0104.
+async fn fill_company_facts(
+    conn: &mut PgConnection,
+    ctx: &Ctx<'_>,
+    company: Uuid,
+    row: &MappedRow,
+) -> Result<(), sqlx::Error> {
+    let Some(f) = row.company_facts.as_ref().filter(|f| !f.is_empty()) else {
+        return Ok(());
+    };
+    sqlx::query("select app.company_import_facts($1, $2, $3, $4, $5, $6, $7, $8, $9)")
+        .bind(company)
+        .bind(&f.location)
+        .bind(&f.country)
+        .bind(&f.linkedin_url)
+        .bind(&f.phone)
+        .bind(f.founded_year.map(i32::from))
+        .bind(&f.naics_code)
+        .bind(&f.sic_code)
+        .bind(ctx.now)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 /// Make a person from a row: their company (found or made), their numbers, a timeline entry,
-/// the list. A person at a company that has an owner goes to that owner (the database sets it).
+/// the list. A new person is unassigned, wherever they work: Top up hands people out (15 Dec).
 pub async fn create_person(
     conn: &mut PgConnection,
     ctx: &Ctx<'_>,
@@ -589,10 +620,13 @@ pub async fn create_person(
     let studio = ctx.studio();
     let company = ensure_company(conn, ctx, companies, row).await?;
     let country = row.country();
-    let time_zone = country
-        .as_deref()
-        .and_then(zone_for_country)
-        .map(str::to_string);
+    // The source's own zone when it gave a real one (Apollo), else the country's.
+    let time_zone = row.time_zone.clone().or_else(|| {
+        country
+            .as_deref()
+            .and_then(zone_for_country)
+            .map(str::to_string)
+    });
     let meeting_at = row.meeting_at(time_zone.as_deref().unwrap_or("Asia/Kolkata"));
     let def = status_for(ctx, row, no_number, meeting_at.is_some());
     let closed = def.lane == Lane::Closed;
@@ -605,9 +639,10 @@ pub async fn create_person(
         "insert into app.sales_people \
            (studio_id, company_id, name, job_title, email, linkedin_url, location, country, \
             time_zone, status, lane, follow_up_on, meeting_at, meeting_remarks, lead_date, \
-            data_source, lead_category, list_id, apollo_id, do_not_contact, created_at, updated_at) \
+            data_source, lead_category, list_id, apollo_id, do_not_contact, created_at, updated_at, \
+            headline, apollo_person_id) \
          values ($1, $2, $3, $4, $5::text::public.citext, $6, $7, $8::text::char(2), $9, $10, $11, \
-                 $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $21) \
+                 $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $21, $22, $23) \
          returning id, owner_id",
     )
     .bind(studio.as_uuid())
@@ -631,6 +666,8 @@ pub async fn create_person(
     .bind(&row.apollo_id)
     .bind(row.do_not_contact)
     .bind(ctx.now)
+    .bind(&row.headline)
+    .bind(&row.apollo_person_id)
     .fetch_one(&mut *conn)
     .await?;
 
@@ -790,12 +827,27 @@ pub async fn merge_into(
         }
         filled.push(field_name(w).to_string());
     }
-    // A person with no company and no owner takes the row's company (and with it its owner).
+    // A person with no company and no owner takes the row's company (their owner stays theirs).
     let mut company = None;
     if existing.company_id.is_none() && existing.owner_id.is_none() {
         company = ensure_company(conn, ctx, companies, row).await?;
         if company.is_some() {
             filled.push("company".into());
+        }
+    } else if let (Some(have), Some(name)) = (existing.company_id, row.company_name.as_deref())
+        && row.company_facts.is_some()
+    {
+        // The person's own company is the row's (by name and site): it takes the row's facts
+        // where it has none, so an Apollo list imported again fills the companies made before.
+        let known: Option<(String, Option<String>)> =
+            sqlx::query_as("select name, website from app.companies where id = $1")
+                .bind(have)
+                .fetch_optional(&mut *conn)
+                .await?;
+        if let Some((cname, website)) = known
+            && company_matches(&cname, website.as_deref(), name, row.website.as_deref())
+        {
+            fill_company_facts(conn, ctx, have, row).await?;
         }
     }
     sqlx::query(
@@ -812,7 +864,11 @@ pub async fn merge_into(
            apollo_id = coalesce(apollo_id, $11), \
            do_not_contact = do_not_contact or $12, \
            company_id = coalesce(company_id, $13), \
-           list_id = $14, updated_at = $15 \
+           list_id = $14, updated_at = $15, \
+           headline = coalesce(nullif(btrim(headline), ''), $16, headline), \
+           apollo_person_id = case \
+             when apollo_person_id is null and coalesce(apollo_id, $11) = $18 then $17 \
+             else apollo_person_id end \
          where id = $1",
     )
     .bind(person)
@@ -830,6 +886,10 @@ pub async fn merge_into(
     .bind(company)
     .bind(ctx.list_id)
     .bind(ctx.now)
+    .bind(&row.headline)
+    // Apollo's person id, only when the lead is that very contact (its contact id is the row's).
+    .bind(&row.apollo_person_id)
+    .bind(&row.apollo_id)
     .execute(&mut *conn)
     .await?;
     for w in &writes {
@@ -882,12 +942,17 @@ fn field_name(w: &FieldWrite) -> &'static str {
     }
 }
 
+/// How many row numbers are kept per issue (the page names a few and says how many more).
+pub const ISSUE_ROWS_KEPT: usize = 5;
+
 /// What the preview counting needs to carry from chunk to chunk.
 #[derive(Debug, Default)]
 pub struct PreviewState {
     /// What earlier chunks would have created, so a person twice in the file counts once as new.
     pub seen: HashSet<String>,
     pub issues: HashMap<String, i64>,
+    /// The first few row numbers (in the file) behind each issue, so the page can name them.
+    pub issue_rows: HashMap<String, Vec<i32>>,
     pub counts: PreviewCounts,
 }
 
@@ -906,9 +971,13 @@ pub async fn count_chunk(
         .map(|(_, s)| map_staged(s, mapping, &names))
         .collect();
     let index = load_index(conn, job.studio(), &mapped).await?;
-    for row in &mapped {
+    for (row, (n, _)) in mapped.iter().zip(rows) {
         for i in &row.issues {
             *state.issues.entry(i.clone()).or_default() += 1;
+            let seen = state.issue_rows.entry(i.clone()).or_default();
+            if seen.len() < ISSUE_ROWS_KEPT {
+                seen.push(*n);
+            }
         }
         let keys = keys_of(row);
         let c = &mut state.counts;

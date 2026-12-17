@@ -128,6 +128,8 @@ pub struct ProjectSummaryStudio {
     /// The IST day the project was created. A recorded agreement may date from up to a year
     /// before it (owner answer P-1).
     pub created_on: NaiveDate,
+    /// UX D4: `date` (milestones follow their start dates, Final delivery last) or `manual`.
+    pub milestone_order: String,
 }
 
 /// The agreed date that was missed: the client's one sentence about lateness (owner answer 5).
@@ -135,9 +137,13 @@ pub struct ProjectSummaryStudio {
 pub struct ClientLate {
     pub milestone_name: String,
     pub agreed_date: NaiveDate,
-    /// The Lead's one sentence why: the studio note posted since the agreed day. `null` when the
-    /// Lead has not written one (the studio home asks for it).
+    /// The Lead's one sentence why: the studio note posted since the agreed day. Always set:
+    /// without it the client is not told about the lateness at all (UX review 11.2; the studio
+    /// home asks for it).
     pub reason: Option<String>,
+    /// The day the studio now expects it, when it gave one with the reason and it is not past
+    /// (UX review 11.2: "We now expect it by Thu 17 Dec").
+    pub expected_on: Option<NaiveDate>,
 }
 
 /// What client users see of a project. No health (At risk and the reasons behind it are the
@@ -234,6 +240,7 @@ pub(crate) fn studio_view(
         feedback_send_mode: row.feedback_send_mode,
         share_by: row.share_by,
         qc_required: row.qc_required,
+        milestone_order: row.milestone_order,
         plan_status: plan_status_of(&row.plan_status),
         archived: row.archived_at.is_some(),
         stage: c.stage,
@@ -271,6 +278,7 @@ async fn client_lates(
     }
     let ids: Vec<ProjectId> = late.iter().map(|(p, ..)| ProjectId(*p)).collect();
     let shown = db::milestones::list_client_many(c, &ids).await?;
+    let expected = db::notes::expected_all(c).await?;
     Ok(late
         .into_iter()
         .filter_map(|(project, milestone, agreed_date)| {
@@ -278,12 +286,17 @@ async fn client_lates(
                 .get(&project)?
                 .iter()
                 .find(|m| m.id.as_uuid() == milestone)?;
+            // UX review 11.2: a client is told about lateness only with the studio's reason. A
+            // bare "Late" alarms and explains nothing; until the reason is written the studio's
+            // home asks for it, and the client keeps seeing the agreed dates.
+            let reason = db::notes::late_reason(notes.get(&project), agreed_date)?;
             Some((
                 project,
                 ClientLate {
                     milestone_name: m.name.clone(),
                     agreed_date,
-                    reason: db::notes::late_reason(notes.get(&project), agreed_date),
+                    reason: Some(reason),
+                    expected_on: expected.get(&project).copied().filter(|d| *d >= today),
                 },
             ))
         })
@@ -728,6 +741,18 @@ async fn create(
         if let Some(t) = &template {
             db::templates::mark_used(c, t.id, now).await?;
         }
+        // UX 10.6: an artist (a role that reaches only its own projects) who makes a project does
+        // its work: they are on every milestone from the start, not "Not assigned" three times.
+        if p.studio_role
+            .as_ref()
+            .is_some_and(|r| r.scope == ProjectScope::Assigned)
+        {
+            for m in db::milestones::list_studio(c, id).await? {
+                // A refusal here (it cannot be one: they just joined) leaves the row unassigned.
+                let _ = db::milestones::set_assignees(c, m.id, &[p.user_id], today, p.user_id, now)
+                    .await?;
+            }
+        }
         record(
             c,
             AuditEntry {
@@ -803,39 +828,88 @@ async fn company_for(
     wanted: &Company<'_>,
     now: DateTime<Utc>,
 ) -> Result<db::companies::Company, ApiError> {
+    use db::companies::{self as co, Fail};
+    let fail = |e: Fail| match e {
+        Fail::NameTaken => ApiError::Conflict("name_taken"),
+        Fail::NotFound | Fail::InvalidName => ApiError::Unprocessable("unknown_company"),
+        Fail::Db(d) => d.into(),
+    };
     let name = match wanted {
         Company::Known(id) => {
-            return db::companies::list(c)
+            // Any company the person sees: a prospect (sales sees them) becomes a client now.
+            let (company, _) = co::get(c, *id)
                 .await?
-                .into_iter()
-                .find(|co| co.id == *id)
-                .ok_or(ApiError::Unprocessable("unknown_company"));
+                .ok_or(ApiError::Unprocessable("unknown_company"))?;
+            became_client(c, p, &company, now, fail).await?;
+            return Ok(company);
         }
         Company::Named(name) => name,
     };
-    if let Some(known) = db::companies::by_name(c, name).await? {
+    if let Some(known) = co::client_by_name(c, name).await? {
         return Ok(known);
     }
-    let Some(made) = db::companies::create(c, name, now).await? else {
-        // Made by someone else a moment ago: that one.
-        return db::companies::by_name(c, name)
-            .await?
-            .ok_or(ApiError::Conflict("name_taken"));
+    let new = co::NewCompany {
+        name: name.to_string(),
+        as_client: true,
+        ..Default::default()
     };
+    let id = match co::create(c, &new, now).await {
+        Ok(id) => id,
+        // Made by someone else a moment ago: that one.
+        Err(Fail::NameTaken) => {
+            return co::client_by_name(c, name)
+                .await?
+                .ok_or(ApiError::Conflict("name_taken"));
+        }
+        Err(e) => return Err(fail(e)),
+    };
+    let (made, _) = co::get(c, id).await?.ok_or(ApiError::NotFound)?;
     record(
         c,
         AuditEntry {
             actor: Some(p.user_id),
             preview_of: p.preview_of,
             action: "company.created",
-            target_type: "client_company",
+            target_type: "company",
             target_id: Some(made.id),
-            data: json!({ "name": made.name }),
+            data: json!({ "name": made.name, "client": true }),
             at: now,
         },
     )
     .await?;
     Ok(made)
+}
+
+/// A prospect given a project becomes a client (once), with an audit entry.
+async fn became_client(
+    c: &mut PgConnection,
+    p: &Principal,
+    company: &db::companies::Company,
+    now: DateTime<Utc>,
+    fail: impl Fn(db::companies::Fail) -> ApiError,
+) -> Result<(), ApiError> {
+    if company.is_client() {
+        return Ok(());
+    }
+    if db::companies::mark_client(c, company.id, now)
+        .await
+        .map_err(fail)?
+    {
+        record(
+            c,
+            AuditEntry {
+                actor: Some(p.user_id),
+                preview_of: p.preview_of,
+                action: "company.became_client",
+                target_type: "company",
+                target_id: Some(company.id),
+                data: json!({ "name": company.name, "source": "project" }),
+                at: now,
+            },
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// The milestones of a new plan, dated backwards from the delivery; the warnings to show. The
@@ -1052,10 +1126,15 @@ async fn update(
         // The company first: it takes the stronger row lock.
         let mut company_change = serde_json::Value::Null;
         if let Some(company) = body.company_id {
-            let known = db::companies::list(c).await?;
-            if !known.iter().any(|co| co.id == company) {
+            let Some((known, _)) = db::companies::get(c, company).await? else {
                 return Err(ApiError::Unprocessable("unknown_company"));
-            }
+            };
+            became_client(c, &p, &known, now, |e| match e {
+                db::companies::Fail::NameTaken => ApiError::Conflict("name_taken"),
+                db::companies::Fail::Db(d) => d.into(),
+                _ => ApiError::Unprocessable("unknown_company"),
+            })
+            .await?;
             match db::projects::change_company(c, id, ClientCompanyId(company), now).await? {
                 CompanyOutcome::Changed { from } => {
                     company_change = json!({ "before": from, "after": company });

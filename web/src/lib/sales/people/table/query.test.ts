@@ -3,9 +3,7 @@ import {
 	addressKeeper,
 	addressSay,
 	bulkChange,
-	bulkOwnerSentence,
 	bulkTarget,
-	companyMoveSentence,
 	exportHref,
 	legacyNote,
 	oldAddressFilters,
@@ -114,23 +112,10 @@ describe('toLegacyQuery: the same question in the old grammar', () => {
 });
 
 describe('the sentences', () => {
-	it('Owner says what moves', () => {
-		expect(ownerMoveSentence(4, 'Brightleaf', 'Rina')).toBe('Moves 4 people at Brightleaf to Rina');
-		expect(ownerMoveSentence(1, 'Brightleaf', 'Rina')).toBe('Moves 1 person at Brightleaf to Rina');
-		expect(ownerMoveSentence(1, null, null)).toBe('Moves 1 person to nobody (unassigned)');
-	});
-	it('a bulk move names the company, or counts several', () => {
-		expect(bulkOwnerSentence(4, [{ name: 'Brightleaf', people: 4 }], 1, 'Rina')).toBe('Moves 4 people at Brightleaf to Rina');
-		expect(bulkOwnerSentence(9, [{ name: 'A', people: 3 }, { name: 'B', people: 3 }, { name: 'C', people: 3 }], 3, 'Rina')).toBe('Moves 9 people to Rina, with 3 companies (A, B and 1 more)');
-		expect(bulkOwnerSentence(2, [], 0, 'Rina')).toBe('Moves 2 people to Rina');
-	});
-	it('a company another rep owns moves the lead to that rep, and says so first (R1)', () => {
-		expect(companyMoveSentence('Arjun', 'Kavi', 'Rina', 'Lumen Audio')).toBe('Arjun moves to Rina, who owns Lumen Audio');
-		expect(companyMoveSentence('Arjun', 'Rina', 'Rina', 'Lumen Audio')).toBeNull();
-		expect(companyMoveSentence('Arjun', null, 'Rina', 'Lumen Audio')).toBe('Arjun moves to Rina, who owns Lumen Audio');
-		// A company nobody owns leaves the lead unassigned: said first.
-		expect(companyMoveSentence('Arjun', 'Kavi', null, 'Lumen Audio')).toBe('Arjun becomes unassigned, because Lumen Audio has no owner');
-		expect(companyMoveSentence('Arjun', null, null, 'Lumen Audio')).toBeNull();
+	it('Owner says which people move, and nothing about a company', () => {
+		expect(ownerMoveSentence(4, 'Rina')).toBe('Moves 4 people to Rina');
+		expect(ownerMoveSentence(1, 'Rina')).toBe('Moves 1 person to Rina');
+		expect(ownerMoveSentence(1, null)).toBe('Moves 1 person to nobody (unassigned)');
 	});
 	it('a refusal is the server message, else the contract sentence, else the fallback', () => {
 		expect(refusalSentence({ code: 'stale', message: 'Own words.' })).toBe('Own words.');

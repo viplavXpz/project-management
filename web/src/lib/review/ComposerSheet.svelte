@@ -9,6 +9,7 @@
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CLOSE } from '$lib/ui/icons';
 	import { markDialogOpen } from '$lib/ui/dialog-flag';
+	import { loopTab } from '$lib/ui/keyboard';
 	import { scrollToRevealPoint } from './review-rules';
 
 	let {
@@ -58,7 +59,8 @@
 	});
 </script>
 
-<div class="sheet" role="dialog" aria-label={label} bind:this={sheet} style:bottom="{covered}px" data-testid="composer-sheet" data-bottom-bar>
+<!-- Review 13.4: not modal, but Tab goes round inside it instead of leaving for the page's top. -->
+<div class="sheet" role="dialog" tabindex="-1" aria-label={label} bind:this={sheet} style:bottom="{covered}px" data-testid="composer-sheet" data-bottom-bar onkeydown={(e) => loopTab(e, sheet)}>
 	<button type="button" class="btn icon close" aria-label="Close" onclick={onclose}><Icon path={CLOSE} /></button>
 	{@render children()}
 </div>

@@ -28,6 +28,8 @@ interface ChoiceBase {
 }
 export type Choice =
 	| (ChoiceBase & { kind: 'plan'; version?: number; dates: { milestone_id: string; due_date: string; name: string }[]; problem?: string })
+	/** UX 10.3: they want changes to the sent plan. Nothing is recorded: the plan is changed and sent again. */
+	| (ChoiceBase & { kind: 'plan_no' })
 	| (ChoiceBase & { kind: 'date'; id: string; approve: boolean })
 	| (ChoiceBase & { kind: 'approve'; versionId: string; notMade: number })
 	| (ChoiceBase & { kind: 'changes'; versionId: string });
@@ -101,6 +103,19 @@ export function choicesOf(o: Overview, can: { record: boolean; sendPlan: boolean
 			effect: ['These dates become agreed:', ...facing.map((m) => `${m.name}: ${rowDay(dueOf(m))}`)],
 			problem: planProblem(o.milestones, 'record') ?? undefined
 		});
+		// UX 10.3: a client who says no to the dates can be answered too.
+		if (status === 'sent' && can.sendPlan) {
+			out.push({
+				kind: 'plan_no',
+				key: 'plan:no',
+				group: 'plan',
+				subject: 'plan',
+				label: 'No, they want changes to the plan',
+				effect: [
+					'Change the plan, then send it again. Changing a client milestone takes the sent plan back, so they confirm the new one. Until then they keep the plan they have.'
+				]
+			});
+		}
 	}
 	for (const m of o.milestones) {
 		const c = m.pending_change;
@@ -214,9 +229,13 @@ export function noteAfter(note: string, via: Channel): string {
 export function recordLabel(chosen: Choice[], comments: number, others = 0): string {
 	const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 	if (chosen.length === 0) return 'Record';
-	if (chosen.length > 1) return `Record ${chosen.length} answers`;
+	// "No" to the plan records nothing: it opens the plan once the rest is recorded.
+	const recorded = chosen.filter((c) => c.kind !== 'plan_no');
+	if (chosen.length > 1 && recorded.length === 1) return recordLabel(recorded, comments, others);
+	if (chosen.length > 1) return `Record ${recorded.length} answers`;
 	const c = chosen[0];
 	if (c.kind === 'plan') return 'Record confirmation';
+	if (c.kind === 'plan_no') return 'Change the plan';
 	if (c.kind === 'approve') return 'Record approval';
 	if (c.kind === 'date') return c.approve ? 'Record yes' : 'Record no';
 	if (comments > 0) return `Record ${plural(comments, 'comment')}`;
