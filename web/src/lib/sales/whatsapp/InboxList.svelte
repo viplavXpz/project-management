@@ -16,7 +16,8 @@
 		hasMore = false,
 		loadingMore = false,
 		href,
-		onmore
+		onmore,
+		keepPlace = false
 	}: {
 		items: InboxItem[];
 		selected: string | null;
@@ -32,6 +33,11 @@
 		/** Where a row or a filter goes (keeps the other choices). */
 		href: (o: { filter?: InboxFilter; channel?: InboxChannel | null; person?: string | null }) => string;
 		onmore?: () => void;
+		/** The list and the person side by side (a wide window): opening a row leaves the focus and
+		 *  the scroll where the rep has them. A rep who is already writing in the box while the row
+		 *  loads stays in it (by default SvelteKit blurs it and focuses the page when the load lands,
+		 *  and what they type next goes nowhere). */
+		keepPlace?: boolean;
 	} = $props();
 
 	const CHANNELS: { value: InboxChannel | null; label: string }[] = [
@@ -71,7 +77,7 @@
 				{@const tag = ownerTag(it, meId)}
 				{@const level = waitLevel(it.waiting_since)}
 				<li>
-					<a class="row" href={href({ person: it.person_id })} aria-current={it.person_id === selected ? 'true' : undefined} data-testid="inbox-row">
+					<a class="row" href={href({ person: it.person_id })} aria-current={it.person_id === selected ? 'true' : undefined} data-sveltekit-reset={keepPlace ? 'false' : undefined} data-testid="inbox-row">
 						<span class="top">
 							<strong>{it.name}</strong>
 							<span class="wait {level}">{waitingLine(it.waiting_since)}</span>

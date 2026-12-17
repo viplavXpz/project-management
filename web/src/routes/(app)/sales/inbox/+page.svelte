@@ -107,7 +107,7 @@
 
 <div class="inbox" data-view={selected ? 'pane' : 'list'}>
 	<div class="left">
-		<InboxList {items} selected={selected?.person_id ?? null} filter={data.filter} channel={data.channel} canSeeAll={data.canSeeAll} {meId} onclaim={claim} hasMore={cursor !== null} {loadingMore} {href} onmore={more} />
+		<InboxList {items} selected={selected?.person_id ?? null} filter={data.filter} channel={data.channel} canSeeAll={data.canSeeAll} {meId} onclaim={claim} hasMore={cursor !== null} {loadingMore} {href} onmore={more} keepPlace={wide} />
 	</div>
 	<div class="right">
 		{#if selected}
