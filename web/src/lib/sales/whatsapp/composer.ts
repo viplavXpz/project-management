@@ -53,3 +53,25 @@ export function refusalText(code: string | undefined, message?: string): string 
 			return message ?? 'We could not send that. Try again.';
 	}
 }
+
+/**
+ * One template's Send button (owner, 17 Dec): "Sending…" and not pressable only on a template
+ * being sent (`sending`: the names held or on their way); the others stay ready.
+ */
+export function templateButton(name: string, sending: readonly string[]): { label: 'Send' | 'Sending…'; disabled: boolean } {
+	const busy = sending.includes(name);
+	return { label: busy ? 'Sending…' : 'Send', disabled: busy };
+}
+
+/**
+ * Sends one after another, in the order asked: with every other template still pressable while
+ * one goes (owner, 17 Dec), a second send waits for the first instead of being dropped.
+ */
+export function sendQueue(): <T>(send: () => Promise<T>) => Promise<T> {
+	let last: Promise<unknown> = Promise.resolve();
+	return <T>(send: () => Promise<T>) => {
+		const p = last.then(send, send);
+		last = p.catch(() => undefined);
+		return p;
+	};
+}

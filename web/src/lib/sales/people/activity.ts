@@ -35,8 +35,13 @@ export interface ActivityItem {
 	detail: string;
 	/** The text under it: a note, a remark, a message. */
 	body: string;
-	/** A message: theirs (`in`) or ours (`out`), drawn as a bubble. */
-	bubble: 'in' | 'out' | null;
+	/**
+	 * A message or an email is a bubble on its writer's side, like WhatsApp (owner, 17 Dec):
+	 * theirs on the left, ours on the right. Calls, notes and changes are not a conversation: null.
+	 */
+	side: 'ours' | 'theirs' | null;
+	/** Next to a bubble: the lead's first name, "You", a colleague's first name, or empty. */
+	by: string;
 	/** Who did it (a rep's name); empty for the lead or the tool. */
 	who: string;
 	/** The history entry behind it, for Edit / Change / Delete. */
@@ -78,7 +83,8 @@ export function fromEntry(i: TimelineItem, triesMax?: number | null): ActivityIt
 		title: '',
 		detail: '',
 		body: '',
-		bubble: null,
+		side: null,
+		by: '',
 		who: i.actor_name ?? '',
 		entry: i,
 		callId: null,
@@ -124,9 +130,15 @@ export function fromEntry(i: TimelineItem, triesMax?: number | null): ActivityIt
 	}
 }
 
+/** Who wrote ours, next to the bubble: "You" when it was the rep looking, else their first name. */
+function byline(senderId: string | null | undefined, who: string, me: string | null | undefined): string {
+	if (me && senderId && senderId === me) return 'You';
+	return who ? first(who) : '';
+}
+
 /** One WhatsApp message as an Activity item. `name` is the lead's; `who` the rep who sent it,
- *  when the history names them. */
-export function fromWhatsApp(m: WaMessage, name: string, who = ''): ActivityItem {
+ *  when known; `me` the rep looking (their own messages say "You"). */
+export function fromWhatsApp(m: WaMessage, name: string, who = '', me: string | null = null): ActivityItem {
 	const out = m.direction === 'out';
 	const pictureOnly = m.media && ['(picture)', '(document)'].includes(m.body);
 	return {
@@ -137,7 +149,8 @@ export function fromWhatsApp(m: WaMessage, name: string, who = ''): ActivityItem
 		title: out ? (m.template ? 'WhatsApp template sent' : 'WhatsApp sent') : `WhatsApp from ${first(name)}`,
 		detail: out ? [m.template ?? '', WA_STATUS[m.status] ?? ''].filter(Boolean).join(' · ') : '',
 		body: pictureOnly ? '' : m.body,
-		bubble: out ? 'out' : 'in',
+		side: out ? 'ours' : 'theirs',
+		by: out ? byline(m.sent_by, who, me) : first(name),
 		who: out ? who : '',
 		entry: null,
 		callId: null,
@@ -152,7 +165,9 @@ export function fromEmail(
 	thread: Pick<EmailThread, 'id' | 'subject' | 'mine'>,
 	name: string,
 	brochure: string | null,
-	who = ''
+	who = '',
+	senderId: string | null = null,
+	me: string | null = null
 ): ActivityItem {
 	const inbound = m.direction === 'in';
 	const subject = thread.subject || '(no subject)';
@@ -164,7 +179,8 @@ export function fromEmail(
 		title: inbound ? `Email from ${first(name)}` : brochure !== null ? 'Brochure sent' : 'Email sent',
 		detail: brochure ? `${brochure} · ${subject}` : subject,
 		body: (m.body_text || m.snippet || '').trim(),
-		bubble: inbound ? 'in' : 'out',
+		side: inbound ? 'theirs' : 'ours',
+		by: inbound ? first(name) : byline(senderId, who, me),
 		who: inbound ? '' : who,
 		entry: null,
 		callId: null,
@@ -180,6 +196,8 @@ export interface ActivitySources {
 	/** The lead's name. */
 	name: string;
 	triesMax?: number | null;
+	/** The rep looking (their user id): their own messages say "You". */
+	me?: string | null;
 	/**
 	 * The oldest moment every source has loaded down to (a source with older items still to
 	 * fetch stops there); older items wait for "Show older", so the list never skips a gap.
@@ -194,9 +212,14 @@ export function mergeActivity(s: ActivitySources): ActivityItem[] {
 	const brochures = new Map<string, string>();
 	// Who sent a message, as the history names them (a message carries only an id or an address).
 	const senders = new Map<string, string>();
+	const senderIds = new Map<string, string>();
+	// Reps by id, as the history names them: a message carries only the sender's id.
+	const names = new Map<string, string>();
 	const items: ActivityItem[] = [];
 	for (const e of s.entries) {
 		const ref = e.ref_id;
+		if (e.actor_id && e.actor_name) names.set(e.actor_id, e.actor_name);
+		if (ref && e.actor_id) senderIds.set(ref, e.actor_id);
 		if (e.kind === 'whatsapp' && ref && waIds.has(ref) && e.data?.opt_out !== true) {
 			if (e.actor_name) senders.set(ref, e.actor_name);
 			continue;
@@ -208,9 +231,10 @@ export function mergeActivity(s: ActivitySources): ActivityItem[] {
 		}
 		items.push(fromEntry(e, s.triesMax));
 	}
-	for (const m of s.whatsapp) items.push(fromWhatsApp(m, s.name, senders.get(m.id) ?? ''));
+	const me = s.me ?? null;
+	for (const m of s.whatsapp) items.push(fromWhatsApp(m, s.name, senders.get(m.id) ?? (m.sent_by ? names.get(m.sent_by) : undefined) ?? '', me));
 	for (const t of s.threads)
-		for (const m of t.messages) items.push(fromEmail(m, t, s.name, brochures.get(m.id) ?? null, senders.get(m.id) ?? ''));
+		for (const m of t.messages) items.push(fromEmail(m, t, s.name, brochures.get(m.id) ?? null, senders.get(m.id) ?? '', senderIds.get(m.id) ?? null, me));
 	const horizon = s.horizon ? Date.parse(s.horizon) : null;
 	return items
 		.filter((i) => horizon === null || Date.parse(i.at) >= horizon)
@@ -248,6 +272,53 @@ export function byDay(items: ActivityItem[], zone: string, now: Date = new Date(
 		else out.push({ day, heading: dayHeading(day, today, yesterday), items: [i] });
 	}
 	return out;
+}
+
+/** A row of the list: one item, or a run of WhatsApp messages folded into one block. */
+export type ActivityRow =
+	| { type: 'item'; item: ActivityItem }
+	| {
+			type: 'run';
+			/** The run's first message (its oldest): a new message joins at the other end, so an
+			 *  opened run stays open across a live reload. */
+			key: string;
+			/** Newest first, as the list is. */
+			items: ActivityItem[];
+	  };
+
+/** How many WhatsApp messages in a row fold into one block, and how many it shows folded. */
+export const RUN_MIN = 3;
+export const RUN_SHOW = 3;
+
+const isMessage = (i: ActivityItem) => i.wa !== null;
+
+/**
+ * Long chats fold (owner, 17 Dec): three or more WhatsApp messages in a row (both sides, nothing
+ * else between them) become one block; calls, notes, emails and changes stay as they are. Run it
+ * on one day's items, so a block never spans two days.
+ */
+export function foldRuns(items: ActivityItem[]): ActivityRow[] {
+	const rows: ActivityRow[] = [];
+	let i = 0;
+	while (i < items.length) {
+		let j = i;
+		while (j < items.length && isMessage(items[j])) j++;
+		if (j - i >= RUN_MIN) {
+			const run = items.slice(i, j);
+			rows.push({ type: 'run', key: `run:${run[run.length - 1].key}`, items: run });
+			i = j;
+		} else {
+			// Fewer than RUN_MIN messages, or not a message: one row each.
+			const end = Math.max(j, i + 1);
+			for (; i < end; i++) rows.push({ type: 'item', item: items[i] });
+		}
+	}
+	return rows;
+}
+
+/** A run's messages on show: the last (newest) RUN_SHOW, or all once it is opened. */
+export function runShown(run: { key: string; items: ActivityItem[] }, open: ReadonlySet<string>): ActivityItem[] {
+	return open.has(run.key) ? run.items : run.items.slice(0, RUN_SHOW);
 }
 
 /** The oldest moment all sources have reached; null when every source is complete. */
