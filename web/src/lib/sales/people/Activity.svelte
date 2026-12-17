@@ -101,13 +101,15 @@
 	} = $props();
 
 	const personId = $derived(person.id);
-	// The server draws the list in the studio's zone; the first draw in the browser must match it,
-	// or the days (the list's keys) differ from the server's and taking the page over breaks
-	// (seen between 18:30 and 24:00 UTC, when the viewer's day is not India's). The viewer's own
-	// zone follows once the page is the browser's.
+	// The server draws the list in the studio's zone; the first draw in the browser matches it,
+	// or the days (the list's keys) differ from the server's on hydration. The viewer's own zone
+	// follows a moment later, in a task of its own: on a phone the page swaps this list out in
+	// the same moment it mounts, and re-keying the days in that same update broke the page
+	// (seen between 18:30 and 24:00 UTC, when the viewer's day is not India's).
 	let mounted = $state(false);
 	onMount(() => {
-		mounted = true;
+		const t = setTimeout(() => (mounted = true), 0);
+		return () => clearTimeout(t);
 	});
 	const zone = $derived(mounted ? currentZone() : STUDIO_ZONE);
 
