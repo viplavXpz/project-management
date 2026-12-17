@@ -206,6 +206,8 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
         keys("ProjectSummaryStudio"),
         [
             "archived",
+            // The project draft's few words of brief (0116): the studio's only.
+            "brief_note",
             "client_company_id",
             "client_company_name",
             "client_overdue_days",

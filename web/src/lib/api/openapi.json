@@ -23984,6 +23984,29 @@
           }
         }
       },
+      "DraftAssignment": {
+        "type": "object",
+        "description": "People on one row of the plan.",
+        "required": [
+          "row",
+          "people"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "row": {
+            "type": "integer",
+            "description": "The row's place in the plan, from 0.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "DraftClientPerson": {
         "type": "object",
         "description": "A person at the client.",
@@ -24166,7 +24189,7 @@
           },
           "code": {
             "type": "string",
-            "description": "`required` (company, name, delivery_date), `unknown_company`, `company_needed`,\n`invalid_name`, `invalid_code`, `code_taken`, `invalid_job_type`, `invalid_round_limit`,\n`invalid_send_mode`, `invalid_share_by`, `invalid_website`, `invalid_location`,\n`invalid_country`, `unknown_template`, `too_many_milestones`, `invalid_length`,\n`invalid_date`, `bad_dates`, `delivery_exists`, `invalid_assignee`, `too_many_assignees`,\n`not_allowed`, `invalid_display_name`, `invalid_identifier`, `workspace_address`,\n`unknown_role`, `role_side_mismatch`, `duplicate_client_person`,\n`too_many_client_people`, `invalid_brief_note`, and at create the invitation's own\n(`is_staff`, `belongs_to_other_company`, ...). Not blocking: `company_exists`,\n`company_prospect` (it becomes a client), `company_similar`, `delivery_in_past`,\n`delivery_too_soon`, `delivery_not_working_day`, `starts_in_past`, `after_delivery`,\n`nobody_on_milestone`, `person_busy`, `access_ends_first`, `no_client_person`."
+            "description": "`required` (company, name, delivery_date), `unknown_company`, `company_needed`,\n`invalid_name`, `invalid_code`, `code_taken`, `invalid_job_type`, `invalid_round_limit`,\n`invalid_send_mode`, `invalid_share_by`, `invalid_website`, `invalid_location`,\n`invalid_country`, `unknown_template`, `too_many_milestones`, `invalid_length`,\n`invalid_date`, `bad_dates`, `delivery_exists`, `delivery_mismatch` (the delivery\nmilestone is not on the delivery date), `unknown_row`, `invalid_assignee`,\n`too_many_assignees`,\n`not_allowed`, `invalid_display_name`, `invalid_identifier`, `workspace_address`,\n`unknown_role`, `role_side_mismatch`, `duplicate_client_person`,\n`too_many_client_people`, `invalid_brief_note`, and at create the invitation's own\n(`is_staff`, `belongs_to_other_company`, ...). Not blocking: `company_exists`,\n`company_prospect` (it becomes a client), `company_similar`, `delivery_in_past`,\n`delivery_too_soon`, `delivery_not_working_day`, `starts_in_past`, `after_delivery`,\n`nobody_on_milestone`, `person_busy`, `access_ends_first`, `no_client_person`."
           },
           "company_id": {
             "type": [
@@ -33113,6 +33136,13 @@
         "type": "object",
         "description": "A whole new project. Every field may be missing in a preview; create needs the company, the\nname and the delivery date.",
         "properties": {
+          "assignments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftAssignment"
+            },
+            "description": "Studio people put on rows of the plan by their place (0 is the first), added to each\nrow's own `people`: how the template's milestones get people without being rewritten."
+          },
           "brief_note": {
             "type": [
               "string",

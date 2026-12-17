@@ -7199,6 +7199,12 @@ export interface components {
             /** @description The downloader's name (studio names need `people.view_artist_names`, otherwise "Studio"). */
             who: string;
         };
+        /** @description People on one row of the plan. */
+        DraftAssignment: {
+            people: string[];
+            /** @description The row's place in the plan, from 0. */
+            row: number;
+        };
         /** @description A person at the client. */
         DraftClientPerson: {
             /** @description Their email address or phone number, as the person typed it. */
@@ -7273,7 +7279,9 @@ export interface components {
              *     `invalid_name`, `invalid_code`, `code_taken`, `invalid_job_type`, `invalid_round_limit`,
              *     `invalid_send_mode`, `invalid_share_by`, `invalid_website`, `invalid_location`,
              *     `invalid_country`, `unknown_template`, `too_many_milestones`, `invalid_length`,
-             *     `invalid_date`, `bad_dates`, `delivery_exists`, `invalid_assignee`, `too_many_assignees`,
+             *     `invalid_date`, `bad_dates`, `delivery_exists`, `delivery_mismatch` (the delivery
+             *     milestone is not on the delivery date), `unknown_row`, `invalid_assignee`,
+             *     `too_many_assignees`,
              *     `not_allowed`, `invalid_display_name`, `invalid_identifier`, `workspace_address`,
              *     `unknown_role`, `role_side_mismatch`, `duplicate_client_person`,
              *     `too_many_client_people`, `invalid_brief_note`, and at create the invitation's own
@@ -10265,6 +10273,11 @@ export interface components {
          *     name and the delivery date.
          */
         ProjectDraft: {
+            /**
+             * @description Studio people put on rows of the plan by their place (0 is the first), added to each
+             *     row's own `people`: how the template's milestones get people without being rewritten.
+             */
+            assignments?: components["schemas"]["DraftAssignment"][];
             /**
              * @description A few words about the brief, kept on the project for the studio. Brief files are added
              *     to the project after it is created (`purpose: brief` uploads).

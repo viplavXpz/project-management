@@ -82,6 +82,10 @@ pub struct ProjectDraft {
     /// The plan as the person edited it, in order. Left out: the template's milestones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub milestones: Option<Vec<DraftMilestone>>,
+    /// Studio people put on rows of the plan by their place (0 is the first), added to each
+    /// row's own `people`: how the template's milestones get people without being rewritten.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assignments: Vec<DraftAssignment>,
     /// People at the client, invited with the project. Nothing is sent to them until the plan
     /// is sent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -142,6 +146,15 @@ pub struct DraftMilestone {
     pub people: Vec<Uuid>,
 }
 
+/// People on one row of the plan.
+#[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DraftAssignment {
+    /// The row's place in the plan, from 0.
+    pub row: usize,
+    pub people: Vec<Uuid>,
+}
+
 /// A person at the client.
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -162,7 +175,9 @@ pub struct DraftIssue {
     /// `invalid_name`, `invalid_code`, `code_taken`, `invalid_job_type`, `invalid_round_limit`,
     /// `invalid_send_mode`, `invalid_share_by`, `invalid_website`, `invalid_location`,
     /// `invalid_country`, `unknown_template`, `too_many_milestones`, `invalid_length`,
-    /// `invalid_date`, `bad_dates`, `delivery_exists`, `invalid_assignee`, `too_many_assignees`,
+    /// `invalid_date`, `bad_dates`, `delivery_exists`, `delivery_mismatch` (the delivery
+    /// milestone is not on the delivery date), `unknown_row`, `invalid_assignee`,
+    /// `too_many_assignees`,
     /// `not_allowed`, `invalid_display_name`, `invalid_identifier`, `workspace_address`,
     /// `unknown_role`, `role_side_mismatch`, `duplicate_client_person`,
     /// `too_many_client_people`, `invalid_brief_note`, and at create the invitation's own
@@ -669,7 +684,7 @@ pub(crate) async fn evaluate(
             }
         },
     };
-    let share_by = match draft.share_by.as_deref() {
+    let mut share_by = match draft.share_by.as_deref() {
         None => {
             assumed.push("share_by".into());
             usual_share
@@ -680,22 +695,27 @@ pub(crate) async fn evaluate(
             s.to_string()
         }
     };
-    let qc_required = match draft.qc_required {
+    let mut qc_required = match draft.qc_required {
         None => {
             assumed.push("qc_required".into());
             usual_qc
         }
         Some(q) => q,
     };
-    if (draft.share_by.is_some() || draft.qc_required.is_some())
-        && !can(&me, Cap::VersionShare, Some(future))
-    {
-        let field = if draft.share_by.is_some() {
-            "share_by"
-        } else {
-            "qc_required"
-        };
-        block(&mut issues, "not_allowed", field);
+    // Sharing and QC are `version.share`'s: without it a new project keeps its own (artists
+    // share, no QC), and asking for anything else is refused.
+    if !can(&me, Cap::VersionShare, Some(future)) {
+        if draft.share_by.as_deref().is_some_and(|s| s != "artist") {
+            block(&mut issues, "not_allowed", "share_by");
+        } else if draft.qc_required == Some(true) {
+            block(&mut issues, "not_allowed", "qc_required");
+        }
+        if draft.share_by.is_none() {
+            share_by = "artist".into();
+        }
+        if draft.qc_required.is_none() {
+            qc_required = false;
+        }
     }
     let job = match draft.job_type.as_deref().map(job_type).transpose() {
         Ok(j) => j.flatten(),
@@ -807,6 +827,19 @@ pub(crate) async fn evaluate(
             added: true,
         });
     }
+    // People put on rows by their place (the template's rows, as the helper names them).
+    for (a, assignment) in draft.assignments.iter().enumerate() {
+        match rows.get_mut(assignment.row) {
+            Some(r) => {
+                for id in &assignment.people {
+                    if !r.people.contains(id) {
+                        r.people.push(*id);
+                    }
+                }
+            }
+            None => block(&mut issues, "unknown_row", &format!("assignments[{a}].row")),
+        }
+    }
     let mut deliveries = 0;
     for (i, r) in rows.iter_mut().enumerate() {
         let field = format!("milestones[{i}]");
@@ -831,10 +864,20 @@ pub(crate) async fn evaluate(
             );
             r.dates.length_days = None;
         }
-        for (date, part) in [(r.dates.start, "start"), (r.dates.end, "end")] {
-            if date.is_some_and(|d| crate::scope::check_date(d).is_err()) {
-                block(&mut issues, "invalid_date", &format!("{field}.{part}"));
-            }
+        // A date out of range is refused and not used (no plan is worked out over centuries).
+        if r.dates
+            .start
+            .is_some_and(|d| crate::scope::check_date(d).is_err())
+        {
+            block(&mut issues, "invalid_date", &format!("{field}.start"));
+            r.dates.start = None;
+        }
+        if r.dates
+            .end
+            .is_some_and(|d| crate::scope::check_date(d).is_err())
+        {
+            block(&mut issues, "invalid_date", &format!("{field}.end"));
+            r.dates.end = None;
         }
     }
 
@@ -903,6 +946,10 @@ pub(crate) async fn evaluate(
                 false,
             ));
         }
+        if rows[i].kind == MilestoneKind::Delivery && delivery.is_some_and(|dl| d.end != dl) {
+            // The project's delivery is its delivery milestone's day: one date, not two.
+            block(&mut issues, "delivery_mismatch", &format!("{field}.end"));
+        }
         if rows[i].kind != MilestoneKind::Delivery && delivery.is_some_and(|dl| d.end > dl) {
             issues.push(DraftIssue::new(
                 "after_delivery",
@@ -949,9 +996,11 @@ pub(crate) async fn evaluate(
         let mut people = Vec::new();
         let mut named = Vec::new();
         if !r.people.is_empty() && !may_assign {
+            // Not theirs to choose: nobody named is looked up or shown.
             block(&mut issues, "not_allowed", &field);
         }
-        for (j, id) in r.people.iter().enumerate() {
+        let asked: &[Uuid] = if may_assign { &r.people } else { &[] };
+        for (j, id) in asked.iter().enumerate() {
             if !seen.insert(*id) {
                 continue;
             }
@@ -964,7 +1013,8 @@ pub(crate) async fn evaluate(
             named.push(UserId(*id));
             people.push(s);
         }
-        if seen.len() > crate::routes::milestones::MAX_ASSIGNEES {
+        let creator_added = usize::from(creator_on_all && !seen.contains(&p.user_id.as_uuid()));
+        if seen.len() + creator_added > crate::routes::milestones::MAX_ASSIGNEES {
             block(&mut issues, "too_many_assignees", &field);
         }
         if creator_on_all
@@ -1017,9 +1067,9 @@ pub(crate) async fn evaluate(
                     .map(|s| (busy_in(s.id, &d), s))
                     .collect();
                 candidates.sort_by(|a, b| {
-                    (a.0, a.1.freelancer, a.1.name.to_lowercase()).cmp(&(
-                        b.0,
+                    (a.1.freelancer, a.0, a.1.name.to_lowercase()).cmp(&(
                         b.1.freelancer,
+                        b.0,
                         b.1.name.to_lowercase(),
                     ))
                 });

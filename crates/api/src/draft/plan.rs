@@ -145,12 +145,20 @@ pub fn busy_days(
     end: NaiveDate,
     cal: &Calendar<'_>,
 ) -> u32 {
-    if end < start {
+    // Only the days the bookings cover are walked, however long the milestone (a draft's dates
+    // may span decades; the bookings are read for a bounded window).
+    let (Some(first), Some(last)) = (
+        bookings.iter().map(|(f, _)| *f).min(),
+        bookings.iter().map(|(_, t)| *t).max(),
+    ) else {
+        return 0;
+    };
+    let (from, to) = (start.max(first), end.min(last));
+    if to < from {
         return 0;
     }
-    start
-        .iter_days()
-        .take_while(|d| *d <= end)
+    from.iter_days()
+        .take_while(|d| *d <= to)
         .filter(|d| cal.is_working(*d) && bookings.iter().any(|(f, t)| f <= d && d <= t))
         .count() as u32
 }
@@ -278,5 +286,11 @@ mod tests {
             busy_days(&bookings, d(2026, 12, 9), d(2026, 12, 10), &cal),
             0
         );
+        // A milestone over a century walks only the booked days.
+        assert_eq!(
+            busy_days(&bookings, d(2000, 1, 1), d(2100, 12, 31), &cal),
+            4
+        );
+        assert_eq!(busy_days(&[], d(2000, 1, 1), d(2100, 12, 31), &cal), 0);
     }
 }

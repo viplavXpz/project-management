@@ -434,6 +434,60 @@ async fn preview_flags_problems_in_place_with_suggestions(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn people_go_on_the_templates_rows_and_the_delivery_is_one_date(pool: PgPool) {
+    let w = world(pool).await;
+    // People on the usual template's rows by their place: the template stays assumed.
+    let (_, p) = send(
+        &w.h,
+        PREVIEW,
+        &w.lena,
+        json!({
+            "company": { "id": w.kestrel.as_uuid() }, "name": "Rows", "delivery_date": "2027-02-26",
+            "assignments": [{ "row": 2, "people": [w.asha.as_uuid()] }, { "row": 9, "people": [] }]
+        }),
+    )
+    .await;
+    assert!(
+        p["assumed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("template")),
+        "{p}"
+    );
+    assert_eq!(p["plan"][2]["name"], "Lighting");
+    assert_eq!(p["plan"][2]["people"][0]["name"], "Asha Rao");
+    assert_eq!(issue(&p, "unknown_row")["field"], "assignments[1].row");
+
+    // A delivery milestone on another day than the delivery date; dates out of every range are
+    // refused and not worked over.
+    let (status, p) = send(
+        &w.h,
+        PREVIEW,
+        &w.lena,
+        json!({
+            "company": { "id": w.kestrel.as_uuid() }, "name": "Two dates", "delivery_date": "2027-02-26",
+            "milestones": [
+                { "name": "Forever", "kind": "internal", "start": "0001-01-01", "end": "9999-12-31",
+                  "people": [w.dev.as_uuid()] },
+                { "name": "Final delivery", "kind": "delivery", "start": "2027-02-01", "end": "2027-02-01" }
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert_eq!(issue(&p, "delivery_mismatch")["field"], "milestones[1].end");
+    let invalid: Vec<&str> = p["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["code"] == "invalid_date")
+        .map(|i| i["field"].as_str().unwrap())
+        .collect();
+    assert_eq!(invalid, ["milestones[0].start", "milestones[0].end"]);
+    assert_eq!(p["ready"], false);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_company_name_matches_the_clients_and_prospects_the_person_sees(pool: PgPool) {
     let w = world(pool).await;
     let draft = |company: &str| json!({ "company": { "name": company }, "name": "X", "delivery_date": "2027-02-26" });
@@ -728,6 +782,9 @@ async fn each_part_of_the_draft_needs_its_own_right(pool: PgPool) {
             "client_people"
         ]
     );
+    // Not theirs to choose: the people they named are neither looked up nor shown.
+    assert_eq!(p["plan"][0]["people"], json!([]));
+    assert!(!codes(&p, "issues").contains(&"invalid_assignee".to_string()));
     let (status, _) = send(&w.h, CREATE, &pia_s, draft).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 

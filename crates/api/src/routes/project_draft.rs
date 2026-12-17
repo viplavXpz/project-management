@@ -118,21 +118,24 @@ async fn create(
     require(&p, Cap::ProjectCreate)?;
     let Json(draft) = body.map_err(ApiError::bad_json)?;
     let now = state.clock.now();
+    let domain = state.config.google_workspace_domain.clone();
+    // A draft that cannot be created is refused before anything is counted.
+    let first = with_user_read_only(&state.db, p.user_id, async |c| {
+        evaluate(c, &p, &domain, &draft, now).await
+    })
+    .await?;
+    let invitations = match first.ready {
+        Some(ready) => ready.persons.len(),
+        None => {
+            let blocking = first.preview.issues.into_iter().filter(|i| i.blocking);
+            return Err(ApiError::Draft(blocking.collect()));
+        }
+    };
     // Each invitation is counted whatever becomes of the project, as on the invitation route: in
     // its own transaction, so a refusal below does not give the attempts back.
-    let fresh = ProjectId::new();
-    let may_invite = can(
-        &crate::routes::projects::as_creator(&p, fresh),
-        Cap::ClientInvite,
-        Some(fresh),
-    );
-    if may_invite && !draft.client_people.is_empty() {
-        let n = draft
-            .client_people
-            .len()
-            .min(crate::draft::MAX_CLIENT_PEOPLE);
+    if invitations > 0 {
         let allowed = with_user(&state.db, p.user_id, async |c| {
-            for _ in 0..n {
+            for _ in 0..invitations {
                 if !db::invitations::reserve_request(c, now).await? {
                     return Ok::<_, sqlx::Error>(false);
                 }
@@ -144,7 +147,7 @@ async fn create(
             return Err(ApiError::RateLimited);
         }
     }
-    let domain = state.config.google_workspace_domain.clone();
+    // The same evaluation again, in the transaction that writes.
     let made = with_user(&state.db, p.user_id, async |c| {
         let evaluated = evaluate(c, &p, &domain, &draft, now).await?;
         let (warnings, blocking): (Vec<DraftIssue>, Vec<DraftIssue>) = evaluated
@@ -440,6 +443,7 @@ async fn write(
         ProjectDraft,
         crate::draft::DraftCompany,
         crate::draft::DraftMilestone,
+        crate::draft::DraftAssignment,
         crate::draft::DraftClientPerson,
         DraftIssue,
         crate::draft::DraftSuggestion,

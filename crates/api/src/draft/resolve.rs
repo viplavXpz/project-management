@@ -16,7 +16,9 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{DraftClientPerson, DraftCompany, DraftMilestone, ProjectDraft, Staff, staff};
+use super::{
+    DraftAssignment, DraftClientPerson, DraftCompany, DraftMilestone, ProjectDraft, Staff, staff,
+};
 
 /// The draft as the model gives it: everything by name, every field optional.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
@@ -157,8 +159,9 @@ fn kind_of(kind: Option<&str>, name: &str) -> MilestoneKind {
     if let Some(k) = kind.and_then(|k| MilestoneKind::parse(&k.trim().to_lowercase())) {
         return k;
     }
-    let n = name.to_lowercase();
-    if n.contains("deliver") {
+    let n = name.trim().to_lowercase();
+    // Only the delivery itself ("Final delivery", "Delivery"), not "Pre-delivery check".
+    if n.starts_with("deliver") || n.starts_with("final deliver") {
         MilestoneKind::Delivery
     } else if n.contains("review") || n.contains("feedback") || n.contains("approval") {
         MilestoneKind::Review
@@ -263,7 +266,7 @@ pub async fn resolve(
         }
     };
 
-    // The milestones: the person's own, else the template's when someone is put on them.
+    // The person's own milestones, when they listed them.
     let mut milestones: Option<Vec<DraftMilestone>> = named.milestones.as_ref().map(|ms| {
         ms.iter()
             .enumerate()
@@ -288,74 +291,73 @@ pub async fn resolve(
             })
             .collect()
     });
-    let mut template_id = template_id;
-    if milestones.is_none() && !named.assignments.is_empty() {
-        let from = match (&template_items, template_id) {
-            (Some(_), _) | (None, Some(_)) => None,
-            // The usual template, as the evaluation would choose it.
-            (None, None) => templates
-                .iter()
-                .filter(|t| t.last_used_at.is_some())
-                .max_by_key(|t| t.last_used_at)
-                .or(templates.first())
-                .map(|t| (t.id.as_uuid(), t.items.clone())),
-        };
-        if let Some((id, items)) = from {
-            template_id = Some(Some(id));
-            template_items = Some(items);
-        }
-        if let Some(items) = &template_items {
-            milestones = Some(
-                items
-                    .iter()
-                    .map(|i| DraftMilestone {
-                        name: i.name.clone(),
-                        kind: i.kind,
-                        start: None,
-                        end: None,
-                        length_days: i.length_days,
-                        people: Vec::new(),
-                    })
-                    .collect(),
-            );
-        }
-    }
+    // People named for milestones: on the person's own rows, else on the template's rows by their
+    // place (the template stays the template, and stays "assumed" when it was not named).
+    let rows: Vec<String> = match (&milestones, &template_items, template_id) {
+        (Some(ms), _, _) => ms.iter().map(|m| m.name.clone()).collect(),
+        (None, Some(items), _) => items.iter().map(|i| i.name.clone()).collect(),
+        (None, None, Some(_)) => Vec::new(),
+        // The usual template, as the evaluation chooses it.
+        (None, None, None) => templates
+            .iter()
+            .filter(|t| t.last_used_at.is_some())
+            .max_by_key(|t| t.last_used_at)
+            .or(templates.first())
+            .map(|t| t.items.iter().map(|i| i.name.clone()).collect())
+            .unwrap_or_default(),
+    };
+    let mut assignments: Vec<DraftAssignment> = Vec::new();
     for (a, assignment) in named.assignments.iter().enumerate() {
         let want = assignment.milestone.trim().to_lowercase();
-        let target = milestones.as_mut().and_then(|ms| {
-            let exact = ms.iter().position(|m| m.name.to_lowercase() == want);
-            exact.or_else(|| {
-                let near: Vec<usize> = ms
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, m)| {
-                        let have = m.name.to_lowercase();
-                        have.contains(&want) || want.contains(&have)
-                    })
-                    .map(|(i, _)| i)
-                    .collect();
-                (near.len() == 1).then(|| near[0])
-            })
+        let exact = rows.iter().position(|m| m.to_lowercase() == want);
+        let target = exact.or_else(|| {
+            let near: Vec<usize> = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| {
+                    let have = m.to_lowercase();
+                    have.contains(&want) || want.contains(&have)
+                })
+                .map(|(i, _)| i)
+                .collect();
+            (near.len() == 1).then(|| near[0])
         });
         let Some(i) = target else {
             notes.push(note(
                 "unknown_milestone",
                 format!("assignments[{a}].milestone"),
                 &assignment.milestone,
-                milestones
-                    .as_ref()
-                    .map(|ms| ms.iter().map(|m| m.name.clone()).collect())
-                    .unwrap_or_default(),
+                rows.clone(),
             ));
             continue;
         };
-        for (j, p) in assignment.people.iter().enumerate() {
-            if let Some(id) = find(p, format!("assignments[{a}].people[{j}]"), &mut notes)
-                && let Some(ms) = milestones.as_mut()
-                && !ms[i].people.contains(&id)
-            {
-                ms[i].people.push(id);
+        let ids: Vec<Uuid> = assignment
+            .people
+            .iter()
+            .enumerate()
+            .filter_map(|(j, p)| find(p, format!("assignments[{a}].people[{j}]"), &mut notes))
+            .collect();
+        match milestones.as_mut() {
+            Some(ms) => {
+                for id in ids {
+                    if !ms[i].people.contains(&id) {
+                        ms[i].people.push(id);
+                    }
+                }
             }
+            None => match assignments.iter_mut().find(|x| x.row == i) {
+                Some(x) => {
+                    for id in ids {
+                        if !x.people.contains(&id) {
+                            x.people.push(id);
+                        }
+                    }
+                }
+                None => assignments.push(DraftAssignment {
+                    row: i,
+                    people: ids,
+                }),
+            },
         }
     }
 
@@ -422,6 +424,7 @@ pub async fn resolve(
         code: None,
         template_id,
         milestones,
+        assignments,
         client_people,
         round_limit: named.round_limit,
         feedback_send_mode: named.feedback_send_mode.clone(),
@@ -468,6 +471,7 @@ mod tests {
         assert_eq!(kind_of(None, "Final delivery"), MilestoneKind::Delivery);
         assert_eq!(kind_of(None, "Layout review"), MilestoneKind::Review);
         assert_eq!(kind_of(None, "Modelling"), MilestoneKind::Internal);
+        assert_eq!(kind_of(None, "Pre-delivery check"), MilestoneKind::Internal);
         assert_eq!(kind_of(Some("Review"), "Modelling"), MilestoneKind::Review);
     }
 }
