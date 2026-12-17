@@ -259,6 +259,10 @@ test('during a call on a phone the call strip sits on the bottom bar and every r
 	const lead = world.sales.called_today[0];
 	await callingOn(request, rep.id);
 	await fakeSoftphone(page);
+	// Opening Today asks for fresh leads when the day is short; they would land in the list while
+	// the test walks its rows (three more rows, and the last one moves off the end after the final
+	// scroll). Today's own tests cover the top-up.
+	await page.route('**/api/sales/today/top-up', (r) => r.fulfill({ status: 200, json: { queued: false } }));
 	// The call starts in the browser on a laptop (under 640 px "Call" goes from the rep's own
 	// phone); the window then narrows to a phone's, and the call stays (as shell.spec's).
 	await page.setViewportSize(DESKTOP);
