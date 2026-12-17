@@ -20,7 +20,7 @@
 		team: 'Who is in the sales team, who takes leads, and each rep\'s day.',
 		calling: 'The browser phone for each rep, the countries that can be called, and recordings.',
 		whatsapp: 'The approved WhatsApp templates reps may send.',
-		email: 'The email templates reps send, such as the brochure.',
+		email: 'The email templates reps send, and the files that go with them, such as the Brochure PDF.',
 		board: 'When the Team board flags a rep who is behind, and warns about running out of leads.',
 		reasons: 'What a next action can be waiting for. Reps pick one, or type their own words.'
 	};

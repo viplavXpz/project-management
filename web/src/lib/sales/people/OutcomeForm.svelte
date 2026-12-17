@@ -7,7 +7,10 @@
 	 * - Not connected: one press, "No answer" (NR, counts the try, sets the retry), with Call
 	 *   again, WhatsApp instead and Call back on…
 	 * - Connected (or by hand): a status, the follow-up (Later today, Tomorrow, 3 days, Next week,
-	 *   Pick; a time), the meeting, the reason, a remark, Send brochure, Book meeting.
+	 *   Pick; a time), the meeting, the reason, a remark, Email the brochure, Book meeting.
+	 * - The meeting's day and time are asked once (17 Dec): with a meeting status chosen, Book meeting
+	 *   sits beside its day and time and takes them; booked, they show as booked (move the meeting
+	 *   from the lead page's meeting line). Booked first, the status and its time follow the booking.
 	 * - Keys while it has focus: 1 to 6 pick a quick status, T tomorrow, L later today, Enter
 	 *   (a status chosen, focus not in the remark or on another button) or Ctrl+Enter (anywhere)
 	 *   save and next. Escape is ignored while the outcome is unsaved.
@@ -18,7 +21,6 @@
 	 *   typed stays (review focus 2).
 	 */
 	import { goto, invalidateAll } from '$app/navigation';
-	import { page } from '$app/state';
 	import { onMount, tick, untrack } from 'svelte';
 	import { timeOptions } from '$lib/admin/hours';
 	import { sendJson } from '$lib/api/client';
@@ -32,7 +34,7 @@
 	import { useUnsaved } from '$lib/ui/unsaved.svelte';
 	import { callItem } from '../calls/menu';
 	import BookMeeting from '../google/BookMeeting.svelte';
-	import SendBrochure from '../google/SendBrochure.svelte';
+	import { whenText } from '../google/book-meeting';
 	import OnboardFor from '../lead/OnboardFor.svelte';
 	import { ONBOARD_TEXT, statusChoice } from '../lead/onboard';
 	import { laterTodayText } from '../followups';
@@ -63,12 +65,13 @@
 		buildStatusBody,
 		moreStatuses,
 		quickStatuses,
+		wallClock,
 		type StatusInput
 	} from './status-picker';
 	import type { PersonDetail, SetStatusBody, StatusDef, WrapUpResult } from './types';
 	import { comesBackText, formFor, noAnswerHeading } from './wrapup-form';
 
-	let { person, pending = null, onclose, next: queueNext, onsave, onwhatsapp, editing = null, bare = false, dirty: isDirty = $bindable(false) }: {
+	let { person, pending = null, onclose, next: queueNext, onsave, onwhatsapp, onemailbrochure, editing = null, bare = false, dirty: isDirty = $bindable(false) }: {
 		/** "Change" on your latest outcome (CRM feedback, 14 Dec): the form changes that entry in
 		 *  place instead of saving a new outcome. It opens with what the entry says (review 8.6). */
 		editing?: {
@@ -84,6 +87,9 @@
 		/** "WhatsApp instead": the page opens its WhatsApp tab in place (no reload), in view, with
 		 *  the box ready. Without it, the WhatsApp entry's own address. */
 		onwhatsapp?: () => void;
+		/** "Email the brochure": the page opens its Email box with the "Brochure" template (17 Dec:
+		 *  the brochure is an email template with its PDF). Not offered without it. */
+		onemailbrochure?: () => void;
 		/** Inside a sheet that has its own title (a phone): the heading is kept for screen readers
 		 *  and the focus, not drawn a second time. */
 		bare?: boolean;
@@ -103,8 +109,6 @@
 	} = $props();
 
 	const mutator = useMutator();
-	// Whoever can fix a brochure with no file gets the reason as a link to it.
-	const canEditBrochure = $derived((page.data.me?.sales_caps ?? []).includes('sales.settings'));
 	const kind = $derived(editing ? (editing.kind === 'call' ? 'either' : 'connected') : formFor(pending?.connected));
 	/** "Call from my phone" on a laptop (review 8.1): nothing is picked until the rep says how the
 	 *  call went, so Ctrl+Enter can never log a no-answer before the phone has rung. A phone's
@@ -133,6 +137,11 @@
 	let waitingOptions = $state<string[]>([]);
 	let chosen = $state<StatusDef | null>(null);
 	let input = $state<StatusInput>({ ...EMPTY_INPUT });
+	/** The meeting booked from this form (its instant): its day and time are then fixed here. */
+	let bookedAt = $state<string | null>(null);
+	/** Book meeting's window: one, whichever button opened it, so it outlives the switch to the
+	 *  meeting status that the booking makes. */
+	let bookOpen = $state(false);
 	let later = $state(false);
 	let remark = $state('');
 	let callBackOpen = $state(false);
@@ -167,6 +176,7 @@
 		void callId;
 		chosen = null;
 		input = { ...EMPTY_INPUT };
+		bookedAt = null;
 		later = false;
 		remark = '';
 		callBackOpen = false;
@@ -290,8 +300,25 @@
 					waitingFor: person.waiting_for ?? ''
 				}
 			: { ...EMPTY_INPUT };
+		// A meeting already booked from this form keeps its day and time.
+		if (def.lane === 'meeting' && bookedAt) {
+			const w = wallClock(bookedAt, zone);
+			input.meetingDay = w.day;
+			input.meetingTime = w.time;
+		}
 		later = false;
 		error = '';
+	}
+
+	/** Booked from this form: the meeting status with the booking's day and time (the chosen
+	 *  meeting status is kept), fixed from now on. */
+	function booked(m: { at: string }) {
+		bookedAt = m.at;
+		const b = bookedMeeting(defs, input, m.at, zone, chosen);
+		if (b) {
+			chosen = b.def;
+			input = b.input;
+		}
 	}
 	function pickMore(code: string) {
 		const def = defs.find((d) => d.code === code);
@@ -617,11 +644,18 @@
 						<div class="row">
 							<span class="label">Meeting</span>
 							<div class="chips">
-								<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} {today} placeholder="Pick day" />
-								<div class="time">
-									<Select bind:value={input.meetingTime} label="Meeting time" placeholder="Time" options={times} testid="meeting-time" />
-								</div>
+								{#if bookedAt}
+									<span class="booked" data-testid="meeting-booked">Booked: {whenText(input.meetingDay, input.meetingTime)}, with a Meet link</span>
+								{:else}
+									<DatePicker bind:value={input.meetingDay} label="Meeting day" min={today} {today} placeholder="Pick day" />
+									<div class="time">
+										<Select bind:value={input.meetingTime} label="Meeting time" placeholder="Time" options={times} testid="meeting-time" />
+									</div>
+								{/if}
 								<input class="input remarks" placeholder="Remarks" aria-label="Meeting remarks" bind:value={input.meetingRemarks} />
+								{#if !bookedAt}
+									<button type="button" class="btn quiet" onclick={() => (bookOpen = true)} data-testid="book-meeting">Book meeting</button>
+								{/if}
 							</div>
 						</div>
 					{/if}
@@ -636,17 +670,12 @@
 			{/if}
 			<div class="extras" role="group" aria-label="Also, if you want">
 				<span class="label">Also</span>
-				<SendBrochure personId={person.id} ready={person.brochure_ready !== false} canEdit={canEditBrochure} />
-				<BookMeeting
-					personId={person.id}
-					onbooked={(m) => {
-						const b = bookedMeeting(defs, input, m.at, zone);
-						if (b) {
-							chosen = b.def;
-							input = b.input;
-						}
-					}}
-				/>
+				{#if onemailbrochure && person.brochure_template_id}
+					<button type="button" class="btn quiet" onclick={onemailbrochure} data-testid="email-brochure">Email the brochure</button>
+				{/if}
+				{#if chosen?.lane !== 'meeting'}
+					<button type="button" class="btn quiet" onclick={() => (bookOpen = true)} data-testid="book-meeting">Book meeting</button>
+				{/if}
 			</div>
 		{/if}
 		{#if error}<FormMessage message={error} />{/if}
@@ -671,6 +700,16 @@
 			{/if}
 		</div>
 	</div>
+	<!-- With a meeting status, the day and time chosen above (asked once, 17 Dec). -->
+	<BookMeeting
+		personId={person.id}
+		bind:open={bookOpen}
+		button={false}
+		day={chosen?.lane === 'meeting' ? input.meetingDay : ''}
+		time={chosen?.lane === 'meeting' ? input.meetingTime : ''}
+		remarks={chosen?.lane === 'meeting' ? input.meetingRemarks : ''}
+		onbooked={booked}
+	/>
 </section>
 
 <style>
@@ -871,6 +910,10 @@
 	}
 	.time {
 		min-width: 9rem;
+	}
+	.booked {
+		align-self: center;
+		color: var(--text-strong);
 	}
 	.remarks {
 		flex: 1 1 10rem;

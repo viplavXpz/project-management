@@ -1,22 +1,29 @@
 /**
  * The email composer's rules (the Email tab). Kept free of Svelte so the unit tests run them.
  */
+import type { TemplateFile } from './types';
 
 /** A template as `GET /api/sales/email/{person_id}` gives it: already filled for the person. */
 export type TemplateChoice = {
 	id: string;
-	kind: string;
 	name: string;
 	subject: string;
 	body: string;
 	unknown_tokens: string[];
-	has_attachment: boolean;
-	link?: string | null;
 	/** The template an Email next action opens with (CRM feedback, 14 Dec). */
 	for_follow_ups?: boolean;
+	/** Its files: they go with the email unless the rep takes one off (17 Dec). */
+	files: TemplateFile[];
 };
 
-export type Draft = { subject: string; body: string; templateId: string | null; warning: string | null };
+export type Draft = {
+	subject: string;
+	body: string;
+	templateId: string | null;
+	warning: string | null;
+	/** The template's files that go with this email. */
+	files: TemplateFile[];
+};
 
 /** Why email cannot go, in the portal's words. */
 export const WHY_NOT: Record<string, string> = {
@@ -37,9 +44,19 @@ export function unknownWarning(tokens: string[]): string | null {
 		: `This template has parts the tool cannot fill: ${list}. Change them before sending.`;
 }
 
-/** Choosing a template fills the subject and the body. */
+/** Choosing a template fills the subject and the body, and puts its files on the email. */
 export function applyTemplate(t: TemplateChoice): Draft {
-	return { subject: t.subject, body: t.body, templateId: t.id, warning: unknownWarning(t.unknown_tokens) };
+	return { subject: t.subject, body: t.body, templateId: t.id, warning: unknownWarning(t.unknown_tokens), files: [...(t.files ?? [])] };
+}
+
+/** The send request: the template's files that are still on the email go with it. */
+export function sendRequest(d: { subject: string; body: string; templateId: string | null; files: TemplateFile[] }, threadId: string | null) {
+	return {
+		subject: d.subject.trim(),
+		body: d.body,
+		...(threadId ? { thread_id: threadId } : {}),
+		...(d.templateId ? { template_id: d.templateId, attachment_ids: d.files.map((f) => f.id) } : {})
+	};
 }
 
 /** Why Send is disabled, or null when it can go. */
