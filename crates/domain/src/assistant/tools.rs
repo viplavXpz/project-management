@@ -42,6 +42,10 @@ pub const CLIENT_ROLES: &str = "client_roles";
 /// The change tools' names (part of the contract with the web and the tests). Each proposes one
 /// line on a card; its arguments are the target route's path ids and request body
 /// (`api::assistant::cards::request_of` maps them).
+///
+/// `create_project` is never offered (the owner's "draft only", 17 Dec 2026): a new project is
+/// drafted (`draft_project`) and created by the person on the Create screen. The name stays for
+/// the cards stored before, which still show and apply.
 pub const CREATE_PROJECT: &str = "create_project";
 pub const SET_MILESTONE_DATES: &str = "set_milestone_dates";
 pub const ASSIGN_PEOPLE: &str = "assign_people";
@@ -58,7 +62,8 @@ pub const SET_SHARING: &str = "set_sharing";
 pub const UPDATE_PROJECT: &str = "update_project";
 
 /// What a line of each tool gives the lines after it, as `"$N.<key>"`: `(tool, key)`. A new
-/// project's id is its `project_id`, a new milestone's its `milestone_id`.
+/// milestone's id is its `milestone_id`; a new project's `project_id` only on cards stored before
+/// `create_project` stopped being offered.
 pub const RESULT_KEYS: &[(&str, &str)] = &[
     (CREATE_PROJECT, "project_id"),
     (ADD_MILESTONE, "milestone_id"),
@@ -122,9 +127,7 @@ fn project_id() -> serde_json::Value {
 
 /// A project id that may also be an earlier line's new project.
 fn target_project() -> serde_json::Value {
-    text(
-        "The project's id (a UUID from list_projects or the page), or \"$N.project_id\" for the project that step N of this card creates.",
-    )
+    text("The project's id (a UUID from list_projects or the page).")
 }
 
 /// The milestone a line acts on: by id, by an earlier line's new milestone, or by name.
@@ -136,7 +139,7 @@ fn milestone_id() -> serde_json::Value {
 
 fn milestone_name() -> serde_json::Value {
     text(
-        "The milestone's name on the project, instead of milestone_id: the way to name a milestone of a project this card creates (from its template).",
+        "The milestone's name on the project, instead of milestone_id (one an earlier step of this card adds included).",
     )
 }
 
@@ -161,39 +164,6 @@ fn send_mode() -> serde_json::Value {
 fn change_tools(caps: &CapSet, out: &mut Vec<ToolSpec>) {
     let has = |c: Cap| caps.contains(c);
     let sees_projects = has(Cap::ProjectView);
-    if has(Cap::ProjectCreate) {
-        out.push(change(
-            CREATE_PROJECT,
-            "Propose a new project. It needs a client company, a name and a delivery date: ask for any the person did not give. Its milestones come from a template and are spread back from the delivery date over working days; with no template_id the studio's last-used template is used, as the New project form does (the card says so). Check the company with find_company first so an existing client or prospect is used, never a second company of the same name. A first client person may be added (only with a contact the person gave).",
-            json!({
-                "type": "object",
-                "properties": {
-                    "company_id": text("The client company's id from find_company, when it is an existing client or prospect."),
-                    "company_name": text("The client company's name, always. A new company is made only when the studio has none by this name."),
-                    "name": text("The project's name."),
-                    "code": text("A short code such as KEST-26-1; left out, one is made."),
-                    "job_type": text("The kind of job, such as Product film."),
-                    "round_limit": rounds(),
-                    "feedback_send_mode": send_mode(),
-                    "template_id": text("A template's id from list_templates. Left out: the studio's last-used template."),
-                    "empty_plan": { "type": "boolean", "description": "true to start with no template: only a Final delivery milestone (none without a delivery date). Use it when the person lists their own milestones (add them with add_milestone)." },
-                    "delivery_date": day("The day the client gets the final files,"),
-                    "client_person": {
-                        "type": "object",
-                        "description": "The first person at the client, invited with the project.",
-                        "properties": {
-                            "name": text("Their name."),
-                            "contact": text("Their email address or phone number, exactly as the person gave it."),
-                            "role_id": text("A client role's id from client_roles; Client lead if left out."),
-                            "send_now": { "type": "boolean", "description": "Send the invitation now; otherwise it goes with the plan." }
-                        },
-                        "required": ["name", "contact"]
-                    }
-                },
-                "required": ["company_name", "name"]
-            }),
-        ));
-    }
     if sees_projects && has(Cap::MilestoneEdit) {
         out.push(change(
             SET_MILESTONE_DATES,
@@ -471,7 +441,7 @@ pub fn catalogue(caps: &CapSet) -> Vec<ToolSpec> {
         ));
         out.push(read(
             FIND_COMPANY,
-            "Search the companies the person can see by name: existing clients, and prospects sales holds (a prospect becomes a client when a project is made for it). Up to 8 matches, each with its id and stage. Use it before create_project.",
+            "Search the companies the person can see by name: existing clients, and prospects sales holds (a prospect becomes a client when a project is made for it). Up to 8 matches, each with its id and stage.",
             Some(json!({
                 "type": "object",
                 "properties": { "name": text("The company's name, or part of it.") },
@@ -486,7 +456,7 @@ pub fn catalogue(caps: &CapSet) -> Vec<ToolSpec> {
             Some(json!({
                 "type": "object",
                 "properties": {
-                    "project_id": text("The project's id, when it exists already (the same list as its people picker). Left out for a project this card creates."),
+                    "project_id": text("The project's id, when it exists already (the same list as its people picker). Left out for a new project."),
                     "name": text("A name the person gave, or part of it: finds that person, freelancers included.")
                 }
             })),
@@ -555,7 +525,6 @@ mod tests {
             names(&caps)
         };
         let pairs = [
-            (Cap::ProjectCreate, CREATE_PROJECT),
             (Cap::MilestoneEdit, SET_MILESTONE_DATES),
             (Cap::TaskAssign, ASSIGN_PEOPLE),
             (Cap::ClientInvite, INVITE_CLIENT),
@@ -581,9 +550,11 @@ mod tests {
         assert!(!with(&[Cap::MilestoneEdit]).contains(&APPLY_TEMPLATE));
         assert!(!with(&[Cap::ProjectCreate]).contains(&APPLY_TEMPLATE));
         assert!(with(&[Cap::MilestoneEdit, Cap::ProjectCreate]).contains(&APPLY_TEMPLATE));
-        // A project's changes need its view too; one's own status and a new project do not.
+        // A project's changes need its view too; one's own status does not.
         assert!(!names(&[Cap::PlanSend]).contains(&SEND_PLAN));
-        assert!(names(&[Cap::ProjectCreate]).contains(&CREATE_PROJECT));
+        // Draft only: a card never creates a project, whatever the rights.
+        let every: CapSet = Cap::iter().collect();
+        assert!(!catalogue(&every).iter().any(|t| t.name == CREATE_PROJECT));
         assert_eq!(
             names(&[Cap::WorkStatusOwn]),
             [MY_WORK, PICK_GUIDE, SET_MY_STATUS]
@@ -649,7 +620,6 @@ mod tests {
                 .map(|t| t.name)
                 .collect::<Vec<_>>(),
             [
-                CREATE_PROJECT,
                 SET_MILESTONE_DATES,
                 ADD_MILESTONE,
                 RENAME_MILESTONE,
@@ -671,12 +641,6 @@ mod tests {
             assert!(props.get("milestone_id").is_some(), "{}", t.name);
             assert!(props.get("milestone_name").is_some(), "{}", t.name);
         }
-        // A new project needs its company: the schema says so.
-        let create = tools.iter().find(|t| t.name == CREATE_PROJECT).unwrap();
-        assert_eq!(
-            create.params.as_ref().unwrap()["required"],
-            json!(["company_name", "name"])
-        );
         for t in &tools {
             match &t.params {
                 Some(p) => {

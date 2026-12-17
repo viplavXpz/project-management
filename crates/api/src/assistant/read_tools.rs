@@ -379,9 +379,9 @@ async fn find_company(state: &AppState, p: &Principal, args: &Value) -> Result<V
         })
         .collect();
     let note = if companies.is_empty() {
-        "No company by that name: create_project makes a new client company."
+        "No company by that name: a new project's draft makes a new client company of it."
     } else {
-        "Use the id of the one the person means. A prospect becomes a client when its project is made."
+        "A prospect becomes a client when a project is made for it. If two could be meant, ask which."
     };
     Ok(json!({ "companies": companies, "note": note }))
 }
@@ -401,8 +401,8 @@ pub(crate) fn names_person(name: &str, wanted: &str) -> bool {
 }
 
 /// Who work can be given to, with their role and how busy they are: the project's own people
-/// picker (`GET /api/projects/{id}/assignable-people`) for a project that exists; for one this
-/// card creates, the same rows and busy days, read as the person. Staff only unless `name` is
+/// picker (`GET /api/projects/{id}/assignable-people`) for a project that exists; for a new one,
+/// the same rows and busy days, read as the person. Staff only unless `name` is
 /// given (the owner's rule: freelancers only when the person names one).
 async fn assignable_people(
     state: &AppState,
