@@ -1,4 +1,4 @@
-//! Sales files (recordings, brochures, WhatsApp media, email attachments) — their own table,
+//! Sales files (recordings, brochures, WhatsApp media, email attachments, template files) — their own table,
 //! never the project files table (contract C4). Object keys: `sales/{studio}/{kind}/{id}`.
 
 use chrono::{DateTime, Utc};
@@ -13,6 +13,8 @@ pub enum AttachmentKind {
     Brochure,
     WhatsAppMedia,
     EmailAttachment,
+    /// A file of an email template (migration 0118), such as the brochure PDF.
+    TemplateFile,
 }
 
 impl AttachmentKind {
@@ -22,6 +24,7 @@ impl AttachmentKind {
             AttachmentKind::Brochure => "brochure",
             AttachmentKind::WhatsAppMedia => "whatsapp_media",
             AttachmentKind::EmailAttachment => "email_attachment",
+            AttachmentKind::TemplateFile => "template_file",
         }
     }
 }
@@ -92,6 +95,19 @@ pub async fn create(
 pub async fn get(conn: &mut PgConnection, id: Uuid) -> Result<Option<AttachmentRow>, sqlx::Error> {
     sqlx::query_as(&format!(
         "select {ATTACHMENT_COLS} from app.sales_attachments where id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Delete the attachment's row (when visible); the row it was, so its bytes can go too.
+pub async fn delete(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<AttachmentRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "delete from app.sales_attachments where id = $1 returning {ATTACHMENT_COLS}"
     ))
     .bind(id)
     .fetch_optional(conn)

@@ -3561,6 +3561,7 @@ export interface paths {
         /**
          * `PUT /api/sales/email/templates {templates}` (`sales.settings`): create (no `id`) or change
          *     each template; answers every template. A template is never deleted, only made inactive.
+         *     Its files are added and removed on their own (`/files`).
          */
         put: operations["save_templates"];
         post?: never;
@@ -3570,7 +3571,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sales/email/templates/{id}/attachment": {
+    "/api/sales/email/templates/{id}/files": {
         parameters: {
             query?: never;
             header?: never;
@@ -3580,12 +3581,38 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `POST /api/sales/email/templates/{id}/attachment?file_name=…` (`sales.settings`): the body is
-         *     the brochure PDF (`Content-Type: application/pdf`, at most 15 MB). Replaces the template's
-         *     file. `422 not_a_pdf`, `413 too_large`.
+         * `POST /api/sales/email/templates/{id}/files?file_name=…` (`sales.settings`): the body is the
+         *     file. Added to the template's files; answers the template. A PDF, an office document (Word,
+         *     Excel, PowerPoint) or a picture, known by its name and its first bytes (`422
+         *     unsupported_file`); at most 15 MB (`413 too_large`), 10 files (`422 too_many_files`) and
+         *     18 MB together (`413 files_too_large`): Gmail sends 25 MB at most, a third more once encoded.
          */
-        post: operations["upload_brochure"];
+        post: operations["upload_file"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/email/templates/{id}/files/{file_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/sales/email/templates/{id}/files/{file_id}`: open one file of a template (any sales
+         *     user: the composer shows what will go). A short-lived link to the file.
+         */
+        get: operations["open_file"];
+        put?: never;
+        post?: never;
+        /**
+         * `DELETE /api/sales/email/templates/{id}/files/{file_id}` (`sales.settings`): take a file off
+         *     the template (and delete it, unless another template still has it); answers the template.
+         */
+        delete: operations["remove_file"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3611,26 +3638,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sales/email/{person_id}/brochure": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * `POST /api/sales/email/{person_id}/brochure {template_id}`: send a brochure template, filled
-         *     in, with its file or link. `422 brochure_has_no_file` until one is uploaded or linked.
-         */
-        post: operations["send_brochure"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/sales/email/{person_id}/send": {
         parameters: {
             query?: never;
@@ -3641,9 +3648,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox.
+         * `POST /api/sales/email/{person_id}/send`: send from the caller's own Google mailbox, with the
+         *     files of the template it started from (all, or the `attachment_ids` kept).
          *     `409 {code}`: `not_set_up`, `not_connected`, `needs_reconnect`, `no_email`, `opted_out`,
-         *     `bounced`, `request_in_progress`.
+         *     `bounced`, `request_in_progress`. `422`: `invalid_subject`, `invalid_body`,
+         *     `unknown_attachment`, `files_too_large`.
          */
         post: operations["send_email"];
         delete?: never;
@@ -4041,8 +4050,9 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/sales/meetings`: an event with a Google Meet link on the caller's own calendar,
-         *     invitations to the person and the chosen colleagues, status MS with the meeting time, a
-         *     timeline entry, and the ready text to copy. `409 {code}` as for email (nothing changes),
+         *     invitations to the person and the chosen colleagues, status MS with the meeting time (a lead
+         *     already in a meeting status keeps it, with the new time), a timeline entry, and the ready
+         *     text to copy. `409 {code}` as for email (nothing changes),
          *     and `no_email` when the person has no address (book with `invite_person: false` instead).
          */
         post: operations["book_meeting"];
@@ -4758,7 +4768,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `POST /api/sales/whatsapp/{person_id}/follow-up`: the one-click WhatsApp after the brochure.
+         * `POST /api/sales/whatsapp/{person_id}/follow-up`: the one-click WhatsApp after an email with
+         *     files (the "Brochure" template's PDF; Send brochure until 17 Dec).
          *     Sends the template the sales lead chose (`chat.follow_up`, `cgi_call_followup` by default)
          *     through the same path and rules as any send: opted out and do-not-contact refuse; a template
          *     may go outside the 24-hour window.
@@ -7562,10 +7573,6 @@ export interface components {
         EditResult: {
             plan_status: components["schemas"]["PlanStatus"];
         };
-        EmailBrochureBody: {
-            /** Format: uuid */
-            template_id: string;
-        };
         EmailMessageOut: {
             /** Format: date-time */
             at: string;
@@ -7584,11 +7591,16 @@ export interface components {
             since: string;
         };
         EmailSendBody: {
+            /**
+             * @description Which of the template's files go (the rep took the others off for this email). Absent:
+             *     all of them. Each must be a file of `template_id` (`422 unknown_attachment`).
+             */
+            attachment_ids?: string[] | null;
             body: string;
             subject: string;
             /**
              * Format: uuid
-             * @description The template it started from (recorded only).
+             * @description The template it started from: its files go with the email.
              */
             template_id?: string | null;
             /**
@@ -7634,22 +7646,25 @@ export interface components {
         /** @description A template filled in for one person. */
         EmailTemplateChoice: {
             body: string;
+            /**
+             * @description The files that go with it (the brochure PDF on "Brochure"); the rep can take one off
+             *     for one email.
+             */
+            files: components["schemas"]["EmailTemplateFile"][];
             /** @description The template an Email next action opens with. */
             for_follow_ups: boolean;
-            has_attachment: boolean;
             /** Format: uuid */
             id: string;
-            /** @description `email` or `brochure`. */
-            kind: string;
-            link?: string | null;
             name: string;
             subject: string;
             /** @description Tokens the template uses that the tool does not know (left as written). */
             unknown_tokens: string[];
         };
+        /** @description One file of a template. */
         EmailTemplateFile: {
             /** Format: int64 */
             bytes: number;
+            content_type: string;
             file_name: string;
             /** Format: uuid */
             id: string;
@@ -7664,22 +7679,21 @@ export interface components {
              * @description Absent: a new template.
              */
             id?: string | null;
-            kind: string;
-            link?: string | null;
             name: string;
             subject?: string;
         };
         EmailTemplateOut: {
             active: boolean;
             body: string;
-            file?: null | components["schemas"]["EmailTemplateFile"];
+            /**
+             * @description Its files, in the order they were added (17 Dec: the brochure is the "Brochure"
+             *     template's PDF).
+             */
+            files: components["schemas"]["EmailTemplateFile"][];
             /** @description The template an Email next action opens with (CRM feedback, 14 Dec). */
             for_follow_ups: boolean;
             /** Format: uuid */
             id: string;
-            /** @description `email` or `brochure`. */
-            kind: string;
-            link?: string | null;
             name: string;
             subject: string;
         };
@@ -8107,8 +8121,8 @@ export interface components {
              */
             later_today_hours: number;
             /**
-             * @description The WhatsApp template sent after the brochure: an active template's name (default
-             *     `cgi_call_followup`).
+             * @description The WhatsApp template sent after an email with files (the brochure): an active template's
+             *     name (default `cgi_call_followup`).
              */
             whatsapp_template: string;
         };
@@ -9957,10 +9971,11 @@ export interface components {
              */
             apollo_number?: string | null;
             /**
-             * @description Some brochure template has a file or a link, so Send brochure has something to send (CRM
-             *     feedback, 14 Dec: greyed with the reason otherwise).
+             * Format: uuid
+             * @description The switched-on email template named "Brochure", for "Email the brochure" (17 Dec: the
+             *     brochure is an email template with its PDF); null when there is none.
              */
-            brochure_ready: boolean;
+            brochure_template_id?: string | null;
             colleagues: components["schemas"]["ColleagueView"][];
             company?: null | components["schemas"]["LeadCompanyView"];
             /** Format: uuid */
@@ -22865,7 +22880,7 @@ export interface operations {
             };
         };
     };
-    upload_brochure: {
+    upload_file: {
         parameters: {
             query?: {
                 file_name?: string;
@@ -22878,7 +22893,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/pdf": number[];
+                "application/octet-stream": number[];
             };
         };
         responses: {
@@ -22910,6 +22925,61 @@ export interface operations {
             };
         };
     };
+    open_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the file */
+            307: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailTemplateOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     email_view: {
         parameters: {
             query?: never;
@@ -22930,57 +23000,6 @@ export interface operations {
                 };
             };
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    send_brochure: {
-        parameters: {
-            query?: never;
-            header?: {
-                "Idempotency-Key"?: string | null;
-            };
-            path: {
-                person_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EmailBrochureBody"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SentEmail"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            503: {
                 headers: {
                     [name: string]: unknown;
                 };

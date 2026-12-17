@@ -3,14 +3,23 @@
 	 * Write an email to one person from the rep's own address: a template to start from (filled in
 	 * for the person), subject, message, Send. Send is disabled with the reason when the email
 	 * cannot go. `threadId` replies inside one of the rep's own threads.
+	 *
+	 * A template's files go with it (17 Dec: the brochure is the "Brochure" template's PDF): they
+	 * are listed above Send, each can be opened, or taken off this one email. "Email the brochure"
+	 * elsewhere on the lead page asks for a template (`compose-request`); it is chosen here once.
+	 * After an email with files, one click sends the WhatsApp follow-up.
 	 */
 	import { postJson } from '$lib/api/client';
 	import Field from '$lib/ui/Field.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
-	import { applyTemplate, sendBlock, WHY_NOT } from './composer';
-	import type { EmailView } from './types';
+	import { untrack } from 'svelte';
+	import { applyTemplate, sendBlock, sendRequest, WHY_NOT } from './composer';
+	import { clearRequest, requestedTemplate } from './compose-request.svelte';
+	import { fileHref, fileLabel } from './files';
+	import FilesFollowUp from './FilesFollowUp.svelte';
+	import type { EmailView, TemplateFile } from './types';
 
 	let {
 		personId,
@@ -33,25 +42,41 @@
 	let body = $state('');
 	let templateId = $state('');
 	let warning = $state<string | null>(null);
+	let files = $state<TemplateFile[]>([]);
 	let message = $state('');
+	/** The last email went with files: the WhatsApp follow-up is offered. */
+	let sentFiles = $state(false);
 	const mutator = createMutator();
 
-	const emailTemplates = $derived(view.templates.filter((t) => t.kind === 'email'));
+	const emailTemplates = $derived(view.templates);
 	const blocked = $derived(sendBlock(view, { subject, body }));
 	const replyTo = $derived(view.threads.find((t) => t.id === threadId) ?? null);
 
 	function choose(id: string) {
 		templateId = id;
+		sentFiles = false;
 		const t = emailTemplates.find((x) => x.id === id);
 		if (!t) {
 			warning = null;
+			files = [];
 			return;
 		}
 		const d = applyTemplate(t);
 		subject = d.subject;
 		body = d.body;
 		warning = d.warning;
+		files = d.files;
 	}
+
+	// "Email the brochure": the template asked for, once.
+	$effect(() => {
+		const wanted = requestedTemplate(personId);
+		if (!wanted || !emailTemplates.some((t) => t.id === wanted)) return;
+		untrack(() => {
+			clearRequest();
+			choose(wanted);
+		});
+	});
 
 	$effect(() => {
 		if (replyTo && subject === '') subject = /^re:/i.test(replyTo.subject) ? replyTo.subject : `Re: ${replyTo.subject}`;
@@ -70,23 +95,25 @@
 		event.preventDefault();
 		if (blocked) return;
 		message = '';
+		const withFiles = templateId !== '' && files.length > 0;
 		const result = await mutator.run<{ next_action_cleared?: boolean }>(
-			() =>
-				postJson(fetch, `/api/sales/email/${personId}/send`, {
-					subject: subject.trim(),
-					body,
-					...(threadId ? { thread_id: threadId } : {}),
-					...(templateId ? { template_id: templateId } : {})
-				}),
+			() => postJson(fetch, `/api/sales/email/${personId}/send`, sendRequest({ subject, body, templateId: templateId || null, files }, threadId)),
 			{
 				done: `Email sent to ${view.address ?? view.name}`,
 				invalidate: false,
-				messages: { ...WHY_NOT, request_in_progress: 'This email is already being sent.' },
+				messages: {
+					...WHY_NOT,
+					request_in_progress: 'This email is already being sent.',
+					unknown_attachment: 'A file of this template was removed meanwhile. Choose the template again.',
+					files_too_large: 'The files are more than Gmail sends in one email. Take one off.'
+				},
 				onOk: (d) => {
 					subject = '';
 					body = '';
 					templateId = '';
 					warning = null;
+					files = [];
+					sentFiles = withFiles;
 					threadId = null;
 					onsent?.(d?.next_action_cleared === true);
 				}
@@ -119,7 +146,27 @@
 	<Field label="Message" width="full">
 		{#snippet children(a)}<textarea class="input" rows="8" bind:value={body} {...a.input} data-testid="email-body"></textarea>{/snippet}
 	</Field>
+	{#if files.length > 0}
+		<div class="files" role="group" aria-label="Files that go with it" data-testid="email-files">
+			<span class="files-label">Goes with it</span>
+			<ul>
+				{#each files as f (f.id)}
+					<li data-testid="email-file">
+						<a href={fileHref(templateId, f.id)} target="_blank" rel="noopener noreferrer">{fileLabel(f)}</a>
+						<button
+							type="button"
+							class="btn text small"
+							aria-label="Take {f.file_name} off this email"
+							onclick={() => (files = files.filter((x) => x.id !== f.id))}
+							data-testid="email-file-remove">Remove</button
+						>
+					</li>
+				{/each}
+			</ul>
+		</div>
+	{/if}
 	<FormMessage {message} />
+	{#if sentFiles}<FilesFollowUp {personId} first={view.name.split(/\s+/)[0] || view.name} />{/if}
 	<div class="actions">
 		{#if blocked}<span class="why" id="email-send-why" data-testid="email-send-why">{blocked}</span>{/if}
 		<button
@@ -158,5 +205,27 @@
 	}
 	.why {
 		color: var(--text-2);
+	}
+	.files {
+		display: grid;
+		gap: var(--space-1);
+	}
+	.files-label {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.files ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1) var(--space-3);
+	}
+	.files li {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		overflow-wrap: anywhere;
 	}
 </style>

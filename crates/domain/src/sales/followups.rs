@@ -4,7 +4,8 @@
 //!   themselves, to another rep ([`pick_rep`]); the second time they are parked as before.
 //! - **"Later today"** on the after-call card: a call-back a few hours on, or the next working
 //!   morning when that is past the rep's working hours ([`later_today`]).
-//! - **WhatsApp after the brochure**: the template sent by one click ([`WhatsAppFollowUp`]).
+//! - **WhatsApp after the brochure** (an email with files, such as the "Brochure" template's PDF):
+//!   the template sent by one click ([`WhatsAppFollowUp`]).
 //! - **A closer after the meeting**: a person who takes leads that reach DC ([`Closer`]).
 //!
 //! Every rule takes "now" as an argument (never the database clock).

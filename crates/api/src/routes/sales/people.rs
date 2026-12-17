@@ -524,9 +524,9 @@ pub struct PersonDetail {
     pub phones: Vec<PhoneView>,
     pub colleagues: Vec<ColleagueView>,
     pub counts: PersonCounts,
-    /// Some brochure template has a file or a link, so Send brochure has something to send (CRM
-    /// feedback, 14 Dec: greyed with the reason otherwise).
-    pub brochure_ready: bool,
+    /// The switched-on email template named "Brochure", for "Email the brochure" (17 Dec: the
+    /// brochure is an email template with its PDF); null when there is none.
+    pub brochure_template_id: Option<Uuid>,
     /// "Find numbers and emails" (Apollo): `waiting` ("Number on its way from Apollo") or `none`
     /// ("Apollo found no number": nothing came within 24 hours and the lead still has no valid
     /// number); null otherwise.
@@ -607,7 +607,7 @@ async fn person_detail(
     let (rule, _) = db::sales::day::retry::rule_and_hours(c, StudioId(row.studio_id)).await?;
     detail.tries_max = rule.max_tries;
     detail.meeting_id = list::booked_meeting(c, id, now).await?;
-    detail.brochure_ready = db::sales::google::templates::brochure_ready(c).await?;
+    detail.brochure_template_id = db::sales::google::templates::brochure_template_id(c).await?;
     detail.apollo_number =
         db::sales::imports::apollo_fetch::number_wait(c, id.as_uuid(), now).await?;
     detail.last_call = list::last_call(c, id).await?.map(|k| LastCallView {
@@ -756,7 +756,7 @@ fn detail_of(
         phones: phones.into_iter().map(Into::into).collect(),
         colleagues: Vec::new(),
         counts: PersonCounts { calls },
-        brochure_ready: false,
+        brochure_template_id: None,
         apollo_number: None,
         headline,
         added_at,

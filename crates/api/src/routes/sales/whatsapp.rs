@@ -671,7 +671,8 @@ async fn deliver(
     }
 }
 
-/// `POST /api/sales/whatsapp/{person_id}/follow-up`: the one-click WhatsApp after the brochure.
+/// `POST /api/sales/whatsapp/{person_id}/follow-up`: the one-click WhatsApp after an email with
+/// files (the "Brochure" template's PDF; Send brochure until 17 Dec).
 /// Sends the template the sales lead chose (`chat.follow_up`, `cgi_call_followup` by default)
 /// through the same path and rules as any send: opted out and do-not-contact refuse; a template
 /// may go outside the 24-hour window.

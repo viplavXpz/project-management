@@ -4,6 +4,10 @@
 	 * event with a Google Meet link on the rep's own calendar, invites the person and the chosen
 	 * colleagues, sets MS with the meeting time, and shows a ready text to copy into WhatsApp.
 	 * Times are typed in the rep's own time; the person's local time is shown beside.
+	 *
+	 * The meeting's day and time are asked once (17 Dec): when the outcome form (or the lead's
+	 * Meeting scheduled) already has them, they come in here as `day` and `time`, shown as one line
+	 * with Change, not asked again. The outcome's meeting remarks go on the calendar event.
 	 */
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -19,16 +23,24 @@
 	import { repZone } from '../rep-zone';
 	import ConnectGoogle from './ConnectGoogle.svelte';
 	import { WHY_NOT } from './composer';
-	import { GOOGLE_REFUSALS, LENGTHS, clockIn, defaultStart, inputsFor, instantOf, onceOnly, resultOf } from './book-meeting';
+	import { GOOGLE_REFUSALS, LENGTHS, clockIn, defaultStart, givenStart, inputsFor, instantOf, onceOnly, resultOf, whenText } from './book-meeting';
 	import type { GoogleStatus, Meeting, MeetingList, TeamMember } from './types';
 
-	let { personId, onbooked, open = $bindable(false), button = true }: {
+	let { personId, onbooked, open = $bindable(false), button = true, label = 'Book meeting', day: givenDay = '', time: givenTime = '', remarks = '' }: {
 		personId: string;
 		onbooked?: (m: { at: string }) => void;
 		/** Whether the window is open: the "…" menu of the lead page opens it. */
 		open?: boolean;
 		/** Draw the Book meeting button (false when a menu opens the window instead). */
 		button?: boolean;
+		/** The button's words. */
+		label?: string;
+		/** The meeting's day and time already chosen (`YYYY-MM-DD`, `HH:MM` on the rep's clock):
+		 *  shown, not asked again, while they are still ahead. */
+		day?: string;
+		time?: string;
+		/** The meeting's remarks, for the calendar event. */
+		remarks?: string;
 	} = $props();
 
 	let date = $state('');
@@ -42,6 +54,8 @@
 	let message = $state('');
 	let result = $state<ReturnType<typeof resultOf> | null>(null);
 	let noEmail = $state(false);
+	/** The day and time came from the outcome: one line with Change, not the fields. */
+	let fixed = $state(false);
 	const mutator = createMutator();
 	let finish = onceOnly<{ at: string }>((m) => onbooked?.(m));
 
@@ -53,6 +67,10 @@
 	const sameTime = $derived(at && personZone ? clockIn(at, zone) === clockIn(at, personZone) : true);
 
 	async function prepare() {
+		// The day and time already chosen show at once; the default waits for the person's zone.
+		const given = givenStart(givenDay, givenTime, zone, new Date());
+		fixed = given !== null;
+		if (given) ({ date, time } = given);
 		const [list, status] = await Promise.all([
 			api(fetch, `/api/sales/meetings?person_id=${personId}`).then((r) => (r.ok ? (r.json() as Promise<MeetingList>) : null)),
 			api(fetch, '/api/sales/google').then((r) => (r.ok ? (r.json() as Promise<GoogleStatus>) : null))
@@ -60,8 +78,7 @@
 		personZone = list?.person_time_zone ?? null;
 		members = list?.team ?? [];
 		google = status;
-		const start = defaultStart(new Date(), personZone, minutes);
-		({ date, time } = inputsFor(start, zone));
+		if (!given) ({ date, time } = inputsFor(defaultStart(new Date(), personZone, minutes), zone));
 	}
 
 	$effect(() => {
@@ -91,7 +108,8 @@
 					at: at.toISOString(),
 					minutes,
 					team_user_ids: team,
-					invite_person: invitePerson
+					invite_person: invitePerson,
+					...(remarks.trim() ? { remarks: remarks.trim() } : {})
 				}),
 			{
 				messages: {
@@ -128,7 +146,7 @@
 </script>
 
 {#if button}
-	<button type="button" class="btn quiet" onclick={() => (open = true)} data-testid="book-meeting">Book meeting</button>
+	<button type="button" class="btn quiet" onclick={() => (open = true)} data-testid="book-meeting">{label}</button>
 {/if}
 
 <Dialog bind:open title={result ? 'Meeting booked' : 'Book a meeting'} dismissible={!mutator.busy}>
@@ -148,14 +166,21 @@
 		<ConnectGoogle status={google} returnTo={page.url.pathname} compact />
 	{:else}
 		<form class="ui-form" onsubmit={book} novalidate>
-			<div class="when">
-				<Field label="Date" width="date">
-					{#snippet children(a)}<DatePicker bind:value={date} label="Meeting day" min={today} {today} testid="meeting-date" {...a.kit} />{/snippet}
-				</Field>
-				<Field label="Time" width="date" hint={theirTime && !sameTime ? `${theirTime} their time` : undefined}>
-					{#snippet children(a)}<Select bind:value={time} options={timeOptions([time])} placeholder="Pick a time" testid="meeting-time" {...a.kit} />{/snippet}
-				</Field>
-			</div>
+			{#if fixed}
+				<p class="fixed" data-testid="meeting-when">
+					<span>{whenText(date, time)}{theirTime && !sameTime ? ` (${theirTime} their time)` : ''}</span>
+					<button type="button" class="btn text small" onclick={() => (fixed = false)} data-testid="meeting-change">Change</button>
+				</p>
+			{:else}
+				<div class="when">
+					<Field label="Date" width="date">
+						{#snippet children(a)}<DatePicker bind:value={date} label="Meeting day" min={today} {today} testid="meeting-date" {...a.kit} />{/snippet}
+					</Field>
+					<Field label="Time" width="date" hint={theirTime && !sameTime ? `${theirTime} their time` : undefined}>
+						{#snippet children(a)}<Select bind:value={time} options={timeOptions([time])} placeholder="Pick a time" testid="meeting-time" {...a.kit} />{/snippet}
+					</Field>
+				</div>
+			{/if}
 			<fieldset class="lengths">
 				<legend>Length</legend>
 				{#each LENGTHS as l (l)}
@@ -201,6 +226,14 @@
 		color: var(--text-2);
 		margin-bottom: var(--space-1);
 		width: 100%;
+	}
+	.fixed {
+		margin: 0;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		color: var(--text-strong);
 	}
 	.result {
 		display: grid;

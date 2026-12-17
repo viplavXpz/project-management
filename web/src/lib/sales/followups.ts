@@ -1,5 +1,5 @@
 /** The sales lead's follow-ups (Dec 2026): "Later today" on the wrap-up card, the WhatsApp
- *  follow-up after the brochure, the follow-up settings and who booked the meeting once a lead
+ *  follow-up after an email with files (the Brochure template's PDF), the follow-up settings and who booked the meeting once a lead
  *  went to the closer. Pure, so it runs in the unit tests; the components draw it. */
 import type { Option } from '$lib/ui/types';
 import { clock, weekdayName } from '$lib/format';

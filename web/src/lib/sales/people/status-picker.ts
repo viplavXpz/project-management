@@ -142,17 +142,18 @@ export function wallClock(at: string, zone: string): { day: string; time: string
 
 /**
  * What the status picker shows after a meeting is booked from the wrap-up card (design §8.8: the
- * booking sets MS with the meeting's date and time): MS chosen, the meeting's day and time on the
- * rep's clock, the meeting remarks kept, any follow-up the rep had picked dropped. Null when the
- * studio has no meeting status.
+ * booking sets MS with the meeting's date and time): MS chosen (or the meeting status already
+ * chosen, 17 Dec), the meeting's day and time on the rep's clock, the meeting remarks kept, any
+ * follow-up the rep had picked dropped. Null when the studio has no meeting status.
  */
 export function bookedMeeting(
 	defs: StatusDef[],
 	input: StatusInput,
 	at: string,
-	zone: string
+	zone: string,
+	current: StatusDef | null = null
 ): { def: StatusDef; input: StatusInput } | null {
-	const def = defs.find((d) => d.code === 'MS') ?? defs.find((d) => d.lane === 'meeting');
+	const def = (current?.lane === 'meeting' ? current : null) ?? defs.find((d) => d.code === 'MS') ?? defs.find((d) => d.lane === 'meeting');
 	if (!def) return null;
 	const { day, time } = wallClock(at, zone);
 	return {

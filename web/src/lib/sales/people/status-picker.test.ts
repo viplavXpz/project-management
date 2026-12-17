@@ -120,6 +120,13 @@ describe('a meeting booked on the wrap-up card (QA I2)', () => {
 	it('is nothing without a meeting status', () => {
 		expect(bookedMeeting([CB], EMPTY_INPUT, '2026-12-11T10:00:00.000Z', 'UTC')).toBeNull();
 	});
+
+	it('keeps the meeting status already chosen (17 Dec: the date is asked once)', () => {
+		const DEMO = { ...MS, code: 'DEMO', label: 'Demo booked' };
+		const b = bookedMeeting([CB, MS, DEMO], EMPTY_INPUT, '2026-12-11T10:00:00.000Z', 'Asia/Kolkata', DEMO);
+		expect(b?.def.code).toBe('DEMO');
+		expect(bookedMeeting([CB, MS], EMPTY_INPUT, '2026-12-11T10:00:00.000Z', 'Asia/Kolkata', CB)?.def.code).toBe('MS');
+	});
 });
 
 describe('the next action with a status (CRM feedback, 14 Dec)', () => {

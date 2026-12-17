@@ -1,6 +1,7 @@
 /**
  * Sales CRM lane E (design §8.5, §8.8): Connect Google, email from the rep's own address,
- * templates, the brochure, replies in the Inbox, and meetings with a Meet link.
+ * templates and their files (the brochure is the "Brochure" template's PDF since 17 Dec), replies
+ * in the Inbox, and meetings with a Meet link (the meeting's date asked once).
  *
  * Runs against an API started with `SALES_GOOGLE_FAKE=1` (a debug or test-endpoints build): every
  * Google service is the fake. The consent page is never Google's: the trip there is answered here
@@ -13,6 +14,7 @@
  */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { pickDate, pickOption } from './controls';
 import { localOnly, salesFixture, signInAs, type SalesFixture } from './sales-helpers';
 import { API, WEB } from './stack';
 
@@ -116,12 +118,12 @@ test('the sales lead connects Google from Settings > Email and calendar', async 
 	await expect(page).toHaveURL(/\/settings\/email\?google=connected$/);
 	await expect(page.getByTestId('google-outcome')).toHaveText('Google is connected. Email and meetings now use your own account.');
 	await expect(section.getByText(`Connected to Google as ${f.lead.email}`)).toBeVisible();
-	// The templates stay in Sales settings: the launch brochure template is there for the lead to fill in.
+	// The templates stay in Sales settings: the "Brochure" template is there for the lead to fill in.
 	await page.goto('/settings/sales/email');
 	await hydrated(page);
 	const templates = page.getByTestId('email-settings');
 	await expect(page.getByRole('heading', { name: 'Email templates', level: 1 })).toBeVisible();
-	await expect(templates.getByTestId('email-template-row').first()).toContainText('Xperienz brochure');
+	await expect(templates.getByTestId('email-template-row').first()).toContainText('Brochure');
 });
 
 test('connecting a different Google account is refused', async ({ page }) => {
@@ -170,34 +172,116 @@ test('a reply appears in the Inbox @integration', async ({ page, request }) => {
 	await expect(page.getByTestId('activity').locator('[data-kind="email"]').filter({ hasText: 'call me Thursday' })).toBeVisible();
 });
 
-test('send the brochure from the wrap-up card @integration', async ({ page, request }) => {
+/** The fake mailbox's sent mail of `mailbox`: subjects and file names. */
+async function sentFrom(request: APIRequestContext, mailbox: string) {
+	const res = await request.post(`${API}/api/dev/sales/google`, { data: { sent_from: mailbox } });
+	expect(res.status(), await res.text()).toBe(200);
+	return ((await res.json()) as { sent: { subject: string; to: string[]; files: string[] }[] }).sent;
+}
+
+/** A day `days` from now in `zone`, `YYYY-MM-DD`. */
+function dayIn(zone: string, days: number): string {
+	return new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + days * 86_400_000));
+}
+
+test('the Brochure template sends its PDF, from the wrap-up card @integration', async ({ page, request }) => {
 	const p = await lead(request);
-	// The lead adds the brochure file once.
+	// The lead adds the PDF to the "Brochure" template once (17 Dec: there is no Send brochure).
 	await signInAs(page, f.lead.email);
 	await page.goto('/settings/sales/email');
 	await hydrated(page);
-	// UX 1.2: a list page; the brochure template's Edit panel holds its file (saved at once).
-	await page.getByTestId('email-template-row').filter({ hasText: 'Xperienz brochure' }).getByRole('button', { name: 'Xperienz brochure', exact: true }).click();
-	await page
-		.getByTestId('email-panel')
-		.getByTestId('brochure-file')
+	await page.getByTestId('email-template-row').filter({ hasText: 'Brochure' }).getByRole('button', { name: 'Brochure', exact: true }).click();
+	const panel = page.getByTestId('email-panel');
+	await panel
+		.getByTestId('template-file-input')
 		.setInputFiles({ name: 'Xperienz brochure.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 brochure') });
-	await expect(page.getByText('File: Xperienz brochure.pdf')).toBeVisible();
-	// The rep sends it after a call.
+	await expect(panel.getByTestId('template-file')).toContainText('Xperienz brochure.pdf');
+	// A file the email cannot carry is refused before it is sent.
+	await panel.getByTestId('template-file-input').setInputFiles({ name: 'setup.exe', mimeType: 'application/octet-stream', buffer: Buffer.from('MZ') });
+	await expect(page.getByText(/setup\.exe cannot be sent/)).toBeVisible();
+	await expect(panel.getByTestId('template-file')).toHaveCount(1);
+	// The rep emails it after a call.
 	await signInAs(page, f.rep_a.email);
 	await connect(page, f.rep_a.email, p.id);
-	// No dialler in a test browser.
 	await page.route('tel:*', (r) => r.abort());
 	await page.getByTestId('call-main').click();
-	// The form's own Send brochure (the page's "…" menu has one too).
 	const card = page.getByTestId('outcome-form');
 	await card.getByRole('button', { name: 'Answered' }).click();
-	await card.getByTestId('send-brochure').click();
-	await expect(page.getByText(/Brochure sent to .*\(anita@brightleaf\.example\)/)).toBeVisible();
+	await expect(card.getByTestId('send-brochure')).toHaveCount(0);
+	await card.getByTestId('email-brochure').click();
+	// The Email box opens with the Brochure template, its PDF listed above Send.
+	const tab = page.getByTestId('email-tab');
+	await expect(tab.getByTestId('email-subject')).toHaveValue(/^Xperienz brochure for /);
+	await expect(tab.getByTestId('email-file')).toHaveCount(1);
+	await expect(tab.getByTestId('email-file')).toContainText('Xperienz brochure.pdf');
+	await tab.getByTestId('email-send').click();
+	await expect(page.getByText('Email sent to anita@brightleaf.example')).toBeVisible();
+	const sent = await sentFrom(request, f.rep_a.email);
+	expect(sent.at(-1)?.files).toEqual(['Xperienz brochure.pdf']);
 	// One more click sends the WhatsApp follow-up template (the fake sender in this build).
-	await card.getByTestId('whatsapp-follow-up').click();
+	await tab.getByTestId('whatsapp-follow-up').click();
 	await expect(page.getByText(/WhatsApp follow-up sent to /)).toBeVisible();
-	await expect(card.getByTestId('brochure-sent')).toHaveText('Brochure and WhatsApp sent.');
+	await expect(tab.getByTestId('files-sent')).toContainText('Email and WhatsApp sent.');
+	// The lead page's menu offers it too; no Send brochure anywhere.
+	await page.getByRole('button', { name: /^More for/ }).click();
+	await expect(page.getByRole('menuitem', { name: 'Email the brochure' })).toBeVisible();
+	await expect(page.getByRole('menuitem', { name: /Send brochure/ })).toHaveCount(0);
+});
+
+test('a file can stay behind for one email @integration', async ({ page, request }) => {
+	const p = await lead(request);
+	await signInAs(page, f.lead.email);
+	await page.goto('/settings/sales/email');
+	await hydrated(page);
+	await page.getByTestId('email-template-row').filter({ hasText: 'Brochure' }).getByRole('button', { name: 'Brochure', exact: true }).click();
+	const panel = page.getByTestId('email-panel');
+	await panel.getByTestId('template-file-input').setInputFiles([
+		{ name: 'Xperienz brochure.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 brochure') },
+		{ name: 'Rates.png', mimeType: 'image/png', buffer: Buffer.from('\x89PNG\r\n\x1a\nrest', 'latin1') }
+	]);
+	await expect(panel.getByTestId('template-file')).toHaveCount(2);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, p.id);
+	const tab = page.getByTestId('email-tab');
+	await pickOption(tab.getByTestId('email-template'), 'Brochure');
+	await expect(tab.getByTestId('email-file')).toHaveCount(2);
+	await tab.getByRole('button', { name: 'Take Rates.png off this email' }).click();
+	await expect(tab.getByTestId('email-file')).toHaveCount(1);
+	await tab.getByTestId('email-send').click();
+	await expect(page.getByText('Email sent to anita@brightleaf.example')).toBeVisible();
+	expect((await sentFrom(request, f.rep_a.email)).at(-1)?.files).toEqual(['Xperienz brochure.pdf']);
+});
+
+test('Meeting scheduled, then Book meeting: the date is asked once @integration', async ({ page, request }) => {
+	const p = await lead(request);
+	await signInAs(page, f.rep_a.email);
+	await connect(page, f.rep_a.email, p.id);
+	await page.getByTestId('log-outcome').click();
+	const form = page.getByTestId('outcome-form');
+	await form.getByTestId('status-MS').click();
+	// The rep's day is in Kolkata (the default): 15:00 there is 09:30 UTC.
+	const day = dayIn('Asia/Kolkata', 3);
+	await pickDate(form.getByTestId('status-detail').getByRole('button', { name: /^Meeting day/ }).first(), day);
+	await pickOption(form.getByTestId('meeting-time'), '15:00');
+	// Book meeting sits beside the meeting's day and time, and takes them.
+	await form.getByTestId('status-detail').getByTestId('book-meeting').click();
+	const dialog = page.getByRole('dialog', { name: 'Book a meeting' });
+	await expect(dialog.getByTestId('meeting-when')).toContainText('at 15:00');
+	await expect(dialog.getByTestId('meeting-date')).toHaveCount(0);
+	await dialog.getByTestId('meeting-book').click();
+	const done = page.getByRole('dialog', { name: 'Meeting booked' });
+	await expect(done.getByTestId('meet-link')).toBeVisible();
+	await done.getByRole('button', { name: 'Close' }).click();
+	// Booked: the form shows it, and does not ask again.
+	await expect(form.getByTestId('meeting-booked')).toContainText('at 15:00');
+	await expect(form.getByTestId('status-MS')).toHaveAttribute('aria-pressed', 'true');
+	await form.getByTestId('wrapup-save').click();
+	await expect(form).toHaveCount(0);
+	const after = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as { status: string; meeting_at: string | null };
+	expect(after.status).toBe('MS');
+	expect(Date.parse(after.meeting_at ?? '')).toBe(Date.parse(`${day}T09:30:00Z`));
+	const list = (await (await page.request.get(`/api/sales/meetings?person_id=${p.id}`)).json()) as { meetings: { at: string; state: string }[] };
+	expect(list.meetings.filter((m) => m.state === 'booked').map((m) => Date.parse(m.at))).toEqual([Date.parse(`${day}T09:30:00Z`)]);
 });
 
 test('a meeting booked on the wrap-up card shows as MS on the card and is what is saved @integration', async ({ page, request }) => {
@@ -221,7 +305,8 @@ test('a meeting booked on the wrap-up card shows as MS on the card and is what i
 	// The card now says what will be saved: MS with the meeting, not CB tomorrow.
 	await expect(card.getByTestId('status-MS')).toHaveAttribute('aria-pressed', 'true');
 	await expect(card.getByTestId('status-CB')).toHaveAttribute('aria-pressed', 'false');
-	await expect(card.getByTestId('status-detail')).toContainText(/Meeting .*\d{2}:\d{2}/);
+	// Booked: its day and time are fixed on the card (17 Dec: asked once).
+	await expect(card.getByTestId('meeting-booked')).toContainText(/\d{2}:\d{2}/);
 	await card.getByTestId('wrapup-save').click();
 	await expect(card).toHaveCount(0);
 	const after = (await (await page.request.get(`/api/sales/people/${p.id}`)).json()) as {
