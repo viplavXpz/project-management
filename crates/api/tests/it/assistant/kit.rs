@@ -50,6 +50,7 @@ pub fn say(text: &str) -> ChatReply {
     ChatReply {
         text: Some(text.to_string()),
         tool_calls: vec![],
+        signatures: vec![],
         tokens_in: 10,
         tokens_out: 5,
     }
@@ -60,6 +61,7 @@ pub fn calls(name: &str, args: Value) -> ChatReply {
     ChatReply {
         text: None,
         tool_calls: vec![(name.to_string(), args)],
+        signatures: vec![],
         tokens_in: 10,
         tokens_out: 5,
     }
