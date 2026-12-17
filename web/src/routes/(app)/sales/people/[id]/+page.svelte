@@ -160,7 +160,9 @@
 	function emailBrochure() {
 		const id = person.brochure_template_id;
 		if (!id) return;
-		requestTemplate(person.id, id);
+		// No address (or no email allowed): the Email box says why, and nothing waits to fill it
+		// later. Google not connected: the request lapses after a few seconds (review, 17 Dec).
+		if (!emailOff) requestTemplate(person.id, id);
 		mode = 'email';
 		phoneTab = 'activity';
 		void tick().then(() =>

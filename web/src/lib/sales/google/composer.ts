@@ -77,14 +77,3 @@ export function overwritesDraft(current: { subject: string; body: string }, appl
 	if (!applied) return true;
 	return current.subject !== applied.subject || current.body !== applied.body;
 }
-
-/** The Email box can open its composer: a view, Google connected, the person can be emailed and
- *  nothing else rules email out. A template asked for is dropped otherwise (review, 17 Dec). */
-export function emailBoxOpen(
-	view: { can_send: boolean; why_not?: string | null; google: { state: string } } | null,
-	off: string
-): boolean {
-	if (!view || off) return false;
-	if (view.google.state !== 'connected') return false;
-	return view.can_send || !['no_email', 'opted_out', 'bounced'].includes(view.why_not ?? '');
-}
