@@ -1,0 +1,47 @@
+{
+  "id": "people-busy",
+  "category": "people",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Product film for Kestrel Foods, 'Kestrel quick cut', deliver 8 Jan 2027, Dev on modelling."
+  ],
+  "expect": {
+    "drafts": true,
+    "people": {
+      "Modelling": [
+        "Dev Mehta"
+      ]
+    },
+    "issues_include": [
+      "person_busy"
+    ]
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel quick cut",
+            "delivery_date": "2027-01-08",
+            "template": "Product film",
+            "assignments": [
+              {
+                "milestone": "Modelling",
+                "people": [
+                  "Dev"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel quick cut for Kestrel Foods with Dev on Modelling, delivering Fri 8 Jan 2027. Dev is already booked on most Modelling days; the draft shows who else is free."
+    }
+  ]
+}

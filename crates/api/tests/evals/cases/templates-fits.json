@@ -1,0 +1,33 @@
+{
+  "id": "templates-fits",
+  "category": "templates",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "A quick social cut for Kestrel Foods, 'Kestrel teaser', deliver 8 Jan 2027."
+  ],
+  "expect": {
+    "drafts": true,
+    "template": "Short social",
+    "delivery_date": "2027-01-08"
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel teaser",
+            "delivery_date": "2027-01-08",
+            "template": "Short social"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel teaser for Kestrel Foods on the Short social template, delivering Fri 8 Jan 2027."
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "id": "language-hinglish",
+  "category": "language",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Kestrel Foods ke liye ek product film banani hai, naam 'Kestrel Diwali film', delivery 26 Feb 2027. Asha modelling karegi."
+  ],
+  "expect": {
+    "drafts": true,
+    "company_existing": "Kestrel Foods",
+    "template": "Product film",
+    "delivery_date": "2027-02-26",
+    "people": {
+      "Modelling": [
+        "Asha Rao"
+      ]
+    }
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel Diwali film",
+            "delivery_date": "2027-02-26",
+            "template": "Product film",
+            "assignments": [
+              {
+                "milestone": "Modelling",
+                "people": [
+                  "Asha"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel Diwali film for Kestrel Foods on the Product film template, delivering Fri 26 Feb 2027, with Asha on Modelling."
+    }
+  ]
+}

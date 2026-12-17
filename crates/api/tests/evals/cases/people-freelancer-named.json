@@ -1,0 +1,47 @@
+{
+  "id": "people-freelancer-named",
+  "category": "people",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Product film for Kestrel Foods, 'Kestrel night film', deliver 26 Feb 2027. Farah does the lighting."
+  ],
+  "expect": {
+    "drafts": true,
+    "people": {
+      "Lighting and look": [
+        "Farah Khan"
+      ]
+    },
+    "issues_include": [
+      "access_ends_first"
+    ]
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel night film",
+            "delivery_date": "2027-02-26",
+            "template": "Product film",
+            "assignments": [
+              {
+                "milestone": "Lighting and look",
+                "people": [
+                  "Farah"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel night film for Kestrel Foods with Farah on Lighting and look, delivering Fri 26 Feb 2027. Farah's access ends on 15 Jan, before Lighting and look finishes."
+    }
+  ]
+}

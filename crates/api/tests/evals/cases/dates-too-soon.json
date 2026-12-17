@@ -1,0 +1,38 @@
+{
+  "id": "dates-too-soon",
+  "category": "dates",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Product film for Kestrel Foods, 'Kestrel rush film', deliver 8 Dec 2026."
+  ],
+  "expect": {
+    "drafts": true,
+    "delivery_date": "2026-12-08",
+    "issues_include": [
+      "delivery_too_soon"
+    ],
+    "suggestions_include": [
+      "later_delivery"
+    ]
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel rush film",
+            "delivery_date": "2026-12-08",
+            "template": "Product film"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel rush film for Kestrel Foods, but Tue 8 Dec leaves only 6 working days for a plan that usually needs 25. The draft suggests a later date that fits."
+    }
+  ]
+}

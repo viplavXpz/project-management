@@ -1,0 +1,51 @@
+{
+  "id": "complete-stills",
+  "category": "complete",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Stills set for Kestrel Foods: 'Kestrel pack shots', deliver 22 Jan 2027, Dev on modelling."
+  ],
+  "expect": {
+    "drafts": true,
+    "company_existing": "Kestrel Foods",
+    "template": "Stills set",
+    "delivery_date": "2027-01-22",
+    "people": {
+      "Modelling": [
+        "Dev Mehta"
+      ]
+    },
+    "issues_include": [
+      "person_busy"
+    ],
+    "ready": true
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel pack shots",
+            "delivery_date": "2027-01-22",
+            "template": "Stills set",
+            "assignments": [
+              {
+                "milestone": "Modelling",
+                "people": [
+                  "Dev"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel pack shots for Kestrel Foods on the Stills set template, delivering Fri 22 Jan 2027, with Dev on Modelling. Note that Dev is already booked on some Modelling days; you may want someone else or later dates."
+    }
+  ]
+}

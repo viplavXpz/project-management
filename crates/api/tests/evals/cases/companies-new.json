@@ -1,0 +1,33 @@
+{
+  "id": "companies-new",
+  "category": "companies",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Marigold Spices is a new client: 'Marigold festive film', product film, deliver 19 Feb 2027."
+  ],
+  "expect": {
+    "drafts": true,
+    "company_new": "Marigold Spices",
+    "template": "Product film"
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Marigold Spices",
+            "name": "Marigold festive film",
+            "delivery_date": "2027-02-19",
+            "template": "Product film"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Marigold festive film for Marigold Spices, a new client company, delivering Fri 19 Feb 2027."
+    }
+  ]
+}

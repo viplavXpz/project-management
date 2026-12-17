@@ -1,0 +1,36 @@
+{
+  "id": "templates-unknown",
+  "category": "templates",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Use the Hologram show template for Kestrel Foods, project 'Kestrel holo', delivery 12 Feb 2027."
+  ],
+  "expect": {
+    "drafts": true,
+    "template": "Product film",
+    "template_assumed": true,
+    "text_mentions_any": [
+      "Hologram"
+    ]
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel holo",
+            "delivery_date": "2027-02-12",
+            "template": "Hologram show"
+          }
+        }
+      ]
+    },
+    {
+      "text": "There is no Hologram show template, so the draft uses your usual Product film template for Kestrel holo, delivering Fri 12 Feb 2027. Pick another template on the draft if that is wrong."
+    }
+  ]
+}

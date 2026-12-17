@@ -1,0 +1,38 @@
+{
+  "id": "dates-holiday",
+  "category": "dates",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Short social for Kestrel Foods, 'Kestrel republic day reel', deliver 26 Jan 2027."
+  ],
+  "expect": {
+    "drafts": true,
+    "delivery_date": "2027-01-26",
+    "issues_include": [
+      "delivery_not_working_day"
+    ],
+    "suggestions_include": [
+      "working_delivery"
+    ]
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel republic day reel",
+            "delivery_date": "2027-01-26",
+            "template": "Short social"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel republic day reel for Kestrel Foods. 26 Jan 2027 is Republic Day, a studio holiday; the draft suggests Mon 25 Jan instead."
+    }
+  ]
+}

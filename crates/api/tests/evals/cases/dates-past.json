@@ -1,0 +1,35 @@
+{
+  "id": "dates-past",
+  "category": "dates",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Kestrel Foods, 'Kestrel archive film', short social, it was delivered on 20 Nov 2026."
+  ],
+  "expect": {
+    "drafts": true,
+    "delivery_date": "2026-11-20",
+    "issues_include": [
+      "delivery_in_past"
+    ]
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel archive film",
+            "delivery_date": "2026-11-20",
+            "template": "Short social"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel archive film for Kestrel Foods with delivery on Fri 20 Nov 2026, which is in the past. Is that the date you want on record?"
+    }
+  ]
+}

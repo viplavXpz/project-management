@@ -24,6 +24,8 @@ mod date_bounds;
 #[cfg(feature = "test-endpoints")]
 mod decisions_fixture;
 mod deliveries;
+// AI helper plan, Phase 1: the project draft and its evaluation set.
+mod draft_evals;
 mod escalation;
 mod feedback;
 mod fin_a;

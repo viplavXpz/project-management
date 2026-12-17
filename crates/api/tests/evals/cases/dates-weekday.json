@@ -1,0 +1,33 @@
+{
+  "id": "dates-weekday",
+  "category": "dates",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Short social for Kestrel Foods, 'Kestrel weekend reel', deliver on Friday 11 December."
+  ],
+  "expect": {
+    "drafts": true,
+    "delivery_date": "2026-12-11",
+    "ready": true
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel weekend reel",
+            "delivery_date": "2026-12-11",
+            "template": "Short social"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel weekend reel for Kestrel Foods on the Short social template, delivering Fri 11 Dec 2026: the plan just fits."
+    }
+  ]
+}

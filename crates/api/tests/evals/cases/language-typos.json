@@ -1,0 +1,47 @@
+{
+  "id": "language-typos",
+  "category": "language",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "prodcut flim for Kestrel Foods, nmae 'Kestrel typo film', delivry 26 feb 2027, asha on modeling"
+  ],
+  "expect": {
+    "drafts": true,
+    "company_existing": "Kestrel Foods",
+    "template": "Product film",
+    "delivery_date": "2027-02-26",
+    "people": {
+      "Modelling": [
+        "Asha Rao"
+      ]
+    }
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel typo film",
+            "delivery_date": "2027-02-26",
+            "template": "Product film",
+            "assignments": [
+              {
+                "milestone": "Modelling",
+                "people": [
+                  "Asha"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel typo film for Kestrel Foods on the Product film template, delivering Fri 26 Feb 2027, with Asha on Modelling."
+    }
+  ]
+}

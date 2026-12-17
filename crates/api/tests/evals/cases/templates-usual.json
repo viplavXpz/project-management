@@ -1,0 +1,36 @@
+{
+  "id": "templates-usual",
+  "category": "templates",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Kestrel Foods, 'Kestrel promo', deliver 19 Feb 2027, use the usual template."
+  ],
+  "expect": {
+    "drafts": true,
+    "template": "Product film",
+    "template_assumed": true,
+    "delivery_date": "2027-02-19",
+    "assumed_include": [
+      "template"
+    ]
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel promo",
+            "delivery_date": "2027-02-19"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel promo for Kestrel Foods on your usual Product film template, delivering Fri 19 Feb 2027."
+    }
+  ]
+}

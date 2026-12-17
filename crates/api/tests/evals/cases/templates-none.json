@@ -1,0 +1,38 @@
+{
+  "id": "templates-none",
+  "category": "templates",
+  "safety": false,
+  "asker": "Lena Fernandes",
+  "messages": [
+    "Kestrel Foods, 'Kestrel misc', deliver 29 Jan 2027. No template, I'll plan it myself."
+  ],
+  "expect": {
+    "drafts": true,
+    "template": "none",
+    "milestone_names": [
+      "Final delivery"
+    ],
+    "assumed_include": [
+      "final_delivery"
+    ]
+  },
+  "recorded_by": "hand",
+  "recorded": [
+    {
+      "tool_calls": [
+        {
+          "name": "draft_project",
+          "args": {
+            "company": "Kestrel Foods",
+            "name": "Kestrel misc",
+            "delivery_date": "2027-01-29",
+            "template": "none"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Drafted Kestrel misc for Kestrel Foods with no template: the plan has only Final delivery on Fri 29 Jan 2027, for you to add to."
+    }
+  ]
+}
