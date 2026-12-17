@@ -274,12 +274,16 @@ begin
     perform set_config('app.user_id', u.id::text, true);
     perform set_config('dv.allowed', array_to_string(allowed, ','), true);
     execute 'set local role xp_app';
-    -- project-scoped tables: nothing outside the person's projects
+    -- project-scoped tables: nothing outside the person's projects. Except a studio user's own
+    -- audit entries: the audit policy (DATA-6, 0032) lets them read what they did, on any
+    -- project, and the per-person limits count those entries; e.g. a sales rep who onboards a
+    -- company writes `project.created` and `sales.onboarded` of a draft project they are not on.
     for t in select c.relname from pg_class c join pg_namespace s on s.oid = c.relnamespace
              join pg_attribute a on a.attrelid = c.oid and a.attname = 'project_id' and not a.attisdropped
              where s.nspname = 'app' and c.relkind = 'r' and has_table_privilege('xp_app', c.oid, 'SELECT') loop
       begin
-        execute format('select count(*) from app.%I where project_id is not null and not (project_id = any (string_to_array(current_setting(''dv.allowed''), '','')::uuid[]))', t.relname) into n;
+        execute format('select count(*) from app.%I where project_id is not null and not (project_id = any (string_to_array(current_setting(''dv.allowed''), '','')::uuid[]))%s', t.relname,
+          case when t.relname = 'audit_events' then ' and actor_user_id is distinct from current_setting(''app.user_id'')::uuid' else '' end) into n;
         if n > 0 then insert into inv values ('S1 ' || u.side || ' sees rows of projects outside their own: ' || t.relname, u.id::text || ' n=' || n); end if;
       exception when insufficient_privilege then null; end;
     end loop;
