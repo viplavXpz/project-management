@@ -142,3 +142,48 @@ test('a long WhatsApp chat folds to its last three, opens in place, and theirs s
 	await fewer.click();
 	await expect(run.getByTestId('wa-message')).toHaveCount(3);
 });
+
+test('one design for the box and the list: the same top row and foot in Note and WhatsApp, the same card for a note and a message', async ({ page, request }) => {
+	const p = repAPerson();
+	// They wrote: the 24 hours are open, so WhatsApp shows a text box like the note's.
+	await incoming(request, p.phone, 'Is the studio open on Saturday?');
+	await signInAs(page, world.rep_a.email);
+	await openLead(page, p.id);
+	const box = page.getByTestId('activity-composer');
+	const activity = page.getByTestId('activity');
+	const right = async (id: string) => {
+		const b = await box.getByTestId(id).boundingBox();
+		if (!b) throw new Error(`${id} is not drawn`);
+		return Math.round(b.x + b.width);
+	};
+
+	// Note: where it goes, on the box's top row; the main button at the foot's right.
+	await expect(box.getByTestId('compose-where')).toHaveText(`Not sent to ${p.name.trim().split(/\s+/)[0]}`);
+	await box.getByTestId('note-text').fill('Asked about Saturdays.');
+	const noteRight = await right('note-add');
+	await box.getByTestId('note-add').click();
+	await expect(activity.getByTestId('timeline-entry').filter({ hasText: 'Asked about Saturdays.' })).toBeVisible();
+
+	// WhatsApp: the 24-hour line in that same place, once; Send where Add note was.
+	await page.getByTestId('compose-whatsapp').click();
+	await expect(box.getByTestId('wa-window')).toHaveCount(1);
+	await expect(box.getByTestId('wa-window')).toContainText('You can write freely');
+	await expect(box.getByTestId('wa-send')).toBeVisible();
+	expect(Math.abs((await right('wa-send')) - noteRight), 'Send sits where Add note sat').toBeLessThanOrEqual(1);
+
+	// The list: their message and the note have the same card, starting at the same place.
+	const cardX = async (entry: ReturnType<typeof activity.getByTestId>) => {
+		const b = await entry.locator('.card').first().boundingBox();
+		if (!b) throw new Error('a card is not drawn');
+		return Math.round(b.x);
+	};
+	const theirs = activity.locator('[data-side="theirs"]').filter({ hasText: 'Is the studio open on Saturday?' });
+	const note = activity.getByTestId('timeline-entry').filter({ hasText: 'Asked about Saturdays.' });
+	expect(Math.abs((await cardX(theirs)) - (await cardX(note)))).toBeLessThanOrEqual(1);
+
+	// At phone width nothing runs off the side.
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.getByTestId('tab-activity').click();
+	await expect(box).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

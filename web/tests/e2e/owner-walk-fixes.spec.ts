@@ -78,14 +78,24 @@ test('"Wrap up the last call first" links to the lead whose call waits', async (
 	await expect(page.getByTestId('outcome-form')).toBeVisible();
 });
 
-test('a lead\'s Activity filters and writing switch stay where they are when one is pressed', async ({ page }) => {
+test('a lead\'s Activity: the Show list and the writing switch stay where they are, and the channel choice is on screen once', async ({ page }) => {
 	await page.setViewportSize({ width: 1366, height: 768 });
 	await signInAs(page, world.people.rep.email);
 	await open(page, `/sales/people/${world.detail.sales_person}`);
-	const filters = page.getByRole('group', { name: 'Show', exact: true });
+	// Owner, 17 Dec: Calls, WhatsApp and Email showed on top (filter chips) and again just below
+	// (the box's switch). Now filtering is one list named Show; choosing what to write is the box.
+	const filters = page.getByTestId('activity-filter');
 	const writes = page.getByRole('group', { name: 'Write', exact: true });
 	await expect(filters).toBeVisible();
 	await expect(writes).toBeVisible();
+	await expect(filters).toHaveAccessibleName('Show');
+	const activity = page.getByTestId('activity');
+	for (const name of ['Note', 'WhatsApp', 'Email']) {
+		await expect(activity.getByRole('button', { name: new RegExp(`^${name}\\b`) }), `${name} is one control`).toHaveCount(1);
+		await expect(writes.getByRole('button', { name, exact: true })).toHaveCount(1);
+	}
+	await expect(activity.getByRole('button', { name: /^(Calls|Notes|Changes)\b/ })).toHaveCount(0);
+	await expect(page.getByRole('group', { name: 'Show', exact: true })).toHaveCount(0);
 
 	// Scrolled a little when the page is long enough, so the rows sit low in the window, as for a
 	// person reading a long history (never to the very end: the click itself would scroll it back).
@@ -94,19 +104,21 @@ test('a lead\'s Activity filters and writing switch stay where they are when one
 	const filtersBefore = await top(filters);
 	const writesBefore = await top(writes);
 
-	for (const id of ['activity-filter-calls', 'activity-filter-whatsapp', 'activity-filter-email', 'activity-filter-notes', 'activity-filter-changes', 'activity-filter-all']) {
-		await page.getByTestId(id).click();
-		await expect(page.getByTestId(id)).toHaveAttribute('aria-pressed', 'true');
+	for (const name of ['Calls', 'WhatsApp', 'Email', 'Notes', 'Changes', 'Everything']) {
+		await filters.click();
+		await page.getByRole('option', { name: new RegExp(`^${name}`) }).click();
+		await expect(filters).toContainText(name);
+		await expect(page.getByRole('option')).toHaveCount(0);
 		// The list under the row is a different length now: give the page time to settle before measuring.
 		await page.waitForTimeout(300);
-		expect(Math.abs((await top(filters)) - filtersBefore), `the filter row moved when ${id} was pressed`).toBeLessThanOrEqual(2);
-		expect(Math.abs((await top(writes)) - writesBefore), `the writing switch moved when ${id} was pressed`).toBeLessThanOrEqual(2);
+		expect(Math.abs((await top(filters)) - filtersBefore), `the Show list moved when ${name} was chosen`).toBeLessThanOrEqual(2);
+		expect(Math.abs((await top(writes)) - writesBefore), `the writing switch moved when ${name} was chosen`).toBeLessThanOrEqual(2);
 	}
 	for (const id of ['compose-whatsapp', 'compose-email', 'compose-note']) {
 		await page.getByTestId(id).click();
 		await expect(page.getByTestId(id)).toHaveAttribute('aria-pressed', 'true');
 		await page.waitForTimeout(400);
-		expect(Math.abs((await top(filters)) - filtersBefore), `the filter row moved when ${id} was pressed`).toBeLessThanOrEqual(2);
+		expect(Math.abs((await top(filters)) - filtersBefore), `the Show list moved when ${id} was pressed`).toBeLessThanOrEqual(2);
 		expect(Math.abs((await top(writes)) - writesBefore), `the writing switch moved when ${id} was pressed`).toBeLessThanOrEqual(2);
 	}
 });

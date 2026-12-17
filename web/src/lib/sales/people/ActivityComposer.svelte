@@ -1,9 +1,14 @@
 <script lang="ts">
 	/**
-	 * The one box at the top of Activity (16 Dec 2026, design D): Note, WhatsApp or Email, chosen
-	 * with the switch at its right. Note adds to the history; WhatsApp keeps the 24-hour window and
-	 * the templates; Email keeps the templates, the reply in a thread and Connect Google. A way the
-	 * lead cannot be reached is greyed and says why when chosen.
+	 * The one box at the top of Activity (16 Dec 2026, design D): Note, WhatsApp or Email. Note adds
+	 * to the history; WhatsApp keeps the 24-hour window and the templates; Email keeps the
+	 * templates, the reply in a thread and Connect Google. A way the lead cannot be reached is
+	 * greyed and says why when chosen.
+	 *
+	 * One design for the three (owner, 17 Dec): one frame; on top the Note · WhatsApp · Email row
+	 * (the list's own icons) and, at its right, one short line saying where the words go; then the
+	 * fields; then the same foot, help on the left and the one main button on the right. Only the
+	 * middle differs. Choosing what to write lives only here: the list's filter is a "Show" list.
 	 */
 	import { page } from '$app/state';
 	import ConnectGoogle from '../google/ConnectGoogle.svelte';
@@ -12,11 +17,15 @@
 	import type { EmailView } from '../google/types';
 	import Composer from '../whatsapp/Composer.svelte';
 	import type { WaThread } from '../whatsapp/types';
-	import type { ComposeMode, WaPhase } from './activity';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { composerMode } from '../whatsapp/composer';
+	import { windowLine } from '../whatsapp/window';
+	import { ACTIVITY_ICON, type ComposeMode, type WaPhase } from './activity';
 	import NoteBox from './NoteBox.svelte';
 
 	let {
 		personId,
+		leadName = '',
 		mode = $bindable('note'),
 		wa,
 		waPhase,
@@ -36,6 +45,8 @@
 		autofocus = false
 	}: {
 		personId: string;
+		/** The lead's name, for "Not sent to Ankit" over a note. */
+		leadName?: string;
 		mode?: ComposeMode;
 		wa: WaThread | null;
 		waPhase: WaPhase;
@@ -60,29 +71,43 @@
 		autofocus?: boolean;
 	} = $props();
 
-	const MODES: { value: ComposeMode; label: string }[] = [
-		{ value: 'note', label: 'Note' },
-		{ value: 'whatsapp', label: 'WhatsApp' },
-		{ value: 'email', label: 'Email' }
+	const MODES: { value: ComposeMode; label: string; icon: string }[] = [
+		{ value: 'note', label: 'Note', icon: ACTIVITY_ICON.note },
+		{ value: 'whatsapp', label: 'WhatsApp', icon: ACTIVITY_ICON.whatsapp },
+		{ value: 'email', label: 'Email', icon: ACTIVITY_ICON.email }
 	];
 	const off = (m: ComposeMode) => (m === 'whatsapp' ? waOff : m === 'email' ? emailOff : '');
 	const emailBlock = $derived(
 		email && !email.can_send && ['no_email', 'opted_out', 'bounced'].includes(email.why_not ?? '') ? WHY_NOT[email.why_not ?? ''] : null
 	);
+	const first = $derived(leadName.trim().split(/\s+/)[0] ?? '');
+	/** The WhatsApp box is ready to write (text or templates): its 24-hour line goes on top. */
+	const waReady = $derived(!waOff && waPhase === 'ready' && wa !== null && composerMode(wa) !== 'blocked');
+	const emailReady = $derived(!!email && email.google.state === 'connected' && !emailBlock);
 </script>
 
 <div class="box" data-testid="activity-composer" data-mode={mode}>
-	<div class="seg" role="group" aria-label="Write">
-		{#each MODES as m (m.value)}
-			<button
-				type="button"
-				class="opt"
-				class:off={off(m.value) !== ''}
-				aria-pressed={mode === m.value}
-				onclick={() => (mode = m.value)}
-				data-testid="compose-{m.value}">{m.label}</button
-			>
-		{/each}
+	<div class="top">
+		<div class="seg" role="group" aria-label="Write">
+			{#each MODES as m (m.value)}
+				<button
+					type="button"
+					class="opt"
+					class:off={off(m.value) !== ''}
+					aria-pressed={mode === m.value}
+					onclick={() => (mode = m.value)}
+					data-testid="compose-{m.value}"><span class="oi" aria-hidden="true"><Icon path={m.icon} size={14} /></span>{m.label}</button
+				>
+			{/each}
+		</div>
+		<!-- Where the words go, in one short line: the same place in all three. -->
+		{#if mode === 'note'}
+			<p class="where" data-testid="compose-where">{first ? `Not sent to ${first}` : 'Not sent to the lead'}</p>
+		{:else if mode === 'whatsapp' && waReady && wa}
+			<p class="where" class:closed={wa.window.state !== 'open'} data-testid="wa-window">{windowLine(wa.window, wa.messages.length > 0)}</p>
+		{:else if mode === 'email' && emailReady && email?.google.email}
+			<p class="where" data-testid="compose-where">From {email.google.email}</p>
+		{/if}
 	</div>
 	<div class="body">
 		{#if mode === 'note'}
@@ -101,7 +126,7 @@
 					<p class="why" role="alert">We could not load the messages. <button type="button" class="btn text small" onclick={onwaretry}>Try again</button></p>
 				{:else}
 					{#if waProblem}<p class="problem" role="alert">{waProblem}</p>{/if}
-					<Composer thread={wa} sending={waSending} sendingTemplate={waSendingTemplate} {autofocus} onsend={onwasend} ontemplate={onwatemplate} />
+					<Composer thread={wa} sending={waSending} sendingTemplate={waSendingTemplate} {autofocus} bare onsend={onwasend} ontemplate={onwatemplate} />
 				{/if}
 			</section>
 		{:else}
@@ -120,6 +145,9 @@
 					{#if emailBlock}
 						<p class="why" data-testid="email-person-block">{emailBlock}</p>
 					{:else if email.google.state === 'connected'}
+						{#if email.address}
+							<p class="to" data-testid="email-to"><span class="to-l">To</span><span class="to-v">{email.address}</span></p>
+						{/if}
 						<EmailComposer {personId} view={email} {followUp} bind:threadId onsent={onemailsent} />
 					{/if}
 				{/if}
@@ -129,51 +157,46 @@
 </div>
 
 <style>
+	/* One frame for the three. The fields inside keep their own edge (the kit's .input). */
 	.box {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
-		align-items: start;
-		gap: var(--space-2);
-		padding: var(--space-2);
-		border: 1px solid var(--control-line);
+		border: 1px solid var(--border);
 		border-radius: var(--radius-card);
 		background: var(--surface-1);
 	}
-	.body {
-		grid-column: 1;
-		grid-row: 1;
-		min-width: 0;
+	.box:focus-within {
+		border-color: var(--control-line);
+	}
+	.top {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-3);
+		padding: var(--space-2);
+		border-bottom: 1px solid var(--border);
 	}
 	.seg {
-		grid-column: 2;
-		grid-row: 1;
-		display: flex;
+		display: inline-flex;
 		gap: 2px;
 		padding: 2px;
 		border-radius: var(--radius-input);
 		background: var(--surface-2);
 	}
-	/* WhatsApp and Email need the box's width: the switch stands on its own row above them. */
-	.box:not([data-mode='note']) {
-		grid-template-columns: minmax(0, 1fr);
-	}
-	.box:not([data-mode='note']) .seg {
-		grid-column: 1;
-		justify-self: end;
-	}
-	.box:not([data-mode='note']) .body {
-		grid-row: 2;
-	}
 	.opt {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
 		min-height: var(--hit-s);
-		padding: 0 var(--space-2);
+		padding: 0 10px;
 		border: 0;
 		border-radius: 6px;
 		background: transparent;
 		color: var(--text-2);
-		font: var(--t-tiny);
+		font: var(--t-label);
 		font-weight: 600;
 		cursor: pointer;
+	}
+	.oi {
+		display: inline-flex;
 	}
 	.opt:hover {
 		color: var(--text-strong);
@@ -186,31 +209,56 @@
 		text-decoration: line-through;
 		text-decoration-color: var(--text-2);
 	}
-	/* The note box sits flat in the frame: the frame is its border. */
-	.body :global(.note.bare textarea) {
-		border: 0;
-		background: transparent;
-		padding: var(--space-1) var(--space-2);
+	.where {
+		margin: 0 0 0 auto;
+		min-width: 0;
+		font: var(--t-tiny);
+		color: var(--text-2);
+		text-align: end;
 	}
-	.body :global(.note.bare textarea:focus-visible) {
-		outline: none;
+	.where.closed {
+		color: var(--text);
 	}
-	.box:focus-within {
-		border-color: var(--text-2);
+	.body {
+		display: grid;
+		gap: var(--space-2);
+		padding: var(--space-3);
+		min-width: 0;
 	}
 	.mode {
 		display: grid;
 		gap: var(--space-2);
+		min-width: 0;
 	}
-	/* The WhatsApp box and the email form inside the frame: no second frame. */
-	.mode :global(.composer) {
-		padding: 0;
-		border-top: 0;
+	/* "To" reads like a field's label and its value, above the email's own fields. */
+	.to {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text);
+		overflow-wrap: anywhere;
+	}
+	.to-l {
+		color: var(--text-strong);
+		font-weight: 600;
+	}
+	/* The email form keeps its fields; inside the frame it takes the frame's spacing and the same
+	   foot as Note and WhatsApp: the reason or help on the left, Send on the right. */
+	.mode :global(.composer.ui-form) {
 		margin-top: 0;
+	}
+	.mode :global(.composer .actions) {
+		justify-content: flex-end;
+	}
+	.mode :global(.composer .actions .why) {
+		margin-right: auto;
+		font: var(--t-tiny);
 	}
 	.why {
 		margin: 0;
-		padding: var(--space-1) var(--space-2);
 		color: var(--text-2);
 		font: var(--t-label);
 		font-weight: 400;
@@ -220,20 +268,16 @@
 		color: var(--danger);
 	}
 	@media (max-width: 767px) {
-		.box {
-			grid-template-columns: minmax(0, 1fr);
-		}
-		.seg {
-			grid-column: 1;
-			grid-row: 1;
-			justify-self: end;
-		}
-		.body {
-			grid-row: 2;
+		/* The line under the row, not squeezed beside it. */
+		.where {
+			flex-basis: 100%;
+			margin-left: 0;
+			padding: 0 var(--space-1);
+			text-align: start;
 		}
 		.opt {
-			min-height: 36px;
 			font: var(--t-label);
+			font-weight: 600;
 		}
 	}
 </style>
