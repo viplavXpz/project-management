@@ -521,31 +521,44 @@ async fn a_prospect_named_like_a_client_is_listed_as_a_possible_duplicate(pool: 
     assert!(none.is_empty());
 }
 
+/// The clean-up release (0113): the two old tables kept for one release, and their triggers, are
+/// gone; the foreign keys name the one record.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn the_old_tables_behave_for_one_release(pool: PgPool) {
-    let t = world(pool).await;
-    let id: Uuid = sqlx::query_scalar(
-        "insert into app.client_companies (studio_id, name) values ($1, 'Old Release Co') returning id",
+async fn the_old_company_tables_are_gone(pool: PgPool) {
+    let (client, sales): (Option<String>, Option<String>) = sqlx::query_as(
+        "select to_regclass('app.client_companies')::text, to_regclass('app.sales_companies')::text",
     )
-    .bind(t.w.studio.as_uuid())
-    .fetch_one(&t.db.admin)
+    .fetch_one(&pool)
     .await
     .unwrap();
-    let mirrored: bool =
-        sqlx::query_scalar("select client_since is not null from app.companies where id = $1")
-            .bind(id)
-            .fetch_one(&t.db.admin)
-            .await
-            .unwrap();
-    assert!(mirrored);
-    for sql in [
-        "insert into app.sales_companies (studio_id, name) select id, 'X' from app.studios limit 1",
-        "update app.sales_companies set name = 'X'",
-    ] {
-        let e = sqlx::query(sql).execute(&t.db.admin).await.unwrap_err();
-        assert!(e.to_string().contains("company_moved"), "{sql}: {e}");
-    }
-    let _ = &t.s;
+    assert_eq!((client, sales), (None, None));
+    let functions: i64 = sqlx::query_scalar(
+        "select count(*) from pg_proc where pronamespace = 'app'::regnamespace \
+         and proname in ('client_companies_mirror', 'sales_companies_moved')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(functions, 0);
+    let targets: Vec<(String, String)> = sqlx::query_as(
+        "select conrelid::regclass::text, confrelid::regclass::text from pg_constraint \
+         where contype = 'f' and conname in ('projects_client_company_id_studio_id_fkey', \
+           'client_users_client_company_id_studio_id_fkey', 'sales_people_company_id_studio_id_fkey', \
+           'sales_import_companies_company_id_studio_id_fkey') order by 1",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        targets,
+        [
+            "app.client_users",
+            "app.projects",
+            "app.sales_import_companies",
+            "app.sales_people"
+        ]
+        .map(|t| (t.to_string(), "app.companies".to_string()))
+    );
 }
 
 /// The one who added a company sees it while nobody is at it; once people of other reps are
@@ -1058,6 +1071,327 @@ async fn the_upgrade_stops_on_a_client_linked_twice() {
         e.contains(&a.to_string()) && e.contains(&b.to_string()),
         "{e}"
     );
+    drop(db);
+    drop_db(server, pool, &name).await;
+}
+
+// ---------------------------------------------------------------- the 0113 clean-up
+
+/// The ids of the previous release's data, moved by 0097.
+struct Moved {
+    studio: StudioId,
+    alone: Uuid,
+    unlinked: Uuid,
+    linked_client: Uuid,
+    linked_sales: Uuid,
+    linked_person: Uuid,
+    orbit_a: Uuid,
+    mirrored: Uuid,
+}
+
+/// A database as the live server has it before the clean-up release: 0096's shapes (a client with
+/// a project and a sign-in person, an unlinked sales company with 2 people, a linked pair, two
+/// prospects named "Orbit"), moved by 0097, migrated to 0112, plus a client the previous
+/// release's New project made during the deploy (mirrored into app.companies).
+async fn at_0112() -> (PgConnection, String, String, PgPool, TestDb, Moved) {
+    let (server, name, url, pool) = before_0097().await;
+    let db = TestDb::new(pool.clone()).await.unwrap();
+    let s = db.studio("Xperienz").await.unwrap();
+    let roles = {
+        let mut c = db.admin.acquire().await.unwrap();
+        seed_builtin_roles(&mut c, s.id).await.unwrap()
+    };
+    let rep = s
+        .sales_staff("Ravi Rep", "ravi@xperie.nz", roles.sales_rep)
+        .await
+        .unwrap();
+    let alone = old_client(&pool, s.id, "Alone Client").await;
+    s.project(ClientCompanyId(alone), "AL-1", "Alone film")
+        .await
+        .unwrap();
+    s.client(ClientCompanyId(alone), "Sid", "sid@alone.example")
+        .await
+        .unwrap();
+    let unlinked =
+        old_sales_company(&pool, s.id, "Unlinked Co", Some(rep), None, Some("tw-1")).await;
+    old_person(&pool, s.id, unlinked, Some(rep), "Una").await;
+    old_person(&pool, s.id, unlinked, Some(rep), "Uma").await;
+    let linked_client = old_client(&pool, s.id, "Linked Client").await;
+    let linked_sales = old_sales_company(
+        &pool,
+        s.id,
+        "Linked Sales",
+        Some(rep),
+        Some(linked_client),
+        Some("tw-2"),
+    )
+    .await;
+    let linked_person = old_person(&pool, s.id, linked_sales, Some(rep), "Lina").await;
+    let orbit_a = old_sales_company(&pool, s.id, "Orbit", None, None, None).await;
+    old_sales_company(&pool, s.id, "Orbit", Some(rep), None, None).await;
+    migrate(&url, |v| v <= 112).await.unwrap();
+    let mirrored = old_client(&pool, s.id, "Made During The Deploy").await;
+    let moved = Moved {
+        studio: s.id,
+        alone,
+        unlinked,
+        linked_client,
+        linked_sales,
+        linked_person,
+        orbit_a,
+        mirrored,
+    };
+    (server, name, url, pool, db, moved)
+}
+
+async fn old_tables_there(pool: &PgPool) -> (bool, bool, i64) {
+    let (a, b): (bool, bool) = sqlx::query_as(
+        "select to_regclass('app.client_companies') is not null, \
+                to_regclass('app.sales_companies') is not null",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let newest: i64 = sqlx::query_scalar("select max(version) from _sqlx_migrations")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    (a, b, newest)
+}
+
+async fn exec(pool: &PgPool, sql: &str) {
+    sqlx::raw_sql(sql).execute(pool).await.unwrap();
+}
+
+/// The clean-up release drops the old tables only when every row of them is in the new ones.
+#[tokio::test]
+async fn the_cleanup_drops_the_old_tables_when_every_row_moved() {
+    let (server, name, url, pool, db, m) = at_0112().await;
+    let n = async |sql: &str| -> i64 { sqlx::query_scalar(sql).fetch_one(&pool).await.unwrap() };
+    let companies = n("select count(*) from app.companies").await;
+    let parts = n("select count(*) from app.company_sales").await;
+    assert_eq!((companies, parts), (6, 4));
+
+    migrate(&url, |_| true).await.unwrap();
+
+    let (client, sales, newest) = old_tables_there(&pool).await;
+    assert!(!client && !sales, "both old tables are dropped");
+    assert!(newest >= 113);
+    assert_eq!(
+        n(
+            "select count(*) from pg_proc where pronamespace = 'app'::regnamespace \
+           and proname in ('client_companies_mirror', 'sales_companies_moved')"
+        )
+        .await,
+        0,
+        "their trigger functions go with them"
+    );
+    // Nothing in the new tables changed.
+    assert_eq!(n("select count(*) from app.companies").await, companies);
+    assert_eq!(n("select count(*) from app.company_sales").await, parts);
+    for id in [m.alone, m.unlinked, m.linked_client, m.orbit_a, m.mirrored] {
+        let there: bool =
+            sqlx::query_scalar("select exists (select 1 from app.companies where id = $1)")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(there, "{id} stays");
+    }
+    let person_at: Uuid =
+        sqlx::query_scalar("select company_id from app.sales_people where id = $1")
+            .bind(m.linked_person)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(person_at, m.linked_client);
+    drop(db);
+    drop_db(server, pool, &name).await;
+}
+
+/// Owner's condition for the clean-up (17 Dec): no data loss. A row of the old tables the new
+/// ones lack, or hold differently, stops the migration with the row named, and nothing is
+/// dropped. Each case is undone before the next; at the end the clean-up goes through.
+#[tokio::test]
+async fn the_cleanup_refuses_a_row_the_new_tables_lack_and_drops_nothing() {
+    let (server, name, url, pool, db, m) = at_0112().await;
+    let studio = m.studio.as_uuid();
+
+    // 1. A client the mirror missed.
+    exec(
+        &pool,
+        "alter table app.client_companies disable trigger client_companies_mirror",
+    )
+    .await;
+    let lost_client: Uuid = sqlx::query_scalar(
+        "insert into app.client_companies (studio_id, name) values ($1, 'Never Mirrored') returning id",
+    )
+    .bind(studio)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    exec(
+        &pool,
+        "alter table app.client_companies enable trigger client_companies_mirror",
+    )
+    .await;
+    // 2. A sales company that never moved.
+    exec(
+        &pool,
+        "alter table app.sales_companies disable trigger sales_companies_moved",
+    )
+    .await;
+    let lost_sales: Uuid = sqlx::query_scalar(
+        "insert into app.sales_companies (studio_id, name) values ($1, 'Never Moved') returning id",
+    )
+    .bind(studio)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    exec(
+        &pool,
+        "alter table app.sales_companies enable trigger sales_companies_moved",
+    )
+    .await;
+
+    let cases: Vec<(String, String, Vec<String>)> = vec![
+        (
+            String::new(),
+            format!("delete from app.client_companies where id = '{lost_client}'"),
+            vec![
+                "app.client_companies".into(),
+                lost_client.to_string(),
+                "not in app.companies".into(),
+            ],
+        ),
+        (
+            String::new(),
+            format!(
+                "alter table app.sales_companies disable trigger sales_companies_moved; \
+                 delete from app.sales_companies where id = '{lost_sales}'; \
+                 alter table app.sales_companies enable trigger sales_companies_moved"
+            ),
+            vec![
+                "app.sales_companies".into(),
+                lost_sales.to_string(),
+                "not in app.companies".into(),
+            ],
+        ),
+        // 3. A client whose name differs in the one record.
+        (
+            format!(
+                "update app.companies set name = 'Renamed' where id = '{}'",
+                m.alone
+            ),
+            format!(
+                "update app.companies set name = 'Alone Client' where id = '{}'",
+                m.alone
+            ),
+            vec![
+                "app.client_companies".into(),
+                m.alone.to_string(),
+                "name".into(),
+            ],
+        ),
+        // 4. A prospect whose website differs.
+        (
+            format!(
+                "update app.companies set website = 'https://changed.example' where id = '{}'",
+                m.unlinked
+            ),
+            format!(
+                "update app.companies set website = null where id = '{}'",
+                m.unlinked
+            ),
+            vec![
+                "app.sales_companies".into(),
+                m.unlinked.to_string(),
+                "website".into(),
+            ],
+        ),
+        // 5. A sales part whose notes differ (the linked pair: on the client's id).
+        (
+            format!(
+                "update app.company_sales set notes = 'other' where company_id = '{}'",
+                m.linked_client
+            ),
+            format!(
+                "update app.company_sales set notes = 'note of Linked Sales' where company_id = '{}'",
+                m.linked_client
+            ),
+            vec![
+                "app.company_sales".into(),
+                m.linked_sales.to_string(),
+                "notes".into(),
+            ],
+        ),
+        // 6. A sales part that is missing.
+        (
+            format!(
+                "create table app.zz_saved_part as select * from app.company_sales where company_id = '{0}'; \
+                 delete from app.company_sales where company_id = '{0}'",
+                m.orbit_a
+            ),
+            "insert into app.company_sales select * from app.zz_saved_part; \
+             drop table app.zz_saved_part"
+                .into(),
+            vec![
+                "app.sales_companies".into(),
+                m.orbit_a.to_string(),
+                "no sales part".into(),
+            ],
+        ),
+        // 7. A person still at the linked sales company's old id.
+        (
+            format!(
+                "alter table app.sales_people drop constraint sales_people_company_id_studio_id_fkey; \
+                 update app.sales_people set company_id = '{}' where id = '{}'",
+                m.linked_sales, m.linked_person
+            ),
+            format!(
+                "update app.sales_people set company_id = '{}' where id = '{}'; \
+                 alter table app.sales_people add constraint sales_people_company_id_studio_id_fkey \
+                 foreign key (company_id, studio_id) references app.companies (id, studio_id)",
+                m.linked_client, m.linked_person
+            ),
+            vec![
+                "app.sales_people".into(),
+                m.linked_person.to_string(),
+                m.linked_sales.to_string(),
+            ],
+        ),
+        // 8. A foreign key that still points at an old table.
+        (
+            "alter table app.projects add constraint zz_old_company foreign key \
+             (client_company_id, studio_id) references app.client_companies (id, studio_id)"
+                .into(),
+            "alter table app.projects drop constraint zz_old_company".into(),
+            vec!["zz_old_company".into(), "app.client_companies".into()],
+        ),
+    ];
+
+    for (break_it, mend_it, said) in cases {
+        if !break_it.is_empty() {
+            exec(&pool, &break_it).await;
+        }
+        let e = migrate(&url, |_| true).await.unwrap_err().to_string();
+        assert!(e.contains("company_cleanup"), "{e}");
+        assert!(e.contains("nothing was dropped"), "{e}");
+        for word in &said {
+            assert!(e.contains(word.as_str()), "{word} not in: {e}");
+        }
+        assert_eq!(
+            old_tables_there(&pool).await,
+            (true, true, 112),
+            "a refused clean-up drops nothing ({e})"
+        );
+        exec(&pool, &mend_it).await;
+    }
+
+    // Mended, the same database goes through.
+    migrate(&url, |_| true).await.unwrap();
+    let (client, sales, _) = old_tables_there(&pool).await;
+    assert!(!client && !sales);
     drop(db);
     drop_db(server, pool, &name).await;
 }
