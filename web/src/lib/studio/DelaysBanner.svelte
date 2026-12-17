@@ -338,6 +338,13 @@
 		max-width: 100%;
 		box-sizing: border-box;
 		overflow-wrap: anywhere;
+		/* Nothing inside pushes the page sideways (the padding leaves the focus rings room). */
+		overflow-x: clip;
+	}
+	.fields :global(input),
+	.fields :global(button) {
+		max-width: 100%;
+		box-sizing: border-box;
 	}
 	.moves {
 		border-collapse: collapse;

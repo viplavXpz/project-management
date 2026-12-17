@@ -1193,6 +1193,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "current_user_works_on_file",
         "current_user_works_on_milestone",
         "current_user_works_on_version",
+        // 0128: whether a delay history row names a real subject.
+        "delay_history_matches",
         "delivery_attempt",
         "delivery_start",
         "discard_client_drafts",
@@ -1212,6 +1214,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "guard_delivery_milestone_status",
         "guard_plan_confirmed",
         "guard_round_addition",
+        // 0125: the rounds mode is fixed once a round exists.
+        "guard_round_mode",
         // 0050: sharing with the 5 minutes.
         "guard_share_pending",
         "guard_version_item",
