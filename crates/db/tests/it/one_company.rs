@@ -1086,7 +1086,10 @@ struct Moved {
     linked_sales: Uuid,
     linked_person: Uuid,
     orbit_a: Uuid,
+    orbit_b: Uuid,
     mirrored: Uuid,
+    /// The sales lead: may rename, edit, import into and merge any company.
+    lead: UserId,
 }
 
 /// A database as the live server has it before the clean-up release: 0096's shapes (a client with
@@ -1128,8 +1131,12 @@ async fn at_0112() -> (PgConnection, String, String, PgPool, TestDb, Moved) {
     .await;
     let linked_person = old_person(&pool, s.id, linked_sales, Some(rep), "Lina").await;
     let orbit_a = old_sales_company(&pool, s.id, "Orbit", None, None, None).await;
-    old_sales_company(&pool, s.id, "Orbit", Some(rep), None, None).await;
+    let orbit_b = old_sales_company(&pool, s.id, "Orbit", Some(rep), None, None).await;
     migrate(&url, |v| v <= 112).await.unwrap();
+    let lead = s
+        .sales_staff("Lena Lead", "lena@xperie.nz", roles.sales_lead)
+        .await
+        .unwrap();
     let mirrored = old_client(&pool, s.id, "Made During The Deploy").await;
     let moved = Moved {
         studio: s.id,
@@ -1139,7 +1146,9 @@ async fn at_0112() -> (PgConnection, String, String, PgPool, TestDb, Moved) {
         linked_sales,
         linked_person,
         orbit_a,
+        orbit_b,
         mirrored,
+        lead,
     };
     (server, name, url, pool, db, moved)
 }
@@ -1360,7 +1369,30 @@ async fn the_cleanup_refuses_a_row_the_new_tables_lack_and_drops_nothing() {
                 m.linked_sales.to_string(),
             ],
         ),
-        // 8. A foreign key that still points at an old table.
+        // 8. A prospect deleted by hand: no merge after the move removed it (one recorded
+        // before the move does not count).
+        (
+            format!(
+                "create table app.zz_saved_co as select * from app.companies where id = '{0}'; \
+                 create table app.zz_saved_part as select * from app.company_sales where company_id = '{0}'; \
+                 delete from app.companies where id = '{0}'; \
+                 insert into app.audit_events (studio_id, action, target_type, target_id, data, at) \
+                 values ('{1}', 'company.merged', 'company', '{2}', \
+                         jsonb_build_object('removed', '{0}'::uuid), '2026-01-01T00:00:00Z')",
+                m.orbit_b, studio, m.orbit_a
+            ),
+            "insert into app.companies select * from app.zz_saved_co; \
+             insert into app.company_sales select * from app.zz_saved_part; \
+             drop table app.zz_saved_co; drop table app.zz_saved_part; \
+             delete from app.audit_events where action = 'company.merged'"
+                .into(),
+            vec![
+                "app.sales_companies".into(),
+                m.orbit_b.to_string(),
+                "not in app.companies".into(),
+            ],
+        ),
+        // 9. A foreign key that still points at an old table.
         (
             "alter table app.projects add constraint zz_old_company foreign key \
              (client_company_id, studio_id) references app.client_companies (id, studio_id)"
@@ -1392,6 +1424,71 @@ async fn the_cleanup_refuses_a_row_the_new_tables_lack_and_drops_nothing() {
     migrate(&url, |_| true).await.unwrap();
     let (client, sales, _) = old_tables_there(&pool).await;
     assert!(!client && !sales);
+    drop(db);
+    drop_db(server, pool, &name).await;
+}
+
+/// A deliberate change made since the move is no data loss (17 Dec, with the sales team on the
+/// live site): the record shows it (its updated_at is after the move), so the clean-up lets it
+/// through. Each change goes through the function people (or Apollo) use.
+#[tokio::test]
+async fn the_cleanup_lets_through_changes_made_since_the_move() {
+    let (server, name, url, pool, db, m) = at_0112().await;
+    with_user(&db.app, m.lead, async |c| {
+        // A client renamed.
+        co::rename(c, m.alone, "Alone Client Ltd", now()).await?;
+        // Notes edited on a sales part.
+        co::set_sales(
+            c,
+            m.unlinked,
+            Some("Ads"),
+            None,
+            Some("met at the expo"),
+            now(),
+        )
+        .await?;
+        Ok::<_, Fail>(())
+    })
+    .await
+    .unwrap();
+    // An Apollo fetch fills the prospect's empty website.
+    with_user(&db.app, m.lead, async |c| {
+        sqlx::query(
+            "select app.company_import_fill($1, 'https://linked.example', null, null, null, $2)",
+        )
+        .bind(m.linked_client)
+        .bind(now())
+        .execute(c)
+        .await
+        .map(|_| ())
+    })
+    .await
+    .unwrap();
+    // A prospect merged away into the other of its name.
+    with_user(&db.app, m.lead, async |c| {
+        co::merge(c, m.orbit_b, m.orbit_a, now()).await
+    })
+    .await
+    .unwrap();
+
+    migrate(&url, |_| true).await.unwrap();
+
+    let (client, sales, _) = old_tables_there(&pool).await;
+    assert!(!client && !sales, "both old tables are dropped");
+    let (name_now, website): (String, Option<String>) =
+        sqlx::query_as("select name, website from app.companies where id = $1")
+            .bind(m.alone)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((name_now.as_str(), website), ("Alone Client Ltd", None));
+    let site: Option<String> =
+        sqlx::query_scalar("select website from app.companies where id = $1")
+            .bind(m.linked_client)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(site.as_deref(), Some("https://linked.example"));
     drop(db);
     drop_db(server, pool, &name).await;
 }
