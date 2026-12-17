@@ -3,6 +3,7 @@
 	row left empty is not sent. Nothing reaches them until the plan is sent.
 -->
 <script lang="ts">
+	import HelperMark from './HelperMark.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CLOSE, PLUS } from '$lib/ui/icons';
 	import { issueText, type DraftClientPerson } from './draft';
@@ -57,6 +58,7 @@
 			{@const nameErr = show ? problems(i, 'name')[0] : ''}
 			{@const contactErr = show ? problems(i, 'contact')[0] : ''}
 			<li data-testid="client-person">
+				<HelperMark {editor} field="client_people[{i}]" />
 				<div class="fld">
 					<label for="cp-name-{i}">Name</label>
 					<input

@@ -8,6 +8,7 @@
  * Phase 3). No `$app/*` here, so the unit tests run it in Node.
  */
 import { about, onScreen, requestOf, type DraftIssue, type DraftPreview, type DraftSuggestion, type ProjectDraft } from './draft';
+import { filledByHelper, type HelperFill } from './helper';
 
 /** How long typing pauses before the preview is asked, in ms. */
 export const TYPING_PAUSE_MS = 400;
@@ -27,6 +28,8 @@ export class DraftEditor {
 	loading = $state(false);
 	/** Bumped by `load`: the screen's own fields (the company typed, what was shown) start again. */
 	loads = $state(0);
+	/** The helper's draft this one started from: what it filled in is marked while it stays. */
+	helper = $state<HelperFill | null>(null);
 
 	#call: PreviewCall;
 	#pause: number;
@@ -34,22 +37,24 @@ export class DraftEditor {
 	#asked = 0;
 	#abort: AbortController | null = null;
 
-	constructor(call: PreviewCall, start: { draft?: ProjectDraft; preview?: DraftPreview | null } = {}, pause = TYPING_PAUSE_MS) {
+	constructor(call: PreviewCall, start: { draft?: ProjectDraft; preview?: DraftPreview | null; helper?: HelperFill | null } = {}, pause = TYPING_PAUSE_MS) {
 		this.#call = call;
 		this.#pause = pause;
 		this.draft = start.draft ?? {};
 		this.preview = start.preview ?? null;
+		this.helper = start.helper ?? null;
 		if (start.preview) this.clientRows = requestOf(this.draft).clientRows;
 	}
 
-	/** Start again from `draft` (and its preview, when it is already known). */
-	load(draft: ProjectDraft, preview: DraftPreview | null = null): void {
+	/** Start again from `draft` (and its preview, when it is already known; `helper`: the helper filled it in). */
+	load(draft: ProjectDraft, preview: DraftPreview | null = null, helper: HelperFill | null = null): void {
 		this.#cancel();
 		this.#asked++;
 		this.loading = false;
 		this.stale = false;
 		this.loads++;
 		this.draft = draft;
+		this.helper = helper;
 		this.refused = [];
 		this.preview = preview;
 		if (preview) this.clientRows = requestOf(draft).clientRows;
@@ -101,6 +106,11 @@ export class DraftEditor {
 
 	get suggestions(): DraftSuggestion[] {
 		return onScreen(this.preview?.suggestions ?? [], this.clientRows);
+	}
+
+	/** The helper filled this part in, and it still holds what the helper put there. */
+	filled(field: string): boolean {
+		return filledByHelper(this.helper, this.draft, field);
 	}
 
 	/** The issues about one part of the draft. */

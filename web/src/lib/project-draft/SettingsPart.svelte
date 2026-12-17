@@ -4,6 +4,7 @@
 	"Change" opens the fields.
 -->
 <script lang="ts">
+	import HelperMark from './HelperMark.svelte';
 	import Field from '$lib/ui/Field.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import { issueText, settingsLines } from './draft';
@@ -33,7 +34,7 @@
 <div class="summary" data-testid="draft-settings">
 	<ul aria-label="Settings">
 		{#each lines as l (l.key)}
-			<li>{l.text}{#if assumed.has(l.key)}{' '}<span class="usual">(usual)</span>{/if}</li>
+			<li>{l.text}{#if assumed.has(l.key)}{' '}<span class="usual">(usual)</span>{/if}<HelperMark {editor} field={l.key} /></li>
 		{/each}
 	</ul>
 	<button type="button" class="btn quiet small" aria-expanded={open} aria-controls="draft-settings-fields" onclick={() => (open = !open)}>

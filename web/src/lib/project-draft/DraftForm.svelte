@@ -24,6 +24,8 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import ClientPeople from './ClientPeople.svelte';
+	import HelperMark from './HelperMark.svelte';
+	import { noteText } from './helper';
 	import PlanRows from './PlanRows.svelte';
 	import SettingsPart from './SettingsPart.svelte';
 	import { accept, issueText, requestOf, setTemplate, stillNeeded, suggestionLabel, type DraftCreated, type DraftIssue, type DraftSuggestion } from './draft';
@@ -120,6 +122,8 @@
 	// What is required is judged here, on the draft as typed: the preview may be a key behind.
 	const shown = (list: DraftIssue[]) => list.filter((x) => x.code !== 'required' && issueText(x, today) !== '');
 	const required = (field: string): DraftIssue | undefined => (tried ? { code: 'required', field, blocking: true } : undefined);
+	// What the helper could not use, in words (only those that say something to the person).
+	const helperNotes = $derived((editor.helper?.notes ?? []).map(noteText).filter(Boolean));
 	const firstBlocking = (field: string) => {
 		const blank = field === 'company' ? missing.includes('a client') : field === 'name' ? missing.includes('a project name') : missing.includes('a delivery date');
 		return blank ? required(field) : shown(editor.issuesAt(field)).find((x) => x.blocking);
@@ -219,6 +223,12 @@
 </script>
 
 <form class="draft" onsubmit={create} oninput={() => (message = '')} novalidate>
+	{#if editor.helper}
+		<div class="helped" data-testid="helper-note">
+			<p>The helper filled in the parts marked <span class="pill">Helper</span>. Check each one, then press Create: nothing is made before.</p>
+			{#each helperNotes as n (n)}<p class="warn">{n}</p>{/each}
+		</div>
+	{/if}
 	<div class="basics">
 		<Field
 			label="Company"
@@ -230,6 +240,7 @@
 				<SuggestInput bind:value={companyText} options={companies.map(companyLabel)} maxlength={120} placeholder="Search or add a company" {...a.input} />
 			{/snippet}
 		</Field>
+		<HelperMark {editor} field="company" />
 		{#each companyNotes as x (`${x.code}-${x.company_id ?? ''}`)}
 			<p class="warn" data-testid="company-note">{issueText(x, today)}</p>
 		{/each}
@@ -240,12 +251,14 @@
 				<input class="input" type="text" maxlength="120" autocomplete="off" value={draft.name ?? ''} oninput={(e) => editor.change({ ...editor.draft, name: e.currentTarget.value }, { typing: true })} {...a.input} />
 			{/snippet}
 		</Field>
+		<HelperMark {editor} field="name" />
 
 		<Field label="Delivery date" width="full" error={deliveryError ? issueText(deliveryError, today) : ''} hint={workingDays != null ? `${workingDays} working ${workingDays === 1 ? 'day' : 'days'} from today, today included` : 'The plan is worked back from it.'}>
 			{#snippet children(a)}
 				<DatePicker value={draft.delivery_date ?? ''} label="Delivery date" min={today} {holidays} onValueChange={(v) => editor.change({ ...editor.draft, delivery_date: v || null })} {...a.kit} />
 			{/snippet}
 		</Field>
+		<HelperMark {editor} field="delivery_date" />
 		<div class="notes" role="status">
 			{#each deliveryNotes as x (x.code)}
 				<p class="warn" data-testid="delivery-note" data-code={x.code}>{issueText(x, today)}</p>
@@ -264,6 +277,7 @@
 				<button type="button" class="btn quiet small choice" aria-pressed={chosenTemplate === t.id} onclick={() => void pickTemplate(t.id, t.name)}>{t.name}</button>
 			{/each}
 			<button type="button" class="btn quiet small choice" aria-pressed={chosenTemplate === null} onclick={() => void pickTemplate(null, '')}>No plan template</button>
+			<HelperMark {editor} field="template_id" />
 		</div>
 		{#if usualTemplate}<p class="quiet" data-testid="usual-template">{usualTemplate} is the usual plan template.</p>{/if}
 		{#each [...templateIssues, ...planIssues] as x (`${x.code}-${x.field}`)}
@@ -325,6 +339,7 @@
 				<textarea class="input" rows="2" maxlength="2000" value={draft.brief_note ?? ''} oninput={(e) => editor.change({ ...editor.draft, brief_note: e.currentTarget.value }, { typing: true })} {...a.input}></textarea>
 			{/snippet}
 		</Field>
+		<HelperMark {editor} field="brief_note" />
 	</section>
 
 	{#each otherIssues as x (`${x.code}-${x.field}`)}
@@ -379,6 +394,23 @@
 	h2 {
 		margin: 0;
 		font: var(--t-head);
+		color: var(--text-strong);
+	}
+	.helped {
+		display: grid;
+		gap: var(--space-1);
+		max-width: 40rem;
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-input);
+	}
+	.helped p {
+		margin: 0;
+	}
+	.pill {
+		padding: 0 var(--space-2);
+		border: 1px solid var(--control-line);
+		border-radius: var(--radius-round);
 		color: var(--text-strong);
 	}
 	.notes {

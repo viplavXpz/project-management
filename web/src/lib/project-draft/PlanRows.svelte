@@ -4,6 +4,7 @@
 	phone each row is a small card.
 -->
 <script lang="ts">
+	import HelperMark from './HelperMark.svelte';
 	import { KIND_LABEL, rowDay } from '$lib/format';
 	import Combobox from '$lib/ui/Combobox.svelte';
 	import DateRangePicker from '$lib/ui/DateRangePicker.svelte';
@@ -41,7 +42,7 @@
 				<!-- svelte-ignore a11y_role_supports_aria_props -->
 				<!-- A focusable stop so a refused Create can land on this row (DraftForm focuses the first aria-invalid). -->
 				<div class="name" role="group" aria-label={r.name} tabindex="-1" aria-invalid={issues.some((x) => x.blocking) ? 'true' : undefined}>
-					<strong>{r.name}</strong>
+					<strong>{r.name}</strong><HelperMark {editor} field="milestones[{i}].people" />
 					<span class="quiet">{kindOf(r.kind)}{#if r.added} · added: every plan ends with it{/if}</span>
 				</div>
 				<div class="dates">

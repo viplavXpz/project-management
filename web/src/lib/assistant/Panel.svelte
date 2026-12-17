@@ -124,6 +124,12 @@
 						</button>
 					{/if}
 					{#if turn.card}<Card run={turn.card} />{/if}
+					{#if turn.draft}
+						<!-- The hand-over: the Create screen opens the draft by its id. Nothing is made before Create there. -->
+						<a class="btn small" href={turn.draft.href} data-testid="ask-draft" onclick={() => assistant.close()}>
+							{turn.draft.missing.length > 0 ? 'Open the draft' : 'Review and create'}
+						</a>
+					{/if}
 				</div>
 			{/each}
 			{#if assistant.busy}<p class="thinking" role="status">Thinking…</p>{/if}

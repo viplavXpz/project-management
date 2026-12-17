@@ -159,3 +159,21 @@ describe('the page context', () => {
 		expect(pageContext({ route: null, params: {}, data: {}, who: null }).title).toBe('Home');
 	});
 });
+
+describe('a drafted project', () => {
+	it('is handed over by its id, and the draft stays in the conversation sent back', async () => {
+		const draft = { id: 'd1', href: '/projects/new?draft=d1', ready: true, missing: [] };
+		const { store, sent } = setup([
+			{ reply: 'Drafted. Review it and press Create.', draft, history: [{ role: 'user', text: 'set up Spring film' }, { role: 'draft', id: 'd1' }] },
+			say('Done.', [])
+		]);
+		await store.refreshStatus();
+		await store.send('set up Spring film');
+		const turn = store.turns[store.turns.length - 1];
+		expect(turn.draft).toEqual(draft);
+		expect(turn.draft?.href).toBe('/projects/new?draft=d1');
+		await store.send('thanks');
+		const chats = sent.filter((s) => s.path.endsWith('/chat'));
+		expect(chats[1].body.history).toEqual([{ role: 'user', text: 'set up Spring film' }, { role: 'draft', id: 'd1' }]);
+	});
+});
