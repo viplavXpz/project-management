@@ -20,15 +20,61 @@
 	import Popover from '$lib/ui/Popover.svelte';
 	import { groupNumber } from './brief';
 	import PhoneMenu from './PhoneMenu.svelte';
+	import CompanyPicker from './CompanyPicker.svelte';
 	import type { PersonDetail } from './types';
 
-	let { person, part = 'all' }: {
+	let { person, part = 'all', companyOpen = false }: {
 		person: PersonDetail;
 		/** `contact`: the numbers and the email in a row; `main`: the lead page's header (16 Dec):
 		 *  the main number large with its menu, "+1 more number" for the others; `fields`: the
 		 *  details to edit (the Edit dialog); `all`: the row and the fields. */
 		part?: 'all' | 'contact' | 'fields' | 'main';
+		/** The Company field opens ready to pick (the brief's "No company yet · Add one"). */
+		companyOpen?: boolean;
 	} = $props();
+
+	// The lead's company (17 Dec: the lead page had no way to set or change it): picked from the
+	// matches or made new, as on Add lead; "No company" takes it away. Saved on Save.
+	// svelte-ignore state_referenced_locally
+	let changingCompany = $state(companyOpen);
+	let coTyped = $state('');
+	let coPicked = $state<{ id: string; name: string } | null>(null);
+	let coNew = $state(false);
+	let coMatches = $state(false);
+	let coError = $state('');
+	function startCompany() {
+		coTyped = '';
+		coPicked = null;
+		coNew = false;
+		coError = '';
+		changingCompany = true;
+	}
+	async function saveCompany(event: SubmitEvent) {
+		event.preventDefault();
+		const typed = coTyped.trim();
+		if (!typed) {
+			coError = 'Type the company’s name, then pick it or create it.';
+			return;
+		}
+		if (!coPicked && !coNew && coMatches) {
+			coError = `Pick a company from the list, or choose Create new company “${typed}”.`;
+			return;
+		}
+		if (coPicked && coPicked.id === person.company_id) {
+			changingCompany = false;
+			return;
+		}
+		await setCompany(coPicked ? { company_id: coPicked.id } : { company_name: typed });
+	}
+	async function setCompany(fields: Record<string, unknown>) {
+		coError = '';
+		const r = await mutator.run(() => patcher.patch(fields), {
+			done: fields.company_id === null ? 'Company taken away' : 'Company changed',
+			messages: PEOPLE_MESSAGES
+		});
+		if (r.status === 'ok') changingCompany = false;
+		else coError = messageOf(r);
+	}
 	const main = $derived(person.phones.find((p) => p.is_main) ?? person.phones[0]);
 	const others = $derived(person.phones.filter((p) => p.id !== main?.id));
 	let othersOpen = $state(false);
@@ -213,6 +259,35 @@
 			<dt>Job title</dt>
 			<dd>
 				<InlineEdit as="text" label="Job title" value={person.job_title ?? ''} required={false} placeholder="Add a job title" save={field('job_title')} messages={PEOPLE_MESSAGES} testid="edit-job-title" />
+			</dd>
+		</div>
+		<div class="company" data-testid="edit-company-row">
+			<dt id="company-dt-{person.id}">Company</dt>
+			<dd>
+				{#if !changingCompany}
+					<span class:none={!person.company_name}>{person.company_name ?? 'No company yet'}</span>
+					<button type="button" class="btn text small" onclick={startCompany} data-testid="edit-company">{person.company_name ? 'Change' : 'Add one'}</button>
+				{:else}
+					<form class="co-form" onsubmit={saveCompany} novalidate>
+						<CompanyPicker
+							bind:value={coTyped}
+							bind:picked={coPicked}
+							bind:createNew={coNew}
+							bind:matches={coMatches}
+							aria-label="Company"
+							aria-invalid={coError ? 'true' : undefined}
+							data-testid="edit-company-input"
+						/>
+						{#if coError}<p class="co-err" role="alert">{coError}</p>{/if}
+						<div class="co-acts">
+							{#if person.company_id}
+								<button type="button" class="btn text small" onclick={() => void setCompany({ company_id: null })} data-testid="edit-company-none">No company</button>
+							{/if}
+							<button type="button" class="btn quiet small" onclick={() => (changingCompany = false)}>Cancel</button>
+							<button type="submit" class="btn small" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="edit-company-save">Save company</button>
+						</div>
+					</form>
+				{/if}
 			</dd>
 		</div>
 		<div>
@@ -405,6 +480,29 @@
 	dd {
 		margin: 0;
 		overflow-wrap: anywhere;
+	}
+	.company dd {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-1) var(--space-2);
+	}
+	.co-form {
+		display: grid;
+		gap: var(--space-2);
+		width: 100%;
+	}
+	.co-err {
+		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--danger);
+	}
+	.co-acts {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: var(--space-2);
 	}
 	.optouts legend {
 		padding: 0;
